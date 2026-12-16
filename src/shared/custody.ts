@@ -1,8 +1,8 @@
 /**
  * Credential custody (docs/design/credential-custody.md): the files that hold an OS user's
- * plans, and the protocol between the custodian and its clients (the wrapper). Parsed and
+ * plans, and the protocol between the custodian and its clients (the runner). Parsed and
  * checked here without side effects; the custodian (src/custodian/) reads the files, the
- * wrapper (src/wrapper/custody.ts) asks it.
+ * runner (src/runner/custody.ts) asks it.
  *
  * - `~/.config/teleclaude/custody.yaml` (or under `$XDG_CONFIG_HOME`): the plans, by name,
  *   with their provider, kind and when they were made. No secret is in it.
@@ -167,7 +167,7 @@ export type CustodianRequest =
   | { id: number; type: "credentials"; plan: string }
   /** The plans and whether each is ready, without a secret. */
   | { id: number; type: "plans" }
-  /** The plugin version the custodian runs from (a wrapper of another version restarts it). */
+  /** The plugin version the custodian runs from (a runner of another version restarts it). */
   | { id: number; type: "version" }
   /** Stop the custodian, once no request is in flight. */
   | { id: number; type: "stop" };

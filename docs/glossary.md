@@ -14,8 +14,9 @@ that answers what reaches it. The office metaphor holds where it explains a diff
 switchboard connects calls, it doesn't take them; the front desk takes what nobody else's line
 names.
 
-Names in code (`src/sidecar/`, `src/wrapper/`, the `sidecar:` and `wrapper:` keys,
-`teleclaude-sidecar-<bot>.scope`) are written as they are in the code.
+Earlier releases called the switchboard the sidecar and the runner the wrapper, in the code, the
+config keys and the logs alike; `teleclaude migrate` rewrites old configs
+([Troubleshooting](troubleshooting.md#after-the-rename-to-switchboard-and-runner)).
 
 ## Terms
 
@@ -44,10 +45,10 @@ file. See [Where settings live](#where-settings-live).
 session: it holds the session's connection to the switchboard and passes the switchboard's events
 to the session.
 
-<a id="can-spawn"></a>**Can spawn.** A capability a link to the switchboard declares (in its `wrap` request): the link
+<a id="can-spawn"></a>**Can spawn.** A capability a link to the switchboard declares (in its `runner` request): the link
 takes requests to start sessions, and the switchboard treats it as a [runner](#runner). Today only
 `teleclaude run` declares it; later the plugin in an interactive session may too
-([Runner extensions](design/wrapper-extensions.md#what-a-runner-is-for-the-switchboard)).
+([Runner extensions](design/runner-extensions.md#what-a-runner-is-for-the-switchboard)).
 
 <a id="code-command"></a>**Code command.** A Telegram command answered by a program of yours, which the switchboard runs
 for each use, with an SDK to send messages, hear button presses, keep data and hand tasks to a
@@ -199,7 +200,7 @@ an [app endpoint](#app-endpoint).
 <a id="runner"></a>**Runner.** `teleclaude run`: it hosts its own headless `claude -p` session and the sessions it
 spawns, one runner per project, with your private chat (or its topic) as the session's terminal
 ([The teleclaude runner](running-as-a-service.md#the-teleclaude-runner)). Being a runner is a
-capability a link declares ([can spawn](#can-spawn)). Its code is `src/wrapper/`.
+capability a link declares ([can spawn](#can-spawn)). Its code is `src/runner/`.
 
 **Runner config.** The settings of one runner and its sessions: the harness's (model, effort,
 allowed folders and tools) and teleclaude's (the bots, the session's name, its roles per bot,
@@ -207,9 +208,9 @@ spawns, extensions, plans). See [Where settings live](#where-settings-live).
 
 <a id="runner-part"></a><a id="switchboard-part"></a>**Runner part** and **switchboard part**. An [extension](#extension)'s two halves: its
 **switchboard part** is the module a bot's switchboard loads (one per bot); its **runner parts**
-are the modules runners load for it (`extensions/<name>/wrapper.ts`, one in each runner that turns
+are the modules runners load for it (`extensions/<name>/runner.ts`, one in each runner that turns
 it on), which do the work on the runner's host. They talk over the runners' links
-([Runner extensions](design/wrapper-extensions.md#the-switchboard-part-and-its-runner-parts)).
+([Runner extensions](design/runner-extensions.md#the-switchboard-part-and-its-runner-parts)).
 
 **Runner session.** A session a runner hosts: its own or a spawn.
 
@@ -224,7 +225,7 @@ its runner restarts; a **transient** one is not ([Spawning sessions](design/spaw
 
 **Spawn form.** `/spawn` in Telegram as one pre-filled message: every field with a default, a
 button per field to change it, and typed values through a dialogue (designed; see
-[Runner extensions](design/wrapper-extensions.md)).
+[Runner extensions](design/runner-extensions.md)).
 
 **Stand-in.** The session that takes a role's work while no session ever held the role: a generic
 session with usage left, else any with usage left. The owner is told once per switch.
@@ -241,8 +242,8 @@ session with usage left, else any with usage left. The owner is told once per sw
 
 <a id="switchboard"></a>**Switchboard.** The long-lived process per bot (and OS user) that polls Telegram, keeps the
 store and routes everything: messages and events to sessions, and code commands, Mini Apps,
-extensions and transcription, which it runs itself. Its code is `src/sidecar/`; its config is the
-bot config (there is no switchboard config) and its process settings are the `sidecar:` key
+extensions and transcription, which it runs itself. Its code is `src/switchboard/`; its config is the
+bot config (there is no switchboard config) and its process settings are the `switchboard:` key
 ([Configuration](configuration.md#the-switchboard)).
 
 **Takeover.** `/teleclaude connect <bot> takeover` attaches a session in place of a live one under
@@ -278,8 +279,8 @@ app, not Claude Code sessions.
 
 | Place              | Where it lives                                                                                                                                           | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Central config** | `~/.config/teleclaude/config.yaml` (or `$TELECLAUDE_CONFIG`), yours alone, with `managed-bots.yaml` next to it                                           | The bots (their tokens and bot configs) and the keys shared by all of them: `projects` and `default-bot` (which bot a project uses), and defaults a bot may override, such as `retention`, `stale-after`, `confirm` and `sidecar`. Every teleclaude process reads it.                                                                                                                                                                       |
-| **Bot config**     | A bot's section under `telegram:` (or `telegram-test:`) in the central config, or its entry in `managed-bots.yaml`, plus its settings file (`settings:`) | Everything about one bot: its owner, routes, commands, apps, watches, delegation, `offline:`, its roles, and the `wrapper:` key (how the bot shows and watches runner sessions). The settings file may hold any key but `api-key`, `webhooks` and `github`. Read by the bot's switchboard when it starts; one bot's invalid section sets only that bot aside ([Configuration](configuration.md#the-config-file)).                           |
+| **Central config** | `~/.config/teleclaude/config.yaml` (or `$TELECLAUDE_CONFIG`), yours alone, with `managed-bots.yaml` next to it                                           | The bots (their tokens and bot configs) and the keys shared by all of them: `projects` and `default-bot` (which bot a project uses), and defaults a bot may override, such as `retention`, `stale-after`, `confirm` and `switchboard`. Every teleclaude process reads it.                                                                                                                                                                   |
+| **Bot config**     | A bot's section under `telegram:` (or `telegram-test:`) in the central config, or its entry in `managed-bots.yaml`, plus its settings file (`settings:`) | Everything about one bot: its owner, routes, commands, apps, watches, delegation, `offline:`, its roles, and the `runner:` key (how the bot shows and watches runner sessions). The settings file may hold any key but `api-key`, `webhooks` and `github`. Read by the bot's switchboard when it starts; one bot's invalid section sets only that bot aside ([Configuration](configuration.md#the-config-file)).                            |
 | **Runner config**  | Wherever you keep it: `.teleclaude.yaml` in the launch folder by default, or `--config`                                                                  | One runner and its sessions: the working and extra folders, the harness and its settings, the model, the bots to attach to with the roles on each (the first, or `--bot`'s, is the runner's own: its owner's chat is the terminal), spawns, extensions, plans. `teleclaude run`'s options and the arguments after `--` win over it ([The runner config](running-as-a-service.md#the-runner-config)). It describes the session, not the bot. |
 | **Project file**   | `.claude/teleclaude.md` in the project                                                                                                                   | The project's commands and the instructions for its helpers ([Delegation](delegation.md#the-project-file)).                                                                                                                                                                                                                                                                                                                                 |
 | **Plugin options** | Claude Code's settings, `pluginConfigs.teleclaude.options`                                                                                               | The plugin's own options for interactive sessions ([Configuration](configuration.md#plugin-options)).                                                                                                                                                                                                                                                                                                                                       |

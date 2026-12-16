@@ -2,7 +2,7 @@
  * Runtime settings (docs/configuration.md#saving-runtime-settings): the bot's
  * settings the owner changed at runtime (a tool, a Telegram command), kept in
  * the bot's store and winning over its config, and what `settings save`
- * writes back to the config. Shared by the sidecar, `/settings` and
+ * writes back to the config. Shared by the switchboard, `/settings` and
  * `teleclaude settings`.
  */
 
@@ -17,7 +17,7 @@ export interface SettingsOverride {
   by: string;
   /** The group's title, for a group's setting, when known. */
   title?: string;
-  /** The config's value, as the sidecar has it (`not set` when absent). */
+  /** The config's value, as the switchboard has it (`not set` when absent). */
   config: string;
   /** The value in force. */
   runtime: string;

@@ -128,7 +128,7 @@ export interface TopicWatchSessionEvent {
   by?: { id: number; name?: string };
   /** When it happened, ms. */
   at: number;
-  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  /** The session its route names (`session:`), by name; the switchboard routes it there (#225). */
   session?: string;
   /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
   role?: string;

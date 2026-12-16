@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { classifyApiError, SidecarTelemetry } from "../../sidecar/telemetry.js";
+import { classifyApiError, SwitchboardTelemetry } from "../../switchboard/telemetry.js";
 import { encodeMetricsLine, MetricsRegistry, renderPrometheus } from "./metrics.js";
 import { encodeSpanLine, type SpanRecord, Tracer } from "./traces.js";
 
@@ -59,8 +59,8 @@ describe("encodeMetricsLine", () => {
     registry.histogram({ name: "lat", description: "l", unit: "s" }, [1]).record(0.25);
     const line = encodeMetricsLine(
       registry.collect(),
-      { "service.name": "teleclaude-sidecar" },
-      { name: "teleclaude.sidecar", version: "1.0" },
+      { "service.name": "teleclaude-switchboard" },
+      { name: "teleclaude.switchboard", version: "1.0" },
       1_000,
       2_000,
     );
@@ -68,9 +68,9 @@ describe("encodeMetricsLine", () => {
     const request = JSON.parse(line);
     const scope = request.resourceMetrics[0].scopeMetrics[0];
     expect(request.resourceMetrics[0].resource.attributes).toEqual([
-      { key: "service.name", value: { stringValue: "teleclaude-sidecar" } },
+      { key: "service.name", value: { stringValue: "teleclaude-switchboard" } },
     ]);
-    expect(scope.scope).toEqual({ name: "teleclaude.sidecar", version: "1.0" });
+    expect(scope.scope).toEqual({ name: "teleclaude.switchboard", version: "1.0" });
     const [requests, open, temp, lat] = scope.metrics;
     expect(requests).toEqual({
       name: "requests",
@@ -133,7 +133,7 @@ describe("renderPrometheus", () => {
   });
 });
 
-describe("SidecarTelemetry", () => {
+describe("SwitchboardTelemetry", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -153,7 +153,7 @@ describe("SidecarTelemetry", () => {
   });
 
   it("counts calls, rate limits and their retry_after; getUpdates has no duration", () => {
-    const telemetry = new SidecarTelemetry();
+    const telemetry = new SwitchboardTelemetry();
     telemetry.apiCall("sendMessage", "ok", 0.2);
     telemetry.apiCall("sendMessage", "rate_limited", 0.1, 7);
     telemetry.apiCall("getUpdates", "ok", 30);
@@ -167,7 +167,7 @@ describe("SidecarTelemetry", () => {
 
   it("appends a snapshot every interval and a last one when it stops", () => {
     vi.useFakeTimers();
-    const telemetry = new SidecarTelemetry();
+    const telemetry = new SwitchboardTelemetry();
     const lines: string[] = [];
     telemetry.routed("forward");
     telemetry.startWriting((line) => lines.push(line), {}, { name: "t" }, 30_000);
@@ -240,7 +240,7 @@ describe("Tracer", () => {
         error: "not-attached",
       },
       { "service.name": "s" },
-      { name: "teleclaude.sidecar" },
+      { name: "teleclaude.switchboard" },
     );
     const span = JSON.parse(line).resourceSpans[0].scopeSpans[0].spans[0];
     expect(span).toEqual({

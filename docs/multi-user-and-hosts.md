@@ -166,7 +166,7 @@ switchboard takes them for. Then, in their sessions:
 /teleclaude connect my_bot
 ```
 
-or headless: `teleclaude run --bot my_bot`. A shared bot may also have `wrapper:` settings for the
+or headless: `teleclaude run --bot my_bot`. A shared bot may also have `runner:` settings for the
 user's own `teleclaude run`; everything else about the bot is your config's.
 
 Instead of a config, the environment can name the bot: `TELECLAUDE_SOCKET=/srv/teleclaude/my_bot.sock`
@@ -178,7 +178,7 @@ with `TELECLAUDE_BOT=my_bot` (for a service, say).
 
 - **yours** (`share`): the group exists and you are in it, the folder is yours and the group's,
   closed to others and sticky, and the running switchboard listens on the shared socket;
-- **theirs** (`remote sidecar`): the socket is there and they may connect to it, the switchboard
+- **theirs** (`remote switchboard`): the socket is there and they may connect to it, the switchboard
   answers, and as whom.
 
 `/teleclaude status` says when a bot is shared (yours) or another user's (theirs), and
@@ -281,7 +281,7 @@ ssh (as alice)`.
 - **`Host key verification failed`**: run `ssh you@your-host` once by hand to accept the key.
 - **`teleclaude: command not found`** or **`No such file`**: run `/teleclaude install-cli` in
   that account, or give `--command`.
-- **`can't reach my_bot's sidecar`**: the account can't reach the switchboard locally; on your
+- **`can't reach my_bot's switchboard`**: the account can't reach the switchboard locally; on your
   machine, as that account, `teleclaude join my_bot --socket ...` says why.
 - **`carol@laptop is not one of the bot's share.users`**: no entry of `users:` takes the remote
   session's user on its host; add `carol`, `carol@laptop` or a pattern.

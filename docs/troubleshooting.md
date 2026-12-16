@@ -27,8 +27,8 @@
 - **plugin start:** the last session start recorded in `plugin-start.log`, and whether it failed;
 - **per bot:** whether its switchboard runs, its health (polling, the last update, Telegram errors),
   whether it runs the installed build (else `/teleclaude restart`), the systemd scope it runs in
-  (`teleclaude-sidecar-<bot>.scope`; a warning when it fell back to a direct start, n/a without
-  systemd or with `sidecar.scope` off), Telegram's `getMe` through it, and its transcription
+  (`teleclaude-switchboard-<bot>.scope`; a warning when it fell back to a direct start, n/a without
+  systemd or with `switchboard.scope` off), Telegram's `getMe` through it, and its transcription
   environment.
 
 It starts no switchboard: a bot whose switchboard isn't running is reported as such, and Telegram isn't
@@ -47,7 +47,7 @@ and polling:
 - what is waiting: voice notes queued for transcription, open polls, admin actions waiting for
   the owner's confirmation;
 - any health checks that are not ok;
-- **"This sidecar runs build X, older than this plugin's Y"** when the running switchboard was started
+- **"This switchboard runs build X, older than this plugin's Y"** when the running switchboard was started
   by an older build than the plugin you now have, typically right after `claude plugin update`. A
   switchboard keeps the build it started with until it restarts, and in its own systemd scope it
   outlives the session that started it. This fixes itself: see [Updates](#updates). **"…not this
@@ -70,9 +70,9 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no switchboard runs):
 
 ## Common problems
 
-- **"No sidecar is running" or messages stop arriving.** The session is not attached. After a
+- **"No switchboard is running" or messages stop arriving.** The session is not attached. After a
   switchboard restart or a plugin reload (a plugin update, or editing the plugin during development) a
-  session that was attached attaches again by itself ("reconnected to … after a sidecar restart" or
+  session that was attached attaches again by itself ("reconnected to … after a switchboard restart" or
   "… after a plugin reload", and the bot's [status board](messages.md#the-status-board) notes
   "Attached to … (reconnected)."), with its project
   commands and delegation, unless another session attached in the meantime. The same goes for a
@@ -89,7 +89,7 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no switchboard runs):
   by signal if it does not answer, starts a fresh one with the current build and attaches this
   session again, with its project commands and delegation. It works after a plugin reload too.
 - **"cannot start the bridge", or "the bridge for <bot> did not come up; check the toast or the
-  sidecar log".** The session's bridge couldn't start; under a service (systemd or launchd) it's
+  switchboard log".** The session's bridge couldn't start; under a service (systemd or launchd) it's
   almost always `node` missing from the service's `PATH`. A session run by the teleclaude runner
   keeps running unattached, and the runner's log and a notice in the session's topic say so. See
   [Running as a service](running-as-a-service.md#the-teleclaude-runner-on-macos).
@@ -118,20 +118,20 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no switchboard runs):
 
 A bot's switchboard is shared by every session that uses the bot and outlives them. On Linux with
 systemd, the session that first needs it starts it in a transient systemd scope of its own,
-`teleclaude-sidecar-<bot>.scope` (the bot name escaped as `systemd-escape` does, so `my-bot`
+`teleclaude-switchboard-<bot>.scope` (the bot name escaped as `systemd-escape` does, so `my-bot`
 becomes `my\x2dbot`). Without it, a switchboard stays in the cgroup of whichever service started it
 (a `claude remote-control` unit, say), and restarting that service stops it too, along with any
 other project's bot it happened to start.
 
-- **See it:** `systemctl --user status 'teleclaude-sidecar-<bot>.scope'`, or
-  `systemctl --user list-units 'teleclaude-sidecar-*'`. `/teleclaude status` says when the switchboard
+- **See it:** `systemctl --user status 'teleclaude-switchboard-<bot>.scope'`, or
+  `systemctl --user list-units 'teleclaude-switchboard-*'`. `/teleclaude status` says when the switchboard
   runs in its own scope.
 - **Nothing to install:** systemd creates the scope when the switchboard starts and removes it when the
   switchboard exits (idle timeout, `/teleclaude restart`). Its output still goes to the bot's log file
   and its OpenTelemetry files, not the journal.
 - **Fallback:** where systemd isn't running (macOS, containers) or `systemd-run` fails, the switchboard
   starts directly, as before; the reason is noted in the bot's log file.
-- **Turning it off:** `sidecar: { scope: false }` at the top level of the config, or under a bot.
+- **Turning it off:** `switchboard: { scope: false }` at the top level of the config, or under a bot.
 - **After you log out:** the user's systemd manager stops everything of yours, switchboards included,
   unless lingering is on: `loginctl enable-linger`.
 - **Its environment:** a switchboard starts with only what it needs (paths, locale, XDG and proxy
@@ -144,7 +144,7 @@ A switchboard runs the build it was started with, whichever session started it. 
 newer build connects to a switchboard on an older one, it replaces it: it asks the switchboard to restart
 (as `/teleclaude restart` does), and starts its own build. The bot notes it in its status
 message ("Restarting: updating to 0.1.59 (…) (requested by …)."), sessions connected to it see a
-toast, and the switchboard's log and OpenTelemetry log (`sidecar.shutdown`, with the reason) record
+toast, and the switchboard's log and OpenTelemetry log (`switchboard.shutdown`, with the reason) record
 it. The session that was attached attaches again by itself.
 
 - **Newer only.** The version is compared first; for two builds of the same version (another

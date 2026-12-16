@@ -174,7 +174,7 @@ The owner's decisions on #255:
 - **A session given a role's work without holding the role** (a stand-in, a handover of kept
   work) gets the role's instructions with that work (the owner's decision): the switchboard adds
   `roleInstructions` (role to text) to every event frame carrying the work of a role the
-  receiving session does not hold (`#withRoleInstructions` in `src/sidecar/server.ts`; the front
+  receiving session does not hold (`#withRoleInstructions` in `src/switchboard/server.ts`; the front
   desk falls back to its built-in ones). The plugin shows them in the envelope of the first such
   work only, not on every message of a batch, and keeps them in the context block under
   `As the <role> role (as_role="<role>"), for its work handed to this session`, so they outlive
@@ -283,7 +283,7 @@ runner with a message naming the file and the key.
 `TELECLAUDE_ROLES` (`bot=role,role;bot=role`; the plugin still takes a bare `role,role` as for
 every bot). The **runner's own bot** is `--bot`'s, else the first listed, else the project's:
 the runner's own link to the switchboard, and so the session's terminal (the owner's private chat),
-is on that bot only, and the bot config's `wrapper:` settings are its. `--role` replaces the
+is on that bot only, and the bot config's `runner:` settings are its. `--role` replaces the
 config's roles on the runner's own bot only. On the other bots the owner's private chat reaches
 the session as plugin events, as for any attached session.
 
@@ -315,7 +315,7 @@ A sketch, not a plan:
 
 - **Config** (`src/shared/config.ts`): a `roles:` section in the bot config, validated like the
   rest; `role:` on every routable entry next to `session:`; the reserved commands gain `role`.
-- **Store** (`src/sidecar/store.ts`, `session-store.ts`): a session's roles kept with its identity
+- **Store** (`src/switchboard/store.ts`, `session-store.ts`): a session's roles kept with its identity
   per bot, next to its name. A schema bump; how stored front-desk capability migrates (to the
   `front-desk` role, or dropped with the flag) is an implementation choice.
 - **Attach** (`src/shared/protocol.ts`, `src/ctl/main.ts`, `hooks/register.ts`, the runner): the
@@ -323,14 +323,14 @@ A sketch, not a plan:
   `--was-front`; the
   switchboard adopts them (the plugin's copy wins) and tells the session when the owner changes them
   from Telegram, so the plugin stores the new set.
-- **Routing** (`src/sidecar/server.ts`, `routing.ts`): target resolution resolves `role:` to a
+- **Routing** (`src/switchboard/server.ts`, `routing.ts`): target resolution resolves `role:` to a
   holder through the role's strategy, after the topic and reply rules and before the creator rule,
   as `session:` does. The front desk's picking (`one-active`) becomes the general strategy, and the catch-all
   stays the front desk.
 - **Commands:** `/role` in the owner's private chat on the switchboard, with `/frontdesk` as its
   shortcut; `/teleclaude role` in the plugin, replacing `/teleclaude frontdesk`; `--role` on
   `teleclaude run`, replacing `--front-desk`.
-- **Runner config** (`src/wrapper/wrapper-config.ts`): `--config` and `.teleclaude.yaml` read
+- **Runner config** (`src/runner/runner-config.ts`): `--config` and `.teleclaude.yaml` read
   into the same settings `teleclaude run`'s options fill, options applied over them; the bots and
   their roles under `teleclaude:` passed on to the attaches (one connect per bot, the roles per bot
   in `TELECLAUDE_ROLES`), the harness's settings to claude as arguments.
@@ -347,7 +347,7 @@ A sketch, not a plan:
 - **Stand-ins and the role queue** (answer 3): `roles_held` in the store (schema 49) is the evidence
   a role had holders; `Attachments` takes a stand-in policy (allowed while the front desk was
   never held; generic sessions first); the server keeps work under the role's held key and tells
-  `onKept`, and `src/sidecar/kept-board.ts` keeps the owner's action message per role.
+  `onKept`, and `src/switchboard/kept-board.ts` keeps the owner's action message per role.
 
 ## Open points
 
@@ -358,5 +358,5 @@ None at the moment. Resolved:
   permission mode, MCP servers, ...) goes in `harness.args`.
 - **The terminal with several bots** (decided, planned: [#287](https://github.com/zmij/teleclaude/issues/287)): a runner attached to
   several bots gets a terminal in the owner's private chat of each of them, not only its own
-  bot's: one runner link per bot, each bot's `wrapper:` settings for its own terminal, and a
+  bot's: one runner link per bot, each bot's `runner:` settings for its own terminal, and a
   permission prompt sent to every terminal, decided by the first answer.

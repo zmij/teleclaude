@@ -1,7 +1,7 @@
 /**
  * Stickers (#163): making sticker files from pictures and managing the
- * bot's sticker sets. These are the actions and outcomes the sidecar's
- * StickerService runs (src/sidecar/stickers.ts), for sessions now and for
+ * bot's sticker sets. These are the actions and outcomes the switchboard's
+ * StickerService runs (src/switchboard/stickers.ts), for sessions now and for
  * code commands (#165) and app routes later. Pure: types and validation.
  */
 

@@ -9,7 +9,7 @@ import {
   withRemoteFromEnv,
 } from "./config.js";
 import type { BotSettings, HealthReport, StatusResult } from "./protocol.js";
-import { canUseScope, sidecarScopeUnit } from "./scope.js";
+import { canUseScope, switchboardScopeUnit } from "./scope.js";
 import {
   describeTrusted,
   folderGivesGroup,
@@ -28,14 +28,14 @@ import { type BuildInfo, buildLabel } from "./version.js";
 /**
  * `/teleclaude doctor` and `ctl doctor`: local checks of the setup, each with
  * a pass/warn/fail verdict and a hint for fixing it. Read-only: it starts no
- * sidecar and changes no file. Everything outside (the file system aside)
+ * switchboard and changes no file. Everything outside (the file system aside)
  * comes in through {@link DoctorDeps}, so the checks are testable.
  */
 
 export type DoctorStatus = "pass" | "warn" | "fail";
 
 export interface DoctorCheck {
-  /** What was checked, such as `config` or `sidecar`. */
+  /** What was checked, such as `config` or `switchboard`. */
   name: string;
   status: DoctorStatus;
   /** What was found; never a token or message content. */
@@ -56,16 +56,16 @@ export interface DoctorReport {
 export const REQUIRED_NODE_MAJOR = 24;
 
 /** The bundles a working plugin folder has. */
-export const BUNDLES = ["sidecar.mjs", "bridge.mjs", "ctl.mjs"] as const;
+export const BUNDLES = ["switchboard.mjs", "bridge.mjs", "ctl.mjs"] as const;
 
 /** A plugin start older than this is worth mentioning. */
 const STALE_START_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** What a running sidecar answered: its status, health and bot (getMe), or why not. */
-export interface SidecarAnswers {
+/** What a running switchboard answered: its status, health and bot (getMe), or why not. */
+export interface SwitchboardAnswers {
   status?: StatusResult;
   health?: HealthReport;
-  /** The bot as Telegram describes it (getMe, through the sidecar). */
+  /** The bot as Telegram describes it (getMe, through the switchboard). */
   bot?: BotSettings;
   /** Why the bot could not be described (Telegram's error). */
   botError?: string;
@@ -88,8 +88,8 @@ export interface DoctorDeps {
   telemetryDir: (bot: BotConfig) => string;
   /** The plugin's startup log (`~/.local/state/teleclaude/plugin-start.log`). */
   startupLog: string;
-  /** Asks a bot's running sidecar; undefined when none runs (never starts one). */
-  ask: (bot: BotConfig) => Promise<SidecarAnswers | undefined>;
+  /** Asks a bot's running switchboard; undefined when none runs (never starts one). */
+  ask: (bot: BotConfig) => Promise<SwitchboardAnswers | undefined>;
   /** The transcription environment of a bot. */
   transcription: (bot: BotConfig) => Promise<EnvStatus>;
   now: () => number;
@@ -149,7 +149,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
         checks.push(...(await checkRemote(bot, deps)));
         continue;
       }
-      checks.push(...(await checkSidecar(bot, deps)));
+      checks.push(...(await checkSwitchboard(bot, deps)));
       const venv = bot.transcribe?.kind === "managed" ? bot.transcribe.venv : undefined;
       if (bot.transcribe !== undefined && (venv === undefined || !venvs.has(venv))) {
         if (venv !== undefined) {
@@ -389,7 +389,7 @@ async function checkTelemetryDir(dir: string, uid?: number): Promise<DoctorCheck
     return {
       name: "telemetry folder",
       status: "fail",
-      detail: `${dir} is not writable: the sidecar can't write its logs`,
+      detail: `${dir} is not writable: the switchboard can't write its logs`,
       hint: `chmod u+w ${dir}, or set telemetry: dir: to another folder`,
     };
   }
@@ -458,17 +458,17 @@ async function checkStartupLog(file: string, now: number): Promise<DoctorCheck> 
 }
 
 /**
- * Where the running sidecar lives: its own systemd scope, a direct start
+ * Where the running switchboard lives: its own systemd scope, a direct start
  * although a scope was possible (systemd-run failed, so restarting the
  * service that started it would kill it), or no scope by design.
  */
 function checkScope(bot: BotConfig, status: StatusResult, deps: DoctorDeps): DoctorCheck {
-  const name = "sidecar scope";
+  const name = "switchboard scope";
   if (status.scope !== undefined) {
     return { name, status: "pass", bot: bot.name, detail: `runs in ${status.scope}` };
   }
-  if (!bot.sidecarScope) {
-    return { name, status: "pass", bot: bot.name, detail: "n/a: sidecar.scope is off" };
+  if (!bot.switchboardScope) {
+    return { name, status: "pass", bot: bot.name, detail: "n/a: switchboard.scope is off" };
   }
   if (!(deps.canUseScope ?? canUseScope)()) {
     return { name, status: "pass", bot: bot.name, detail: "n/a: no systemd user session here" };
@@ -477,7 +477,7 @@ function checkScope(bot: BotConfig, status: StatusResult, deps: DoctorDeps): Doc
     name,
     status: "warn",
     bot: bot.name,
-    detail: `started directly, not in ${sidecarScopeUnit(bot.name)}: it dies with the service or terminal that started it`,
+    detail: `started directly, not in ${switchboardScopeUnit(bot.name)}: it dies with the service or terminal that started it`,
     hint: `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} if it falls back again`,
   };
 }
@@ -498,17 +498,17 @@ export function checkTargets(bot: BotConfig, status: StatusResult): DoctorCheck 
   };
 }
 
-async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
-  let answers: SidecarAnswers | undefined;
+async function checkSwitchboard(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
+  let answers: SwitchboardAnswers | undefined;
   try {
     answers = await deps.ask(bot);
   } catch (error) {
     return [
       {
-        name: "sidecar",
+        name: "switchboard",
         status: "fail",
         bot: bot.name,
-        detail: `the sidecar did not answer: ${redact((error as Error).message)}`,
+        detail: `the switchboard did not answer: ${redact((error as Error).message)}`,
         hint: `/teleclaude restart ${bot.name}`,
       },
     ];
@@ -516,7 +516,7 @@ async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChe
   if (answers === undefined) {
     return [
       {
-        name: "sidecar",
+        name: "switchboard",
         status: "pass",
         bot: bot.name,
         detail: "not running (it starts when a session connects; Telegram not checked)",
@@ -536,7 +536,7 @@ async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChe
         ? `; last update ${shortAge(deps.now() - status.lastUpdateAt)} ago`
         : "";
     checks.push({
-      name: "sidecar",
+      name: "switchboard",
       status: verdict,
       bot: bot.name,
       detail:
@@ -570,9 +570,9 @@ async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChe
     const installed = buildLabel(deps.build);
     checks.push(
       running === installed
-        ? { name: "sidecar build", status: "pass", bot: bot.name, detail: `runs ${running}` }
+        ? { name: "switchboard build", status: "pass", bot: bot.name, detail: `runs ${running}` }
         : {
-            name: "sidecar build",
+            name: "switchboard build",
             status: "warn",
             bot: bot.name,
             detail: `runs ${running}, not the installed ${installed}`,
@@ -608,8 +608,8 @@ async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChe
 }
 
 /**
- * The owner's side of a shared sidecar (#225, step 12): the group, the
- * folder, and whether the running sidecar listens on the shared socket.
+ * The owner's side of a shared switchboard (#225, step 12): the group, the
+ * folder, and whether the running switchboard listens on the shared socket.
  */
 async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
   const share = bot.share;
@@ -662,7 +662,7 @@ async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck
     });
     return checks;
   }
-  let answers: SidecarAnswers | undefined;
+  let answers: SwitchboardAnswers | undefined;
   try {
     answers = await deps.ask(bot);
   } catch {
@@ -673,7 +673,7 @@ async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck
       name,
       status: "warn",
       bot: bot.name,
-      detail: `${dir} is ready, but the sidecar is not running: other users can't start it`,
+      detail: `${dir} is ready, but the switchboard is not running: other users can't start it`,
       hint: "start a session on the bot, or run it as a service (docs/running-as-a-service.md)",
     });
   } else if (answers.status.sharedSocket !== share.socket) {
@@ -684,11 +684,11 @@ async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck
       bot: bot.name,
       detail:
         why !== undefined
-          ? `shared socket not open: ${why} (the sidecar tries again every minute)`
-          : "the running sidecar does not listen on the shared socket",
+          ? `shared socket not open: ${why} (the switchboard tries again every minute)`
+          : "the running switchboard does not listen on the shared socket",
       hint:
         why !== undefined
-          ? "fix what it names; the sidecar opens the socket by itself within a minute"
+          ? "fix what it names; the switchboard opens the socket by itself within a minute"
           : `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} for share.failed`,
     });
   } else {
@@ -702,7 +702,7 @@ async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck
   return checks;
 }
 
-/** A session user's side of a shared sidecar: the socket is there, reachable, and answers. */
+/** A session user's side of a shared switchboard: the socket is there, reachable, and answers. */
 async function checkRemote(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
   if (bot.remote?.ssh !== undefined) {
     return [await checkSsh(bot, bot.remote.ssh, deps)];
@@ -711,7 +711,7 @@ async function checkRemote(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChec
   if (socket === undefined) {
     return [];
   }
-  const name = "remote sidecar";
+  const name = "remote switchboard";
   const canConnect =
     deps.share?.canConnect ??
     ((at: string) =>
@@ -728,14 +728,14 @@ async function checkRemote(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChec
         bot: bot.name,
         detail: exists
           ? `${socket} is there, but this user may not connect to it`
-          : `there is no ${socket}: the sidecar is not running, or its folder is closed to this user`,
+          : `there is no ${socket}: the switchboard is not running, or its folder is closed to this user`,
         hint: exists
-          ? "the sidecar's owner adds this user to the bot's share group (then log in again)"
-          : "ask the sidecar's owner to start it; check this user is in the share group (id -Gn)",
+          ? "the switchboard's owner adds this user to the bot's share group (then log in again)"
+          : "ask the switchboard's owner to start it; check this user is in the share group (id -Gn)",
       },
     ];
   }
-  let answers: SidecarAnswers | undefined;
+  let answers: SwitchboardAnswers | undefined;
   try {
     answers = await deps.ask(bot);
   } catch (error) {
@@ -744,8 +744,8 @@ async function checkRemote(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChec
         name,
         status: "fail",
         bot: bot.name,
-        detail: `the sidecar refused this user: ${redact((error as Error).message)}`,
-        hint: "the sidecar's owner checks share.users in the bot's config",
+        detail: `the switchboard refused this user: ${redact((error as Error).message)}`,
+        hint: "the switchboard's owner checks share.users in the bot's config",
       },
     ];
   }
@@ -756,7 +756,7 @@ async function checkRemote(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChec
         status: "fail",
         bot: bot.name,
         detail: `nothing answers on ${socket}`,
-        hint: "ask the sidecar's owner to start it",
+        hint: "ask the switchboard's owner to start it",
       },
     ];
   }
@@ -775,15 +775,15 @@ async function checkRemote(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChec
 
 /**
  * A session on another host (#225, step 13): ssh logs in, the relay there
- * reaches the sidecar, and the sidecar answers, taking this session for its
+ * reaches the switchboard, and the switchboard answers, taking this session for its
  * own user and host.
  */
 async function checkSsh(bot: BotConfig, ssh: SshRemote, deps: DoctorDeps): Promise<DoctorCheck> {
-  const name = "remote sidecar";
+  const name = "remote switchboard";
   const hint =
     `check that \`ssh ${ssh.destination}\` logs in without a prompt (a key, or ssh-agent) and ` +
-    `that \`${relayCommand(ssh, bot.name)}\` runs there (teleclaude share on the sidecar's host says how)`;
-  let answers: SidecarAnswers | undefined;
+    `that \`${relayCommand(ssh, bot.name)}\` runs there (teleclaude share on the switchboard's host says how)`;
+  let answers: SwitchboardAnswers | undefined;
   try {
     answers = await deps.ask(bot);
   } catch (error) {

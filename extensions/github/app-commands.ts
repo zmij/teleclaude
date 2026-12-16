@@ -2,7 +2,7 @@
  * The owner's ways to start creating a GitHub App (README.md#creating-an-app):
  * `/github_app` in Telegram and the `github_app_create` tool, which
  * `teleclaude github-app create` calls too. They only start a flow and read
- * its state: the flow itself runs in the sidecar (app-create.ts).
+ * its state: the flow itself runs in the switchboard (app-create.ts).
  */
 
 import type { ExtensionSdk } from "../../src/extension-sdk/index.js";
@@ -114,7 +114,7 @@ export function registerAppCreation<C>(sdk: ExtensionSdk<C>, creator: AppCreator
       if ("flow" in asked) {
         const state = creator.state(asked.flow);
         if (state === undefined) {
-          return { text: `no flow ${asked.flow} on this sidecar`, error: true };
+          return { text: `no flow ${asked.flow} on this switchboard`, error: true };
         }
         return { text: describeFlow(state), data: { ...state } };
       }
@@ -139,7 +139,7 @@ export function registerAppCreation<C>(sdk: ExtensionSdk<C>, creator: AppCreator
     },
   });
   sdk.skills.add(
-    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot's sidecar must restart to load the new App. The owner can also run `/github_app` in Telegram, or `teleclaude github-app create` in a shell.",
+    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot's switchboard must restart to load the new App. The owner can also run `/github_app` in Telegram, or `teleclaude github-app create` in a shell.",
   );
 }
 
@@ -151,7 +151,7 @@ export function describeFlow(state: FlowState): string {
     case "working":
       return "GitHub sent the App back: saving it";
     case "created":
-      return `created the GitHub App ${state.app.name} (id ${state.app.id}); its key: ${state.app.keyFile}; install it: ${state.app.installLink}. Restart the bot's sidecar to load it.`;
+      return `created the GitHub App ${state.app.name} (id ${state.app.id}); its key: ${state.app.keyFile}; install it: ${state.app.installLink}. Restart the bot's switchboard to load it.`;
     case "failed":
       return `failed: ${state.error}`;
     case "expired":

@@ -72,7 +72,7 @@ describe("a front-desk notice as the session would read it", () => {
     );
   });
 
-  it("goes as it came when the sidecar could not say", () => {
+  it("goes as it came when the switchboard could not say", () => {
     expect(staleFrontDeskNotice(taken, undefined)).toBeUndefined();
     expect(staleFrontDeskNotice(givenUp, undefined)).toBeUndefined();
   });

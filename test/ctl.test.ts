@@ -5,7 +5,7 @@ import path from "node:path";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { identityDir, identityPath, writeIdentity } from "../src/shared/identity.js";
-import { MessageStore } from "../src/sidecar/store.js";
+import { MessageStore } from "../src/switchboard/store.js";
 
 /**
  * The bundled ctl as the mod runs it: options as --key=value, so negative
@@ -65,7 +65,7 @@ describe("ctl command line", () => {
     });
   });
 
-  it("lists the bots a session may resume, read from their stores without a sidecar", async () => {
+  it("lists the bots a session may resume, read from their stores without a switchboard", async () => {
     const data = path.join(dir, "data");
     expect(run(["resumable"]).out).toMatchObject({ ok: false });
     expect(run(["resumable", "--session=s1"], "", { XDG_DATA_HOME: data }).out).toEqual({
@@ -124,7 +124,7 @@ describe("ctl command line", () => {
       project,
       name: "poc",
     });
-    // Its store is the other user's: the sidecar decides when the session attaches.
+    // Its store is the other user's: the switchboard decides when the session attaches.
     expect(run(args, "", env).out).toEqual({
       ok: true,
       resumable: [{ bot: "tcl", label: "poc", remote: true }],
@@ -154,7 +154,7 @@ describe("ctl command line", () => {
     });
   });
 
-  it("stamps a meter on any request and checks it, and usage options, before the sidecar", () => {
+  it("stamps a meter on any request and checks it, and usage options, before the switchboard", () => {
     const meter = JSON.stringify({
       route: "agent",
       models: [{ model: "claude-opus-5-5", input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }],
@@ -223,13 +223,13 @@ describe("ctl command line", () => {
     });
   });
 
-  it("reports health down, exit 2, when no sidecar runs, without a session", () => {
+  it("reports health down, exit 2, when no switchboard runs, without a session", () => {
     const health = run(["health", "--bot=-dash_bot"]);
     expect(health.code).toBe(2);
     expect(health.out).toMatchObject({ ok: true, running: false, health: { status: "down" } });
   });
 
-  it("asks for metrics without a session, failing plainly when no sidecar runs", () => {
+  it("asks for metrics without a session, failing plainly when no switchboard runs", () => {
     expect(run(["metrics", "--bot=-dash_bot"]).out).toMatchObject({
       ok: false,
       error: "not-running",
@@ -257,7 +257,7 @@ describe("ctl command line", () => {
       run(["commands", "--session=s", where], "---\ncommands:\n  deploy: {description: Go}\n---\n")
         .out,
     ).toMatchObject({ ok: false, error: "not-running" });
-    // An unknown frontmatter key is ignored with a warning on stderr; no sidecar runs here.
+    // An unknown frontmatter key is ignored with a warning on stderr; no switchboard runs here.
     expect(run(["commands", "--session=s", where], "---\nmodel: x\n---\n").out).toMatchObject({
       ok: false,
       error: "not-running",
@@ -315,7 +315,7 @@ describe("ctl command line", () => {
     });
   });
 
-  it("validates poll settings before reaching the sidecar", () => {
+  it("validates poll settings before reaching the switchboard", () => {
     const poll = (input: unknown) => run(["poll", "--session=s"], JSON.stringify(input)).out;
     expect(poll({ question: "Ship?", options: ["yes", "no"], close_after: "2h" })).toMatchObject({
       ok: false,
@@ -361,7 +361,7 @@ describe("ctl command line", () => {
     });
   });
 
-  it("checks download and send-media arguments before reaching the sidecar", () => {
+  it("checks download and send-media arguments before reaching the switchboard", () => {
     expect(run(["download", "--session=s", "--message=5"]).out).toMatchObject({
       ok: false,
       message: "--dir is required: the directory to write the file to",
@@ -386,7 +386,7 @@ describe("ctl command line", () => {
     ).toMatchObject({ ok: false, error: "not-running" });
   });
 
-  it("checks transcribe arguments before reaching the sidecar", () => {
+  it("checks transcribe arguments before reaching the switchboard", () => {
     expect(run(["transcribe", "--session=s"]).out).toMatchObject({
       ok: false,
       message: "--message is required",
@@ -397,7 +397,7 @@ describe("ctl command line", () => {
     });
   });
 
-  it("checks react and reaction subscription arguments before reaching the sidecar", () => {
+  it("checks react and reaction subscription arguments before reaching the switchboard", () => {
     expect(run(["react", "--session=s", "--emoji=👍"]).out).toMatchObject({
       ok: false,
       message: "--message is required",
@@ -445,7 +445,7 @@ describe("ctl command line", () => {
     });
   });
 
-  it("reports and refuses transcription environments without a sidecar or Telegram", async () => {
+  it("reports and refuses transcription environments without a switchboard or Telegram", async () => {
     const config = path.join(dir, "transcribe.yaml");
     const venv = path.join(dir, "whisper");
     await writeFile(
@@ -492,7 +492,7 @@ describe("ctl command line", () => {
     ).toMatchObject({ ok: false, message: expect.stringMatching(/configured model/) });
   });
 
-  it("checks buttons and button-presses arguments before reaching the sidecar", () => {
+  it("checks buttons and button-presses arguments before reaching the switchboard", () => {
     expect(
       run(["send", "--session=s", '--buttons=[[{"text":"Yes","label":"y"}]]', "--once"], "ok?").out,
     ).toMatchObject({ ok: false, error: "not-running" });
@@ -527,13 +527,13 @@ describe("ctl command line", () => {
     });
   });
 
-  it("sends managed-bots requests to the sidecar, apart from the bot listing", () => {
+  it("sends managed-bots requests to the switchboard, apart from the bot listing", () => {
     // `bots` stays the configured-bot listing, even with a session and input.
     expect(run(["bots", "--session=s"], '{"action":"list"}').out).toMatchObject({
       ok: true,
       bots: ["-dash_bot", "test:probe"],
     });
-    // The managed-bots request reaches for the sidecar (none runs here).
+    // The managed-bots request reaches for the switchboard (none runs here).
     expect(run(["managed-bots", "--session=s"], '{"action":"list"}').out).toMatchObject({
       ok: false,
       error: "not-running",
@@ -544,7 +544,7 @@ describe("ctl command line", () => {
     });
   });
 
-  it("reads admin actions as JSON on stdin and checks them before reaching the sidecar", () => {
+  it("reads admin actions as JSON on stdin and checks them before reaching the switchboard", () => {
     expect(
       run(["admin", "--session=s", "--chat=-1001"], '{"kind":"pin","messageId":4}').out,
     ).toMatchObject({
@@ -582,7 +582,7 @@ describe("ctl command line", () => {
     });
   });
 
-  it("checks formatting, edit and delete-own arguments before reaching the sidecar", () => {
+  it("checks formatting, edit and delete-own arguments before reaching the switchboard", () => {
     expect(
       run(["send", "--session=s", "--format=markdown", "--link-preview=false", "--pin"], "**x**")
         .out,

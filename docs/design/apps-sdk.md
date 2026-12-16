@@ -524,7 +524,7 @@ export function connect(options?: {
   the URL), parses the event stream, reconnects with `Last-Event-ID` and back-off from 1 to 30 s.
 - **Errors** are always `AppError`; failed requests' bodies are `{ "error": { "code", "message",
   "retry_after"? } }`.
-- **Telegram helpers** are thin wrappers over `Telegram.WebApp` and do nothing outside Telegram.
+- **Telegram helpers** are thin runners over `Telegram.WebApp` and do nothing outside Telegram.
 
 ## 7. The server side
 

@@ -1,4 +1,4 @@
-// Test fixture standing in for a sidecar process: takes the bot lock, clears a
+// Test fixture standing in for a switchboard process: takes the bot lock, clears a
 // stale socket, listens, and records its PID once it has won.
 // Usage: node lock-holder.mjs <dir>
 import { appendFileSync } from "node:fs";
@@ -6,7 +6,7 @@ import { rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
 import { detachFromParent } from "../../src/shared/detach.js";
-import { acquireLock, socketIsServing } from "../../src/sidecar/lock.js";
+import { acquireLock, socketIsServing } from "../../src/switchboard/lock.js";
 
 detachFromParent();
 
@@ -16,7 +16,7 @@ const lock = await acquireLock(path.join(dir, "bot.lock"), {
   isServing: () => socketIsServing(socketPath),
 });
 if (lock === undefined) {
-  // Another instance holds the lock: exit cleanly, as a losing sidecar does.
+  // Another instance holds the lock: exit cleanly, as a losing switchboard does.
   process.exit(0);
 }
 appendFileSync(path.join(dir, "winners"), `${process.pid}\n`);

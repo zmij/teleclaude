@@ -9,7 +9,7 @@ import { connectOrStart, type SpawnFn } from "../src/shared/launcher.js";
  * The launcher with a fake spawn: the scoped start through systemd-run, the
  * fallback to a direct start, and an existing scope. No real systemd-run runs.
  */
-describe("starting the sidecar in a systemd scope", () => {
+describe("starting the switchboard in a systemd scope", () => {
   let dir: string;
   let logPath: string;
 
@@ -72,7 +72,7 @@ describe("starting the sidecar in a systemd scope", () => {
     return "connected";
   };
 
-  const command = ["/usr/bin/node", "sidecar.mjs", "--bot", "b"];
+  const command = ["/usr/bin/node", "switchboard.mjs", "--bot", "b"];
 
   it("starts through systemd-run in the scope, with the given environment", async () => {
     const calls: Call[] = [];
@@ -82,7 +82,7 @@ describe("starting the sidecar in a systemd scope", () => {
       command,
       logPath,
       env: { PATH: "/usr/bin" },
-      scopeUnit: "teleclaude-sidecar-b.scope",
+      scopeUnit: "teleclaude-switchboard-b.scope",
       spawn: fakeSpawn(calls, [{ serves: true, exit: 0 }], state),
       timeoutMs: 2000,
     });
@@ -92,7 +92,7 @@ describe("starting the sidecar in a systemd scope", () => {
     expect(calls[0]?.args).toEqual([
       "--user",
       "--scope",
-      "--unit=teleclaude-sidecar-b.scope",
+      "--unit=teleclaude-switchboard-b.scope",
       "--collect",
       "--quiet",
       "--",
@@ -121,7 +121,7 @@ describe("starting the sidecar in a systemd scope", () => {
       connect: connector(state),
       command,
       logPath,
-      scopeUnit: "teleclaude-sidecar-b.scope",
+      scopeUnit: "teleclaude-switchboard-b.scope",
       spawn: fakeSpawn(
         calls,
         [{ error: "spawn systemd-run ENOENT" }, { serves: true, exit: 0 }],
@@ -132,7 +132,7 @@ describe("starting the sidecar in a systemd scope", () => {
     expect(calls.map((call) => call.executable)).toEqual(["systemd-run", "/usr/bin/node"]);
     expect(calls[1]?.args).toEqual(command.slice(1));
     expect(await readFile(logPath, "utf8")).toMatch(
-      /could not start the sidecar in teleclaude-sidecar-b\.scope \(spawn systemd-run ENOENT\); starting it directly/,
+      /could not start the switchboard in teleclaude-switchboard-b\.scope \(spawn systemd-run ENOENT\); starting it directly/,
     );
   });
 
@@ -143,7 +143,7 @@ describe("starting the sidecar in a systemd scope", () => {
       connect: connector(state),
       command,
       logPath,
-      scopeUnit: "teleclaude-sidecar-b.scope",
+      scopeUnit: "teleclaude-switchboard-b.scope",
       spawn: fakeSpawn(
         calls,
         [
@@ -163,10 +163,10 @@ describe("starting the sidecar in a systemd scope", () => {
     );
   });
 
-  it("waits for the sidecar when its scope already exists", async () => {
+  it("waits for the switchboard when its scope already exists", async () => {
     const calls: Call[] = [];
     const state = { serving: false };
-    // Another client's sidecar comes up a little later.
+    // Another client's switchboard comes up a little later.
     setTimeout(() => {
       state.serving = true;
     }, 150);
@@ -174,13 +174,13 @@ describe("starting the sidecar in a systemd scope", () => {
       connect: connector(state),
       command,
       logPath,
-      scopeUnit: "teleclaude-sidecar-b.scope",
+      scopeUnit: "teleclaude-switchboard-b.scope",
       spawn: fakeSpawn(
         calls,
         [
           {
             output:
-              "Failed to start transient scope unit: Unit teleclaude-sidecar-b.scope already exists.\n",
+              "Failed to start transient scope unit: Unit teleclaude-switchboard-b.scope already exists.\n",
             exit: 1,
           },
         ],
@@ -192,7 +192,7 @@ describe("starting the sidecar in a systemd scope", () => {
     expect(calls.map((call) => call.executable)).toEqual(["systemd-run"]);
   });
 
-  it("reports the sidecar's own failure in a scope as before", async () => {
+  it("reports the switchboard's own failure in a scope as before", async () => {
     const calls: Call[] = [];
     const state = { serving: false };
     await expect(
@@ -200,11 +200,11 @@ describe("starting the sidecar in a systemd scope", () => {
         connect: connector(state),
         command,
         logPath,
-        scopeUnit: "teleclaude-sidecar-b.scope",
+        scopeUnit: "teleclaude-switchboard-b.scope",
         spawn: fakeSpawn(calls, [{ output: "config: no bot named b\n", exit: 1 }], state),
         timeoutMs: 2000,
       }),
-    ).rejects.toThrow(/the sidecar exited \(code 1\)/);
+    ).rejects.toThrow(/the switchboard exited \(code 1\)/);
     expect(calls).toHaveLength(1);
   });
 
@@ -212,7 +212,7 @@ describe("starting the sidecar in a systemd scope", () => {
     // An old "already exists" line from an earlier start must not count.
     appendFileSync(
       logPath,
-      "Failed to start transient scope unit: Unit teleclaude-sidecar-b.scope already exists.\n",
+      "Failed to start transient scope unit: Unit teleclaude-switchboard-b.scope already exists.\n",
     );
     const calls: Call[] = [];
     const state = { serving: false };
@@ -221,10 +221,10 @@ describe("starting the sidecar in a systemd scope", () => {
         connect: connector(state),
         command,
         logPath,
-        scopeUnit: "teleclaude-sidecar-b.scope",
+        scopeUnit: "teleclaude-switchboard-b.scope",
         spawn: fakeSpawn(calls, [{ output: "config: no bot named b\n", exit: 1 }], state),
         timeoutMs: 2000,
       }),
-    ).rejects.toThrow(/the sidecar exited/);
+    ).rejects.toThrow(/the switchboard exited/);
   });
 });

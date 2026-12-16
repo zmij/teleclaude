@@ -1,7 +1,7 @@
 /**
  * The custodian (docs/design/credential-custody.md): one process per OS user, outside the
- * sidecar and the wrappers, that holds the user's plans and gives a plan's credentials to the
- * wrapper that launches a harness on it. It listens on a socket in the user's runtime folder
+ * switchboard and the runners, that holds the user's plans and gives a plan's credentials to the
+ * runner that launches a harness on it. It listens on a socket in the user's runtime folder
  * (mode 600, in a folder only the user can enter), so only that user reaches it.
  *
  * It reads `custody.yaml` and the plan's secret at each request: a hand edit counts at once,
@@ -47,7 +47,7 @@ export interface CustodianDeps {
   files: CustodyFiles;
   /** The user it runs as: every custody file must be theirs. */
   uid: number;
-  /** The plugin version it runs from, told to a wrapper that asks. */
+  /** The plugin version it runs from, told to a runner that asks. */
   version: string;
   log(line: string): void;
 }

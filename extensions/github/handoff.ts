@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ExtensionStorage } from "../../src/extension-sdk/index.js";
-import type { GithubHandoff } from "../../src/sidecar/store.js";
+import type { GithubHandoff } from "../../src/switchboard/store.js";
 import { MAX_WATCH_ITEMS } from "./watch.js";
 
 const USER_COLUMNS = [
@@ -37,7 +37,7 @@ export interface HandoffCounts {
 
 /**
  * Imports what the bot's store handed over when GitHub moved here (schema 50,
- * src/sidecar/handoff.ts): sign-ins and the approval audit into the extension's
+ * src/switchboard/handoff.ts): sign-ins and the approval audit into the extension's
  * users database, each repository's cursor and item states into its storage.
  * What the extension already has wins: a row or key there is kept. Throws on a
  * file it can't read, so the file stays for the next start.

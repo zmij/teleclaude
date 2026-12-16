@@ -8,16 +8,16 @@ import { type BudgetFact, budgetSummary, budgetText, parseBudgetFact } from "./b
  *
  * - `os`, `arch`, `osVersion`: from the session's host (ctl runs there).
  * - `harness`: the agent harness and its version, e.g. `claude-code 2.1.341`.
- * - `mode`: `interactive`, `headless` (the teleclaude wrapper) or
+ * - `mode`: `interactive`, `headless` (the teleclaude runner) or
  *   `remote-control`.
  * - `service`: the service manager running it (`systemd`, `launchd`), if any.
  * - `model`: the session's model, as its plugin reports it for attribution.
  * - `capabilities`: what the running instance has at hand (`codex`, `xcode`),
- *   declared in its config (the plugin's `capabilities` option, the wrapper
+ *   declared in its config (the plugin's `capabilities` option, the runner
  *   config's `capabilities:`), never probed.
- * - `via`: how it reaches the sidecar (`local`, `shared-socket`, `ssh`): the
- *   sidecar's own knowledge, never the session's claim.
- * - `reportedAt`: when the sidecar took the report (the attach), ms since epoch.
+ * - `via`: how it reaches the switchboard (`local`, `shared-socket`, `ssh`): the
+ *   switchboard's own knowledge, never the session's claim.
+ * - `reportedAt`: when the switchboard took the report (the attach), ms since epoch.
  *
  * Plus the periodic facts ({@link PeriodicFacts}), each with when it was measured.
  */
@@ -78,7 +78,7 @@ export const SESSION_MODES: readonly SessionMode[] = ["interactive", "headless",
 
 export type SessionVia = "local" | "shared-socket" | "ssh";
 
-/** The facts a session reports itself (`via` is the sidecar's). */
+/** The facts a session reports itself (`via` is the switchboard's). */
 export type ReportedFacts = Pick<
   SessionFacts,
   "os" | "arch" | "osVersion" | "harness" | "mode" | "service" | "model" | "capabilities"
@@ -136,7 +136,7 @@ const REPORTED_KEYS = ["os", "arch", "osVersion", "harness", "mode", "service", 
 /**
  * Validates the facts an attach claims (the identity claim's `facts`): known
  * keys only, each a 1-64 character string; unknown keys are dropped, so a
- * newer plugin's facts don't break an older sidecar. Throws with what is wrong.
+ * newer plugin's facts don't break an older switchboard. Throws with what is wrong.
  */
 export function parseReportedFacts(value: unknown, where = "facts"): ReportedFacts {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -282,7 +282,7 @@ export interface FactSources {
 
 /**
  * The facts a session can know about itself cheaply, without probes: the host
- * from Node, the rest from the environment the harness and the wrapper give
+ * from Node, the rest from the environment the harness and the runner give
  * its processes. Anything not known is left out.
  */
 export function collectFacts(sources: FactSources): ReportedFacts {
@@ -314,7 +314,7 @@ export function collectFacts(sources: FactSources): ReportedFacts {
 }
 
 /**
- * The instance's capabilities: the wrapper's (its config's `capabilities:`,
+ * The instance's capabilities: the runner's (its config's `capabilities:`,
  * given to its session as `TELECLAUDE_CAPABILITIES`) and the plugin's option,
  * together. A malformed name is left out rather than failing the attach.
  */
@@ -353,13 +353,13 @@ function harnessOf(env: FactSources["env"]): string | undefined {
 }
 
 /**
- * How the session runs: the teleclaude wrapper marks its sessions
- * (`TELECLAUDE_WRAPPED=1`); a remote-control session's processes run in
+ * How the session runs: the teleclaude runner marks its sessions
+ * (`TELECLAUDE_RUNNER=1`); a remote-control session's processes run in
  * Claude Code's bridge environment (`CLAUDE_CODE_ENVIRONMENT_KIND=bridge`);
  * any other Claude Code session is interactive.
  */
 function modeOf(env: FactSources["env"]): SessionMode | undefined {
-  if (env.TELECLAUDE_WRAPPED === "1") {
+  if (env.TELECLAUDE_RUNNER === "1") {
     return "headless";
   }
   if (env.CLAUDE_CODE_ENVIRONMENT_KIND === "bridge") {

@@ -115,7 +115,7 @@ describe("the node the launcher names", () => {
   });
 });
 
-describe("the node the wrapper runs again with after updating itself", () => {
+describe("the node the runner runs again with after updating itself", () => {
   const cellar = "/opt/homebrew/Cellar/node/25.2.0/bin/node";
   const upgraded = "/opt/homebrew/Cellar/node/25.3.0/bin/node";
   const fake = (links: Record<string, string>) => ({

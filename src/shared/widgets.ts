@@ -12,7 +12,7 @@ import { checkUnknownKeys } from "./unknown-keys.js";
 
 /**
  * Session-driven widgets (Bot API 10.4): a session writes an HTML layout to a
- * file, the sidecar checks it against Telegram's limits and sends it as a
+ * file, the switchboard checks it against Telegram's limits and sends it as a
  * widget, the session updates its data and answers its requests. The layout
  * and both data strings are opaque here: only their size and encoding are
  * checked, never their meaning.
@@ -40,7 +40,7 @@ export const WIDGET_LIMITS = {
 /** How long Telegram waits for an answer to a widget's request. */
 export const WIDGET_QUERY_TIMEOUT_MS = 15_000;
 
-/** What a session asks the sidecar to do with widgets. */
+/** What a session asks the switchboard to do with widgets. */
 export type WidgetAction =
   | {
       kind: "create";
@@ -70,7 +70,7 @@ export type WidgetAction =
       /** Send it without a notification sound. */
       silent?: boolean;
       /**
-       * The message it replies to: filled in by the sidecar from the request's
+       * The message it replies to: filled in by the switchboard from the request's
        * `reply` (docs/messages.md#replies), never parsed from the action.
        */
       replyTo?: number;
@@ -154,9 +154,9 @@ export interface WidgetQueryEvent {
   data: string;
   /** Who tapped (the viewer). */
   user: SenderRef;
-  /** When the sidecar answers by itself (an empty answer), ms since epoch. */
+  /** When the switchboard answers by itself (an empty answer), ms since epoch. */
   deadline: number;
-  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  /** The session its route names (`session:`), by name; the switchboard routes it there (#225). */
   session?: string;
   /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
   role?: string;

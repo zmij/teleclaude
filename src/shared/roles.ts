@@ -82,7 +82,7 @@ export interface RoleDefinition {
   /**
    * How its holders answer what reaches all of them (its `all` dispatch,
    * `@all:<role>`, a multicast to it): `each` (unset) or `collect`, the
-   * sidecar gathering their answers into one (docs/design/fan-out.md).
+   * switchboard gathering their answers into one (docs/design/fan-out.md).
    */
   response?: RoleResponse;
   /** Unset: the bot's `offline:`. */

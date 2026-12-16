@@ -1,5 +1,5 @@
-/** A fake `claude plugin` CLI for the wrapper's plugin commands: never the real claude. */
-import type { InstalledPlugin, PluginCli } from "../../src/wrapper/harness-commands.js";
+/** A fake `claude plugin` CLI for the runner's plugin commands: never the real claude. */
+import type { InstalledPlugin, PluginCli } from "../../src/runner/harness-commands.js";
 
 /** A plugin on offer as `claude plugin list --json --available` reports it. */
 export interface FakeOffer {

@@ -2,9 +2,9 @@
 
 Status: step 1 built (a runner spawns on the user's request; see [Steps](#steps)), and the first
 part of step 4 (the runner SDK and the GitHub runner part: [Runner
-extensions](wrapper-extensions.md#step-1-as-built)); the rest designed
+extensions](runner-extensions.md#step-1-as-built)); the rest designed
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
-here are the owner's, from the comments on #266. Builds on [the runner](headless-wrapper.md),
+here are the owner's, from the comments on #266. Builds on [the runner](headless-runner.md),
 [Roles](roles.md) and [Extensions](extensions.md). The **runner**, **runner config**, **bot
 config** and the other words are used as defined in the [glossary](../glossary.md).
 
@@ -20,7 +20,7 @@ in Telegram, or asks a session, which helps them spawn.
   supervises its own: headless `claude`, resumed when it exits, its answers in its own topic.
   The switchboard never runs a harness; it carries spawn requests to a runner. "Runner" here is a
   capability a link declares, not a kind of process: today only the runner declares it
-  ([What a runner is, for the switchboard](wrapper-extensions.md#what-a-runner-is-for-the-switchboard)).
+  ([What a runner is, for the switchboard](runner-extensions.md#what-a-runner-is-for-the-switchboard)).
 - **It is the user's act.** A session can help: when the user asks it for a new session ("do this
   big job in another session"), it spawns one with the `spawn` tool. It formulates the first
   message as the user's request, quoting them where it can, and the new session gets it as the
@@ -56,7 +56,7 @@ there is no gate. When no runner is attached, `/spawn` says so.
 
 Superseded by a pre-filled form (one message, every field with a default, a picker per field), as
 the `/spawnw` prototype shows it; its folder step is designed in
-[Runner extensions](wrapper-extensions.md). The wizard as first designed:
+[Runner extensions](runner-extensions.md). The wizard as first designed:
 
 `/spawn` in Telegram is a wizard: each step is a message with a reply keyboard of the choices. The
 steps (to be polished later):
@@ -75,7 +75,7 @@ steps (to be polished later):
 Arguments skip steps: `/spawn transient root` asks only what is left. A request from a session or an
 extension fills in what it knows. With the form, `/spawn <name> [folder]` spawns at once when it is
 clear and opens the form pre-filled when something is missing or unclear; what counts as that is in
-[Runner extensions](wrapper-extensions.md#spawn-with-arguments).
+[Runner extensions](runner-extensions.md#spawn-with-arguments).
 
 ## Naming
 
@@ -119,7 +119,7 @@ folders are removed with the [cleanup commands](#cleanup).
 
 Telling a folder clean is the extensions' runner parts' (the GitHub part's `git status`), so the
 core keeps no Git: without a provider that claims it, a folder is removed only when it is empty
-([Runner extensions](wrapper-extensions.md#cleanup-without-git-in-the-core); built in its step 1).
+([Runner extensions](runner-extensions.md#cleanup-without-git-in-the-core); built in its step 1).
 
 ## Cleanup
 
@@ -176,7 +176,7 @@ part**: a folder provider the runner loads through a small SDK of its own, which
 "worktree" kind and its options, pages its lists, prepares the folder and checks it at cleanup.
 The spawn request carries the provider's spec opaquely (`{kind: "extension", extension: "github",
 spec}`), and the form gets its options through a paged choices exchange on the runner's link. The
-runner's core stays free of Git and GitHub. See [Runner extensions](wrapper-extensions.md).
+runner's core stays free of Git and GitHub. See [Runner extensions](runner-extensions.md).
 
 ## Steps
 
@@ -187,7 +187,7 @@ runner's core stays free of Git and GitHub. See [Runner extensions](wrapper-exte
    `/spawn clean`, `/clear`; continuing an earlier session in a reused folder.
 3. **Streaming several sessions:** the fair share of the chat's rate budget.
 4. **The extension hook:** the SDK call, and the GitHub extension's worktrees, built as
-   [Runner extensions](wrapper-extensions.md#steps) orders it: the runner SDK and the GitHub
+   [Runner extensions](runner-extensions.md#steps) orders it: the runner SDK and the GitHub
    runner part with the extended spawn request (a model, an extension's folder); the paged choices
    exchange and the form; then the form as the bot's built-in `/spawn` (owner only), replacing its
    help text, and the `/spawnw` prototype removed.
@@ -222,7 +222,7 @@ runner's core stays free of Git and GitHub. See [Runner extensions](wrapper-exte
 - **Records:** the runner keeps its spawns in its own state file. On start it revives the
   persistent ones; a transient one ends, and its folder is removed only when the runner made it
   and it is empty or a clean git work tree of its own (nothing uncommitted, unpushed or stashed).
-  Since [Runner extensions](wrapper-extensions.md#step-1-as-built), step 1, the clean check is the
+  Since [Runner extensions](runner-extensions.md#step-1-as-built), step 1, the clean check is the
   GitHub extension's runner part's, and without it only an empty folder is removed.
 - An update waits until every session of the runner is idle.
 

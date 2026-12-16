@@ -1,24 +1,24 @@
 /**
  * Spawning sessions (docs/design/spawning.md): the owner asks for a new
- * interactive session from Telegram, the sidecar carries the request to a
- * wrapper, and the wrapper starts and supervises it. Sessions take no part.
- * The types the sidecar and the wrapper share, and the pure checks on them.
+ * interactive session from Telegram, the switchboard carries the request to a
+ * runner, and the runner starts and supervises it. Sessions take no part.
+ * The types the switchboard and the runner share, and the pure checks on them.
  */
 
 import { ROLE_NAME } from "./roles.js";
 
 /** Where a spawned session runs. */
 export type SpawnFolder =
-  /** The wrapper's own folder. */
+  /** The runner's own folder. */
   | { kind: "same" }
-  /** A new folder under the wrapper's spawn root, named after the session. */
+  /** A new folder under the runner's spawn root, named after the session. */
   | { kind: "root" }
   /** An existing folder, named by its absolute path. */
   | { kind: "path"; path: string }
   /**
-   * A folder an extension's wrapper part makes or picks (docs/design/wrapper-extensions.md):
-   * `spec` is opaque to the sidecar and the wrapper's core, and checked by the provider.
-   * Only to a wrapper that declared {@link SPAWN_PROTOCOL}.
+   * A folder an extension's runner part makes or picks (docs/design/runner-extensions.md):
+   * `spec` is opaque to the switchboard and the runner's core, and checked by the provider.
+   * Only to a runner that declared {@link SPAWN_PROTOCOL}.
    */
   | { kind: "extension"; extension: string; spec: unknown };
 
@@ -32,14 +32,14 @@ export const MAX_FOLDER_SPEC = 4096;
 export const SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
 
 /**
- * The spawn protocol a wrapper declares in `wrap` when it takes the extended
- * request (an extension's folder, a model). The sidecar sends neither to a
- * wrapper without it.
+ * The spawn protocol a runner declares in `runner` when it takes the extended
+ * request (an extension's folder, a model). The switchboard sends neither to a
+ * runner without it.
  */
 export const SPAWN_PROTOCOL = 2;
 
 export const SPAWN_LIFETIMES = ["persistent", "transient"] as const;
-/** Persistent: revived when its wrapper restarts, until ended. Transient: not revived. */
+/** Persistent: revived when its runner restarts, until ended. Transient: not revived. */
 export type SpawnLifetime = (typeof SPAWN_LIFETIMES)[number];
 
 /** A spawned session's name: also its topic's and its folder's under the root. */
@@ -48,30 +48,30 @@ export const SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** The longest first message a spawn takes. */
 export const MAX_SPAWN_MESSAGE = 16_000;
 
-/** How long the sidecar waits for the wrapper's answer to a spawn request. */
+/** How long the switchboard waits for the runner's answer to a spawn request. */
 export const SPAWN_ANSWER_MS = 30_000;
 
 /** The same, for a spawn into an extension's folder: it may need a fetch. */
 export const SPAWN_EXTENSION_ANSWER_MS = 120_000;
 
-/** What a spawn asks for; what the request leaves out, the wrapper decides. */
+/** What a spawn asks for; what the request leaves out, the runner decides. */
 export interface SpawnSpec {
   folder: SpawnFolder;
-  /** The session's name; else one the wrapper makes up (from the message, or spawn-N). */
+  /** The session's name; else one the runner makes up (from the message, or spawn-N). */
   name?: string;
-  /** Its roles on the wrapper's own bot; else the wrapper's own session's. */
+  /** Its roles on the runner's own bot; else the runner's own session's. */
   roles?: string[];
   /** Its first input: the owner's words, passed as they are. */
   message?: string;
-  /** Else the wrapper config's `spawn.default` (persistent unless it says otherwise). */
+  /** Else the runner config's `spawn.default` (persistent unless it says otherwise). */
   lifetime?: SpawnLifetime;
-  /** claude's `--model` for this session only; else the wrapper's. */
+  /** claude's `--model` for this session only; else the runner's. */
   model?: string;
 }
 
 /**
- * A spawn request the sidecar carries to a wrapper, on one of its links. The
- * wrapper answers with `spawn-answer` (the same `request`) before the deadline.
+ * A spawn request the switchboard carries to a runner, on one of its links. The
+ * runner answers with `spawn-answer` (the same `request`) before the deadline.
  */
 export interface SpawnEvent {
   type: "spawn";
@@ -81,14 +81,14 @@ export interface SpawnEvent {
   deadline: number;
 }
 
-/** What a spawn started: the wrapper's answer, passed back to the owner. */
+/** What a spawn started: the runner's answer, passed back to the owner. */
 export interface SpawnResult {
   name: string;
   /** The folder it runs in. */
   folder: string;
   lifetime: SpawnLifetime;
-  /** The wrapped session whose wrapper took it. */
-  wrapper: string;
+  /** The runner session whose runner took it. */
+  runner: string;
   /** What an extension's folder is, in its provider's words ("worktree on feat/292"). */
   label?: string;
 }
@@ -215,13 +215,13 @@ export function parseSpawnSpec(value: unknown): SpawnSpec {
   };
 }
 
-/** Whether a spec needs a wrapper that declared {@link SPAWN_PROTOCOL}: an extension's folder or a model. */
+/** Whether a spec needs a runner that declared {@link SPAWN_PROTOCOL}: an extension's folder or a model. */
 export function needsSpawnProtocol(spec: SpawnSpec): boolean {
   return spec.folder.kind === "extension" || spec.model !== undefined;
 }
 
-/** A wrapper's spawn answer off the wire, without the wrapper (the sidecar knows it). */
-export function parseSpawnStarted(value: unknown): Omit<SpawnResult, "wrapper"> {
+/** A runner's spawn answer off the wire, without the runner (the switchboard knows it). */
+export function parseSpawnStarted(value: unknown): Omit<SpawnResult, "runner"> {
   const result = record(value, "started");
   const { name, folder } = result;
   if (typeof name !== "string" || !SPAWN_NAME.test(name)) {
@@ -244,7 +244,7 @@ export function parseSpawnStarted(value: unknown): Omit<SpawnResult, "wrapper"> 
   return { name, folder, lifetime, ...(typeof label === "string" && { label }) };
 }
 
-/** A folder a session runs in, as wrappers report it (absolute, through symbolic links). */
+/** A folder a session runs in, as runners report it (absolute, through symbolic links). */
 export interface BusyFolder {
   /** The session's name. */
   name: string;
@@ -252,22 +252,22 @@ export interface BusyFolder {
 }
 
 /**
- * What one wrapper process reports of its busy folders, on each of its links
- * (docs/design/wrapper-extensions.md#busy-folders-across-runners): `instance`
- * tells its links apart from another wrapper's, `seq` orders its reports.
+ * What one runner process reports of its busy folders, on each of its links
+ * (docs/design/runner-extensions.md#busy-folders-across-runners): `instance`
+ * tells its links apart from another runner's, `seq` orders its reports.
  */
 export interface BusyReport {
   instance: string;
-  /** Its own session's name, which the other wrappers' lists show. */
-  wrapper: string;
+  /** Its own session's name, which the other runners' lists show. */
+  runner: string;
   seq: number;
   folders: BusyFolder[];
 }
 
-/** Another wrapper's busy folder, as the sidecar passes it on. */
+/** Another runner's busy folder, as the switchboard passes it on. */
 export interface OtherBusyFolder extends BusyFolder {
-  /** The wrapper whose session it is (its own session's name). */
-  wrapper: string;
+  /** The runner whose session it is (its own session's name). */
+  runner: string;
 }
 
 /** The most folders one report carries. */
@@ -276,12 +276,12 @@ export const MAX_BUSY_FOLDERS = 256;
 /** A busy report off the wire; throws with the reason when it is not one. */
 export function parseBusyReport(value: unknown): BusyReport {
   const report = record(value, "busy");
-  const { instance, wrapper, seq, folders } = report;
+  const { instance, runner, seq, folders } = report;
   if (typeof instance !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(instance)) {
     throw new Error("busy.instance must be an id");
   }
-  if (typeof wrapper !== "string" || wrapper.trim() === "" || wrapper.length > 128) {
-    throw new Error("busy.wrapper must be a session's name");
+  if (typeof runner !== "string" || runner.trim() === "" || runner.length > 128) {
+    throw new Error("busy.runner must be a session's name");
   }
   if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) {
     throw new Error("busy.seq must be a whole number");
@@ -291,7 +291,7 @@ export function parseBusyReport(value: unknown): BusyReport {
   }
   return {
     instance,
-    wrapper,
+    runner,
     seq,
     folders: folders.map((item) => {
       const entry = record(item, "busy.folders[]");
@@ -309,14 +309,14 @@ export function parseBusyReport(value: unknown): BusyReport {
   };
 }
 
-/** A wrapper part a wrapper runs, as `wrap` reports it. */
-export interface WrapperExtensionInfo {
+/** A runner part a runner runs, as `runner` reports it. */
+export interface RunnerExtensionInfo {
   name: string;
   version: number;
 }
 
-/** The wrapper parts off the wire. */
-export function parseWrapperExtensions(value: unknown): WrapperExtensionInfo[] {
+/** The runner parts off the wire. */
+export function parseRunnerExtensions(value: unknown): RunnerExtensionInfo[] {
   if (!Array.isArray(value) || value.length > 32) {
     throw new Error("extensions must be a list (up to 32)");
   }
@@ -336,8 +336,8 @@ export function parseWrapperExtensions(value: unknown): WrapperExtensionInfo[] {
 }
 
 /**
- * A provider's models as a wrapper offers them for spawns (discovered live,
- * filtered by its `spawn.models`): what `wrap` and `spawn-models` carry, and
+ * A provider's models as a runner offers them for spawns (discovered live,
+ * filtered by its `spawn.models`): what `runner` and `spawn-models` carry, and
  * what the spawn form (step 2) shows.
  */
 export interface ProviderModels {
@@ -350,12 +350,12 @@ export interface ProviderModels {
   fallback?: true;
 }
 
-/** Bounds on a wrapper's model list. */
+/** Bounds on a runner's model list. */
 export const MAX_MODEL_PROVIDERS = 8;
 export const MAX_PROVIDER_MODELS = 64;
 export const MAX_MODELS_REASON = 200;
 
-/** A wrapper's model list off the wire; throws with the reason when it is not one. */
+/** A runner's model list off the wire; throws with the reason when it is not one. */
 export function parseProviderModels(value: unknown): ProviderModels[] {
   if (!Array.isArray(value) || value.length > MAX_MODEL_PROVIDERS) {
     throw new Error(`models must be a list (up to ${MAX_MODEL_PROVIDERS} providers)`);

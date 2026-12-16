@@ -1,13 +1,13 @@
 /**
  * Bot commands handled by code (#165): a command whose `handler` is a program
- * the sidecar runs, in its own process, for each call. The program reads the
- * call as the first line of its standard input and talks back to the sidecar
+ * the switchboard runs, in its own process, for each call. The program reads the
+ * call as the first line of its standard input and talks back to the switchboard
  * over the same pipes, one JSON object per line (the command SDK wraps this;
  * docs/commands.md documents the wire for other languages).
  *
  * The handler is code the user chose to run, so it runs as the user. Its
  * inputs are Telegram messages: untrusted data, never put through a shell by
- * the sidecar. What it may reach is scoped to the call: the chat it came
+ * the switchboard. What it may reach is scoped to the call: the chat it came
  * from, the command's own storage, and the models through `push`.
  */
 
@@ -27,7 +27,7 @@ export interface CodeHandler {
   type: "code";
   /** The folder the program runs in (absolute). */
   dir: string;
-  /** The program, relative to `dir`: `.mjs`, `.js` or `.cjs` run with the sidecar's Node; anything else must be executable. */
+  /** The program, relative to `dir`: `.mjs`, `.js` or `.cjs` run with the switchboard's Node; anything else must be executable. */
   run: string;
   /** Extra arguments, passed as they are (never through a shell). */
   args: string[];

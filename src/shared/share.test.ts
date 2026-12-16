@@ -112,19 +112,19 @@ describe("share: and remote: in the config", () => {
     expect(isTrustedUser(["alice"], "bob", "box")).toBe(false);
   });
 
-  it("reads a remote bot: no token, its sidecar's socket, its wrapper settings", () => {
+  it("reads a remote bot: no token, its switchboard's socket, its runner settings", () => {
     const config = parseConfig(
       [
         "telegram:",
         "  tcl:",
         "    remote: { socket: /srv/teleclaude/tcl.sock }",
-        "    wrapper: { progress: none }",
+        "    runner: { progress: none }",
       ].join("\n"),
     );
     const bot = config.bots.get("tcl");
     expect(bot?.remote).toEqual({ socket: "/srv/teleclaude/tcl.sock" });
     expect(bot?.token.reveal()).toBe("");
-    expect(bot?.wrapper?.progress).toBe("none");
+    expect(bot?.runner?.progress).toBe("none");
     expect(resolveBot(config, { env: {} }).name).toBe("tcl");
   });
 
@@ -179,7 +179,7 @@ describe("shareDirProblems", () => {
         foundGroup: "zmij",
       }),
     ).toEqual([
-      "belongs to another user (uid 11, not the sidecar's uid 10; the sidecar's user must own it)",
+      "belongs to another user (uid 11, not the switchboard's uid 10; the switchboard's user must own it)",
       "belongs to another group (zmij (21), not teleclaude (20))",
     ]);
     expect(shareDirProblems({ ...facts, gid: 21 }, 10, 20)).toEqual([
@@ -244,7 +244,7 @@ describe("the contents requests", () => {
   });
 });
 
-describe("doctor on a shared sidecar", () => {
+describe("doctor on a shared switchboard", () => {
   let dir: string;
   const uid = process.getuid?.() ?? 0;
 
@@ -279,7 +279,7 @@ describe("doctor on a shared sidecar", () => {
     };
   }
 
-  it("checks the owner's group, folder and listening sidecar", async () => {
+  it("checks the owner's group, folder and listening switchboard", async () => {
     const shared = path.join(dir, "shared");
     await mkdir(shared);
     await chmod(shared, 0o1770);
@@ -330,10 +330,10 @@ describe("doctor on a shared sidecar", () => {
     const closed = await runDoctor(
       await deps(config, { share: { canConnect: async () => false } }),
     );
-    expect(closed.checks.find((check) => check.name === "remote sidecar")).toMatchObject({
+    expect(closed.checks.find((check) => check.name === "remote switchboard")).toMatchObject({
       status: "fail",
     });
-    expect(closed.checks.some((check) => check.name === "sidecar")).toBe(false);
+    expect(closed.checks.some((check) => check.name === "switchboard")).toBe(false);
     const fine = await runDoctor(
       await deps(config, {
         share: { canConnect: async () => true },
@@ -342,7 +342,7 @@ describe("doctor on a shared sidecar", () => {
         }),
       }),
     );
-    expect(fine.checks.find((check) => check.name === "remote sidecar")?.detail).toMatch(
+    expect(fine.checks.find((check) => check.name === "remote switchboard")?.detail).toMatch(
       /as alice, teleclaude 0\.1\.60/,
     );
   });

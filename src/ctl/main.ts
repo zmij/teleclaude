@@ -2,11 +2,11 @@
 // `{"ok":true,...}` or `{"ok":false,"error":...,"message":...}`.
 //
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
-//       (attach --if-unattached: after a sidecar restart; attach --resume: after the session's own
+//       (attach --if-unattached: after a switchboard restart; attach --resume: after the session's own
 //        restart, only when the bot's latest attachment is this session's dropped one; its reply
 //        carries the runtime settings the session recorded)
 //       attach [--name <name>] [--takeover]: presents the session identity stored for this bot,
-//       project and name (or none: the sidecar makes one), and stores what the sidecar answers;
+//       project and name (or none: the switchboard makes one), and stores what the switchboard answers;
 //       --takeover replaces a live harness attached under the same identity (#225);
 //       --roles=<a,b> the session's roles on the bot (docs/design/roles.md; empty: cleared, the
 //       bot's default), as its plugin kept them from a person's command, or with --roles-from=launch as
@@ -35,7 +35,7 @@
 //       runtime settings, recorded for a resume after its restart)
 //   node ctl.mjs health [--session <id>] [--bot <name>]   (exit 0 ok, 1 degraded, 2 down)
 //   node ctl.mjs metrics [--bot <name>] [--format json|prometheus]   (a metrics snapshot)
-//   node ctl.mjs doctor [--bot <name>]   (local checks with fix hints; starts no sidecar;
+//   node ctl.mjs doctor [--bot <name>]   (local checks with fix hints; starts no switchboard;
 //       exit 0 pass, 1 warn, 2 fail)
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]
@@ -69,7 +69,7 @@
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
 //   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
 //   node ctl.mjs resumable --session <id>   (bots whose latest attachment is this session's and
-//       dropped, read from their stores without starting a sidecar; attach them with --resume)
+//       dropped, read from their stores without starting a switchboard; attach them with --resume)
 //   node ctl.mjs delegate-settings [--project <dir>] [--bot <name>] [--project-file <path> < text]
 //       (model, mode, instructions; the project file's text, as the plugin read it, on stdin)
 //   node ctl.mjs history|history-count --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
@@ -103,9 +103,9 @@
 //       [--to-user <id> [--reply-to-ephemeral <id>]] [--reply-to-message <id>|latest|none]
 //       < {"files":[{"path":"/abs/file.png","kind":"photo"}],"caption":"…","silent":false,"spoiler":false,
 //          "buttons":[[{"text":"Looks good","label":"ok"}]],"once":true}
-//   node ctl.mjs transcription status|install|uninstall|models [--bot <name>]   (no sidecar needed)
+//   node ctl.mjs transcription status|install|uninstall|models [--bot <name>]   (no switchboard needed)
 //   node ctl.mjs transcription download|remove-model --model=<name> [--bot <name>]
-//   node ctl.mjs restart [--session <id>] [--bot <name>]   (stops the sidecar; the bridge starts a new one)
+//   node ctl.mjs restart [--session <id>] [--bot <name>]   (stops the switchboard; the bridge starts a new one)
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 //   node ctl.mjs access --session <id> [--bot <name>] [--action=list|allow|revoke]
@@ -118,7 +118,7 @@
 //       the session's changes with the JSON list of {tag, watch?} on stdin)
 //   node ctl.mjs apps --session <id> [--bot <name>]  < apps action (JSON, such as
 //       {"kind":"publish","dir":"/abs/app"} | {"kind":"link","app":"cats"} | {"kind":"list"};
-//       see src/shared/apps.ts; entry links are sent by the sidecar, never printed)
+//       see src/shared/apps.ts; entry links are sent by the switchboard, never printed)
 //   node ctl.mjs topic-watches --session <id> [--bot <name>] [--set]   (watched forum topics;
 //       --set replaces the session's with the JSON list of {chat, topic, route, ...} on stdin)
 //   node ctl.mjs all-watch --session <id> [--bot <name>] [--action=list|add|remove] [--chat=<id>]
@@ -148,7 +148,7 @@ import {
   stableNodePath,
   wellKnownNodeDirs,
 } from "../shared/cli-launcher.js";
-import { type Reply, type SidecarConnection, SidecarError } from "../shared/client.js";
+import { type Reply, type SwitchboardConnection, SwitchboardError } from "../shared/client.js";
 import { parseCommandAnswer } from "../shared/code-commands.js";
 import {
   type BotConfig,
@@ -169,7 +169,7 @@ import {
   sessionFiles,
   uploadFile,
 } from "../shared/contents.js";
-import { doctorExitCode, runDoctor, type SidecarAnswers } from "../shared/doctor.js";
+import { doctorExitCode, runDoctor, type SwitchboardAnswers } from "../shared/doctor.js";
 import {
   type LinkPreview,
   parseLinkPreview,
@@ -210,18 +210,18 @@ import {
   type UsageRange,
 } from "../shared/protocol.js";
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
-import { RestartError, restartSidecar } from "../shared/restart.js";
+import { RestartError, restartSwitchboard } from "../shared/restart.js";
 import { parseRoleList } from "../shared/roles.js";
 import { collectFacts, factLines, factsSummary } from "../shared/session-facts.js";
+import { parseSpawnSpec } from "../shared/spawn.js";
+import { parseStickersAction } from "../shared/stickers.js";
 import {
   connectToBot,
   delegateSettings,
   listBots,
   resolveTarget,
   widgetSettings,
-} from "../shared/sidecar.js";
-import { parseSpawnSpec } from "../shared/spawn.js";
-import { parseStickersAction } from "../shared/stickers.js";
+} from "../shared/switchboard.js";
 import { defaultTelemetryDir } from "../shared/telemetry/files.js";
 import { renderPrometheus } from "../shared/telemetry/metrics.js";
 import {
@@ -235,9 +235,9 @@ import {
 import { formatUsage } from "../shared/usage.js";
 import { pluginRoot, readBuild } from "../shared/version.js";
 import { parseWidgetAction } from "../shared/widgets.js";
-import { healthExitCode } from "../sidecar/health.js";
-import { readResumable } from "../sidecar/session-store.js";
-import { dataDir, storePath } from "../sidecar/store.js";
+import { healthExitCode } from "../switchboard/health.js";
+import { readResumable } from "../switchboard/session-store.js";
+import { dataDir, storePath } from "../switchboard/store.js";
 import { normaliseFlags } from "./args.js";
 
 const options = {
@@ -339,10 +339,10 @@ const options = {
   deadline: { type: "string" },
   // hand-off: the hand-off a session-message named (its files; fetched here from another host).
   "hand-off": { type: "string" },
-  // spawn: the wrapped session whose wrapper starts it, where it runs (same, root, an
+  // spawn: the runner session whose runner starts it, where it runs (same, root, an
   // absolute path, or extension: --extension names it and --folder-spec gives its spec as JSON)
   // and whether it is revived (persistent or transient); --name, --roles and --model too.
-  wrapper: { type: "string" },
+  runner: { type: "string" },
   folder: { type: "string" },
   "folder-spec": { type: "string" },
   lifetime: { type: "string" },
@@ -425,7 +425,7 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** `--format`, `--link-preview` and `--pin`, checked again by the sidecar. */
+/** `--format`, `--link-preview` and `--pin`, checked again by the switchboard. */
 function formatOptions(): { format?: TextFormat; linkPreview?: LinkPreview; pin?: true } {
   const format = values.format;
   if (format !== undefined && !TEXT_FORMATS.includes(format as TextFormat)) {
@@ -449,7 +449,7 @@ function formatOptions(): { format?: TextFormat; linkPreview?: LinkPreview; pin?
   };
 }
 
-/** `--buttons` (JSON rows), `--once` and `--who`, checked here and again by the sidecar. */
+/** `--buttons` (JSON rows), `--once` and `--who`, checked here and again by the switchboard. */
 function buttonOptions(): { buttons?: ButtonRows; once?: true; who?: ButtonWho } {
   if (values.buttons === undefined) {
     if (values.once === true) {
@@ -536,7 +536,7 @@ function projectFileName(): string {
 
 /**
  * `--meter`: what the session spent since its previous metered request, as
- * the plugin measured it (JSON), added to any request; the sidecar checks it.
+ * the plugin measured it (JSON), added to any request; the switchboard checks it.
  */
 function withMeter(body: RequestBody): RequestBody {
   if (values.meter === undefined) {
@@ -582,7 +582,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.leads !== undefined &&
           values.leads !== "" && { leads: parseRoleList(values.leads) }),
         ...(values.model !== undefined && values.model !== "" && { model: values.model }),
-        // What this build's plugin does with the sidecar's events (it receives hand-offs).
+        // What this build's plugin does with the switchboard's events (it receives hand-offs).
         features: [...SESSION_FEATURES],
       };
     case "session-model":
@@ -649,7 +649,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       } catch {
         throw new Error("tags --set reads a JSON list of overrides on stdin");
       }
-      // The sidecar validates them.
+      // The switchboard validates them.
       return { type: "tags", sessionId, overrides } as RequestBody;
     }
     case "topic-watches": {
@@ -662,7 +662,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       } catch {
         throw new Error("topic-watches --set reads a JSON list of watches on stdin");
       }
-      // The sidecar validates them.
+      // The switchboard validates them.
       return { type: "topic-watches", sessionId, watches } as RequestBody;
     }
     case "extensions":
@@ -705,7 +705,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         line: values.line ?? "",
       };
     case "managed-bots": {
-      // The whole ask comes as JSON on stdin (commands are a list); the sidecar validates it.
+      // The whole ask comes as JSON on stdin (commands are a list); the switchboard validates it.
       let ask: unknown;
       try {
         ask = JSON.parse(await readStdin());
@@ -718,7 +718,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { ...(ask as object), type: "bots", sessionId } as RequestBody;
     }
     case "access":
-      // The sidecar validates the values.
+      // The switchboard validates the values.
       return {
         type: "access",
         sessionId,
@@ -728,7 +728,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.scope !== undefined && { scope: values.scope }),
       } as RequestBody;
     case "all-watch": {
-      // The sidecar validates the values.
+      // The switchboard validates the values.
       const chatId = integer("chat", values.chat);
       return {
         type: "all-watch",
@@ -738,7 +738,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       } as RequestBody;
     }
     case "inline":
-      // The sidecar validates the values.
+      // The switchboard validates the values.
       return {
         type: "inline",
         sessionId,
@@ -752,7 +752,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       } catch {
         throw new Error("settings reads a JSON object on stdin");
       }
-      // The sidecar validates it.
+      // The switchboard validates it.
       return { type: "settings", sessionId, settings } as RequestBody;
     }
     case "limits": {
@@ -765,7 +765,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       if (typeof reading !== "object" || reading === null || Array.isArray(reading)) {
         throw new Error("limits reads a JSON object on stdin");
       }
-      // The sidecar validates it.
+      // The switchboard validates it.
       return { ...reading, type: "limits", sessionId } as RequestBody;
     }
     case "commands": {
@@ -905,7 +905,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       }
       const chatId = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
-      // The sidecar validates the files, caption and flags.
+      // The switchboard validates the files, caption and flags.
       return {
         ...body,
         type: "send-media",
@@ -1108,14 +1108,14 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { type: "hand-off", sessionId, handOff };
     }
     case "spawn": {
-      // A new session, started by a wrapper (docs/design/spawning.md); its first message on stdin.
+      // A new session, started by a runner (docs/design/spawning.md); its first message on stdin.
       const message = await readStdin();
       const where = values.folder ?? "root";
       let folder: unknown;
       if (where === "same" || where === "root") {
         folder = { kind: where };
       } else if (where === "extension") {
-        // An extension's folder (docs/design/wrapper-extensions.md): its spec, opaque here.
+        // An extension's folder (docs/design/runner-extensions.md): its spec, opaque here.
         if (values.extension === undefined || values["folder-spec"] === undefined) {
           throw new Error("--folder=extension needs --extension and --folder-spec (JSON)");
         }
@@ -1132,7 +1132,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return {
         type: "spawn",
         sessionId,
-        ...(values.wrapper !== undefined && { wrapper: values.wrapper }),
+        ...(values.runner !== undefined && { runner: values.runner }),
         spec: parseSpawnSpec({
           folder,
           ...(values.name !== undefined && { name: values.name }),
@@ -1151,7 +1151,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { type: "handoff", sessionId, from: values["from-session"], to: values.target };
     }
     case "welcome-post": {
-      // A helper's welcome for a join the sidecar handed over; the text on stdin.
+      // A helper's welcome for a join the switchboard handed over; the text on stdin.
       const text = await readStdin();
       const welcomeId = integer("welcome", values.welcome);
       if (welcomeId === undefined) {
@@ -1262,7 +1262,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         throw new Error("edit reads a JSON object on stdin");
       }
       const chatId = integer("chat", values.chat);
-      // The sidecar validates the fields.
+      // The switchboard validates the fields.
       return {
         ...(body as Record<string, unknown>),
         type: "edit",
@@ -1402,7 +1402,7 @@ const TRANSCRIPTION_ACTIONS = [
  * The managed transcription environment of the resolved bot: status, install
  * (progress as `{"progress": ...}` lines before the result), uninstall, and
  * its models (list, download one more, remove one that isn't configured).
- * Needs no running sidecar and no Telegram.
+ * Needs no running switchboard and no Telegram.
  */
 async function transcription(action: string): Promise<number> {
   const config = await loadClientConfig();
@@ -1418,7 +1418,7 @@ async function transcription(action: string): Promise<number> {
   }
   if (bot.remote !== undefined) {
     throw new Error(
-      `${bot.name}'s sidecar is another user's: its transcription is theirs to set up`,
+      `${bot.name}'s switchboard is another user's: its transcription is theirs to set up`,
     );
   }
   const settings = bot.transcribe;
@@ -1510,10 +1510,10 @@ async function identityClaim(bot: string): Promise<IdentityClaimInput> {
 
 /**
  * The configured bots this session may attach to again by itself: their
- * stores, read without starting a sidecar, say its attachment dropped and is
+ * stores, read without starting a switchboard, say its attachment dropped and is
  * still the latest (no deliberate detach, no takeover since). Other OS
  * users' bots, whose stores are not readable here, are listed when this
- * session has an identity on them: their sidecars decide on attach.
+ * session has an identity on them: their switchboards decide on attach.
  */
 async function resumableBots(sessionId: string): Promise<ResumableBot[]> {
   const config = await loadClientConfig();
@@ -1547,11 +1547,11 @@ async function resumableBots(sessionId: string): Promise<ResumableBot[]> {
 }
 
 /**
- * A bot's running sidecar, asked for its status, health and bot (getMe);
+ * A bot's running switchboard, asked for its status, health and bot (getMe);
  * undefined when none runs. Never starts one.
  */
-async function askSidecar(bot: BotConfig): Promise<SidecarAnswers | undefined> {
-  let connection: SidecarConnection;
+async function askSwitchboard(bot: BotConfig): Promise<SwitchboardAnswers | undefined> {
+  let connection: SwitchboardConnection;
   try {
     connection = await connectToBot(bot);
   } catch (error) {
@@ -1563,7 +1563,7 @@ async function askSidecar(bot: BotConfig): Promise<SidecarAnswers | undefined> {
   }
   try {
     const sessionId = values.session || "ctl";
-    const answers: SidecarAnswers = {};
+    const answers: SwitchboardAnswers = {};
     const status = await connection.request({ type: "status", sessionId });
     if (status.status !== undefined) {
       answers.status = status.status;
@@ -1574,7 +1574,7 @@ async function askSidecar(bot: BotConfig): Promise<SidecarAnswers | undefined> {
         answers.health = health.health;
       }
     } catch {
-      // An older sidecar may not report its health: the status still counts.
+      // An older switchboard may not report its health: the status still counts.
     }
     try {
       const info = await connection.request({ type: "info", sessionId });
@@ -1602,7 +1602,7 @@ async function doctor(): Promise<number> {
     dataDir: dataDir(),
     telemetryDir: (bot) => bot.telemetry.dir ?? defaultTelemetryDir(),
     startupLog: path.join(homedir(), ".local", "state", "teleclaude", "plugin-start.log"),
-    ask: askSidecar,
+    ask: askSwitchboard,
     transcription: (bot) => envStatus(bot.transcribe),
     now: Date.now,
     ...(uid !== undefined && { uid }),
@@ -1656,13 +1656,15 @@ async function main(): Promise<number> {
         error: "restart-failed",
         message:
           target.bot.remote.ssh !== undefined
-            ? `${target.bot.name}'s sidecar runs on another host (${target.bot.remote.ssh.destination}): restart it there`
-            : `${target.bot.name}'s sidecar is another user's: only they restart it`,
+            ? `${target.bot.name}'s switchboard runs on another host (${target.bot.remote.ssh.destination}): restart it there`
+            : `${target.bot.name}'s switchboard is another user's: only they restart it`,
       });
       return 1;
     }
     try {
-      const outcome = await restartSidecar(target.paths, { sessionId: values.session || "ctl" });
+      const outcome = await restartSwitchboard(target.paths, {
+        sessionId: values.session || "ctl",
+      });
       print({ ok: true, bot: target.bot.name, ...outcome });
       return 0;
     } catch (error) {
@@ -1710,17 +1712,17 @@ async function main(): Promise<number> {
     body = { ...body, ...(stored !== undefined && { identity: stored }) };
   }
 
-  let connection: SidecarConnection;
+  let connection: SwitchboardConnection;
   try {
     connection = await connectToBot(target.bot);
   } catch (error) {
-    if (error instanceof SidecarError) {
+    if (error instanceof SwitchboardError) {
       // The shared socket answered but refused this user.
       print({ ok: false, error: error.code, message: error.message });
       return 1;
     }
     if (verb === "forget") {
-      // No sidecar to tell: the stored identity goes anyway, and the next attach makes a new one.
+      // No switchboard to tell: the stored identity goes anyway, and the next attach makes a new one.
       await deleteIdentity(identityAt);
       print({ ok: true, bot: target.bot.name, running: false, forgotten: false });
       return 0;
@@ -1740,7 +1742,7 @@ async function main(): Promise<number> {
         running: false,
         health: {
           status: "down",
-          checks: [{ name: "sidecar", status: "down", detail: "no sidecar is running" }],
+          checks: [{ name: "switchboard", status: "down", detail: "no switchboard is running" }],
         },
       });
       return healthExitCode("down");
@@ -1748,12 +1750,12 @@ async function main(): Promise<number> {
     print({
       ok: false,
       error: "not-running",
-      message: `no sidecar is running for bot ${target.bot.name}; is the session's bridge up?`,
+      message: `no switchboard is running for bot ${target.bot.name}; is the session's bridge up?`,
     });
     return 1;
   }
   try {
-    // Another user's sidecar opens only files this user's mode bits let it
+    // Another user's switchboard opens only files this user's mode bits let it
     // read (and none from another host): the rest travel as contents.
     const downloadDir = body.type === "download" ? body.dir : undefined;
     const original = body;
@@ -1765,11 +1767,11 @@ async function main(): Promise<number> {
     try {
       reply = await connection.request(body);
     } catch (error) {
-      // A path the sidecar wouldn't open (its own user can't read it, say): send the bytes.
+      // A path the switchboard wouldn't open (its own user can't read it, say): send the bytes.
       if (
         !sameHost ||
         (body.type !== "send-media" && body.type !== "session-send") ||
-        !(error instanceof SidecarError) ||
+        !(error instanceof SwitchboardError) ||
         error.code !== "not-shared"
       ) {
         throw error;
@@ -1789,7 +1791,7 @@ async function main(): Promise<number> {
       };
     }
     if (target.bot.remote?.ssh !== undefined && reply.handOff !== undefined) {
-      // The sidecar's copies are on another host: their contents come here, into the project's inbox.
+      // The switchboard's copies are on another host: their contents come here, into the project's inbox.
       reply.handOff = await fetchHandOff(
         connection,
         body.sessionId,
@@ -1844,7 +1846,7 @@ async function main(): Promise<number> {
     // health exits 0 ok, 1 degraded, 2 down, for scripts.
     return reply.health === undefined ? 0 : healthExitCode(reply.health.status);
   } catch (error) {
-    if (error instanceof SidecarError) {
+    if (error instanceof SwitchboardError) {
       print({ ok: false, error: error.code, message: error.message });
       return 1;
     }
@@ -1855,13 +1857,13 @@ async function main(): Promise<number> {
 }
 
 /**
- * A request for another user's sidecar, with files as contents: a download
+ * A request for another user's switchboard, with files as contents: a download
  * asks for them (its folder is checked here), a send uploads its files first.
- * On the sidecar's own host (`sameHost`) a file others may read by its mode
- * bits goes as its path, which the sidecar opens itself; the rest is uploaded.
+ * On the switchboard's own host (`sameHost`) a file others may read by its mode
+ * bits goes as its path, which the switchboard opens itself; the rest is uploaded.
  */
 async function asContents(
-  connection: SidecarConnection,
+  connection: SwitchboardConnection,
   body: RequestBody,
   sameHost = false,
 ): Promise<RequestBody> {

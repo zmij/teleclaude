@@ -15,7 +15,7 @@ import {
 const NONE = { allow: [], deny: [] };
 
 describe("role guidance in the plugin (#255)", () => {
-  it("reads the sidecar's guidance, dropping what is not", () => {
+  it("reads the switchboard's guidance, dropping what is not", () => {
     expect(readGuidance(undefined)).toBeUndefined();
     expect(readGuidance("text")).toBeUndefined();
     expect(

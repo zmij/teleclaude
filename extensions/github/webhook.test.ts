@@ -12,10 +12,10 @@ import {
   type WatchConfig,
   type WatchSessionEvent,
 } from "../../src/shared/watch.js";
-import { EventRouter } from "../../src/sidecar/event-router.js";
-import { ExtensionHost } from "../../src/sidecar/extensions.js";
-import { MessageStore } from "../../src/sidecar/store.js";
-import { WebhookServer } from "../../src/sidecar/webhook-server.js";
+import { EventRouter } from "../../src/switchboard/event-router.js";
+import { ExtensionHost } from "../../src/switchboard/extensions.js";
+import { MessageStore } from "../../src/switchboard/store.js";
+import { WebhookServer } from "../../src/switchboard/webhook-server.js";
 import { type GithubExtensionHandle, githubExtension } from "./index.js";
 import { webhookEvent } from "./poll.js";
 import { type GithubWebhookConfig, signatureMatches } from "./webhook.js";
@@ -188,7 +188,7 @@ describe("GitHub's webhook endpoint", () => {
     },
   });
 
-  /** The listener with the GitHub extension's endpoint on it, as the sidecar runs them. */
+  /** The listener with the GitHub extension's endpoint on it, as the switchboard runs them. */
   async function listen(
     webhook: GithubWebhookConfig | undefined,
     options: { source?: "webhook" | "poll"; attached?: boolean; basePath?: string } = {},

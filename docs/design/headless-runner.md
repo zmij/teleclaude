@@ -1,0 +1,510 @@
+# The runner: design
+
+Status: phase 1 built (`teleclaude run`, see
+[Running as a service](../running-as-a-service.md#the-teleclaude-runner)); phase 2 in part (the
+owner's chat as the terminal: DMs in, answers streamed as drafts with a Stop button, progress,
+`/stop`, the session topic, questions as buttons, permissions as Allow/Deny, the topic status).
+Issues
+[#202](https://github.com/zmij/teleclaude/issues/202) (runner),
+[#203](https://github.com/zmij/teleclaude/issues/203) (conversion layer).
+
+Today a session runs as a service the way [Running as a service](../running-as-a-service.md)
+describes, around `claude remote-control` or an interactive `claude` in a detached `screen`.
+This document proposes **a second service variant, the runner:** teleclaude itself is
+the service, and it runs Claude Code headless with JSON on stdin and stdout. The runner sees
+everything the harness says and can answer for the person, which opens a direct Telegram ↔ harness
+path: your DMs become the session's input, its answers come back as DMs, its questions arrive as
+buttons and its permission requests as Allow/Deny.
+
+Installing and starting it as a service is the job of the [guided setup](service-setup.md), which
+offers the runner as its "headless" variant, replacing the `screen` recipe.
+
+## Goals and non-goals
+
+Goals:
+
+- A headless session needs no terminal, no `screen`, and no app to unblock it.
+- The owner can hold a whole conversation with the session from Telegram, including its questions
+  and permission requests.
+
+Non-goals: Windows services; running several owners' sessions through one runner; replacing
+Remote Control (it stays the variant for people who use the Claude app).
+
+## What the harness offers
+
+Claude Code runs headless with `-p` ([Run Claude Code
+programmatically](https://code.claude.com/docs/en/headless)):
+
+- **`--input-format stream-json`**: user messages arrive as JSON lines on stdin, and the session
+  lives as long as stdin stays open. A message sent while Claude is working is queued and runs as
+  its own turn.
+- **`--output-format stream-json --verbose`**: every event (system init, assistant messages, tool
+  calls and results, the final `result` of each turn) comes out as a JSON line;
+  `--include-partial-messages` adds token-level deltas.
+- **`--permission-prompt-tool mcp__<server>__<tool>`**: a tool call that needs approval is decided
+  by that MCP tool; without one, or a `PermissionRequest` hook, it is denied.
+  `--permission-prompts none` denies instead of waiting.
+- **`--resume <id>` / `--continue`, `--session-id <uuid>`**: the conversation survives restarts.
+- Plugins load as usual; `--bare` skips them, so never use it here.
+
+The [Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) wraps the same harness with a
+typed API: streaming input, `interrupt()`, and a `canUseTool` callback that receives both
+permission requests and `AskUserQuestion` questions
+([Handle approvals and user input](https://code.claude.com/docs/en/agent-sdk/user-input)).
+
+**Decision: the CLI with stream-json, not the SDK**, for the POC and the conversion layer. The
+Agent SDK needs an API key and can't run on the person's Claude subscription; the CLI runs under
+their existing Claude Code login, needs no new dependency, and loads the installed plugin exactly
+as their other sessions do. Permission requests therefore come through
+`--permission-prompt-tool` (or a `PermissionRequest` hook), and `/stop` through the CLI's own
+interrupt, not `canUseTool` and `interrupt()`.
+
+## The POC
+
+A new executable, `teleclaude` (`dist/teleclaude.mjs`, run as `teleclaude run`), started by the
+service instead of `claude`:
+
+1. Starts `claude -p --input-format stream-json --output-format stream-json --verbose
+   [--resume <id>]` in the project folder, with `TELECLAUDE_BOT` set. claude's other arguments
+   come from the runner config and from what follows `--`, such as
+   `teleclaude run -- --permission-mode auto` (see
+   [Running as a service](../running-as-a-service.md#the-runner-config)).
+2. On the first start, writes one user message: `/teleclaude connect`. The plugin attaches the
+   session to the bot exactly as in an interactive session; from then on Telegram messages reach
+   the session the way they do today (the plugin submits them between turns).
+3. Reads stdout to the end (closing it early can stop background commands), keeps the session id
+   from the `system/init` event in `~/.local/state/teleclaude/runner-<project>.json`, and logs
+   events at debug level without message text.
+4. **Supervises:** when `claude` exits, starts it again with `--resume <id>` after a back-off
+   (5 s, doubling to 5 min), and writes `/teleclaude connect` again: a resumed `-p` session
+   prints nothing, not even its `system/init`, until its first input
+   ([#216](https://github.com/zmij/teleclaude/issues/216)), so the runner links to the owner's
+   chat at once with the stored id, and again if the init names another one (the resume failed
+   and claude started afresh). SIGTERM to the
+   runner closes stdin, waits for the current turn up to a timeout, then stops `claude`.
+5. **Shell:** starts `claude` with `SHELL` set to bash when bash is installed (found on `PATH`,
+   unless configured otherwise), whatever the login shell is. On macOS the login shell is zsh,
+   which doesn't split unquoted variables into words, so the agent often re-runs a command under
+   bash ("zsh didn't split the IDs. Running it under bash."). That costs a turn and tokens each
+   time. A config key can keep the user's shell or name another one.
+
+The POC has no permission tool and no conversion layer: it starts a headless session with the
+test bot's credentials and checks that it stays alive and answers, then the work moves on to
+proper Telegram ↔ Claude streaming.
+
+What the POC must answer, live:
+
+- Do prompts the plugin submits between turns start turns in a `-p` stream-json session? (The
+  service guide lists this as untested.) If not, the runner delivers Telegram messages itself as
+  stdin user messages, which is the conversion layer's first step anyway.
+- Does `/teleclaude connect` as a stdin message run the plugin's command?
+- Does the session stay idle and alive between messages for hours?
+
+## The conversion layer
+
+Once the runner owns the session's stdin and stdout, it can talk to Telegram directly, and the
+owner's private chat becomes the session's terminal:
+
+| Harness (stream-json)                | Telegram                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| user message in                      | the owner's DM (text, voice transcript, files as paths)                                                 |
+| assistant text out                   | a DM, streamed as an edited draft, split at Telegram's 4096 characters, Markdown kept                   |
+| tool calls and results               | by default one progress line ("✏️ editing src/app.ts", "▶️ pnpm test"), edited in place                 |
+| `AskUserQuestion`                    | a message with one button per option; the owner's next DM, typed, answers it too                        |
+| permission request (the prompt tool) | the existing relay's Allow/Deny message, answered from Telegram                                         |
+| turn `result`                        | the draft finalised; errors and cost summary if configured                                              |
+| owner's `/stop`                      | interrupt the turn                                                                                      |
+| owner's harness commands             | `/reload-plugins`, `/reload-skills` to claude; `/plugin` run by the runner ([below](#harness-commands)) |
+| owner's `/h_<name>`                  | Claude Code's command or skill `/<name>` to claude ([below](#harness-commands))                         |
+
+**How it is built** (phase 2, first part). The runner links to the bot's switchboard as a client of
+its own and sends `runner` with the session's id once claude reports it. From then on, while that
+session is attached, the switchboard routes the owner's own private-chat messages (in the session's
+topic, when the chat has topics) to the runner's connection instead of the session's bridge, so
+nothing arrives twice; everything else still goes to the bridge, and when the runner's connection
+closes the owner's messages go back to the bridge. With topics, that is the session's own topic only:
+as the front desk, it gets General and the owner's messages outside any topic through the bridge,
+as plugin events. The switchboard's own commands (`/frontdesk`, `/rename`, `/status`, ...) are handled
+by the switchboard before any of this, in the session's topic too. The runner writes them to claude's stdin one
+turn at a time (a queue of at most 20), and sends claude's text, progress and turn ends back with
+the ordinary `send`, `edit` and `chat-action` requests, as the session. The session is told about
+all this in its system prompt (`--append-system-prompt`), so it answers in its reply and not with
+`send`. `/stop` writes the stream-json control request `{"type":"control_request","request":
+{"subtype":"interrupt"}}`; claude ends the turn with `error_during_execution`.
+
+**Answers stream as drafts.** The runner runs claude with `--include-partial-messages` and shows
+the text as it comes as a Telegram draft (`sendMessageDraft`, Bot API 9.3) in the owner's chat,
+at most one update a second, refreshed every 20 s (a draft lasts about 30 s). Each finished text
+block still goes out as a real message, which replaces the draft. There is no empty draft: while
+nothing is being written (thinking, tools running) the chat shows "typing…", repeated every 4.5 s.
+Live, an empty draft's "Thinking…" placeholder lingered through whole turns of tool calls, while
+the text blocks between them were short and went out as messages almost at once. The draft asks
+for Telegram's Stop button (`can_stop`, Bot API 10.3): a press comes back as a
+`stopped_message_generation` update, which the switchboard routes only to the runner that drew that
+draft (the owner's chat, a draft id it sent), and the runner interrupts the turn as `/stop` does;
+the text so far is kept as a message. Telegram for iOS showed no such button, so the turn's own
+⏹ Stop is an inline button on its progress line (`line`; on the first batch with `each`), pressed
+by the owner only, matched to that turn and that message, repeated on each edit (an edit without
+the keyboard drops it) and taken off when the turn ends. With `none` there is no progress message
+to carry it, by the owner's choice; `/stop` remains. The runner may always draft in the owner's chat; the bot's
+`stream-drafts` setting is for plugin sessions. Where drafts don't work (an older API, an error),
+the runner falls back to "typing…" for the rest of the turn; `--no-drafts` or `runner: drafts:
+false` turns them off. Markdown list items ("- ", "* ") become "• ", since Telegram has no lists.
+
+**API errors.** claude reports a failed API call as an assistant message with an `error` kind
+(and the text "API Error: …"), then ends the turn, often with `success`. The runner doesn't pass
+that text on. A transient kind (`overloaded`, `server_error`, or an unclassified "API Error"):
+after 5 s, doubling up to 5 min, for at most 5 attempts in a row, it writes a user message telling
+claude to continue where it left off (re-sending the owner's message could repeat work already
+done). One silent status message says so and is edited in place: the wait and attempt, "went on"
+once a turn ends well, or that it gave up. `/stop` or an owner message during the wait ends it.
+Other kinds (authentication, billing, an invalid request) are reported with a hint and not
+retried.
+
+**Rate and usage limits.** `rate_limit` is either kind. claude prints a `rate_limit_event` with
+each reading (`rate_limit_info`: `status`, `resetsAt` in seconds, `unifiedWindows` with each
+window's `utilization` as a fraction); the runner reports each to the switchboard as the session's
+usage reading. When the latest one is `rejected` (and overage doesn't cover it), or the error's
+text is claude's "usage limit reached", it is a usage limit: the runner pauses with a silent
+"⏸ Paused until 14:05 (usage limit)" and ▶️ Resume now / ✖ Cancel, queues the owner's messages,
+and at the reset (plus 30 s) tells claude the limit lifted and to continue, or sooner when a
+reading taken during the pause shows usage available (the login moved to another subscription,
+say): an allowed `rate_limit_event`, or the account's `/usage` budget reading, which it shares
+with the session's bridges and looks at each minute. Otherwise it is a
+plain 429 and is retried like a transient kind. See
+[limits and failover](multi-session.md#as-built-step-6).
+
+**Where the transcript goes.** In a bot without private-chat topics, the owner's main DM: busy
+sessions make that chat noisy, which is the user's choice. In a bot with private-chat topics
+(threaded DMs), each runner session gets a dedicated topic in the owner's chat, named after the
+session's own name (the one `/rename` sets), and the session's messages go to and come from that
+topic only.
+
+**Tool activity.** A config value, `none | line | each`, default `line`: `none` shows only the
+answers; `line` keeps one progress line per turn, edited in place and turned into a summary when
+the turn ends; `each` posts a line per tool call (throttled). Lines show tool names and short
+arguments, never output.
+
+With `line`, the first line shows the latest call and how many others came ("⚙️ ▶️ Run tests + 3
+tools"). From the second call on, every call is listed under it in an expandable quote (Telegram's
+`<blockquote expandable>`), the last 40 with "… N earlier" above them. A subagent is one line of
+that list, "🤖 its description · N tools"; while it is the only subagent running, its own latest
+call shows on the first line ("🤖 Find the formatter › 📖 format.ts"). "Latest" means the latest
+started: the runner reads subagents' results only, to know which are done. At the end the first
+line becomes the summary ("✓ 3 tools · 13 s", or the stop or error status) and the list stays as
+the turn's record. Descriptions are HTML-escaped. Whether Telegram clients keep an opened quote
+open across the 3-second edits is to be seen on real clients.
+
+**Restarts.** Resuming keeps the conversation, but a restart in the middle of a turn used to lose
+the turn: the messages that waited for it were gone, and its progress line kept a Stop button that
+did nothing. The runner now keeps, in its state file next to the session id (under
+`conversation`, mode 0600): the running turn (when it started, its progress line's id, its tool
+count and list) and the owner's messages that wait for claude. It also keeps the progress lines of
+background commands and agents (`run_in_background`), which stop with claude. They are written as
+they change, so a crash or a kill leaves them too.
+
+- **Stopping** (SIGTERM, Ctrl-C, an update): nothing more goes to claude once its stdin closes.
+  Messages that come meanwhile wait in the state file for the next run. If the stop timeout ends
+  claude mid-turn, the turn is recorded as cut by a restart, and its line ends "✗ interrupted by
+  restart". The link to the switchboard now outlives claude, for up to 15 s, so what the last turn
+  wrote still reaches the owner.
+- **After a cut** (the next run, or claude exiting on its own in this run), once claude is up the
+  runner closes the cut turn's progress line if it is still open (no Stop), and asks the owner
+  with ▶️ Continue and 🗑 Drop (their presses only). Nothing goes to claude until they decide:
+  - **Continue** tells claude that a restart cut off its turn and to continue where it left off,
+    naming the background work that stopped. If claude had shown nothing of the turn yet, it may
+    never have taken the message, so the owner's message goes in again instead. The waiting
+    messages follow.
+  - **Drop** drops the turn and the waiting messages.
+  - **A message of the owner's** instead of a press continues, then the message; `/stop` drops.
+  - There is no timeout: the question waits. Another restart asks again and takes the earlier
+    question's buttons off.
+
+  The connection dot comes back with the link: the `runner` request sets 🟢. Question and permission messages
+  of the cut turn keep their buttons; a press under them is ignored.
+
+**Updates.** The runner runs from a plugin version's folder
+(`~/.claude/plugins/cache/teleclaude/teleclaude/<version>/`), so an update used to take effect
+only when the service was restarted, cutting off whatever ran. Now every minute the runner reads
+Claude Code's `plugins/installed_plugins.json` (under `CLAUDE_CONFIG_DIR` or `~/.claude`). It picks
+teleclaude's install path the way the `install-cli` launcher does: an entry with the runner's
+entry point, a user install over a project one. When that isn't the folder it runs from, it waits
+until nothing runs, waits or is undecided. Then it stops claude as on SIGTERM and runs the new
+version's `dist/teleclaude.mjs` in its own place, with the same arguments (`process.execve`, so the
+PID, which systemd and launchd watch, stays; a child process where Node lacks it). The new run
+resumes the session, links again, and posts a silent "↻ The runner updated itself: 0.1.143 →
+0.1.144". Only a runner running from Claude Code's plugin cache follows updates; one started from
+a checkout or a copy says so in its log and stays. `--no-updates` or `runner: updates: false`
+turns it off.
+
+**Stall checks.** A turn can hang: the API stops answering mid-response, or a command never ends.
+claude runs with `--include-partial-messages` whether or not drafts are on, so its stream shows
+it is alive as it writes (and thinks), and a long answer can't be taken for a stall. Every 15 s
+while a turn runs the runner looks at:
+
+- **The model:** no output at all while it waits on the API (no tool call outstanding) for
+  `model` (default 2 m).
+- **A tool call** with no `tool_result` after `tool` (default 10 m) for Bash and anything not
+  quick, or `quick` (default 2 m) for reads, searches and edits.
+- **A subagent** (Agent or Task call): only its own output counts, not how long it has run, so it
+  stalls after `model` of silence with no call of its own outstanding. A stalled call inside it
+  counts as that call's stall.
+- **A background command** (Bash with `run_in_background`), between turns too: after
+  `background` (default 30 m) the runner checks whether it still runs.
+
+Time spent waiting on the owner (a question, a permission) doesn't count. A stall is told once,
+in a silent message with the owner's buttons, and the progress line's head shows it
+("⏳ ▶️ pnpm test · 14 m"):
+
+- **🔪 Kill** (Bash): the runner finds the command's process and kills it with what it started;
+  claude gets the command's failure and goes on with the turn. claude runs each Bash call as a
+  direct child, `bash -c "… eval '<the command, single-quoted>' && pwd -P >| …"`, in a session and
+  process group of its own. So the runner reads claude's descendants (`/proc` on Linux, `ps`
+  elsewhere), matches the command's quoted form, sends SIGTERM to the process group and to any
+  descendant that left it, and SIGKILL to what is left 3 s later. When two separate processes match,
+  or none, nothing is killed and the message says so. Never claude, never its group.
+- **⏹ Stop turn**, as Stop on the progress line. For a model stall it is **⏹ Stop and
+  continue**: the turn is interrupted, then claude is told to go on where it left off, as after a
+  passing API error.
+- **⏳ Keep waiting**: not told again about this one.
+
+When the stall ends by itself, the message says so ("✓ ▶️ pnpm test finished after 12 m") and
+loses its buttons; so it does when the turn ends. `runner: stall:` sets the thresholds, `stall:
+false` turns the checks off, and `--stall-model`, `--stall-tool` and `--no-stall-checks` override
+the config for one run.
+
+**One terminal bot per runner session.** The runner links to one bot, its own (`--bot`, else the
+runner config's first, else the project's), and that bot's owner chat is the terminal. The
+session itself can attach to any number of bots: the runner writes a `/teleclaude connect <bot>`
+for each bot in the runner config, its own first; on the others it is an ordinary attached
+session. Planned ([#287](https://github.com/zmij/teleclaude/issues/287), the owner's decision): every attached bot's owner chat becomes a
+terminal too, one runner link per bot, each with its bot's `runner:` settings; a permission
+prompt goes to all of them and the first answer decides. Several sessions sharing one bot (a topic each) came with
+[#225](https://github.com/zmij/teleclaude/issues/225); see [the multi-session design](multi-session.md).
+`--role <role>` (repeatable) sets the roles on the runner's own bot, the runner config the ones
+on each bot; they reach the plugin in `TELECLAUDE_ROLES` (`bot=role,role;bot=role`), which it
+sends on attach to each bot as roles given at launch ([roles](roles.md)).
+
+**The runner config** (`src/runner/runner-config.ts`): `--config <path>`, or `.teleclaude.yaml`
+in the launch folder when there is one, holds the session's folder, extra folders, the harness and
+its settings (plugins, settings as a file or inline, allowed and denied tools), the model and its
+effort, the `/h_` entries the owner's menu offers (`commands`, [below](#harness-commands)), and the bots with the session's roles on each ([roles: runner config](roles.md#runner-config); the
+user's guide is in [running as a service](../running-as-a-service.md#the-runner-config)). It is
+read and checked once at start, with no side effects, and merged with `teleclaude run`'s options,
+which win key by key. What it sets for claude becomes arguments (`--add-dir`, `--plugin-dir`,
+`--settings`, `--allowedTools`, `--disallowedTools`, `--model`, `--effort`) placed after the
+runner's own `--allowedTools` and before its next flag, since some of them take several values,
+and ahead of the arguments after `--`. A single-valued one given after `--` is left out of the
+config's. The folder from `dir:` is where claude runs, and it keys the runner's state file as the
+launch folder does without one. Inline settings (a mapping) go to `--settings` as JSON. The session
+attaches to every bot the config names; `--bot` picks the runner's own among them.
+
+Relation to what exists:
+
+- **Today's path stays** for interactive and remote-control sessions: the plugin's bridge delivers
+  messages as prompts and the session answers with the `send` tool. In the runner, the transcript
+  itself is the answer, so the session doesn't need to call `send` for the owner's DMs (the skill
+  says so when it runs under the runner). Group messages, tags, polls, apps and every other
+  feature keep going through the plugin and its tools: the runner only takes over the owner's
+  private chat.
+- **The permission relay moves into the runner** for runner sessions: the runner is the
+  prompt tool (`--permission-prompt-tool stdio`: claude writes a `can_use_tool` control request
+  on stdout, for permissions and for AskUserQuestion alike, and reads the answer as a
+  `control_response` on stdin; an interrupt makes it send `control_cancel_request`), so there is
+  one place that asks; the plugin's relay stands aside when `TELECLAUDE_RUNNER` is set.
+  Interactive sessions keep the plugin's relay. The switchboard routes presses under the runner's
+  messages to the runner only, and only the owner's.
+- **The switchboard stays the only thing that talks to Telegram.** The runner is a switchboard client like
+  the bridge: it gets the owner's DMs as events and sends through the switchboard, so access checks,
+  rate limits and the store are unchanged.
+
+Security:
+
+- **Owner only, by default.** Only the owner's private chat is the session's input; everything else
+  reaches it as data through the plugin, as now. Other people never get the runner's direct path.
+- **Approvals can't be spoofed:** a permission answer counts only as a press of that request's
+  button by the owner, matched to the pending request id, never as text.
+- **Rate and size limits** on what goes in (a flood of DMs is queued, not run in parallel) and out
+  (progress edits are throttled to stay inside Telegram's limits).
+- **Secrets:** tool output can contain anything. Progress lines show tool names and short
+  arguments, never output; full output only on request, and never for tools whose output the
+  config marks as sensitive.
+
+## Harness commands
+
+The owner's harness commands, in the session's own chat or topic ([#220](https://github.com/zmij/teleclaude/issues/220);
+`src/runner/harness-commands.ts`, `src/runner/plugin-menu.ts`). None of them reaches the model,
+but the `/h_` commands below, which are Claude Code's own commands and the session's skills.
+
+- **`/reload-plugins` and `/reload-skills`** are Claude Code's own, and they work in a headless
+  session: written to its stdin as a user message, they reload and answer with a synthetic
+  assistant message ("Reloaded: 2 plugins · 4 skills · …") and a `result` with `num_turns: 0`, no
+  model call (checked with Claude Code 2.1). The runner takes them in either spelling, since a
+  Telegram command ends at the hyphen (`/reload_plugins` is the one a menu can show), writes Claude
+  Code's, and queues it like a message: during a turn it runs after it, and the owner is told so.
+- **`/plugin`** (or `/plugins`) without arguments is Claude Code's plugin screen as buttons: the
+  installed plugins (● enabled, ○ disabled) with Update marketplaces, Reload plugins and Close; a
+  plugin's page with Update, Enable or Disable, Uninstall (after a confirmation), Reload plugins and
+  Back. It is one message, edited in place; buttons carry the menu's number and the plugin's place
+  in the list it last showed, so a press under an earlier menu does nothing, and every action
+  checks the installed list again. The argument forms (`/plugin list`, `/plugin update [name|all]`,
+  `/plugin enable|disable <name>`) are shortcuts that answer in a message, with a Reload button
+  after a change.
+- **Installing:** the top's Marketplaces button lists the marketplaces (`claude plugin marketplace
+  list --json`, plus any other the plugins on offer come from, such as one claude.ai hosts, which
+  can be browsed but not removed) with how many plugins each offers (`claude plugin list --json
+  --available`, which leaves out the installed ones). A marketplace's page has Browse plugins,
+  Update and Remove (after a confirmation: its plugins lose their source); its list
+  shows eight plugins a page, the most installed first, with Previous and Next; a plugin's page
+  shows its version, installs and description, and Install: user, project or local
+  (`claude plugin install <id> --scope <scope>`), then its installed page with Reload plugins.
+  `/plugin search <words>` opens a menu at the plugins on offer whose id or description has every
+  word. The shortcuts: `/plugin install <name[@marketplace]> [scope]` (the name checked against
+  the plugins on offer: one only one marketplace has, or the full id), `/plugin marketplace
+  [list]`, `/plugin marketplace add <source>` (one word, never an option), `/plugin marketplace
+  remove <name>`, `/plugin marketplace update [name|all]`. Adding a marketplace takes a typed
+  source, so it has no button.
+- **The `/` menu:** the runner says on `runner` that it takes these commands (`harness: true`), and
+  while one such runner is linked the switchboard adds `/plugin`, `/reload_plugins` and
+  `/reload_skills` to the command menu of the owner's private chat (`BotCommandScopeChat`), after
+  the other commands and never in place of a command of the same name (the bot's, the attached
+  session's project's or teleclaude's own). The switchboard holds the list (`RUNNER_COMMANDS` in
+  `src/shared/protocol.ts`), so a runner can't put other words in the menu; they leave it when the
+  last such runner disconnects. The menu is the chat's: in a chat with topics they show in every
+  topic, and only the runner session's topic takes them.
+- The runner runs `claude plugin ...` itself, the same `claude` it runs the session with and its
+  environment, with `execFile` (no shell), one command at a time, and names checked against
+  `claude plugin list --json`. It never passes `-y`. teleclaude is never disabled or uninstalled
+  from the chat it carries, nor the
+  marketplace it comes from removed, and Claude Code's own plugins (`@builtin`, synced) are not
+  updated or removed. A plugin change applies once the session reloads its
+  plugins; a teleclaude update also restarts the runner itself between turns, as any update does.
+- **A command the marketplace declares:** a plugin whose marketplace installs it by running a
+  command (a command source) or fetches its archive through one (a headersHelper) isn't installed
+  until a person accepts that command. The runner runs `claude plugin install <id> --scope <scope>
+  --json`; such an install fails without running anything and reports `shownCommand` (`kind`,
+  `command`, `mode`, `sha256`; checked with Claude Code 2.1.341). The menu shows the command
+  exactly as reported, with Accept and install and Cancel; Accept runs the install again with
+  `--accept-command <sha256>`, which the CLI takes for exactly that command and that catalog. The
+  hash stays in the menu's memory (a button's data is too short for it, and carries only the menu's
+  number). If the marketplace changed the command meanwhile, the CLI refuses
+  (`acceptCommandMatched: false`) and runs nothing; the menu says so and shows the new command. A
+  command over 3,000 characters isn't shown (it wouldn't fit a message whole): it is left to a
+  terminal. An update still never accepts a changed command.
+- **The CLI as the owner's tool:** the CLI ignores `--accept-command` inside a Claude Code session
+  ("--accept-command is ignored inside a Claude Code session: run this in your own terminal"), so
+  that the model can't accept an install command by itself: a session's shell, and anything started
+  from it, could otherwise accept whatever it was shown. In the runner the acceptance is the
+  owner's own press in Telegram, which reaches it only through the switchboard's owner-only buttons:
+  the same kind of human approval the permission relay gives a tool call. So the runner runs its
+  `claude plugin …` calls as the owner's tool, not as something inside the session
+  (`src/runner/plugin-cli.ts`): their environment leaves out the variables Claude Code puts in a
+  session's shell (`SESSION_MARKERS`). Claude Code 2.1.341 sets `CLAUDECODE=1` and
+  `CLAUDE_CODE_CHILD_SESSION` there (the binary names the latter when it ignores an offer "started
+  from a Claude Code session's shell (CLAUDE_CODE_CHILD_SESSION is set in its environment)"), and
+  ties the shell to its session with `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SESSION_ID`,
+  `CLAUDE_CODE_SESSION_ATTENDED`, `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_ENVIRONMENT_KIND`, the
+  messaging socket and token, the bridge's and worker's variables, `CLAUDE_PID` and
+  `CLAUDE_EFFORT`; all of them are left out. Which of them the install check reads can't be told
+  from the compiled binary, so the list is every marker a session's shell carries; configuration
+  (`CLAUDE_CONFIG_DIR`, the providers' and the account's variables) stays. A runner run as a
+  service has none of them anyway; one started from a session's shell would. Only these calls
+  drop the markers: they run only on the owner's commands and presses, and nothing the model runs
+  goes through them. Should the CLI still refuse an accepted command, the menu shows its words and
+  doesn't ask again. Tested with a fake runner (the child's environment has no marker); a real
+  accepted install was not run from inside a session, where it is rightly blocked.
+- **Plugin options:** a plugin declares options in its manifest's `userConfig` (`type` string,
+  number, boolean, directory or file; `title`, `description`, `required`, `default`, `sensitive`,
+  `multiple`, `options` for a string's choices, `min` and `max` for a number). Claude Code keeps the
+  values itself: non-sensitive ones under `pluginConfigs.<id>.options` in the user settings,
+  sensitive ones in its secure storage (on Linux, the credentials file in its config folder). The
+  runner never writes either. `claude plugin configure <id> --json` gives the schema, the values
+  (a sensitive one always blank), `choices`, `configured` and `unconfigured`; `claude plugin
+  configure <id> --values-stdin --json` takes a JSON object of single-line strings on stdin, checks
+  each against the schema and stores it as `/plugin configure` does, or answers `refused` with
+  the option and the reason. (`claude plugin install --config key=value` would put a value in
+  the arguments, where a process list shows it, so the runner doesn't use it.) After an install
+  with options unset (`unsetOptionCount`), the menu asks for each in turn: the prompt says what it
+  takes and its default, with buttons for its choices, the default and Skip (not for a required
+  one); a value typed as a message is checked (one line, a number in range, a choice), saved
+  through the CLI one option at a time, and asked again with the reason when refused. Each option
+  waits ten minutes for its answer (`OPTION_WAIT_MS`); then the asking stops, the rest of the walk
+  with it, and the menu names the options left unset and points to the plugin's Options button.
+  Another button stops it too. While an option waits, the owner's next message without a command
+  is its value and never reaches claude. A sensitive one's message is deleted at
+  once (`runner-redact`: the switchboard blanks its text in the store, then deletes it from Telegram;
+  only the session's runner, only the owner's messages in its chat or topic), and the value goes
+  only to the CLI's stdin: never logged, shown or kept. A plugin's page has Options (when `claude
+  plugin list --json` says `hasUserConfig`) to see and change them.
+- **Claude Code's commands and skills as `/h_<name>`** (`src/runner/session-commands.ts`). One
+  flat command namespace would hold the bot's commands, the runner's and Claude Code's, so Claude
+  Code's take the `h_` prefix: `/h_<name> [args]` from the owner, in the session's own chat or
+  topic, is written to claude as `/<name> [args]`. A menu name is `h_` and the name lowercased,
+  with every character Telegram doesn't take (`-`, `:`, ...) as `_`, at most 32 characters in all.
+  It is resolved back through a table built from the session's own list, never by reversing the
+  mapping (which loses `-` and `:`): two commands that map to one name (`my-skill`, `my_skill`)
+  collide and are left out of the menu, and typed, the answer names both so the owner sends the
+  one meant as it is; a name over 32 characters is left out; an alias (`/h_review` for
+  `code-review`) resolves unless a command's own name or another command's alias takes it, and is
+  not listed. A name the session doesn't have gets a short answer and never reaches claude. A
+  bare `/x` still reaches claude as before.
+- **Where the list comes from:** the runner sends claude the `initialize` control request first
+  thing on each new process (before anything else, as the Agent SDK does). Its answer lists every
+  command and skill with its description and aliases, with no model call (checked with Claude
+  Code 2.1.341, which also answers a second `initialize`). Each turn's `system`/`init` record lists
+  the names only (`slash_commands`): when they differ from the table's, and after a
+  `/reload-plugins` or `/reload-skills`, the runner asks again. The `/plugin` command isn't in a
+  headless session's list (it is interactive), which is why the runner has its own.
+- **The runner's twins:** where the runner handles a Claude Code command itself
+  (`reload-plugins`, `reload-skills`, `plugin`, `plugins`; `RUNNER_TWINS`), its `h_` twin is
+  never listed, and typed, it is the runner's command with the same arguments (`/h_plugin list`
+  is `/plugin list`; arguments the runner's command doesn't take get its usage), whether or not
+  claude lists it: never a pass-through. `/plans` (custody) is the runner's own and no Claude
+  Code command, so it has no twin; Claude Code's `/plan` is `/h_plan`, and goes to claude.
+- **A curated menu** (`commands` in the runner config; the owner's decision): most of Claude
+  Code's own commands aren't of use from a chat, and the session's commands and skills are the
+  owner's to pick, so the menu offers only the ones `commands.menu` names (a session's own
+  `commands.sessions.<name>` replaces it; lists don't merge), in the list's order, by Claude Code's
+  names. Without a list it offers none. The table still resolves every command and skill typed,
+  listed or not. A listed name the session doesn't have, one that collides, one too long, or a
+  runner's twin is left out, and the runner logs it once per name (`CommandTable.leftOut`); the
+  config is checked at start for names that could never be entries (a `/`, a space, too long).
+- **The `h_` menu:** the runner sends the list (`runner-commands`: one-line descriptions, cut at
+  100 characters) once linked, again after a reconnect and whenever it changes. The switchboard takes
+  it only from the session's own runner on its own connection, one that takes the harness commands
+  (`runner` with `harness`), checks each name (`h_` and up to 30 of `a-z0-9_`) and description (one
+  line, 1 to 256 characters), at most 100, and lists them in the owner's private chat's menu after
+  the runner's harness commands, never in place of a command of the same name; with several
+  runners, each name once, in the order they linked. Telegram's menu holds 100 commands: what
+  doesn't fit is cut from the end, so the last `h_` commands go first, a backstop now that the list is curated (`runnerMenu` in
+  `src/switchboard/app.ts`). They leave the menu with their runner.
+
+## Phases
+
+| Phase         | Contents                                                                                                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Runner POC | [#202](https://github.com/zmij/teleclaude/issues/202): `teleclaude run`, connect on first start, resume, supervision; the live answers above.                                              |
+| 2. Conversion | [#203](https://github.com/zmij/teleclaude/issues/203): DMs in, transcript out, questions as buttons, permissions as Allow/Deny, progress (none, line or each), `/stop`, the session topic. |
+
+These are independent of the [guided setup](service-setup.md)
+([#201](https://github.com/zmij/teleclaude/issues/201)), which offers the runner once it exists.
+
+## Decided questions
+
+1. **CLI or Agent SDK:** the CLI. The SDK requires an API key and can't use the subscription.
+2. **Where the transcript goes:** the owner's main DM; with threaded DMs, a dedicated topic named
+   after the session.
+3. **Tool activity:** configurable `none | line | each`, default `line`.
+4. **Several projects:** one bot per runner session; several sessions on one bot is out of scope.
+5. **Status in Telegram:** no menu-button label. Where private-chat topics exist, the session
+   topic's name ends with a coarse status (a leading emoji would also become the topic's icon):
+   online (🟢, the runner and the session are up), offline (🔴) and waiting for input (⏳, while a
+   question or a permission request waits for the owner). No working or idle states: each rename posts a service message in the chat, so the
+   name changes only on these transitions, debounced.
+6. **Streaming:** answers stream as Telegram drafts in the owner's private chat, with the draft's
+   Stop button mapped to the same interrupt as `/stop`, and finish as real messages; elsewhere, on
+   older Bot APIs or on errors, "typing…" as before.
+7. **Questions:** a button per option, and a typed message (or a voice note's transcript) answers
+   the question shown, so there is no "Other…" button; an italic footer says so. The answered
+   message shows "Answered: …" and loses its buttons. `/stop` cancels instead of answering.
+   Permission requests stay button-only: text never allows or denies anything.

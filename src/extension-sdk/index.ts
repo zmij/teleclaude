@@ -1,10 +1,10 @@
 /**
- * The extension SDK (docs/design/extensions.md): what a bot's sidecar hands
+ * The extension SDK (docs/design/extensions.md): what a bot's switchboard hands
  * an extension it loads. An extension is a module whose default export is an
- * {@link ExtensionDefinition}; the sidecar imports it only when the bot's
+ * {@link ExtensionDefinition}; the switchboard imports it only when the bot's
  * config turns it on, and calls `activate` with an {@link ExtensionSdk}.
  *
- * The sidecar knows nothing about what an extension does: it offers the means
+ * The switchboard knows nothing about what an extension does: it offers the means
  * here, and the extension decides what goes through them. Everything that
  * comes from outside (deliveries, people's text, tool inputs) is untrusted
  * input the extension validates.
@@ -21,13 +21,13 @@ export interface ExtensionDefinition<C = unknown> {
   /**
    * Validates the extension's config section (as written, YAML parsed) and
    * returns what `activate` gets as `sdk.config`. Throws an Error whose message
-   * says what is wrong; the sidecar reports it like a bad bot config and
+   * says what is wrong; the switchboard reports it like a bad bot config and
    * leaves the extension off. Without it the section is passed as is.
    */
   parseConfig?: (section: unknown, at: ConfigPlace) => C;
   /** Registers what the extension offers; a throw leaves it off (reported). */
   activate: (sdk: ExtensionSdk<C>) => void | Promise<void>;
-  /** Stops timers and listeners when the sidecar stops. */
+  /** Stops timers and listeners when the switchboard stops. */
   deactivate?: () => void | Promise<void>;
 }
 
@@ -136,7 +136,7 @@ export interface ExtensionSdk<C = unknown> {
     ownerFile: (file: string, caption?: string) => Promise<number[]>;
     /**
      * Takes the next document the owner sends the bot in their private chat
-     * whose file name `accepts` takes, within `timeoutMs`: the sidecar
+     * whose file name `accepts` takes, within `timeoutMs`: the switchboard
      * downloads it, deletes the owner's message from Telegram at once, and
      * neither keeps it in the bot's store nor passes it to any session. For a
      * secret the owner must hand over (a GitHub App's private key). Resolves
@@ -406,7 +406,7 @@ export interface Caller {
   name?: string;
   roles: string[];
   /**
-   * Whether the session has the owner's rights: it runs as the sidecar's own
+   * Whether the session has the owner's rights: it runs as the switchboard's own
    * OS user, or as one in `share.trusted`. Absent means no: a tool that acts
    * for the owner refuses other sessions.
    */

@@ -54,7 +54,7 @@ describe("MeterPool", () => {
     expect(meter?.models.some((model) => model.model === "idle")).toBe(false);
   });
 
-  it("takes a meter back when its request never reached the sidecar", () => {
+  it("takes a meter back when its request never reached the switchboard", () => {
     const pool = new MeterPool("agent");
     pool.add(usage("claude-opus-5-5", 1, 2, 3, 4));
     const meter = pool.drain();
@@ -66,7 +66,7 @@ describe("MeterPool", () => {
     ]);
   });
 
-  it("stamps a meter the sidecar accepts on ctl's arguments", () => {
+  it("stamps a meter the switchboard accepts on ctl's arguments", () => {
     expect(meterArgs(undefined)).toEqual([]);
     const pool = new MeterPool("agent");
     pool.add(usage("claude-opus-5-5[1m]", 1, 2, 3, 4));

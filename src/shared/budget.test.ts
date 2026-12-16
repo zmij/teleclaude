@@ -196,7 +196,7 @@ describe("budget from Codex's app-server", () => {
 });
 
 describe("budget from a usage report", () => {
-  it("takes the plugin's and the wrapper's windows as they are", () => {
+  it("takes the plugin's and the runner's windows as they are", () => {
     expect(
       budgetFromLimits(
         [{ kind: "five_hour", percentUsed: 55.55, resetsAt: AT + 1 }],

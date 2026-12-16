@@ -1,7 +1,7 @@
 /**
  * Role instructions and tools (#255, docs/design/roles.md): what the owner of
  * a bot tells the sessions attached to it, per role, and which tools those
- * roles may never call or may call without being asked. The sidecar sends a
+ * roles may never call or may call without being asked. The switchboard sends a
  * session its guidance per bot; this module renders it for the model and
  * decides tool checks. Pure: no engine, no I/O.
  */
@@ -12,7 +12,7 @@ export interface GuidanceTools {
   deny: string[];
 }
 
-/** What a session is told and allowed on one bot (the sidecar's SessionGuidance). */
+/** What a session is told and allowed on one bot (the switchboard's SessionGuidance). */
 export interface Guidance {
   /** The bot-wide instructions. */
   instructions?: string;
@@ -34,7 +34,7 @@ function strings(value: unknown): string[] {
     : [];
 }
 
-/** Reads guidance from a sidecar answer or event; undefined when it isn't guidance. */
+/** Reads guidance from a switchboard answer or event; undefined when it isn't guidance. */
 export function readGuidance(value: unknown): Guidance | undefined {
   if (typeof value !== "object" || value === null) {
     return undefined;
@@ -175,7 +175,7 @@ export function handedRoleLine(role: string, instructions: string): string {
   );
 }
 
-/** Reads the `roleInstructions` a sidecar event carries: role to text; empty when none. */
+/** Reads the `roleInstructions` a switchboard event carries: role to text; empty when none. */
 export function readRoleInstructions(value: unknown): Map<string, string> {
   const found = new Map<string, string>();
   if (typeof value !== "object" || value === null) {

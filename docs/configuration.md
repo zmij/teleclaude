@@ -137,7 +137,7 @@ written: look again.
 
 A bot entry with `remote:` names a switchboard that isn't yours to run.
 
-- **A shared bot**, whose switchboard another OS user runs, has only `remote:` (and optionally `wrapper:`) in
+- **A shared bot**, whose switchboard another OS user runs, has only `remote:` (and optionally `runner:`) in
   your config, no `api-key`: `my_bot: { remote: { socket: /srv/teleclaude/my_bot.sock } }`.
   `teleclaude join my_bot --socket <path>` writes it; instead of a config, `TELECLAUDE_SOCKET` with
   `TELECLAUDE_BOT` name one. See [Sharing a switchboard](multi-user-and-hosts.md).
@@ -185,7 +185,7 @@ telegram:
     offline: hold # optional: with several sessions attached, what happens to a message for a session that is away: hold (keep it until it attaches again) or front-desk (give it to the front desk, marked); a session's /teleclaude offline wins; presses and votes are always held; default hold
     stream-drafts: false # optional: show the session's working text as a live draft in the private chat it answers; default false; see docs/messages.md#live-drafts
     status-message: true # optional: one status board in your chat, a message edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; pinned by default (pin: false to leave it unpinned); default true; see docs/messages.md#the-status-board
-    wrapper: { progress: line, drafts: true, updates: true, stall: { model: 2m, tool: 10m } } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-runner
+    runner: { progress: line, drafts: true, updates: true, stall: { model: 2m, tool: 10m } } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-runner
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     budget-alert: false # optional: tell you when a session's usage window reaches warning and critical; /budget_alert wins over it until /settings save writes it here; default false; see docs/routing.md#session-facts
@@ -292,7 +292,7 @@ attached to, and a `deny` wins over an `allow`. A shell command line is split on
 ```yaml
 telegram:
   my_bot:
-    sidecar: { scope: true } # optional: overrides the top-level sidecar section for this bot
+    switchboard: { scope: true } # optional: overrides the top-level switchboard section for this bot
     share: { socket: /srv/teleclaude/my_bot.sock, group: teleclaude, users: [alice] } # optional: let sessions of other OS users on this host use this bot's switchboard, through a socket in a folder of the group's (users: only these, besides you); off by default; set up with teleclaude share my_bot; see docs/multi-user-and-hosts.md
 ```
 
@@ -315,7 +315,7 @@ telegram:
   `teleclaude share my_bot --trusted alice` (or `--trusted='*'`) prints the line.
 
 ```yaml
-sidecar: # optional: how the switchboard process starts, see docs/troubleshooting.md
+switchboard: # optional: how the switchboard process starts, see docs/troubleshooting.md
   scope: true # Linux with systemd: its own transient scope, so service restarts don't stop it; false: start it directly
 ```
 

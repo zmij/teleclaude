@@ -10,10 +10,10 @@ import {
 } from "./protocol.js";
 
 /**
- * Files as contents (#225, step 12): the sidecar of another OS user never
+ * Files as contents (#225, step 12): the switchboard of another OS user never
  * writes into this user's folders, and from another host it can't open this
  * host's files. Its ctl uploads what it sends (on the same host: what the
- * sidecar's user couldn't read) and fetches what it downloads, in chunks
+ * switchboard's user couldn't read) and fetches what it downloads, in chunks
  * over the same connection.
  */
 
@@ -22,8 +22,8 @@ const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 /**
  * Whether a file's mode bits let users other than its owner read it (group or
- * world), so another user's sidecar on this host may open it by its path.
- * The sidecar checks for itself; this only spares the upload.
+ * world), so another user's switchboard on this host may open it by its path.
+ * The switchboard checks for itself; this only spares the upload.
  */
 export async function othersMayRead(file: string): Promise<boolean> {
   const info = await stat(file).catch(() => undefined);
@@ -71,7 +71,7 @@ export async function uploadFile(
         ...(upload === undefined ? { name: path.basename(file) } : { upload }),
       });
       if (reply.transfer === undefined) {
-        throw new Error("the sidecar did not take the upload");
+        throw new Error("the switchboard did not take the upload");
       }
       upload = reply.transfer.id;
       offset += bytesRead;
@@ -83,7 +83,7 @@ export async function uploadFile(
 }
 
 /**
- * Fetches a download's contents into `dir` under the name the sidecar gave
+ * Fetches a download's contents into `dir` under the name the switchboard gave
  * it; returns the file's path. Never replaces or follows anything there.
  */
 export async function fetchDownload(
@@ -100,7 +100,7 @@ export async function fetchDownload(
     for (;;) {
       const reply = await connection.request({ type: "fetch", sessionId, transfer, offset });
       if (reply.chunk === undefined) {
-        throw new Error("the sidecar sent no contents");
+        throw new Error("the switchboard sent no contents");
       }
       const bytes = Buffer.from(reply.chunk.data, "base64");
       await handle.write(bytes, 0, bytes.length, offset);
@@ -120,7 +120,7 @@ export async function fetchDownload(
 
 /**
  * The files a session-send hands over (`--files`, a JSON array of absolute
- * paths), checked before anything is asked of the sidecar: 1 to 10 regular
+ * paths), checked before anything is asked of the switchboard: 1 to 10 regular
  * files of at most 50 MB, none empty. A folder is refused with how to pack it.
  */
 export async function sessionFiles(json: string): Promise<string[]> {
@@ -184,7 +184,7 @@ async function ignoreInGit(inbox: string): Promise<void> {
 }
 
 /**
- * Fetches a hand-off's files from a sidecar on another host into
+ * Fetches a hand-off's files from a switchboard on another host into
  * `<inbox>/<hand-off id>/`; returns them with their paths here. Never
  * replaces or follows anything there.
  */
@@ -199,7 +199,7 @@ export async function fetchHandOff(
   await ignoreInGit(inbox);
   const files: HandOffFile[] = [];
   for (const [index, file] of handOff.files.entries()) {
-    // The sidecar made the name safe; it is checked again: it names a file here.
+    // The switchboard made the name safe; it is checked again: it names a file here.
     const name = path.basename(file.name);
     if (name === "" || name.startsWith(".")) {
       throw new Error(`the hand-off names a file ${JSON.stringify(file.name)}, which is not safe`);
@@ -217,7 +217,7 @@ export async function fetchHandOff(
           offset,
         });
         if (reply.chunk === undefined) {
-          throw new Error("the sidecar sent no contents");
+          throw new Error("the switchboard sent no contents");
         }
         const bytes = Buffer.from(reply.chunk.data, "base64");
         await handle.write(bytes, 0, bytes.length, offset);
@@ -237,7 +237,7 @@ export async function fetchHandOff(
   return { id: handOff.id, files };
 }
 
-/** Checks a download's folder before anything is asked of the sidecar. */
+/** Checks a download's folder before anything is asked of the switchboard. */
 export async function checkDownloadDir(dir: string): Promise<void> {
   if (!path.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");

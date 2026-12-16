@@ -11,9 +11,9 @@ import {
   type WatchConfig,
   type WatchSessionEvent,
 } from "../../src/shared/watch.js";
-import { EventRouter } from "../../src/sidecar/event-router.js";
-import { ExtensionHost } from "../../src/sidecar/extensions.js";
-import { MessageStore } from "../../src/sidecar/store.js";
+import { EventRouter } from "../../src/switchboard/event-router.js";
+import { ExtensionHost } from "../../src/switchboard/extensions.js";
+import { MessageStore } from "../../src/switchboard/store.js";
 import { fakeHttp, issue, MIN, release, response, T0 } from "./fakes.js";
 import { type GithubExtensionHandle, githubExtension } from "./index.js";
 import type { HttpGet } from "./poll.js";
@@ -40,7 +40,7 @@ describe("the GitHub watch", () => {
   });
 
   /**
-   * The extension on a bot, as the sidecar runs it: its source routed by the
+   * The extension on a bot, as the switchboard runs it: its source routed by the
    * core's router (the session and the posts faked).
    */
   async function service(

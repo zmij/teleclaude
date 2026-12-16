@@ -3,18 +3,18 @@
  * they can be unit-tested (the plugin itself runs only inside Claude Code).
  */
 
-/** "This sidecar runs another build" when its version differs from the plugin's. */
+/** "This switchboard runs another build" when its version differs from the plugin's. */
 export function olderBuildHint(
-  sidecar: string | undefined,
+  switchboard: string | undefined,
   plugin: string | undefined,
 ): string | undefined {
-  if (sidecar === undefined || plugin === undefined || sidecar === plugin) {
+  if (switchboard === undefined || plugin === undefined || switchboard === plugin) {
     return undefined;
   }
-  if (olderVersion(sidecar, plugin)) {
-    return `This sidecar runs build ${sidecar}, older than this plugin's ${plugin}; it updates itself the next time a session on this build connects (or now: /teleclaude restart).`;
+  if (olderVersion(switchboard, plugin)) {
+    return `This switchboard runs build ${switchboard}, older than this plugin's ${plugin}; it updates itself the next time a session on this build connects (or now: /teleclaude restart).`;
   }
-  return `This sidecar runs build ${sidecar}, not this plugin's ${plugin}; run /teleclaude restart to switch.`;
+  return `This switchboard runs build ${switchboard}, not this plugin's ${plugin}; run /teleclaude restart to switch.`;
 }
 
 /** Whether build label `a` ("0.1.57 (abc)") has a lower x.y.z version than `b` (prereleases aside). */

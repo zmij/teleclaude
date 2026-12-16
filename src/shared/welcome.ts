@@ -30,7 +30,7 @@ export const WELCOME_ROUTES: readonly WelcomeRoute[] = [
   "agent",
 ];
 
-/** Who writes a welcome the sidecar hands over (every route but deterministic). */
+/** Who writes a welcome the switchboard hands over (every route but deterministic). */
 export type WelcomeWriter = Exclude<WelcomeRoute, "deterministic">;
 
 export type WelcomeVisibility = "public" | "ephemeral";
@@ -232,9 +232,9 @@ export interface WelcomeRequestEvent {
   model?: string;
   /** File names of the pictures the helper may post with the welcome (one per welcome). */
   photos?: string[];
-  /** Until when (ms since epoch) the sidecar waits for the helper's welcome. */
+  /** Until when (ms since epoch) the switchboard waits for the helper's welcome. */
   deadline: number;
-  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  /** The session its route names (`session:`), by name; the switchboard routes it there (#225). */
   session?: string;
   /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
   role?: string;

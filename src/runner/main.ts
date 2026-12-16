@@ -1,0 +1,1667 @@
+// `teleclaude`: the runner. `teleclaude run` runs Claude Code with
+// JSON on stdin and stdout in the current folder, attached to a Telegram bot,
+// and keeps it running (see docs/design/headless-runner.md).
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { homedir, hostname, userInfo } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "../bridge/budget.js";
+import { runCustodian } from "../custodian/run.js";
+import type { BudgetFact } from "../shared/budget.js";
+import {
+  launcherPath,
+  reexecNodePath,
+  stableNodePath,
+  wellKnownNodeDirs,
+} from "../shared/cli-launcher.js";
+import { SwitchboardConnection, SwitchboardError } from "../shared/client.js";
+import {
+  DEFAULT_FACTS,
+  DEFAULT_RUNNER_STALL,
+  defaultConfigPath,
+  loadConfig,
+  type RunnerStall,
+  type Secret,
+} from "../shared/config.js";
+import { ensureRuntimeDir } from "../shared/paths.js";
+import type { ExtensionAnswer } from "../shared/protocol.js";
+import type { SettingsReport } from "../shared/settings.js";
+import { groupId, ownGroups } from "../shared/share.js";
+import {
+  type BusyReport,
+  type OtherBusyFolder,
+  type ProviderModels,
+  parseSpawnSpec,
+  type RunnerExtensionInfo,
+  SPAWN_PROTOCOL,
+  type SpawnLifetime,
+} from "../shared/spawn.js";
+import {
+  connectOrStartSwitchboard,
+  connectToBot,
+  proveUser,
+  resolveTarget,
+} from "../shared/switchboard.js";
+import { readBuild } from "../shared/version.js";
+import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
+import { BusyFolders } from "./busy.js";
+import { CodexSignIn } from "./codex-signin.js";
+import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
+import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
+import {
+  askCustodian,
+  CustodianClient,
+  claudeCredentials,
+  currentPlan,
+  custodian as custodianCommand,
+  custodianRunning,
+  keyWarning,
+  OVERRIDING_KEYS,
+  planProblem,
+  plansFor,
+} from "./custody.js";
+import { RunnerExtensions } from "./extensions.js";
+import { githubApp } from "./github-app.js";
+import { withoutFlags } from "./harness-args.js";
+import { type SpawnHandler, SwitchboardLink } from "./link.js";
+import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
+import { RUNNER_PARTS } from "./parts.js";
+import { pluginCli } from "./plugin-cli.js";
+import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
+import {
+  codexEnv,
+  codexModels,
+  type ProxyDeps,
+  proxy,
+  proxyHealth,
+  proxyPaths,
+  readProxySettings,
+  setUpCodex,
+  signInCodex,
+} from "./proxy.js";
+import { relay } from "./relay.js";
+import {
+  type EffectiveRun,
+  effectiveRun,
+  findRunnerConfig,
+  type ModelProvider,
+  RunnerConfigError,
+} from "./runner-config.js";
+import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
+import { menuFor } from "./session-commands.js";
+import { settings } from "./settings.js";
+import { join, type ShareDeps, share } from "./share.js";
+import {
+  prepareSpawn,
+  revival,
+  type SpawnFiles,
+  type SpawnFolders,
+  type SpawnRecord,
+  spawnRecordsOf,
+} from "./spawns.js";
+import {
+  type ClaudeProcess,
+  PLAN_ENV,
+  Relaunch,
+  type RunnerState,
+  type SpawnRequest,
+  type SupervisorDeps,
+  supervise,
+} from "./supervisor.js";
+import {
+  entryOf,
+  followsUpdates,
+  UPDATED_FROM_ENV,
+  UPGRADE_CHECK_MS,
+  upgradeTarget,
+} from "./upgrade.js";
+
+/** A file's text, or undefined when there is no such file. */
+const readIfFile = (file: string): string | undefined => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined;
+    }
+    throw new RunnerConfigError(`${file}: can't be read: ${(error as Error).message}`);
+  }
+};
+
+const isExecutable = (file: string): boolean => {
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * What the session is told about running under the runner: the owner's
+ * private messages arrive as plain user messages, and its reply text goes
+ * back to them by itself.
+ */
+const RUNNER_PROMPT =
+  "You run headless under the teleclaude runner. The bot owner's messages in their private chat " +
+  "with the bot arrive as plain user messages, and your reply text (with a short line of tool " +
+  "progress) is sent back to that chat for you: answer them in your reply, never with the " +
+  "teleclaude send tool. Other Telegram messages (groups, other people, topics) still arrive as " +
+  "teleclaude events and are answered with the teleclaude tools, as usual. AskUserQuestion and " +
+  "permission prompts reach the owner in that chat as buttons; an answer may take a while. " +
+  "Telegram shows " +
+  "Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
+
+const log = (line: string): void => {
+  process.stderr.write(`teleclaude: ${line}\n`);
+};
+
+function spawnClaude(request: SpawnRequest): ClaudeProcess {
+  const [command, ...args] = request.argv as [string, ...string[]];
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const [name, value] of Object.entries(request.env)) {
+    if (value === undefined) {
+      delete env[name];
+    } else {
+      env[name] = value;
+    }
+  }
+  // A plan's token: revealed here, into the child's environment only.
+  for (const [name, value] of Object.entries(request.secretEnv ?? {})) {
+    env[name] = value.reveal();
+  }
+  const child = spawn(command, args, { cwd: request.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+  const exited = new Promise<number | null>((resolve) => {
+    child.once("error", (error) => {
+      log(`could not start ${command}: ${error.message}`);
+      resolve(127);
+    });
+    child.once("close", (code) => resolve(code));
+  });
+  // claude's own diagnostics: passed on as they are.
+  child.stderr.on("data", (chunk: Buffer) => process.stderr.write(chunk));
+  // A write after claude exited must not crash the runner.
+  child.stdin.on("error", () => {});
+  return {
+    write: (line) => {
+      child.stdin.write(`${line}\n`);
+    },
+    endInput: () => {
+      child.stdin.end();
+    },
+    lines: createInterface({ input: child.stdout, crlfDelay: Number.POSITIVE_INFINITY }),
+    exited,
+    kill: (signal) => {
+      child.kill(signal);
+    },
+    pid: child.pid,
+  };
+}
+
+/**
+ * The account's budget as the session's bridges read it (src/bridge/budget.ts),
+ * sharing their cache: a usage-limit pause ends early on a reading that shows
+ * usage available. None for a session without a subscription to read.
+ */
+function budgetReader(
+  env: Readonly<Record<string, string | undefined>>,
+  everyMs: number,
+  log: (line: string) => void,
+): (() => Promise<BudgetFact | undefined>) | undefined {
+  const source = budgetSourceOf(env);
+  if (source === undefined) {
+    return undefined;
+  }
+  let poller: Promise<BudgetPoller> | undefined;
+  return async () => {
+    poller ??= ensureRuntimeDir().then(
+      (dir) =>
+        new BudgetPoller({ source, dir, account: budgetAccountOf(source, env), everyMs, log }),
+      (error: unknown) => {
+        poller = undefined;
+        throw error;
+      },
+    );
+    return (await poller).read();
+  };
+}
+
+/** claude's processes as the stall checks see them: finding and killing a Bash call's command. */
+function claudeProcesses() {
+  const table = systemProcessTable();
+  return {
+    find: async (claudePid: number, command: string) => {
+      const procs = await table.list();
+      const args = new Map<number, string>();
+      for (const proc of descendants(procs, claudePid)) {
+        const line = await table.args(proc.pid);
+        if (line !== undefined) {
+          args.set(proc.pid, line);
+        }
+      }
+      return matchTool(procs, args, claudePid, command).kind;
+    },
+    kill: (claudePid: number, command: string) =>
+      killTool(
+        {
+          table,
+          signal: (pid, signal) => {
+            process.kill(pid, signal);
+          },
+          sleep: (ms) => delay(ms),
+        },
+        claudePid,
+        command,
+      ),
+  };
+}
+
+/** The stall checks' thresholds: the command line's over the bot's config; undefined when off. */
+function stallSettings(
+  run: RunArgs,
+  configured: RunnerStall | false | undefined,
+): RunnerStall | undefined {
+  if (run.stallChecks === false || configured === false) {
+    return undefined;
+  }
+  return {
+    ...(configured ?? DEFAULT_RUNNER_STALL),
+    ...(run.stallModelMs !== undefined && { model: run.stallModelMs }),
+    ...(run.stallToolMs !== undefined && { tool: run.stallToolMs }),
+  };
+}
+
+/** The state file of the session in `cwd`: the runner's own, or (with its name) a spawn's. */
+function stateFile(cwd: string, spawned?: string): string {
+  const key = projectKey(spawned === undefined ? cwd : `${cwd}#${spawned}`, (text) =>
+    createHash("sha256").update(text).digest("hex"),
+  );
+  return path.join(homedir(), ".local", "state", "teleclaude", `runner-${key}.json`);
+}
+
+/**
+ * How a folder stands as far as the core tells, for what a restart does with a
+ * transient spawn's: no version control here (an extension's provider judges
+ * a folder it claims; docs/design/runner-extensions.md#cleanup-without-git-in-the-core).
+ */
+async function folderState(dir: string): Promise<"missing" | "empty" | "bare"> {
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return "missing";
+    }
+    throw error;
+  }
+  return entries.length === 0 ? "empty" : "bare";
+}
+
+/** A folder through symbolic links, as busy folders are reported; the path when it can't be. */
+async function resolvedFolder(dir: string): Promise<string> {
+  try {
+    return await realpath(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
+
+const spawnFiles: SpawnFiles = {
+  isDirectory: async (dir) => (await stat(dir).catch(() => undefined))?.isDirectory() ?? false,
+  exists: async (file) => (await lstat(file).catch(() => undefined)) !== undefined,
+  mkdir: async (dir) => {
+    await mkdir(dir, { recursive: true });
+  },
+  remove: (dir) => rm(dir, { recursive: true, force: true }),
+  folderState,
+  realpath: resolvedFolder,
+};
+
+/**
+ * The runner's state file: the session id, and the conversation's turn and
+ * waiting messages (`conversation`). Each part is set on its own and the whole
+ * file written, one write at a time; fields it doesn't know are kept.
+ */
+class StateFile {
+  readonly #file: string;
+  readonly #cwd: string;
+  #data: Record<string, unknown> = {};
+  #writing: Promise<void> = Promise.resolve();
+
+  constructor(file: string, cwd: string) {
+    this.#file = file;
+    this.#cwd = cwd;
+  }
+
+  /** Reads the file once, at start; missing or unreadable: empty. */
+  async load(): Promise<Record<string, unknown>> {
+    try {
+      const value = JSON.parse(await readFile(this.#file, "utf8")) as unknown;
+      if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+        this.#data = value as Record<string, unknown>;
+      }
+    } catch {
+      this.#data = {};
+    }
+    return this.#data;
+  }
+
+  get data(): Readonly<Record<string, unknown>> {
+    return this.#data;
+  }
+
+  /** Sets (or, with undefined, removes) fields and writes the file. */
+  update(patch: Record<string, unknown>): Promise<void> {
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) {
+        delete this.#data[key];
+      } else {
+        this.#data[key] = value;
+      }
+    }
+    const text = `${JSON.stringify(
+      { ...this.#data, project: this.#cwd, updatedAt: new Date().toISOString() },
+      null,
+      2,
+    )}\n`;
+    this.#writing = this.#writing
+      .then(() => this.#write(text))
+      .catch((error: unknown) => {
+        log(`writing ${this.#file} failed: ${(error as Error).message}`);
+      });
+    return this.#writing;
+  }
+
+  /** Resolves once every write so far is done. */
+  flushed(): Promise<void> {
+    return this.#writing;
+  }
+
+  async #write(text: string): Promise<void> {
+    await mkdir(path.dirname(this.#file), { recursive: true, mode: 0o700 });
+    const temp = `${this.#file}.${process.pid}.tmp`;
+    await writeFile(temp, text, { mode: 0o600 });
+    await rename(temp, this.#file);
+  }
+}
+
+/** The conversation's part of the state file; nothing when there is nothing to keep. */
+function conversationField(state: ConversationState): ConversationState | undefined {
+  return state.turn === undefined && state.queue.length === 0 && state.background.length === 0
+    ? undefined
+    : state;
+}
+
+/** Claude Code's configuration folder, where its list of installed plugins lives. */
+function claudeConfigDir(): string {
+  const given = process.env.CLAUDE_CONFIG_DIR;
+  return given !== undefined && given !== "" ? given : path.join(homedir(), ".claude");
+}
+
+/**
+ * Runs the runner of the plugin version at `root` in this process's place,
+ * with the same arguments; when this Node can't (no process.execve), as a
+ * child, passing signals on. Resolves with the exit code it should end with.
+ */
+async function restartOn(root: string): Promise<number> {
+  const entry = entryOf(root);
+  const args = [entry, ...process.argv.slice(2)];
+  const env = { ...process.env, [UPDATED_FROM_ENV]: readBuild().version };
+  // Not process.execPath as it is: that is the resolved file (Homebrew's Cellar),
+  // which an upgrade removes; a link that follows upgrades, as the launcher has.
+  const { node, replaced } = await reexecNodePath(
+    process.execPath,
+    process.env.PATH,
+    wellKnownNodeDirs(homedir(), process.env),
+  );
+  if (replaced) {
+    log(`${process.execPath} is gone; running ${entry} with ${node}`);
+  }
+  if (typeof process.execve === "function") {
+    try {
+      process.execve(node, [node, ...args], env);
+    } catch (error) {
+      log(`could not run ${entry} in place: ${(error as Error).message}; running it as a child`);
+    }
+  }
+  const child = spawn(node, args, { env, stdio: "inherit" });
+  const pass = (signal: NodeJS.Signals) => () => child.kill(signal);
+  process.on("SIGTERM", pass("SIGTERM"));
+  process.on("SIGINT", pass("SIGINT"));
+  return new Promise((resolve) => {
+    child.once("error", (error) => {
+      log(`could not start ${entry}: ${error.message}`);
+      resolve(1);
+    });
+    child.once("close", (code) => resolve(code ?? 1));
+  });
+}
+
+function resolveClaude(given: string | undefined): string {
+  if (given !== undefined) {
+    return given;
+  }
+  const local = path.join(homedir(), ".local", "bin", "claude");
+  return (
+    findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude")
+  );
+}
+
+function resolveShell(run: RunArgs): string | undefined {
+  if (run.keepShell) {
+    return undefined;
+  }
+  return run.shell ?? findOnPath("bash", process.env.PATH, isExecutable);
+}
+
+async function runRunner(run: RunArgs): Promise<number> {
+  let effective: EffectiveRun;
+  let configFile: string | undefined;
+  try {
+    const config = findRunnerConfig(run.config, process.cwd(), homedir(), readIfFile);
+    configFile = config?.file;
+    effective = effectiveRun(run, config, process.cwd());
+  } catch (error) {
+    if (error instanceof RunnerConfigError) {
+      process.stderr.write(`teleclaude: ${error.message}\n`);
+      return 2;
+    }
+    throw error;
+  }
+  const { cwd, bot, roles, others } = effective;
+  // One way to the custodian for all the runner's sessions: its version checked first.
+  const custodian =
+    effective.custody === undefined
+      ? undefined
+      : new CustodianClient({
+          ask: (request, start) =>
+            askCustodian(request, { script: fileURLToPath(import.meta.url), start }),
+          running: custodianRunning,
+          version: readBuild().version,
+          sleep: (ms) => delay(ms),
+          log,
+        });
+  // Credential custody (docs/design/credential-custody.md): Claude plans only, so far.
+  const custody = effective.custody;
+  if (
+    effective.provider === "codex" &&
+    custody !== undefined &&
+    (custody.plans.length > 0 || [...custody.sessions.values()].some((list) => list.length > 0))
+  ) {
+    process.stderr.write(
+      "teleclaude: custody plans are Claude plans; a session on Codex models runs without them (leave custody: out)\n",
+    );
+    return 2;
+  }
+  // Codex models (docs/codex.md): claude talks to the proxy, never silently to Anthropic.
+  const readSettings = () => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir()));
+  let codexEnvironment: Record<string, string | undefined> | undefined;
+  if (effective.provider === "codex") {
+    const settings = await readSettings();
+    if (settings === undefined) {
+      process.stderr.write(
+        "teleclaude: this session uses Codex models, but the Codex proxy isn't installed: run teleclaude proxy install\n",
+      );
+      return 2;
+    }
+    codexEnvironment = codexEnv(settings, codexModels(effective.model, effective.tiers));
+  }
+  // What this instance has at hand, reported with each session's facts.
+  const capabilitiesEnv =
+    effective.capabilities === undefined
+      ? undefined
+      : { TELECLAUDE_CAPABILITIES: effective.capabilities.join(",") };
+  /**
+   * claude's environment for a spawned session on a provider: Codex's (through the
+   * proxy, its model as the main one) or none of it; the capabilities either way.
+   */
+  const spawnEnv = async (
+    provider: ModelProvider,
+    model: string | undefined,
+  ): Promise<Record<string, string | undefined> | undefined> => {
+    if (provider !== "codex") {
+      return capabilitiesEnv;
+    }
+    const settings = await readSettings();
+    if (settings === undefined) {
+      throw new Error("the Codex proxy isn't installed here (teleclaude proxy install)");
+    }
+    return {
+      ...codexEnv(settings, codexModels(model ?? effective.model, effective.tiers)),
+      ...capabilitiesEnv,
+    };
+  };
+  // The models spawns may name (docs/design/runner-extensions.md): discovered per provider,
+  // filtered by spawn.models; never stored.
+  const anthropicModels = new ClaudeModelSource();
+  const modelsProxy = proxyDeps();
+  const catalog = new ModelCatalog({
+    sources: [
+      anthropicModels,
+      proxyModelSource(
+        {
+          health: () => proxyHealth(modelsProxy, proxyPaths(modelsProxy.home)),
+          settings: readSettings,
+          get: async (url, headers) => {
+            const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
+            return {
+              status: response.status,
+              body: response.ok ? await response.json() : undefined,
+            };
+          },
+        },
+        [...new Set(Object.values(codexModels(undefined, effective.tiers)))],
+      ),
+    ],
+    filters: effective.spawn.models,
+    log,
+    onChange: () => {
+      for (const session of sessions.values()) {
+        session.link.reportModels();
+      }
+    },
+  });
+  /** A session on Anthropic listed Claude's models: the catalog asks again when they changed. */
+  const onClaudeModels = (models: string[]): void => {
+    if (anthropicModels.report(models)) {
+      void catalog.refresh();
+    }
+  };
+  const state = new StateFile(stateFile(cwd), cwd);
+  const saved = await state.load();
+  const updatedFrom = process.env[UPDATED_FROM_ENV];
+  // Not passed on to claude, nor to the next update.
+  delete process.env[UPDATED_FROM_ENV];
+  // Every session's supervisor stops when this aborts: a signal, or an update.
+  const controller = new AbortController();
+  const onSignal = (name: string) => () => {
+    if (controller.signal.aborted) {
+      return;
+    }
+    log(`${name}: stopping`);
+    controller.abort();
+  };
+  process.once("SIGTERM", onSignal("SIGTERM"));
+  process.once("SIGINT", onSignal("SIGINT"));
+
+  const shell = resolveShell(run);
+  const claude = resolveClaude(effective.claude);
+  const target = await resolveTarget(cwd, bot);
+  const name = run.name ?? (path.basename(cwd) || "session");
+  const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
+    delay(ms, undefined, { signal }).catch(() => undefined);
+  const updates = run.updates ?? target.bot.runner?.updates ?? true;
+  const debug = run.debug ? log : () => {};
+
+  // The runner's sessions, by name: its own, and the ones it spawned (docs/design/spawning.md).
+  const sessions = new Map<string, RunningSession>();
+  // Their folders, shared with this user's other runners here through the switchboard.
+  const busy = new BusyFolders(randomBytes(12).toString("base64url"), name);
+  /** The busy folders changed: told on one link (the switchboard shares them per runner). */
+  const busyChanged = (): void => {
+    const linked = [...sessions.values()].find((session) => session.link.linked);
+    linked?.link.reportBusy();
+  };
+  const markBusy = async (session: string, folder: string): Promise<void> => {
+    busy.set(session, await resolvedFolder(folder));
+    busyChanged();
+  };
+  // The extensions' runner parts the config turns on (docs/design/runner-extensions.md).
+  const extensions = await RunnerExtensions.start({
+    parts: RUNNER_PARTS,
+    sections: effective.extensions,
+    runner: {
+      name,
+      folder: cwd,
+      root: effective.spawn.root,
+      host: hostname(),
+      user: userInfo().username,
+    },
+    busy: () => busy.entries(),
+    log,
+    debug,
+  });
+  const spawnFolders: SpawnFolders = {
+    provider: (extension) => extensions.provider(extension),
+    claim: (folder) => extensions.claim(folder),
+    busyElsewhere: (folder) => busy.elsewhere(folder),
+  };
+  // The spawns it keeps, in its own state: persistent ones come back when it starts again.
+  let records = spawnRecordsOf(saved.spawns);
+  const keepRecords = (): Promise<void> =>
+    state.update({ spawns: records.length === 0 ? undefined : records });
+  // A spawn's first message is the owner's words (they asked for the session), so it goes in as
+  // they wrote it.
+  const startSpawn = async (record: SpawnRecord, first?: string): Promise<void> => {
+    const spawnState = new StateFile(stateFile(record.cwd, record.name), record.cwd);
+    const prefixed = (line: string): void => log(`[${record.name}] ${line}`);
+    const provider = record.provider ?? effective.provider ?? "anthropic";
+    // Custody plans are Claude plans: a session on Codex models runs without them.
+    const plans = provider === "codex" ? undefined : plansFor(custody, record.name, record.plans);
+    const env = await spawnEnv(provider, record.model);
+    await markBusy(record.name, record.cwd);
+    const running = startSession(common, {
+      name: record.name,
+      cwd: record.cwd,
+      roles: record.roles ?? roles,
+      provider,
+      ...(env !== undefined && { env }),
+      ...(record.model !== undefined && { model: record.model }),
+      ...(plans !== undefined && { plans }),
+      state: spawnState,
+      saved: await spawnState.load(),
+      log: prefixed,
+      debug: run.debug ? prefixed : () => {},
+      ...(first !== undefined && { first }),
+    });
+    sessions.set(record.name, running);
+  };
+  // One spawn at a time: each one's name is checked against the ones before it.
+  let spawning: Promise<unknown> = Promise.resolve();
+  const takeSpawn =
+    (from: string): SpawnHandler =>
+    (event) => {
+      const next = spawning.then(async () => {
+        if (controller.signal.aborted) {
+          throw new Error("the runner is stopping");
+        }
+        // Checked again here: the switchboard is not the only judge of what a spawn may ask.
+        const spec = parseSpawnSpec(event.spec);
+        // Its model: one an available provider offers here, after spawn.models.
+        const own = effective.provider ?? "anthropic";
+        let provider: ModelProvider = own;
+        if (spec.model !== undefined) {
+          if (!catalog.checked) {
+            await catalog.refresh();
+          }
+          const chosen = catalog.choose(spec.model, own);
+          if ("error" in chosen) {
+            throw new Error(chosen.error);
+          }
+          provider = chosen.provider as ModelProvider;
+        }
+        const prepared = await prepareSpawn(
+          spec,
+          { name, cwd, root: effective.spawn.root, lifetime: effective.spawn.lifetime },
+          new Set([...sessions.keys(), ...records.map((record) => record.name)]),
+          spawnFiles,
+          new Date(),
+          spawnFolders,
+        );
+        // Its plans: its own in the config, else the ones of the session it was asked from.
+        const plans =
+          provider === "codex"
+            ? undefined
+            : plansFor(custody, prepared.record.name, sessions.get(from)?.plans);
+        const record: SpawnRecord = {
+          ...prepared.record,
+          ...(plans !== undefined && { plans }),
+          ...(provider !== own && { provider }),
+        };
+        records.push(record);
+        await keepRecords();
+        await startSpawn(record, prepared.message);
+        log(
+          `the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}${record.label === undefined ? "" : ` (${record.label})`}`,
+        );
+        return {
+          name: record.name,
+          folder: record.cwd,
+          lifetime: record.lifetime,
+          ...(record.label !== undefined && { label: record.label }),
+        };
+      });
+      spawning = next.catch(() => undefined);
+      return next;
+    };
+
+  const common: SessionCommon = {
+    claude,
+    ...(bot !== undefined && { bot }),
+    others,
+    target,
+    ...(shell !== undefined && { shell }),
+    configArgs: effective.configArgs,
+    extraArgs: run.extraArgs,
+    ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
+    progress: run.progress ?? target.bot.runner?.progress ?? "line",
+    drafts: run.drafts ?? target.bot.runner?.drafts ?? true,
+    stall: stallSettings(run, target.bot.runner?.stall),
+    sleep,
+    signal: controller.signal,
+    onSpawn: takeSpawn,
+    ...(custodian !== undefined && {
+      credentials: (plan: string) => claudeCredentials(plan, (request) => custodian.ask(request)),
+      planProblem: (plan: string) => planProblem(plan, (request) => custodian.ask(request)),
+    }),
+    // A plan ran out and the owner switched one session off it: the others on it follow.
+    ranOut: (origin, from, to) =>
+      [...sessions]
+        .filter(
+          ([session, running]) => session !== origin && running.followSwitch?.(from, to) === true,
+        )
+        .map(([session]) => session),
+    spawnDefault: effective.spawn.lifetime,
+    menu: (session) => menuFor(effective.menu, session),
+    onPress: (label) => codex?.onPress(label) ?? false,
+    ended: (session, running) => {
+      if (sessions.get(session) === running) {
+        sessions.delete(session);
+        if (busy.delete(session)) {
+          busyChanged();
+        }
+      }
+    },
+    spawnProtocol: SPAWN_PROTOCOL,
+    extensions: () => extensions.list(),
+    busy: () => busy.report(),
+    onBusy: (folders) => busy.setOthers(folders),
+    models: () => catalog.list(),
+    onClaudeModels,
+  };
+  let codex: CodexSignIn | undefined;
+  const ownPlans = plansFor(custody, name);
+  await markBusy(name, cwd);
+  const ownEnv =
+    codexEnvironment === undefined && capabilitiesEnv === undefined
+      ? undefined
+      : { ...codexEnvironment, ...capabilitiesEnv };
+  const own = startSession(common, {
+    name,
+    cwd,
+    roles,
+    provider: effective.provider ?? "anthropic",
+    ...(ownEnv !== undefined && { env: ownEnv }),
+    ...(ownPlans !== undefined && { plans: ownPlans }),
+    state,
+    saved,
+    log,
+    debug,
+  });
+  sessions.set(name, own);
+  const version = readBuild().version;
+  log(
+    `${version}: running ${claude} in ${cwd}${bot === undefined ? "" : ` for ${bot}`}${others.length === 0 ? "" : ` (also attached to ${others.map((other) => other.bot).join(", ")})`}${shell === undefined ? "" : ` with SHELL=${shell}`}`,
+  );
+  if (configFile !== undefined) {
+    log(`runner config: ${configFile}`);
+  }
+  if (codexEnvironment !== undefined) {
+    log(
+      `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`,
+    );
+    const deps = proxyDeps();
+    codex = new CodexSignIn({
+      health: () => proxyHealth(deps, proxyPaths(deps.home)),
+      signIn: (onCode) => signInCodex(deps, { onCode }, controller.signal),
+      send: (text, options) => own.link.send(text, options),
+      log,
+    });
+    // The link waits until it is linked before it sends.
+    void codex.check();
+  }
+  if (updatedFrom !== undefined && updatedFrom !== version) {
+    log(`updated from ${updatedFrom}`);
+    void own.link.send(`↻ The runner updated itself: ${updatedFrom} → ${version}.`, {
+      silent: true,
+    });
+  }
+
+  // The spawns of the previous run: persistent ones come back; transient ones
+  // end, and their clean folders go.
+  const revived: SpawnRecord[] = [];
+  for (const record of records) {
+    const what = await revival(record, spawnFiles, spawnFolders).catch(
+      (error: unknown) => ({ kind: "keep", why: (error as Error).message }) as const,
+    );
+    if (what.kind === "revive") {
+      log(`reviving spawn ${record.name} in ${record.cwd}`);
+      revived.push(record);
+      // Kept when it can't start now (a Codex spawn without the proxy): it comes back next time.
+      await startSpawn(record).catch((error: unknown) =>
+        log(`spawn ${record.name} can't start now: ${(error as Error).message}`),
+      );
+      continue;
+    }
+    if (what.kind === "remove") {
+      log(`transient spawn ${record.name} ended; removing its folder ${record.cwd}`);
+      await what
+        .remove()
+        .catch((error: unknown) =>
+          log(`removing ${record.cwd} failed: ${(error as Error).message}`),
+        );
+    } else if (what.kind === "keep") {
+      log(`transient spawn ${record.name} ended; its folder ${record.cwd} stays: ${what.why}`);
+    }
+    await rm(stateFile(record.cwd, record.name), { force: true }).catch(() => undefined);
+  }
+  if (revived.length !== records.length) {
+    records = revived;
+    void keepRecords();
+  }
+
+  // The models: asked on start, and about daily (claude's again from a session on Anthropic,
+  // which answers through onClaudeModels).
+  void catalog.refresh();
+  const modelsTimer = setInterval(() => {
+    for (const session of sessions.values()) {
+      if (session.provider === "anthropic") {
+        session.conversation.askAgain();
+      }
+    }
+    void catalog.refresh();
+  }, MODELS_REFRESH_MS);
+  modelsTimer.unref();
+
+  // A newly installed plugin version: once nothing runs, stop and start again on it.
+  const ownRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const configDir = claudeConfigDir();
+  let upgradeTo: string | undefined;
+  let checking: NodeJS.Timeout | undefined;
+  if (!updates) {
+    debug("plugin updates: off");
+  } else if (!followsUpdates(ownRoot, configDir)) {
+    log(`running from ${ownRoot}, not Claude Code's plugin cache: no automatic updates`);
+  } else {
+    const files = {
+      read: (name: string) => readFileSync(name, "utf8"),
+      exists: (name: string) => existsSync(name),
+    };
+    let announced: string | undefined;
+    checking = setInterval(() => {
+      if (upgradeTo !== undefined || controller.signal.aborted) {
+        return;
+      }
+      const target = upgradeTarget(ownRoot, configDir, files);
+      if (target === undefined) {
+        return;
+      }
+      if (![...sessions.values()].every((session) => session.conversation.idle)) {
+        if (announced !== target) {
+          announced = target;
+          log(`another plugin version is installed (${target}); restarting on it once idle`);
+        }
+        return;
+      }
+      upgradeTo = target;
+      log(`restarting on the installed plugin version (${target})`);
+      controller.abort();
+    }, UPGRADE_CHECK_MS);
+    checking.unref();
+  }
+
+  // The process lives as long as any of its sessions.
+  for (;;) {
+    const running = [...sessions.values()];
+    if (running.length === 0) {
+      break;
+    }
+    await Promise.all(running.map((session) => session.done));
+  }
+  controller.abort();
+  clearInterval(modelsTimer);
+  if (checking !== undefined) {
+    clearInterval(checking);
+  }
+  await extensions.stop();
+  await state.flushed();
+  if (upgradeTo !== undefined) {
+    log(`stopped; starting ${entryOf(upgradeTo)}`);
+    return restartOn(upgradeTo);
+  }
+  log("stopped");
+  return 0;
+}
+
+/** What the runner's sessions share: the harness, the bots, the settings. */
+interface SessionCommon {
+  claude: string;
+  bot?: string;
+  others: EffectiveRun["others"];
+  target: Awaited<ReturnType<typeof resolveTarget>>;
+  shell?: string;
+  configArgs: string[];
+  extraArgs: string[];
+  stopTimeoutMs?: number;
+  progress: ConstructorParameters<typeof Conversation>[1]["progress"];
+  drafts: boolean;
+  stall: RunnerStall | undefined;
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
+  /** Aborting it stops every session. */
+  signal: AbortSignal;
+  /** The spawn handler of the session a spawn request came to (by its name). */
+  onSpawn(from: string): SpawnHandler;
+  /** A custody plan's credentials for claude's environment, from the custodian. */
+  credentials?: (plan: string) => Promise<Readonly<Record<string, Secret>>>;
+  /** Why a custody plan can't be switched to now, from the custodian. */
+  planProblem?: (plan: string) => Promise<string | undefined>;
+  /** The session `origin` switched off plan `from`, which ran out: the names of those that follow. */
+  ranOut(origin: string, from: string, to: string): string[];
+  /** A spawn's lifetime when it names none (`spawn.default`), told to the switchboard. */
+  spawnDefault: SpawnLifetime;
+  /** The `h_` entries a session's menu offers (`commands`), by its name. */
+  menu(name: string): string[];
+  /** A press under one of the runner's own messages (Codex's); true when it was taken. */
+  onPress?: (label: string) => boolean;
+  /** A session stopped. */
+  ended(name: string, running: RunningSession): void;
+  /** The spawn protocol its links declare (SPAWN_PROTOCOL). */
+  spawnProtocol: number;
+  /** The extensions' runner parts it runs. */
+  extensions(): RunnerExtensionInfo[];
+  /** Its busy folders now. */
+  busy(): BusyReport;
+  /** The other runners' busy folders, as the switchboard tells them. */
+  onBusy(folders: OtherBusyFolder[]): void;
+  /** The models it offers for spawns, by provider. */
+  models(): ProviderModels[];
+  /** A session on Anthropic listed Claude's models (its `initialize` answer). */
+  onClaudeModels(models: string[]): void;
+}
+
+/** One session of the runner: its own, or a spawned one. */
+interface SessionSpec {
+  name: string;
+  cwd: string;
+  /** Its roles on the runner's own bot. */
+  roles: string[];
+  state: StateFile;
+  saved: Record<string, unknown>;
+  log(line: string): void;
+  debug(line: string): void;
+  /** Its first input, when it is new. */
+  first?: string;
+  /** claude's `--model` for it, over the config's and the command line's. */
+  model?: string;
+  /** Who answers it: Anthropic, or Codex through the proxy. */
+  provider: ModelProvider;
+  /** More of claude's environment: Codex's, the capabilities. */
+  env?: Record<string, string | undefined>;
+  /** The custody plans it may run on; it runs on the first. Absent: no custody. */
+  plans?: string[];
+}
+
+interface RunningSession {
+  /** Who answers it. */
+  provider: ModelProvider;
+  /** Its custody plans, which the sessions it spawns inherit. */
+  plans?: string[];
+  /** Follows another session's switch off a plan that ran out (see Conversation.followSwitch). */
+  followSwitch?: (from: string, to: string) => boolean;
+  link: SwitchboardLink;
+  conversation: Conversation;
+  /** Resolves once it stopped and what its last turn left went out. */
+  done: Promise<void>;
+}
+
+/**
+ * Starts one session: its link to the owner's chat (its own topic), the
+ * conversation, and the supervisor that keeps claude running.
+ */
+function startSession(common: SessionCommon, spec: SessionSpec): RunningSession {
+  const { log, debug, state } = spec;
+  // The link outlives the supervisor: what the last turn left still reaches the owner.
+  const linkController = new AbortController();
+  // The owner's private chat as the session's terminal (#203).
+  let conversation: Conversation | undefined;
+  const link = new SwitchboardLink(
+    { connect: () => connectOrStartSwitchboard(common.target), sleep: common.sleep, log, debug },
+    {
+      name: spec.name,
+      onMessage: (message) => void conversation?.onOwnerMessage(message),
+      onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
+      onPress: (event) => {
+        if (common.onPress?.(event.label) !== true) {
+          conversation?.onButtonPress(event);
+        }
+      },
+      onSpawn: common.onSpawn(spec.name),
+      spawnDefault: common.spawnDefault,
+      harness: true,
+      spawnProtocol: common.spawnProtocol,
+      extensions: common.extensions,
+      busy: common.busy,
+      onBusy: common.onBusy,
+      models: common.models,
+    },
+  );
+  // The custody plan it runs on: the owner's choice (kept in its state) while in its list.
+  const credentials = common.credentials;
+  const onPlans = spec.plans !== undefined && spec.plans.length > 0 && credentials !== undefined;
+  let plan = currentPlan(spec.plans, spec.saved.plan);
+  const relaunch = new Relaunch();
+  // claude's environment, which its bridges read the budget with. On a plan there is none to
+  // read: `/usage` would read the account-wide login's, so the pause trusts the turns' readings.
+  const readBudget = budgetReader(
+    { ...process.env, ...spec.env, ...(onPlans && plan !== undefined && { [PLAN_ENV]: plan }) },
+    (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
+    log,
+  );
+  const talk = new Conversation(
+    {
+      out: link,
+      now: Date.now,
+      setTimer: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return { cancel: () => clearTimeout(timer) };
+      },
+      log,
+      debug,
+      persist: (value) => void state.update({ conversation: conversationField(value) }),
+      processes: claudeProcesses(),
+      plugins: pluginCli(common.claude, spec.cwd, spec.env),
+      ...(readBudget !== undefined && { readBudget }),
+      ...(onPlans &&
+        spec.plans !== undefined &&
+        plan !== undefined && {
+          plans: {
+            list: () => spec.plans ?? [],
+            chosen: () => plan ?? "",
+            choose: (next: string) => {
+              if (next !== plan) {
+                plan = next;
+                void state.update({ plan: next });
+              }
+            },
+            problem: (next: string) =>
+              common.planProblem?.(next) ?? Promise.resolve("the custodian isn't in use"),
+            relaunch: () => relaunch.request(),
+            ranOut: (from: string, to: string) => common.ranOut(spec.name, from, to),
+          },
+        }),
+    },
+    {
+      progress: common.progress,
+      drafts: common.drafts,
+      ...(common.stall !== undefined && { stall: common.stall }),
+      onWaiting: (waiting) => link.setWaiting(waiting),
+      onLimits: (reading) => link.reportLimits(reading),
+      onMenu: (menu) => link.reportMenu(menu),
+      // Claude's models, from a session on Anthropic only: one on Codex lists Claude's too.
+      ...(spec.provider === "anthropic" && { onModels: common.onClaudeModels }),
+      menu: common.menu(spec.name),
+    },
+  );
+  conversation = talk;
+  // What the previous run left: messages for claude, a turn it was cut off in; a new
+  // spawn's first message after them.
+  const restored = conversationStateOf(spec.saved.conversation);
+  talk.restore({
+    ...restored,
+    queue: [...(restored.queue ?? []), ...(spec.first === undefined ? [] : [spec.first])],
+  });
+  const linking = link.run(linkController.signal);
+
+  const deps: SupervisorDeps = {
+    spawn: spawnClaude,
+    readState: async (): Promise<RunnerState> => {
+      await state.flushed();
+      const sessionId = state.data.sessionId;
+      return typeof sessionId === "string" ? { sessionId } : {};
+    },
+    writeState: (value) => state.update({ sessionId: value.sessionId }),
+    now: Date.now,
+    sleep: common.sleep,
+    log,
+    debug,
+    hooks: {
+      started: (write, info) => talk.attach(write, info),
+      output: (record) => talk.onOutput(record),
+      session: (sessionId) => link.setSession(sessionId),
+      exited: () => talk.detach(),
+      stopping: () => talk.hold(),
+    },
+  };
+  const running: RunningSession = {
+    provider: spec.provider,
+    link,
+    conversation: talk,
+    done: Promise.resolve(),
+    ...(spec.plans !== undefined && { plans: spec.plans }),
+    ...(onPlans && { followSwitch: (from: string, to: string) => talk.followSwitch(from, to) }),
+  };
+  if (onPlans) {
+    log(`on custody plan ${plan}`);
+  }
+  // A key in the runner's environment would win over the plan's token: told once per condition.
+  const warning = keyWarning(
+    credentials === undefined ? undefined : plan,
+    { ...process.env, ...spec.env },
+    spec.saved.custodyWarning,
+  );
+  if (warning.text !== undefined) {
+    log(`${OVERRIDING_KEYS.join(" or ")} overrides custody plan ${plan}: telling the owner`);
+    // The link sends once it is linked; kept as told only once it went out.
+    void link.send(warning.text, {}).then((sent) => {
+      if (sent !== undefined) {
+        void state.update({ custodyWarning: warning.condition });
+      }
+    });
+  } else if (warning.condition !== spec.saved.custodyWarning) {
+    // Gone: a later return of the condition is told again.
+    void state.update({ custodyWarning: warning.condition });
+  }
+  running.done = (async () => {
+    try {
+      await supervise(
+        {
+          claude: common.claude,
+          cwd: spec.cwd,
+          ...(common.bot !== undefined && { bot: common.bot }),
+          name: spec.name,
+          ...(common.others.length > 0 && { others: common.others.map((other) => other.bot) }),
+          // Keyed by the bot's name: the project's bot when the runner's own is not named.
+          roles: new Map([
+            [common.target.bot.name, spec.roles],
+            ...common.others.map((other): [string, string[]] => [other.bot, other.roles]),
+          ]),
+          ...(common.shell !== undefined && { shell: common.shell }),
+          ...(spec.env !== undefined && { env: spec.env }),
+          ...(onPlans && {
+            // Asked at each launch: the plan chosen by then, its token as it is now.
+            credentials: async () => {
+              const launchPlan = plan ?? "";
+              return { plan: launchPlan, secretEnv: await credentials(launchPlan) };
+            },
+            relaunch,
+          }),
+          // A spawn's own model replaces the config's and the command line's.
+          configArgs:
+            spec.model === undefined
+              ? common.configArgs
+              : [...withoutFlags(common.configArgs, MODEL_FLAG), "--model", spec.model],
+          extraArgs:
+            spec.model === undefined
+              ? common.extraArgs
+              : withoutFlags(common.extraArgs, MODEL_FLAG),
+          ...(common.stopTimeoutMs !== undefined && { stopTimeoutMs: common.stopTimeoutMs }),
+          appendSystemPrompt: RUNNER_PROMPT,
+          // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
+          partialMessages: true,
+          // Questions and permission requests come to the runner, which asks the owner.
+          promptOnStdio: true,
+          signal: common.signal,
+        },
+        deps,
+      );
+    } catch (error) {
+      log(`the session stopped on an error: ${(error as Error).message}`);
+    }
+    // What the last turn left goes out (or not, once the switchboard can't be reached for a while).
+    await Promise.race([talk.settled(), delay(SETTLE_MS)]);
+    linkController.abort();
+    await linking;
+    await state.flushed();
+    common.ended(spec.name, running);
+  })();
+  return running;
+}
+
+/** claude's model flag, which a spawn's own model replaces. */
+const MODEL_FLAG: ReadonlySet<string> = new Set(["--model"]);
+
+/** On the way out, how long what the last turn left may take to reach Telegram. */
+const SETTLE_MS = 15_000;
+
+async function main(): Promise<number> {
+  const parsed = parseArgs(process.argv.slice(2));
+  switch (parsed.kind) {
+    case "help":
+      process.stdout.write(`${parsed.usage ?? USAGE}\n`);
+      return 0;
+    case "version":
+      process.stdout.write(`teleclaude ${readBuild().version}\n`);
+      return 0;
+    case "error":
+      process.stderr.write(`teleclaude: ${parsed.message}\n\n${parsed.usage ?? USAGE}\n`);
+      return 2;
+    case "run":
+      return runRunner(parsed.run);
+    case "share":
+      return share(parsed.share, await shareDeps());
+    case "relay":
+      return relay(parsed.bot, {
+        resolve: (bot) => resolveTarget(undefined, bot),
+        // Another user's switchboard: proven as a relay, so share.users applies to
+        // the user the session names, not to this account.
+        connect: (target) =>
+          target.bot.remote !== undefined
+            ? connectToBot(target.bot, { relay: true })
+            : connectOrStartSwitchboard(target),
+        stdin: process.stdin,
+        stdout: process.stdout,
+        err: (line) => process.stderr.write(`${line}\n`),
+      });
+    case "git-credential":
+      return gitCredential(parsed.credential, credentialDeps());
+    case "github-token":
+      return githubToken(parsed.credential, credentialDeps());
+    case "github-app":
+      return githubApp(parsed.githubApp, {
+        env: process.env,
+        out: (line) => process.stdout.write(`${line}\n`),
+        err: (line) => process.stderr.write(`${line}\n`),
+        ask: callExtensionTool,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      });
+    case "settings":
+      return settings(parsed.settings, {
+        request: askRuntimeSettings,
+        ...(process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo }),
+        out: (line) => process.stdout.write(`${line}\n`),
+        err: (line) => process.stderr.write(`${line}\n`),
+      });
+    case "service":
+      return service(parsed.service, serviceDeps());
+    case "proxy":
+      return proxy(parsed.action, parsed.dryRun, proxyDeps());
+    case "custodian":
+      return custodianCommand(parsed.action, {
+        // Asks only a custodian that runs: status and stop never start one.
+        ask: (request) =>
+          askCustodian(request, { script: fileURLToPath(import.meta.url), start: false }),
+        run: runCustodian,
+        out: (line) => process.stdout.write(`${line}\n`),
+        err: (line) => process.stderr.write(`${line}\n`),
+      });
+    case "join": {
+      const deps = await shareDeps();
+      return join(parsed.join, {
+        ...deps,
+        whoAmI: async (bot) => {
+          if (bot.remote?.ssh !== undefined) {
+            // Errors (ssh's, the relay's, the switchboard's refusal) are join's to tell.
+            const connection = await connectToBot(bot);
+            try {
+              const { status } = await connection.request({ type: "status", sessionId: "ctl" });
+              const host = status?.sharedVia?.host;
+              return `${status?.sharedAs ?? "?"}${host === undefined ? "" : `@${host}`} via ssh`;
+            } finally {
+              connection.close();
+            }
+          }
+          let connection: SwitchboardConnection;
+          try {
+            connection = await SwitchboardConnection.connect(bot.remote?.socket ?? "");
+          } catch {
+            return undefined;
+          }
+          try {
+            return await proveUser(connection, bot.remote?.socket ?? "");
+          } finally {
+            connection.close();
+          }
+        },
+      });
+    }
+  }
+}
+
+/** The system as `teleclaude service` sees it: files under home, systemctl or launchctl. */
+function serviceDeps(): ServiceDeps {
+  const home = homedir();
+  const readText = async (file: string): Promise<string | undefined> => {
+    try {
+      return await readFile(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return undefined;
+      }
+      throw error;
+    }
+  };
+  // A node that follows upgrades: on PATH, else in a well-known folder (Homebrew's
+  // link, fnm's default alias), as long as it is this one; never a per-shell folder.
+  const nodePath = () =>
+    stableNodePath(
+      process.execPath,
+      process.env.PATH,
+      undefined,
+      undefined,
+      wellKnownNodeDirs(home, process.env),
+    );
+  return {
+    platform: process.platform,
+    home,
+    uid: process.getuid?.() ?? 0,
+    user: userInfo().username,
+    cwd: process.cwd(),
+    readFile: readText,
+    tailFile: (file, lines) => tailLines(file, lines),
+    exists: async (file) => {
+      try {
+        await stat(file);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    writeFile: async (file, text) => {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, text, { mode: 0o644 });
+    },
+    makeDir: async (dir) => {
+      await mkdir(dir, { recursive: true });
+    },
+    removeFile: (file) => rm(file),
+    listDir: async (dir) => {
+      try {
+        return await readdir(dir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          return [];
+        }
+        throw error;
+      }
+    },
+    run: (program, args) =>
+      new Promise((resolve) => {
+        execFile(program, args, { timeout: 60_000 }, (error, stdout, stderr) => {
+          const code = error === null ? 0 : typeof error.code === "number" ? error.code : 127;
+          resolve({ code, stdout: String(stdout), stderr: String(stderr || error?.message || "") });
+        });
+      }),
+    sleep: (ms) => delay(ms),
+    teleclaudeCommand: async () =>
+      teleclaudeCommandOf({
+        home,
+        script: fileURLToPath(import.meta.url),
+        nodePath: await nodePath(),
+        launcherText: await readText(launcherPath(home)),
+      }),
+    claudePath: async () => {
+      const local = path.join(home, ".local", "bin", "claude");
+      return (
+        findOnPath("claude", process.env.PATH, isExecutable) ??
+        (isExecutable(local) ? local : undefined)
+      );
+    },
+    nodeDir: async () => path.dirname(await nodePath()),
+    loadConfig: (file) => {
+      const config = findRunnerConfig(file, process.cwd(), home, readIfFile);
+      return {
+        ...(config?.dir !== undefined && { dir: config.dir }),
+        ...(config?.provider !== undefined && { provider: config.provider }),
+      };
+    },
+    ...(process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo }),
+    setUpCodex: (dryRun) => setUpCodex(proxyDeps(), dryRun),
+    out: (text) => process.stdout.write(text),
+    err: (line) => process.stderr.write(`${line}\n`),
+  };
+}
+
+/** A yes-or-no question on the terminal: yes only for y or yes. */
+async function askYesNo(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await new Promise<string>((resolve) => rl.question(question, resolve));
+    return /^\s*y(es)?\s*$/i.test(answer);
+  } finally {
+    rl.close();
+  }
+}
+
+/** A file's text, or undefined when there is none. */
+async function readIfMissing(file: string): Promise<string | undefined> {
+  try {
+    return await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** How long the device-code sign-in may take before it is stopped. */
+const LOGIN_TIMEOUT_MS = 20 * 60_000;
+
+/** The system as `teleclaude proxy` sees it: the service's, downloads, and CLIProxyAPI. */
+function proxyDeps(): ProxyDeps {
+  const base = serviceDeps();
+  const home = base.home;
+  // Homebrew's folders too: a service's or a GUI's PATH may not have them.
+  const extraDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
+  return {
+    ...base,
+    arch: process.arch,
+    findProgram: (name) => {
+      const found = findOnPath(name, process.env.PATH, isExecutable);
+      if (found !== undefined) {
+        return found;
+      }
+      for (const dir of extraDirs) {
+        const candidate = path.join(dir, name);
+        if (isExecutable(candidate)) {
+          return candidate;
+        }
+      }
+      return undefined;
+    },
+    runLong: (program, args) =>
+      new Promise((resolve) => {
+        const child = spawn(program, args, { stdio: "inherit" });
+        child.on("error", (error) => resolve({ code: 127, stdout: "", stderr: error.message }));
+        child.on("exit", (code) => resolve({ code: code ?? 1, stdout: "", stderr: "" }));
+      }),
+    download: async (url, file) => {
+      const response = await fetch(url, { redirect: "follow" });
+      if (!response.ok) {
+        throw new Error(`${url}: HTTP ${response.status}`);
+      }
+      await writeFile(file, Buffer.from(await response.arrayBuffer()), { mode: 0o600 });
+    },
+    sha256: async (file) =>
+      createHash("sha256")
+        .update(await readFile(file))
+        .digest("hex"),
+    writePrivate: async (file, text) => {
+      await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+      await writeFile(file, text, { mode: 0o600 });
+      await chmod(file, 0o600);
+    },
+    makePrivateDir: async (dir) => {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await chmod(dir, 0o700);
+    },
+    chmod: (file, mode) => chmod(file, mode),
+    randomKey: () => `tc-${randomBytes(24).toString("hex")}`,
+    terminal: process.stdin.isTTY === true && process.stdout.isTTY === true,
+    probe: async (port, key) => {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/v1/models`, {
+          headers: { "x-api-key": key },
+          signal: AbortSignal.timeout(5_000),
+        });
+        return response.ok ? { ok: true } : { ok: false, why: `HTTP ${response.status}` };
+      } catch (error) {
+        const cause = (error as { cause?: { code?: string } }).cause?.code;
+        return { ok: false, why: cause ?? (error as Error).message };
+      }
+    },
+    login: (binary, config, onLine, signal) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(binary, ["-config", config, "-codex-device-login", "-no-browser"], {
+          cwd: home,
+          stdio: ["ignore", "pipe", "pipe"],
+          ...(signal !== undefined && { signal }),
+        });
+        const timer = setTimeout(() => child.kill("SIGTERM"), LOGIN_TIMEOUT_MS);
+        for (const stream of [child.stdout, child.stderr]) {
+          createInterface({ input: stream, crlfDelay: Number.POSITIVE_INFINITY }).on(
+            "line",
+            onLine,
+          );
+        }
+        child.on("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        child.on("exit", (code) => {
+          clearTimeout(timer);
+          resolve(code ?? 1);
+        });
+      }),
+  };
+}
+
+/** The last lines of a file, read from its end (a log may be large); undefined when there is none. */
+async function tailLines(file: string, lines: number): Promise<string[] | undefined> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(file, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, 64 * 1024);
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, size - length);
+    const text = buffer.toString("utf8").replace(/\n$/, "");
+    const all = text.split("\n");
+    // Reading from the middle of the file: the first line may be cut.
+    return (length < size ? all.slice(1) : all).slice(-lines);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The system as git-credential and github-token see it: the bot's switchboard, reached as ctl does. */
+function credentialDeps(): CredentialDeps {
+  return {
+    env: process.env,
+    readStdin: async () => {
+      if (process.stdin.isTTY) {
+        return "";
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of process.stdin) {
+        chunks.push(chunk as Buffer);
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    },
+    out: (text) => process.stdout.write(text),
+    err: (line) => process.stderr.write(`${line}\n`),
+    ask: (bot, sessionId, input) => callExtensionTool(bot, sessionId, TOKEN_TOOL, input),
+  };
+}
+
+/** Calls an extension tool of the bot as a session: its switchboard, reached as ctl does. */
+async function callExtensionTool(
+  bot: string | undefined,
+  sessionId: string,
+  tool: string,
+  input: unknown,
+): Promise<ExtensionAnswer> {
+  const target = await resolveTarget(undefined, bot);
+  let connection: SwitchboardConnection;
+  try {
+    connection = await connectToBot(target.bot);
+  } catch (error) {
+    if (error instanceof SwitchboardError) {
+      throw error;
+    }
+    throw new Error(`no switchboard is running for bot ${target.bot.name}`);
+  }
+  try {
+    const reply = await connection.request({ type: "extension-call", sessionId, tool, input });
+    return reply.extensionAnswer ?? { text: "the bot gave no answer", error: true };
+  } finally {
+    connection.close();
+  }
+}
+
+/** Asks the bot's switchboard for its runtime settings, or to save them; never starts one. */
+async function askRuntimeSettings(
+  bot: string | undefined,
+  ask: { action: "list" } | { action: "save"; expect: string },
+): Promise<SettingsReport> {
+  const target = await resolveTarget(undefined, bot);
+  let connection: SwitchboardConnection;
+  try {
+    connection = await connectToBot(target.bot);
+  } catch (error) {
+    if (error instanceof SwitchboardError) {
+      throw error;
+    }
+    throw new Error(`no switchboard is running for bot ${target.bot.name}`);
+  }
+  try {
+    const reply = await connection.request({
+      type: "runtime-settings",
+      sessionId: "ctl",
+      ...ask,
+    });
+    if (reply.runtimeSettings === undefined) {
+      throw new Error("the switchboard gave no answer (an older version? restart it)");
+    }
+    return reply.runtimeSettings;
+  } finally {
+    connection.close();
+  }
+}
+
+/** The system as share and join see it. */
+async function shareDeps(): Promise<ShareDeps> {
+  const configFile = defaultConfigPath();
+  return {
+    configFile,
+    loadConfig: async () => {
+      try {
+        await stat(configFile);
+      } catch {
+        return undefined;
+      }
+      return loadConfig(configFile);
+    },
+    uid: process.getuid?.() ?? 0,
+    userName: userInfo().username,
+    hostName: hostname(),
+    groupId,
+    ownGroups,
+    status: async (bot) => {
+      let connection: SwitchboardConnection;
+      try {
+        connection = await connectToBot(bot);
+      } catch {
+        return undefined;
+      }
+      try {
+        return (await connection.request({ type: "status", sessionId: "ctl" })).status;
+      } finally {
+        connection.close();
+      }
+    },
+    out: (line) => process.stdout.write(`${line}\n`),
+  };
+}
+
+main().then(
+  (code) => process.exit(code),
+  (error: unknown) => {
+    log((error as Error).message);
+    process.exit(1);
+  },
+);

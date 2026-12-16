@@ -2,15 +2,15 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
+import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shared/client.js";
 import { fetchHandOff } from "../src/shared/contents.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
-import { type Messenger, SidecarServer } from "../src/sidecar/server.js";
-import { MessageStore } from "../src/sidecar/store.js";
+import { type Messenger, SwitchboardServer } from "../src/switchboard/server.js";
+import { MessageStore } from "../src/switchboard/store.js";
 
 /**
  * Messages between a bot's sessions (#225, step 11): a session names another
- * by identity or name; the sidecar delivers it as an event, or holds it while
+ * by identity or name; the switchboard delivers it as an event, or holds it while
  * the other is away.
  */
 
@@ -23,20 +23,20 @@ class Quiet implements Messenger {
 }
 
 interface Session {
-  bridge: SidecarConnection;
+  bridge: SwitchboardConnection;
   events: SessionEvent[];
   identity: string;
 }
 
-describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
+describe("switchboard IPC: messages between sessions (#225, step 11)", () => {
   let dir: string;
   let socketPath: string;
   let store: MessageStore;
-  let server: SidecarServer;
-  const open: SidecarConnection[] = [];
+  let server: SwitchboardServer;
+  const open: SwitchboardConnection[] = [];
 
-  async function ctl(body: Parameters<SidecarConnection["request"]>[0]): Promise<Reply> {
-    const connection = await SidecarConnection.connect(socketPath);
+  async function ctl(body: Parameters<SwitchboardConnection["request"]>[0]): Promise<Reply> {
+    const connection = await SwitchboardConnection.connect(socketPath);
     try {
       return await connection.request(body);
     } finally {
@@ -48,7 +48,7 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
     try {
       await promise;
     } catch (error) {
-      if (error instanceof SidecarError) {
+      if (error instanceof SwitchboardError) {
         return { code: error.code, message: error.message };
       }
       throw error;
@@ -63,7 +63,7 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
     id?: string,
     features: string[] = ["hand-offs"],
   ): Promise<Session> {
-    const bridge = await SidecarConnection.connect(socketPath);
+    const bridge = await SwitchboardConnection.connect(socketPath);
     open.push(bridge);
     const events: SessionEvent[] = [];
     bridge.onEvent((event) => events.push(event));
@@ -87,7 +87,7 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-peers-"));
     socketPath = path.join(dir, "bot.sock");
     store = MessageStore.open(path.join(dir, "bot.sqlite"));
-    server = new SidecarServer({
+    server = new SwitchboardServer({
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
@@ -153,7 +153,7 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
 
   it("refuses a session that is not attached", async () => {
     await attach("a", "teleclaude");
-    const bridge = await SidecarConnection.connect(socketPath);
+    const bridge = await SwitchboardConnection.connect(socketPath);
     open.push(bridge);
     await bridge.request({ type: "register", sessionId: "z", label: "loose" });
     expect(
@@ -347,7 +347,7 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
       expect(await readFile(fetched.files[1]?.path ?? "", "utf8")).toBe("x");
       // The inbox keeps itself out of git.
       expect(await readFile(path.join(inbox, ".gitignore"), "utf8")).toMatch(/^\*$/m);
-      // Every file fetched: the sidecar's copy is gone.
+      // Every file fetched: the switchboard's copy is gone.
       const gone = await refusal(ctl({ type: "hand-off", sessionId: "b", handOff }));
       expect(gone.code).toBe("transfer-failed");
       await expect(stat(path.join(dir, "hand-offs", handOff))).rejects.toThrow();

@@ -18,7 +18,7 @@ this exact relative path (the pre-approval matches it).
 4. **Install and restart:** `.claude/skills/release-plugin/release.sh --restart` updates the
    marketplace and the plugin, backs up every bot database except questodo's to
    `*.bak-before-<version>`, and restarts `claude-tcl` 10 s later.
-5. **After the restart:** check `status` of every bot the session uses. A sidecar still on an older
+5. **After the restart:** check `status` of every bot the session uses. A switchboard still on an older
    build (no session was attached at the restart) gets restarted with the `restart` tool.
 6. **Release note:** in the maintainer's Releases topic (the chat and topic are in local memory),
    starting `#release teleclaude <version>`: one bullet per merged PR with its number, then the PR

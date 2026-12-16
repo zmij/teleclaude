@@ -45,7 +45,7 @@ as](#whom-sessions-act-as); the guide is [GitHub tokens for sessions](../../docs
 
 ## The runner part
 
-`wrapper.ts` is the extension's runner part ([Runner extensions](../../docs/design/wrapper-extensions.md)):
+`runner.ts` is the extension's runner part ([Runner extensions](../../docs/design/runner-extensions.md)):
 bundled into the runner, not the switchboard, and on when a runner config has `extensions.github`
 (`repo`, `checkout`, `branch`, `bot`; that section is the runner config's, not the bot config's).
 It offers the "worktree" folder kind for spawned sessions (`worktrees.ts`: ongoing work, an issue

@@ -58,7 +58,7 @@ describe("parseSpawnSpec", () => {
     refuses({ folder: { kind: "root" }, lifetime: "forever" }, /lifetime must be one of/);
   });
 
-  it("checks what a wrapper started", () => {
+  it("checks what a runner started", () => {
     expect(parseSpawnStarted({ name: "a", folder: "/w/a", lifetime: "persistent" })).toEqual({
       name: "a",
       folder: "/w/a",
@@ -77,14 +77,14 @@ describe("the spawn requests", () => {
         id: 1,
         type: "spawn",
         sessionId: "s",
-        wrapper: " front ",
+        runner: " front ",
         spec: { folder: { kind: "root" } },
       }),
     ).toEqual({
       id: 1,
       type: "spawn",
       sessionId: "s",
-      wrapper: "front",
+      runner: "front",
       spec: { folder: { kind: "root" } },
     });
     expect(() =>
@@ -102,7 +102,7 @@ describe("the spawn requests", () => {
   });
 });
 
-describe("the extended spawn request (docs/design/wrapper-extensions.md)", () => {
+describe("the extended spawn request (docs/design/runner-extensions.md)", () => {
   it("carries an extension's folder opaquely, and a model", () => {
     const spec = parseSpawnSpec({
       folder: { kind: "extension", extension: "github", spec: { option: "issue", number: 292 } },
@@ -139,17 +139,17 @@ describe("the extended spawn request (docs/design/wrapper-extensions.md)", () =>
     ).toThrowError(/label/);
   });
 
-  it("parses wrap with the spawn protocol, the wrapper parts and the busy folders", () => {
+  it("parses runner with the spawn protocol, the runner parts and the busy folders", () => {
     const busy = {
       instance: "abc",
-      wrapper: "front",
+      runner: "front",
       seq: 1,
       folders: [{ name: "front", folder: "/work/front" }],
     };
     expect(
       parseRequest({
         id: 1,
-        type: "wrap",
+        type: "runner",
         sessionId: "s",
         name: "front",
         spawnProtocol: 2,
@@ -158,7 +158,7 @@ describe("the extended spawn request (docs/design/wrapper-extensions.md)", () =>
       }),
     ).toEqual({
       id: 1,
-      type: "wrap",
+      type: "runner",
       sessionId: "s",
       name: "front",
       spawnProtocol: 2,
@@ -180,12 +180,12 @@ describe("the extended spawn request (docs/design/wrapper-extensions.md)", () =>
       }),
     ).toThrowError(/absolute folder/);
     expect(() =>
-      parseRequest({ id: 1, type: "wrap", sessionId: "s", name: "f", spawnProtocol: "2" }),
+      parseRequest({ id: 1, type: "runner", sessionId: "s", name: "f", spawnProtocol: "2" }),
     ).toThrowError(/spawnProtocol/);
     expect(() => parseBusyReport({ ...busy, instance: "a b" })).toThrowError(/instance/);
   });
 
-  it("parses the models a wrapper offers, in wrap and spawn-models, bounded", () => {
+  it("parses the models a runner offers, in runner and spawn-models, bounded", () => {
     const models = [
       { provider: "anthropic", available: true, models: ["opus", "claude-haiku-4-5"] },
       {
@@ -196,9 +196,9 @@ describe("the extended spawn request (docs/design/wrapper-extensions.md)", () =>
       },
       { provider: "other", available: true, models: ["m"], fallback: true },
     ];
-    expect(parseRequest({ id: 1, type: "wrap", sessionId: "s", name: "front", models })).toEqual({
+    expect(parseRequest({ id: 1, type: "runner", sessionId: "s", name: "front", models })).toEqual({
       id: 1,
-      type: "wrap",
+      type: "runner",
       sessionId: "s",
       name: "front",
       models,
