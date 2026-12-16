@@ -34293,6 +34293,9 @@ var WRAPPER_COMMANDS = [
   { command: "reload_plugins", description: "Reload the session's plugins (wrapped session)" },
   { command: "reload_skills", description: "Reload the session's skills (wrapped session)" }
 ];
+var MAX_WRAP_COMMANDS = 100;
+var WRAP_COMMAND_NAME = /^h_[a-z0-9_]{1,30}$/;
+var MAX_WRAP_COMMAND_DESCRIPTION = 256;
 var MAX_SESSION_MESSAGE = 16e3;
 var MIN_SESSION_DEADLINE_MS = 1e3;
 var MAX_SESSION_DEADLINE_MS = 24 * 60 * 60 * 1e3;
@@ -34631,6 +34634,30 @@ function parseRequestKind(record2) {
         throw new ProtocolError("messageId must be a positive whole number");
       }
       return { id, type, sessionId, messageId };
+    }
+    case "wrap-commands": {
+      const { commands } = record2;
+      if (!Array.isArray(commands) || commands.length > MAX_WRAP_COMMANDS) {
+        throw new ProtocolError(`commands must be a list of at most ${MAX_WRAP_COMMANDS}`);
+      }
+      const list = [];
+      for (const entry of commands) {
+        const value = entry;
+        if (value === null || typeof value !== "object") {
+          throw new ProtocolError("each command must be an object");
+        }
+        const { command, description } = value;
+        if (typeof command !== "string" || !WRAP_COMMAND_NAME.test(command)) {
+          throw new ProtocolError("a command must be h_ and up to 30 of a-z, 0-9 and _");
+        }
+        if (typeof description !== "string" || description.trim() === "" || description.length > MAX_WRAP_COMMAND_DESCRIPTION || /[\n\r]/.test(description)) {
+          throw new ProtocolError(
+            `a command's description must be one line of 1 to ${MAX_WRAP_COMMAND_DESCRIPTION} characters`
+          );
+        }
+        list.push({ command, description });
+      }
+      return { id, type, sessionId, commands: list };
     }
     case "wrap-check": {
       const { notify } = record2;
@@ -53207,8 +53234,8 @@ var SidecarServer = class {
   #leftIdentities = /* @__PURE__ */ new Map();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   #wrappers = /* @__PURE__ */ new Map();
-  /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported. */
-  #reportedWrapperCommands = false;
+  /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported, as JSON. */
+  #reportedWrapperCommands = JSON.stringify([false, []]);
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
   #wrapperDrafts = /* @__PURE__ */ new Map();
   /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
@@ -56276,12 +56303,35 @@ var SidecarServer = class {
   get wrapperCommandsOffered() {
     return [...this.#wrappers.values()].some((wrapper) => wrapper.harness === true);
   }
-  /** Reports a change of {@link wrapperCommandsOffered}. */
+  /**
+   * The wrapped sessions' own `h_` commands for the owner's menu: those of
+   * every linked wrapper that takes the harness commands, in the order they
+   * linked, each name once (the first wrapper's description).
+   */
+  get wrapperSessionCommands() {
+    const seen = /* @__PURE__ */ new Set();
+    const list = [];
+    for (const wrapper of this.#wrappers.values()) {
+      if (wrapper.harness !== true) {
+        continue;
+      }
+      for (const entry of wrapper.commands ?? []) {
+        if (!seen.has(entry.command)) {
+          seen.add(entry.command);
+          list.push(entry);
+        }
+      }
+    }
+    return list;
+  }
+  /** Reports a change of {@link wrapperCommandsOffered} or {@link wrapperSessionCommands}. */
   #checkWrapperCommands() {
     const offered = this.wrapperCommandsOffered;
-    if (offered !== this.#reportedWrapperCommands) {
-      this.#reportedWrapperCommands = offered;
-      this.#options.onWrapperCommandsChange?.(offered);
+    const session = this.wrapperSessionCommands;
+    const key = JSON.stringify([offered, session]);
+    if (key !== this.#reportedWrapperCommands) {
+      this.#reportedWrapperCommands = key;
+      this.#options.onWrapperCommandsChange?.(offered, session);
     }
   }
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
@@ -57182,6 +57232,26 @@ var SidecarServer = class {
           this.#respond(connection, id, "send-failed", error2.message);
           return;
         }
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "wrap-commands": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === void 0 || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper sets these");
+          return;
+        }
+        if (wrapper.harness !== true) {
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            "only a wrapper that takes the harness commands sets these"
+          );
+          return;
+        }
+        wrapper.commands = request.commands;
+        this.#checkWrapperCommands();
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
@@ -69165,7 +69235,24 @@ function nameOf2(user) {
   return name === void 0 || name === "" ? {} : { name };
 }
 __name(nameOf2, "nameOf");
-async function publishMenus(telegram, bot, commands, log2, wrapperCommands = false) {
+var MAX_MENU_COMMANDS = 100;
+function wrapperMenu(base, wrapper) {
+  const taken = new Set(base.map(({ command }) => command));
+  const extra = [];
+  const add = /* @__PURE__ */ __name(({ command, description }) => {
+    if (!taken.has(command) && base.length + extra.length < MAX_MENU_COMMANDS) {
+      taken.add(command);
+      extra.push({ command, description });
+    }
+  }, "add");
+  if (wrapper.offered) {
+    WRAPPER_COMMANDS.forEach(add);
+    wrapper.session.forEach(add);
+  }
+  return extra;
+}
+__name(wrapperMenu, "wrapperMenu");
+async function publishMenus(telegram, bot, commands, log2, wrapper = { offered: false, session: [] }) {
   const sorted = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0);
   const configured = /* @__PURE__ */ __name((inGroups) => sorted.map(([command, { description, ephemeral }]) => ({
     command,
@@ -69179,9 +69266,8 @@ async function publishMenus(telegram, bot, commands, log2, wrapperCommands = fal
     ...inGroups && { ephemeral: true }
   })), "toMenu");
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
-  const harness = wrapperCommands ? WRAPPER_COMMANDS.filter(
-    ({ command }) => !commands.has(command) && !Object.hasOwn(BOT_COMMANDS, command)
-  ).map(({ command, description }) => ({ command, description })) : [];
+  const ownerBase = [...configured(false), ...toMenu(entries, false)];
+  const harness = wrapperMenu(ownerBase, wrapper);
   const menus = [
     {
       commands: [...configured(false), ...toMenu(forEveryone, false)],
@@ -69194,7 +69280,7 @@ async function publishMenus(telegram, bot, commands, log2, wrapperCommands = fal
     // No owner yet in setup mode, so no owner's menu either.
     ...bot.setupMode ? [] : [
       {
-        commands: [...configured(false), ...toMenu(entries, false), ...harness],
+        commands: [...ownerBase, ...harness],
         scope: { type: "chat", chat_id: bot.ownerId }
       }
     ]
@@ -69387,7 +69473,7 @@ async function startSidecar(deps) {
     extensions.telegramCommands()
   ), "commands");
   let menus = Promise.resolve();
-  let wrapperCommands = false;
+  let wrapperCommands = { offered: false, session: [] };
   const updateMenus = /* @__PURE__ */ __name(() => {
     menus = menus.then(() => publishMenus(telegram, bot, commands(), log2, wrapperCommands));
   }, "updateMenus");
@@ -73386,11 +73472,16 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       log2(`deleted the owner's message ${messageId}: it held a secret for the wrapper`);
       return true;
     }, "redactOwnerMessage"),
-    onWrapperCommandsChange: /* @__PURE__ */ __name((offered) => {
-      log2(
-        `menu: the wrapper's harness commands ${offered ? "added to" : "removed from"} the owner's`
-      );
-      wrapperCommands = offered;
+    onWrapperCommandsChange: /* @__PURE__ */ __name((offered, session) => {
+      if (offered !== wrapperCommands.offered) {
+        log2(
+          `menu: the wrapper's harness commands ${offered ? "added to" : "removed from"} the owner's`
+        );
+      }
+      if (JSON.stringify(session) !== JSON.stringify(wrapperCommands.session)) {
+        log2(`menu: ${session.length} h_ command(s) from wrapped sessions`);
+      }
+      wrapperCommands = { offered, session };
       updateMenus();
     }, "onWrapperCommandsChange"),
     transcription: /* @__PURE__ */ __name(() => transcription.state(), "transcription"),

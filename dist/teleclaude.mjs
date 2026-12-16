@@ -14028,6 +14028,7 @@ var LIMITS = {
   /** Telegram checks the real limit; this only keeps requests sane. */
   inlinePlaceholder: 256
 };
+var MAX_WRAP_COMMANDS = 100;
 var MAX_SESSION_DEADLINE_MS = 24 * 60 * 60 * 1e3;
 var DEFAULT_COLLECT_DEADLINE_MS = 5 * 60 * 1e3;
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
@@ -17458,7 +17459,8 @@ var HARNESS_USAGE = [
   "/plugin marketplace [list]: the marketplaces",
   "/plugin marketplace add <owner/repo|url|path>",
   "/plugin marketplace remove <name>",
-  "/plugin marketplace update [name|all]"
+  "/plugin marketplace update [name|all]",
+  "/h_<name> [args]: Claude Code's command or the session's skill <name> (/h_compact is /compact)"
 ].join("\n");
 async function listPlugins(cli) {
   const result = await cli.run(["plugin", "list", "--json"]);
@@ -18745,6 +18747,153 @@ Now: ${current}`}`,
   }
 };
 
+// src/wrapper/session-commands.ts
+var HARNESS_PREFIX = "h_";
+var MAX_MENU_NAME = 32;
+var MENU_DESCRIPTION = 100;
+var WRAPPER_TWINS = {
+  "reload-plugins": "reload_plugins",
+  "reload-skills": "reload_skills",
+  plugin: "plugin",
+  plugins: "plugins"
+};
+function menuName(name) {
+  const mapped = `${HARNESS_PREFIX}${name.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`;
+  return name === "" || mapped.length > MAX_MENU_NAME ? void 0 : mapped;
+}
+__name(menuName, "menuName");
+var CommandTable = class {
+  static {
+    __name(this, "CommandTable");
+  }
+  #names = /* @__PURE__ */ new Map();
+  #menu = [];
+  /** The session's command names, to tell whether a later list differs. */
+  known;
+  constructor(commands) {
+    const own = /* @__PURE__ */ new Map();
+    const add = /* @__PURE__ */ __name((map, key, name) => {
+      const list3 = map.get(key) ?? [];
+      if (!list3.includes(name)) {
+        list3.push(name);
+      }
+      map.set(key, list3);
+    }, "add");
+    for (const command of commands) {
+      const key = menuName(command.name);
+      if (key !== void 0) {
+        add(own, key, command.name);
+      }
+    }
+    const aliases = /* @__PURE__ */ new Map();
+    for (const command of commands) {
+      for (const alias of command.aliases ?? []) {
+        const key = menuName(alias);
+        if (key !== void 0 && !own.has(key)) {
+          add(aliases, key, command.name);
+        }
+      }
+    }
+    for (const [key, names] of [...own, ...aliases]) {
+      this.#names.set(key, names);
+    }
+    const twins = new Set(Object.keys(WRAPPER_TWINS).map((name) => menuName(name)));
+    for (const command of commands) {
+      const key = menuName(command.name);
+      if (key === void 0 || twins.has(key) || own.get(key)?.length !== 1) {
+        continue;
+      }
+      this.#menu.push({ command: key, description: menuDescription(command) });
+    }
+    this.known = new Set(commands.map((command) => command.name));
+  }
+  /** The `h_` commands for the menu, in the session's order. */
+  get menu() {
+    return this.#menu;
+  }
+  /** What a typed command (`h_…`) is, by the session's list (the wrapper's twins aside). */
+  lookup(command) {
+    const names = this.#names.get(command.toLowerCase());
+    if (names === void 0) {
+      return { kind: "unknown" };
+    }
+    if (names.length > 1) {
+      return { kind: "ambiguous", names: [...names] };
+    }
+    return { kind: "session", name: names[0] };
+  }
+};
+function resolveCommand(table, command) {
+  const key = command.toLowerCase();
+  for (const [twin, wrapper] of Object.entries(WRAPPER_TWINS)) {
+    if (menuName(twin) === key) {
+      return { kind: "wrapper", command: wrapper };
+    }
+  }
+  return table === void 0 ? { kind: "pending" } : table.lookup(key);
+}
+__name(resolveCommand, "resolveCommand");
+function menuDescription(command) {
+  const line = command.description.replace(/\s+/g, " ").trim();
+  const text3 = line === "" ? `/${command.name}` : line;
+  return text3.length > MENU_DESCRIPTION ? `${text3.slice(0, MENU_DESCRIPTION - 1)}\u2026` : text3;
+}
+__name(menuDescription, "menuDescription");
+var COMMANDS_REQUEST = "teleclaude-commands-";
+function commandsRequestLine(requestId) {
+  return JSON.stringify({
+    type: "control_request",
+    request_id: requestId,
+    request: { subtype: "initialize" }
+  });
+}
+__name(commandsRequestLine, "commandsRequestLine");
+function commandsOf(record) {
+  const response = record.response;
+  if (response === null || typeof response !== "object" || response.subtype !== "success") {
+    return void 0;
+  }
+  const body = response.response;
+  if (body === null || typeof body !== "object" || !Array.isArray(body.commands)) {
+    return void 0;
+  }
+  const commands = [];
+  for (const entry of body.commands) {
+    const value = entry;
+    if (value === null || typeof value !== "object" || typeof value.name !== "string") {
+      continue;
+    }
+    const aliases = Array.isArray(value.aliases) ? value.aliases.filter((alias) => typeof alias === "string") : [];
+    commands.push({
+      name: value.name,
+      description: typeof value.description === "string" ? value.description : "",
+      ...aliases.length > 0 && { aliases }
+    });
+  }
+  return commands;
+}
+__name(commandsOf, "commandsOf");
+function initCommandsOf(record) {
+  const list3 = record.slash_commands;
+  return Array.isArray(list3) ? list3.filter((name) => typeof name === "string") : void 0;
+}
+__name(initCommandsOf, "initCommandsOf");
+function differs(known2, names) {
+  const set = new Set(names);
+  return set.size !== known2.size || [...set].some((name) => !known2.has(name));
+}
+__name(differs, "differs");
+function unresolvedText(command, resolved) {
+  if (resolved.kind === "ambiguous") {
+    return `/${command} could be ${resolved.names.map((name) => `/${name}`).join(" or ")}: send the one you mean as it is.`;
+  }
+  if (resolved.kind === "pending") {
+    return `The session's commands aren't known yet: try /${command} again in a moment.`;
+  }
+  return `The session has no command /${command}.`;
+}
+__name(unresolvedText, "unresolvedText");
+
 // src/wrapper/stall.ts
 var QUICK_TOOLS = /* @__PURE__ */ new Set([
   "Read",
@@ -19425,6 +19574,14 @@ var Conversation = class {
    */
   #liftedEarly = false;
   #onLimits;
+  /** The session's commands as `h_` menu entries changed (session-commands.ts). */
+  #onMenu;
+  /** The session's commands and skills, by menu name, once claude has listed them. */
+  #commands;
+  /** An `initialize` request for the commands is out, by its id. */
+  #commandsRequest;
+  /** The menu last reported, as JSON. */
+  #reportedMenu;
   /** The custody plan the running claude was started on. */
   #onPlan;
   /** A switch to another plan the owner asked for: claude starts again on it between turns. */
@@ -19434,6 +19591,7 @@ var Conversation = class {
   constructor(deps, options) {
     this.#deps = deps;
     this.#onLimits = options.onLimits;
+    this.#onMenu = options.onMenu;
     const cli = deps.plugins;
     if (cli !== void 0) {
       this.#pluginMenu = new PluginMenu({
@@ -19522,6 +19680,8 @@ var Conversation = class {
   attach(write, options) {
     this.#write = write;
     this.#pid = options.pid;
+    this.#commandsRequest = void 0;
+    this.#askCommands();
     this.#relaunching = false;
     this.#onPlan = options.plan;
     if (this.#switching !== void 0 && this.#switching === options.plan) {
@@ -19586,6 +19746,17 @@ var Conversation = class {
     if (type === "control_request") {
       this.#asks.onControlRequest(record);
       return;
+    }
+    if (type === "control_response") {
+      this.#onControlResponse(record);
+      return;
+    }
+    if (type === "system" && record.subtype === "init") {
+      const names = initCommandsOf(record);
+      const known2 = this.#commands?.known;
+      if (names !== void 0 && known2 !== void 0 && differs(known2, names)) {
+        this.#askCommands();
+      }
     }
     if (type === "control_cancel_request") {
       if (typeof record.request_id === "string") {
@@ -19769,6 +19940,10 @@ var Conversation = class {
         return;
       }
     }
+    if (message.command?.name.startsWith(HARNESS_PREFIX) === true) {
+      this.#sessionCommand(message.command);
+      return;
+    }
     const harness = harnessCommand(message);
     if (harness !== void 0) {
       this.#harness(harness);
@@ -19927,6 +20102,71 @@ The session sees the change once its plugins are reloaded.` : text3,
           { silent: true, ...buttons !== void 0 && { buttons } }
         );
       });
+    });
+  }
+  /**
+   * Asks claude for its commands and skills (the `initialize` control
+   * request: no model call), when the menu is wanted. The latest request's
+   * answer counts.
+   */
+  #askCommands() {
+    if (this.#onMenu === void 0 || this.#write === void 0) {
+      return;
+    }
+    const requestId = `${COMMANDS_REQUEST}${this.#nextRequest++}`;
+    this.#commandsRequest = requestId;
+    this.#write(commandsRequestLine(requestId));
+  }
+  /** claude's answer to a control request of the wrapper's: the commands, when asked. */
+  #onControlResponse(record) {
+    const response = record.response;
+    const requestId = response?.request_id;
+    if (typeof requestId !== "string" || requestId !== this.#commandsRequest) {
+      return;
+    }
+    this.#commandsRequest = void 0;
+    const commands = commandsOf(record);
+    if (commands === void 0) {
+      this.#deps.log(
+        `claude did not list its commands${typeof response?.error === "string" ? `: ${response.error.slice(0, 200)}` : ""}`
+      );
+      return;
+    }
+    this.#commands = new CommandTable(commands);
+    const menu = this.#commands.menu;
+    const json = JSON.stringify(menu);
+    if (json !== this.#reportedMenu) {
+      this.#reportedMenu = json;
+      this.#deps.debug(
+        `the session lists ${commands.length} command(s): ${menu.length} for the menu`
+      );
+      this.#onMenu?.(menu);
+    }
+  }
+  /**
+   * `/h_<name> [args]`: Claude Code's command or skill `<name>`, written to
+   * claude as `/<name> [args]`; the twin of a command the wrapper handles is
+   * that command; anything else gets a short answer and never reaches claude.
+   */
+  #sessionCommand(command) {
+    const resolved = resolveCommand(this.#commands, command.name);
+    const args = command.args.trim();
+    if (resolved.kind === "wrapper") {
+      const text4 = `/${resolved.command}${args === "" ? "" : ` ${args}`}`;
+      this.#harness(
+        harnessCommand({ text: text4, command: { name: resolved.command, args } }) ?? {
+          kind: "usage"
+        }
+      );
+      return;
+    }
+    if (resolved.kind === "session") {
+      this.#take(`/${resolved.name}${args === "" ? "" : ` ${args}`}`);
+      return;
+    }
+    const text3 = unresolvedText(command.name, resolved);
+    this.#enqueue(async () => {
+      await this.#deps.out.send(text3, { silent: true });
     });
   }
   /** Plugin commands, one at a time. */
@@ -20155,6 +20395,9 @@ The session sees the change once its plugins are reloaded.` : text3,
     this.#turn = void 0;
     this.#submitted = false;
     this.#muteNext = false;
+    if (/^\/reload-(plugins|skills)\b/.test(this.#inflight?.prompt ?? "")) {
+      this.#askCommands();
+    }
     this.#inflight = void 0;
     this.#stall?.turnEnded();
     this.#checkStalls();
@@ -21239,6 +21482,8 @@ var SidecarLink = class {
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits;
+  /** The session's `h_` commands for the menu, sent again after a reconnect. */
+  #menu;
   #sessionId;
   #wrapped;
   #waiters = [];
@@ -21368,6 +21613,9 @@ var SidecarLink = class {
         }
         if (this.#limits !== void 0) {
           void this.#sendLimits(this.#wrapped, this.#limits);
+        }
+        if (this.#menu !== void 0 && this.#harness) {
+          void this.#sendMenu(this.#wrapped, this.#menu);
         }
         failures = 0;
         for (const wake of this.#waiters.splice(0)) {
@@ -21505,6 +21753,34 @@ var SidecarLink = class {
     const wrapped = this.#wrapped;
     if (wrapped !== void 0) {
       void this.#sendLimits(wrapped, reading);
+    }
+  }
+  /**
+   * The session's commands and skills as `h_` entries for the owner's menu
+   * (session-commands.ts), when it takes the harness commands. Sent again
+   * after a reconnect.
+   */
+  reportMenu(menu) {
+    this.#menu = menu;
+    const wrapped = this.#wrapped;
+    if (wrapped !== void 0 && this.#harness) {
+      void this.#sendMenu(wrapped, menu);
+    }
+  }
+  async #sendMenu(wrapped, menu) {
+    try {
+      await wrapped.connection.request({
+        type: "wrap-commands",
+        sessionId: wrapped.sessionId,
+        commands: menu.slice(0, MAX_WRAP_COMMANDS).map(({ command, description }) => ({
+          command,
+          description
+        }))
+      });
+    } catch (error) {
+      this.#deps.log(
+        `sending the session's commands for the menu failed: ${error.message}`
+      );
     }
   }
   async #sendLimits(wrapped, reading) {
@@ -23684,7 +23960,8 @@ function startSession(common, spec) {
       drafts: common.drafts,
       ...common.stall !== void 0 && { stall: common.stall },
       onWaiting: /* @__PURE__ */ __name((waiting) => link.setWaiting(waiting), "onWaiting"),
-      onLimits: /* @__PURE__ */ __name((reading) => link.reportLimits(reading), "onLimits")
+      onLimits: /* @__PURE__ */ __name((reading) => link.reportLimits(reading), "onLimits"),
+      onMenu: /* @__PURE__ */ __name((menu) => link.reportMenu(menu), "onMenu")
     }
   );
   conversation = talk;
