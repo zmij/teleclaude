@@ -1313,6 +1313,16 @@ describe("switchboard IPC with several sessions", () => {
         await expect(
           ctl({ type: "spawn", sessionId: "a", runner: "plain", spec: worktree }),
         ).rejects.toMatchObject({ message: expect.stringMatching(/has no github extension/) });
+        await expect(
+          ctl({
+            type: "spawn",
+            sessionId: "a",
+            runner: "plain",
+            spec: { folder: { kind: "same" }, resume: "aaaaaaaa-1111" },
+          }),
+        ).rejects.toMatchObject({
+          message: expect.stringMatching(/older and can't continue a conversation/),
+        });
         expect(plain.events.some((e) => e.type === "spawn")).toBe(false);
         const able = await wrapAs("able", {
           spawnProtocol: 2,
@@ -1430,17 +1440,17 @@ describe("switchboard IPC with several sessions", () => {
         const hosted = await SwitchboardConnection.connect(socketPath);
         open.push(hosted);
         await hosted.request({ type: "runner", sessionId: "m", name: "models", models });
-        expect(server.spawnRunnerFor(undefined)).toEqual({ ok: true, name: "models", models });
+        expect(server.spawnFormRunners(undefined).runners).toMatchObject([
+          { name: "models", models },
+        ]);
         const next = [
           { provider: "anthropic", available: true, models: ["opus", "sonnet"] },
           { provider: "codex", available: false, reason: "not signed in", models: [] },
         ];
         await hosted.request({ type: "spawn-models", sessionId: "m", models: next });
-        expect(server.spawnRunnerFor(undefined)).toEqual({
-          ok: true,
-          name: "models",
-          models: next,
-        });
+        expect(server.spawnFormRunners(undefined).runners).toMatchObject([
+          { name: "models", models: next },
+        ]);
         // Only from the runner's own link.
         const other = await SwitchboardConnection.connect(socketPath);
         open.push(other);

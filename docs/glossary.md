@@ -229,8 +229,8 @@ session's tool used for them, or an extension. A **persistent** spawn (the defau
 its runner restarts; a **transient** one is not ([Spawning sessions](design/spawning.md)).
 
 **Spawn form.** `/spawn` in Telegram as one pre-filled message: every field with a default, a
-button per field to change it, and typed values through a dialogue (designed; see
-[Runner extensions](design/runner-extensions.md)).
+button per field to change it, and typed values through a dialogue
+([Runner extensions](design/runner-extensions.md#step-3-as-built)).
 
 **Stand-in.** The session that takes a role's work while no session ever held the role: a generic
 session with usage left, else any with usage left. The owner is told once per switch.

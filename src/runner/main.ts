@@ -69,6 +69,7 @@ import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { BusyFolders } from "./busy.js";
 import { CodexSignIn } from "./codex-signin.js";
+import { listConversations, resumeProblem } from "./conversations.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
 import {
@@ -689,9 +690,32 @@ async function runRunner(run: RunArgs): Promise<number> {
     state.update({ spawns: records.length === 0 ? undefined : records });
   // A spawn's first message is the owner's words (they asked for the session), so it goes in as
   // they wrote it.
-  const startSpawn = async (record: SpawnRecord, first?: string): Promise<void> => {
+  // The spawns' state files, by name: which conversation each runs (a spawn can't continue one that runs).
+  const spawnStates = new Map<string, StateFile>();
+  const conversationInUse = (id: string): string | undefined => {
+    if (state.data.sessionId === id) {
+      return name;
+    }
+    for (const [spawned, file] of spawnStates) {
+      if (sessions.has(spawned) && file.data.sessionId === id) {
+        return spawned;
+      }
+    }
+    return undefined;
+  };
+  const startSpawn = async (
+    record: SpawnRecord,
+    first?: string,
+    resume?: string,
+  ): Promise<void> => {
     await adoptLegacyStateFile(stateFile(record.cwd, record.name)).catch(() => false);
     const spawnState = new StateFile(stateFile(record.cwd, record.name), record.cwd);
+    spawnStates.set(record.name, spawnState);
+    if (resume !== undefined) {
+      // Continuing an earlier conversation: the session starts --resume'd on it.
+      await spawnState.load();
+      await spawnState.update({ sessionId: resume });
+    }
     const prefixed = (line: string): void => log(`[${record.name}] ${line}`);
     const provider = record.provider ?? effective.provider ?? "anthropic";
     // Custody plans are Claude plans: a session on Codex models runs without them.
@@ -746,6 +770,14 @@ async function runRunner(run: RunArgs): Promise<number> {
           new Date(),
           spawnFolders,
         );
+        if (spec.resume !== undefined) {
+          const problem = await resumeProblem(prepared.record.cwd, spec.resume, {
+            inUse: conversationInUse,
+          });
+          if (problem !== undefined) {
+            throw new Error(problem);
+          }
+        }
         // Its plans: its own in the config, else the ones of the session it was asked from.
         const plans =
           provider === "codex"
@@ -758,7 +790,7 @@ async function runRunner(run: RunArgs): Promise<number> {
         };
         records.push(record);
         await keepRecords();
-        await startSpawn(record, prepared.message);
+        await startSpawn(record, prepared.message, spec.resume);
         log(
           `the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}${record.label === undefined ? "" : ` (${record.label})`}`,
         );
@@ -827,6 +859,8 @@ async function runRunner(run: RunArgs): Promise<number> {
             provider: effective.provider ?? "anthropic",
           },
           models: () => catalog.list(),
+          conversations: (folder, page) =>
+            listConversations(folder, page, { inUse: conversationInUse }),
           log,
         },
         event.query,

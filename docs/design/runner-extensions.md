@@ -1,8 +1,8 @@
 # Runner extensions and the spawn form's folder step: design
 
-Status: step 1 built ([Step 1, as built](#step-1-as-built)); of step 2, the channel, the choices
-exchange and the GitHub switchboard part built ([Step 2, as built](#step-2-as-built)); the form and
-the rest designed ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
+Status: steps 1 to 3 built ([Step 1, as built](#step-1-as-built),
+[Step 2, as built](#step-2-as-built), [Step 3, as built](#step-3-as-built)); what they left out
+designed ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 marked as the owner's are binding. Builds on [Spawning sessions](spawning.md),
 [Extensions](extensions.md), [the runner](headless-runner.md) and
 [Dialogues](dialogs.md). The **runner**, **runner config**, **bot config** and the other words are
@@ -798,6 +798,61 @@ with step 3, which makes it the bot's `/spawn` at once rather than behind a name
   only when it is the runner's own bot: the runner's links go nowhere else, so another bot is
   logged at start and the part works by number.
 - **`git status` in the GitHub extension** was done in step 1 (`claims`, `state`).
+
+### Step 3, as built
+
+`/spawn` is the form, built on a form engine of the switchboard's own.
+
+- **Where it lives:** in the switchboard, as the built-in owner commands (`/settings`,
+  `/role`, the old `/spawn`) do, not as a bundled code command. The form needs what only the
+  switchboard has: the runners' links and `spawn-query`, the spawn itself, the roles and their
+  holders. A code command would need all of it added to the command SDK as new, owner-only
+  calls; a built-in needs none of that, and stays owner-only the way the others are (the
+  presser and the sender are checked against the owner).
+- **The form engine** (`src/switchboard/form-engine.ts`) is generic, for `/spawn` and the next
+  pre-filled forms (`/github_app`): one message with every field's line and a button per field;
+  pickers drawn by the definition (choices, toggles, paged lists with ‹ 2/5 ›, locked entries
+  that answer a press with their reason); typed fields through a ForceReply prompt inside a
+  dialogue, each checked by the definition (asynchronously too: a runner's `resolve`), a refusal
+  asking again with the reason, and the form coming back at the bottom of the chat afterwards;
+  Back (a stack of pickers), ✖️ Cancel and the action's button; the action's progress shown in the
+  form's message, then its outcome, or the form again with the reason when the owner can fix it;
+  and a start that pre-fills the fields from the command's arguments and decides whether to act
+  at once, show a short view first, or open the form. Buttons carry closures; the callback data
+  names the form, the render and the button, so a press on an older message is told so. Forms
+  live in memory, one live form per command; a restart forgets them. The dialogue is a
+  [dialogue](dialogs.md) under a name no code command can have (`builtin:spawn`): the owner's
+  plain text there goes to the form, `/cancel` brings the form back unchanged, and it takes no
+  edits.
+- **The spawn form** (`src/switchboard/spawn-form.ts`) is a definition on it: the fields as
+  designed (runner with its machine, folder, session, lifetime, roles, first message, name,
+  model). The runner's `options` fill the defaults; its default folder is the kind an offer marks
+  `default` (its first option that takes nothing, resolved), else a new folder. The GitHub
+  runner part marks its worktree kind default, so a repository's runner defaults to a worktree
+  for ongoing work, as the prototype did. A runner change resets the folder (unless the owner
+  gave it), roles, lifetime, model, session and the suggested name.
+- **Lists across runners:** an option says its list spans the runners with the same scope
+  (`FolderOption.across`, the GitHub part's `existing`), rather than the core guessing which
+  option holds folders; others list the targeted runner's alone (issues and pull requests would
+  repeat). A slow runner's part comes in place through `onLate`.
+- **Locked runners,** a decision the design left open: a runner whose OS user the bot does not
+  trust (`owner` false: another user's, not in `share.trusted`) is shown locked in the runner
+  picker, and its items in a merged list are locked. Older runners are not locked: one before
+  protocol 2 has no Model field, one before 3 offers only the plain folders, one before 4 only a
+  fresh session.
+- **Machines** are host names ("this machine" for the switchboard's own host), with the OS user;
+  runners report no platform, so there is no 🍎 or 🐧.
+- **`/spawn` with arguments** as designed. A clear request shows the lifetime's buttons (the
+  runner's default marked) with 📝 More… for the whole form; the press spawns. A taken name is one
+  the chosen runner's sessions run by (its busy report).
+- **Progress:** the form's message says "preparing the worktree…" (the kind's label) or
+  "starting it…" while the runner works, then the outcome. A refusal brings the form back with
+  the runner's reason, unless the runner is gone.
+- **Continuing a session,** with spawn protocol 4: [Continuing a
+session](spawning.md#continuing-a-session).
+- **The wizard's code is gone:** the lifetime keyboard (`sp:` presses) and `parseSpawnArgs`;
+  `spawnRunnerFor` is replaced by `spawnFormRunners`, and the form spawns through
+  `spawnForOwnerOn` (a runner by its key).
 
 ## Open questions
 

@@ -35,6 +35,8 @@ export interface SpawnQueryDeps {
   roles: readonly string[];
   model: { name?: string; provider: string };
   models(): ProviderModels[];
+  /** A folder's earlier conversations, a page of them (docs/design/spawning.md#continuing-a-session). */
+  conversations?(folder: string, page: { offset: number; limit: number }): Promise<ChoicePage>;
   log(line: string): void;
 }
 
@@ -72,6 +74,7 @@ function offerOf(extension: string, kind: string, offer: FolderOffer): SpawnKind
           placeholder: clip(option.typed.placeholder, MAX_CHOICE_LABEL),
         },
       }),
+      ...(option.across === true && { across: true as const }),
     })),
   };
 }
@@ -151,6 +154,15 @@ export async function answerSpawnQuery(deps: SpawnQueryDeps, value: unknown): Pr
         .slice(0, MAX_FOLDER_KINDS),
     };
     return options;
+  }
+  if (query.what === "sessions") {
+    if (deps.conversations === undefined) {
+      return { items: [], more: false, total: 0 };
+    }
+    return pageOf(
+      await deps.conversations(query.folder, { offset: query.offset, limit: query.limit }),
+      query.limit,
+    );
   }
   const provider = deps
     .providers()

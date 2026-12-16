@@ -11,7 +11,6 @@ import {
   type UsageBy,
   type UsageRange,
 } from "../shared/protocol.js";
-import { parseSpawnSpec, type SpawnSpec } from "../shared/spawn.js";
 import { formatUsage } from "../shared/usage.js";
 import { ago } from "./health.js";
 import {
@@ -174,41 +173,12 @@ export function budgetAlertCommand(
 }
 
 export const SPAWN_USAGE =
-  "Send /spawn <name> [folder] in your private chat with the bot to start a new session in a " +
-  "runner (teleclaude): in a session's own topic, that session's runner starts it; elsewhere, " +
-  "the only runner running. The folder is a new one under the runner's spawn root when left " +
-  "out, . for the runner's own folder, or an absolute path. Lines after the first are the new " +
-  "session's first message.";
-
-/**
- * What /spawn asks for: `<name> [folder]` on its first line, and the lines
- * after it, if any, as the new session's first message (the owner's words, as
- * they are). The folder is left out (a new one under the runner's root), `.`
- * (the runner's own) or an absolute path.
- */
-export function parseSpawnArgs(args: string): { spec: SpawnSpec } | { error: string } {
-  const newline = args.indexOf("\n");
-  const head = (newline === -1 ? args : args.slice(0, newline)).trim();
-  const message = newline === -1 ? "" : args.slice(newline + 1).trim();
-  const words = head.split(/\s+/).filter((word) => word !== "");
-  if (words.length === 0 || words.length > 2) {
-    return { error: SPAWN_USAGE };
-  }
-  const [name, where] = words;
-  const folder =
-    where === undefined
-      ? { kind: "root" }
-      : where === "."
-        ? { kind: "same" }
-        : { kind: "path", path: where };
-  try {
-    return {
-      spec: parseSpawnSpec({ folder, name, ...(message !== "" && { message }) }),
-    };
-  } catch (error) {
-    return { error: `Not spawned: ${(error as Error).message}.` };
-  }
-}
+  "Send /spawn in your private chat with the bot to start a new session in a runner " +
+  "(teleclaude): a form with every field filled in (runner, folder, session, lifetime, roles, " +
+  "first message, name, model), each with a button to change it. /spawn <name> [folder] spawns " +
+  "at once when that is clear (. for the runner's own folder, an absolute path, or nothing for " +
+  "a new one); lines after the first are the new session's first message. In a session's own " +
+  "topic, that session's runner is chosen.";
 
 export const ROLE_USAGE =
   "Send /role in a session's own topic to see its roles; /role add <role>, /role remove <role> " +

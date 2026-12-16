@@ -390,7 +390,7 @@ to approve it: only the owner can.
   ("a session for issue 292"), `{"option": "pr", "number": 301}`, `{"option": "branch", "branch":
   "feat/x"}`, `{"option": "ongoing"}` or `{"option": "existing", "path": "/abs/worktree"}`; a
   runner without it refuses, and says so. The owner can also spawn directly with `/spawn` in
-  Telegram.
+  Telegram, a pre-filled form.
 - As the front desk you may get what was meant for another session: `meant_for` (the attribute
   says why: `not-owner`, someone else's private chat, which only the front desk answers; `offline`,
   that session is away and the bot passes its messages on). `meant_for_role` instead names a role

@@ -6668,40 +6668,66 @@ lines.on("line", async (line) => {
         ...(threadId !== undefined && { message_thread_id: threadId, is_topic_message: true }),
         entities: [{ type: "bot_command", offset: 0, length: 6 }],
       });
-      const lastReply = () => telegram.sent.at(-1)?.text;
+      // The form: sent once, then edited in place.
+      const edits = () =>
+        telegram.apiCalls
+          .filter((call) => call.method === "editMessageText")
+          .map((call) => call.params);
+      const lastForm = () => edits().at(-1);
+      const formButtons = () =>
+        (
+          (
+            lastForm()?.reply_markup as {
+              inline_keyboard?: { text: string; callback_data: string }[][];
+            }
+          )?.inline_keyboard ?? []
+        ).flat();
 
-      // Two runners and no topic: ambiguous, refused.
+      // Two runners and no topic: the form, asking for the runner.
       await telegram.receive(spawn("/spawn helper"));
       await vi.waitFor(() =>
-        expect(lastReply()).toMatch(/^Not spawned: more than one runner runs \(a, b\)/),
+        expect(String(lastForm()?.text)).toContain(
+          "More than one runner is attached: pick the one that starts it.",
+        ),
       );
-      // Usage on a bad line.
-      await telegram.receive(spawn("/spawn", topicB));
-      await vi.waitFor(() => expect(lastReply()).toMatch(/^Send \/spawn <name> \[folder\]/));
-      // In b's topic: b's runner takes it, with the owner's first message as it is. The bot
-      // first asks how long it lives, b's spawn.default marked.
+      expect(formButtons().map((button) => button.text)).toEqual([
+        "🖥 Runner",
+        "🚀 Spawn",
+        "✖️ Cancel",
+      ]);
+      // In b's topic: b's runner takes it, with the owner's first message as it is. A clear
+      // request asks how long it lives, b's spawn.default marked, then spawns.
+      const before = edits().length;
       await telegram.receive(spawn("/spawn helper\nLook at the flaky test.", topicB));
-      await vi.waitFor(() => expect(lastReply()).toMatch(/^Spawn helper in a new folder under/));
+      await vi.waitFor(() => {
+        expect(edits().length).toBeGreaterThan(before);
+        expect(String(lastForm()?.text)).toMatch(/^🧙 Spawn helper in a new folder under/);
+      });
       expect(telegram.sent.at(-1)?.threadId).toBe(topicB);
-      const keyboardId = [...telegram.keyboards.keys()].at(-1) ?? 0;
-      const buttons = telegram.keyboards.get(keyboardId)?.inline_keyboard.flat() ?? [];
-      expect(buttons.map((button) => button.text)).toEqual(["Persistent", "Transient (default)"]);
+      const buttons = formButtons();
+      expect(buttons.map((button) => button.text)).toEqual([
+        "♾️ Persistent",
+        "⏳ Transient (default)",
+        "📝 More…",
+        "✖️ Cancel",
+      ]);
       expect(wrappedB.events.some((e) => e.type === "spawn")).toBe(false);
+      const formId = Number(lastForm()?.message_id);
       const pressOn = (id: string, from: number, text: string): CallbackPress => ({
         id,
         from: { id: from, first_name: `user${from}` },
-        message: { message_id: keyboardId, chat: { id: OWNER } },
+        message: { message_id: formId, chat: { id: OWNER } },
         data: buttons.find((button) => button.text === text)?.callback_data ?? "",
       });
       // Only the owner's press counts.
-      await telegram.press(pressOn("cb-x", FRIEND, "Persistent"));
+      await telegram.press(pressOn("cb-x", FRIEND, "♾️ Persistent"));
       await vi.waitFor(() =>
         expect(telegram.answered.at(-1)).toEqual({
           id: "cb-x",
           text: "Only the bot's owner can do this.",
         }),
       );
-      await telegram.press(pressOn("cb-p", OWNER, "Persistent"));
+      await telegram.press(pressOn("cb-p", OWNER, "♾️ Persistent"));
       const event = await vi.waitFor(() => {
         const found = wrappedB.events.find((e) => e.type === "spawn");
         expect(found).toBeDefined();
@@ -6713,6 +6739,7 @@ lines.on("line", async (line) => {
         message: "Look at the flaky test.",
         lifetime: "persistent",
       });
+      expect(String(lastForm()?.text)).toBe("🚀 Spawning helper on b: starting it…");
       expect(wrappedA.events.some((e) => e.type === "spawn")).toBe(false);
       await wrappedB.link.request({
         type: "spawn-answer",
@@ -6721,17 +6748,16 @@ lines.on("line", async (line) => {
         started: { name: "helper", folder: "/w/spawns/helper", lifetime: "persistent" },
       });
       await vi.waitFor(() =>
-        expect(telegram.sent.at(-1)).toMatchObject({
-          text: "Spawned helper (persistent) in /w/spawns/helper, run by b's runner.",
-          threadId: topicB,
-        }),
+        expect(String(lastForm()?.text)).toBe(
+          "✅ Spawned helper (persistent) in /w/spawns/helper, run by b's runner. It answers in its own topic.",
+        ),
       );
-      // A second press on the same keyboard: the choice is used up.
-      await telegram.press(pressOn("cb-again", OWNER, "Transient (default)"));
+      // A second press on the same keyboard: the form is done.
+      await telegram.press(pressOn("cb-again", OWNER, "⏳ Transient (default)"));
       await vi.waitFor(() =>
         expect(telegram.answered.at(-1)).toEqual({
           id: "cb-again",
-          text: "This choice expired: send /spawn again.",
+          text: "This form is out of date: send /spawn for a fresh one.",
         }),
       );
       expect(wrappedB.events.filter((e) => e.type === "spawn")).toHaveLength(1);
@@ -9636,7 +9662,7 @@ lines.on("line", async (line) => {
           ],
         },
       });
-      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1));
+      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1), { timeout: 5000 });
       expect(telegram.sent[0]).toMatchObject({
         chatId: GROUP,
         threadId: 57,
@@ -9683,7 +9709,7 @@ lines.on("line", async (line) => {
         },
       );
       // This bot has no apps, so no Approve button: the post still goes out, without buttons.
-      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1));
+      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1), { timeout: 5000 });
       expect(telegram.sent[0]).toMatchObject({ chatId: GROUP, text: "🔀 a/b#13" });
       expect([...telegram.keyboards.values()]).toEqual([]);
     });

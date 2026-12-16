@@ -13,7 +13,12 @@
  */
 import { randomUUID } from "node:crypto";
 import type { ChoiceItem, ChoicePage, Resolved } from "../runner-sdk/index.js";
-import { SPAWN_QUERY_PROTOCOL } from "../shared/spawn.js";
+import {
+  type ProviderModels,
+  SPAWN_QUERY_PROTOCOL,
+  SPAWN_RESUME_PROTOCOL,
+  type SpawnLifetime,
+} from "../shared/spawn.js";
 import {
   parseChoicePage,
   parseResolved,
@@ -36,6 +41,20 @@ export interface QueryLink {
   user: string;
   /** The spawn protocol it takes: the exchange needs SPAWN_QUERY_PROTOCOL. */
   spawnProtocol?: number;
+}
+
+/** A runner as the spawn form sees it: its link, and what it told the switchboard. */
+export interface FormRunnerLink extends QueryLink {
+  /** The owner's account, or a trusted user's (`share.trusted`). */
+  owner: boolean;
+  /** `spawn.default`, as it said when it linked. */
+  spawnDefault?: SpawnLifetime;
+  /** The models it offers, as it last reported them. */
+  models?: readonly ProviderModels[];
+  /** The names of the sessions it runs now (its busy report). */
+  sessions: string[];
+  /** The extensions' runner parts it runs. */
+  extensions: readonly string[];
 }
 
 export interface SpawnQueriesDeps {
@@ -223,6 +242,19 @@ export class SpawnQueries {
         this.#deps.resolveMs ?? SPAWN_RESOLVE_MS,
       ),
     );
+  }
+
+  /** A page of a folder's earlier conversations (protocol 4). */
+  async sessions(
+    link: QueryLink,
+    folder: string,
+    page: { offset: number; limit: number },
+  ): Promise<ChoicePage> {
+    if ((link.spawnProtocol ?? 1) < SPAWN_RESUME_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is older and lists no conversations`);
+    }
+    const answer = await this.#ask(link, { what: "sessions", folder, ...page }, this.#queryMs);
+    return parseChoicePage(answer, page.limit);
   }
 
   get #queryMs(): number {
