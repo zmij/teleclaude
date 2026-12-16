@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { type FormDefinition, FormEngine, type FormMessage, type FormPort } from "./form-engine.js";
+import {
+  type FormDefinition,
+  FormEngine,
+  type FormLive,
+  type FormMessage,
+  type FormPort,
+  FormRegistry,
+} from "./form-engine.js";
 
 interface Toy {
   name?: string;
@@ -137,5 +144,71 @@ describe("FormEngine", () => {
     expect(t.engine.press("toy:1:1:0", 1).toast).toMatch(/out of date/);
     expect(t.engine.press("toy:1:1:0", 2).toast).toBe("Only the bot's owner can do this.");
     expect(t.engine.press("other:1:1:0", 1).handled).toBe(false);
+  });
+
+  it("keeps a form live on its action's view, draws it again on update, and finishes it", async () => {
+    let held: FormLive<Toy> | undefined;
+    const t = setup({
+      action: {
+        button: "Go",
+        run: async (_state, _progress, live) => {
+          held = live;
+          return { view: { id: "progress" } };
+        },
+      },
+      view: (ref, ctx) =>
+        ref.id === "progress"
+          ? {
+              html: `waiting (${ctx.state.color})`,
+              back: false,
+              rows: [
+                [
+                  { text: "Open", url: "https://example.com/x" },
+                  { text: "Page", webApp: "https://example.com/p" },
+                  { text: "Copy", copy: "https://example.com/x" },
+                ],
+                [{ text: "Done", run: (c) => c.finish("all done") }],
+              ],
+            }
+          : { html: "?", rows: [] },
+    });
+    await t.engine.open({ chatId: 1, threadId: undefined, input: { name: "x" } });
+    await t.engine.idle();
+    expect(t.last().html).toBe("waiting (red)");
+    expect(t.last().rows).toEqual([
+      [
+        { text: "Open", url: "https://example.com/x" },
+        { text: "Page", webApp: "https://example.com/p" },
+        { text: "Copy", copy: "https://example.com/x" },
+      ],
+      [{ text: "Done", data: "toy:1:1:0" }],
+    ]);
+    expect(
+      held?.update((ctx) => {
+        ctx.state.color = "green";
+      }),
+    ).toBe(true);
+    await t.engine.idle();
+    expect(t.last().html).toBe("waiting (green)");
+    await t.press("Done");
+    expect(t.last()).toEqual({ html: "all done" });
+    expect(held?.live).toBe(false);
+    expect(held?.update()).toBe(false);
+  });
+});
+
+describe("FormRegistry", () => {
+  it("routes presses and dialogues to the form they belong to", async () => {
+    const one = setup();
+    const registry = new FormRegistry();
+    registry.add(one.engine);
+    expect(() => registry.add(one.engine)).toThrow(/already/);
+    expect(registry.forDialog("builtin:toy")).toBe(one.engine);
+    expect(registry.forDialog("builtin:other")).toBeUndefined();
+    expect(registry.press("other:1:1:0", 1).handled).toBe(false);
+    expect(registry.press("toy:1:1:0", 1)).toEqual({
+      handled: true,
+      toast: "This form is out of date: send /toy for a fresh one.",
+    });
   });
 });

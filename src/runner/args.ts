@@ -43,10 +43,12 @@ export const USAGE = `Usage:
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
       Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
   teleclaude github-app create --name <name> [--bot <name>] [--preset <a,b>] [--org <org>]
-                    [--mode exposed|local|manual] [--sign-in-apps <id,...>] [--no-wait]
+                    [--mode exposed|local|manual] [--sign-in-apps <id,...>]
+                    [--for <profile>[/<creator>]] [--repos <owner/name,...>] [--no-wait]
       Create a GitHub App for the bot through GitHub's manifest flow, run by the bot's
-      GitHub extension: it saves the App's key, adds the App to the bot's config and
-      tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
+      GitHub extension: it checks the name, saves the App's key, adds the App to the bot's
+      config (as the profile's or creator's github-app with --for, and the repositories)
+      and tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
   teleclaude github-app status --flow <id> [--bot <name>]
       Where a started flow is.
   teleclaude settings [save] [--bot <name>] [--yes]
@@ -290,6 +292,8 @@ function parseGithubAppArgs(rest: readonly string[]): Parsed {
       "--org",
       "--mode",
       "--sign-in-apps",
+      "--for",
+      "--repos",
       "--flow",
     ];
     if (!arg.startsWith("--") || !known.includes(name)) {
@@ -305,6 +309,8 @@ function parseGithubAppArgs(rest: readonly string[]): Parsed {
     else if (name === "--org") args.org = value;
     else if (name === "--mode") args.mode = value;
     else if (name === "--sign-in-apps") args.signInApps = lists(value);
+    else if (name === "--for") args.for = value;
+    else if (name === "--repos") args.repos = lists(value);
     else args.flow = value;
   }
   if (action === "create" && args.name === undefined) {

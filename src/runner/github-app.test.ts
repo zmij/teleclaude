@@ -86,6 +86,36 @@ describe("teleclaude github-app", () => {
     expect(run.out).toEqual(["Open the link", "created the GitHub App slave"]);
   });
 
+  it("passes For and the repositories to the tool", async () => {
+    expect(
+      parseArgs([
+        "github-app",
+        "create",
+        "--name=team",
+        "--for=playground/Alice",
+        "--repos=o/r,o/s",
+      ]),
+    ).toEqual({
+      kind: "github-app",
+      githubApp: {
+        action: "create",
+        name: "team",
+        for: "playground/Alice",
+        repos: ["o/r", "o/s"],
+      },
+    });
+    const run = io([{ text: "taken", error: true }]);
+    await githubApp(
+      { action: "create", name: "team", for: "playground/Alice", repos: ["o/r"] },
+      run.deps,
+    );
+    expect(run.asked[0]?.input).toEqual({
+      name: "team",
+      for: "playground/Alice",
+      repos: ["o/r"],
+    });
+  });
+
   it("fails on a refusal, and when the flow fails", async () => {
     const refused = io([
       { text: "only the owner's own sessions may create GitHub Apps", error: true },

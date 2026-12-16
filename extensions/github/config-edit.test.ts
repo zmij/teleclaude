@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { addGithubApp, ConfigEditError, configuredAppNames } from "./config-edit.js";
+import { addGithubApp, ConfigEditError, configuredAppNames, readBotSetup } from "./config-edit.js";
 
 // A fake token in the shape BotFather issues.
 const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -157,5 +157,109 @@ describe("addGithubApp", () => {
     await expect(
       addGithubApp({ file, section: ["telegram", "other_bot"], entry: ENTRY, now: () => T }),
     ).rejects.toThrow(/isn't in the config file/);
+  });
+
+  it("writes a sandbox profile's binding and repositories, adding to the bot's", async () => {
+    await writeFile(
+      file,
+      `telegram:
+  alpha_bot:
+    api-key: "${TOKEN}"
+    owner-id: 1001
+    extensions:
+      github:
+        repos: [o/r, o/old] # the bot's
+    sandboxes:
+      # the playground
+      playground:
+        repos: [o/r, o/old]
+`,
+    );
+    await addGithubApp({
+      file,
+      section: SECTION,
+      entry: ENTRY,
+      binding: { kind: "profile", profile: "playground" },
+      repos: ["o/r", "O/New"],
+      removeRepos: ["o/old"],
+      now: () => T,
+    });
+    const text = await readFile(file, "utf8");
+    expect(text).toContain("# the playground");
+    expect(text).toContain("# the bot's");
+    const bot = parse(text).telegram.alpha_bot;
+    // Removing takes it out of the profile's own list; the bot's keeps it.
+    expect(bot.extensions.github.repos).toEqual(["o/r", "o/old", "o/new"]);
+    expect(bot.sandboxes.playground).toEqual({ repos: ["o/r", "o/new"], "github-app": "second" });
+    expect(await readBotSetup(file, SECTION)).toEqual({
+      apps: ["second"],
+      repos: ["o/r", "o/old", "o/new"],
+      profiles: [{ name: "playground", repos: ["o/r", "o/new"], githubApp: "second" }],
+      creators: [],
+    });
+  });
+
+  it("writes a creator's binding into the settings file that holds creators:", async () => {
+    const settings = path.join(dir, "alpha.yaml");
+    await writeFile(
+      settings,
+      `# settings in git
+sandboxes:
+  playground: {}
+creators:
+  2001: { name: Alice, sandbox: playground } # Alice
+`,
+    );
+    await writeFile(
+      file,
+      `telegram:
+  alpha_bot:
+    api-key: "${TOKEN}"
+    owner-id: 1001
+    settings: ${settings}
+`,
+    );
+    const result = await addGithubApp({
+      file,
+      section: SECTION,
+      entry: ENTRY,
+      binding: { kind: "creator", creator: 2001 },
+      repos: ["alice/stuff"],
+      now: () => T,
+    });
+    expect(result.settingsBackup).toBe(`${settings}.bak-20261215-102030`);
+    const written = await readFile(settings, "utf8");
+    expect(written).toContain("# settings in git");
+    expect(written).toContain("# Alice");
+    expect(parse(written).creators[2001]).toEqual({
+      name: "Alice",
+      sandbox: "playground",
+      "github-app": "second",
+      repos: ["alice/stuff"],
+    });
+    const bot = parse(await readFile(file, "utf8")).telegram.alpha_bot;
+    expect(bot.extensions.github).toEqual({ apps: [ENTRY], repos: ["alice/stuff"] });
+    expect((await readBotSetup(file, SECTION)).creators).toEqual([
+      {
+        id: 2001,
+        name: "Alice",
+        sandbox: "playground",
+        repos: ["alice/stuff"],
+        githubApp: "second",
+      },
+    ]);
+  });
+
+  it("refuses a binding to a profile that isn't there, writing nothing", async () => {
+    await expect(
+      addGithubApp({
+        file,
+        section: SECTION,
+        entry: ENTRY,
+        binding: { kind: "profile", profile: "nowhere" },
+        now: () => T,
+      }),
+    ).rejects.toThrow(/no sandboxes/);
+    expect(await readFile(file, "utf8")).toBe(CONFIG);
   });
 });

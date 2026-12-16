@@ -20,6 +20,8 @@ import {
   type ExtensionSdk,
   type ExtensionStatus,
   type ExtensionStorage,
+  type FormDefinition,
+  type FormHandle,
   type HelperAnswer,
   type HelperAsk,
   type SendOptions,
@@ -132,6 +134,7 @@ export interface HostApps {
   get: (appId: string) => AppInfo | undefined;
   canOpen: (appId: string, userId: number) => Promise<boolean>;
   directLink: (appId: string, param?: string) => string | undefined;
+  list?: () => AppInfo[];
 }
 
 export interface ExtensionHostDeps {
@@ -175,6 +178,10 @@ export interface ExtensionHostDeps {
   runners?: () => PartChannel | undefined;
   /** Hands a task to the triage helper and waits for its answer (none: always refused). */
   ask?: (extension: string, request: HelperAsk) => Promise<HelperAnswer>;
+  /** Registers an extension's form with the switchboard's forms (none: refused). */
+  forms?: <S, I>(extension: string, definition: FormDefinition<S, I>) => FormHandle<I>;
+  /** Restarts the switchboard for the owner (none: refused). */
+  restart?: (extension: string, reason: string) => Promise<void>;
 }
 
 /** The channel to runner parts, as the host uses it (RunnerChannel). */
@@ -361,6 +368,12 @@ export class ExtensionHost {
         hasAccess: (userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId,
         ...(deps.bot.publicUrl !== undefined && { publicUrl: deps.bot.publicUrl }),
         ...(deps.bot.config !== undefined && { config: deps.bot.config }),
+        restart: async (reason) => {
+          if (deps.restart === undefined) {
+            throw new Error("this switchboard can't be restarted by an extension");
+          }
+          await deps.restart(name, reason);
+        },
       },
       config,
       log: {
@@ -424,6 +437,23 @@ export class ExtensionHost {
         get: (appId) => deps.apps?.()?.get(appId),
         canOpen: async (appId, userId) => (await deps.apps?.()?.canOpen(appId, userId)) ?? false,
         directLink: (appId, param) => deps.apps?.()?.directLink(appId, param),
+        list: () => deps.apps?.()?.list?.() ?? [],
+      },
+      forms: {
+        register: (definition) => {
+          if (!COMMAND_NAME.test(definition.name) || isReservedCommand(definition.name)) {
+            throw new Error(`${name}: ${definition.name} can't be a form's name`);
+          }
+          if (deps.forms === undefined) {
+            // A host without forms (tests): opening one says so.
+            return {
+              open: async () => {
+                throw new Error("this switchboard has no forms for extensions");
+              },
+            };
+          }
+          return deps.forms(name, definition);
+        },
       },
       tools: {
         register: (definition) => {

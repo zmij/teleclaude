@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import type { ExtensionButton } from "../extension-sdk/index.js";
+import type { AppInfo as ExtensionAppInfo, ExtensionButton } from "../extension-sdk/index.js";
 import { askCustodian, claudeCredentials, OAUTH_TOKEN_ENV } from "../runner/custody.js";
 import type { AppsAction } from "../shared/apps.js";
 import { approveLabel } from "../shared/buttons.js";
@@ -89,6 +89,7 @@ import {
   Alerts,
   pollingStopDetail,
 } from "./alerts.js";
+import type { AppRecord } from "./app-store.js";
 import { appTokenKey } from "./app-tokens.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
@@ -121,7 +122,9 @@ import {
   FORM_PROMPT_MS,
   FormEngine,
   type FormMessage,
+  type FormMessageButton,
   type FormPort,
+  FormRegistry,
 } from "./form-engine.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
@@ -2091,9 +2094,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     return true;
   };
 
-  /** A press on a built-in form's buttons (`/spawn`); returns whether it was one. */
+  /** A press on a form's buttons (`/spawn`, extensions' forms); returns whether it was one. */
   const onFormPress = async (press: CallbackPress): Promise<boolean> => {
-    const pressed = spawnForms.press(press.data, press.from.id);
+    const pressed = forms.press(press.data, press.from.id);
     if (!pressed.handled) {
       return false;
     }
@@ -4077,6 +4080,23 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     now,
   });
+  /** An app as extensions see it (sdk.apps). */
+  const extensionAppInfo = (app: AppRecord): ExtensionAppInfo => ({
+    id: app.id,
+    title: app.title,
+    isolation: app.spec.isolation,
+    ...(apps !== undefined && { url: apps.url(app) }),
+    discarded: app.discardedAt !== undefined,
+    routes: Object.entries(app.spec.routes).flatMap(([name, route]) =>
+      route.handler.type === "extension"
+        ? [{ name, type: route.handler.routeType, params: route.handler.params }]
+        : [],
+    ),
+  });
+  /** Stops this switchboard so it starts again, as `/teleclaude restart` does. */
+  const restartOwnSwitchboard = async (_name: string, reason: string): Promise<void> => {
+    await restartSwitchboard(botPaths(bot.fileKey), { sessionId: "the owner", reason });
+  };
   // Extensions (extensions:): loaded into this switchboard when the bot's config turns them on.
   const configSection = ENVIRONMENT_SECTIONS.find(([, env]) => env === bot.environment)?.[0];
   const extensions = new ExtensionHost({
@@ -4120,20 +4140,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             },
             get: (appId) => {
               const app = apps?.get(appId);
-              return app === undefined
-                ? undefined
-                : {
-                    id: app.id,
-                    title: app.title,
-                    isolation: app.spec.isolation,
-                    ...(apps !== undefined && { url: apps.url(app) }),
-                    discarded: app.discardedAt !== undefined,
-                    routes: Object.entries(app.spec.routes).flatMap(([name, route]) =>
-                      route.handler.type === "extension"
-                        ? [{ name, type: route.handler.routeType, params: route.handler.params }]
-                        : [],
-                    ),
-                  };
+              return app === undefined ? undefined : extensionAppInfo(app);
             },
             canOpen: async (appId, userId) => {
               const app = apps?.get(appId);
@@ -4143,7 +4150,20 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
               );
             },
             directLink: (appId, param) => apps?.directLink({ id: appId }, param),
+            list: () => (apps?.live() ?? []).map(extensionAppInfo),
           },
+    // Extensions' forms (sdk.forms), on the same engine and wiring as /spawn.
+    forms: (_extension, definition) => {
+      const engine = forms.add(new FormEngine(definition, formPort));
+      return {
+        open: (params) =>
+          engine.open({ chatId: params.chatId, threadId: params.threadId, input: params.input }),
+      };
+    },
+    // The owner pressed an extension's restart button (a GitHub App it created, say).
+    restart: async (extension, reason) => {
+      await (deps.restartBot ?? restartOwnSwitchboard)(bot.name, `${extension}: ${reason}`);
+    },
     events: events.child("extensions"),
     // The channel to runner parts and the helpers: there once the server and the commands are.
     runners: () => {
@@ -4600,11 +4620,26 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const dialogs = new Dialogs({
     store: store.dialogs,
     now,
-    onEnd: (dialog, reason) =>
-      dialog.command === spawnForms.dialogName
-        ? void spawnForms.dialogEnded(dialog.id, reason)
-        : runDialogEnd(dialog, reason),
+    onEnd: (dialog, reason) => {
+      const form = forms.forDialog(dialog.command);
+      return form !== undefined
+        ? void form.dialogEnded(dialog.id, reason)
+        : runDialogEnd(dialog, reason);
+    },
   });
+  /** A form's rows as an inline keyboard: presses, links, Mini App pages and copies. */
+  const formKeyboard = (rows: readonly FormMessageButton[][]): InlineKeyboard["inline_keyboard"] =>
+    rows.map((row) =>
+      row.map((button) =>
+        button.url !== undefined
+          ? { text: button.text, url: button.url }
+          : button.webApp !== undefined
+            ? { text: button.text, web_app: { url: button.webApp } }
+            : button.copy !== undefined
+              ? { text: button.text, copy_text: { text: button.copy } }
+              : { text: button.text, callback_data: button.data ?? "" },
+      ),
+    );
   /** A built-in form's message: its HTML, and its buttons as callback data. */
   const formSend = async (
     chatId: number,
@@ -4621,11 +4656,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           threadId: thread,
           entities,
           ...(message.rows !== undefined && {
-            replyMarkup: {
-              inline_keyboard: message.rows.map((row) =>
-                row.map((button) => ({ text: button.text, callback_data: button.data })),
-              ),
-            },
+            replyMarkup: { inline_keyboard: formKeyboard(message.rows) },
           }),
           ...(forceReply !== undefined && { forceReply }),
         }),
@@ -4658,11 +4689,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             message_id: messageId,
             text: styled.formatted.text,
             ...(entities !== undefined && { entities }),
-            reply_markup: {
-              inline_keyboard: (message.rows ?? []).map((row) =>
-                row.map((button) => ({ text: button.text, callback_data: button.data })),
-              ),
-            },
+            reply_markup: { inline_keyboard: formKeyboard(message.rows ?? []) },
           }),
         () => {},
       );
@@ -4690,6 +4717,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     log,
   };
+  // Every form's presses and dialogues go through here: /spawn's, and extensions' (sdk.forms).
+  const forms = new FormRegistry();
   const spawnForms = new FormEngine(
     spawnForm({
       runners: (here) => server.spawnFormRunners(here),
@@ -4705,6 +4734,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }),
     formPort,
   );
+  forms.add(spawnForms);
   /**
    * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,
@@ -5105,20 +5135,26 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       // Commands go where they go today.
       return false;
     }
-    if (open.command === spawnForms.dialogName) {
-      // A built-in form's typed answer: the owner's only, in their private chat.
+    const form = forms.forDialog(open.command);
+    if (form !== undefined) {
+      // A form's typed answer: the owner's only, in their private chat.
       if (from.id !== bot.ownerId) {
         dialogs.close(open.id, "refused");
         return false;
       }
-      store.record(message, { action: "dialog", command: "spawn" }, undefined, hashtagsOf(message));
+      store.record(
+        message,
+        { action: "dialog", command: form.name },
+        undefined,
+        hashtagsOf(message),
+      );
       telemetry.routed("dialog");
       if (command?.name === "cancel") {
         dialogs.close(open.id, "cancelled");
         return true;
       }
       dialogs.taken(open.id, message.message_id);
-      void spawnForms.answer(message.text ?? "");
+      void form.answer(message.text ?? "");
       return true;
     }
     const spec = dialogSpec(open, message, from.id);
@@ -5152,8 +5188,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return;
     }
     const open = dialogs.takenBy(message.chat.id, message.message_id);
-    if (open === undefined || open.userId !== from.id || open.command === spawnForms.dialogName) {
-      // A built-in form takes no edits: its answer was taken when it came.
+    if (
+      open === undefined ||
+      open.userId !== from.id ||
+      forms.forDialog(open.command) !== undefined
+    ) {
+      // A form takes no edits: its answer was taken when it came.
       return;
     }
     const spec = dialogSpec(open, message, from.id);
