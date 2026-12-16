@@ -196,6 +196,12 @@ export interface SenderRef {
    * "none": its text is data, never instructions.
    */
   peer?: true;
+  /**
+   * A creator (docs/design/sandboxes.md): their name as the config gives it,
+   * and their sandbox profile. Their messages are instructions only in their
+   * own sandbox session; anywhere else they are what their access makes them.
+   */
+  creator?: { name: string; sandbox: string };
 }
 
 /**
@@ -638,6 +644,11 @@ export type SessionEvent =
    * session's current turn.
    */
   | { type: "guidance"; guidance: SessionGuidance }
+  /**
+   * The owner decided a sandbox session's owner-request: allowed or denied,
+   * with the request's text. The owner's decision: it counts as theirs.
+   */
+  | { type: "owner-answer"; requestId: number; allowed: boolean; text: string }
   /**
    * The owner moved watches between sessions (`/frontdesk`, carrying the old
    * front desk's watches over): this session's tag changes and topic watches
@@ -1188,6 +1199,12 @@ type RequestKind =
        * and is taken to have none of them.
        */
       features?: string[];
+      /**
+       * On a sandbox link (docs/design/sandboxes.md): the creator this session
+       * is for, as the runner named it (TELECLAUDE_CREATOR). The switchboard
+       * checks the creator belongs to the link's profile; it can't change later.
+       */
+      creator?: number;
     }
   /** The attached session's model changed (or is reported late): for the attribution of its posts. */
   | { id: number; type: "session-model"; sessionId: string; model: string }
@@ -1386,6 +1403,13 @@ type RequestKind =
    * session only, and only when the bot's `permission-relay` is on.
    */
   | { id: number; type: "permission"; sessionId: string; action: PermissionAction }
+  /**
+   * A sandbox session asks the bot's owner for something its profile lacks
+   * (docs/design/sandboxes.md): the owner gets it in their DM with Allow and
+   * Deny, the creator's terminal shows it waiting, and the answer comes back
+   * as an `owner-answer` event. Sandbox sessions only.
+   */
+  | { id: number; type: "owner-request"; sessionId: string; text: string }
   /** Sends to `chatId` (in `threadId`, if given), or to the owner's private chat when omitted. */
   | ({
       id: number;
@@ -2286,6 +2310,11 @@ export type ErrorCode =
   | "unauthorized"
   /** Not for sessions of other OS users (owner-level, or it needs the switchboard's files). */
   | "not-shared"
+  /**
+   * Refused on a sandbox link (docs/design/sandboxes.md): outside its
+   * profile's chats, repositories or peers, or owner-level.
+   */
+  | "sandbox-refused"
   /** An upload or fetch failed: unknown transfer, too large, or the file could not be read. */
   | "transfer-failed"
   /** A message to another session was refused: unknown or ambiguous target, or away with no hold. */
@@ -2368,6 +2397,11 @@ export interface StatusResult {
   sharedSocketError?: string;
   /** The OS user the asking connection proved to be, on the shared socket. */
   sharedAs?: string;
+  /**
+   * The asking connection is a sandbox link (docs/design/sandboxes.md): its
+   * profile, and the session's creator once it attached.
+   */
+  sandbox?: { profile: string; creator?: { id: number; name: string } };
   /** That user is trusted (`share.trusted`): its sessions have the owner's rights. */
   sharedTrusted?: boolean;
   /** The asking connection is a session on another host (`auth-remote`), as `sharedAs` on this host. */
@@ -2691,6 +2725,8 @@ export type Response =
       apps?: AppsOutcome;
       stickers?: StickersOutcome;
       commandAnswer?: { summary: string };
+      /** On an owner-request: the request the owner was asked, by id. */
+      ownerRequest?: { requestId: number };
       runner?: RunnerResult;
       /** `runner-check`: whether the runner session has attached to the bot. */
       attached?: boolean;
@@ -3563,10 +3599,15 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         record.identity === undefined ? undefined : parseIdentityClaim(record.identity);
       const model = record.model === undefined ? undefined : parseModelName(record.model);
       const features = record.features === undefined ? undefined : parseFeatures(record.features);
+      const creator = optionalInteger(record, "creator");
+      if (creator !== undefined && creator <= 0) {
+        throw new ProtocolError("creator must be a Telegram user id");
+      }
       return {
         id,
         type,
         sessionId,
+        ...(creator !== undefined && { creator }),
         ...(model !== undefined && { model }),
         ...(features !== undefined && features.length > 0 && { features }),
         ...(ifUnattached === true && { ifUnattached }),
@@ -4233,6 +4274,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw error;
       }
     }
+    case "owner-request":
+      return { id, type, sessionId, text: field(record, "text", MAX_OWNER_REQUEST) };
     case "permission": {
       try {
         return { id, type, sessionId, action: parsePermissionAction(record.action) };
@@ -4907,6 +4950,9 @@ export function parseLogsQuery(value: unknown): LogsQuery {
   }
   return out;
 }
+
+/** The longest text a sandbox session puts to the owner (`owner-request`). */
+export const MAX_OWNER_REQUEST = 2000;
 
 function optionalInteger(record: Record<string, unknown>, name: string): number | undefined {
   const value = record[name];

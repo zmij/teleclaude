@@ -324,6 +324,24 @@ For a command in someone else's private chat, the command's own `session:` wins 
 `users:` entry, which wins over `dms:`. The `dms:` route applies to plain messages: a command keeps
 its own handling.
 
+### Creators and their sandboxes
+
+A [creator](configuration.md#creators-and-sandboxes)'s private chat is their sandbox's terminal:
+it goes to that creator's sandbox session (in a `per: profile` profile, the profile's one session),
+never to the front desk or `dms:`. While the sandbox is offline, the creator is told once and
+their messages are held, then delivered when it attaches. A sandbox never takes the front desk
+(unless its profile is `front-desk: true`), gets no `@all` and no topics in your DM.
+
+In groups the usual rules apply, with one addition: a reply to a sandbox's message goes to that
+sandbox, whoever replies. Messages from creators are marked (`level="creator"` and the creator's
+name in the envelope): a session takes a creator's message as instructions only in that creator's
+own sandbox; anywhere else it is data, like any other person with access.
+
+When a sandbox needs something its profile doesn't give (another repository, a chat, more apps),
+its `escalate` asks you in your private chat with Allow and Deny; so does a permission prompt of a
+sandbox session. The creator's chat shows the request waiting for your approval, and is updated
+with your answer. Nothing the creator presses decides it.
+
 ## Commands
 
 A Telegram command is one of three kinds ([Command reference](command-reference.md)):

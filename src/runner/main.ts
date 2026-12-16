@@ -1328,18 +1328,27 @@ async function main(): Promise<number> {
     case "share":
       return share(parsed.share, await shareDeps());
     case "relay":
-      return relay(parsed.bot, {
-        resolve: (bot) => resolveTarget(undefined, bot),
-        // Another user's switchboard: proven as a relay, so share.users applies to
-        // the user the session names, not to this account.
-        connect: (target) =>
-          target.bot.remote !== undefined
-            ? connectToBot(target.bot, { relay: true })
-            : connectOrStartSwitchboard(target),
-        stdin: process.stdin,
-        stdout: process.stdout,
-        err: (line) => process.stderr.write(`${line}\n`),
-      });
+      return relay(
+        parsed.bot,
+        {
+          resolve: (bot) => resolveTarget(undefined, bot),
+          // A sandbox link: the profile's socket, once the switchboard runs.
+          connectSandbox: async (target, socket) => {
+            (await connectOrStartSwitchboard(target)).close();
+            return SwitchboardConnection.connect(socket);
+          },
+          // Another user's switchboard: proven as a relay, so share.users applies to
+          // the user the session names, not to this account.
+          connect: (target) =>
+            target.bot.remote !== undefined
+              ? connectToBot(target.bot, { relay: true })
+              : connectOrStartSwitchboard(target),
+          stdin: process.stdin,
+          stdout: process.stdout,
+          err: (line) => process.stderr.write(`${line}\n`),
+        },
+        parsed.sandbox,
+      );
     case "git-credential":
       return gitCredential(parsed.credential, credentialDeps());
     case "github-token":
