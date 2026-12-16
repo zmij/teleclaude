@@ -30,7 +30,7 @@ import type { TopicWatch } from "../src/shared/topic-watch.js";
 import type { WelcomeConfig, WelcomeRules } from "../src/shared/welcome.js";
 import { type Sidecar, STALE_SETTLE_MS, staleNotice, startSidecar } from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
-import { NO_SESSION_REPLY } from "../src/sidecar/server.js";
+import { NO_SESSION_REPLY, REPLY_WINDOW_MS } from "../src/sidecar/server.js";
 import { MessageStore } from "../src/sidecar/store.js";
 import type {
   BoostUpdate,
@@ -71,7 +71,12 @@ class FakeTelegram implements TelegramPort {
     threadId?: number;
     ephemeral?: EphemeralSend;
     replyTo?: number;
+    quote?: string;
   }[] = [];
+  /** Messages Telegram no longer has: a reply to one goes without the link. */
+  readonly goneMessages = new Set<number>();
+  /** Telegram refuses quotes (as when the text is not in the replied message). */
+  refuseQuotes = false;
   /** What the sidecar last heard from Telegram, as the real adapter reports it. */
   activity: ActivitySnapshot | undefined = undefined;
   /** The bot's member status in groups (ephemeral messages at any time need an administrator). */
@@ -145,6 +150,15 @@ class FakeTelegram implements TelegramPort {
     if (this.refuseEntities && (formatting?.entities?.length ?? 0) > 0) {
       throw new Error("Bad Request: can't parse entities: unsupported start tag");
     }
+    let quote = options.quote;
+    if (quote !== undefined && this.refuseQuotes) {
+      // As the real adapter does: a reply without the quote, and the reason.
+      options.onReplyFallback?.("Telegram refused the quote (QUOTE_TEXT_INVALID)", true);
+      quote = undefined;
+    }
+    if (options.replyTo !== undefined && this.goneMessages.has(options.replyTo)) {
+      options.onReplyFallback?.(`message ${options.replyTo} is gone`, false);
+    }
     this.formatting.push(formatting);
     this.silent.push(options.silent === true);
     this.sent.push({
@@ -153,6 +167,7 @@ class FakeTelegram implements TelegramPort {
       ...(threadId !== undefined && { threadId }),
       ...(ephemeral !== undefined && { ephemeral }),
       ...(options.replyTo !== undefined && { replyTo: options.replyTo }),
+      ...(quote !== undefined && { quote }),
     });
     const id = ephemeral === undefined ? this.#nextSent++ : this.#nextEphemeral++;
     if (replyMarkup !== undefined) {
@@ -306,6 +321,9 @@ class FakeTelegram implements TelegramPort {
 
   async sendMedia(chatId: number, files: OutgoingMedia[], options: SendMediaOptions) {
     this.media.push({ chatId, files, options });
+    if (options.replyTo !== undefined && this.goneMessages.has(options.replyTo)) {
+      options.onReplyFallback?.(`message ${options.replyTo} is gone`);
+    }
     const ids = files.map((_, index) => (options.ephemeral !== undefined ? 9500 : 500) + index);
     if (options.replyMarkup !== undefined) {
       this.keyboards.set(ids.at(-1) as number, options.replyMarkup);
@@ -362,7 +380,13 @@ class FakeTelegram implements TelegramPort {
       allows_multiple_answers: args.allows_multiple_answers ?? false,
     };
     this.#pollState.set(id, poll);
-    return { messageId: 500 + this.#nextPoll, poll };
+    const gone = args.reply_parameters?.message_id;
+    return {
+      messageId: 500 + this.#nextPoll,
+      poll,
+      ...(gone !== undefined &&
+        this.goneMessages.has(gone) && { replyFallback: `message ${gone} is gone` }),
+    };
   }
 
   async stopPoll(chatId: number, messageId: number) {
@@ -3320,6 +3344,7 @@ lines.on("line", async (line) => {
       expect(events.at(-1)).toMatchObject({ type: "message", chat: { id: PEN_PAL } }),
     );
     await request({ type: "send", sessionId: "a", text: "hi back", chatId: PEN_PAL });
+    // A private chat's answer is no reply by default (docs/messages.md#replies).
     expect(telegram.sent.at(-1)).toEqual({ chatId: PEN_PAL, text: "hi back" });
   });
 
@@ -3390,7 +3415,8 @@ lines.on("line", async (line) => {
 
   it("forwards group mentions from allowed users and lets the session reply there", async () => {
     const events = await attachedSession("a");
-    await telegram.receive(inGroup(FRIEND, "@test_bot summarise"));
+    const mention = inGroup(FRIEND, "@test_bot summarise");
+    await telegram.receive(mention);
 
     await vi.waitFor(() =>
       expect(events.at(-1)).toMatchObject({
@@ -3401,7 +3427,11 @@ lines.on("line", async (line) => {
       }),
     );
     await request({ type: "send", sessionId: "a", text: "here you go", chatId: GROUP });
-    expect(telegram.sent.at(-1)).toEqual({ chatId: GROUP, text: "here you go" });
+    expect(telegram.sent.at(-1)).toEqual({
+      chatId: GROUP,
+      text: "here you go",
+      replyTo: mention.message_id,
+    });
   });
 
   it("does not let the session send to a group nobody allowed addressed", async () => {
@@ -3426,6 +3456,226 @@ lines.on("line", async (line) => {
     );
     await telegram.receive(inGroup(STRANGER, "more chatter", false));
     expect(telegram.describeGroupCalls).toBe(1);
+  });
+
+  describe("replies (docs/messages.md#replies)", () => {
+    const inTopic = (from: number, text: string): TgMessage => ({
+      ...inGroup(from, text),
+      message_thread_id: 42,
+      is_topic_message: true,
+    });
+    const send = (extra: Record<string, unknown> = {}) =>
+      request({
+        type: "send",
+        sessionId: "a",
+        text: "answer",
+        chatId: GROUP,
+        threadId: 42,
+        ...extra,
+      } as Parameters<SidecarConnection["request"]>[0]);
+    async function delivered(message: TgMessage): Promise<SessionEvent[]> {
+      const events = await attachedSession("a");
+      await telegram.receive(message);
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ type: "message", messageId: message.message_id }),
+      );
+      return events;
+    }
+
+    it("answers the message being answered as a reply, in its topic, once", async () => {
+      const question = inTopic(FRIEND, "@test_bot status?");
+      await delivered(question);
+      const first = await send();
+      expect(telegram.sent.at(-1)).toEqual({
+        chatId: GROUP,
+        text: "answer",
+        threadId: 42,
+        replyTo: question.message_id,
+      });
+      expect(first.sent?.repliedTo).toBe(question.message_id);
+      // The session posted there since: the next post is a plain message.
+      const second = await send();
+      expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
+      expect(second.sent).not.toHaveProperty("repliedTo");
+    });
+
+    it("never replies by default in another chat or thread, nor to an old message", async () => {
+      const question = inTopic(FRIEND, "@test_bot status?");
+      await delivered(question);
+      await send({ threadId: 43 });
+      expect(telegram.sent.at(-1)).toMatchObject({ threadId: 43 });
+      expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
+      await request({ type: "send", sessionId: "a", text: "fyi", chatId: OWNER });
+      expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
+
+      const later = Date.now() + REPLY_WINDOW_MS + 1000;
+      const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+      try {
+        await send();
+      } finally {
+        clock.mockRestore();
+      }
+      expect(telegram.sent.at(-1)).toMatchObject({ threadId: 42 });
+      expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
+    });
+
+    const dmSend = (extra: Record<string, unknown> = {}) =>
+      request({
+        type: "send",
+        sessionId: "a",
+        text: "answer",
+        chatId: OWNER,
+        threadId: 7,
+        ...extra,
+      } as Parameters<SidecarConnection["request"]>[0]);
+    const inDmTopic = (text: string): TgMessage => ({
+      ...dm(OWNER, text),
+      message_thread_id: 7,
+      is_topic_message: true,
+    });
+
+    it("answers back to back in a private chat (its topics too) as plain messages", async () => {
+      const question = inDmTopic("in a topic");
+      await delivered(question);
+      const plain = await dmSend();
+      expect(telegram.sent.at(-1)).toEqual({ chatId: OWNER, text: "answer", threadId: 7 });
+      expect(plain.sent).not.toHaveProperty("repliedTo");
+      // An explicit reply works there too.
+      await dmSend({ reply: "latest" });
+      expect(telegram.sent.at(-1)).toMatchObject({ threadId: 7, replyTo: question.message_id });
+      await dmSend({ reply: 5 });
+      expect(telegram.sent.at(-1)).toMatchObject({ threadId: 7, replyTo: 5 });
+    });
+
+    it("replies in a private chat when the conversation went on after the message", async () => {
+      const question = inDmTopic("which build failed?");
+      await delivered(question);
+      // Another session (or the wrapper) posted in the same topic since.
+      store.recordSent({
+        chatId: OWNER,
+        threadId: 7,
+        messageIds: [question.message_id + 1],
+        text: "deploy finished",
+        by: "session b",
+      });
+      // Elsewhere does not count: another topic of the chat.
+      const other = await dmSend({ threadId: 8 });
+      expect(other.sent).not.toHaveProperty("repliedTo");
+      const reply = await dmSend();
+      expect(telegram.sent.at(-1)).toEqual({
+        chatId: OWNER,
+        text: "answer",
+        threadId: 7,
+        replyTo: question.message_id,
+      });
+      expect(reply.sent?.repliedTo).toBe(question.message_id);
+      // Used up by that post, as in groups; false sends plain even when interleaved.
+      await dmSend();
+      expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
+    });
+
+    it("lets reply_to false keep an interleaved private-chat answer plain", async () => {
+      const question = inDmTopic("status?");
+      await delivered(question);
+      store.recordSent({
+        chatId: OWNER,
+        threadId: 7,
+        messageIds: [question.message_id + 1],
+        text: "a notice",
+        by: "sidecar",
+      });
+      await dmSend({ reply: "none" });
+      expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
+    });
+
+    it("replies as asked: a message id (a peer bot's too), the latest one, or none", async () => {
+      const PEER = 70;
+      store.grantPeer({ id: PEER, username: `bot${PEER}_bot` });
+      const peer: TgMessage = {
+        ...inTopic(OWNER, "@test_bot over to you"),
+        from: { id: PEER, is_bot: true, first_name: "peer", username: `bot${PEER}_bot` },
+      };
+      await delivered(peer);
+      await send({ reply: "none" });
+      expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
+      // The default is used up by that post; latest still names the message.
+      await send({ reply: "latest" });
+      expect(telegram.sent.at(-1)).toMatchObject({ threadId: 42, replyTo: peer.message_id });
+      await send({ reply: 31337 });
+      expect(telegram.sent.at(-1)).toMatchObject({ threadId: 42, replyTo: 31337 });
+      await expect(send({ reply: "latest", threadId: 43 })).rejects.toThrow(
+        /no message was handed to this session in chat -100777 \(thread 43\)/,
+      );
+    });
+
+    it("still sends a reply to a gone message, without the link, and says so", async () => {
+      const question = inTopic(FRIEND, "@test_bot status?");
+      await delivered(question);
+      telegram.goneMessages.add(question.message_id);
+      const reply = await send();
+      expect(telegram.sent.at(-1)).toMatchObject({ text: "answer", replyTo: question.message_id });
+      expect(reply.sent?.replyFallback).toMatch(/is gone/);
+      expect(reply.sent).not.toHaveProperty("repliedTo");
+    });
+
+    it("quotes the replied message, and replies without the quote when Telegram refuses it", async () => {
+      const question = inTopic(FRIEND, "@test_bot ship the release today?");
+      await delivered(question);
+      await send({ reply: "latest", quote: "ship the release" });
+      expect(telegram.sent.at(-1)).toMatchObject({
+        replyTo: question.message_id,
+        quote: "ship the release",
+      });
+      telegram.refuseQuotes = true;
+      const reply = await send({ reply: question.message_id, quote: "not in it" });
+      expect(telegram.sent.at(-1)).toMatchObject({ replyTo: question.message_id });
+      expect(telegram.sent.at(-1)).not.toHaveProperty("quote");
+      expect(reply.sent?.replyFallback).toMatch(/refused the quote/);
+      expect(reply.sent?.repliedTo).toBe(question.message_id);
+    });
+
+    it("leaves ephemeral answers their own replies", async () => {
+      const question = inTopic(FRIEND, "@test_bot status?");
+      await delivered(question);
+      telegram.botStatus = "administrator";
+      await send({ toUserId: FRIEND });
+      expect(telegram.sent.at(-1)?.ephemeral).toEqual({ receiverId: FRIEND });
+      expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
+    });
+
+    it("replies with files and polls too", async () => {
+      const question = inTopic(FRIEND, "@test_bot a chart?");
+      await delivered(question);
+      const file = path.join(dir, "chart.png");
+      await writeFile(file, "png");
+      await request({
+        type: "send-media",
+        sessionId: "a",
+        chatId: GROUP,
+        threadId: 42,
+        files: [{ path: file }],
+      });
+      expect(telegram.media.at(-1)?.options.replyTo).toBe(question.message_id);
+      // Used up: the poll replies only when asked.
+      await request({
+        type: "poll-create",
+        sessionId: "a",
+        poll: { question: "Which?", options: ["a", "b"], chatId: GROUP, threadId: 42 },
+      });
+      expect(telegram.polls.at(-1)).not.toHaveProperty("reply_parameters");
+      telegram.goneMessages.add(99);
+      const poll = await request({
+        type: "poll-create",
+        sessionId: "a",
+        poll: { question: "Which?", options: ["a", "b"], chatId: GROUP, threadId: 42 },
+        reply: 99,
+      });
+      expect(telegram.polls.at(-1)?.reply_parameters).toEqual({
+        message_id: 99,
+        allow_sending_without_reply: true,
+      });
+      expect(poll.poll?.replyFallback).toMatch(/is gone/);
+    });
   });
 
   describe("buttons", () => {

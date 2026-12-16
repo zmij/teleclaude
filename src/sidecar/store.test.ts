@@ -43,6 +43,27 @@ describe("MessageStore", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it("tells whether a chat's thread went on after a message (the default reply in DMs)", () => {
+    store.recordSent({ chatId: 1, threadId: 7, messageIds: [10], text: "a", by: "session a" });
+    expect(store.hasNewerMessage(1, 7, 10)).toBe(false);
+    // Another thread, the chat itself and ephemeral messages don't count.
+    store.recordSent({ chatId: 1, threadId: 8, messageIds: [11], text: "b", by: "sidecar" });
+    store.recordSent({ chatId: 1, messageIds: [12], text: "c", by: "sidecar" });
+    store.recordSent({
+      chatId: 1,
+      threadId: 7,
+      messageIds: [13],
+      text: "d",
+      by: "session a",
+      ephemeralTo: 5,
+    });
+    expect(store.hasNewerMessage(1, 7, 10)).toBe(false);
+    expect(store.hasNewerMessage(1, undefined, 10)).toBe(true);
+    store.recordSent({ chatId: 1, threadId: 7, messageIds: [14], text: "e", by: "session b" });
+    expect(store.hasNewerMessage(1, 7, 10)).toBe(true);
+    expect(store.hasNewerMessage(1, 7, 14)).toBe(false);
+  });
+
   it("keeps the status message past retention and finds the latest one", () => {
     expect(store.statusMessage(1)).toBeUndefined();
     store.recordStatusMessage(1, 50, "status v1", 1000);

@@ -67,6 +67,13 @@ export interface SendOptions extends SendFormatting {
    */
   replyTo?: number | undefined;
   /**
+   * A part of the replied message's text to quote (with `replyTo`); the reply
+   * goes without it when Telegram refuses it.
+   */
+  quote?: string | undefined;
+  /** Told why, when a reply went without its reply link or its quote. */
+  onReplyFallback?: ((reason: string, linked: boolean) => void) | undefined;
+  /**
    * When the thread is gone, throw MissingThreadError instead of sending to
    * the chat itself, so the caller can pick another thread.
    */
@@ -247,6 +254,8 @@ export interface SendMediaOptions {
    * when that message is gone. Not with `ephemeral`.
    */
   replyTo?: number | undefined;
+  /** Told why, when a reply went without its reply link. */
+  onReplyFallback?: ((reason: string) => void) | undefined;
 }
 
 /**
@@ -533,7 +542,10 @@ export interface TelegramPort {
   /** Shows "typing…" (or another chat action) in a chat for a few seconds. */
   sendTyping(chatId: number, threadId?: number, action?: ChatAction): Promise<void>;
   /** Sends a poll; returns its message id and the poll as Telegram created it. */
-  sendPoll(args: SendPollArgs): Promise<{ messageId: number; poll: TgPoll }>;
+  /** `replyFallback`: why a poll that was to reply went without the reply link. */
+  sendPoll(
+    args: SendPollArgs,
+  ): Promise<{ messageId: number; poll: TgPoll; replyFallback?: string | undefined }>;
   /** Closes a poll the bot sent; returns its final state. */
   stopPoll(chatId: number, messageId: number): Promise<TgPoll>;
   /**
@@ -825,6 +837,9 @@ export class Telegram implements TelegramPort {
         }
       }
     })();
+    if (replyParams(options).reply_parameters !== undefined) {
+      checkReplyLink(sent, options.replyTo, options.onReplyFallback);
+    }
     return sentId(sent, options.ephemeral);
   }
 
@@ -857,6 +872,10 @@ export class Telegram implements TelegramPort {
       ...(options.silent === true && { disable_notification: true }),
       ...replyParams(options),
     });
+    const first = sent[0];
+    if (first !== undefined && replyParams(options).reply_parameters !== undefined) {
+      checkReplyLink(first, options.replyTo, options.onReplyFallback);
+    }
     return sent.map((message) => message.message_id);
   }
 
@@ -917,22 +936,23 @@ export class Telegram implements TelegramPort {
       // Only the first part answers the message an ephemeral reply is for.
       const target =
         ephemeral === undefined || first ? ephemeral : { receiverId: ephemeral.receiverId };
-      const reply =
-        first && ephemeral === undefined && options.replyTo !== undefined
-          ? {
-              reply_parameters: {
-                message_id: options.replyTo,
-                allow_sending_without_reply: true,
-              },
-            }
-          : {};
+      const replying = first && ephemeral === undefined && options.replyTo !== undefined;
+      const reply = replying
+        ? {
+            reply_parameters: {
+              message_id: options.replyTo,
+              allow_sending_without_reply: true,
+              ...(options.quote !== undefined && { quote: options.quote }),
+            },
+          }
+        : {};
       first = false;
       // Buttons go under the last part, where they read as the end of the message.
       const markup =
         replyMarkup !== undefined && index === parts.length - 1
           ? { reply_markup: replyMarkup }
           : {};
-      const extra = {
+      let extra = {
         ...ephemeralParams(target),
         ...reply,
         ...markup,
@@ -942,25 +962,48 @@ export class Telegram implements TelegramPort {
         }),
         ...(options.silent === true && { disable_notification: true }),
       };
+      const sendPart = async (): Promise<SentLike> => {
+        try {
+          return await this.#api.sendMessage(chatId, part, {
+            ...(thread !== undefined && { message_thread_id: thread }),
+            ...extra,
+          });
+        } catch (error) {
+          // Threads can disappear (deleted, or threaded mode turned off): deliver
+          // to the chat itself rather than not at all.
+          if (thread === undefined || !isMissingThread(error)) {
+            throw error;
+          }
+          if (options.strictThread === true && ids.length === 0) {
+            throw new MissingThreadError(chatId, thread);
+          }
+          this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
+          thread = undefined;
+          return this.#api.sendMessage(chatId, part, extra);
+        }
+      };
+      let sent: SentLike;
       try {
-        const sent = await this.#api.sendMessage(chatId, part, {
-          ...(thread !== undefined && { message_thread_id: thread }),
-          ...extra,
-        });
-        ids.push(sentId(sent, target));
+        sent = await sendPart();
       } catch (error) {
-        // Threads can disappear (deleted, or threaded mode turned off): deliver
-        // to the chat itself rather than not at all.
-        if (thread === undefined || !isMissingThread(error)) {
+        // A quote that is not in the replied message: a plain reply rather than none.
+        if (!replying || options.quote === undefined || !isQuoteError(error)) {
           throw error;
         }
-        if (options.strictThread === true && ids.length === 0) {
-          throw new MissingThreadError(chatId, thread);
-        }
-        this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
-        thread = undefined;
-        ids.push(sentId(await this.#api.sendMessage(chatId, part, extra), target));
+        options.onReplyFallback?.(
+          `Telegram refused the quote (${(error as Error).message}): replied without it`,
+          true,
+        );
+        extra = {
+          ...extra,
+          reply_parameters: { message_id: options.replyTo, allow_sending_without_reply: true },
+        };
+        sent = await sendPart();
       }
+      if (replying) {
+        checkReplyLink(sent, options.replyTo, options.onReplyFallback);
+      }
+      ids.push(sentId(sent, target));
     }
     return ids;
   }
@@ -978,7 +1021,9 @@ export class Telegram implements TelegramPort {
     });
   }
 
-  async sendPoll(args: SendPollArgs): Promise<{ messageId: number; poll: TgPoll }> {
+  async sendPoll(
+    args: SendPollArgs,
+  ): Promise<{ messageId: number; poll: TgPoll; replyFallback?: string | undefined }> {
     let message: { message_id: number; poll?: unknown };
     try {
       message = await this.#api.raw.sendPoll(args);
@@ -993,7 +1038,18 @@ export class Telegram implements TelegramPort {
     if (message.poll === undefined) {
       throw new Error("Telegram returned no poll");
     }
-    return { messageId: message.message_id, poll: message.poll as TgPoll };
+    const asked = args.reply_parameters?.message_id;
+    let replyFallback: string | undefined;
+    if (asked !== undefined) {
+      checkReplyLink(message, asked, (reason) => {
+        replyFallback = reason;
+      });
+    }
+    return {
+      messageId: message.message_id,
+      poll: message.poll as TgPoll,
+      ...(replyFallback !== undefined && { replyFallback }),
+    };
   }
 
   async stopPoll(chatId: number, messageId: number): Promise<TgPoll> {
@@ -1436,6 +1492,34 @@ export function customEmojiInfo(sticker: {
 /** What a send method returns, as far as the ids go. */
 interface SentLike {
   message_id: number;
+}
+
+/**
+ * Tells `onFallback` when a message sent as a reply to `replyTo` came back
+ * without that reply (`allow_sending_without_reply`: the message is gone, or
+ * not one of the chat's), so the sender learns it went as a plain message.
+ */
+export function checkReplyLink(
+  sent: unknown,
+  replyTo: number | undefined,
+  onFallback: ((reason: string, linked: false) => void) | undefined,
+): void {
+  if (replyTo === undefined || onFallback === undefined) {
+    return;
+  }
+  const linked = (sent as { reply_to_message?: { message_id?: unknown } } | undefined)
+    ?.reply_to_message?.message_id;
+  if (linked !== replyTo) {
+    onFallback(
+      `message ${replyTo} is gone or not in this chat, so Telegram sent it without the reply link`,
+      false,
+    );
+  }
+}
+
+/** Whether Telegram refused a reply's quote (it is not in the replied message). */
+function isQuoteError(error: unknown): boolean {
+  return /quote/i.test((error as Error)?.message ?? "");
 }
 
 /**

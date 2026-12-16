@@ -623,6 +623,19 @@ interface ButtonPress {
 }
 
 /** The JSON Schema of the buttons option on send and send_media. */
+/** The reply_to option of the tools that post to Telegram (docs/messages.md#replies). */
+const REPLY_TO_SCHEMA = {
+  oneOf: [{ type: "integer" }, { type: "boolean" }],
+  description:
+    "The message this replies to. By default, in groups (forum topics too), an answer replies " +
+    "to the message you are answering: the latest one delivered to you in that chat (and " +
+    "thread), while it is recent (10 minutes) and you have not posted there since; in private " +
+    "chats only when other messages came after it there (an interleaved conversation). A message id of the target chat replies " +
+    "to that one (any sender, peer bots too; the topic is kept); true, to the latest delivered " +
+    "one even when the default would not; false, to none (a new topic, a status post). A " +
+    "message that is gone is no error: it goes without the reply link, and the result says so.",
+};
+
 const BUTTONS_SCHEMA = {
   type: "array",
   description:
@@ -724,6 +737,8 @@ interface PollState {
   notifyVotes: boolean;
   closedAt?: number;
   closedBy?: string;
+  /** On a create that was to reply: why it went without the reply link. */
+  replyFallback?: string;
   voters?: {
     voter: Sender;
     allowed: boolean;
@@ -1090,11 +1105,21 @@ interface CtlResult {
     pinFailed?: string;
     /** Kept for a collected reply (the role collects its answers), with the count so far. */
     collected?: string;
+    /** The message it replied to. */
+    repliedTo?: number;
+    /** Why it went without the reply link (or the quote) it was to have. */
+    replyFallback?: string;
   };
   /** An edit or delete of the bot's own messages. */
   own?: { summary: string; formatFallback?: string };
   // widget actions
-  widget?: { summary: string; widget?: WidgetInfo; widgets?: WidgetInfo[]; queued?: true };
+  widget?: {
+    summary: string;
+    widget?: WidgetInfo;
+    widgets?: WidgetInfo[];
+    queued?: true;
+    replyFallback?: string;
+  };
   /** A helper's welcome, posted. */
   welcome?: { summary: string };
   // widget-settings
@@ -2076,6 +2101,13 @@ export const register: Register = (on, options) => {
               type: "boolean",
               description: "Pin the message in the chat (in groups the bot needs the pin right).",
             },
+            reply_to: REPLY_TO_SCHEMA,
+            quote: {
+              type: "string",
+              description:
+                "Quote this part of the replied message (its exact text, up to 1024 characters); " +
+                "with reply_to. If Telegram refuses it, the reply goes without the quote.",
+            },
             silent: {
               type: "boolean",
               description:
@@ -2396,6 +2428,7 @@ export const register: Register = (on, options) => {
               description: "Chat to ask in; defaults to the latest one.",
             },
             thread_id: { type: "integer", description: "Thread or forum topic in that chat." },
+            reply_to: REPLY_TO_SCHEMA,
             type: {
               type: "string",
               enum: ["regular", "quiz"],
@@ -2587,6 +2620,7 @@ export const register: Register = (on, options) => {
               type: "boolean",
               description: "Answer an ephemeral message in the open chat instead of ephemerally.",
             },
+            reply_to: REPLY_TO_SCHEMA,
             bot: {
               type: "string",
               description: "Bot to send through; defaults to the latest one.",
@@ -2846,6 +2880,7 @@ export const register: Register = (on, options) => {
               description: "Chat to send to; defaults to the latest one.",
             },
             thread_id: { type: "integer", description: "Topic in that chat, if any." },
+            reply_to: REPLY_TO_SCHEMA,
             width: {
               type: "integer",
               description: "Width in logical pixels (200+); omit for full width.",
@@ -5068,6 +5103,8 @@ export const register: Register = (on, options) => {
       link_preview?: unknown;
       pin?: unknown;
       silent?: unknown;
+      reply_to?: unknown;
+      quote?: unknown;
     };
     const text = typeof input.text === "string" ? input.text : "";
     const fanOut =
@@ -5079,7 +5116,14 @@ export const register: Register = (on, options) => {
     if (fanOut !== undefined && !/^fo-[0-9a-f]{12}$/.test(fanOut)) {
       return { deny: "fan_out must be the fan_out attribute of the @all message (fo-...)" };
     }
-    const args = ["send", ...formatArgs(input.format, input.link_preview)];
+    const reply = replyArgs(input.reply_to, input.quote);
+    if ("deny" in reply) {
+      return reply;
+    }
+    if (fanOut !== undefined && reply.explicit) {
+      return { deny: "reply_to does not go with fan_out: an answer to the @all replies to it" };
+    }
+    const args = ["send", ...formatArgs(input.format, input.link_preview), ...reply.args];
     if (fanOut !== undefined) {
       args.push(`--fan-out=${fanOut}`);
     }
@@ -5122,7 +5166,10 @@ export const register: Register = (on, options) => {
         args.push(`--thread=${lastChat.threadId}`);
       }
     }
-    args.push(...ephemeralArgs(input.to_user_id, input.public === true, toLatest));
+    // A reply to a message is a public answer: not ephemeral by default.
+    args.push(
+      ...ephemeralArgs(input.to_user_id, input.public === true || reply.explicit, toLatest),
+    );
     bot ??= lastChat?.bot ?? (await defaultBot($));
     const result = await meteredCtl($, meterPool(e.agentId), args, bot, text);
     return result.ok
@@ -5365,6 +5412,11 @@ export const register: Register = (on, options) => {
     for (const key of ["agentId", "tool", "toolUseId"]) {
       delete input[key];
     }
+    const reply = replyArgs(input.reply_to, undefined);
+    if ("deny" in reply) {
+      return reply;
+    }
+    delete input.reply_to;
     if (input.chat_id === undefined && fallback !== undefined) {
       input.chat_id = fallback.chatId;
       if (input.thread_id === undefined && fallback.threadId !== undefined) {
@@ -5374,12 +5426,18 @@ export const register: Register = (on, options) => {
     const result = await meteredCtl(
       $,
       meterPool(e.agentId),
-      ["poll"],
+      ["poll", ...reply.args],
       bot,
       JSON.stringify(pollInput(input)),
     );
     return result.ok && result.poll
-      ? { result: describeNewPoll(bot, result.poll) }
+      ? {
+          result:
+            describeNewPoll(bot, result.poll) +
+            (result.poll.replyFallback !== undefined
+              ? ` Not a reply: ${result.poll.replyFallback}.`
+              : ""),
+        }
       : { deny: failure(result) };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: sending the poll failed" },
@@ -5539,7 +5597,14 @@ export const register: Register = (on, options) => {
       ...(typeof input.format === "string" && input.format !== "plain" && { format: input.format }),
       ...(fanOut !== undefined && { fanOut }),
     };
-    const args = ["send-media"];
+    const reply = replyArgs(input.reply_to, undefined);
+    if ("deny" in reply) {
+      return reply;
+    }
+    if (fanOut !== undefined && reply.explicit) {
+      return { deny: "reply_to does not go with fan_out: an answer to the @all replies to it" };
+    }
+    const args = ["send-media", ...reply.args];
     let bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
     let toLatest = false;
     if (typeof input.chat_id === "number") {
@@ -5566,7 +5631,11 @@ export const register: Register = (on, options) => {
     }
     // Ephemeral answers carry one file (Telegram has no ephemeral albums).
     args.push(
-      ...ephemeralArgs(input.to_user_id, input.public === true || paths.length > 1, toLatest),
+      ...ephemeralArgs(
+        input.to_user_id,
+        input.public === true || paths.length > 1 || reply.explicit,
+        toLatest,
+      ),
     );
     bot ??= lastChat?.bot ?? (await defaultBot($));
     const result = await meteredCtl($, meterPool(e.agentId), args, bot, JSON.stringify(body));
@@ -6337,11 +6406,21 @@ export const register: Register = (on, options) => {
       inertData: input.inert_data,
       silent: input.silent === true ? true : undefined,
     });
-    const result = await widgetCall($, bot, action, chatId, meterPool(e.agentId));
+    const reply = replyArgs(input.reply_to, undefined);
+    if ("deny" in reply) {
+      return reply;
+    }
+    const result = await widgetCall($, bot, action, chatId, meterPool(e.agentId), reply.args);
     if (!result.ok) {
       return { deny: failure(result) };
     }
-    return { result: `${result.widget?.summary ?? "sent"}. ${widgetLine(result.widget?.widget)}` };
+    const unlinked =
+      result.widget?.replyFallback !== undefined
+        ? ` Not a reply: ${result.widget.replyFallback}.`
+        : "";
+    return {
+      result: `${result.widget?.summary ?? "sent"}. ${widgetLine(result.widget?.widget)}${unlinked}`,
+    };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: sending the widget failed" },
   );
@@ -10304,6 +10383,8 @@ function sentLabel(sent: CtlResult["sent"]): string {
     sent.formatFallback !== undefined && `not formatted: ${sent.formatFallback}`,
     sent.pinned === true && "pinned",
     sent.pinFailed !== undefined && `not pinned: ${sent.pinFailed}`,
+    sent.repliedTo !== undefined && `a reply to message #${sent.repliedTo}`,
+    sent.replyFallback !== undefined && `reply: ${sent.replyFallback}`,
   ]
     .filter(Boolean)
     .map((note) => `; ${note}`)
@@ -10331,6 +10412,42 @@ function ownMessageTarget(bot: unknown, chatId: unknown): { bot?: string; args: 
     return { bot: lastChat.bot, args: [`--chat=${lastChat.chatId}`] };
   }
   return { ...(named !== undefined && { bot: named }), args: [] };
+}
+
+/**
+ * The ctl options for a tool's reply_to (a message id, true for the latest
+ * delivered message, false for none) and quote; `explicit` when it names a
+ * message to reply to (such an answer is public). Absent: the sidecar's default.
+ */
+function replyArgs(
+  replyTo: unknown,
+  quote: unknown,
+): { args: string[]; explicit: boolean } | { deny: string } {
+  const args: string[] = [];
+  let explicit = false;
+  if (replyTo === false) {
+    args.push("--reply-to-message=none");
+  } else if (replyTo === true) {
+    args.push("--reply-to-message=latest");
+    explicit = true;
+  } else if (typeof replyTo === "number" && Number.isSafeInteger(replyTo) && replyTo > 0) {
+    args.push(`--reply-to-message=${replyTo}`);
+    explicit = true;
+  } else if (replyTo !== undefined) {
+    return { deny: "reply_to must be a message id, true (the latest message) or false (none)" };
+  }
+  if (typeof quote === "string" && quote !== "") {
+    if (replyTo === false) {
+      return { deny: "quote needs a reply: leave reply_to out, or give it" };
+    }
+    if (replyTo === undefined) {
+      // A quote needs a message: the default one, named.
+      args.push("--reply-to-message=latest");
+      explicit = true;
+    }
+    args.push(`--quote=${quote}`);
+  }
+  return { args, explicit };
 }
 
 /** The ctl options for a format and link preview from a tool input (checked again by ctl). */
@@ -12733,8 +12850,9 @@ async function widgetCall(
   action: Record<string, unknown>,
   chatId?: number,
   pool?: MeterPool,
+  extra: string[] = [],
 ): Promise<CtlResult> {
-  const args = ["widget", ...(chatId !== undefined ? [`--chat=${chatId}`] : [])];
+  const args = ["widget", ...(chatId !== undefined ? [`--chat=${chatId}`] : []), ...extra];
   return pool === undefined
     ? ctl($, args, bot, JSON.stringify(action))
     : meteredCtl($, pool, args, bot, JSON.stringify(action));

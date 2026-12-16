@@ -1264,7 +1264,13 @@ type RequestKind =
    * A widget action (create from a layout file, update, answer, stop, resume,
    * list, remove, resend); attached session only, chats it may send to.
    */
-  | { id: number; type: "widget"; sessionId: string; chatId?: number; action: WidgetAction }
+  | ({
+      id: number;
+      type: "widget";
+      sessionId: string;
+      chatId?: number;
+      action: WidgetAction;
+    } & Omit<ReplyChoiceOption, "quote">)
   /**
    * The permission relay: asks the bot's owner about one of Claude Code's own
    * permission prompts, waits on the answer, or closes the request; attached
@@ -1289,7 +1295,8 @@ type RequestKind =
     } & EphemeralTarget &
       ButtonsOption &
       FormattingOption &
-      DeliveryOption)
+      DeliveryOption &
+      ReplyChoiceOption)
   /**
    * Forwards (or, with `copy`, copies without the "Forwarded from" header)
    * messages of `fromChatId` to `chatId` (in `threadId`, if given); both
@@ -1445,14 +1452,14 @@ type RequestKind =
       limit?: number;
     }
   /** Sends a poll (to the owner's private chat by default); the attached session only. */
-  | {
+  | ({
       id: number;
       type: "poll-create";
       sessionId: string;
       poll: PollSpec;
       /** Tell the session about reactions to the poll message. */
       notifyReactions?: boolean;
-    }
+    } & Omit<ReplyChoiceOption, "quote">)
   | { id: number; type: "poll-close"; sessionId: string; pollId: string }
   | { id: number; type: "poll-results"; sessionId: string; pollId: string }
   /** Polls, latest first; only open ones with `open`. */
@@ -1624,7 +1631,8 @@ export type SendMediaRequest = {
    */
   fanOut?: string;
 } & EphemeralTarget &
-  ButtonsOption & { format?: TextFormat };
+  ButtonsOption &
+  Omit<ReplyChoiceOption, "quote"> & { format?: TextFormat };
 
 /** Buttons under a sent message (on the last part of a long text, or a single file). */
 /** How a sent text looks: its format, link preview, and whether to pin it. */
@@ -1679,6 +1687,25 @@ export interface EphemeralTarget {
   replyToEphemeral?: number;
 }
 
+/**
+ * Which message a session's post replies to (docs/messages.md#replies): a
+ * message id of the target chat, `latest` (the latest message delivered to
+ * the session in that chat and thread), or `none`. Absent: the default, in a
+ * group a reply to the latest message delivered there while it is the one
+ * being answered (recent, and no post of the session's there since); in a
+ * private chat the same, but only when other messages came after it there.
+ */
+export type ReplyChoice = number | "latest" | "none";
+
+export interface ReplyChoiceOption {
+  reply?: ReplyChoice;
+  /** Send only: a part of the replied message's text to quote (Telegram's partial quote). */
+  quote?: string;
+}
+
+/** Telegram's limit for a reply's quote, in characters. */
+export const MAX_QUOTE_LENGTH = 1024;
+
 /** What a send did: message ids, or ephemeral ids, and why it went publicly when it had to. */
 export interface SendOutcome {
   /** Telegram message ids (empty for an ephemeral send). */
@@ -1689,6 +1716,10 @@ export interface SendOutcome {
   fallback?: string;
   /** Set when formatting could not be used and the text went out plain, with the reason. */
   formatFallback?: string;
+  /** The message it replied to, when it went as a reply. */
+  repliedTo?: number;
+  /** Set when it was to reply but went without the reply link (or the quote), with the reason. */
+  replyFallback?: string;
   /** Whether the first message was pinned, when asked; the reason when it was not. */
   pinned?: true;
   pinFailed?: string;
@@ -3539,6 +3570,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...ephemeralTarget(record),
         ...buttonsOption(record),
         ...fanOutOption(record),
+        ...replyChoiceOption(record, false),
       };
     }
     case "poll-create":
@@ -3549,6 +3581,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
           sessionId,
           poll: parsePollSpec(record.poll),
           ...(notifyReactions(record) && { notifyReactions: true }),
+          ...replyChoiceOption(record, false),
         };
       } catch (error) {
         throw error instanceof PollSpecError ? new ProtocolError(error.message) : error;
@@ -3765,6 +3798,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...deliveryOption(record),
         ...viaOption(record),
         ...fanOutOption(record),
+        ...replyChoiceOption(record, true),
       };
     }
     case "forward": {
@@ -3914,7 +3948,11 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       const chatId = optionalInteger(record, "chatId");
       try {
         const action = parseWidgetAction(record.action);
-        return { id, type, sessionId, ...(chatId !== undefined && { chatId }), action };
+        const reply = replyChoiceOption(record, false);
+        if (reply.reply !== undefined && action.kind !== "create") {
+          throw new ProtocolError("reply goes only with a widget's create");
+        }
+        return { id, type, sessionId, ...(chatId !== undefined && { chatId }), action, ...reply };
       } catch (error) {
         if (error instanceof WidgetError) {
           throw new ProtocolError(error.message);
@@ -4369,6 +4407,56 @@ export function parseSendTarget(value: unknown): SessionSendTarget {
     }
   }
   return { roles };
+}
+
+/**
+ * Which message a post replies to (`reply`), and the quote (`quote`, sends
+ * only). An explicit reply goes neither with `toUserId` (an ephemeral answer
+ * replies its own way) nor with `fanOut` (an answer to a fan-out replies to
+ * the owner's @all).
+ */
+function replyChoiceOption(record: Record<string, unknown>, quoting: boolean): ReplyChoiceOption {
+  const reply = record.reply;
+  const quote = record.quote;
+  if (reply === undefined) {
+    if (quote !== undefined) {
+      throw new ProtocolError("quote needs reply: the message it quotes");
+    }
+    return {};
+  }
+  if (
+    reply !== "latest" &&
+    reply !== "none" &&
+    (typeof reply !== "number" || !Number.isSafeInteger(reply) || reply <= 0)
+  ) {
+    throw new ProtocolError("reply must be a positive message id, latest or none");
+  }
+  if (reply !== "none" && record.toUserId !== undefined) {
+    throw new ProtocolError(
+      "reply does not go with toUserId: an ephemeral answer replies with replyToEphemeral",
+    );
+  }
+  if (reply !== "none" && record.fanOut !== undefined) {
+    throw new ProtocolError(
+      "reply does not go with fanOut: an answer to a fan-out replies to the owner's @all",
+    );
+  }
+  if (quote !== undefined) {
+    if (!quoting) {
+      throw new ProtocolError("quote goes only with a text send");
+    }
+    if (
+      typeof quote !== "string" ||
+      quote.trim() === "" ||
+      quote.length > MAX_QUOTE_LENGTH ||
+      reply === "none"
+    ) {
+      throw new ProtocolError(
+        `quote must be 1-${MAX_QUOTE_LENGTH} characters of the replied message, with reply`,
+      );
+    }
+  }
+  return { reply, ...(typeof quote === "string" && { quote }) };
 }
 
 function fanOutOption(record: Record<string, unknown>): { fanOut?: string } {

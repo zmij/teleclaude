@@ -74,7 +74,8 @@ export class PollManager {
     return this.#deps.now?.() ?? Date.now();
   }
 
-  async create(spec: PollSpec, chatId: number): Promise<PollState> {
+  /** Sends a poll, as a reply to `replyTo` when given. */
+  async create(spec: PollSpec, chatId: number, replyTo?: number): Promise<PollState> {
     const now = this.#now();
     const closesAt = spec.closeAfterMs === undefined ? undefined : now + spec.closeAfterMs;
     const args: SendPollArgs = {
@@ -101,8 +102,11 @@ export class PollManager {
       ...(closesAt !== undefined && { close_date: Math.ceil(closesAt / 1000) }),
       ...(spec.silent !== undefined && { disable_notification: spec.silent }),
       ...(spec.protectContent !== undefined && { protect_content: spec.protectContent }),
+      ...(replyTo !== undefined && {
+        reply_parameters: { message_id: replyTo, allow_sending_without_reply: true as const },
+      }),
     };
-    const { messageId, poll } = await this.#deps.telegram.sendPoll(args);
+    const { messageId, poll, replyFallback } = await this.#deps.telegram.sendPoll(args);
     this.#deps.store.insert({
       id: poll.id,
       chatId,
@@ -122,7 +126,8 @@ export class PollManager {
     if (closesAt !== undefined) {
       this.#schedule(poll.id, closesAt);
     }
-    return this.results(poll.id);
+    const state = this.results(poll.id);
+    return replyFallback === undefined ? state : { ...state, replyFallback };
   }
 
   /** A poll with who voted for what; throws for a poll the bot does not know. */

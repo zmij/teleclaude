@@ -423,6 +423,79 @@ describe("settings requests", () => {
   });
 });
 
+describe("replies (docs/messages.md#replies)", () => {
+  const send = (extra: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "send", sessionId: "s", text: "hi", ...extra });
+
+  it("takes a message id, latest or none, and a quote with a send", () => {
+    expect(send({ reply: 42, quote: "the plan" })).toMatchObject({ reply: 42, quote: "the plan" });
+    expect(send({ reply: "latest" })).toMatchObject({ reply: "latest" });
+    expect(send({ reply: "none" })).toMatchObject({ reply: "none" });
+    expect(send({})).not.toHaveProperty("reply");
+    expect(
+      parseRequest({
+        id: 1,
+        type: "send-media",
+        sessionId: "s",
+        files: [{ path: "/f" }],
+        reply: 7,
+      }),
+    ).toMatchObject({ reply: 7 });
+    expect(
+      parseRequest({
+        id: 1,
+        type: "poll-create",
+        sessionId: "s",
+        poll: { question: "q?", options: ["a", "b"] },
+        reply: "latest",
+      }),
+    ).toMatchObject({ reply: "latest" });
+    expect(
+      parseRequest({
+        id: 1,
+        type: "widget",
+        sessionId: "s",
+        action: { kind: "create", layoutPath: "/w.html" },
+        reply: 9,
+      }),
+    ).toMatchObject({ reply: 9 });
+  });
+
+  it("refuses bad values, and a reply that conflicts with an ephemeral or fan-out answer", () => {
+    for (const reply of [0, -5, 1.5, "first", true]) {
+      expect(() => send({ reply })).toThrow(/reply must be a positive message id, latest or none/);
+    }
+    expect(() => send({ reply: 42, toUserId: 7 })).toThrow(/does not go with toUserId/);
+    expect(() => send({ reply: "latest", fanOut: "fo-0123456789ab" })).toThrow(
+      /does not go with fanOut/,
+    );
+    // none is no conflict: those replies are their own.
+    expect(send({ reply: "none", toUserId: 7 })).toMatchObject({ reply: "none" });
+    expect(() => send({ quote: "x" })).toThrow(/quote needs reply/);
+    expect(() => send({ reply: "none", quote: "x" })).toThrow(/quote must be/);
+    expect(() => send({ reply: 4, quote: "x".repeat(1025) })).toThrow(/quote must be/);
+    expect(() =>
+      parseRequest({
+        id: 1,
+        type: "send-media",
+        sessionId: "s",
+        files: [{ path: "/f" }],
+        reply: 7,
+        quote: "x",
+      }),
+    ).toThrow(/quote goes only with a text send/);
+    expect(() =>
+      parseRequest({
+        id: 1,
+        type: "widget",
+        sessionId: "s",
+        action: { kind: "remove", widgetId: 3 },
+        reply: 9,
+      }),
+    ).toThrow(/only with a widget's create/);
+  });
+});
+
 describe("ephemeral sends", () => {
   it("takes a user to send to, and the ephemeral message a reply answers", () => {
     expect(
