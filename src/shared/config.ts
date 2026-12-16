@@ -93,6 +93,7 @@ import {
   type RouteSpecOptions,
   routeNames,
 } from "./routes.js";
+import { parseSandboxes, type SandboxesConfig } from "./sandboxes.js";
 import { parseFilter } from "./session-filter.js";
 import {
   coveredByUsers,
@@ -475,6 +476,12 @@ export interface BotConfig {
    * token here (`token` is empty) and its settings come from the switchboard.
    */
   remote?: RemoteConfig;
+  /**
+   * Creators and sandbox profiles (`creators:`, `sandboxes:`;
+   * docs/design/sandboxes.md): people whose messages are instructions in
+   * their own sandbox, and what the sandbox sessions may reach.
+   */
+  sandboxes?: SandboxesConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -1336,6 +1343,8 @@ function parseConfigBody(
             "inline",
             "runner",
             "share",
+            "creators",
+            "sandboxes",
             "roles",
             "instructions",
             "instructions-file",
@@ -1559,6 +1568,20 @@ function parseConfigBody(
             : bot.transcribe === undefined
               ? defaultTranscribe
               : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
+        const sandboxes = parseSandboxes(bot.creators, bot.sandboxes, where, ownerId as number, {
+          fail: (message) => {
+            throw new ConfigError(message);
+          },
+          instructions: (entry, at) =>
+            parseInstructionsSource(
+              entry,
+              at,
+              baseOf(at.startsWith(`${where}.creators`) ? "creators" : "sandboxes"),
+            ),
+          size: parseSize,
+          socket: (value, at) => parseSocketPath(value, at),
+        });
+        checkCreatorDms(sandboxes, dms, where);
         const parsedBot: BotConfig = {
           name: canonical,
           environment,
@@ -1624,6 +1647,7 @@ function parseConfigBody(
           })(),
           ...(inline !== undefined && { inline }),
           ...(share !== undefined && { share }),
+          ...(sandboxes !== undefined && { sandboxes }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
         };
         checkRouteRoles(parsedBot, where);
@@ -1668,6 +1692,22 @@ function parseConfigBody(
     projects,
     ...(invalidBots.size > 0 && { invalidBots }),
   };
+}
+
+/** A creator's DM is their sandbox's terminal: a `dms.users` entry of theirs would contradict it. */
+function checkCreatorDms(
+  sandboxes: SandboxesConfig | undefined,
+  dms: DmsConfig | undefined,
+  where: string,
+): void {
+  for (const userId of dms?.users.keys() ?? []) {
+    const creator = sandboxes?.creators.get(userId);
+    if (creator !== undefined) {
+      throw new ConfigError(
+        `${where}.dms.users.${userId}: ${creator.name} is a creator; their DM goes to their sandbox (${creator.sandbox})`,
+      );
+    }
+  }
 }
 
 /**
