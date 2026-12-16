@@ -193,7 +193,14 @@ lead while the sidecar restarted is told so once (`role-lead`, `lead: false`,
 plugin shows a toast and hands
 it to the session as teleclaude's notice (`kind="front-desk-changed"`, `role="taken"` or
 `"given-up"`; prose with `promptFormat: prose`), so the new one takes over answering General and
-new DMs and the old one finishes in its own topic.
+new DMs and the old one finishes in its own topic. The session reads it only once it is idle
+(after its turn, or after a restart of its own), and the role may have moved again by then: the
+plugin keeps the latest notice per bot while a turn runs, and as the notice's turn starts it asks
+the sidecar who holds the role (`sessions`). A notice that is no longer true (it says this session
+holds the role and it does not, or it names another holder that no longer is, or this session
+holds it again) is dropped; so is one that only says the session gave up a role it was never
+shown it held. If the sidecar can't be asked, the notice goes as it came, except that one saying
+the session holds the role is dropped while the session is not attached.
 General's pinned intro, recorded when the sidecar posts it, is edited to name the new front desk.
 
 #### Detecting limits
