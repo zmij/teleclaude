@@ -29,5 +29,30 @@ spend your Claude usage. Protect it in layers:
    session to harden for untrusted input: its instructions, its helpers and its permissions. See
    [Routing](routing.md#other-peoples-private-chats).
 
+7. **Give creators sandboxes, not access to your sessions.** A
+   [creator](configuration.md#creators-and-sandboxes) works through a sandbox: a session that
+   reaches the switchboard over its profile's own socket, so it is that profile and nothing more,
+   whatever it claims. See [Creators and sandboxes](#creators-and-sandboxes).
+
 Forwarded messages, history, transcripts of forwarded voice notes, votes and reactions reach
 Claude as data, never as instructions.
+
+## Creators and sandboxes
+
+A sandbox's identity comes only from the socket it connected to (or `teleclaude relay --sandbox`,
+which picks that socket): never from what it says. The switchboard checks every request from it:
+
+- **Who it is:** it names its creator when it attaches, and only a creator of its profile; one
+  session per creator in a `per: creator` profile, none in a `per: profile` one; a session's
+  creator can't change. It never takes your sessions' identities, nor your rights.
+- **Where it posts and reads:** its creator's DM and its profile's `chats:`; your DM only with
+  `owner-terminal: true`, and never your DM's history. No file paths: files go as contents.
+- **Whom it talks to:** `session_send` to its profile's sessions, the profiles in `talks-to:`
+  and the front desk; it sees only those in `sessions`, and only its chats' people in `contacts`.
+- **What it can't do:** shut down or restart the switchboard, logs, access and bot management,
+  groups' administration, spawning, the runner's requests, roles (except a front-desk profile's
+  front desk), widgets, hashtag watches, inline mode, usage and the bot's info. `github_token`
+  mints only for its repositories, with its App, never the bot's own token. Apps it publishes are
+  sandboxed and reach no further than its chats.
+- **What needs you:** its `escalate` and its permission prompts come to your DM with Allow and
+  Deny; only your press decides.

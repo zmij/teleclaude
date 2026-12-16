@@ -1,5 +1,7 @@
+import path from "node:path";
 import type { Duplex, Readable, Writable } from "node:stream";
 import type { SwitchboardConnection } from "../shared/client.js";
+import { sandboxSocketPath } from "../shared/sandboxes.js";
 import type { SwitchboardTarget } from "../shared/switchboard.js";
 
 /**
@@ -12,6 +14,12 @@ import type { SwitchboardTarget } from "../shared/switchboard.js";
  * Then it passes bytes between its stdin/stdout and the socket until either
  * side ends. The session on the other end names its own user and host next
  * (`auth-remote`); the relay reads none of it.
+ *
+ * `--sandbox <profile>` (docs/design/sandboxes.md): it connects to that
+ * sandbox profile's socket instead, so whatever comes over it is a sandbox
+ * link of the profile; the SSH key's `authorized_keys` entry forces the
+ * command, so the other end can't choose another. The switchboard is started
+ * first if none runs.
  */
 
 export interface RelayDeps {
@@ -23,10 +31,12 @@ export interface RelayDeps {
   stdout: Writable;
   /** Errors, for ssh's stderr on the other host. */
   err: (line: string) => void;
+  /** Connects to a sandbox profile's socket, once the bot's switchboard runs. */
+  connectSandbox?: (target: SwitchboardTarget, socket: string) => Promise<SwitchboardConnection>;
 }
 
 /** Runs the relay; resolves with the exit code once the connection is over. */
-export async function relay(bot: string, deps: RelayDeps): Promise<number> {
+export async function relay(bot: string, deps: RelayDeps, sandbox?: string): Promise<number> {
   let target: SwitchboardTarget;
   try {
     target = await deps.resolve(bot);
@@ -41,9 +51,27 @@ export async function relay(bot: string, deps: RelayDeps): Promise<number> {
     );
     return 1;
   }
+  let sandboxSocket: string | undefined;
+  if (sandbox !== undefined) {
+    const profile = target.bot.sandboxes?.profiles.get(sandbox);
+    if (target.bot.remote !== undefined || profile === undefined) {
+      deps.err(
+        `teleclaude relay: ${target.bot.name} has no sandbox profile ${sandbox} on this account's switchboard`,
+      );
+      return 1;
+    }
+    sandboxSocket = sandboxSocketPath(
+      target.bot.fileKey,
+      profile,
+      path.dirname(target.paths.socket),
+    );
+  }
   let connection: SwitchboardConnection;
   try {
-    connection = await deps.connect(target);
+    connection =
+      sandboxSocket === undefined || deps.connectSandbox === undefined
+        ? await deps.connect(target)
+        : await deps.connectSandbox(target, sandboxSocket);
   } catch (error) {
     deps.err(
       `teleclaude relay: can't reach ${target.bot.name}'s switchboard: ${(error as Error).message}`,

@@ -67,6 +67,7 @@ import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSwitchboard } from "../shared/restart.js";
 import { FRONT_DESK_ROLE, rolesText } from "../shared/roles.js";
 import { routeNames } from "../shared/routes.js";
+import { sandboxSocketPath } from "../shared/sandboxes.js";
 import { factLines } from "../shared/session-facts.js";
 import { formatSettingsReport } from "../shared/settings.js";
 import { SPAWN_LIFETIMES, type SpawnSpec } from "../shared/spawn.js";
@@ -131,6 +132,7 @@ import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
 import { noticeSilent } from "./notices.js";
+import { OwnerRequests } from "./owner-requests.js";
 import { OwnerTopic } from "./owner-topic.js";
 import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
@@ -3854,6 +3856,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             !(await onSettingsPress(press)) &&
             !(await keptBoard.onPress(press)) &&
             !(await permissions.onPress(press)) &&
+            !(await ownerRequests.onPress(press)) &&
             !(await accessRequests.onPress(press)) &&
             !(await guard.onPress(press)) &&
             !(await onExtensionPress(press))
@@ -5252,7 +5255,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     log,
   };
 
+  // A sandbox's requests that need the owner (docs/design/sandboxes.md).
+  const ownerRequests = new OwnerRequests({ telegram, ownerId: bot.ownerId, log });
+
   const permissions = new PermissionRelay({
+    // A sandbox's prompts show waiting in its creator's DM, too.
+    terminal: (sessionId) => server.sandboxTerminal(sessionId),
     telegram,
     ownerId: bot.ownerId,
     enabled: bot.permissionRelay,
@@ -5570,6 +5578,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   // /budget_alert into the config, and it becomes this.
   let budgetAlertConfigured = bot.budgetAlert === true;
   const server = new SwitchboardServer({
+    ...(bot.sandboxes !== undefined && {
+      sandboxes: bot.sandboxes,
+      sendersIn: (chatIds: readonly number[]) => store.sendersIn(chatIds),
+      askOwner: (ask: Parameters<OwnerRequests["ask"]>[0]) => ownerRequests.ask(ask),
+    }),
     ...(bot.offline !== undefined && { offlineRule: bot.offline }),
     ...(bot.roles !== undefined && { roles: bot.roles }),
     ...(bot.dms !== undefined && { dmSession: (userId: number) => dmSession(bot.dms, userId) }),
@@ -6023,6 +6036,42 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     typingActive: () => typing.activeChats,
   });
   await server.listen(deps.socketPath);
+  if (bot.sandboxes !== undefined) {
+    // Creators need access: the bot doesn't hear them otherwise (docs/design/sandboxes.md).
+    const without = [...bot.sandboxes.creators.values()].filter(
+      (creator) => store.accessOf(creator.id, bot.ownerId) === "none",
+    );
+    if (without.length > 0) {
+      const names = without.map((creator) => `${creator.name} (${creator.id})`).join(", ");
+      events.warn("sandbox.creator_without_access", "creators without access", { creators: names });
+      telegram
+        .send(
+          bot.ownerId,
+          `⚠️ Config: ${names} ${without.length === 1 ? "is a creator" : "are creators"} without access, ` +
+            "so the bot doesn't hear them. Give them DM or group access with /allow, or take them out of creators:.",
+          { silent: true },
+        )
+        .catch((error: unknown) =>
+          log(`telling the owner of creators without access failed: ${(error as Error).message}`),
+        );
+    }
+    for (const profile of bot.sandboxes.profiles.values()) {
+      const socket = sandboxSocketPath(bot.fileKey, profile, path.dirname(deps.socketPath));
+      try {
+        await server.listenSandbox(profile.name, socket);
+        events.info("sandbox.listening", "a sandbox profile's links may connect", {
+          profile: profile.name,
+          socket,
+        });
+      } catch (error) {
+        events.warn("sandbox.failed", "a sandbox profile's socket could not be opened", {
+          profile: profile.name,
+          socket,
+          error: (error as Error).message,
+        });
+      }
+    }
+  }
   if (bot.share !== undefined) {
     const share = bot.share;
     // The owner's own sessions are unaffected by a failure; status and doctor

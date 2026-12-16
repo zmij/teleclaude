@@ -125,6 +125,7 @@ export interface Reply {
   apps?: AppsOutcome;
   stickers?: StickersOutcome;
   commandAnswer?: { summary: string };
+  ownerRequest?: { requestId: number };
   runner?: RunnerResult;
   attached?: boolean;
   challenge?: { nonce: string };
@@ -298,6 +299,7 @@ export class SwitchboardConnection {
         ...(message.apps !== undefined && { apps: message.apps }),
         ...(message.stickers !== undefined && { stickers: message.stickers }),
         ...(message.commandAnswer !== undefined && { commandAnswer: message.commandAnswer }),
+        ...(message.ownerRequest !== undefined && { ownerRequest: message.ownerRequest }),
         ...(message.runner !== undefined && { runner: message.runner }),
         ...(message.attached !== undefined && { attached: message.attached }),
         ...(message.challenge !== undefined && { challenge: message.challenge }),

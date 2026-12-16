@@ -360,6 +360,58 @@ telegram:
         -1001234567890: { route: ignore }
 ```
 
+## Creators and sandboxes
+
+People you let build with the bot, each in a sandbox of their own: a session (usually in a
+container) that may act only within its profile. The design is in
+[docs/design/sandboxes.md](design/sandboxes.md); [Routing](routing.md#creators-and-their-sandboxes)
+and [Security](security.md#creators-and-sandboxes) say how their messages go and what a sandbox
+may do.
+
+```yaml
+telegram:
+  my_bot:
+    creators: # optional: by Telegram user id
+      2001:
+        {
+          name: Alice,
+          sandbox: playground,
+          instructions-file: ~/.config/teleclaude/creators/alice.md,
+        }
+      2002: { name: Bob, sandbox: playground, repos: [me/bob-stuff], github-app: bob-bot }
+    sandboxes: # optional: the profiles, by name
+      playground:
+        per: creator # optional: creator (a session per creator) or profile (one shared session); default creator
+        chats: [-1001234567890] # optional: groups its sessions may read, post to and be reached in, besides the creator's DM
+        instructions-file: ~/.config/teleclaude/sandboxes/playground.md # optional: or instructions: "..."
+        repos: [me/shared-projects] # optional: owner/name, for the profile's sessions; per-creator ones are on the creator
+        github-app: playground-bot # optional: the App its github_token mints with; the creator's own wins
+        talks-to: [playground] # optional: profiles its sessions may session_send to; default its own; the front desk always
+        owner-terminal: true # optional: its sessions may post to your DM and answer @all; default false
+        socket: /run/teleclaude/playground.sock # optional: the link's socket; default in the runtime folder
+        plan: main # optional: a custody plan (step 2)
+        model: sonnet # optional: what its sessions start on (step 2)
+        models: { allow: ["claude-sonnet-*"], deny: [] } # optional: models it may use (step 2)
+        digest: { at: "20:00", to: dm } # optional: a daily digest (step 3)
+        apps: { max: 50, max-size: 20MiB } # optional: app quotas (step 4)
+      lobby:
+        front-desk: true # optional: this profile hosts the bot's front desk; one shared session
+        chats: [-1001234567890]
+        talks-to: [playground]
+```
+
+- **A creator** names a profile that exists and isn't a front desk's, and needs a `name`. They
+  also need access, granted as usual (`/allow`); a creator without it is reported to you when the
+  switchboard starts. You can't be a creator, and a creator can't also have a `dms.users` entry:
+  their DM is their sandbox's terminal.
+- **The link:** each profile gets its own socket (mode `0600`), and the switchboard takes whoever
+  connects to it for that profile and nothing more: no user proof, no owner rights. A container
+  mounts that socket; a sandbox on another host comes in with `teleclaude relay my_bot --sandbox
+  playground` (put it as the forced command of the key in `authorized_keys`).
+- **Instructions** add up: the bot's (`roles:`), then the profile's, then the creator's.
+- `plan`, `model`, `models`, `digest` and `apps` are read and checked now and used by the later
+  steps of the design.
+
 ## Target sessions
 
 How targets fit with the rest of routing (topics, replies, the front desk, offline sessions) is

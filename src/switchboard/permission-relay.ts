@@ -38,6 +38,12 @@ export interface PermissionRelayDeps {
   events?: Logger;
   metrics?: PermissionMetrics;
   now?: () => number;
+  /**
+   * The chat that shows a session's requests waiting for the owner: a
+   * sandbox's creator's DM (docs/design/sandboxes.md). Only shown there, and
+   * updated with the outcome; the owner's press alone decides.
+   */
+  terminal?: (sessionId: string) => number | undefined;
 }
 
 interface RelayRequest {
@@ -49,6 +55,8 @@ interface RelayRequest {
   toolLine: string;
   preview: string;
   messageId: number;
+  /** The note in the session's terminal (a creator's DM), when there is one. */
+  terminal?: { chatId: number; messageId: number };
   askedAt: number;
   state: PermissionState;
   decidedAt?: number;
@@ -63,6 +71,16 @@ const VERDICTS: Record<PermissionResolution, string> = {
   "timed-out": "⌛ Timed out; answer in the app",
   "closed-app": "Answered in the app",
   "closed-cancelled": "✖ Cancelled in the app",
+  "closed-ended": "No longer waiting: the session detached or ended",
+};
+
+/** What a sandbox's terminal shows once a request is decided (the owner's message has more). */
+const TERMINAL_VERDICTS: Record<PermissionResolution, string> = {
+  allowed: "✅ Allowed by the owner",
+  denied: "❌ Denied by the owner",
+  "timed-out": "⌛ The owner did not answer in time",
+  "closed-app": "No longer waiting: answered in the session",
+  "closed-cancelled": "✖ Cancelled",
   "closed-ended": "No longer waiting: the session detached or ended",
 };
 
@@ -238,6 +256,23 @@ export class PermissionRelay {
       state: "pending",
       waiters: new Set(),
     };
+    const terminal = this.#deps.terminal?.(sessionId);
+    if (terminal !== undefined) {
+      try {
+        const [noteId] = await this.#deps.telegram.send(
+          terminal,
+          `⏳ Waiting for the owner's approval: ${action.tool}`,
+          { silent: true },
+        );
+        if (noteId !== undefined) {
+          request.terminal = { chatId: terminal, messageId: noteId };
+        }
+      } catch (error) {
+        this.#deps.log(
+          `showing a permission prompt in its terminal failed: ${(error as Error).message}`,
+        );
+      }
+    }
     request.timer = setTimeout(() => void this.#resolve(request, "timed-out"), timeoutMs);
     request.timer.unref();
     this.#requests.set(id, request);
@@ -385,6 +420,19 @@ export class PermissionRelay {
       duration_ms: request.decidedAt - request.askedAt,
     });
     this.#deps.metrics?.resolved(outcome, seconds);
+    if (request.terminal !== undefined) {
+      try {
+        await this.#deps.telegram.callApi("editMessageText", {
+          chat_id: request.terminal.chatId,
+          message_id: request.terminal.messageId,
+          text: `${TERMINAL_VERDICTS[outcome]}: ${request.toolLine.slice(request.toolLine.lastIndexOf(": ") + 2)}`,
+        });
+      } catch (error) {
+        this.#deps.log(
+          `updating a permission prompt's terminal note failed: ${(error as Error).message}`,
+        );
+      }
+    }
     // The tool line stays, so the owner knows which request it was.
     const verdict = compose({
       head: VERDICTS[outcome],
