@@ -445,7 +445,12 @@ export class ExtensionHost {
             throw new Error(`${name}: ${definition.name} can't be a form's name`);
           }
           if (deps.forms === undefined) {
-            throw new Error("this switchboard has no forms for extensions");
+            // A host without forms (tests): opening one says so.
+            return {
+              open: async () => {
+                throw new Error("this switchboard has no forms for extensions");
+              },
+            };
           }
           return deps.forms(name, definition);
         },
