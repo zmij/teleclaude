@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,7 +56,13 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
     return { code: "accepted", message: "" };
   }
 
-  async function attach(sessionId: string, name: string, id?: string): Promise<Session> {
+  /** `features`: what its plugin reports (this build's by default; none: a plugin from before). */
+  async function attach(
+    sessionId: string,
+    name: string,
+    id?: string,
+    features: string[] = ["hand-offs"],
+  ): Promise<Session> {
     const bridge = await SidecarConnection.connect(socketPath);
     open.push(bridge);
     const events: SessionEvent[] = [];
@@ -66,6 +72,7 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
       type: "attach",
       sessionId,
       identity: { ...(id !== undefined && { id }), name, project: `/work/${name}`, host: "box" },
+      features,
     });
     return { bridge, events, identity: reply.identity?.id ?? "" };
   }
@@ -363,6 +370,98 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
       await vi.waitFor(() => expect(messages(back)).toHaveLength(1));
       expect(messages(back)[0]).toMatchObject({ text: "for later", held: true });
       expect(await readFile(messages(back)[0]?.files?.[0]?.path ?? "", "utf8")).toBe("kept");
+    });
+
+    describe("to a session whose plugin can't receive files", () => {
+      type NotReceived = Extract<SessionEvent, { type: "session-files-not-received" }>;
+      const notices = (session: Session) =>
+        session.events.filter(
+          (event): event is NotReceived => event.type === "session-files-not-received",
+        );
+
+      it("delivers the text with a note, not the files, and tells the sender at once", async () => {
+        await attach("a", "teleclaude");
+        // A plugin from before features reports none.
+        const b = await attach("b", "poc", undefined, []);
+        const sent = await ctl({
+          type: "session-send",
+          sessionId: "a",
+          to: "poc",
+          text: "see the notes",
+          files: [{ path: await source("notes.md", "the plan") }],
+        });
+        expect(sent.sessionSend).toEqual({
+          status: "delivered",
+          to: { identity: b.identity, name: "poc" },
+          filesNotReceived: {
+            to: { identity: b.identity, name: "poc" },
+            reason: "its teleclaude plugin is too old to receive files; update it",
+          },
+        });
+        await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+        const message = messages(b)[0];
+        expect(message?.handOff).toBeUndefined();
+        expect(message?.files).toBeUndefined();
+        expect(message?.text).toMatch(
+          /^see the notes\n\n\[teleclaude: 1 file\(s\) came with this message \(notes\.md\), but this session's teleclaude plugin is too old to receive files/,
+        );
+        // Its copy is not kept for a session that won't fetch it.
+        await vi.waitFor(async () =>
+          expect(await readdir(path.join(dir, "hand-offs"))).toEqual([]),
+        );
+      });
+
+      it("hands the files to a plugin that reports hand-offs", async () => {
+        await attach("a", "teleclaude");
+        const b = await attach("b", "poc", undefined, ["hand-offs", "from-the-future"]);
+        const sent = await ctl({
+          type: "session-send",
+          sessionId: "a",
+          to: "poc",
+          text: "x",
+          files: [{ path: await source("x.txt", "x") }],
+        });
+        expect(sent.sessionSend?.filesNotReceived).toBeUndefined();
+        await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+        expect(messages(b)[0]?.files).toHaveLength(1);
+        expect(messages(b)[0]?.text).toBe("x");
+      });
+
+      it("checks a held message when it is delivered, and tells the sender then", async () => {
+        const a = await attach("a", "teleclaude");
+        const b = await attach("b", "poc");
+        b.bridge.close();
+        await vi.waitFor(() => expect(server.sessions).toBe(1));
+        const held = await ctl({
+          type: "session-send",
+          sessionId: "a",
+          to: b.identity,
+          text: "for later",
+          files: [{ path: await source("later.txt", "kept") }],
+        });
+        // Held: nothing is known yet about the plugin it comes back with.
+        expect(held.sessionSend).toEqual({
+          status: "held",
+          to: { identity: b.identity, name: "poc" },
+        });
+        // It comes back on an older plugin.
+        const back = await attach("b2", "poc", b.identity, []);
+        await vi.waitFor(() => expect(messages(back)).toHaveLength(1));
+        expect(messages(back)[0]).toMatchObject({ held: true });
+        expect(messages(back)[0]?.files).toBeUndefined();
+        expect(messages(back)[0]?.text).toMatch(
+          /^for later\n\n\[teleclaude: 1 file\(s\).*later\.txt/,
+        );
+        await vi.waitFor(() => expect(notices(a)).toHaveLength(1));
+        expect(notices(a)[0]).toEqual({
+          type: "session-files-not-received",
+          to: { identity: b.identity, name: "poc" },
+          reason: "its teleclaude plugin is too old to receive files; update it",
+          files: ["later.txt"],
+          sentAt: expect.any(Number),
+          excerpt: "for later",
+        });
+      });
     });
 
     it("refuses a folder, and sends nothing", async () => {

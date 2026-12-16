@@ -73,6 +73,7 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
     name: string,
     roles?: string[],
     id?: string,
+    features: string[] = ["hand-offs"],
   ): Promise<Session> {
     const bridge = await SidecarConnection.connect(socketPath);
     open.push(bridge);
@@ -84,6 +85,7 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
       sessionId,
       identity: { ...(id !== undefined && { id }), name, project: `/work/${name}`, host: "box" },
       ...(roles !== undefined && { roles }),
+      features,
     });
     return { bridge, events, identity: reply.identity?.id ?? "" };
   }
@@ -523,6 +525,45 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
     await vi.waitFor(() => expect(messages(back)).toHaveLength(1));
     expect(messages(back)[0]?.handOff).toBe(handOff);
     await fetchInto(back, "c2", "beta");
+    await expect(stat(path.join(dir, "hand-offs", handOff))).rejects.toThrow();
+  });
+
+  it("names the recipients whose plugin can't receive files; they get the text with a note", async () => {
+    await attach("a", "lead");
+    const b = await attach("b", "alpha");
+    // A plugin from before features: it gets the text only.
+    const c = await attach("c", "beta", undefined, undefined, []);
+    const notes = path.join(dir, "notes.md");
+    await writeFile(notes, "the plan");
+    const sent = await ctl({
+      type: "session-send",
+      sessionId: "a",
+      to: { sessions: ["alpha", "beta"] },
+      text: "read this",
+      files: [{ path: notes }],
+    });
+    const multicast = sent.sessionSend?.multicast;
+    expect(multicast?.recipients).toEqual(["alpha", "beta"]);
+    expect(multicast?.filesNotReceived).toEqual([
+      "beta (its teleclaude plugin is too old to receive files; update it)",
+    ]);
+    expect(multicast?.line).toMatch(
+      /Got the text without the files: beta \(its teleclaude plugin is too old to receive files; update it\)\.$/,
+    );
+    await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+    await vi.waitFor(() => expect(messages(c)).toHaveLength(1));
+    const handOff = messages(b)[0]?.handOff ?? "";
+    expect(messages(b)[0]?.text).toBe("read this");
+    expect(messages(c)[0]?.handOff).toBeUndefined();
+    expect(messages(c)[0]?.text).toMatch(/^read this\n\n\[teleclaude: 1 file\(s\).*notes\.md/);
+    // Its share was let go: once alpha fetched the files, the copy goes.
+    const listed = await ctl({ type: "hand-off", sessionId: "b", handOff });
+    await fetchHandOff(
+      b.bridge,
+      "b",
+      listed.handOff ?? { id: "", files: [] },
+      path.join(dir, "alpha", "inbox"),
+    );
     await expect(stat(path.join(dir, "hand-offs", handOff))).rejects.toThrow();
   });
 });

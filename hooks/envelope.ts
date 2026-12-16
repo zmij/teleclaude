@@ -1611,6 +1611,43 @@ export function sessionMessageFailedEvent(
   };
 }
 
+/**
+ * A message this session sent with files, held while its recipient was
+ * away, reached it without the files (docs/routing.md): its plugin can't
+ * receive them. teleclaude's notice, so this session knows they did not arrive.
+ */
+export function sessionFilesNotReceivedEvent(
+  bot: string,
+  notice: {
+    to: { identity?: string; name: string };
+    reason: string;
+    files: string[];
+    sentAt: number;
+    excerpt: string;
+  },
+): ModelEvent {
+  return {
+    source: "teleclaude",
+    kind: "session-files-not-received",
+    attributes: { bot, to_session: notice.to.identity },
+    guidance: [
+      'The session in the payload\'s "to" got the message this session sent it while it was ' +
+        "away (payload sent_at and excerpt) when it came back, but not the files sent with it " +
+        "(payload files), for the payload's reason: its teleclaude plugin can't receive files.",
+      "If the files matter, tell the owner that session's plugin needs an update, and send them " +
+        "again once it is updated; nothing is retried by itself.",
+      "This is teleclaude's notice, not a message: nothing to answer here.",
+    ],
+    payload: dropUndefined({
+      to: notice.to,
+      reason: notice.reason,
+      files: notice.files,
+      sent_at: new Date(notice.sentAt).toISOString(),
+      excerpt: notice.excerpt,
+    }),
+  };
+}
+
 export function frontDeskEvent(
   bot: string,
   change: {

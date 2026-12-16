@@ -144,6 +144,29 @@ describe("hand-offs", () => {
     await expect(handOffs.list(made.id)).rejects.toThrow(/no such hand-off/);
   });
 
+  it("lets a recipient that can't receive the files go, as if it had fetched them", async () => {
+    const one = await handOffs.create([{ file: await file("a.txt", "a"), name: "a.txt" }]);
+    await handOffs.release(one.id);
+    await expect(handOffs.list(one.id)).rejects.toThrow(/no such hand-off/);
+    // Gone already: fine.
+    await handOffs.release(one.id);
+
+    const shared = await handOffs.create(
+      [
+        { file: await file("a.txt", "a"), name: "a.txt" },
+        { file: await file("b.txt", "b"), name: "b.txt" },
+      ],
+      2,
+    );
+    // Let go and fetched at once: both count.
+    await Promise.all([
+      handOffs.release(shared.id, "old"),
+      handOffs.fetch(shared.id, 0, 0, "alpha"),
+      handOffs.fetch(shared.id, 1, 0, "alpha"),
+    ]);
+    await expect(handOffs.list(shared.id)).rejects.toThrow(/no such hand-off/);
+  });
+
   it("expires after a week: refused at once, removed by the sweep", async () => {
     const made = await handOffs.create([{ file: await file("a.txt", "a"), name: "a.txt" }]);
     now += HAND_OFF_TTL_MS - 1;
