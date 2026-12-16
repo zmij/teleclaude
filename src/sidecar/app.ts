@@ -294,12 +294,15 @@ async function publishMenus(
   // teleclaude's commands and configured ones marked so are ephemeral: only
   // their sender and the bot see them, and the answer.
   const sorted = [...commands].sort(([a], [b]) => (a === "start" ? -1 : b === "start" ? 1 : 0));
-  const configured = (inGroups: boolean): MenuCommand[] =>
-    sorted.map(([command, { description, ephemeral }]) => ({
-      command,
-      description,
-      ...(inGroups && ephemeral === true && { ephemeral: true }),
-    }));
+  // Commands only the owner may run go in the owner's own menu alone.
+  const configured = (inGroups: boolean, owner = false): MenuCommand[] =>
+    sorted
+      .filter(([, spec]) => owner || spec.ownerOnly !== true)
+      .map(([command, { description, ephemeral }]) => ({
+        command,
+        description,
+        ...(inGroups && ephemeral === true && { ephemeral: true }),
+      }));
   const entries = Object.entries(BOT_COMMANDS);
   const toMenu = (list: typeof entries, inGroups: boolean): MenuCommand[] =>
     list.map(([command, { description }]) => ({
@@ -308,7 +311,7 @@ async function publishMenus(
       ...(inGroups && { ephemeral: true }),
     }));
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
-  const ownerBase = [...configured(false), ...toMenu(entries, false)];
+  const ownerBase = [...configured(false, true), ...toMenu(entries, false)];
   const harness = wrapperMenu(ownerBase, wrapper);
   const menus = [
     {
@@ -346,13 +349,25 @@ export function mergeCommands(
   configured: ReadonlyMap<string, CommandConfig>,
   project: Record<string, CommandConfig>,
   apps: ReadonlyMap<string, { description: string; app: string }> = new Map(),
-  extensions: readonly { name: string; extension: string; description: string }[] = [],
+  extensions: readonly {
+    name: string;
+    extension: string;
+    description: string;
+    access?: "access" | "owner";
+  }[] = [],
 ): ReadonlyMap<string, CommandConfig> {
   // Extensions' and apps' commands never replace a configured or project command.
   return new Map<string, CommandConfig>([
     ...extensions.map(
       (command) =>
-        [command.name, { description: command.description, extension: command.extension }] as const,
+        [
+          command.name,
+          {
+            description: command.description,
+            extension: command.extension,
+            ...(command.access === "owner" && { ownerOnly: true }),
+          },
+        ] as const,
     ),
     ...apps,
     ...configured,

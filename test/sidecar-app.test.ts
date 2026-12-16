@@ -8960,6 +8960,48 @@ lines.on("line", async (line) => {
     });
   });
 
+  it("lists an extension's owner-only command in the owner's menu alone", async () => {
+    await sidecar.stop();
+    telegram.menus.length = 0;
+    sidecar = await startSidecar({
+      bot: { ...bot, extensions: [{ name: "cmds", value: {}, where: "test" }] },
+      telegram,
+      store,
+      socketPath,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      log: () => {},
+      extensionDataDir: path.join(dir, "ext-cmds"),
+      loadExtension: async (name) =>
+        name === "cmds"
+          ? {
+              name: "cmds",
+              activate: (sdk) => {
+                sdk.commands.telegram({
+                  name: "keys",
+                  description: "Owner only",
+                  access: "owner",
+                  handle: async () => "ok",
+                });
+                sdk.commands.telegram({
+                  name: "ping",
+                  description: "Anyone with access",
+                  handle: async () => "pong",
+                });
+              },
+            }
+          : undefined,
+    });
+    await vi.waitFor(() => {
+      const menu = (scope: string) => telegram.menus.findLast((m) => m.scope === scope)?.commands;
+      expect(menu("all_private_chats")).toContain("ping");
+      expect(menu("all_private_chats")).not.toContain("keys");
+      expect(menu("all_group_chats")).toContain("ping");
+      expect(menu("all_group_chats")).not.toContain("keys");
+      expect(menu(`chat:${OWNER}`)).toEqual(expect.arrayContaining(["keys", "ping"]));
+    });
+  });
+
   describe("a document an extension takes from the owner (a GitHub App's key)", () => {
     it("is deleted from Telegram, never stored and never reaches a session", async () => {
       await sidecar.stop();
