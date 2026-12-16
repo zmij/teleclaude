@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path16) {
-      const ctrl = callVisitor(key, node, visitor, path16);
+    function visit_(key, node, visitor, path18) {
+      const ctrl = callVisitor(key, node, visitor, path18);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path16, ctrl);
-        return visit_(key, ctrl, visitor, path16);
+        replaceNode(key, path18, ctrl);
+        return visit_(key, ctrl, visitor, path18);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path16 = Object.freeze(path16.concat(node));
+          path18 = Object.freeze(path18.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path16);
+            const ci = visit_(i, node.items[i], visitor, path18);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path16 = Object.freeze(path16.concat(node));
-          const ck = visit_("key", node.key, visitor, path16);
+          path18 = Object.freeze(path18.concat(node));
+          const ck = visit_("key", node.key, visitor, path18);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path16);
+          const cv = visit_("value", node.value, visitor, path18);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path16) {
-      const ctrl = await callVisitor(key, node, visitor, path16);
+    async function visitAsync_(key, node, visitor, path18) {
+      const ctrl = await callVisitor(key, node, visitor, path18);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path16, ctrl);
-        return visitAsync_(key, ctrl, visitor, path16);
+        replaceNode(key, path18, ctrl);
+        return visitAsync_(key, ctrl, visitor, path18);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path16 = Object.freeze(path16.concat(node));
+          path18 = Object.freeze(path18.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path16);
+            const ci = await visitAsync_(i, node.items[i], visitor, path18);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path16 = Object.freeze(path16.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path16);
+          path18 = Object.freeze(path18.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path18);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path16);
+          const cv = await visitAsync_("value", node.value, visitor, path18);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path16) {
+    function callVisitor(key, node, visitor, path18) {
       if (typeof visitor === "function")
-        return visitor(key, node, path16);
+        return visitor(key, node, path18);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path16);
+        return visitor.Map?.(key, node, path18);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path16);
+        return visitor.Seq?.(key, node, path18);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path16);
+        return visitor.Pair?.(key, node, path18);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path16);
+        return visitor.Scalar?.(key, node, path18);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path16);
+        return visitor.Alias?.(key, node, path18);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path16, node) {
-      const parent = path16[path16.length - 1];
+    function replaceNode(key, path18, node) {
+      const parent = path18[path18.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path16, value) {
+    function collectionFromPath(schema, path18, value) {
       let v = value;
-      for (let i = path16.length - 1; i >= 0; --i) {
-        const k = path16[i];
+      for (let i = path18.length - 1; i >= 0; --i) {
+        const k = path18[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path16) => path16 == null || typeof path16 === "object" && !!path16[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path18) => path18 == null || typeof path18 === "object" && !!path18[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path16, value) {
-        if (isEmptyPath(path16))
+      addIn(path18, value) {
+        if (isEmptyPath(path18))
           this.add(value);
         else {
-          const [key, ...rest] = path16;
+          const [key, ...rest] = path18;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path16) {
-        const [key, ...rest] = path16;
+      deleteIn(path18) {
+        const [key, ...rest] = path18;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path16, keepScalar) {
-        const [key, ...rest] = path16;
+      getIn(path18, keepScalar) {
+        const [key, ...rest] = path18;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path16) {
-        const [key, ...rest] = path16;
+      hasIn(path18) {
+        const [key, ...rest] = path18;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path16, value) {
-        const [key, ...rest] = path16;
+      setIn(path18, value) {
+        const [key, ...rest] = path18;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path16, value) {
+      addIn(path18, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path16, value);
+          this.contents.addIn(path18, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path16) {
-        if (Collection.isEmptyPath(path16)) {
+      deleteIn(path18) {
+        if (Collection.isEmptyPath(path18)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path16) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path18) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path16, keepScalar) {
-        if (Collection.isEmptyPath(path16))
+      getIn(path18, keepScalar) {
+        if (Collection.isEmptyPath(path18))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path16, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path18, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path16) {
-        if (Collection.isEmptyPath(path16))
+      hasIn(path18) {
+        if (Collection.isEmptyPath(path18))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path16) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path18) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path16, value) {
-        if (Collection.isEmptyPath(path16)) {
+      setIn(path18, value) {
+        if (Collection.isEmptyPath(path18)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path16), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path18), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path16, value);
+          this.contents.setIn(path18, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path16) => {
+    visit.itemAtPath = (cst, path18) => {
       let item = cst;
-      for (const [field, index] of path16) {
+      for (const [field, index] of path18) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path16) => {
-      const parent = visit.itemAtPath(cst, path16.slice(0, -1));
-      const field = path16[path16.length - 1][0];
+    visit.parentCollection = (cst, path18) => {
+      const parent = visit.itemAtPath(cst, path18.slice(0, -1));
+      const field = path18[path18.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path16, item, visitor) {
-      let ctrl = visitor(item, path16);
+    function _visit(path18, item, visitor) {
+      let ctrl = visitor(item, path18);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path16.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path18.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path16);
+            ctrl = ctrl(item, path18);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path16) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path18) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -7540,23 +7540,24 @@ var require_dist = __commonJS({
 });
 
 // src/wrapper/main.ts
-import { execFile as execFile5, spawn as spawn3 } from "node:child_process";
+import { execFile as execFile6, spawn as spawn3 } from "node:child_process";
 import { createHash as createHash3, randomBytes } from "node:crypto";
 import { accessSync, constants as constants2, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
 import {
   chmod as chmod5,
   lstat as lstat4,
-  mkdir as mkdir4,
+  mkdir as mkdir5,
   open as open6,
-  readdir as readdir2,
+  readdir as readdir3,
   readFile as readFile7,
+  realpath as realpath3,
   rename as rename2,
-  rm as rm5,
-  stat as stat6,
+  rm as rm6,
+  stat as stat7,
   writeFile as writeFile3
 } from "node:fs/promises";
-import { homedir as homedir3, hostname as hostname2, userInfo as userInfo2 } from "node:os";
-import path15 from "node:path";
+import { homedir as homedir4, hostname as hostname2, userInfo as userInfo2 } from "node:os";
+import path17 from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 import { setTimeout as delay3 } from "node:timers/promises";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -7600,73 +7601,73 @@ var BUDGET_SEVERITIES = ["normal", "warning", "critical"];
 var MAX_WINDOWS = 16;
 var MAX_TEXT = 40;
 function parseBudgetFact(value, where = "budget") {
-  const record = objectOf(value, where);
-  const source = record.source;
+  const record3 = objectOf(value, where);
+  const source = record3.source;
   if (typeof source !== "string" || !BUDGET_SOURCES.includes(source)) {
     throw new Error(`${where}.source must be one of ${BUDGET_SOURCES.join(", ")}`);
   }
-  if (!Array.isArray(record.windows) || record.windows.length > MAX_WINDOWS) {
+  if (!Array.isArray(record3.windows) || record3.windows.length > MAX_WINDOWS) {
     throw new Error(`${where}.windows must be a list of at most ${MAX_WINDOWS}`);
   }
-  const windows = record.windows.map(
+  const windows = record3.windows.map(
     (item, index) => parseWindow(item, `${where}.windows[${index}]`)
   );
-  if (typeof record.limited !== "boolean") {
+  if (typeof record3.limited !== "boolean") {
     throw new Error(`${where}.limited must be true or false`);
   }
   const fact = {
     source,
     windows,
-    limited: record.limited,
-    at: count(record.at, `${where}.at`)
+    limited: record3.limited,
+    at: count(record3.at, `${where}.at`)
   };
-  if (record.resetsAt !== void 0) {
-    fact.resetsAt = count(record.resetsAt, `${where}.resetsAt`);
+  if (record3.resetsAt !== void 0) {
+    fact.resetsAt = count(record3.resetsAt, `${where}.resetsAt`);
   }
-  if (record.credits !== void 0) {
-    fact.credits = parseCredits(record.credits, `${where}.credits`);
+  if (record3.credits !== void 0) {
+    fact.credits = parseCredits(record3.credits, `${where}.credits`);
   }
   return fact;
 }
 __name(parseBudgetFact, "parseBudgetFact");
 function parseWindow(value, where) {
-  const record = objectOf(value, where);
+  const record3 = objectOf(value, where);
   const window = {
-    kind: text(record.kind, `${where}.kind`),
-    percent: percent(record.percent, `${where}.percent`)
+    kind: text(record3.kind, `${where}.kind`),
+    percent: percent(record3.percent, `${where}.percent`)
   };
-  if (record.label !== void 0) {
-    window.label = text(record.label, `${where}.label`);
+  if (record3.label !== void 0) {
+    window.label = text(record3.label, `${where}.label`);
   }
-  if (record.resetsAt !== void 0) {
-    window.resetsAt = count(record.resetsAt, `${where}.resetsAt`);
+  if (record3.resetsAt !== void 0) {
+    window.resetsAt = count(record3.resetsAt, `${where}.resetsAt`);
   }
-  if (record.severity !== void 0) {
-    if (!BUDGET_SEVERITIES.includes(record.severity)) {
+  if (record3.severity !== void 0) {
+    if (!BUDGET_SEVERITIES.includes(record3.severity)) {
       throw new Error(`${where}.severity must be one of ${BUDGET_SEVERITIES.join(", ")}`);
     }
-    window.severity = record.severity;
+    window.severity = record3.severity;
   }
   return window;
 }
 __name(parseWindow, "parseWindow");
 function parseCredits(value, where) {
-  const record = objectOf(value, where);
+  const record3 = objectOf(value, where);
   const credits = {};
-  if (record.usedMinor !== void 0) {
-    credits.usedMinor = count(record.usedMinor, `${where}.usedMinor`);
+  if (record3.usedMinor !== void 0) {
+    credits.usedMinor = count(record3.usedMinor, `${where}.usedMinor`);
   }
-  if (record.limitMinor !== void 0) {
-    credits.limitMinor = count(record.limitMinor, `${where}.limitMinor`);
+  if (record3.limitMinor !== void 0) {
+    credits.limitMinor = count(record3.limitMinor, `${where}.limitMinor`);
   }
-  if (record.currency !== void 0) {
-    credits.currency = text(record.currency, `${where}.currency`);
+  if (record3.currency !== void 0) {
+    credits.currency = text(record3.currency, `${where}.currency`);
   }
-  if (record.balance !== void 0) {
-    credits.balance = text(record.balance, `${where}.balance`);
+  if (record3.balance !== void 0) {
+    credits.balance = text(record3.balance, `${where}.balance`);
   }
   for (const key of ["enabled", "unlimited"]) {
-    const flag2 = record[key];
+    const flag2 = record3[key];
     if (flag2 !== void 0) {
       if (typeof flag2 !== "boolean") {
         throw new Error(`${where}.${key} must be true or false`);
@@ -7683,13 +7684,13 @@ function budgetFromUsageOutput(output, at) {
     if (!trimmed.startsWith("{")) {
       continue;
     }
-    let record;
+    let record3;
     try {
-      record = JSON.parse(trimmed);
+      record3 = JSON.parse(trimmed);
     } catch {
       continue;
     }
-    const report = usageReportOf(record);
+    const report = usageReportOf(record3);
     if (report !== void 0) {
       return budgetFromUsageReport(report, at);
     }
@@ -7697,15 +7698,15 @@ function budgetFromUsageOutput(output, at) {
   return void 0;
 }
 __name(budgetFromUsageOutput, "budgetFromUsageOutput");
-function usageReportOf(record) {
-  if (!isObject(record)) {
+function usageReportOf(record3) {
+  if (!isObject(record3)) {
     return void 0;
   }
-  if (isObject(record.usage_report)) {
-    return record.usage_report;
+  if (isObject(record3.usage_report)) {
+    return record3.usage_report;
   }
-  if (isObject(record.message) && isObject(record.message.usage_report)) {
-    return record.message.usage_report;
+  if (isObject(record3.message) && isObject(record3.message.usage_report)) {
+    return record3.message.usage_report;
   }
   return void 0;
 }
@@ -8537,8 +8538,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path16, pid) {
-    this.#path = path16;
+  constructor(path18, pid) {
+    this.#path = path18;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -10654,17 +10655,17 @@ var OLD_HANDLERS = {
   agent: "delegate",
   triage: "triage"
 };
-function parseHandlerConfig(record, where, fallback, readInstructions) {
-  if (record.handler !== void 0) {
-    const route = typeof record.handler === "string" ? OLD_HANDLERS[record.handler] : void 0;
+function parseHandlerConfig(record3, where, fallback, readInstructions) {
+  if (record3.handler !== void 0) {
+    const route = typeof record3.handler === "string" ? OLD_HANDLERS[record3.handler] : void 0;
     throw new WidgetError(
-      route !== void 0 ? `${where}: handler: ${record.handler} is now route: ${route}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
+      route !== void 0 ? `${where}: handler: ${record3.handler} is now route: ${route}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
     );
   }
-  checkUnknownKeys(record, HANDLER_KEYS, where, (message) => new WidgetError(message));
+  checkUnknownKeys(record3, HANDLER_KEYS, where, (message) => new WidgetError(message));
   let spec;
   try {
-    spec = parseLooseRouteSpec(record, where, {
+    spec = parseLooseRouteSpec(record3, where, {
       allowed: WIDGET_ROUTES,
       default: fallback,
       refused: { deterministic: "a widget's requests need an answer made for them" },
@@ -12211,11 +12212,11 @@ function parseTagWatch(tag, value, where, options = {}) {
     where
   );
   const readInstructions = /* @__PURE__ */ __name((file, at) => {
-    const resolved = resolvePath(file, at, options.baseDir);
+    const resolved2 = resolvePath(file, at, options.baseDir);
     try {
-      return readFileSync2(resolved, "utf8");
+      return readFileSync2(resolved2, "utf8");
     } catch (error) {
-      throw new ConfigError(`${at}: cannot read ${resolved}: ${error.message}`);
+      throw new ConfigError(`${at}: cannot read ${resolved2}: ${error.message}`);
     }
   }, "readInstructions");
   const watch = { tag, from: "all" };
@@ -13719,9 +13720,9 @@ function parseInstructionsSource(map, where, baseDir) {
     throw new ConfigError(`${where}: give instructions or instructions-file, not both`);
   }
   if (file !== void 0 && file !== null) {
-    const resolved = resolvePath(file, `${where}.instructions-file`, baseDir);
-    readInstructionsFile(resolved, `${where}.instructions-file`, void 0);
-    return { file: resolved };
+    const resolved2 = resolvePath(file, `${where}.instructions-file`, baseDir);
+    readInstructionsFile(resolved2, `${where}.instructions-file`, void 0);
+    return { file: resolved2 };
   }
   if (text3 === void 0 || text3 === null) {
     return void 0;
@@ -13930,11 +13931,11 @@ function configuredRoles(bot) {
       }
       return;
     }
-    const record = value;
-    if (typeof record.role === "string" && !names.includes(record.role)) {
-      names.push(record.role);
+    const record3 = value;
+    if (typeof record3.role === "string" && !names.includes(record3.role)) {
+      names.push(record3.role);
     }
-    for (const [key, entry] of Object.entries(record)) {
+    for (const [key, entry] of Object.entries(record3)) {
       if (key !== "roles") {
         visit(entry);
       }
@@ -14028,8 +14029,13 @@ function formatSettingsReport(report, save) {
 __name(formatSettingsReport, "formatSettingsReport");
 
 // src/shared/spawn.ts
+var SPAWN_EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
+var MAX_FOLDER_SPEC = 4096;
+var SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
+var SPAWN_PROTOCOL = 2;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+var MAX_SPAWN_MESSAGE = 16e3;
 function slugOf(text3) {
   const words = text3.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
   let slug = "";
@@ -14044,6 +14050,95 @@ function slugOf(text3) {
   return SPAWN_NAME.test(slug) ? slug : void 0;
 }
 __name(slugOf, "slugOf");
+function record(value, what) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${what} must be an object`);
+  }
+  return value;
+}
+__name(record, "record");
+function lifetimeOf(value) {
+  if (value === void 0) {
+    return void 0;
+  }
+  if (!SPAWN_LIFETIMES.includes(value)) {
+    throw new Error(`lifetime must be one of: ${SPAWN_LIFETIMES.join(", ")}`);
+  }
+  return value;
+}
+__name(lifetimeOf, "lifetimeOf");
+function plainAbsolute(path18) {
+  return path18.startsWith("/") && path18.length <= 4096 && !path18.includes("\0") && !path18.split("/").includes("..");
+}
+__name(plainAbsolute, "plainAbsolute");
+function parseSpawnSpec(value) {
+  const spec = record(value, "spec");
+  const where = record(spec.folder, "folder");
+  let folder;
+  if (where.kind === "same" || where.kind === "root") {
+    folder = { kind: where.kind };
+  } else if (where.kind === "path") {
+    const { path: path18 } = where;
+    if (typeof path18 !== "string" || !plainAbsolute(path18)) {
+      throw new Error("folder.path must be an absolute path (no ..)");
+    }
+    folder = { kind: "path", path: path18 };
+  } else if (where.kind === "extension") {
+    const { extension } = where;
+    if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
+      throw new Error("folder.extension must be an extension's name");
+    }
+    let size;
+    try {
+      size = JSON.stringify(where.spec ?? null).length;
+    } catch {
+      throw new Error("folder.spec must be JSON");
+    }
+    if (where.spec === void 0 || size > MAX_FOLDER_SPEC) {
+      throw new Error(`folder.spec is required, as JSON up to ${MAX_FOLDER_SPEC} bytes`);
+    }
+    folder = { kind: "extension", extension, spec: where.spec };
+  } else {
+    throw new Error("folder.kind must be same, root, path or extension");
+  }
+  const { name, roles, message, model } = spec;
+  if (name !== void 0 && (typeof name !== "string" || !SPAWN_NAME.test(name))) {
+    throw new Error("name must be lowercase letters, digits and dashes (up to 40)");
+  }
+  let roleList;
+  if (roles !== void 0) {
+    if (!Array.isArray(roles) || roles.length > 16 || !roles.every((role) => typeof role === "string" && ROLE_NAME.test(role))) {
+      throw new Error("roles must be a list of role names");
+    }
+    roleList = [...new Set(roles)];
+  }
+  if (message !== void 0) {
+    if (typeof message !== "string" || message.trim() === "") {
+      throw new Error("message must be a non-empty text");
+    }
+    if (message.length > MAX_SPAWN_MESSAGE) {
+      throw new Error(`message is too long (at most ${MAX_SPAWN_MESSAGE} characters)`);
+    }
+  }
+  if (model !== void 0 && (typeof model !== "string" || !SPAWN_MODEL.test(model))) {
+    throw new Error(
+      "model must be a model name (letters, digits, ., -, _, :, [ and ], up to 100 characters)"
+    );
+  }
+  const lifetime = lifetimeOf(spec.lifetime);
+  return {
+    folder,
+    ...name !== void 0 && { name },
+    ...roleList !== void 0 && { roles: roleList },
+    ...message !== void 0 && { message },
+    ...lifetime !== void 0 && { lifetime },
+    ...model !== void 0 && { model }
+  };
+}
+__name(parseSpawnSpec, "parseSpawnSpec");
+var MAX_MODEL_PROVIDERS = 8;
+var MAX_PROVIDER_MODELS = 64;
+var MAX_MODELS_REASON = 200;
 
 // src/shared/protocol.ts
 var LIMITS = {
@@ -16800,7 +16895,7 @@ __name(parseArgs, "parseArgs");
 function parseShareArgs(command, rest) {
   let bot;
   const options = /* @__PURE__ */ new Map();
-  const allowed = command === "share" ? ["--socket", "--group", "--users", "--trusted"] : ["--socket", "--ssh", "--command"];
+  const allowed2 = command === "share" ? ["--socket", "--group", "--users", "--trusted"] : ["--socket", "--ssh", "--command"];
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index];
     if (arg === "--help" || arg === "-h") {
@@ -16815,7 +16910,7 @@ function parseShareArgs(command, rest) {
     }
     const eq = arg.indexOf("=");
     const name = eq === -1 ? arg : arg.slice(0, eq);
-    if (!allowed.includes(name)) {
+    if (!allowed2.includes(name)) {
       return { kind: "error", message: `unknown option "${arg}" of ${command}` };
     }
     const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
@@ -16885,6 +16980,61 @@ function projectKey(dir, hash) {
   return `${name}-${hash(dir).slice(0, 10)}`;
 }
 __name(projectKey, "projectKey");
+
+// src/wrapper/busy.ts
+var BusyFolders = class {
+  static {
+    __name(this, "BusyFolders");
+  }
+  #instance;
+  #wrapper;
+  #own = /* @__PURE__ */ new Map();
+  #others = [];
+  #seq = 0;
+  /** `instance` tells this wrapper's links from another's; `wrapper` is its own session's name. */
+  constructor(instance, wrapper) {
+    this.#instance = instance;
+    this.#wrapper = wrapper;
+  }
+  /** A session of this wrapper runs in a folder (resolved). */
+  set(name, folder) {
+    this.#own.set(name, folder);
+    this.#seq += 1;
+  }
+  /** A session of this wrapper stopped. */
+  delete(name) {
+    const had = this.#own.delete(name);
+    if (had) {
+      this.#seq += 1;
+    }
+    return had;
+  }
+  /** The other wrappers' folders, as the sidecar last told them. */
+  setOthers(folders) {
+    this.#others = [...folders];
+  }
+  /** What this wrapper reports. */
+  report() {
+    return {
+      instance: this.#instance,
+      wrapper: this.#wrapper,
+      seq: this.#seq,
+      folders: [...this.#own].map(([name, folder]) => ({ name, folder }))
+    };
+  }
+  /** Every busy folder: this wrapper's sessions', then the other wrappers'. */
+  entries() {
+    return [
+      ...[...this.#own].map(([name, folder]) => ({ name, folder })),
+      ...this.#others.map(({ name, folder, wrapper }) => ({ name, folder, wrapper }))
+    ];
+  }
+  /** Who runs a session in a folder in another wrapper: "name (wrapper)"; undefined when no one. */
+  elsewhere(folder) {
+    const other = this.#others.find((entry) => entry.folder === folder);
+    return other === void 0 ? void 0 : `${other.name} (${other.wrapper})`;
+  }
+};
 
 // src/wrapper/codex-signin.ts
 var PRESS = /^codex:(\d+):(retry)$/;
@@ -17095,9 +17245,9 @@ var Asks = class {
     return this.#pending.size > 0;
   }
   /** A control request from claude's stdout. */
-  onControlRequest(record) {
-    const requestId = record.request_id;
-    const request = record.request;
+  onControlRequest(record3) {
+    const requestId = record3.request_id;
+    const request = record3.request;
     if (typeof requestId !== "string" || request === null || typeof request !== "object") {
       this.#deps.log("a malformed control request from claude; ignored");
       return;
@@ -17872,6 +18022,271 @@ function failure(what, result) {
   return `${what} failed (exit ${result.code})${said === "" ? "" : `: ${said}`}`;
 }
 __name(failure, "failure");
+
+// src/wrapper/models.ts
+var MAX_PROVIDERS = MAX_MODEL_PROVIDERS;
+var MODELS_REFRESH_MS = 24 * 60 * 60 * 1e3;
+var MODEL_PATTERN = /^[A-Za-z0-9._:[\]*?-]{1,100}$/;
+function globMatch(pattern, name) {
+  const source = pattern.split("").map(
+    (char) => char === "*" ? ".*" : char === "?" ? "." : char.replace(/[.[\]\\^$+(){}|-]/g, "\\$&")
+  ).join("");
+  return new RegExp(`^${source}$`).test(name);
+}
+__name(globMatch, "globMatch");
+function allowed(filter, model) {
+  if (filter === void 0) {
+    return true;
+  }
+  if (filter.deny?.some((pattern) => globMatch(pattern, model)) === true) {
+    return false;
+  }
+  return filter.allow === void 0 || filter.allow.some((pattern) => globMatch(pattern, model));
+}
+__name(allowed, "allowed");
+function cleanModels(names) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const name of names) {
+    if (typeof name === "string" && SPAWN_MODEL.test(name)) {
+      seen.add(name);
+    }
+    if (seen.size >= MAX_PROVIDER_MODELS) {
+      break;
+    }
+  }
+  return [...seen];
+}
+__name(cleanModels, "cleanModels");
+function claudeModelsOf(record3) {
+  const response = record3.response;
+  if (response === null || typeof response !== "object" || response.subtype !== "success") {
+    return void 0;
+  }
+  const body = response.response;
+  if (body === null || typeof body !== "object" || !Array.isArray(body.models)) {
+    return void 0;
+  }
+  const names = [];
+  for (const entry of body.models) {
+    const model = entry;
+    if (model === null || typeof model !== "object" || model.value === "default") {
+      continue;
+    }
+    names.push(model.value, model.resolvedModel);
+  }
+  return cleanModels(names);
+}
+__name(claudeModelsOf, "claudeModelsOf");
+function openAiModelsOf(body) {
+  const data = body?.data;
+  if (!Array.isArray(data)) {
+    throw new Error("the model list is not {data: [...]}");
+  }
+  return cleanModels(data.map((item) => item?.id));
+}
+__name(openAiModelsOf, "openAiModelsOf");
+var ClaudeModelSource = class {
+  static {
+    __name(this, "ClaudeModelSource");
+  }
+  name = "anthropic";
+  fallback = ["opus", "sonnet", "haiku"];
+  #latest;
+  /** A session on Anthropic listed its models. */
+  report(models) {
+    const next = cleanModels(models);
+    const changed = JSON.stringify(next) !== JSON.stringify(this.#latest);
+    this.#latest = next;
+    return changed;
+  }
+  async available() {
+    return { ok: true };
+  }
+  async models() {
+    if (this.#latest === void 0) {
+      throw new Error("no session here has listed Claude's models yet");
+    }
+    return this.#latest;
+  }
+};
+var CodexModelSource = class {
+  static {
+    __name(this, "CodexModelSource");
+  }
+  name = "codex";
+  fallback;
+  #deps;
+  constructor(deps) {
+    this.#deps = deps;
+    this.fallback = deps.fallback;
+  }
+  available() {
+    return this.#deps.ready();
+  }
+  models() {
+    return this.#deps.list();
+  }
+};
+var ModelCatalog = class {
+  static {
+    __name(this, "ModelCatalog");
+  }
+  #deps;
+  #list;
+  /** Each available provider's models before the filters, to say why one is refused. */
+  #unfiltered = /* @__PURE__ */ new Map();
+  #refreshing;
+  #again = false;
+  #checked = false;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#list = deps.sources.slice(0, MAX_PROVIDERS).map((source) => ({
+      provider: source.name,
+      available: false,
+      reason: "not checked yet",
+      models: []
+    }));
+  }
+  /** Whether the sources have been asked at least once. */
+  get checked() {
+    return this.#checked;
+  }
+  /** The list now, grouped by provider. */
+  list() {
+    return this.#list;
+  }
+  /** Asks every source again; one refresh at a time, a request during one runs once after it. */
+  refresh() {
+    if (this.#refreshing !== void 0) {
+      this.#again = true;
+      return this.#refreshing;
+    }
+    this.#refreshing = (async () => {
+      do {
+        this.#again = false;
+        await this.#refreshOnce();
+      } while (this.#again);
+    })().finally(() => {
+      this.#refreshing = void 0;
+    });
+    return this.#refreshing;
+  }
+  async #refreshOnce() {
+    const next = [];
+    const unfiltered = /* @__PURE__ */ new Map();
+    for (const source of this.#deps.sources.slice(0, MAX_PROVIDERS)) {
+      const asked = await this.#ask(source);
+      next.push(asked.entry);
+      unfiltered.set(source.name, asked.all);
+    }
+    this.#unfiltered = unfiltered;
+    this.#checked = true;
+    const changed = JSON.stringify(next) !== JSON.stringify(this.#list);
+    this.#list = next;
+    if (changed) {
+      this.#deps.onChange?.(next);
+    }
+  }
+  async #ask(source) {
+    const filter = this.#deps.filters.get(source.name);
+    let available;
+    try {
+      available = await source.available();
+    } catch (error) {
+      available = { ok: false, reason: error.message };
+    }
+    if (!available.ok) {
+      return {
+        entry: {
+          provider: source.name,
+          available: false,
+          reason: available.reason.slice(0, MAX_MODELS_REASON),
+          models: []
+        },
+        all: []
+      };
+    }
+    let models = [];
+    let fallback = false;
+    try {
+      models = cleanModels(await source.models());
+    } catch (error) {
+      this.#deps.log(
+        `${source.name}'s models: ${error.message}; offering its built-in list`
+      );
+    }
+    if (models.length === 0) {
+      models = cleanModels(source.fallback);
+      fallback = true;
+    }
+    return {
+      entry: {
+        provider: source.name,
+        available: true,
+        models: models.filter((model) => allowed(filter, model)),
+        ...fallback && { fallback: true }
+      },
+      all: models
+    };
+  }
+  /**
+   * The provider a spawn's model runs on: one that is available and offers
+   * it after the filters, `preferred` first. Else why the spawn is refused.
+   */
+  choose(model, preferred) {
+    const offering = this.#list.filter((entry) => entry.available && entry.models.includes(model)).sort((a, b) => Number(b.provider === preferred) - Number(a.provider === preferred));
+    const first = offering[0];
+    if (first !== void 0) {
+      return { provider: first.provider };
+    }
+    const filteredBy = [...this.#unfiltered].filter(([, all]) => all.includes(model)).map(([provider]) => provider);
+    if (filteredBy.length > 0) {
+      return {
+        error: `the model ${model} is filtered out here (spawn.models.${filteredBy.join(", spawn.models.")} in the wrapper config)`
+      };
+    }
+    const offered = this.#list.map(
+      (entry) => entry.available ? `${entry.provider}: ${entry.models.length === 0 ? "none" : entry.models.slice(0, 12).join(", ")}${entry.models.length > 12 ? ", \u2026" : ""}${entry.fallback === true ? " (built-in list)" : ""}` : `${entry.provider}: unavailable, ${entry.reason ?? "unknown"}`
+    ).join("; ");
+    return { error: `no available provider here offers the model ${model} (${offered})` };
+  }
+};
+function proxyReason(health) {
+  switch (health.state) {
+    case "not-installed":
+      return "the Codex proxy isn't installed (teleclaude proxy install)";
+    case "down":
+      return `the Codex proxy isn't answering (${health.why})`;
+    case "signed-out":
+      return "the Codex proxy isn't signed in to ChatGPT (teleclaude proxy login)";
+    case "ready":
+      return void 0;
+  }
+}
+__name(proxyReason, "proxyReason");
+function proxyModelSource(deps, fallback) {
+  return new CodexModelSource({
+    ready: /* @__PURE__ */ __name(async () => {
+      const reason = proxyReason(await deps.health());
+      return reason === void 0 ? { ok: true } : { ok: false, reason };
+    }, "ready"),
+    list: /* @__PURE__ */ __name(async () => {
+      const settings2 = await deps.settings();
+      if (settings2 === void 0) {
+        throw new Error("the Codex proxy isn't installed");
+      }
+      const answer = await deps.get(`http://127.0.0.1:${settings2.port}/v1/models`, {
+        "x-api-key": settings2.key
+      });
+      if (answer.status < 200 || answer.status > 299) {
+        throw new Error(`the Codex proxy's model list: HTTP ${answer.status}`);
+      }
+      return openAiModelsOf(answer.body);
+    }, "list"),
+    fallback
+  });
+}
+__name(proxyModelSource, "proxyModelSource");
 
 // src/wrapper/plugin-options.ts
 var MAX_OPTION_VALUE = 4e3;
@@ -18899,8 +19314,8 @@ function commandsRequestLine(requestId) {
   });
 }
 __name(commandsRequestLine, "commandsRequestLine");
-function commandsOf(record) {
-  const response = record.response;
+function commandsOf(record3) {
+  const response = record3.response;
   if (response === null || typeof response !== "object" || response.subtype !== "success") {
     return void 0;
   }
@@ -18924,8 +19339,8 @@ function commandsOf(record) {
   return commands;
 }
 __name(commandsOf, "commandsOf");
-function initCommandsOf(record) {
-  const list3 = record.slash_commands;
+function initCommandsOf(record3) {
+  const list3 = record3.slash_commands;
   return Array.isArray(list3) ? list3.filter((name) => typeof name === "string") : void 0;
 }
 __name(initCommandsOf, "initCommandsOf");
@@ -18934,11 +19349,11 @@ function differs(known2, names) {
   return set.size !== known2.size || [...set].some((name) => !known2.has(name));
 }
 __name(differs, "differs");
-function unresolvedText(command, resolved) {
-  if (resolved.kind === "ambiguous") {
-    return `/${command} could be ${resolved.names.map((name) => `/${name}`).join(" or ")}: send the one you mean as it is.`;
+function unresolvedText(command, resolved2) {
+  if (resolved2.kind === "ambiguous") {
+    return `/${command} could be ${resolved2.names.map((name) => `/${name}`).join(" or ")}: send the one you mean as it is.`;
   }
-  if (resolved.kind === "pending") {
+  if (resolved2.kind === "pending") {
     return `The session's commands aren't known yet: try /${command} again in a moment.`;
   }
   return `The session has no command /${command}.`;
@@ -19256,9 +19671,9 @@ function killText(line, outcome) {
 }
 __name(killText, "killText");
 var TRANSIENT_API_ERRORS = /* @__PURE__ */ new Set(["overloaded", "server_error", "unknown", "rate_limit"]);
-function rateLimitOf(record) {
-  const info = record.rate_limit_info;
-  if (record.type !== "rate_limit_event" || typeof info !== "object" || info === null) {
+function rateLimitOf(record3) {
+  const info = record3.rate_limit_info;
+  if (record3.type !== "rate_limit_event" || typeof info !== "object" || info === null) {
     return void 0;
   }
   const { status: status2, resetsAt, rateLimitType, isUsingOverage, utilization, unifiedWindows } = info;
@@ -19299,8 +19714,8 @@ function rateLimitOf(record) {
   };
 }
 __name(rateLimitOf, "rateLimitOf");
-function usageLimitOf(record) {
-  for (const block of contentBlocks(record)) {
+function usageLimitOf(record3) {
+  for (const block of contentBlocks(record3)) {
     if (block.type !== "text" || typeof block.text !== "string") {
       continue;
     }
@@ -19399,11 +19814,11 @@ function stopButtons(turnId) {
   return [[{ text: "\u23F9 Stop", label: `stop:${turnId}` }]];
 }
 __name(stopButtons, "stopButtons");
-function apiErrorOf(record) {
-  if (typeof record.error === "string" && record.error !== "") {
-    return record.error;
+function apiErrorOf(record3) {
+  if (typeof record3.error === "string" && record3.error !== "") {
+    return record3.error;
   }
-  for (const block of contentBlocks(record)) {
+  for (const block of contentBlocks(record3)) {
     if (block.type === "text" && typeof block.text === "string") {
       if (/^API Error\b/.test(block.text.trim())) {
         return "unknown";
@@ -19627,6 +20042,8 @@ var Conversation = class {
   #onLimits;
   /** The session's commands as `h_` menu entries changed (session-commands.ts). */
   #onMenu;
+  /** Claude's models, from the same `initialize` answer as the commands (models.ts). */
+  #onModels;
   /** The session's commands and skills, by menu name, once claude has listed them. */
   #commands;
   /** An `initialize` request for the commands is out, by its id. */
@@ -19647,6 +20064,7 @@ var Conversation = class {
     this.#deps = deps;
     this.#onLimits = options.onLimits;
     this.#onMenu = options.onMenu;
+    this.#onModels = options.onModels;
     this.#menuList = options.menu ?? [];
     const cli = deps.plugins;
     if (cli !== void 0) {
@@ -19793,35 +20211,35 @@ var Conversation = class {
     this.#save();
   }
   /** One record of claude's stdout. */
-  onOutput(record) {
-    const type = record.type;
+  onOutput(record3) {
+    const type = record3.type;
     if (type === "result") {
-      this.#onResult(record);
+      this.#onResult(record3);
       return;
     }
     if (type === "control_request") {
-      this.#asks.onControlRequest(record);
+      this.#asks.onControlRequest(record3);
       return;
     }
     if (type === "control_response") {
-      this.#onControlResponse(record);
+      this.#onControlResponse(record3);
       return;
     }
-    if (type === "system" && record.subtype === "init") {
-      const names = initCommandsOf(record);
+    if (type === "system" && record3.subtype === "init") {
+      const names = initCommandsOf(record3);
       const known2 = this.#commands?.known;
       if (names !== void 0 && known2 !== void 0 && differs(known2, names)) {
         this.#askCommands();
       }
     }
     if (type === "control_cancel_request") {
-      if (typeof record.request_id === "string") {
-        this.#asks.onCancel(record.request_id);
+      if (typeof record3.request_id === "string") {
+        this.#asks.onCancel(record3.request_id);
       }
       return;
     }
     if (type === "rate_limit_event") {
-      const reading = rateLimitOf(record);
+      const reading = rateLimitOf(record3);
       if (reading !== void 0) {
         this.#usageLimit = reading.limited ? reading.resetsAt === void 0 ? {} : { resetsAt: reading.resetsAt } : void 0;
         this.#onLimits?.(reading);
@@ -19832,14 +20250,14 @@ var Conversation = class {
       }
       return;
     }
-    const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === void 0;
+    const topLevel = record3.parent_tool_use_id === null || record3.parent_tool_use_id === void 0;
     this.#stall?.activity(
       this.#deps.now(),
-      topLevel ? void 0 : String(record.parent_tool_use_id)
+      topLevel ? void 0 : String(record3.parent_tool_use_id)
     );
     if (type === "stream_event") {
       const turn = this.#startTurn();
-      const piece = textDelta(record);
+      const piece = textDelta(record3);
       if (topLevel && piece !== void 0 && !turn.muted) {
         turn.streamText += piece;
         this.#scheduleDraft(turn);
@@ -19850,8 +20268,8 @@ var Conversation = class {
       const turn = this.#startTurn();
       if (topLevel) {
         turn.streamText = "";
-        let apiError = apiErrorOf(record);
-        const usageLimit = usageLimitOf(record);
+        let apiError = apiErrorOf(record3);
+        const usageLimit = usageLimitOf(record3);
         if (usageLimit !== void 0 && (apiError === "rate_limit" || apiError === "unknown")) {
           apiError = "rate_limit";
           this.#usageLimit = { ...this.#usageLimit, ...usageLimit };
@@ -19862,8 +20280,8 @@ var Conversation = class {
           return;
         }
       }
-      const parent = topLevel ? void 0 : String(record.parent_tool_use_id);
-      for (const block of contentBlocks(record)) {
+      const parent = topLevel ? void 0 : String(record3.parent_tool_use_id);
+      for (const block of contentBlocks(record3)) {
         if (block.type === "text" && topLevel && typeof block.text === "string") {
           if (!turn.muted && block.text.trim() !== "") {
             this.#sendText(block.text);
@@ -19874,10 +20292,10 @@ var Conversation = class {
       }
       return;
     }
-    if (type === "user" || type === "system" && record.subtype === "init") {
+    if (type === "user" || type === "system" && record3.subtype === "init") {
       const turn = this.#startTurn();
       if (type === "user") {
-        for (const block of contentBlocks(record)) {
+        for (const block of contentBlocks(record3)) {
           if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
             this.#stall?.toolDone(this.#deps.now(), block.tool_use_id);
             if (topLevel) {
@@ -20166,22 +20584,40 @@ The session sees the change once its plugins are reloaded.` : text3,
    * answer counts.
    */
   #askCommands() {
-    if (this.#onMenu === void 0 || this.#write === void 0) {
+    if (this.#onMenu === void 0 && this.#onModels === void 0 || this.#write === void 0) {
       return;
     }
     const requestId = `${COMMANDS_REQUEST}${this.#nextRequest++}`;
     this.#commandsRequest = requestId;
     this.#write(commandsRequestLine(requestId));
   }
+  /**
+   * Asks claude again for what its `initialize` answer lists (commands and
+   * models), when it runs: the model list's daily refresh.
+   */
+  askAgain() {
+    if (this.#write === void 0) {
+      return false;
+    }
+    this.#askCommands();
+    return true;
+  }
   /** claude's answer to a control request of the wrapper's: the commands, when asked. */
-  #onControlResponse(record) {
-    const response = record.response;
+  #onControlResponse(record3) {
+    const response = record3.response;
     const requestId = response?.request_id;
     if (typeof requestId !== "string" || requestId !== this.#commandsRequest) {
       return;
     }
     this.#commandsRequest = void 0;
-    const commands = commandsOf(record);
+    const models = claudeModelsOf(record3);
+    if (models !== void 0 && models.length > 0) {
+      this.#onModels?.(models);
+    }
+    if (this.#onMenu === void 0) {
+      return;
+    }
+    const commands = commandsOf(record3);
     if (commands === void 0) {
       this.#deps.log(
         `claude did not list its commands${typeof response?.error === "string" ? `: ${response.error.slice(0, 200)}` : ""}`
@@ -20211,22 +20647,22 @@ The session sees the change once its plugins are reloaded.` : text3,
    * that command; anything else gets a short answer and never reaches claude.
    */
   #sessionCommand(command) {
-    const resolved = resolveCommand(this.#commands, command.name);
+    const resolved2 = resolveCommand(this.#commands, command.name);
     const args = command.args.trim();
-    if (resolved.kind === "wrapper") {
-      const text4 = `/${resolved.command}${args === "" ? "" : ` ${args}`}`;
+    if (resolved2.kind === "wrapper") {
+      const text4 = `/${resolved2.command}${args === "" ? "" : ` ${args}`}`;
       this.#harness(
-        harnessCommand({ text: text4, command: { name: resolved.command, args } }) ?? {
+        harnessCommand({ text: text4, command: { name: resolved2.command, args } }) ?? {
           kind: "usage"
         }
       );
       return;
     }
-    if (resolved.kind === "session") {
-      this.#take(`/${resolved.name}${args === "" ? "" : ` ${args}`}`);
+    if (resolved2.kind === "session") {
+      this.#take(`/${resolved2.name}${args === "" ? "" : ` ${args}`}`);
       return;
     }
-    const text3 = unresolvedText(command.name, resolved);
+    const text3 = unresolvedText(command.name, resolved2);
     this.#enqueue(async () => {
       await this.#deps.out.send(text3, { silent: true });
     });
@@ -20452,7 +20888,7 @@ The session sees the change once its plugins are reloaded.` : text3,
     }
     return turn;
   }
-  #onResult(record) {
+  #onResult(record3) {
     const turn = this.#turn;
     this.#turn = void 0;
     this.#submitted = false;
@@ -20477,7 +20913,7 @@ The session sees the change once its plugins are reloaded.` : text3,
       });
     }
     if (turn !== void 0 && !turn.muted) {
-      const failed = turn.apiError !== void 0 || record.is_error === true || record.subtype !== "success";
+      const failed = turn.apiError !== void 0 || record3.is_error === true || record3.subtype !== "success";
       const status2 = turn.interrupted ? "\u23F9 stopped" : failed ? "\u26A0\uFE0F ended with an error" : "\u2713";
       this.#finish(turn, status2);
       if (turn.interrupted) {
@@ -20488,7 +20924,7 @@ The session sees the change once its plugins are reloaded.` : text3,
       } else {
         this.#recovered();
         if (failed) {
-          const text3 = turnErrorText(record, turn.lastText);
+          const text3 = turnErrorText(record3, turn.lastText);
           if (text3 !== void 0) {
             this.#enqueue(async () => {
               await this.#deps.out.send(text3, { silent: true });
@@ -21322,8 +21758,8 @@ function agentEntry(turn, id) {
   return void 0;
 }
 __name(agentEntry, "agentEntry");
-function textDelta(record) {
-  const event = record.event;
+function textDelta(record3) {
+  const event = record3.event;
   if (event === null || typeof event !== "object") {
     return void 0;
   }
@@ -21334,8 +21770,8 @@ function textDelta(record) {
   return typeof e.delta.text === "string" ? e.delta.text : void 0;
 }
 __name(textDelta, "textDelta");
-function contentBlocks(record) {
-  const message = record.message;
+function contentBlocks(record3) {
+  const message = record3.message;
   if (message === null || typeof message !== "object") {
     return [];
   }
@@ -21349,12 +21785,12 @@ function contentBlocks(record) {
 }
 __name(contentBlocks, "contentBlocks");
 var MAX_TURN_ERROR = 500;
-function turnErrorText(record, lastText) {
-  const subtype = typeof record.subtype === "string" ? record.subtype : "error";
+function turnErrorText(record3, lastText) {
+  const subtype = typeof record3.subtype === "string" ? record3.subtype : "error";
   if (subtype !== "success") {
     return `\u26A0\uFE0F The turn ended with an error (${subtype}).`;
   }
-  const result = typeof record.result === "string" ? record.result.trim() : "";
+  const result = typeof record3.result === "string" ? record3.result.trim() : "";
   if (result === "") {
     return "\u26A0\uFE0F The turn ended with an error.";
   }
@@ -21379,12 +21815,12 @@ function parseCredentialInput(text3) {
   return attributes;
 }
 __name(parseCredentialInput, "parseCredentialInput");
-function repoOfPath(path16) {
-  if (path16 === void 0) {
+function repoOfPath(path18) {
+  if (path18 === void 0) {
     return void 0;
   }
   const match = /^\/?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(
-    path16
+    path18
   );
   return match === null ? void 0 : `${match[1]}/${match[2]}`;
 }
@@ -21457,6 +21893,137 @@ async function githubToken(args, deps) {
   return 0;
 }
 __name(githubToken, "githubToken");
+
+// src/wrapper/extensions.ts
+function extensionLog(name, log2, debug) {
+  const line = /* @__PURE__ */ __name((message, attributes) => {
+    const extra = Object.entries(attributes ?? {}).map(([key, value]) => `${key}=${String(value)}`).join(" ");
+    return `${name}: ${message}${extra === "" ? "" : ` (${extra})`}`;
+  }, "line");
+  return {
+    debug: /* @__PURE__ */ __name((_event, message, attributes) => debug(line(message, attributes)), "debug"),
+    info: /* @__PURE__ */ __name((_event, message, attributes) => log2(line(message, attributes)), "info"),
+    warn: /* @__PURE__ */ __name((_event, message, attributes) => log2(line(message, attributes)), "warn")
+  };
+}
+__name(extensionLog, "extensionLog");
+function jsonSize(value) {
+  try {
+    const text3 = JSON.stringify(value);
+    return text3 === void 0 ? void 0 : text3.length;
+  } catch {
+    return void 0;
+  }
+}
+__name(jsonSize, "jsonSize");
+var WrapperExtensions = class _WrapperExtensions {
+  static {
+    __name(this, "WrapperExtensions");
+  }
+  #active = /* @__PURE__ */ new Map();
+  #failed = /* @__PURE__ */ new Map();
+  #deps;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Activates the parts the config has sections for, one by one. */
+  static async start(deps) {
+    const extensions = new _WrapperExtensions(deps);
+    for (const [name, section] of deps.sections) {
+      await extensions.#start(name, section);
+    }
+    return extensions;
+  }
+  async #start(name, section) {
+    const { log: log2, debug } = this.#deps;
+    try {
+      if (!SPAWN_EXTENSION.test(name)) {
+        throw new Error(`${name} is not an extension's name`);
+      }
+      const definition = this.#deps.parts.find((part) => part.name === name);
+      if (definition === void 0) {
+        throw new Error(`no extension named ${name} has a part for the wrapper`);
+      }
+      const config = definition.parseConfig === void 0 ? section.value : definition.parseConfig(section.value, {
+        where: section.where,
+        baseDir: section.baseDir
+      });
+      const active = { definition };
+      await definition.activate({
+        name,
+        config,
+        log: extensionLog(name, log2, debug),
+        wrapper: this.#deps.wrapper,
+        busy: /* @__PURE__ */ __name(() => this.#deps.busy(), "busy"),
+        folders: {
+          provide: /* @__PURE__ */ __name((provider) => {
+            if (active.provider !== void 0) {
+              throw new Error(`${name} offers one folder provider only`);
+            }
+            active.provider = provider;
+          }, "provide")
+        }
+      });
+      this.#active.set(name, active);
+      log2(`extension ${name} is on (wrapper part ${definition.version})`);
+    } catch (error) {
+      const message = error.message;
+      this.#failed.set(name, message);
+      log2(`extension ${name} is off: ${message}`);
+    }
+  }
+  /** The parts that run, with their versions: what `wrap` reports. */
+  list() {
+    return [...this.#active].map(([name, active]) => ({
+      name,
+      version: active.definition.version
+    }));
+  }
+  /** The parts that could not start, with why. */
+  get failed() {
+    return this.#failed;
+  }
+  /** An extension's folder provider, when it runs and offers one. */
+  provider(extension) {
+    return this.#active.get(extension)?.provider;
+  }
+  /**
+   * The provider that claims a root folder the wrapper made (a work tree of
+   * its own, for Git), with what its `state` gets; undefined when none does.
+   */
+  async claim(folder) {
+    for (const [name, active] of this.#active) {
+      const claims = active.provider?.claims;
+      if (active.provider === void 0 || claims === void 0) {
+        continue;
+      }
+      try {
+        const kept = await claims(folder);
+        if (kept !== void 0) {
+          const size = jsonSize(kept);
+          if (size === void 0 || size > MAX_FOLDER_SPEC) {
+            throw new Error("its claim is not JSON up to 4 KB");
+          }
+          return { provider: active.provider, kept };
+        }
+      } catch (error) {
+        this.#deps.log(`extension ${name}: claiming ${folder} failed: ${error.message}`);
+      }
+    }
+    return void 0;
+  }
+  /** Stops every part. */
+  async stop() {
+    for (const [name, active] of this.#active) {
+      try {
+        await active.definition.deactivate?.();
+      } catch (error) {
+        this.#deps.log(`extension ${name}: stopping failed: ${error.message}`);
+      }
+    }
+    this.#active.clear();
+  }
+};
 
 // src/wrapper/github-app.ts
 var APP_CREATE_TOOL = "github_app_create";
@@ -21541,6 +22108,11 @@ var SidecarLink = class {
   #onSpawn;
   #spawnDefault;
   #harness;
+  #spawnProtocol;
+  #extensions;
+  #busy;
+  #onBusy;
+  #models;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits;
@@ -21562,6 +22134,33 @@ var SidecarLink = class {
     this.#onSpawn = options.onSpawn;
     this.#spawnDefault = options.spawnDefault;
     this.#harness = options.harness === true;
+    this.#spawnProtocol = options.spawnProtocol;
+    this.#extensions = options.extensions;
+    this.#busy = options.busy;
+    this.#onBusy = options.onBusy;
+    this.#models = options.models;
+  }
+  /** The wrapper's models for spawns changed: told to the sidecar (when linked; else at the next `wrap`). */
+  reportModels() {
+    const wrapped = this.#wrapped;
+    const models = this.#models?.();
+    if (wrapped === void 0 || models === void 0) {
+      return;
+    }
+    wrapped.connection.request({ type: "spawn-models", sessionId: wrapped.sessionId, models }).catch(
+      (error) => this.#deps.debug(`reporting the models failed: ${error.message}`)
+    );
+  }
+  /** The wrapper's busy folders changed: told to the sidecar (when linked; else at the next `wrap`). */
+  reportBusy() {
+    const wrapped = this.#wrapped;
+    const busy = this.#busy?.();
+    if (wrapped === void 0 || busy === void 0) {
+      return;
+    }
+    wrapped.connection.request({ type: "busy-folders", sessionId: wrapped.sessionId, busy }).catch(
+      (error) => this.#deps.debug(`reporting the busy folders failed: ${error.message}`)
+    );
   }
   /** Starts what a spawn event asks for and answers the sidecar on the same connection. */
   async #spawn(connection, sessionId, event) {
@@ -21653,6 +22252,8 @@ var SidecarLink = class {
             this.#onPress?.(event);
           } else if (event.type === "spawn" && connection !== void 0) {
             void this.#spawn(connection, sessionId, event);
+          } else if (event.type === "busy-folders") {
+            this.#onBusy?.(busyFoldersOf(event.folders));
           }
         });
         const reply = await connection.request({
@@ -21660,7 +22261,11 @@ var SidecarLink = class {
           sessionId,
           name: this.#name,
           ...this.#spawnDefault !== void 0 && { spawnDefault: this.#spawnDefault },
-          ...this.#harness && { harness: true }
+          ...this.#harness && { harness: true },
+          ...this.#spawnProtocol !== void 0 && { spawnProtocol: this.#spawnProtocol },
+          ...this.#extensions !== void 0 && { extensions: this.#extensions() },
+          ...this.#busy !== void 0 && { busy: this.#busy() },
+          ...this.#models !== void 0 && { models: this.#models() }
         });
         const place = reply.wrap ?? { chatId: 0 };
         this.#wrapped = { connection, sessionId, place };
@@ -21939,9 +22544,775 @@ var SidecarLink = class {
     return this.#wrapped;
   }
 };
+function busyFoldersOf(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter(
+    (item) => item !== null && typeof item === "object" && typeof item.name === "string" && typeof item.folder === "string" && item.folder.startsWith("/") && typeof item.wrapper === "string"
+  );
+}
+__name(busyFoldersOf, "busyFoldersOf");
+
+// extensions/github/wrapper.ts
+import { homedir as homedir3 } from "node:os";
+import path12 from "node:path";
+
+// src/wrapper-sdk/index.ts
+function defineWrapperExtension(definition) {
+  return definition;
+}
+__name(defineWrapperExtension, "defineWrapperExtension");
+
+// extensions/github/git.ts
+import { execFile as execFile3 } from "node:child_process";
+var GitError = class extends Error {
+  static {
+    __name(this, "GitError");
+  }
+};
+var GIT_TIMEOUT_MS = 9e4;
+function scrubCredentials(text3) {
+  return text3.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1***@").replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})\b/g, "***");
+}
+__name(scrubCredentials, "scrubCredentials");
+var runGit = /* @__PURE__ */ __name((dir, args) => new Promise((resolve, reject) => {
+  execFile3(
+    "git",
+    ["-C", dir, ...args],
+    {
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "" }
+    },
+    (error, stdout, stderr) => {
+      if (error === null) {
+        resolve(stdout);
+        return;
+      }
+      const said = String(stderr).trim().split("\n").slice(-3).join("; ");
+      reject(
+        new GitError(
+          scrubCredentials(`git ${args[0] ?? ""} failed: ${said === "" ? error.message : said}`)
+        )
+      );
+    }
+  );
+}), "runGit");
+var ITEM_NUMBER = /^[1-9][0-9]{0,8}$/;
+function itemNumber(value) {
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && ITEM_NUMBER.test(String(value)) ? value : void 0;
+  }
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const text3 = value.trim().replace(/^#/, "");
+  return ITEM_NUMBER.test(text3) ? Number(text3) : void 0;
+}
+__name(itemNumber, "itemNumber");
+function plainBranch(name) {
+  return /^[A-Za-z0-9._/-]{1,100}$/.test(name) && !name.includes("..") && !name.includes("@{") && !name.startsWith("-") && !name.startsWith("/") && !name.endsWith(".lock");
+}
+__name(plainBranch, "plainBranch");
+async function checkBranch(git, dir, name) {
+  if (!plainBranch(name)) {
+    throw new Error(
+      `"${name.slice(0, 100)}" is not a branch name here (letters, digits, ., _, / and -, up to 100; no ..)`
+    );
+  }
+  try {
+    return (await git(dir, ["check-ref-format", "--branch", name])).trim();
+  } catch {
+    throw new Error(`"${name}" is not a valid branch name`);
+  }
+}
+__name(checkBranch, "checkBranch");
+var REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+function repoOfRemote(url) {
+  const match = /^(?:https?:\/\/(?:[^@/\s]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(
+    url.trim()
+  );
+  const repo = match?.[1];
+  return repo !== void 0 && REPO.test(repo) ? repo : void 0;
+}
+__name(repoOfRemote, "repoOfRemote");
+function parseWorktrees(text3) {
+  const entries = [];
+  let current;
+  for (const line of text3.split("\n")) {
+    if (line.startsWith("worktree ")) {
+      current = {
+        path: line.slice("worktree ".length),
+        bare: false,
+        detached: false,
+        prunable: false,
+        locked: false
+      };
+      entries.push(current);
+    } else if (current === void 0) {
+    } else if (line.startsWith("HEAD ")) {
+      current.head = line.slice("HEAD ".length);
+    } else if (line.startsWith("branch ")) {
+      current.branch = line.slice("branch ".length).replace(/^refs\/heads\//, "");
+    } else if (line === "bare") {
+      current.bare = true;
+    } else if (line === "detached") {
+      current.detached = true;
+    } else if (line === "prunable" || line.startsWith("prunable ")) {
+      current.prunable = true;
+    } else if (line === "locked" || line.startsWith("locked ")) {
+      current.locked = true;
+    }
+  }
+  return entries;
+}
+__name(parseWorktrees, "parseWorktrees");
+function issueBranch(template, values) {
+  const withSlug = values.slug === void 0 || values.slug === "" ? template.replace(/[-_./]?\{slug\}/g, "") : template.replaceAll("{slug}", values.slug);
+  return withSlug.replaceAll("{type}", values.type).replaceAll("{number}", String(values.number));
+}
+__name(issueBranch, "issueBranch");
+
+// extensions/github/worktrees.ts
+import { mkdir as mkdir3, readdir, realpath as realpath2, rm as rm5, stat as stat5 } from "node:fs/promises";
+import path11 from "node:path";
+var DEFAULT_BRANCH_TEMPLATE = "{type}/{number}-{slug}";
+var OPTIONS = ["ongoing", "issue", "pr", "branch", "existing"];
+function record2(value, what) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${what} must be an object`);
+  }
+  return value;
+}
+__name(record2, "record");
+function parseWorktreeSpec(value) {
+  const spec = record2(value, "the worktree spec");
+  const option = spec.option;
+  switch (option) {
+    case "ongoing":
+      return { option };
+    case "branch": {
+      if (typeof spec.branch !== "string" || spec.branch === "") {
+        throw new Error("a new branch needs its name (branch)");
+      }
+      return { option, branch: spec.branch };
+    }
+    case "issue":
+    case "pr": {
+      const number = itemNumber(spec.number);
+      if (number === void 0) {
+        throw new Error(`${option === "issue" ? "an issue" : "a pull request"} needs its number`);
+      }
+      if (option === "pr") {
+        return { option, number };
+      }
+      if (spec.branch !== void 0 && (typeof spec.branch !== "string" || spec.branch === "")) {
+        throw new Error("branch must be a branch name");
+      }
+      return {
+        option,
+        number,
+        ...typeof spec.branch === "string" && { branch: spec.branch }
+      };
+    }
+    case "existing": {
+      if (typeof spec.path !== "string" || !plainAbsolute(spec.path)) {
+        throw new Error("an existing worktree needs its absolute path (no ..)");
+      }
+      return { option, path: spec.path };
+    }
+    default:
+      throw new Error(`option must be one of ${OPTIONS.join(", ")}`);
+  }
+}
+__name(parseWorktreeSpec, "parseWorktreeSpec");
+function parseKept(value) {
+  const kept = record2(value, "kept");
+  if (typeof kept.path !== "string" || !plainAbsolute(kept.path)) {
+    throw new Error("kept.path must be an absolute path");
+  }
+  if (kept.kind === "root") {
+    return { kind: "root", path: kept.path };
+  }
+  if (kept.kind !== "worktree" || typeof kept.checkout !== "string" || !plainAbsolute(kept.checkout)) {
+    throw new Error("kept must be a worktree or a root folder");
+  }
+  return {
+    kind: "worktree",
+    checkout: kept.checkout,
+    path: kept.path,
+    ...typeof kept.branch === "string" && kept.branch !== "" && { branch: kept.branch },
+    ...kept.createdBranch === true && { createdBranch: true }
+  };
+}
+__name(parseKept, "parseKept");
+async function resolved(dir) {
+  try {
+    return await realpath2(dir);
+  } catch {
+    return path11.resolve(dir);
+  }
+}
+__name(resolved, "resolved");
+async function exists(file) {
+  try {
+    await stat5(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+__name(exists, "exists");
+async function quietly(promise) {
+  try {
+    return await promise;
+  } catch {
+    return void 0;
+  }
+}
+__name(quietly, "quietly");
+var GithubWorktrees = class {
+  static {
+    __name(this, "GithubWorktrees");
+  }
+  kind = "worktree";
+  #deps;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** The checkout worktrees come from. */
+  get #checkout() {
+    return this.#deps.config.checkout ?? this.#deps.wrapper.folder;
+  }
+  #git(args, dir = this.#checkout) {
+    return this.#deps.git(dir, args);
+  }
+  /** The checkout's top folder, when it is a Git work tree. */
+  async #top() {
+    const top = (await quietly(this.#git(["rev-parse", "--show-toplevel"])))?.trim();
+    return top === void 0 || top === "" ? void 0 : top;
+  }
+  async #repo() {
+    if (this.#deps.config.repo !== void 0) {
+      return this.#deps.config.repo;
+    }
+    const url = await quietly(this.#git(["config", "--get", "remote.origin.url"]));
+    return url === void 0 ? void 0 : repoOfRemote(url);
+  }
+  /** origin's default branch, as the checkout knows it. */
+  async #defaultBranch() {
+    const head = (await quietly(this.#git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])))?.trim();
+    if (head?.startsWith("origin/") === true && head.length > "origin/".length) {
+      return head.slice("origin/".length);
+    }
+    for (const candidate of ["main", "master"]) {
+      if (await this.#hasRef(`refs/remotes/origin/${candidate}`)) {
+        return candidate;
+      }
+    }
+    throw new Error(
+      "can't tell origin's default branch here: run git remote set-head origin --auto in the checkout"
+    );
+  }
+  async #hasRef(ref) {
+    return await quietly(this.#git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) !== void 0;
+  }
+  async #worktrees() {
+    return parseWorktrees(await this.#git(["worktree", "list", "--porcelain"]));
+  }
+  /** Who runs a session in a folder: "name" or "name (wrapper)"; undefined when no one. */
+  async #busyIn(dir) {
+    const folder = await resolved(dir);
+    const entry = this.#deps.busy().find((busy) => busy.folder === folder);
+    return entry === void 0 ? void 0 : entry.wrapper === void 0 ? entry.name : `${entry.name} (${entry.wrapper})`;
+  }
+  /** The linked worktrees: every one but the main checkout and bare ones. */
+  async #linked() {
+    const [, ...linked] = await this.#worktrees();
+    return linked.filter((entry) => !entry.bare);
+  }
+  /** Why a worktree can't be picked, or undefined. */
+  async #unavailable(entry) {
+    if (entry.prunable || !await exists(entry.path)) {
+      return "its folder is gone";
+    }
+    const who = await this.#busyIn(entry.path);
+    return who === void 0 ? void 0 : `in use by ${who}`;
+  }
+  async offer() {
+    const repo = await this.#repo();
+    if (repo === void 0 || await this.#top() === void 0) {
+      return void 0;
+    }
+    return {
+      label: "Worktree",
+      about: `of ${repo}, for ongoing work, an issue, a PR or a branch`,
+      scope: `github:${repo}`,
+      options: [
+        {
+          id: "ongoing",
+          label: "Ongoing work",
+          about: "detached at origin's default branch",
+          takes: "none"
+        },
+        {
+          id: "issue",
+          label: "Issue",
+          about: "a new branch for an issue",
+          takes: "text",
+          typed: { ask: "Type the issue's number", placeholder: "292" }
+        },
+        {
+          id: "pr",
+          label: "Pull request",
+          about: "the pull request's branch",
+          takes: "text",
+          typed: { ask: "Type the pull request's number", placeholder: "301" }
+        },
+        {
+          id: "branch",
+          label: "New branch",
+          about: "from origin's default branch",
+          takes: "text",
+          typed: { ask: "Type the branch's name", placeholder: "feat/my-change" }
+        },
+        {
+          id: "existing",
+          label: "Existing worktree",
+          about: "one of the checkout's worktrees",
+          takes: "list",
+          typed: { ask: "Type the worktree's path", placeholder: "/path/to/worktree" }
+        }
+      ]
+    };
+  }
+  async list(option, page) {
+    const offset = Number.isSafeInteger(page.offset) && page.offset > 0 ? page.offset : 0;
+    const limit = Number.isSafeInteger(page.limit) ? Math.min(Math.max(page.limit, 1), 20) : 8;
+    if (option === "issue" || option === "pr") {
+      return { items: [], more: false, total: 0, note: "No list here yet: type the number" };
+    }
+    if (option !== "existing") {
+      return { items: [], more: false, total: 0 };
+    }
+    const linked = await this.#linked();
+    const items = [];
+    for (const entry of linked.slice(offset, offset + limit)) {
+      const unavailable = await this.#unavailable(entry);
+      items.push({
+        id: entry.path,
+        label: path11.basename(entry.path).slice(0, 64),
+        detail: (entry.branch ?? "detached").slice(0, 200),
+        path: await resolved(entry.path),
+        ...unavailable !== void 0 && { unavailable }
+      });
+    }
+    return { items, more: offset + limit < linked.length, total: linked.length };
+  }
+  async resolve(option, input) {
+    const value = (input.id ?? input.text ?? "").trim();
+    try {
+      const repo = await this.#repo() ?? "the repository";
+      switch (option) {
+        case "ongoing": {
+          const base = await this.#defaultBranch();
+          return {
+            spec: { option: "ongoing" },
+            summary: `a new worktree of ${repo}, detached at origin/${base}`
+          };
+        }
+        case "branch": {
+          const branch = await checkBranch(this.#deps.git, this.#checkout, value);
+          const there = await this.#branchWorktree(branch);
+          return {
+            spec: { option: "branch", branch },
+            summary: there === void 0 ? `a new worktree on a new branch ${branch}` : `the worktree ${there.path}, where ${branch} is checked out`,
+            ...suggest(branch.replaceAll("/", " ")) ?? {}
+          };
+        }
+        case "issue": {
+          const number = itemNumber(value);
+          if (number === void 0) {
+            return { error: "type the issue's number" };
+          }
+          const branch = await checkBranch(
+            this.#deps.git,
+            this.#checkout,
+            issueBranch(this.#deps.config.branch, { type: "feat", number })
+          );
+          const there = await this.#branchWorktree(branch);
+          return {
+            spec: { option: "issue", number, branch },
+            summary: there === void 0 ? `a new worktree for issue #${number}, on ${branch}` : `the worktree ${there.path}, where ${branch} for issue #${number} is checked out`,
+            suggestName: `issue-${number}`,
+            edit: {
+              label: "Branch",
+              value: branch,
+              ask: "Type the branch for the issue",
+              placeholder: branch
+            }
+          };
+        }
+        case "pr": {
+          const number = itemNumber(value);
+          if (number === void 0) {
+            return { error: "type the pull request's number" };
+          }
+          return {
+            spec: { option: "pr", number },
+            summary: `the branch of pull request #${number}, fetched, in a worktree`,
+            suggestName: `pr-${number}`
+          };
+        }
+        case "existing": {
+          const entry = await this.#existing(value);
+          return {
+            spec: { option: "existing", path: entry.path },
+            summary: `the worktree ${entry.path}${entry.branch === void 0 ? "" : `, on ${entry.branch}`}`,
+            ...suggest(path11.basename(entry.path)) ?? {}
+          };
+        }
+        default:
+          return { error: `no option ${option.slice(0, 40)} here` };
+      }
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+  /** The linked worktree at a path, free to take a spawn; throws with why not. */
+  async #existing(dir) {
+    if (!plainAbsolute(dir)) {
+      throw new Error("name the worktree by its absolute path");
+    }
+    const wanted = await resolved(dir);
+    let entry;
+    for (const linked of await this.#linked()) {
+      if (await resolved(linked.path) === wanted) {
+        entry = linked;
+        break;
+      }
+    }
+    if (entry === void 0) {
+      throw new Error(`${dir} is not one of the checkout's worktrees`);
+    }
+    const unavailable = await this.#unavailable(entry);
+    if (unavailable !== void 0) {
+      throw new Error(`${entry.path}: ${unavailable}`);
+    }
+    return entry;
+  }
+  /** The worktree a branch is checked out in, if any. */
+  async #branchWorktree(branch) {
+    return (await this.#worktrees()).find((entry) => entry.branch === branch);
+  }
+  async prepare(spec, spawn4) {
+    const wanted = parseWorktreeSpec(spec);
+    const top = await this.#top();
+    if (top === void 0) {
+      throw new Error(`${this.#checkout} is not a Git checkout`);
+    }
+    if (wanted.option === "existing") {
+      const entry = await this.#existing(wanted.path);
+      return {
+        path: entry.path,
+        created: false,
+        label: `worktree on ${entry.branch ?? "a detached HEAD"}`,
+        kept: {
+          kind: "worktree",
+          checkout: top,
+          path: entry.path,
+          ...entry.branch !== void 0 && { branch: entry.branch }
+        }
+      };
+    }
+    if (!plainAbsolute(spawn4.root)) {
+      throw new Error("the spawn root must be an absolute path");
+    }
+    const dir = path11.join(spawn4.root, spawn4.name);
+    if (await exists(dir)) {
+      throw new Error(`${dir} is there already; pick another name`);
+    }
+    const base = await this.#defaultBranch();
+    switch (wanted.option) {
+      case "ongoing": {
+        await this.#git(["fetch", "--quiet", "origin", "--", base]);
+        await this.#add(top, dir, ["--detach", "--", dir, `origin/${base}`]);
+        return {
+          path: dir,
+          created: true,
+          label: `worktree detached at origin/${base}`,
+          kept: { kind: "worktree", checkout: top, path: dir }
+        };
+      }
+      case "branch":
+        return this.#onBranch(
+          top,
+          dir,
+          await checkBranch(this.#deps.git, top, wanted.branch),
+          base
+        );
+      case "issue": {
+        const branch = wanted.branch ?? issueBranch(this.#deps.config.branch, { type: "feat", number: wanted.number });
+        return this.#onBranch(top, dir, await checkBranch(this.#deps.git, top, branch), base);
+      }
+      case "pr":
+        return this.#pullRequest(top, dir, wanted.number, base);
+    }
+  }
+  /**
+   * A worktree on a branch: the one it is checked out in already (unless a
+   * session runs there), else a new one on the local branch, on origin's
+   * branch of that name, or on a new branch from origin's default branch.
+   */
+  async #onBranch(top, dir, branch, base) {
+    const there = await this.#branchWorktree(branch);
+    if (there !== void 0) {
+      const who = await this.#busyIn(there.path);
+      if (who !== void 0) {
+        throw new Error(`${branch} is checked out in ${there.path}, in use by ${who}`);
+      }
+      return {
+        path: there.path,
+        created: false,
+        label: `worktree on ${branch} (there already)`,
+        kept: { kind: "worktree", checkout: top, path: there.path, branch }
+      };
+    }
+    await this.#git(["fetch", "--quiet", "origin"]);
+    let createdBranch = false;
+    if (await this.#hasRef(`refs/heads/${branch}`)) {
+      await this.#add(top, dir, ["--", dir, branch]);
+    } else if (await this.#hasRef(`refs/remotes/origin/${branch}`)) {
+      createdBranch = true;
+      await this.#add(top, dir, ["--track", "-b", branch, "--", dir, `origin/${branch}`], branch);
+    } else {
+      createdBranch = true;
+      await this.#add(top, dir, ["--no-track", "-b", branch, "--", dir, `origin/${base}`], branch);
+    }
+    return {
+      path: dir,
+      created: true,
+      label: `worktree on ${branch}`,
+      kept: {
+        kind: "worktree",
+        checkout: top,
+        path: dir,
+        branch,
+        ...createdBranch && { createdBranch }
+      }
+    };
+  }
+  /**
+   * A pull request's branch, without GitHub's API: when one of origin's
+   * branches (not the default) is at the pull request's head, that branch;
+   * else (a fork) a local `pr/<n>` from the fetched head, tracking nothing.
+   */
+  async #pullRequest(top, dir, number, base) {
+    const pull = `refs/pull/${number}/head`;
+    const refs = /* @__PURE__ */ new Map();
+    for (const line of (await this.#git(["ls-remote", "--", "origin", pull, "refs/heads/*"])).split(
+      "\n"
+    )) {
+      const [sha, ref] = line.split("	");
+      if (sha !== void 0 && ref !== void 0 && sha !== "") {
+        refs.set(ref, sha);
+      }
+    }
+    const head = refs.get(pull);
+    if (head === void 0) {
+      throw new Error(`origin has no pull request #${number}`);
+    }
+    const same = [...refs].filter(
+      ([ref, sha]) => ref.startsWith("refs/heads/") && sha === head && ref !== `refs/heads/${base}`
+    ).map(([ref]) => ref.slice("refs/heads/".length));
+    const [only] = same;
+    if (same.length === 1 && only !== void 0) {
+      return this.#onBranch(top, dir, await checkBranch(this.#deps.git, top, only), base);
+    }
+    const branch = `pr/${number}`;
+    const there = await this.#branchWorktree(branch);
+    if (there !== void 0 || await this.#hasRef(`refs/heads/${branch}`)) {
+      return this.#onBranch(top, dir, branch, base);
+    }
+    await this.#git(["fetch", "--quiet", "origin", "--", pull]);
+    await this.#add(top, dir, ["--no-track", "-b", branch, "--", dir, "FETCH_HEAD"], branch);
+    return {
+      path: dir,
+      created: true,
+      label: `worktree on ${branch} (pull request #${number})`,
+      kept: {
+        kind: "worktree",
+        checkout: top,
+        path: dir,
+        branch,
+        createdBranch: true
+      }
+    };
+  }
+  /**
+   * `git worktree add`; when it fails half-way, what it made goes (the folder,
+   * and a branch it made when nothing is on it), and the error is passed on.
+   */
+  async #add(top, dir, args, newBranch) {
+    await mkdir3(path11.dirname(dir), { recursive: true });
+    try {
+      await this.#git(["worktree", "add", "--quiet", ...args], top);
+    } catch (error) {
+      if (await exists(dir)) {
+        await quietly(this.#git(["worktree", "remove", "--force", "--", dir], top));
+        await rm5(dir, { recursive: true, force: true }).catch(() => void 0);
+      }
+      if (newBranch !== void 0) {
+        await quietly(this.#git(["branch", "-d", "--", newBranch], top));
+      }
+      throw error;
+    }
+  }
+  async state(kept) {
+    const folder = parseKept(kept);
+    let entries;
+    try {
+      entries = await readdir(folder.path);
+    } catch {
+      return "missing";
+    }
+    if (entries.length === 0) {
+      return "empty";
+    }
+    const git = /* @__PURE__ */ __name((args) => quietly(this.#deps.git(folder.path, args)), "git");
+    const top = (await git(["rev-parse", "--show-toplevel"]))?.trim();
+    if (top === void 0 || await resolved(top) !== await resolved(folder.path)) {
+      return "bare";
+    }
+    const status2 = await git(["status", "--porcelain"]);
+    if (folder.kind === "root") {
+      const unpushed2 = await git(["log", "--branches", "--not", "--remotes", "--oneline"]);
+      const stashed2 = await git(["stash", "list"]);
+      if (status2 === void 0 || unpushed2 === void 0 || stashed2 === void 0) {
+        return "dirty";
+      }
+      return status2.trim() === "" && unpushed2.trim() === "" && stashed2.trim() === "" ? "clean" : "dirty";
+    }
+    const unpushed = await git(["rev-list", "--count", "HEAD", "--not", "--remotes"]);
+    const stashes = await git(["stash", "list", "--format=%gs"]);
+    if (status2 === void 0 || unpushed === void 0 || stashes === void 0) {
+      return "dirty";
+    }
+    const on = folder.branch ?? "(no branch)";
+    const stashed = stashes.split("\n").some((line) => line.startsWith(`WIP on ${on}:`) || line.startsWith(`On ${on}:`));
+    return status2.trim() === "" && unpushed.trim() === "0" && !stashed ? "clean" : "dirty";
+  }
+  async remove(kept) {
+    const folder = parseKept(kept);
+    if (folder.kind === "root") {
+      await rm5(folder.path, { recursive: true, force: true });
+      return;
+    }
+    await this.#deps.git(folder.checkout, ["worktree", "remove", "--", folder.path]);
+    if (folder.createdBranch === true && folder.branch !== void 0) {
+      try {
+        await this.#deps.git(folder.checkout, ["branch", "-d", "--", folder.branch]);
+      } catch (error) {
+        this.#deps.log.info("worktree.branch-kept", "a spawn's branch stays: it is not merged", {
+          branch: folder.branch,
+          error: error.message
+        });
+      }
+    }
+  }
+  async claims(folder) {
+    const top = (await quietly(this.#deps.git(folder, ["rev-parse", "--show-toplevel"])))?.trim();
+    if (top === void 0 || top === "" || await resolved(top) !== await resolved(folder)) {
+      return void 0;
+    }
+    return { kind: "root", path: folder };
+  }
+};
+function suggest(text3) {
+  const name = slugOf(text3);
+  return name === void 0 ? void 0 : { suggestName: name };
+}
+__name(suggest, "suggest");
+
+// extensions/github/wrapper.ts
+var GITHUB_WRAPPER_VERSION = 1;
+var KEYS2 = ["repo", "checkout", "branch", "bot"];
+function parseGithubWrapperSection(section, place, home = homedir3()) {
+  const fail = /* @__PURE__ */ __name((message) => {
+    throw new Error(`${place.where}: ${message}`);
+  }, "fail");
+  if (section === null || section === void 0) {
+    return { branch: DEFAULT_BRANCH_TEMPLATE };
+  }
+  if (typeof section !== "object" || Array.isArray(section)) {
+    return fail("must be a mapping");
+  }
+  const raw = section;
+  for (const key of Object.keys(raw)) {
+    if (!KEYS2.includes(key)) {
+      fail(`unknown key ${key} (known: ${KEYS2.join(", ")})`);
+    }
+  }
+  const text3 = /* @__PURE__ */ __name((key) => {
+    const value = raw[key];
+    if (value === void 0 || value === null) {
+      return void 0;
+    }
+    return typeof value === "string" && value !== "" ? value : fail(`${key} must be a text`);
+  }, "text");
+  const repo = text3("repo");
+  if (repo !== void 0 && !REPO.test(repo)) {
+    fail(`repo must be owner/name, not "${repo}"`);
+  }
+  const checkoutText = text3("checkout");
+  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path12.join(home, checkoutText.slice(1)) : path12.resolve(place.baseDir ?? process.cwd(), checkoutText);
+  const branch = text3("branch") ?? DEFAULT_BRANCH_TEMPLATE;
+  if (!branch.includes("{number}") || /\{(?!type\}|number\}|slug\})/.test(branch)) {
+    fail("branch must hold {number}, and only {type}, {number} and {slug} as placeholders");
+  }
+  for (const sample of [
+    issueBranch(branch, { type: "feat", number: 1, slug: "a-b" }),
+    issueBranch(branch, { type: "feat", number: 1 })
+  ]) {
+    if (!plainBranch(sample)) {
+      fail(`branch "${branch}" does not make a branch name (it makes "${sample}")`);
+    }
+  }
+  const bot = text3("bot");
+  if (bot !== void 0 && !/^[A-Za-z0-9_-]{1,64}$/.test(bot)) {
+    fail(`bot must be a bot's name, not "${bot}"`);
+  }
+  return {
+    branch,
+    ...repo !== void 0 && { repo },
+    ...checkout !== void 0 && { checkout },
+    ...bot !== void 0 && { bot }
+  };
+}
+__name(parseGithubWrapperSection, "parseGithubWrapperSection");
+var wrapper_default = defineWrapperExtension({
+  name: "github",
+  version: GITHUB_WRAPPER_VERSION,
+  parseConfig: /* @__PURE__ */ __name((section, place) => parseGithubWrapperSection(section, place), "parseConfig"),
+  activate: /* @__PURE__ */ __name((sdk) => {
+    sdk.folders.provide(
+      new GithubWorktrees({
+        config: sdk.config,
+        wrapper: sdk.wrapper,
+        busy: sdk.busy,
+        git: runGit,
+        log: sdk.log
+      })
+    );
+  }, "activate")
+});
+
+// src/wrapper/parts.ts
+var WRAPPER_PARTS = [wrapper_default];
 
 // src/wrapper/plugin-cli.ts
-import { execFile as execFile3 } from "node:child_process";
+import { execFile as execFile4 } from "node:child_process";
 var SESSION_MARKERS = [
   "CLAUDECODE",
   "CLAUDE_CODE_CHILD_SESSION",
@@ -21971,7 +23342,7 @@ function ownerToolEnv(env) {
   return out;
 }
 __name(ownerToolEnv, "ownerToolEnv");
-function pluginCli(claude, cwd, env, exec = execFile3) {
+function pluginCli(claude, cwd, env, exec = execFile4) {
   return {
     run: /* @__PURE__ */ __name((args, input) => new Promise((resolve) => {
       const child = exec(
@@ -22002,8 +23373,8 @@ function pluginCli(claude, cwd, env, exec = execFile3) {
 __name(pluginCli, "pluginCli");
 
 // src/wrapper/processes.ts
-import { execFile as execFile4 } from "node:child_process";
-import { readdir, readFile as readFile6 } from "node:fs/promises";
+import { execFile as execFile5 } from "node:child_process";
+import { readdir as readdir2, readFile as readFile6 } from "node:fs/promises";
 import { promisify as promisify2 } from "node:util";
 function shellQuote(text3) {
   return `'${text3.replace(/'/g, `'"'"'`)}'`;
@@ -22171,21 +23542,21 @@ function parsePsList(text3) {
   return out;
 }
 __name(parsePsList, "parsePsList");
-var run2 = promisify2(execFile4);
+var run2 = promisify2(execFile5);
 function systemProcessTable() {
   if (process.platform === "linux") {
     return {
       list: /* @__PURE__ */ __name(async () => {
         const out = [];
-        for (const name of await readdir("/proc")) {
+        for (const name of await readdir2("/proc")) {
           const pid = Number(name);
           if (!Number.isSafeInteger(pid) || pid <= 0) {
             continue;
           }
           try {
-            const stat7 = parseProcStat(await readFile6(`/proc/${pid}/stat`, "utf8"));
-            if (stat7 !== void 0) {
-              out.push({ pid, ...stat7 });
+            const stat8 = parseProcStat(await readFile6(`/proc/${pid}/stat`, "utf8"));
+            if (stat8 !== void 0) {
+              out.push({ pid, ...stat8 });
             }
           } catch {
           }
@@ -22318,8 +23689,8 @@ __name(settings, "settings");
 
 // src/wrapper/share.ts
 var import_yaml4 = __toESM(require_dist(), 1);
-import { chmod as chmod4, chown, mkdir as mkdir3, open as open5, stat as stat5 } from "node:fs/promises";
-import path11 from "node:path";
+import { chmod as chmod4, chown, mkdir as mkdir4, open as open5, stat as stat6 } from "node:fs/promises";
+import path13 from "node:path";
 var DEFAULT_SHARE_GROUP = "teleclaude";
 var DEFAULT_SHARE_DIR = "/srv/teleclaude";
 function socketName(bot) {
@@ -22349,8 +23720,8 @@ async function share(args, deps) {
     return 1;
   }
   const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
-  const socket = args.socket ?? bot.share?.socket ?? path11.join(DEFAULT_SHARE_DIR, socketName(bot));
-  if (!path11.isAbsolute(socket)) {
+  const socket = args.socket ?? bot.share?.socket ?? path13.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path13.isAbsolute(socket)) {
     out("--socket must be an absolute path");
     return 1;
   }
@@ -22358,7 +23729,7 @@ async function share(args, deps) {
     out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
     return 1;
   }
-  const dir = path11.dirname(socket);
+  const dir = path13.dirname(socket);
   const users = args.users ?? bot.share?.users;
   const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
   let todo = 0;
@@ -22395,7 +23766,7 @@ async function share(args, deps) {
   }
   if (facts === void 0) {
     try {
-      await mkdir3(dir, { recursive: true, mode: 448 });
+      await mkdir4(dir, { recursive: true, mode: 448 });
       facts = await factsOf(dir);
     } catch {
       out(`
@@ -22425,8 +23796,8 @@ async function share(args, deps) {
     return 1;
   }
   out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
-  const parent = path11.dirname(dir);
-  const parentInfo = await stat5(parent).catch(() => void 0);
+  const parent = path13.dirname(dir);
+  const parentInfo = await stat6(parent).catch(() => void 0);
   if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
     out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
   }
@@ -22511,7 +23882,7 @@ async function join(args, deps) {
       remote: { ssh: args.ssh, ...args.command !== void 0 && { command: args.command } }
     };
   } else {
-    if (!path11.isAbsolute(args.socket)) {
+    if (!path13.isAbsolute(args.socket)) {
       out("--socket must be an absolute path");
       return 1;
     }
@@ -22603,7 +23974,7 @@ function relayCommandFor(bot, command) {
 }
 __name(relayCommandFor, "relayCommandFor");
 async function writeNewConfig(file, text3) {
-  await mkdir3(path11.dirname(file), { recursive: true, mode: 448 });
+  await mkdir4(path13.dirname(file), { recursive: true, mode: 448 });
   const handle = await open5(file, "wx", 384);
   try {
     await handle.writeFile(
@@ -22621,7 +23992,12 @@ function indent(text3) {
 __name(indent, "indent");
 
 // src/wrapper/spawns.ts
-import path12 from "node:path";
+import path14 from "node:path";
+var NO_SPAWN_FOLDERS = {
+  provider: /* @__PURE__ */ __name(() => void 0, "provider"),
+  claim: /* @__PURE__ */ __name(async () => void 0, "claim"),
+  busyElsewhere: /* @__PURE__ */ __name(() => void 0, "busyElsewhere")
+};
 function spawnRecordsOf(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -22632,8 +24008,8 @@ function spawnRecordsOf(value) {
       continue;
     }
     const raw = item;
-    const { name, cwd, lifetime, roles, plans, created, at } = raw;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path12.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
+    const { name, cwd, lifetime, roles, plans, created, at, extension, label, model, provider } = raw;
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path14.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
       continue;
     }
     records.push({
@@ -22645,12 +24021,28 @@ function spawnRecordsOf(value) {
         plans
       },
       created: created === true,
-      at: typeof at === "string" ? at : ""
+      at: typeof at === "string" ? at : "",
+      ...keptExtension(extension) ?? {},
+      ...typeof label === "string" && label.length <= 200 && { label },
+      ...typeof model === "string" && SPAWN_MODEL.test(model) && { model },
+      ...(provider === "anthropic" || provider === "codex") && { provider }
     });
   }
   return records;
 }
 __name(spawnRecordsOf, "spawnRecordsOf");
+function keptExtension(value) {
+  if (value === null || typeof value !== "object") {
+    return void 0;
+  }
+  const { name, kept } = value;
+  const size = jsonSize(kept);
+  if (typeof name !== "string" || !SPAWN_EXTENSION.test(name) || size === void 0 || size > MAX_FOLDER_SPEC) {
+    return void 0;
+  }
+  return { extension: { name, kept } };
+}
+__name(keptExtension, "keptExtension");
 async function spawnName(spec, taken) {
   if (spec.name !== void 0) {
     if (await taken(spec.name)) {
@@ -22676,31 +24068,65 @@ async function spawnName(spec, taken) {
   throw new Error("no free name for the spawn; give one");
 }
 __name(spawnName, "spawnName");
-async function prepareSpawn(spec, context, running, files, now) {
+async function prepareSpawn(spec, context, running, files, now, folders = NO_SPAWN_FOLDERS) {
+  const folder = spec.folder;
+  const provider = folder.kind === "extension" ? folders.provider(folder.extension) : void 0;
+  if (folder.kind === "extension" && provider === void 0) {
+    throw new Error(
+      `this wrapper has no ${folder.extension} extension (extensions.${folder.extension} in its wrapper config)`
+    );
+  }
   const name = await spawnName(
     spec,
-    async (candidate) => running.has(candidate) || candidate === context.name || spec.folder.kind === "root" && await files.exists(path12.join(context.root, candidate))
+    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path14.join(context.root, candidate))
   );
+  const refuseBusy = /* @__PURE__ */ __name(async (dir) => {
+    const who = folders.busyElsewhere(await files.realpath(dir));
+    if (who !== void 0) {
+      throw new Error(`${dir} is in use by ${who}`);
+    }
+  }, "refuseBusy");
   let cwd;
   let created = false;
-  switch (spec.folder.kind) {
+  let extension;
+  let label;
+  switch (folder.kind) {
     case "same":
       cwd = context.cwd;
       break;
     case "path":
-      cwd = path12.resolve(spec.folder.path);
+      cwd = path14.resolve(folder.path);
       if (!await files.isDirectory(cwd)) {
         throw new Error(`${cwd} is not a folder here`);
       }
+      await refuseBusy(cwd);
       break;
     case "root":
-      cwd = path12.join(context.root, name);
+      cwd = path14.join(context.root, name);
       if (await files.exists(cwd)) {
         throw new Error(`${cwd} is there already; pick another name`);
       }
       await files.mkdir(cwd);
       created = true;
       break;
+    case "extension": {
+      const made = await provider.prepare(folder.spec, {
+        name,
+        root: context.root
+      });
+      const size = jsonSize(made.kept);
+      if (!plainAbsolute(made.path) || !await files.isDirectory(made.path) || size === void 0 || size > MAX_FOLDER_SPEC || typeof made.label !== "string") {
+        throw new Error(`the ${folder.extension} extension prepared no usable folder`);
+      }
+      cwd = made.path;
+      created = made.created;
+      if (!created) {
+        await refuseBusy(cwd);
+      }
+      extension = { name: folder.extension, kept: made.kept };
+      label = made.label.slice(0, 200);
+      break;
+    }
   }
   return {
     record: {
@@ -22709,33 +24135,58 @@ async function prepareSpawn(spec, context, running, files, now) {
       lifetime: spec.lifetime ?? context.lifetime,
       ...spec.roles !== void 0 && { roles: spec.roles },
       created,
-      at: now.toISOString()
+      at: now.toISOString(),
+      ...extension !== void 0 && { extension },
+      ...label !== void 0 && label !== "" && { label },
+      ...spec.model !== void 0 && { model: spec.model }
     },
     ...spec.message !== void 0 && { message: spec.message }
   };
 }
 __name(prepareSpawn, "prepareSpawn");
-async function revival(record, files) {
-  if (record.lifetime === "persistent") {
+async function revival(record3, files, folders = NO_SPAWN_FOLDERS) {
+  if (record3.lifetime === "persistent") {
     return { kind: "revive" };
   }
-  if (!record.created) {
+  if (!record3.created) {
     return { kind: "drop" };
   }
-  const state = await files.folderState(record.cwd);
+  const extension = record3.extension;
+  if (extension !== void 0) {
+    const provider = folders.provider(extension.name);
+    if (provider === void 0) {
+      return {
+        kind: "keep",
+        why: `its ${extension.name} extension is off here, and nothing else can tell it clean`
+      };
+    }
+    return judged(await provider.state(extension.kept), () => provider.remove(extension.kept));
+  }
+  const state = await files.folderState(record3.cwd);
+  if (state !== "bare") {
+    return judged(state, () => files.remove(record3.cwd));
+  }
+  const claim = await folders.claim(record3.cwd);
+  if (claim === void 0) {
+    return { kind: "keep", why: "nothing tells it clean (no extension claims it)" };
+  }
+  return judged(await claim.provider.state(claim.kept), () => files.remove(record3.cwd));
+}
+__name(revival, "revival");
+function judged(state, remove) {
   switch (state) {
     case "missing":
       return { kind: "drop" };
     case "empty":
     case "clean":
-      return { kind: "remove" };
+      return { kind: "remove", remove };
     case "dirty":
-      return { kind: "keep", why: "it has uncommitted or unpushed work" };
+      return { kind: "keep", why: "it has uncommitted, unpushed or stashed work" };
     case "bare":
       return { kind: "keep", why: "it is not under version control" };
   }
 }
-__name(revival, "revival");
+__name(judged, "judged");
 
 // src/wrapper/supervisor.ts
 var PLAN_ENV = "TELECLAUDE_PLAN";
@@ -22813,13 +24264,13 @@ function parseOutputLine(line) {
   if (typeof value !== "object" || value === null) {
     return { type: "unparsed" };
   }
-  const record = value;
-  const type = typeof record.type === "string" ? record.type : "unknown";
+  const record3 = value;
+  const type = typeof record3.type === "string" ? record3.type : "unknown";
   return {
     type,
-    ...typeof record.subtype === "string" && { subtype: record.subtype },
-    ...typeof record.session_id === "string" && { sessionId: record.session_id },
-    record
+    ...typeof record3.subtype === "string" && { subtype: record3.subtype },
+    ...typeof record3.session_id === "string" && { sessionId: record3.session_id },
+    record: record3
   };
 }
 __name(parseOutputLine, "parseOutputLine");
@@ -23021,17 +24472,17 @@ async function stopAfterTimeout(child, options, deps) {
 __name(stopAfterTimeout, "stopAfterTimeout");
 
 // src/wrapper/upgrade.ts
-import path13 from "node:path";
+import path15 from "node:path";
 var UPGRADE_CHECK_MS = 6e4;
 var UPDATED_FROM_ENV = "TELECLAUDE_WRAPPER_UPDATED_FROM";
 function entryOf(root) {
-  return path13.join(root, "dist", "teleclaude.mjs");
+  return path15.join(root, "dist", "teleclaude.mjs");
 }
 __name(entryOf, "entryOf");
 function installedRoot(configDir, files) {
   let list3;
   try {
-    list3 = JSON.parse(files.read(path13.join(configDir, "plugins", "installed_plugins.json")));
+    list3 = JSON.parse(files.read(path15.join(configDir, "plugins", "installed_plugins.json")));
   } catch {
     return void 0;
   }
@@ -23058,8 +24509,8 @@ function installedRoot(configDir, files) {
 }
 __name(installedRoot, "installedRoot");
 function followsUpdates(ownRoot, configDir) {
-  const cache = path13.join(configDir, "plugins", "cache") + path13.sep;
-  return path13.resolve(ownRoot).startsWith(cache);
+  const cache = path15.join(configDir, "plugins", "cache") + path15.sep;
+  return path15.resolve(ownRoot).startsWith(cache);
 }
 __name(followsUpdates, "followsUpdates");
 function upgradeTarget(ownRoot, configDir, files) {
@@ -23067,7 +24518,7 @@ function upgradeTarget(ownRoot, configDir, files) {
     return void 0;
   }
   const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path13.resolve(installed) === path13.resolve(ownRoot)) {
+  if (installed === void 0 || path15.resolve(installed) === path15.resolve(ownRoot)) {
     return void 0;
   }
   return installed;
@@ -23076,7 +24527,7 @@ __name(upgradeTarget, "upgradeTarget");
 
 // src/wrapper/wrapper-config.ts
 var import_yaml5 = __toESM(require_dist(), 1);
-import path14 from "node:path";
+import path16 from "node:path";
 var DEFAULT_WRAPPER_CONFIG = ".teleclaude.yaml";
 var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 var MODEL_PROVIDERS = ["anthropic", "codex"];
@@ -23095,7 +24546,8 @@ var TOP_KEYS = [
   "teleclaude",
   "capabilities",
   "custody",
-  "commands"
+  "commands",
+  "extensions"
 ];
 function parseWrapperConfig(text3, file, home) {
   let raw;
@@ -23114,14 +24566,16 @@ function parseWrapperConfig(text3, file, home) {
     allowTools: [],
     denyTools: [],
     args: [],
-    bots: /* @__PURE__ */ new Map()
+    bots: /* @__PURE__ */ new Map(),
+    extensions: /* @__PURE__ */ new Map(),
+    spawnModels: /* @__PURE__ */ new Map()
   };
   if (raw === null || raw === void 0) {
     return config;
   }
   const top = mapping2(raw, "the file", fail);
   known(top, TOP_KEYS, "", fail);
-  const base = path14.dirname(file);
+  const base = path16.dirname(file);
   const place = /* @__PURE__ */ __name((value, where) => resolvePlace(text_(value, where, fail), base, home), "place");
   if (top.dir !== void 0) {
     config.dir = place(top.dir, "dir");
@@ -23216,7 +24670,7 @@ function parseWrapperConfig(text3, file, home) {
   }
   if (top.spawn !== void 0) {
     const spawn4 = top.spawn === null ? {} : mapping2(top.spawn, "spawn", fail);
-    known(spawn4, ["root", "default"], "spawn.", fail);
+    known(spawn4, ["root", "default", "models"], "spawn.", fail);
     if (spawn4.root !== void 0) {
       config.spawnRoot = place(spawn4.root, "spawn.root");
     }
@@ -23226,6 +24680,43 @@ function parseWrapperConfig(text3, file, home) {
         fail(`spawn.default takes ${SPAWN_LIFETIMES.join(", ")}, not "${lifetime}"`);
       }
       config.spawnDefault = lifetime;
+    }
+    if (spawn4.models !== void 0 && spawn4.models !== null) {
+      const providers = mapping2(spawn4.models, "spawn.models", fail);
+      known(providers, MODEL_PROVIDERS, "spawn.models.", fail);
+      for (const [provider, value] of Object.entries(providers)) {
+        const where = `spawn.models.${provider}`;
+        const filter = value === null ? {} : mapping2(value, where, fail);
+        known(filter, ["allow", "deny"], `${where}.`, fail);
+        const patterns = /* @__PURE__ */ __name((key) => {
+          if (filter[key] === void 0) {
+            return void 0;
+          }
+          return list2(filter[key], `${where}.${key}`, fail).map((item, index) => {
+            const pattern = text_(item, `${where}.${key}[${index}]`, fail);
+            if (!MODEL_PATTERN.test(pattern)) {
+              fail(
+                `${where}.${key}: "${pattern}" is not a model pattern (a model name's letters, digits, ., -, _, :, [ and ], with * and ?)`
+              );
+            }
+            return pattern;
+          });
+        }, "patterns");
+        const allow = patterns("allow");
+        const deny = patterns("deny");
+        config.spawnModels.set(provider, {
+          ...allow !== void 0 && { allow },
+          ...deny !== void 0 && { deny }
+        });
+      }
+    }
+  }
+  if (top.extensions !== void 0 && top.extensions !== null) {
+    for (const [name, value] of Object.entries(mapping2(top.extensions, "extensions", fail))) {
+      if (!SPAWN_EXTENSION.test(name)) {
+        fail(`extensions: "${name}" is not an extension's name (a-z, 0-9 and -)`);
+      }
+      config.extensions.set(name, { value, where: `${file}: extensions.${name}`, baseDir: base });
     }
   }
   if (top.custody !== void 0) {
@@ -23334,7 +24825,7 @@ function findWrapperConfig(given, launchDir, home, read) {
     }
     return parseWrapperConfig(text4, file2, home);
   }
-  const file = path14.join(launchDir, DEFAULT_WRAPPER_CONFIG);
+  const file = path16.join(launchDir, DEFAULT_WRAPPER_CONFIG);
   const text3 = read(file);
   return text3 === void 0 ? void 0 : parseWrapperConfig(text3, file, home);
 }
@@ -23386,23 +24877,25 @@ function effectiveRun(run3, config, launchDir) {
     others,
     configArgs,
     spawn: {
-      root: config?.spawnRoot ?? path14.join(path14.dirname(cwd), "spawns"),
-      lifetime: config?.spawnDefault ?? "persistent"
+      root: config?.spawnRoot ?? path16.join(path16.dirname(cwd), "spawns"),
+      lifetime: config?.spawnDefault ?? "persistent",
+      models: config?.spawnModels ?? /* @__PURE__ */ new Map()
     },
     provider,
     ...config?.model !== void 0 && { model: config.model },
     ...config?.tiers !== void 0 && { tiers: config.tiers },
     ...config?.capabilities !== void 0 && { capabilities: config.capabilities },
     ...config?.custody !== void 0 && { custody: config.custody },
-    ...config?.menu !== void 0 && { menu: config.menu }
+    ...config?.menu !== void 0 && { menu: config.menu },
+    extensions: config?.extensions ?? /* @__PURE__ */ new Map()
   };
 }
 __name(effectiveRun, "effectiveRun");
 function resolvePlace(value, base, home) {
   if (value === "~" || value.startsWith("~/")) {
-    return path14.join(home, value.slice(1));
+    return path16.join(home, value.slice(1));
   }
-  return path14.resolve(base, value);
+  return path16.resolve(base, value);
 }
 __name(resolvePlace, "resolvePlace");
 function mapping2(value, where, fail) {
@@ -23562,54 +25055,39 @@ function stateFile(cwd, spawned) {
     spawned === void 0 ? cwd : `${cwd}#${spawned}`,
     (text3) => createHash3("sha256").update(text3).digest("hex")
   );
-  return path15.join(homedir3(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
+  return path17.join(homedir4(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
 }
 __name(stateFile, "stateFile");
-function git(dir, args) {
-  return new Promise((resolve) => {
-    execFile5(
-      "git",
-      ["-C", dir, ...args],
-      { timeout: 3e4 },
-      (error, stdout) => resolve(error === null ? stdout : void 0)
-    );
-  });
-}
-__name(git, "git");
 async function folderState(dir) {
   let entries;
   try {
-    entries = await readdir2(dir);
+    entries = await readdir3(dir);
   } catch (error) {
     if (error.code === "ENOENT") {
       return "missing";
     }
     throw error;
   }
-  if (entries.length === 0) {
-    return "empty";
-  }
-  const top = (await git(dir, ["rev-parse", "--show-toplevel"]))?.trim();
-  if (top === void 0 || path15.resolve(top) !== path15.resolve(dir)) {
-    return "bare";
-  }
-  const status2 = await git(dir, ["status", "--porcelain"]);
-  const unpushed = await git(dir, ["log", "--branches", "--not", "--remotes", "--oneline"]);
-  const stashed = await git(dir, ["stash", "list"]);
-  if (status2 === void 0 || unpushed === void 0 || stashed === void 0) {
-    return "dirty";
-  }
-  return status2.trim() === "" && unpushed.trim() === "" && stashed.trim() === "" ? "clean" : "dirty";
+  return entries.length === 0 ? "empty" : "bare";
 }
 __name(folderState, "folderState");
+async function resolvedFolder(dir) {
+  try {
+    return await realpath3(dir);
+  } catch {
+    return path17.resolve(dir);
+  }
+}
+__name(resolvedFolder, "resolvedFolder");
 var spawnFiles = {
-  isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat6(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
+  isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat7(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
   exists: /* @__PURE__ */ __name(async (file) => await lstat4(file).catch(() => void 0) !== void 0, "exists"),
   mkdir: /* @__PURE__ */ __name(async (dir) => {
-    await mkdir4(dir, { recursive: true });
+    await mkdir5(dir, { recursive: true });
   }, "mkdir"),
-  remove: /* @__PURE__ */ __name((dir) => rm5(dir, { recursive: true, force: true }), "remove"),
-  folderState
+  remove: /* @__PURE__ */ __name((dir) => rm6(dir, { recursive: true, force: true }), "remove"),
+  folderState,
+  realpath: resolvedFolder
 };
 var StateFile = class {
   static {
@@ -23663,7 +25141,7 @@ var StateFile = class {
     return this.#writing;
   }
   async #write(text3) {
-    await mkdir4(path15.dirname(this.#file), { recursive: true, mode: 448 });
+    await mkdir5(path17.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
     await writeFile3(temp, text3, { mode: 384 });
     await rename2(temp, this.#file);
@@ -23675,7 +25153,7 @@ function conversationField(state) {
 __name(conversationField, "conversationField");
 function claudeConfigDir() {
   const given = process.env.CLAUDE_CONFIG_DIR;
-  return given !== void 0 && given !== "" ? given : path15.join(homedir3(), ".claude");
+  return given !== void 0 && given !== "" ? given : path17.join(homedir4(), ".claude");
 }
 __name(claudeConfigDir, "claudeConfigDir");
 async function restartOn(root) {
@@ -23685,7 +25163,7 @@ async function restartOn(root) {
   const { node, replaced } = await reexecNodePath(
     process.execPath,
     process.env.PATH,
-    wellKnownNodeDirs(homedir3(), process.env)
+    wellKnownNodeDirs(homedir4(), process.env)
   );
   if (replaced) {
     log(`${process.execPath} is gone; running ${entry} with ${node}`);
@@ -23714,7 +25192,7 @@ function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path15.join(homedir3(), ".local", "bin", "claude");
+  const local = path17.join(homedir4(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
@@ -23729,7 +25207,7 @@ async function runWrapper(run3) {
   let effective;
   let configFile;
   try {
-    const config = findWrapperConfig(run3.config, process.cwd(), homedir3(), readIfFile);
+    const config = findWrapperConfig(run3.config, process.cwd(), homedir4(), readIfFile);
     configFile = config?.file;
     effective = effectiveRun(run3, config, process.cwd());
   } catch (error) {
@@ -23755,9 +25233,10 @@ async function runWrapper(run3) {
     );
     return 2;
   }
+  const readSettings = /* @__PURE__ */ __name(() => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir4())), "readSettings");
   let codexEnvironment;
   if (effective.provider === "codex") {
-    const settings2 = await readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir3()));
+    const settings2 = await readSettings();
     if (settings2 === void 0) {
       process.stderr.write(
         "teleclaude: this session uses Codex models, but the Codex proxy isn't installed: run teleclaude proxy install\n"
@@ -23766,6 +25245,53 @@ async function runWrapper(run3) {
     }
     codexEnvironment = codexEnv(settings2, codexModels(effective.model, effective.tiers));
   }
+  const capabilitiesEnv = effective.capabilities === void 0 ? void 0 : { TELECLAUDE_CAPABILITIES: effective.capabilities.join(",") };
+  const spawnEnv = /* @__PURE__ */ __name(async (provider, model) => {
+    if (provider !== "codex") {
+      return capabilitiesEnv;
+    }
+    const settings2 = await readSettings();
+    if (settings2 === void 0) {
+      throw new Error("the Codex proxy isn't installed here (teleclaude proxy install)");
+    }
+    return {
+      ...codexEnv(settings2, codexModels(model ?? effective.model, effective.tiers)),
+      ...capabilitiesEnv
+    };
+  }, "spawnEnv");
+  const anthropicModels = new ClaudeModelSource();
+  const modelsProxy = proxyDeps();
+  const catalog = new ModelCatalog({
+    sources: [
+      anthropicModels,
+      proxyModelSource(
+        {
+          health: /* @__PURE__ */ __name(() => proxyHealth(modelsProxy, proxyPaths(modelsProxy.home)), "health"),
+          settings: readSettings,
+          get: /* @__PURE__ */ __name(async (url, headers) => {
+            const response = await fetch(url, { headers, signal: AbortSignal.timeout(1e4) });
+            return {
+              status: response.status,
+              body: response.ok ? await response.json() : void 0
+            };
+          }, "get")
+        },
+        [...new Set(Object.values(codexModels(void 0, effective.tiers)))]
+      )
+    ],
+    filters: effective.spawn.models,
+    log,
+    onChange: /* @__PURE__ */ __name(() => {
+      for (const session of sessions.values()) {
+        session.link.reportModels();
+      }
+    }, "onChange")
+  });
+  const onClaudeModels = /* @__PURE__ */ __name((models) => {
+    if (anthropicModels.report(models)) {
+      void catalog.refresh();
+    }
+  }, "onClaudeModels");
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
   const updatedFrom = process.env[UPDATED_FROM_ENV];
@@ -23783,22 +25309,56 @@ async function runWrapper(run3) {
   const shell = resolveShell(run3);
   const claude = resolveClaude(effective.claude);
   const target = await resolveTarget(cwd, bot);
-  const name = run3.name ?? (path15.basename(cwd) || "session");
+  const name = run3.name ?? (path17.basename(cwd) || "session");
   const sleep = /* @__PURE__ */ __name((ms, signal) => delay3(ms, void 0, { signal }).catch(() => void 0), "sleep");
   const updates = run3.updates ?? target.bot.wrapper?.updates ?? true;
   const debug = run3.debug ? log : () => {
   };
   const sessions = /* @__PURE__ */ new Map();
+  const busy = new BusyFolders(randomBytes(12).toString("base64url"), name);
+  const busyChanged = /* @__PURE__ */ __name(() => {
+    const linked = [...sessions.values()].find((session) => session.link.linked);
+    linked?.link.reportBusy();
+  }, "busyChanged");
+  const markBusy = /* @__PURE__ */ __name(async (session, folder) => {
+    busy.set(session, await resolvedFolder(folder));
+    busyChanged();
+  }, "markBusy");
+  const extensions = await WrapperExtensions.start({
+    parts: WRAPPER_PARTS,
+    sections: effective.extensions,
+    wrapper: {
+      name,
+      folder: cwd,
+      root: effective.spawn.root,
+      host: hostname2(),
+      user: userInfo2().username
+    },
+    busy: /* @__PURE__ */ __name(() => busy.entries(), "busy"),
+    log,
+    debug
+  });
+  const spawnFolders = {
+    provider: /* @__PURE__ */ __name((extension) => extensions.provider(extension), "provider"),
+    claim: /* @__PURE__ */ __name((folder) => extensions.claim(folder), "claim"),
+    busyElsewhere: /* @__PURE__ */ __name((folder) => busy.elsewhere(folder), "busyElsewhere")
+  };
   let records = spawnRecordsOf(saved.spawns);
   const keepRecords = /* @__PURE__ */ __name(() => state.update({ spawns: records.length === 0 ? void 0 : records }), "keepRecords");
-  const startSpawn = /* @__PURE__ */ __name(async (record, first) => {
-    const spawnState = new StateFile(stateFile(record.cwd, record.name), record.cwd);
-    const prefixed = /* @__PURE__ */ __name((line) => log(`[${record.name}] ${line}`), "prefixed");
-    const plans = plansFor(custody, record.name, record.plans);
+  const startSpawn = /* @__PURE__ */ __name(async (record3, first) => {
+    const spawnState = new StateFile(stateFile(record3.cwd, record3.name), record3.cwd);
+    const prefixed = /* @__PURE__ */ __name((line) => log(`[${record3.name}] ${line}`), "prefixed");
+    const provider = record3.provider ?? effective.provider ?? "anthropic";
+    const plans = provider === "codex" ? void 0 : plansFor(custody, record3.name, record3.plans);
+    const env = await spawnEnv(provider, record3.model);
+    await markBusy(record3.name, record3.cwd);
     const running = startSession(common, {
-      name: record.name,
-      cwd: record.cwd,
-      roles: record.roles ?? roles,
+      name: record3.name,
+      cwd: record3.cwd,
+      roles: record3.roles ?? roles,
+      provider,
+      ...env !== void 0 && { env },
+      ...record3.model !== void 0 && { model: record3.model },
       ...plans !== void 0 && { plans },
       state: spawnState,
       saved: await spawnState.load(),
@@ -23807,7 +25367,7 @@ async function runWrapper(run3) {
       },
       ...first !== void 0 && { first }
     });
-    sessions.set(record.name, running);
+    sessions.set(record3.name, running);
   }, "startSpawn");
   let spawning = Promise.resolve();
   const takeSpawn = /* @__PURE__ */ __name((from) => (event) => {
@@ -23815,23 +25375,45 @@ async function runWrapper(run3) {
       if (controller.signal.aborted) {
         throw new Error("the wrapper is stopping");
       }
+      const spec = parseSpawnSpec(event.spec);
+      const own2 = effective.provider ?? "anthropic";
+      let provider = own2;
+      if (spec.model !== void 0) {
+        if (!catalog.checked) {
+          await catalog.refresh();
+        }
+        const chosen = catalog.choose(spec.model, own2);
+        if ("error" in chosen) {
+          throw new Error(chosen.error);
+        }
+        provider = chosen.provider;
+      }
       const prepared = await prepareSpawn(
-        event.spec,
+        spec,
         { name, cwd, root: effective.spawn.root, lifetime: effective.spawn.lifetime },
-        /* @__PURE__ */ new Set([...sessions.keys(), ...records.map((record2) => record2.name)]),
+        /* @__PURE__ */ new Set([...sessions.keys(), ...records.map((record4) => record4.name)]),
         spawnFiles,
-        /* @__PURE__ */ new Date()
+        /* @__PURE__ */ new Date(),
+        spawnFolders
       );
-      const plans = plansFor(custody, prepared.record.name, sessions.get(from)?.plans);
-      const record = {
+      const plans = provider === "codex" ? void 0 : plansFor(custody, prepared.record.name, sessions.get(from)?.plans);
+      const record3 = {
         ...prepared.record,
-        ...plans !== void 0 && { plans }
+        ...plans !== void 0 && { plans },
+        ...provider !== own2 && { provider }
       };
-      records.push(record);
+      records.push(record3);
       await keepRecords();
-      await startSpawn(record, prepared.message);
-      log(`the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}`);
-      return { name: record.name, folder: record.cwd, lifetime: record.lifetime };
+      await startSpawn(record3, prepared.message);
+      log(
+        `the owner spawned ${record3.name} (${record3.lifetime}) in ${record3.cwd}${record3.label === void 0 ? "" : ` (${record3.label})`}`
+      );
+      return {
+        name: record3.name,
+        folder: record3.cwd,
+        lifetime: record3.lifetime,
+        ...record3.label !== void 0 && { label: record3.label }
+      };
     });
     spawning = next.catch(() => void 0);
     return next;
@@ -23861,28 +25443,32 @@ async function runWrapper(run3) {
     ).map(([session]) => session), "ranOut"),
     spawnDefault: effective.spawn.lifetime,
     menu: /* @__PURE__ */ __name((session) => menuFor(effective.menu, session), "menu"),
-    ...(codexEnvironment !== void 0 || effective.capabilities !== void 0) && {
-      env: {
-        ...codexEnvironment,
-        // What this instance has at hand, reported with each session's facts.
-        ...effective.capabilities !== void 0 && {
-          TELECLAUDE_CAPABILITIES: effective.capabilities.join(",")
-        }
-      }
-    },
     onPress: /* @__PURE__ */ __name((label) => codex?.onPress(label) ?? false, "onPress"),
     ended: /* @__PURE__ */ __name((session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
+        if (busy.delete(session)) {
+          busyChanged();
+        }
       }
-    }, "ended")
+    }, "ended"),
+    spawnProtocol: SPAWN_PROTOCOL,
+    extensions: /* @__PURE__ */ __name(() => extensions.list(), "extensions"),
+    busy: /* @__PURE__ */ __name(() => busy.report(), "busy"),
+    onBusy: /* @__PURE__ */ __name((folders) => busy.setOthers(folders), "onBusy"),
+    models: /* @__PURE__ */ __name(() => catalog.list(), "models"),
+    onClaudeModels
   };
   let codex;
   const ownPlans = plansFor(custody, name);
+  await markBusy(name, cwd);
+  const ownEnv = codexEnvironment === void 0 && capabilitiesEnv === void 0 ? void 0 : { ...codexEnvironment, ...capabilitiesEnv };
   const own = startSession(common, {
     name,
     cwd,
     roles,
+    provider: effective.provider ?? "anthropic",
+    ...ownEnv !== void 0 && { env: ownEnv },
     ...ownPlans !== void 0 && { plans: ownPlans },
     state,
     saved,
@@ -23917,31 +25503,43 @@ async function runWrapper(run3) {
     });
   }
   const revived = [];
-  for (const record of records) {
-    const what = await revival(record, spawnFiles).catch(
+  for (const record3 of records) {
+    const what = await revival(record3, spawnFiles, spawnFolders).catch(
       (error) => ({ kind: "keep", why: error.message })
     );
     if (what.kind === "revive") {
-      log(`reviving spawn ${record.name} in ${record.cwd}`);
-      revived.push(record);
-      await startSpawn(record);
+      log(`reviving spawn ${record3.name} in ${record3.cwd}`);
+      revived.push(record3);
+      await startSpawn(record3).catch(
+        (error) => log(`spawn ${record3.name} can't start now: ${error.message}`)
+      );
       continue;
     }
     if (what.kind === "remove") {
-      log(`transient spawn ${record.name} ended; removing its folder ${record.cwd}`);
-      await spawnFiles.remove(record.cwd).catch(
-        (error) => log(`removing ${record.cwd} failed: ${error.message}`)
+      log(`transient spawn ${record3.name} ended; removing its folder ${record3.cwd}`);
+      await what.remove().catch(
+        (error) => log(`removing ${record3.cwd} failed: ${error.message}`)
       );
     } else if (what.kind === "keep") {
-      log(`transient spawn ${record.name} ended; its folder ${record.cwd} stays: ${what.why}`);
+      log(`transient spawn ${record3.name} ended; its folder ${record3.cwd} stays: ${what.why}`);
     }
-    await rm5(stateFile(record.cwd, record.name), { force: true }).catch(() => void 0);
+    await rm6(stateFile(record3.cwd, record3.name), { force: true }).catch(() => void 0);
   }
   if (revived.length !== records.length) {
     records = revived;
     void keepRecords();
   }
-  const ownRoot = path15.resolve(path15.dirname(fileURLToPath3(import.meta.url)), "..");
+  void catalog.refresh();
+  const modelsTimer = setInterval(() => {
+    for (const session of sessions.values()) {
+      if (session.provider === "anthropic") {
+        session.conversation.askAgain();
+      }
+    }
+    void catalog.refresh();
+  }, MODELS_REFRESH_MS);
+  modelsTimer.unref();
+  const ownRoot = path17.resolve(path17.dirname(fileURLToPath3(import.meta.url)), "..");
   const configDir = claudeConfigDir();
   let upgradeTo;
   let checking;
@@ -23984,9 +25582,11 @@ async function runWrapper(run3) {
     await Promise.all(running.map((session) => session.done));
   }
   controller.abort();
+  clearInterval(modelsTimer);
   if (checking !== void 0) {
     clearInterval(checking);
   }
+  await extensions.stop();
   await state.flushed();
   if (upgradeTo !== void 0) {
     log(`stopped; starting ${entryOf(upgradeTo)}`);
@@ -24013,7 +25613,12 @@ function startSession(common, spec) {
       }, "onPress"),
       onSpawn: common.onSpawn(spec.name),
       spawnDefault: common.spawnDefault,
-      harness: true
+      harness: true,
+      spawnProtocol: common.spawnProtocol,
+      extensions: common.extensions,
+      busy: common.busy,
+      onBusy: common.onBusy,
+      models: common.models
     }
   );
   const credentials = common.credentials;
@@ -24021,7 +25626,7 @@ function startSession(common, spec) {
   let plan = currentPlan(spec.plans, spec.saved.plan);
   const relaunch = new Relaunch();
   const readBudget = budgetReader(
-    { ...process.env, ...common.env, ...onPlans && plan !== void 0 && { [PLAN_ENV]: plan } },
+    { ...process.env, ...spec.env, ...onPlans && plan !== void 0 && { [PLAN_ENV]: plan } },
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log2
   );
@@ -24037,7 +25642,7 @@ function startSession(common, spec) {
       debug,
       persist: /* @__PURE__ */ __name((value) => void state.update({ conversation: conversationField(value) }), "persist"),
       processes: claudeProcesses(),
-      plugins: pluginCli(common.claude, spec.cwd, common.env),
+      plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...readBudget !== void 0 && { readBudget },
       ...onPlans && spec.plans !== void 0 && plan !== void 0 && {
         plans: {
@@ -24062,6 +25667,8 @@ function startSession(common, spec) {
       onWaiting: /* @__PURE__ */ __name((waiting) => link.setWaiting(waiting), "onWaiting"),
       onLimits: /* @__PURE__ */ __name((reading) => link.reportLimits(reading), "onLimits"),
       onMenu: /* @__PURE__ */ __name((menu) => link.reportMenu(menu), "onMenu"),
+      // Claude's models, from a session on Anthropic only: one on Codex lists Claude's too.
+      ...spec.provider === "anthropic" && { onModels: common.onClaudeModels },
       menu: common.menu(spec.name)
     }
   );
@@ -24086,13 +25693,14 @@ function startSession(common, spec) {
     debug,
     hooks: {
       started: /* @__PURE__ */ __name((write, info) => talk.attach(write, info), "started"),
-      output: /* @__PURE__ */ __name((record) => talk.onOutput(record), "output"),
+      output: /* @__PURE__ */ __name((record3) => talk.onOutput(record3), "output"),
       session: /* @__PURE__ */ __name((sessionId) => link.setSession(sessionId), "session"),
       exited: /* @__PURE__ */ __name(() => talk.detach(), "exited"),
       stopping: /* @__PURE__ */ __name(() => talk.hold(), "stopping")
     }
   };
   const running = {
+    provider: spec.provider,
     link,
     conversation: talk,
     done: Promise.resolve(),
@@ -24104,7 +25712,7 @@ function startSession(common, spec) {
   }
   const warning = keyWarning(
     credentials === void 0 ? void 0 : plan,
-    { ...process.env, ...common.env },
+    { ...process.env, ...spec.env },
     spec.saved.custodyWarning
   );
   if (warning.text !== void 0) {
@@ -24132,7 +25740,7 @@ function startSession(common, spec) {
             ...common.others.map((other) => [other.bot, other.roles])
           ]),
           ...common.shell !== void 0 && { shell: common.shell },
-          ...common.env !== void 0 && { env: common.env },
+          ...spec.env !== void 0 && { env: spec.env },
           ...onPlans && {
             // Asked at each launch: the plan chosen by then, its token as it is now.
             credentials: /* @__PURE__ */ __name(async () => {
@@ -24141,8 +25749,9 @@ function startSession(common, spec) {
             }, "credentials"),
             relaunch
           },
-          configArgs: common.configArgs,
-          extraArgs: common.extraArgs,
+          // A spawn's own model replaces the config's and the command line's.
+          configArgs: spec.model === void 0 ? common.configArgs : [...withoutFlags(common.configArgs, MODEL_FLAG), "--model", spec.model],
+          extraArgs: spec.model === void 0 ? common.extraArgs : withoutFlags(common.extraArgs, MODEL_FLAG),
           ...common.stopTimeoutMs !== void 0 && { stopTimeoutMs: common.stopTimeoutMs },
           appendSystemPrompt: WRAPPED_PROMPT,
           // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
@@ -24165,6 +25774,7 @@ function startSession(common, spec) {
   return running;
 }
 __name(startSession, "startSession");
+var MODEL_FLAG = /* @__PURE__ */ new Set(["--model"]);
 var SETTLE_MS = 15e3;
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));
@@ -24268,7 +25878,7 @@ ${parsed.usage ?? USAGE}
 }
 __name(main, "main");
 function serviceDeps() {
-  const home = homedir3();
+  const home = homedir4();
   const readText = /* @__PURE__ */ __name(async (file) => {
     try {
       return await readFile7(file, "utf8");
@@ -24296,23 +25906,23 @@ function serviceDeps() {
     tailFile: /* @__PURE__ */ __name((file, lines) => tailLines(file, lines), "tailFile"),
     exists: /* @__PURE__ */ __name(async (file) => {
       try {
-        await stat6(file);
+        await stat7(file);
         return true;
       } catch {
         return false;
       }
     }, "exists"),
     writeFile: /* @__PURE__ */ __name(async (file, text3) => {
-      await mkdir4(path15.dirname(file), { recursive: true });
+      await mkdir5(path17.dirname(file), { recursive: true });
       await writeFile3(file, text3, { mode: 420 });
     }, "writeFile"),
     makeDir: /* @__PURE__ */ __name(async (dir) => {
-      await mkdir4(dir, { recursive: true });
+      await mkdir5(dir, { recursive: true });
     }, "makeDir"),
-    removeFile: /* @__PURE__ */ __name((file) => rm5(file), "removeFile"),
+    removeFile: /* @__PURE__ */ __name((file) => rm6(file), "removeFile"),
     listDir: /* @__PURE__ */ __name(async (dir) => {
       try {
-        return await readdir2(dir);
+        return await readdir3(dir);
       } catch (error) {
         if (error.code === "ENOENT") {
           return [];
@@ -24321,7 +25931,7 @@ function serviceDeps() {
       }
     }, "listDir"),
     run: /* @__PURE__ */ __name((program, args) => new Promise((resolve) => {
-      execFile5(program, args, { timeout: 6e4 }, (error, stdout, stderr) => {
+      execFile6(program, args, { timeout: 6e4 }, (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : 127;
         resolve({ code, stdout: String(stdout), stderr: String(stderr || error?.message || "") });
       });
@@ -24334,10 +25944,10 @@ function serviceDeps() {
       launcherText: await readText(launcherPath(home))
     }), "teleclaudeCommand"),
     claudePath: /* @__PURE__ */ __name(async () => {
-      const local = path15.join(home, ".local", "bin", "claude");
+      const local = path17.join(home, ".local", "bin", "claude");
       return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : void 0);
     }, "claudePath"),
-    nodeDir: /* @__PURE__ */ __name(async () => path15.dirname(await nodePath()), "nodeDir"),
+    nodeDir: /* @__PURE__ */ __name(async () => path17.dirname(await nodePath()), "nodeDir"),
     loadConfig: /* @__PURE__ */ __name((file) => {
       const config = findWrapperConfig(file, process.cwd(), home, readIfFile);
       return {
@@ -24388,7 +25998,7 @@ function proxyDeps() {
         return found;
       }
       for (const dir of extraDirs) {
-        const candidate = path15.join(dir, name);
+        const candidate = path17.join(dir, name);
         if (isExecutable(candidate)) {
           return candidate;
         }
@@ -24409,12 +26019,12 @@ function proxyDeps() {
     }, "download"),
     sha256: /* @__PURE__ */ __name(async (file) => createHash3("sha256").update(await readFile7(file)).digest("hex"), "sha256"),
     writePrivate: /* @__PURE__ */ __name(async (file, text3) => {
-      await mkdir4(path15.dirname(file), { recursive: true, mode: 448 });
+      await mkdir5(path17.dirname(file), { recursive: true, mode: 448 });
       await writeFile3(file, text3, { mode: 384 });
       await chmod5(file, 384);
     }, "writePrivate"),
     makePrivateDir: /* @__PURE__ */ __name(async (dir) => {
-      await mkdir4(dir, { recursive: true, mode: 448 });
+      await mkdir5(dir, { recursive: true, mode: 448 });
       await chmod5(dir, 448);
     }, "makePrivateDir"),
     chmod: /* @__PURE__ */ __name((file, mode) => chmod5(file, mode), "chmod"),
@@ -24551,7 +26161,7 @@ async function shareDeps() {
     configFile,
     loadConfig: /* @__PURE__ */ __name(async () => {
       try {
-        await stat6(configFile);
+        await stat7(configFile);
       } catch {
         return void 0;
       }

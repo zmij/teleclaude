@@ -973,7 +973,7 @@ interface CtlResult {
   /** A hand-off's files, with paths this session can open (fetched here from another host). */
   handOff?: { id: string; files: HandOffFile[] };
   /** `ctl spawn`: what the wrapper started (docs/design/spawning.md). */
-  spawn?: { name: string; folder: string; lifetime: string; wrapper: string };
+  spawn?: { name: string; folder: string; lifetime: string; wrapper: string; label?: string };
   status?: {
     registered: boolean;
     attached: boolean;
@@ -4248,7 +4248,12 @@ export const register: Register = (on, options) => {
           "with its own topic on the bot, the wrapper's harness, model and bots. From a wrapped " +
           "session its own wrapper takes it; else name one (see the sessions tool). Persistent " +
           "spawns (the default, unless the wrapper's config says otherwise) come back when the " +
-          "wrapper restarts; transient ones do not.",
+          "wrapper restarts; transient ones do not. A wrapper whose config turns on an " +
+          "extension's wrapper part can make the folder through it: with the github extension, " +
+          'a Git worktree (folder "extension", extension "github", folder_spec ' +
+          '{"option": "issue", "number": 292} for a new branch for issue 292; also ' +
+          '{"option": "pr", "number": N}, {"option": "branch", "branch": "feat/x"}, ' +
+          '{"option": "ongoing"} or {"option": "existing", "path": "/abs/worktree"}).',
         inputSchema: {
           type: "object",
           properties: {
@@ -4269,8 +4274,32 @@ export const register: Register = (on, options) => {
               type: "string",
               description:
                 "Where it runs: root (a new folder under the wrapper's spawn root, the " +
-                "default), same (the wrapper's own folder), or the absolute path of an " +
-                "existing folder.",
+                "default), same (the wrapper's own folder), the absolute path of an " +
+                "existing folder, or extension (a folder an extension of the wrapper makes: " +
+                "give extension and folder_spec).",
+            },
+            extension: {
+              type: "string",
+              description:
+                'With folder "extension": the extension whose wrapper part makes the folder, ' +
+                'such as "github".',
+            },
+            folder_spec: {
+              type: "object",
+              description:
+                'With folder "extension": what to make, in the extension\'s terms; for github ' +
+                '{"option": "issue", "number": 292}, {"option": "pr", "number": 301}, ' +
+                '{"option": "branch", "branch": "feat/x"}, {"option": "ongoing"} or ' +
+                '{"option": "existing", "path": "/abs/worktree"}. Checked by the wrapper.',
+            },
+            model: {
+              type: "string",
+              description:
+                "claude's model for it (such as opus, sonnet or a full model name); else the " +
+                "wrapper's. It must be one the wrapper offers: what its providers (Anthropic, " +
+                "and Codex where its proxy is set up) list, after the wrapper config's " +
+                "spawn.models filters; the wrapper refuses another, saying what it offers. " +
+                "Needs an up-to-date wrapper.",
             },
             roles: {
               type: "array",
@@ -5027,9 +5056,12 @@ export const register: Register = (on, options) => {
       roles?: unknown;
       lifetime?: unknown;
       wrapper?: unknown;
+      extension?: unknown;
+      folder_spec?: unknown;
+      model?: unknown;
     };
     const flags: string[] = [];
-    for (const key of ["name", "folder", "lifetime", "wrapper"] as const) {
+    for (const key of ["name", "folder", "lifetime", "wrapper", "extension", "model"] as const) {
       const value = input[key];
       if (value === undefined) {
         continue;
@@ -5045,6 +5077,16 @@ export const register: Register = (on, options) => {
       }
       flags.push(`--roles=${input.roles.join(",")}`);
     }
+    if (input.folder_spec !== undefined) {
+      if (
+        typeof input.folder_spec !== "object" ||
+        input.folder_spec === null ||
+        Array.isArray(input.folder_spec)
+      ) {
+        return { deny: "teleclaude: folder_spec must be an object" };
+      }
+      flags.push(`--folder-spec=${JSON.stringify(input.folder_spec)}`);
+    }
     if (input.message !== undefined && typeof input.message !== "string") {
       return { deny: "teleclaude: message must be a text" };
     }
@@ -5059,7 +5101,8 @@ export const register: Register = (on, options) => {
     const spawned = result.spawn;
     return {
       result:
-        `Spawned ${spawned.name} (${spawned.lifetime}) in ${spawned.folder}, run by ` +
+        `Spawned ${spawned.name} (${spawned.lifetime}) in ${spawned.folder}` +
+        `${spawned.label === undefined ? "" : ` (${spawned.label})`}, run by ` +
         `${spawned.wrapper}'s wrapper. It attaches to ${bot} on its own; message it with ` +
         `${SESSION_SEND_TOOL_NAME} (to: "${spawned.name}").`,
     };

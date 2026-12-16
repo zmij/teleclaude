@@ -102,6 +102,14 @@ too. The wrapper gives claude the proxy's address and key in its environment and
 `ANTHROPIC_API_KEY` it may have inherited, so that key never reaches the proxy. `--codex` wins
 over the config.
 
+## Spawned sessions
+
+A wrapper offers spawned sessions the proxy's models (its `/v1/models`, asked at start and about
+once a day) while the proxy is installed, answering and signed in, filtered by `spawn.models.codex`
+([running as a service](running-as-a-service.md#models-for-spawned-sessions)). A spawn that names
+one of them runs on Codex through the proxy even when its wrapper runs on Anthropic, without
+custody plans.
+
 ## What to expect
 
 - claude prints `[claude-code:unrecognized_model]` for each Codex model name: it doesn't know

@@ -33917,10 +33917,15 @@ function formatSettingsReport(report, save) {
 __name(formatSettingsReport, "formatSettingsReport");
 
 // src/shared/spawn.ts
+var SPAWN_EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
+var MAX_FOLDER_SPEC = 4096;
+var SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
+var SPAWN_PROTOCOL = 2;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 var MAX_SPAWN_MESSAGE = 16e3;
 var SPAWN_ANSWER_MS = 3e4;
+var SPAWN_EXTENSION_ANSWER_MS = 12e4;
 function record(value, what) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`${what} must be an object`);
@@ -33954,10 +33959,25 @@ function parseSpawnSpec(value) {
       throw new Error("folder.path must be an absolute path (no ..)");
     }
     folder = { kind: "path", path: path26 };
+  } else if (where.kind === "extension") {
+    const { extension } = where;
+    if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
+      throw new Error("folder.extension must be an extension's name");
+    }
+    let size;
+    try {
+      size = JSON.stringify(where.spec ?? null).length;
+    } catch {
+      throw new Error("folder.spec must be JSON");
+    }
+    if (where.spec === void 0 || size > MAX_FOLDER_SPEC) {
+      throw new Error(`folder.spec is required, as JSON up to ${MAX_FOLDER_SPEC} bytes`);
+    }
+    folder = { kind: "extension", extension, spec: where.spec };
   } else {
-    throw new Error("folder.kind must be same, root or path");
+    throw new Error("folder.kind must be same, root, path or extension");
   }
-  const { name, roles, message } = spec;
+  const { name, roles, message, model } = spec;
   if (name !== void 0 && (typeof name !== "string" || !SPAWN_NAME.test(name))) {
     throw new Error("name must be lowercase letters, digits and dashes (up to 40)");
   }
@@ -33976,16 +33996,26 @@ function parseSpawnSpec(value) {
       throw new Error(`message is too long (at most ${MAX_SPAWN_MESSAGE} characters)`);
     }
   }
+  if (model !== void 0 && (typeof model !== "string" || !SPAWN_MODEL.test(model))) {
+    throw new Error(
+      "model must be a model name (letters, digits, ., -, _, :, [ and ], up to 100 characters)"
+    );
+  }
   const lifetime = lifetimeOf(spec.lifetime);
   return {
     folder,
     ...name !== void 0 && { name },
     ...roleList !== void 0 && { roles: roleList },
     ...message !== void 0 && { message },
-    ...lifetime !== void 0 && { lifetime }
+    ...lifetime !== void 0 && { lifetime },
+    ...model !== void 0 && { model }
   };
 }
 __name(parseSpawnSpec, "parseSpawnSpec");
+function needsSpawnProtocol(spec) {
+  return spec.folder.kind === "extension" || spec.model !== void 0;
+}
+__name(needsSpawnProtocol, "needsSpawnProtocol");
 function parseSpawnStarted(value) {
   const result = record(value, "started");
   const { name, folder } = result;
@@ -33999,9 +34029,91 @@ function parseSpawnStarted(value) {
   if (lifetime === void 0) {
     throw new Error("started.lifetime is required");
   }
-  return { name, folder, lifetime };
+  const { label } = result;
+  if (label !== void 0 && (typeof label !== "string" || label.trim() === "" || label.length > 200)) {
+    throw new Error("started.label must be a text of up to 200 characters");
+  }
+  return { name, folder, lifetime, ...typeof label === "string" && { label } };
 }
 __name(parseSpawnStarted, "parseSpawnStarted");
+var MAX_BUSY_FOLDERS = 256;
+function parseBusyReport(value) {
+  const report = record(value, "busy");
+  const { instance, wrapper, seq, folders } = report;
+  if (typeof instance !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(instance)) {
+    throw new Error("busy.instance must be an id");
+  }
+  if (typeof wrapper !== "string" || wrapper.trim() === "" || wrapper.length > 128) {
+    throw new Error("busy.wrapper must be a session's name");
+  }
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) {
+    throw new Error("busy.seq must be a whole number");
+  }
+  if (!Array.isArray(folders) || folders.length > MAX_BUSY_FOLDERS) {
+    throw new Error(`busy.folders must be a list (up to ${MAX_BUSY_FOLDERS})`);
+  }
+  return {
+    instance,
+    wrapper,
+    seq,
+    folders: folders.map((item) => {
+      const entry = record(item, "busy.folders[]");
+      if (typeof entry.name !== "string" || entry.name.trim() === "" || entry.name.length > 128 || typeof entry.folder !== "string" || !plainAbsolute(entry.folder)) {
+        throw new Error("busy.folders[] must be a session's name and an absolute folder");
+      }
+      return { name: entry.name, folder: entry.folder };
+    })
+  };
+}
+__name(parseBusyReport, "parseBusyReport");
+function parseWrapperExtensions(value) {
+  if (!Array.isArray(value) || value.length > 32) {
+    throw new Error("extensions must be a list (up to 32)");
+  }
+  return value.map((item) => {
+    const entry = record(item, "extensions[]");
+    if (typeof entry.name !== "string" || !SPAWN_EXTENSION.test(entry.name) || typeof entry.version !== "number" || !Number.isSafeInteger(entry.version) || entry.version < 0) {
+      throw new Error("extensions[] must be a name and a version");
+    }
+    return { name: entry.name, version: entry.version };
+  });
+}
+__name(parseWrapperExtensions, "parseWrapperExtensions");
+var MAX_MODEL_PROVIDERS = 8;
+var MAX_PROVIDER_MODELS = 64;
+var MAX_MODELS_REASON = 200;
+function parseProviderModels(value) {
+  if (!Array.isArray(value) || value.length > MAX_MODEL_PROVIDERS) {
+    throw new Error(`models must be a list (up to ${MAX_MODEL_PROVIDERS} providers)`);
+  }
+  return value.map((item) => {
+    const entry = record(item, "models[]");
+    const { provider, available, reason, models, fallback } = entry;
+    if (typeof provider !== "string" || !SPAWN_EXTENSION.test(provider)) {
+      throw new Error("models[].provider must be a provider's name");
+    }
+    if (typeof available !== "boolean") {
+      throw new Error("models[].available must be a boolean");
+    }
+    if (reason !== void 0 && (typeof reason !== "string" || reason.length > MAX_MODELS_REASON)) {
+      throw new Error(`models[].reason must be a text of up to ${MAX_MODELS_REASON} characters`);
+    }
+    if (!Array.isArray(models) || models.length > MAX_PROVIDER_MODELS || !models.every((model) => typeof model === "string" && SPAWN_MODEL.test(model))) {
+      throw new Error(`models[].models must be up to ${MAX_PROVIDER_MODELS} model names`);
+    }
+    if (fallback !== void 0 && fallback !== true) {
+      throw new Error("models[].fallback must be true when given");
+    }
+    return {
+      provider,
+      available,
+      ...typeof reason === "string" && { reason },
+      models,
+      ...fallback === true && { fallback: true }
+    };
+  });
+}
+__name(parseProviderModels, "parseProviderModels");
 
 // src/shared/stickers.ts
 var PACK_OPS = [
@@ -34649,14 +34761,46 @@ function parseRequestKind(record2) {
       if (record2.harness !== void 0 && typeof record2.harness !== "boolean") {
         throw new ProtocolError("harness must be a boolean");
       }
+      const { spawnProtocol, extensions, busy } = record2;
+      if (spawnProtocol !== void 0 && (typeof spawnProtocol !== "number" || !Number.isSafeInteger(spawnProtocol) || spawnProtocol < 1)) {
+        throw new ProtocolError("spawnProtocol must be a whole number");
+      }
+      let parts;
+      let report;
+      let offered;
+      try {
+        parts = extensions === void 0 ? void 0 : parseWrapperExtensions(extensions);
+        report = busy === void 0 ? void 0 : parseBusyReport(busy);
+        offered = record2.models === void 0 ? void 0 : parseProviderModels(record2.models);
+      } catch (error2) {
+        throw new ProtocolError(error2.message);
+      }
       return {
         id,
         type,
         sessionId,
         name: field(record2, "name", LIMITS.label),
         ...spawnDefault !== void 0 && { spawnDefault },
-        ...record2.harness === true && { harness: true }
+        ...record2.harness === true && { harness: true },
+        ...spawnProtocol !== void 0 && { spawnProtocol },
+        ...parts !== void 0 && { extensions: parts },
+        ...report !== void 0 && { busy: report },
+        ...offered !== void 0 && { models: offered }
       };
+    }
+    case "spawn-models": {
+      try {
+        return { id, type, sessionId, models: parseProviderModels(record2.models) };
+      } catch (error2) {
+        throw new ProtocolError(error2.message);
+      }
+    }
+    case "busy-folders": {
+      try {
+        return { id, type, sessionId, busy: parseBusyReport(record2.busy) };
+      } catch (error2) {
+        throw new ProtocolError(error2.message);
+      }
     }
     case "wrap-redact": {
       const { messageId } = record2;
@@ -52425,6 +52569,37 @@ var BudgetAlerts = class {
   }
 };
 
+// src/sidecar/busy-folders.ts
+function othersBusy(links) {
+  const latest = /* @__PURE__ */ new Map();
+  for (const { group, report } of links) {
+    if (report === void 0) {
+      continue;
+    }
+    const reports = latest.get(group) ?? /* @__PURE__ */ new Map();
+    latest.set(group, reports);
+    const known = reports.get(report.instance);
+    if (known === void 0 || report.seq >= known.seq) {
+      reports.set(report.instance, report);
+    }
+  }
+  const told = /* @__PURE__ */ new Map();
+  for (const { link, group, report } of links) {
+    const folders = [];
+    for (const [instance, other] of latest.get(group) ?? []) {
+      if (instance === report?.instance) {
+        continue;
+      }
+      for (const { name, folder } of other.folders) {
+        folders.push({ name, folder, wrapper: other.wrapper });
+      }
+    }
+    told.set(link, folders);
+  }
+  return told;
+}
+__name(othersBusy, "othersBusy");
+
 // src/sidecar/collect.ts
 var TELEGRAM_TEXT_LIMIT = 4096;
 function answerText(source, format) {
@@ -53802,6 +53977,8 @@ var SidecarServer = class {
   #leftIdentities = /* @__PURE__ */ new Map();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   #wrappers = /* @__PURE__ */ new Map();
+  /** What each wrapper's link was last told of its group's busy folders, as JSON. */
+  #toldBusy = /* @__PURE__ */ new Map();
   /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported, as JSON. */
   #reportedWrapperCommands = JSON.stringify([false, []]);
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
@@ -56867,6 +57044,48 @@ var SidecarServer = class {
     }
     return clashes.sort((a, b) => a.command.localeCompare(b.command));
   }
+  /**
+   * Passes on busy folders (docs/design/wrapper-extensions.md#busy-folders-across-wrappers):
+   * each wrapper's link hears of the folders of the other wrappers of its OS
+   * user on its host, when they changed. Never across users or hosts.
+   */
+  #shareBusy() {
+    const links = [];
+    for (const wrapper of this.#wrappers.values()) {
+      const group = this.#busyGroup(wrapper.connection);
+      if (group !== void 0) {
+        links.push({
+          link: String(wrapper.connection),
+          group,
+          ...wrapper.busy !== void 0 && { report: wrapper.busy }
+        });
+      }
+    }
+    const told = othersBusy(links);
+    for (const wrapper of this.#wrappers.values()) {
+      const folders = told.get(String(wrapper.connection));
+      if (folders === void 0 || wrapper.busy === void 0) {
+        continue;
+      }
+      const text5 = JSON.stringify(folders);
+      if (this.#toldBusy.get(wrapper.connection) === text5) {
+        continue;
+      }
+      this.#toldBusy.set(wrapper.connection, text5);
+      this.#write(wrapper.connection, { type: "event", event: { type: "busy-folders", folders } });
+    }
+  }
+  /** A wrapper's group for busy folders: its proven OS user and host. */
+  #busyGroup(connection) {
+    const principal = this.#principalOf(connection);
+    if (principal.kind === "local") {
+      return `${this.#ownUser() ?? ""}@${this.#ownHost()}`;
+    }
+    if (principal.kind === "shared") {
+      return `${principal.user}@${principal.host ?? this.#ownHost()}`;
+    }
+    return void 0;
+  }
   /** Whether a linked wrapper takes the harness commands (the owner's chat's menu lists them). */
   get wrapperCommandsOffered() {
     return [...this.#wrappers.values()].some((wrapper) => wrapper.harness === true);
@@ -57000,6 +57219,8 @@ var SidecarServer = class {
           }
         }
       }
+      this.#toldBusy.delete(connection);
+      this.#shareBusy();
       this.#checkWrapperCommands();
       if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
         this.#sessionOwners.delete(sessionId);
@@ -57754,7 +57975,11 @@ var SidecarServer = class {
           name: wrapName,
           ...threadId !== void 0 && { threadId },
           ...request.spawnDefault !== void 0 && { spawnDefault: request.spawnDefault },
-          ...request.harness === true && { harness: true }
+          ...request.harness === true && { harness: true },
+          ...request.spawnProtocol !== void 0 && { spawnProtocol: request.spawnProtocol },
+          ...request.extensions !== void 0 && { extensions: request.extensions },
+          ...request.busy !== void 0 && { busy: request.busy },
+          ...request.models !== void 0 && { models: request.models }
         });
         this.#checkWrapperCommands();
         if (threadId !== void 0) {
@@ -57773,6 +57998,28 @@ var SidecarServer = class {
             attached: this.#attachments.canSend(sessionId)
           }
         });
+        this.#shareBusy();
+        return;
+      }
+      case "spawn-models": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === void 0 || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper reports these");
+          return;
+        }
+        wrapper.models = request.models;
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "busy-folders": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === void 0 || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper reports these");
+          return;
+        }
+        wrapper.busy = request.busy;
+        this.#write(connection, { type: "response", id, ok: true });
+        this.#shareBusy();
         return;
       }
       case "wrap-redact": {
@@ -59604,8 +59851,13 @@ var SidecarServer = class {
     if (!chosen.ok) {
       return chosen;
     }
-    const { name, spawnDefault } = chosen.wrapper;
-    return { ok: true, name, ...spawnDefault !== void 0 && { spawnDefault } };
+    const { name, spawnDefault, models } = chosen.wrapper;
+    return {
+      ok: true,
+      name,
+      ...spawnDefault !== void 0 && { spawnDefault },
+      ...models !== void 0 && { models }
+    };
   }
   /**
    * The owner's spawn (docs/design/spawning.md): carries it to the wrapper
@@ -59653,7 +59905,20 @@ var SidecarServer = class {
    * for the log.
    */
   async #carrySpawn(target, spec, via) {
-    const waitMs = this.#options.spawnAnswerMs ?? SPAWN_ANSWER_MS;
+    if (needsSpawnProtocol(spec) && (target.spawnProtocol ?? 1) < SPAWN_PROTOCOL) {
+      return {
+        ok: false,
+        reason: `${target.name}'s wrapper is older and takes no ${spec.folder.kind === "extension" ? "extension's folder" : "model"} in a spawn; update teleclaude there`
+      };
+    }
+    const folder = spec.folder;
+    if (folder.kind === "extension" && !(target.extensions ?? []).some((part2) => part2.name === folder.extension)) {
+      return {
+        ok: false,
+        reason: `${target.name}'s wrapper has no ${folder.extension} extension (extensions.${folder.extension} in its wrapper config)`
+      };
+    }
+    const waitMs = this.#options.spawnAnswerMs ?? (folder.kind === "extension" ? SPAWN_EXTENSION_ANSWER_MS : SPAWN_ANSWER_MS);
     const spawnId = `s${randomUUID().replaceAll("-", "").slice(0, 20)}`;
     const answer2 = await new Promise((resolve2) => {
       const timer = setTimeout(() => {
@@ -70993,7 +71258,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       spawnChoices.delete(oldest);
     }
     const { spec } = parsed;
-    const where = spec.folder.kind === "root" ? "a new folder under its spawn root" : spec.folder.kind === "same" ? "its own folder" : spec.folder.path;
+    const where = spec.folder.kind === "root" ? "a new folder under its spawn root" : spec.folder.kind === "same" ? "its own folder" : spec.folder.kind === "path" ? spec.folder.path : `a folder its ${spec.folder.extension} extension makes`;
     const text5 = `Spawn ${spec.name} in ${where}, run by ${wrapper.name}'s wrapper. How long does it live? Persistent comes back when the wrapper restarts; transient doesn't.`;
     const messageIds = await telegram.send(message.chat.id, text5, {
       threadId,
@@ -71146,7 +71411,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       const result = await server.spawnForOwner(pending3.here, { ...pending3.spec, lifetime });
       await sendText(
         pending3.chatId,
-        result.ok ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}, run by ${result.spawn.wrapper}'s wrapper.` : `Not spawned: ${result.reason}.`,
+        result.ok ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}${result.spawn.label === void 0 ? "" : ` (${result.spawn.label})`}, run by ${result.spawn.wrapper}'s wrapper.` : `Not spawned: ${result.reason}.`,
         pending3.threadId,
         "sidecar"
       );

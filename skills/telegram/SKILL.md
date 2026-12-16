@@ -369,8 +369,14 @@ the owner's own; files follow the same rule.
   (quote them where you can): the new session gets it as the owner's request. Your own wrapper
   takes it when you run under one, else the one you name in `wrapper` (or the only one). `folder`
   is `root` (a new folder, the default), `same` (the wrapper's) or an existing absolute path;
-  `lifetime` is `persistent` (revived when the wrapper restarts) or `transient`. The owner can also
-  spawn directly with `/spawn` in Telegram.
+  `lifetime` is `persistent` (revived when the wrapper restarts) or `transient`. `model` sets its
+  model: one the wrapper offers (its providers' models after its `spawn.models` filters; a refusal
+  says what it offers). A wrapper with the GitHub extension's wrapper part makes a Git worktree for it: `folder`
+  `extension`, `extension` `github`, and `folder_spec` such as `{"option": "issue", "number": 292}`
+  ("a session for issue 292"), `{"option": "pr", "number": 301}`, `{"option": "branch", "branch":
+  "feat/x"}`, `{"option": "ongoing"}` or `{"option": "existing", "path": "/abs/worktree"}`; a
+  wrapper without it refuses, and says so. The owner can also spawn directly with `/spawn` in
+  Telegram.
 - As the front desk you may get what was meant for another session: `meant_for` (the attribute
   says why: `not-owner`, someone else's private chat, which only the front desk answers; `offline`,
   that session is away and the bot passes its messages on). `meant_for_role` instead names a role
