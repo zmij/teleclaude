@@ -4296,7 +4296,10 @@ export const register: Register = (on, options) => {
               type: "string",
               description:
                 "claude's model for it (such as opus, sonnet or a full model name); else the " +
-                "wrapper's. Needs an up-to-date wrapper.",
+                "wrapper's. It must be one the wrapper offers: what its providers (Anthropic, " +
+                "and Codex where its proxy is set up) list, after the wrapper config's " +
+                "spawn.models filters; the wrapper refuses another, saying what it offers. " +
+                "Needs an up-to-date wrapper.",
             },
             roles: {
               type: "array",

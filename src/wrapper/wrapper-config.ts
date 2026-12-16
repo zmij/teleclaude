@@ -11,17 +11,12 @@ import { BOT_NAME } from "../shared/config.js";
 import { PLAN_NAME } from "../shared/custody.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import { parseCapabilities } from "../shared/session-facts.js";
-import {
-  SPAWN_EXTENSION,
-  SPAWN_LIFETIMES,
-  SPAWN_MODEL,
-  type SpawnLifetime,
-} from "../shared/spawn.js";
+import { SPAWN_EXTENSION, SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
 import type { RunArgs } from "./args.js";
 import type { CustodyChoice } from "./custody.js";
 import type { WrapperExtensionSection } from "./extensions.js";
 import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
-import { CODEX_DEFAULTS } from "./proxy.js";
+import { MODEL_PATTERN, type ModelFilter } from "./models.js";
 import { type MenuChoice, menuName } from "./session-commands.js";
 import { TELECLAUDE_TOOLS } from "./supervisor.js";
 
@@ -80,8 +75,11 @@ export interface WrapperConfig {
   spawnRoot?: string;
   /** `spawn.default`: a spawn's lifetime when the request names none. */
   spawnDefault?: SpawnLifetime;
-  /** `spawn.models`: the models the spawn form offers (docs/design/wrapper-extensions.md). */
-  spawnModels?: string[];
+  /**
+   * `spawn.models`: per provider, glob filters on the discovered models a spawn may
+   * name (docs/design/wrapper-extensions.md); a provider without one offers them all.
+   */
+  spawnModels: Map<string, ModelFilter>;
   /**
    * `extensions`: the extensions whose wrapper parts this wrapper runs, each with its
    * section, checked by the part itself when it starts (docs/design/wrapper-extensions.md).
@@ -141,6 +139,7 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
     args: [],
     bots: new Map(),
     extensions: new Map(),
+    spawnModels: new Map(),
   };
   if (raw === null || raw === undefined) {
     return config;
@@ -265,20 +264,34 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
       }
       config.spawnDefault = lifetime as SpawnLifetime;
     }
-    if (spawn.models !== undefined) {
-      const models: string[] = [];
-      for (const [index, item] of list(spawn.models, "spawn.models", fail).entries()) {
-        const model = text_(item, `spawn.models[${index}]`, fail);
-        if (!SPAWN_MODEL.test(model)) {
-          fail(
-            `spawn.models: "${model}" is not a model name (letters, digits, ., -, _, :, [ and ], up to 100)`,
-          );
-        }
-        if (!models.includes(model)) {
-          models.push(model);
-        }
+    if (spawn.models !== undefined && spawn.models !== null) {
+      const providers = mapping(spawn.models, "spawn.models", fail);
+      known(providers, MODEL_PROVIDERS, "spawn.models.", fail);
+      for (const [provider, value] of Object.entries(providers)) {
+        const where = `spawn.models.${provider}`;
+        const filter = value === null ? {} : mapping(value, where, fail);
+        known(filter, ["allow", "deny"], `${where}.`, fail);
+        const patterns = (key: "allow" | "deny"): string[] | undefined => {
+          if (filter[key] === undefined) {
+            return undefined;
+          }
+          return list(filter[key], `${where}.${key}`, fail).map((item, index) => {
+            const pattern = text_(item, `${where}.${key}[${index}]`, fail);
+            if (!MODEL_PATTERN.test(pattern)) {
+              fail(
+                `${where}.${key}: "${pattern}" is not a model pattern (a model name's letters, digits, ., -, _, :, [ and ], with * and ?)`,
+              );
+            }
+            return pattern;
+          });
+        };
+        const allow = patterns("allow");
+        const deny = patterns("deny");
+        config.spawnModels.set(provider, {
+          ...(allow !== undefined && { allow }),
+          ...(deny !== undefined && { deny }),
+        });
       }
-      config.spawnModels = models;
     }
   }
   if (top.extensions !== undefined && top.extensions !== null) {
@@ -437,7 +450,7 @@ export interface EffectiveRun {
    * under (`spawn.root`, else `spawns` next to the session's folder), and a spawn's
    * lifetime when the request names none (`spawn.default`, else persistent).
    */
-  spawn: { root: string; lifetime: SpawnLifetime; models: string[] };
+  spawn: { root: string; lifetime: SpawnLifetime; models: ReadonlyMap<string, ModelFilter> };
   /** Who answers: `--codex`, else `model.provider`, else Anthropic. */
   provider: ModelProvider;
   /** `model.name`, for the Codex models' defaults (claude gets it as --model too). */
@@ -516,7 +529,7 @@ export function effectiveRun(
     spawn: {
       root: config?.spawnRoot ?? path.join(path.dirname(cwd), "spawns"),
       lifetime: config?.spawnDefault ?? "persistent",
-      models: config?.spawnModels ?? defaultSpawnModels(provider, config),
+      models: config?.spawnModels ?? new Map(),
     },
     provider,
     ...(config?.model !== undefined && { model: config.model }),
@@ -526,26 +539,6 @@ export function effectiveRun(
     ...(config?.menu !== undefined && { menu: config.menu }),
     extensions: config?.extensions ?? new Map(),
   };
-}
-
-/** Claude's model tiers, which claude's `--model` takes as names. */
-const CLAUDE_TIERS = ["opus", "sonnet", "haiku"] as const;
-
-/**
- * The models the spawn form offers without `spawn.models`: the config's model and
- * Claude's tiers; with Codex, the config's model and the Codex models the tiers stand for.
- */
-export function defaultSpawnModels(
-  provider: ModelProvider,
-  config: Pick<WrapperConfig, "model" | "tiers"> | undefined,
-): string[] {
-  const models = [
-    ...(config?.model === undefined ? [] : [config.model]),
-    ...(provider === "codex"
-      ? CLAUDE_TIERS.map((tier) => config?.tiers?.[tier] ?? CODEX_DEFAULTS[tier])
-      : CLAUDE_TIERS),
-  ];
-  return [...new Set(models)];
 }
 
 function resolvePlace(value: string, base: string, home: string): string {

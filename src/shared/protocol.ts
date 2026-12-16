@@ -67,7 +67,9 @@ import { SETTINGS_ACTIONS, type SettingsAction, type SettingsReport } from "./se
 import {
   type BusyReport,
   type OtherBusyFolder,
+  type ProviderModels,
   parseBusyReport,
+  parseProviderModels,
   parseSpawnSpec,
   parseSpawnStarted,
   parseWrapperExtensions,
@@ -926,7 +928,11 @@ type RequestKind =
       extensions?: WrapperExtensionInfo[];
       /** The folders its sessions run in now, shared with its user's other wrappers on its host. */
       busy?: BusyReport;
+      /** The models it offers for spawns, by provider (discovered, filtered). */
+      models?: ProviderModels[];
     }
+  /** A wrapper's models for spawns changed: only from a wrapper's link. */
+  | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
   /**
    * A wrapper's busy folders changed (a spawn started or ended, a session
    * exited): only from a wrapper's link.
@@ -3129,9 +3135,11 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       let parts: WrapperExtensionInfo[] | undefined;
       let report: BusyReport | undefined;
+      let offered: ProviderModels[] | undefined;
       try {
         parts = extensions === undefined ? undefined : parseWrapperExtensions(extensions);
         report = busy === undefined ? undefined : parseBusyReport(busy);
+        offered = record.models === undefined ? undefined : parseProviderModels(record.models);
       } catch (error) {
         throw new ProtocolError((error as Error).message);
       }
@@ -3145,7 +3153,15 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(spawnProtocol !== undefined && { spawnProtocol: spawnProtocol as number }),
         ...(parts !== undefined && { extensions: parts }),
         ...(report !== undefined && { busy: report }),
+        ...(offered !== undefined && { models: offered }),
       };
+    }
+    case "spawn-models": {
+      try {
+        return { id, type, sessionId, models: parseProviderModels(record.models) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
     }
     case "busy-folders": {
       try {

@@ -15,6 +15,7 @@ import {
 import type {
   BusyReport,
   OtherBusyFolder,
+  ProviderModels,
   SpawnEvent,
   SpawnLifetime,
   SpawnResult,
@@ -90,6 +91,7 @@ export class SidecarLink implements TelegramOut {
   readonly #extensions: (() => WrapperExtensionInfo[]) | undefined;
   readonly #busy: (() => BusyReport) | undefined;
   readonly #onBusy: ((folders: OtherBusyFolder[]) => void) | undefined;
+  readonly #models: (() => ProviderModels[]) | undefined;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits: LimitsReading | undefined;
@@ -126,6 +128,8 @@ export class SidecarLink implements TelegramOut {
       busy?: () => BusyReport;
       /** The other wrappers' busy folders (of its user, on its host), as the sidecar tells them. */
       onBusy?: (folders: OtherBusyFolder[]) => void;
+      /** The models the wrapper offers for spawns now, told in `wrap` (and with reportModels). */
+      models?: () => ProviderModels[];
     },
   ) {
     this.#deps = deps;
@@ -140,6 +144,21 @@ export class SidecarLink implements TelegramOut {
     this.#extensions = options.extensions;
     this.#busy = options.busy;
     this.#onBusy = options.onBusy;
+    this.#models = options.models;
+  }
+
+  /** The wrapper's models for spawns changed: told to the sidecar (when linked; else at the next `wrap`). */
+  reportModels(): void {
+    const wrapped = this.#wrapped;
+    const models = this.#models?.();
+    if (wrapped === undefined || models === undefined) {
+      return;
+    }
+    wrapped.connection
+      .request({ type: "spawn-models", sessionId: wrapped.sessionId, models })
+      .catch((error: unknown) =>
+        this.#deps.debug(`reporting the models failed: ${(error as Error).message}`),
+      );
   }
 
   /** The wrapper's busy folders changed: told to the sidecar (when linked; else at the next `wrap`). */
@@ -264,6 +283,7 @@ export class SidecarLink implements TelegramOut {
           ...(this.#spawnProtocol !== undefined && { spawnProtocol: this.#spawnProtocol }),
           ...(this.#extensions !== undefined && { extensions: this.#extensions() }),
           ...(this.#busy !== undefined && { busy: this.#busy() }),
+          ...(this.#models !== undefined && { models: this.#models() }),
         });
         const place = reply.wrap ?? { chatId: 0 };
         this.#wrapped = { connection, sessionId, place };

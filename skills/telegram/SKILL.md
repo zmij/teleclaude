@@ -370,7 +370,8 @@ the owner's own; files follow the same rule.
   takes it when you run under one, else the one you name in `wrapper` (or the only one). `folder`
   is `root` (a new folder, the default), `same` (the wrapper's) or an existing absolute path;
   `lifetime` is `persistent` (revived when the wrapper restarts) or `transient`. `model` sets its
-  model. A wrapper with the GitHub extension's wrapper part makes a Git worktree for it: `folder`
+  model: one the wrapper offers (its providers' models after its `spawn.models` filters; a refusal
+  says what it offers). A wrapper with the GitHub extension's wrapper part makes a Git worktree for it: `folder`
   `extension`, `extension` `github`, and `folder_spec` such as `{"option": "issue", "number": 292}`
   ("a session for issue 292"), `{"option": "pr", "number": 301}`, `{"option": "branch", "branch":
   "feat/x"}`, `{"option": "ongoing"}` or `{"option": "existing", "path": "/abs/worktree"}`; a

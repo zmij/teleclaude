@@ -1422,6 +1422,30 @@ describe("sidecar IPC with several sessions", () => {
         expect(older.events.some((e) => e.type === "busy-folders")).toBe(false);
       });
 
+      it("keeps the models a wrapper offers, from wrap and spawn-models", async () => {
+        const models = [{ provider: "anthropic", available: true, models: ["opus"] }];
+        const wrapped = await SidecarConnection.connect(socketPath);
+        open.push(wrapped);
+        await wrapped.request({ type: "wrap", sessionId: "m", name: "models", models });
+        expect(server.spawnWrapperFor(undefined)).toEqual({ ok: true, name: "models", models });
+        const next = [
+          { provider: "anthropic", available: true, models: ["opus", "sonnet"] },
+          { provider: "codex", available: false, reason: "not signed in", models: [] },
+        ];
+        await wrapped.request({ type: "spawn-models", sessionId: "m", models: next });
+        expect(server.spawnWrapperFor(undefined)).toEqual({
+          ok: true,
+          name: "models",
+          models: next,
+        });
+        // Only from the wrapper's own link.
+        const other = await SidecarConnection.connect(socketPath);
+        open.push(other);
+        await expect(
+          other.request({ type: "spawn-models", sessionId: "m", models: [] }),
+        ).rejects.toMatchObject({ code: "not-attached" });
+      });
+
       it("takes spawns only from attached sessions", async () => {
         await session("a");
         await expect(

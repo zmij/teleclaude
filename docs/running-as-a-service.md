@@ -308,7 +308,9 @@ custody: # opt-in: run the sessions on plans the custodian holds (credential cus
 spawn: # sessions this wrapper starts on request (below)
   root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
   default: persistent # or transient: a spawn's lifetime when the request names none
-  models: [opus, sonnet, haiku] # the models a spawn is offered; default: model.name and Claude's opus, sonnet, haiku (Codex's with codex)
+  models: # optional filters on the models spawns may name, per provider (below); none: all
+    anthropic: { allow: ["*"], deny: ["*haiku*"] } # globs (* and ?); deny wins
+    codex: { allow: ["gpt-6*"] }
 extensions: # the extensions whose wrapper parts this wrapper runs (below); none without it
   github: # Git worktrees for spawns; every key optional
     repo: owner/repo # else from the origin remote (a github.com URL)
@@ -383,6 +385,28 @@ of this version or later; an older one is never sent them, and the request is re
 Wrappers of the same OS user on the same machine see each other's busy folders through the
 sidecar: a spawn into a folder a session of another such wrapper runs in is refused, naming that
 session. Other users' and other machines' folders are never shared.
+
+#### Models for spawned sessions
+
+A spawned session may ask for its own model. The wrapper offers what its providers list now, never
+a stored list:
+
+- **Anthropic:** the models Claude Code itself lists (its answer to the wrapper's `initialize`
+  request, the one that also brings the `/h_` menu's commands), from a session on Anthropic
+  models; until one has answered, the built-in `opus`, `sonnet` and `haiku`.
+- **Codex:** the Codex proxy's model list (`/v1/models`), where the proxy is installed, answering
+  and signed in ([Codex models](codex.md)); otherwise Codex is listed as unavailable, with the
+  reason. When the list can't be had, the models the tiers stand for.
+
+The wrapper asks at start and about once a day. A list that falls back to the built-in one is
+marked as such. `spawn.models` filters each provider's list with glob patterns (`*` and `?`, case
+matters): `allow` keeps only the matches, `deny` takes matches out, and deny wins; a provider
+without a filter offers everything it lists, and a key other than `anthropic` or `codex` is an
+error. A spawn whose model the filters take out, or that no available provider offers, is refused
+with the reason. A model only the other provider offers runs there: a Codex model in an Anthropic
+wrapper's spawn runs through the proxy (without custody plans, which are Claude plans), and a
+Claude model in a Codex wrapper's spawn runs on Anthropic. The wrapper tells the sidecar the list,
+grouped by provider, for the spawn form.
 
 #### Wrapper extensions
 

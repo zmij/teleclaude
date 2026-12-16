@@ -515,4 +515,45 @@ describe("SidecarLink", () => {
     controller.abort();
     await running;
   });
+
+  it("tells the sidecar its models in wrap, and again when they change", async () => {
+    const connections: FakeConnection[] = [];
+    let models = [{ provider: "anthropic", available: true, models: ["opus"] }];
+    const link = new SidecarLink(
+      {
+        connect: async () => {
+          const connection = new FakeConnection({ chatId: 7 });
+          connections.push(connection);
+          return connection;
+        },
+        sleep: async () => {},
+        log: () => {},
+        debug: () => {},
+      },
+      { name: "project", onMessage: () => {}, models: () => models },
+    );
+    const controller = new AbortController();
+    const running = link.run(controller.signal);
+    // Not linked yet: nothing to report on; the wrap carries it.
+    link.reportModels();
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    expect(connections[0]?.requests[0]).toEqual({
+      type: "wrap",
+      sessionId: "s1",
+      name: "project",
+      models: [{ provider: "anthropic", available: true, models: ["opus"] }],
+    });
+    models = [{ provider: "anthropic", available: true, models: ["opus", "sonnet"] }];
+    link.reportModels();
+    await vi.waitFor(() =>
+      expect(connections[0]?.requests.at(-1)).toEqual({
+        type: "spawn-models",
+        sessionId: "s1",
+        models: [{ provider: "anthropic", available: true, models: ["opus", "sonnet"] }],
+      }),
+    );
+    controller.abort();
+    await running;
+  });
 });

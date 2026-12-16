@@ -135,6 +135,7 @@ import {
 import {
   type BusyReport,
   needsSpawnProtocol,
+  type ProviderModels,
   SPAWN_ANSWER_MS,
   SPAWN_EXTENSION_ANSWER_MS,
   SPAWN_PROTOCOL,
@@ -1062,6 +1063,7 @@ interface SpawnWrapper {
   spawnDefault?: SpawnLifetime;
   spawnProtocol?: number;
   extensions?: readonly WrapperExtensionInfo[];
+  models?: readonly ProviderModels[];
   identity: string | undefined;
 }
 
@@ -1201,6 +1203,8 @@ export class SidecarServer {
       extensions?: readonly WrapperExtensionInfo[];
       /** Its latest busy folders (docs/design/wrapper-extensions.md#busy-folders-across-wrappers). */
       busy?: BusyReport;
+      /** The models it offers for spawns, by provider: for the spawn form (step 2). */
+      models?: readonly ProviderModels[];
     }
   >();
   /** What each wrapper's link was last told of its group's busy folders, as JSON. */
@@ -5853,6 +5857,7 @@ export class SidecarServer {
           ...(request.spawnProtocol !== undefined && { spawnProtocol: request.spawnProtocol }),
           ...(request.extensions !== undefined && { extensions: request.extensions }),
           ...(request.busy !== undefined && { busy: request.busy }),
+          ...(request.models !== undefined && { models: request.models }),
         });
         this.#checkWrapperCommands();
         if (threadId !== undefined) {
@@ -5872,6 +5877,16 @@ export class SidecarServer {
           },
         });
         this.#shareBusy();
+        return;
+      }
+      case "spawn-models": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === undefined || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper reports these");
+          return;
+        }
+        wrapper.models = request.models;
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "busy-folders": {
@@ -7829,15 +7844,26 @@ export class SidecarServer {
    * (step 2), so it is refused. With it, the lifetime its config gives a spawn
    * that names none (`spawn.default`), when the wrapper said.
    */
-  spawnWrapperFor(
-    here: { identity: string; threadId: number } | undefined,
-  ): { ok: true; name: string; spawnDefault?: SpawnLifetime } | { ok: false; reason: string } {
+  spawnWrapperFor(here: { identity: string; threadId: number } | undefined):
+    | {
+        ok: true;
+        name: string;
+        spawnDefault?: SpawnLifetime;
+        /** The models it offers, by provider, as it last reported them. */
+        models?: readonly ProviderModels[];
+      }
+    | { ok: false; reason: string } {
     const chosen = this.#ownerSpawnWrapper(here);
     if (!chosen.ok) {
       return chosen;
     }
-    const { name, spawnDefault } = chosen.wrapper;
-    return { ok: true, name, ...(spawnDefault !== undefined && { spawnDefault }) };
+    const { name, spawnDefault, models } = chosen.wrapper;
+    return {
+      ok: true,
+      name,
+      ...(spawnDefault !== undefined && { spawnDefault }),
+      ...(models !== undefined && { models }),
+    };
   }
 
   /**

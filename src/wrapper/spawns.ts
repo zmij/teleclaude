@@ -49,6 +49,11 @@ export interface SpawnRecord {
   label?: string;
   /** claude's `--model` for it, when the request set one. */
   model?: string;
+  /**
+   * The provider that model runs on, when it is not the wrapper's own
+   * (`model.provider`): `codex` for a Codex model in an Anthropic wrapper, and back.
+   */
+  provider?: "anthropic" | "codex";
   /** When it was spawned (ISO). */
   at: string;
 }
@@ -121,7 +126,8 @@ export function spawnRecordsOf(value: unknown): SpawnRecord[] {
     }
     const raw = item as Record<string, unknown>;
     // Records of 0.1.195 also carry `by` (the session that asked): ignored.
-    const { name, cwd, lifetime, roles, plans, created, at, extension, label, model } = raw;
+    const { name, cwd, lifetime, roles, plans, created, at, extension, label, model, provider } =
+      raw;
     if (
       typeof name !== "string" ||
       !SPAWN_NAME.test(name) ||
@@ -146,6 +152,7 @@ export function spawnRecordsOf(value: unknown): SpawnRecord[] {
       ...(keptExtension(extension) ?? {}),
       ...(typeof label === "string" && label.length <= 200 && { label }),
       ...(typeof model === "string" && SPAWN_MODEL.test(model) && { model }),
+      ...((provider === "anthropic" || provider === "codex") && { provider }),
     });
   }
   return records;

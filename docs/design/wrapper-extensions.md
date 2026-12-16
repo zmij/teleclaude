@@ -694,9 +694,33 @@ Git:
     the form's (step 2).
   - Only the `spawn` tool (`ctl spawn --folder=extension --extension=… --folder-spec=<json>
     --model=…`) asks for them; the owner's `/spawn <name> [folder]` is unchanged until the form.
-- **`spawn.models`** is read (model names; default the config's `model.name` and `opus`, `sonnet`,
-  `haiku`, or the Codex models the tiers stand for), and kept for the form: nothing in step 1
-  limits a spawn's model to it.
+- **Models, discovered** (`src/wrapper/models.ts`), replacing the stored `spawn.models` list the
+  sections above describe. Each provider is a `ModelSource` (`name`, `available()` with a reason
+  when it isn't, `models()`, and a built-in `fallback`); the `ModelCatalog` asks them at start and
+  about daily, one refresh at a time.
+  - **Anthropic:** the `models` of claude's `initialize` answer (`value` and `resolvedModel`,
+    without `default`), which the wrapper already asks each session for (the `/h_` menu's
+    commands come in it), from sessions on Anthropic only; the daily refresh asks again. Chosen
+    over a separate `claude -p` (a model call, and a session the plugin would attach) and over a
+    list in the code (stale on every release). Until a session answered: `opus`, `sonnet`,
+    `haiku`, marked as the fallback.
+  - **Codex:** the proxy's `GET /v1/models` (`{data: [{id}]}`, with its local key), only when
+    `proxyHealth` is `ready`; otherwise unavailable with the reason (not installed, not
+    answering, not signed in). Its fallback is the models the tiers stand for.
+  - **Filters:** `spawn.models: {anthropic: {allow, deny}, codex: {allow, deny}}`, globs (`*`, `?`)
+    over the whole name; allow limits, deny removes and wins; none offers everything; an unknown
+    provider key is a config error. No bot-config filter.
+  - **Enforced** in the wrapper's `takeSpawn`: a model is taken by an available provider that
+    offers it after the filters, the wrapper's own first; else the spawn is refused, saying whether
+    the filters took it out or what each provider offers. A spawn on the other provider runs
+    there: a Codex one gets the proxy's environment (its model as the main one) and no custody
+    plans; an Anthropic one in a Codex wrapper gets none of the proxy's. The record keeps
+    `provider` when it is not the wrapper's own.
+  - **Told to the sidecar** for the form: `wrap` gains `models`, and `spawn-models` (from the
+    wrapper's own link only) replaces it when it changes, as
+    `[{provider, available, reason?, models, fallback?: true}]`: up to 8 providers, 64 models each,
+    a reason of up to 200 characters. The sidecar keeps it per wrapper (`spawnWrapperFor` returns
+    it); the `options` query's `models` will be this, grouped, rather than `[string]`.
 - **Cleanup:** the core's Git check is gone (`folderState` is `missing`, `empty` or `bare`). An
   extension's folder goes to its provider's `state` and `remove`, and is kept when the extension
   is off; a root folder with files goes to a provider that `claims` it, else is kept. A root folder

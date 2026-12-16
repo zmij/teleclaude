@@ -3,6 +3,7 @@ import { parseRequest } from "./protocol.js";
 import {
   needsSpawnProtocol,
   parseBusyReport,
+  parseProviderModels,
   parseSpawnSpec,
   parseSpawnStarted,
   slugOf,
@@ -182,5 +183,50 @@ describe("the extended spawn request (docs/design/wrapper-extensions.md)", () =>
       parseRequest({ id: 1, type: "wrap", sessionId: "s", name: "f", spawnProtocol: "2" }),
     ).toThrowError(/spawnProtocol/);
     expect(() => parseBusyReport({ ...busy, instance: "a b" })).toThrowError(/instance/);
+  });
+
+  it("parses the models a wrapper offers, in wrap and spawn-models, bounded", () => {
+    const models = [
+      { provider: "anthropic", available: true, models: ["opus", "claude-haiku-4-5"] },
+      {
+        provider: "codex",
+        available: false,
+        reason: "the Codex proxy isn't installed",
+        models: [],
+      },
+      { provider: "other", available: true, models: ["m"], fallback: true },
+    ];
+    expect(parseRequest({ id: 1, type: "wrap", sessionId: "s", name: "front", models })).toEqual({
+      id: 1,
+      type: "wrap",
+      sessionId: "s",
+      name: "front",
+      models,
+    });
+    expect(parseRequest({ id: 2, type: "spawn-models", sessionId: "s", models })).toEqual({
+      id: 2,
+      type: "spawn-models",
+      sessionId: "s",
+      models,
+    });
+    expect(() => parseRequest({ id: 2, type: "spawn-models", sessionId: "s" })).toThrowError(
+      /models/,
+    );
+    const entry = { provider: "anthropic", available: true, models: [] };
+    expect(() => parseProviderModels(Array.from({ length: 9 }, () => entry))).toThrowError(
+      /up to 8 providers/,
+    );
+    expect(() =>
+      parseProviderModels([{ ...entry, models: Array.from({ length: 65 }, (_, i) => `m${i}`) }]),
+    ).toThrowError(/up to 64 model names/);
+    expect(() => parseProviderModels([{ ...entry, models: ["a b"] }])).toThrowError(/model names/);
+    expect(() => parseProviderModels([{ ...entry, reason: "x".repeat(201) }])).toThrowError(
+      /reason/,
+    );
+    expect(() => parseProviderModels([{ ...entry, provider: "Bad Name" }])).toThrowError(
+      /provider/,
+    );
+    expect(() => parseProviderModels([{ ...entry, available: "yes" }])).toThrowError(/available/);
+    expect(() => parseProviderModels([{ ...entry, fallback: false }])).toThrowError(/fallback/);
   });
 });

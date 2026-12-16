@@ -334,3 +334,60 @@ export function parseWrapperExtensions(value: unknown): WrapperExtensionInfo[] {
     return { name: entry.name, version: entry.version };
   });
 }
+
+/**
+ * A provider's models as a wrapper offers them for spawns (discovered live,
+ * filtered by its `spawn.models`): what `wrap` and `spawn-models` carry, and
+ * what the spawn form (step 2) shows.
+ */
+export interface ProviderModels {
+  provider: string;
+  available: boolean;
+  /** Why it is unavailable. */
+  reason?: string;
+  models: string[];
+  /** The provider's built-in list: discovery failed. */
+  fallback?: true;
+}
+
+/** Bounds on a wrapper's model list. */
+export const MAX_MODEL_PROVIDERS = 8;
+export const MAX_PROVIDER_MODELS = 64;
+export const MAX_MODELS_REASON = 200;
+
+/** A wrapper's model list off the wire; throws with the reason when it is not one. */
+export function parseProviderModels(value: unknown): ProviderModels[] {
+  if (!Array.isArray(value) || value.length > MAX_MODEL_PROVIDERS) {
+    throw new Error(`models must be a list (up to ${MAX_MODEL_PROVIDERS} providers)`);
+  }
+  return value.map((item) => {
+    const entry = record(item, "models[]");
+    const { provider, available, reason, models, fallback } = entry;
+    if (typeof provider !== "string" || !SPAWN_EXTENSION.test(provider)) {
+      throw new Error("models[].provider must be a provider's name");
+    }
+    if (typeof available !== "boolean") {
+      throw new Error("models[].available must be a boolean");
+    }
+    if (reason !== undefined && (typeof reason !== "string" || reason.length > MAX_MODELS_REASON)) {
+      throw new Error(`models[].reason must be a text of up to ${MAX_MODELS_REASON} characters`);
+    }
+    if (
+      !Array.isArray(models) ||
+      models.length > MAX_PROVIDER_MODELS ||
+      !models.every((model) => typeof model === "string" && SPAWN_MODEL.test(model))
+    ) {
+      throw new Error(`models[].models must be up to ${MAX_PROVIDER_MODELS} model names`);
+    }
+    if (fallback !== undefined && fallback !== true) {
+      throw new Error("models[].fallback must be true when given");
+    }
+    return {
+      provider,
+      available,
+      ...(typeof reason === "string" && { reason }),
+      models: models as string[],
+      ...(fallback === true && { fallback: true as const }),
+    };
+  });
+}

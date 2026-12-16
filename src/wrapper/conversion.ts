@@ -30,6 +30,7 @@ import {
   updateMarketplaces,
   updatePlugins,
 } from "./harness-commands.js";
+import { claudeModelsOf } from "./models.js";
 import { PluginMenu } from "./plugin-menu.js";
 import type { KillOutcome, ToolMatch } from "./processes.js";
 import {
@@ -837,6 +838,8 @@ export class Conversation {
   readonly #onLimits: ((reading: LimitsReading) => void) | undefined;
   /** The session's commands as `h_` menu entries changed (session-commands.ts). */
   readonly #onMenu: ((menu: readonly MenuEntry[]) => void) | undefined;
+  /** Claude's models, from the same `initialize` answer as the commands (models.ts). */
+  readonly #onModels: ((models: string[]) => void) | undefined;
   /** The session's commands and skills, by menu name, once claude has listed them. */
   #commands: CommandTable | undefined;
   /** An `initialize` request for the commands is out, by its id. */
@@ -871,6 +874,8 @@ export class Conversation {
        * reports the menu whenever it changes.
        */
       onMenu?: (menu: readonly MenuEntry[]) => void;
+      /** Claude Code listed its models (the `initialize` answer's `models`). */
+      onModels?: (models: string[]) => void;
       /**
        * The commands and skills the menu offers, by Claude Code's names, in order
        * (`commands.menu`); none without it. Typed, every one works.
@@ -881,6 +886,7 @@ export class Conversation {
     this.#deps = deps;
     this.#onLimits = options.onLimits;
     this.#onMenu = options.onMenu;
+    this.#onModels = options.onModels;
     this.#menuList = options.menu ?? [];
     const cli = deps.plugins;
     if (cli !== undefined) {
@@ -1489,12 +1495,24 @@ export class Conversation {
    * answer counts.
    */
   #askCommands(): void {
-    if (this.#onMenu === undefined || this.#write === undefined) {
+    if ((this.#onMenu === undefined && this.#onModels === undefined) || this.#write === undefined) {
       return;
     }
     const requestId = `${COMMANDS_REQUEST}${this.#nextRequest++}`;
     this.#commandsRequest = requestId;
     this.#write(commandsRequestLine(requestId));
+  }
+
+  /**
+   * Asks claude again for what its `initialize` answer lists (commands and
+   * models), when it runs: the model list's daily refresh.
+   */
+  askAgain(): boolean {
+    if (this.#write === undefined) {
+      return false;
+    }
+    this.#askCommands();
+    return true;
   }
 
   /** claude's answer to a control request of the wrapper's: the commands, when asked. */
@@ -1505,6 +1523,13 @@ export class Conversation {
       return;
     }
     this.#commandsRequest = undefined;
+    const models = claudeModelsOf(record);
+    if (models !== undefined && models.length > 0) {
+      this.#onModels?.(models);
+    }
+    if (this.#onMenu === undefined) {
+      return;
+    }
     const commands = commandsOf(record);
     if (commands === undefined) {
       this.#deps.log(

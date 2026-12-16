@@ -354,7 +354,7 @@ describe("spawnRecordsOf", () => {
     expect(spawnRecordsOf(undefined)).toEqual([]);
   });
 
-  it("keeps an extension's record, its label and its model", () => {
+  it("keeps an extension's record, its label, its model and its provider", () => {
     expect(
       spawnRecordsOf([
         {
@@ -364,7 +364,8 @@ describe("spawnRecordsOf", () => {
           created: true,
           extension: { name: "github", kept: { path: "/w/a" } },
           label: "worktree on feat/1",
-          model: "opus",
+          model: "gpt-6",
+          provider: "codex",
         },
         {
           name: "b",
@@ -372,6 +373,7 @@ describe("spawnRecordsOf", () => {
           lifetime: "transient",
           extension: { name: "Bad Name", kept: {} },
           model: "rm -rf",
+          provider: "elsewhere",
         },
       ]),
     ).toEqual([
@@ -383,7 +385,8 @@ describe("spawnRecordsOf", () => {
         at: "",
         extension: { name: "github", kept: { path: "/w/a" } },
         label: "worktree on feat/1",
-        model: "opus",
+        model: "gpt-6",
+        provider: "codex",
       },
       { name: "b", cwd: "/w/b", lifetime: "transient", created: false, at: "" },
     ]);
