@@ -22,7 +22,10 @@ what a sandbox may and may not do is in [Security](security.md#creators-and-sand
    configured for, with the App the profile or the creator names (`github-app:`) installed on it.
 4. **Restart the switchboard.** It makes the profile's socket (`socket:` on the profile, or a
    default in its runtime folder) and listens on it.
-5. **Start the runner** with that socket, as below.
+5. **Start the runner** with that socket, as below: one for the profile, or one per creator.
+6. **Ask the creators to open their private chat with the bot** (send it anything, or press
+   Start). Until a creator does, the bot can't message them, and their session's terminal is
+   yours (see [Before a creator connects](#before-a-creator-connects)).
 
 ## The runner
 
@@ -36,10 +39,14 @@ sandbox: playground # the profile it hosts
 bot: my_bot # the bot; needed over ssh
 socket: /run/teleclaude/playground.sock # the profile's socket
 workspace: /workspace # a folder per creator under it; default ./workspace
+creator: 2001 # optional: run only this creator's session (a runner per creator)
+contents: /srv/settings/.teleclaude/contents # optional: work in worktrees of this checkout
+worktrees: /srv/settings/.teleclaude/contents.wt # optional: where they go; this is the default
 claude: claude # optional: the harness's executable
 ```
 
-Or the same as arguments: `teleclaude run --sandbox playground --socket <path> --workspace <dir>`.
+Or the same as arguments: `teleclaude run --sandbox playground --socket <path> --workspace <dir>
+[--creator <id>]`.
 On the switchboard's own host, without a socket, the runner takes the profile's socket from the
 bot's config. A runner on another host reaches the switchboard over ssh instead of a socket:
 
@@ -56,21 +63,59 @@ The profile says the rest: the runner takes no claude arguments, roles or `--cod
 - **Workspaces:** `<workspace>/<creator id>/` for each creator (`<workspace>/profile/` for a
   `per: profile` profile), with `work/` (the session's working folder and its repositories),
   `claude/` (the harness's settings and transcripts, `CLAUDE_CONFIG_DIR`) and the runner's state.
-  Nothing of yours is read from the runner's home.
+  Nothing of yours is read from the runner's home. With `contents:`, the working folder is a
+  worktree instead ([below](#a-shared-contents-checkout)).
 - **Repositories:** the profile's and the creator's repositories are cloned into `work/<name>` at
   the first start and fetched at every later one. Git asks `teleclaude git-credential` for tokens,
   over the profile's socket: the switchboard mints them only for those repositories, with the
   creator's or the profile's App. Commits are made as the creator's name.
 - **Models:** sessions start on the profile's `model`. With `models:`, a session that reports
-  another model is stopped and the runner logs why (until its profile is fixed); creators can't switch models (they have no
-  `/model`).
+  another model is stopped, and not started again until its runner restarts. The creator is told
+  in their chat which model it was and that you set the list; you're told too, with the list.
+  Creators can't switch models (they have no `/model`).
 - **Permissions:** with `container: true`, sessions run with `bypassPermissions` (the container is
   the boundary; the harness refuses that as root, so the image runs as an ordinary user). Without
   it, the harness's own sandbox is on, and permission prompts come to your DM with Allow and Deny.
 - **Answers:** sessions answer with the teleclaude tools, in the creator's chat and the profile's
-  chats; they have no terminal in your chat.
+  chats; they have no terminal in your chat (but [before a creator connects](#before-a-creator-connects)).
+- **Apps:** `app_publish` works from a sandbox: the folder goes as contents (each file uploaded
+  over the profile's socket), and the switchboard unpacks it into a private temporary folder and
+  publishes it from there, always with `sandbox` isolation and access no wider than the profile's
+  chats and creators. Dot files and dot folders are left out, as in any publish.
 
-Only one runner may hold a profile at a time: a second one is refused until the first stops.
+### One runner per creator
+
+A runner holds the whole profile, or one creator of a `per: creator` profile (`--creator <id>`,
+or `creator:` in its config), so each creator can have a container of their own. One runner at a
+time for each creator; a whole-profile runner and per-creator runners exclude each other, so a
+second one is refused until the first stops. A per-creator runner is told of its creator alone,
+and asks tokens and names sessions for them alone.
+
+## Before a creator connects
+
+A bot can message only people who opened their private chat with it. Until a creator has, their
+session's terminal is yours: a topic in your DM named after the session and marked "<creator>
+not connected yet". Your messages there are your instructions, so you can check the session is
+alive and try it out; what it posts without naming a chat goes there.
+
+When the creator first writes to the bot in private (or presses Start), the terminal moves to
+them, and you're told once. The topic stays yours only with `owner-terminal: true` on the
+profile; otherwise it is marked as moved, and your messages there no longer reach the session.
+Requests that need you (escalations, permission prompts) come to you as before.
+
+## Health
+
+The `sessions` tool and `/teleclaude status` list every sandbox session the config expects: one
+per creator of a `per: creator` profile, one for a `per: profile` profile. For each:
+
+- its profile and creator, and whether the creator has connected;
+- whether its runner has claimed it, and whether the session is attached;
+- the model its harness reported, and a model it was stopped for;
+- when it was last active: its last message in, its last message out, its last finished turn;
+- how often its runner restarted it.
+
+A session no runner has claimed, or whose runner has no live session for it, is marked
+**missing**, so you can see at a glance that they are all alive.
 
 ## In a container
 
@@ -83,25 +128,67 @@ docker build -f Dockerfile.sandbox -t teleclaude-sandbox .
 ```
 
 The container mounts the profile's socket and a workspace, and nothing else of yours.
-[`examples/sandbox/`](../examples/sandbox/) has a compose file and the runner's config:
+[`examples/sandbox/`](../examples/sandbox/) has a compose file and the runners' configs: one
+service per creator, each with a workspace of its own.
 
 ```yaml
 services:
-  playground:
+  playground-2001:
     image: teleclaude-sandbox
     restart: unless-stopped
     user: "1000:1000" # the socket's owner, or a group with access to it
+    command: ["--config", "/etc/teleclaude/runner.yaml", "--creator", "2001"]
     volumes:
       - /run/teleclaude/playground.sock:/run/teleclaude/playground.sock
       - ./runner.yaml:/etc/teleclaude/runner.yaml:ro
-      - ./workspace:/workspace
+      - ./workspace/2001:/workspace
     environment:
       HOME: /workspace
+  playground-2002:
+    # the same, with 2002
 ```
 
 The socket is yours, mode `0600`: run the container as your uid, or make the socket reachable to
 the container's user some other way. The container's network is open unless you close it; it
 reaches the switchboard only through the socket.
+
+## A shared contents checkout
+
+A runner can give each creator a git worktree of one contents checkout, instead of clones of its
+own: set `contents:` in its config. A creator's working folder is then
+`<contents>/../<name>.wt/<creator id>` (or `<worktrees>/<creator id>`), on the branch
+`<creator id>/main`, made from the checkout's current commit the first time. A worktree that is
+already there is kept, so you can make them yourself on the host:
+
+```sh
+git -C /srv/settings/.teleclaude/contents worktree add -b 2001/main \
+  /srv/settings/.teleclaude/contents.wt/2001
+```
+
+The intended layout: your bot's settings repository checked out where your own session works,
+the shared contents checked out under its `.teleclaude/contents`, and the creators' sessions in
+worktrees beside it. The profile's and the creator's `repos:` are then cloned beside the worktree
+(`<workspace>/<creator id>/repos/`) and added to the session. Git in the session takes its
+credential helper and the creator's name from its environment, so nothing is written into the
+configuration the worktrees share. For pushes, the contents repository must be one of the
+profile's `repos:`, with its App installed on it.
+
+**In a container**, mount only the creator's worktree and the git folder it points at, never the
+settings checkout. A worktree's `.git` is a file that names its git folder by absolute path
+(`gitdir: <contents>/.git/worktrees/<creator id>`), which in turn names the shared one
+(`<contents>/.git`); so mount both at the same paths as on the host:
+
+```yaml
+volumes:
+  - /srv/settings/.teleclaude/contents/.git:/srv/settings/.teleclaude/contents/.git
+  - /srv/settings/.teleclaude/contents.wt/2001:/srv/settings/.teleclaude/contents.wt/2001
+```
+
+and give the runner `contents: /srv/settings/.teleclaude/contents` (only its `.git` is there; the
+runner needs it only to add a missing worktree). The git folder holds every branch and object of
+the contents, so the session can read the other creators' branches and move their refs; what
+reaches GitHub is still up to each creator's App. Keep the own-clone mode (no `contents:`) where
+creators must not see each other's work.
 
 ## Other clients on the socket
 
@@ -116,6 +203,5 @@ name.
 
 ## Not yet
 
-Escalation, the daily digest and transcripts for you (step 3 of the design), app quotas and
-per-profile prefixes (step 4), and publishing apps from a sandbox (it can't name a folder, and the
-contents form isn't built yet) come later.
+Escalation, the daily digest and transcripts for you (step 3 of the design), and app quotas and
+per-profile prefixes (step 4) come later.
