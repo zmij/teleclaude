@@ -13,7 +13,9 @@ import type {
   RunnerExtensionDefinition,
   RunnerFacts,
 } from "../runner-sdk/index.js";
+import { ChannelError } from "../shared/extension-channel.js";
 import { MAX_FOLDER_SPEC, type RunnerExtensionInfo, SPAWN_EXTENSION } from "../shared/spawn.js";
+import type { PartChannelSdk, RunnerPartChannel } from "./part-channel.js";
 
 /** An extension's section of the runner config. */
 export interface RunnerExtensionSection {
@@ -31,6 +33,8 @@ export interface RunnerExtensionsDeps {
   sections: ReadonlyMap<string, RunnerExtensionSection>;
   runner: RunnerFacts;
   busy: () => BusyEntry[];
+  /** The channel to the parts' switchboard parts (none: every head call fails with no-head). */
+  channel?: RunnerPartChannel;
   log: (line: string) => void;
   debug: (line: string) => void;
 }
@@ -106,7 +110,9 @@ export class RunnerExtensions {
               baseDir: section.baseDir,
             });
       const active: Active = { definition };
+      const channel = this.#deps.channel?.sdkFor(name) ?? offChannel(name);
       await definition.activate({
+        ...channel,
         name,
         config,
         log: extensionLog(name, log, debug),
@@ -125,6 +131,7 @@ export class RunnerExtensions {
       log(`extension ${name} is on (runner part ${definition.version})`);
     } catch (error) {
       const message = (error as Error).message;
+      this.#deps.channel?.forget(name);
       this.#failed.set(name, message);
       log(`extension ${name} is off: ${message}`);
     }
@@ -141,6 +148,13 @@ export class RunnerExtensions {
   /** The parts that could not start, with why. */
   get failed(): ReadonlyMap<string, string> {
     return this.#failed;
+  }
+
+  /** The folder providers of the parts that run, by extension. */
+  providers(): [string, FolderProvider][] {
+    return [...this.#active].flatMap(([name, active]) =>
+      active.provider === undefined ? [] : [[name, active.provider] as [string, FolderProvider]],
+    );
   }
 
   /** An extension's folder provider, when it runs and offers one. */
@@ -185,4 +199,17 @@ export class RunnerExtensions {
     }
     this.#active.clear();
   }
+}
+
+/** A part's channel when the runner has none: calls fail, events go nowhere. */
+function offChannel(name: string): PartChannelSdk {
+  return {
+    head: {
+      call: () =>
+        Promise.reject(new ChannelError("no-head", `${name}: no channel to the switchboard`)),
+      emit: () => {},
+    },
+    methods: { register: () => {} },
+    on: () => {},
+  };
 }

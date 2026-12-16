@@ -212,6 +212,7 @@ import {
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
+import { type ChannelLink, type HeadSide, peerLinks, RunnerChannel } from "./runner-channel.js";
 import { describeCandidates, type PeerTarget, resolvePeer } from "./session-messages.js";
 import {
   decideRoute,
@@ -221,6 +222,7 @@ import {
   widgetTargetSetting,
 } from "./session-routing.js";
 import type { IdentityClaim, IdentityDetails, SessionEnd, StoredRoles } from "./session-store.js";
+import { type QueryLink, SpawnQueries } from "./spawn-query.js";
 import type { SwitchboardTelemetry } from "./telemetry.js";
 import { Transfers } from "./transfers.js";
 import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
@@ -445,6 +447,12 @@ export interface SwitchboardServerOptions {
   meter?: (sessionId: string, label: string | undefined, meter: Meter, message: boolean) => void;
   /** The bot's token roll-up for `usage` requests. */
   usage?: (range: UsageRange, by: UsageBy) => UsageReport;
+  /**
+   * The extensions' switchboard parts, for the channel to their runner parts
+   * (docs/design/runner-extensions.md#the-switchboard-part-and-its-runner-parts),
+   * and the bot's name they speak as.
+   */
+  parts?: { bot: string; head: () => HeadSide | undefined };
   /** The bot's extensions (docs/design/extensions.md): what they offer sessions. */
   extensions?: {
     list: () => ExtensionsResult;
@@ -1355,6 +1363,18 @@ export class SwitchboardServer {
       settle: (answer: { started?: Omit<SpawnResult, "runner">; error?: string }) => void;
     }
   >();
+  /** The channel between extensions' switchboard parts and their runner parts. */
+  readonly #channel = new RunnerChannel({
+    bot: () => this.#options.parts?.bot ?? "",
+    links: () => this.#channelLinks(),
+    write: (connection, event) => this.#write(connection, { type: "event", event }),
+    head: () => this.#options.parts?.head(),
+    log: (line) => this.#log(line),
+  });
+  /** The spawn form's queries to runners (the choices exchange). */
+  readonly #queries = new SpawnQueries({
+    write: (connection, event) => this.#write(connection, { type: "event", event }),
+  });
   /** The last delivery queued per `pick` role and chat, so its messages keep their order. */
   readonly #pickOrder = new Map<string, Promise<void>>();
   /** Per `pick` role, the misconfiguration the owner was last told about (cleared once a pick works). */
@@ -4973,6 +4993,8 @@ export class SwitchboardServer {
           pending.settle({ error: "the runner disconnected before it answered" });
         }
       }
+      this.#channel.closed(connection);
+      this.#queries.closed(connection);
       for (const [hosted, runner] of this.#runners) {
         if (runner.connection === connection) {
           this.#runners.delete(hosted);
@@ -6016,6 +6038,58 @@ export class SwitchboardServer {
       case "spawn":
         await this.#spawn(connection, request);
         return;
+      case "part-call": {
+        // Answered when the switchboard part has: the link's other requests go on meanwhile
+        // (the part may call this runner back, and its answer comes on this connection).
+        void this.#channel
+          .fromRunner(connection, sessionId, request)
+          .then((partCall) =>
+            this.#write(connection, { type: "response", id, ok: true, partCall }),
+          );
+        return;
+      }
+      case "part-call-answer": {
+        const answered = this.#channel.answer(
+          connection,
+          request.call,
+          request.error !== undefined
+            ? { error: request.error, code: request.code ?? "failed" }
+            : { result: request.result },
+        );
+        if (!answered) {
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            `call ${request.call} is not waiting for this runner's answer: unknown, answered, or too late`,
+          );
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "part-event": {
+        this.#channel.eventFromRunner(connection, sessionId, request);
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "spawn-query-answer": {
+        const answered = this.#queries.answer(connection, request.request, {
+          ...(request.answer !== undefined && { answer: request.answer }),
+          ...(request.error !== undefined && { error: request.error }),
+        });
+        if (!answered) {
+          this.#respond(
+            connection,
+            id,
+            "spawn-unknown",
+            `query ${request.request} is not waiting for this runner's answer: unknown, answered, or too late`,
+          );
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
       case "spawn-answer": {
         const pending = this.#spawnRequests.get(request.request);
         if (pending === undefined || pending.connection !== connection) {
@@ -7947,6 +8021,69 @@ export class SwitchboardServer {
           ? "no runner runs on this bot: only a runner (teleclaude) spawns sessions"
           : `more than one runner runs (${runners.map((runner) => runner.name).join(", ")}); send /spawn in the topic of the session whose runner should start it`,
     };
+  }
+
+  /** Who a connection is, for the channel's peers: its proven user and host, and owner or not. */
+  #peerFacts(connection: ConnectionId): { user: string; host: string; owner: boolean } {
+    const principal = this.#principalOf(connection);
+    if (principal.kind === "shared") {
+      return {
+        user: principal.user,
+        host: principal.host ?? this.#ownHost(),
+        owner: this.#isTrusted(principal),
+      };
+    }
+    return { user: this.#ownUser() ?? "", host: this.#ownHost(), owner: true };
+  }
+
+  /** The runners' links, in the order they linked, for the channel. */
+  #channelLinks(): ChannelLink[] {
+    return [...this.#runners].map(([hosted, runner]) => ({
+      connection: runner.connection,
+      hosted,
+      ...(this.#identities.get(hosted)?.id !== undefined && {
+        identity: this.#identities.get(hosted)?.id as string,
+      }),
+      name: runner.name,
+      ...this.#peerFacts(runner.connection),
+      extensions: runner.extensions ?? [],
+      ...(runner.busy !== undefined && {
+        instance: runner.busy.instance,
+        own: runner.busy.runner === runner.name,
+      }),
+    }));
+  }
+
+  /**
+   * The channel to extensions' runner parts (docs/design/runner-extensions.md):
+   * what the extension host hands its switchboard parts as `runners`.
+   */
+  get partChannel(): RunnerChannel {
+    return this.#channel;
+  }
+
+  /** The spawn form's queries to runners (docs/design/runner-extensions.md#the-choices-exchange). */
+  get spawnQueries(): SpawnQueries {
+    return this.#queries;
+  }
+
+  /**
+   * The runners a spawn query can go to, once per runner process (its own
+   * session's link when linked), in the order they linked.
+   */
+  spawnQueryLinks(): QueryLink[] {
+    const links = this.#channelLinks();
+    return peerLinks(links).map((link) => ({
+      connection: link.connection,
+      hosted: link.hosted,
+      ...(link.identity !== undefined && { identity: link.identity }),
+      name: link.name,
+      host: link.host,
+      user: link.user,
+      ...(this.#runners.get(link.hosted)?.spawnProtocol !== undefined && {
+        spawnProtocol: this.#runners.get(link.hosted)?.spawnProtocol as number,
+      }),
+    }));
   }
 
   /** The runner sessions, with their runners and identities: where a spawn can go. */

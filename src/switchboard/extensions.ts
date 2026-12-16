@@ -20,6 +20,8 @@ import {
   type ExtensionSdk,
   type ExtensionStatus,
   type ExtensionStorage,
+  type HelperAnswer,
+  type HelperAsk,
   type SendOptions,
   type SessionCommandDefinition,
   type SourceEvent,
@@ -32,10 +34,17 @@ import {
   type ToolResult,
 } from "../extension-sdk/index.js";
 import { type ExtensionSection, isReservedCommand } from "../shared/config.js";
+import {
+  CHANNEL_NAME,
+  ChannelError,
+  MAX_CHANNEL_TIMEOUT_MS,
+  type RunnerPeer,
+} from "../shared/extension-channel.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { SourceItemEvent } from "../shared/watch.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
+import type { HeadSide } from "./runner-channel.js";
 import type { InlineKeyboard } from "./telegram.js";
 
 /**
@@ -162,6 +171,23 @@ export interface ExtensionHostDeps {
   apps?: () => HostApps | undefined;
   /** The bundled extensions' manifests (default: none). */
   bundled?: ReadonlyMap<string, BundledManifest>;
+  /** The channel to the runner parts, once the switchboard serves (none: no runner parts). */
+  runners?: () => PartChannel | undefined;
+  /** Hands a task to the triage helper and waits for its answer (none: always refused). */
+  ask?: (extension: string, request: HelperAsk) => Promise<HelperAnswer>;
+}
+
+/** The channel to runner parts, as the host uses it (RunnerChannel). */
+export interface PartChannel {
+  peers(extension: string): RunnerPeer[];
+  call(
+    extension: string,
+    runner: string,
+    method: string,
+    input: unknown,
+    options?: { timeoutMs?: number },
+  ): Promise<unknown>;
+  emit(extension: string, event: string, data: unknown, to?: string): void;
 }
 
 /** A tool as the sessions see it. */
@@ -201,6 +227,9 @@ interface Loaded {
   telegramCommands: Map<string, TelegramCommandDefinition>;
   sessionCommands: Map<string, SessionCommandDefinition>;
   onPress?: (press: ButtonPress) => Promise<ButtonAnswer | undefined>;
+  /** What its runner parts may call, and the events it listens to from them. */
+  methods: Map<string, (input: unknown, from: RunnerPeer) => Promise<unknown>>;
+  listeners: Map<string, ((data: unknown, from: RunnerPeer) => void)[]>;
 }
 
 export class ExtensionHost {
@@ -235,6 +264,8 @@ export class ExtensionHost {
       skills: [],
       telegramCommands: new Map(),
       sessionCommands: new Map(),
+      methods: new Map(),
+      listeners: new Map(),
     };
     this.#loaded.set(section.name, loaded);
     try {
@@ -273,6 +304,8 @@ export class ExtensionHost {
       loaded.skills.length = 0;
       loaded.telegramCommands.clear();
       loaded.sessionCommands.clear();
+      loaded.methods.clear();
+      loaded.listeners.clear();
       delete loaded.onPress;
       delete loaded.status;
     }
@@ -449,6 +482,89 @@ export class ExtensionHost {
       },
       status: (report) => {
         loaded.status = report;
+      },
+      methods: {
+        register: (method, handler) => {
+          if (!CHANNEL_NAME.test(method)) {
+            throw new Error(`${name}: ${method} is not a method name (a-z, 0-9 and -)`);
+          }
+          unique(loaded.methods, method, "method");
+          loaded.methods.set(method, handler);
+        },
+      },
+      on: (event, handler) => {
+        if (!CHANNEL_NAME.test(event)) {
+          throw new Error(`${name}: ${event} is not an event name (a-z, 0-9 and -)`);
+        }
+        loaded.listeners.set(event, [...(loaded.listeners.get(event) ?? []), handler]);
+      },
+      runners: {
+        list: () => deps.runners?.()?.peers(name) ?? [],
+        call: async (runner, method, input, options) => {
+          const channel = deps.runners?.();
+          if (channel === undefined) {
+            throw new ChannelError("no-part", "no runner is attached");
+          }
+          if (!CHANNEL_NAME.test(method)) {
+            throw new ChannelError("unknown-method", `${method} is not a method name`);
+          }
+          return channel.call(name, runner, method, input, options);
+        },
+        emit: (event, data, to) => {
+          if (!CHANNEL_NAME.test(event)) {
+            throw new Error(`${name}: ${event} is not an event name (a-z, 0-9 and -)`);
+          }
+          deps.runners?.()?.emit(name, event, data, to);
+        },
+      },
+      helpers: {
+        ask: async (request) => {
+          if (deps.ask === undefined) {
+            throw new Error("this switchboard has no helpers to ask");
+          }
+          if (
+            !Number.isFinite(request.timeoutMs) ||
+            request.timeoutMs < 1000 ||
+            request.timeoutMs > MAX_CHANNEL_TIMEOUT_MS
+          ) {
+            throw new Error(`timeoutMs must be 1000 to ${MAX_CHANNEL_TIMEOUT_MS}`);
+          }
+          return deps.ask(name, request);
+        },
+      },
+    };
+  }
+
+  /**
+   * The switchboard parts as the channel reaches them: an extension that is
+   * on answers its runner parts' calls and hears their events.
+   */
+  partsHead(): HeadSide {
+    const on = (extension: string): Loaded | undefined => {
+      const loaded = this.#loaded.get(extension);
+      return loaded?.error === undefined && loaded?.definition !== undefined ? loaded : undefined;
+    };
+    return {
+      has: (extension) => on(extension) !== undefined,
+      call: async (extension, method, input, from) => {
+        const handler = on(extension)?.methods.get(method);
+        if (handler === undefined) {
+          throw new ChannelError("unknown-method", `${extension} has no method ${method}`);
+        }
+        return handler(input, from);
+      },
+      event: (extension, event, data, from) => {
+        for (const handler of on(extension)?.listeners.get(event) ?? []) {
+          try {
+            handler(data, from);
+          } catch (error) {
+            this.#deps.events.warn("extension.event_failed", "an extension's event handler threw", {
+              extension,
+              event,
+              error: (error as Error).message,
+            });
+          }
+        }
       },
     };
   }

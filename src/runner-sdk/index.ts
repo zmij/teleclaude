@@ -17,14 +17,21 @@
  */
 
 import type { ConfigPlace, ExtensionLog } from "../extension-sdk/index.js";
+import type { HeadPeer } from "../shared/extension-channel.js";
 
 export type { ConfigPlace, ExtensionLog, LogAttributes } from "../extension-sdk/index.js";
+export {
+  CHANNEL_ERRORS,
+  ChannelError,
+  type ChannelErrorCode,
+  type HeadPeer,
+} from "../shared/extension-channel.js";
 
 /** An extension's runner part: its name, how it reads its section, and what it does when on. */
 export interface RunnerExtensionDefinition<C = unknown> {
   /** The extension's, as its head names it: one name on both sides. */
   name: string;
-  /** Its runner protocol, for the head (step 2 of the design checks it). */
+  /** Its runner protocol: its switchboard part sees it in `runners.list()`. */
   version: number;
   /**
    * Validates the extension's section of the runner config (as written, YAML
@@ -51,6 +58,8 @@ export interface RunnerFacts {
   host: string;
   /** The OS user it runs as. */
   user: string;
+  /** The bot its links go to: whose switchboard parts `head` reaches. */
+  bot: string;
 }
 
 /** A folder a session runs in now. */
@@ -77,8 +86,25 @@ export interface RunnerExtensionSdk<C = unknown> {
    */
   busy: () => BusyEntry[];
   folders: { provide: (provider: FolderProvider) => void };
-  // Step 2 of the design adds the channel to the extension's head here: `head` (call, emit),
-  // `methods.register` and `on`. Nothing in step 1 talks to the head.
+  /**
+   * The extension's switchboard part on the runner's bot
+   * (docs/design/runner-extensions.md#the-switchboard-part-and-its-runner-parts).
+   * `call` resolves its method's result or rejects with a ChannelError:
+   * `no-head` (the extension is off on the bot, the switchboard is older, or
+   * the runner is not linked now), `unknown-method`, `timeout` (10 s by
+   * default, at most 60 s), `busy`. `emit` is best effort. What comes back is
+   * untrusted input: check it before acting on it.
+   */
+  head: {
+    call: (method: string, input: unknown, options?: { timeoutMs?: number }) => Promise<unknown>;
+    emit: (event: string, data: unknown) => void;
+  };
+  /** What the switchboard part may call; a handler's input is untrusted JSON. */
+  methods: {
+    register: (name: string, handler: (input: unknown, from: HeadPeer) => Promise<unknown>) => void;
+  };
+  /** Events the switchboard part sends (best effort, never answered). */
+  on: (event: string, handler: (data: unknown, from: HeadPeer) => void) => void;
 }
 
 /** How a folder stands, for cleanup. */
@@ -172,10 +198,14 @@ export interface FolderProvider {
   offer: () => Promise<FolderOffer | undefined>;
   /** A page of one option's list. */
   list: (option: string, page: { offset: number; limit: number }) => Promise<ChoicePage>;
-  /** A pick or a typed value made into a spec; or why not. */
+  /**
+   * A pick or a typed value made into a spec; or why not. `edit` is the
+   * owner's typed value for a `Resolved.edit` made before (a branch), as
+   * untrusted as any typed value.
+   */
   resolve: (
     option: string,
-    input: { id?: string; text?: string },
+    input: { id?: string; text?: string; edit?: string },
   ) => Promise<Resolved | { error: string }>;
   /** Makes the folder for a spawn; the spec is checked again here. */
   prepare: (spec: unknown, spawn: { name: string; root: string }) => Promise<PreparedFolder>;
