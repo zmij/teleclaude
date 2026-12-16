@@ -73,7 +73,8 @@ and report the real results.
   mod (`hooks/register.ts`), which runs inside Claude Code without Node and drives `dist/bridge.mjs`
   and `dist/ctl.mjs`. Check it with `claude plugin validate .`; it is not covered by `pnpm typecheck`.
   The marketplace entry installs from the `release` branch, which `.github/workflows/release.yml`
-  publishes from `master` (via `scripts/assemble-release.mjs`); never edit that branch by hand.
+  publishes from `master` (via `scripts/assemble-release.mjs`) when it is run by hand, not on
+  every merge; never edit that branch by hand.
   To try a checkout, `pnpm build` and run Claude Code with `--plugin-dir .` (or
   `CLAUDE_CODE_PLUGIN_DIRS`).
 - `skills/telegram/` — the skill shipped with the plugin: how a session uses the tools.
