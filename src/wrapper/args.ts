@@ -6,6 +6,7 @@ import type { GithubAppArgs } from "./github-app.js";
 import { ownedFlag } from "./harness-args.js";
 import { PROXY_ACTIONS, type ProxyAction } from "./proxy.js";
 import { SERVICE_ACTIONS, type ServiceAction, type ServiceArgs } from "./service.js";
+import type { SettingsArgs } from "./settings.js";
 import type { JoinArgs, ShareArgs } from "./share.js";
 
 export const USAGE = `Usage:
@@ -40,6 +41,11 @@ export const USAGE = `Usage:
       tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
   teleclaude github-app status --flow <id> [--bot <name>]
       Where a started flow is.
+  teleclaude settings [save] [--bot <name>] [--yes]
+      The bot's runtime settings (set by its tools and Telegram commands) that
+      override its config, next to what the config says; save writes them into
+      the config (comments kept, a backup first) and clears them, after asking
+      (--yes: without asking).
   teleclaude service install|list|status|restart|uninstall ...
       Run a session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS); teleclaude service --help tells more.
@@ -142,6 +148,7 @@ export type Parsed =
   | { kind: "git-credential"; credential: CredentialArgs }
   | { kind: "github-token"; credential: CredentialArgs }
   | { kind: "github-app"; githubApp: GithubAppArgs }
+  | { kind: "settings"; settings: SettingsArgs }
   | { kind: "service"; service: ServiceArgs }
   | { kind: "proxy"; action: ProxyAction; dryRun: boolean };
 
@@ -276,6 +283,44 @@ function parseGithubAppArgs(rest: readonly string[]): Parsed {
     return { kind: "error", message: "github-app status: --flow names the flow" };
   }
   return { kind: "github-app", githubApp: args };
+}
+
+/** `settings [save] [--bot <name>] [--yes]`. */
+function parseSettingsArgs(rest: readonly string[]): Parsed {
+  const args: SettingsArgs = { action: "list" };
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index] as string;
+    if (arg === "save" && index === 0) {
+      args.action = "save";
+      continue;
+    }
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    if (arg === "--yes" || arg === "-y") {
+      args.yes = true;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== "--bot") {
+      return {
+        kind: "error",
+        message: arg.startsWith("-")
+          ? `settings: unknown option "${arg}"`
+          : `settings: unexpected "${arg}" (settings takes save, or nothing)`,
+      };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === undefined || value === "") {
+      return { kind: "error", message: "settings: --bot needs a value" };
+    }
+    args.bot = value;
+  }
+  if (args.yes === true && args.action !== "save") {
+    return { kind: "error", message: "settings: --yes is save's" };
+  }
+  return { kind: "settings", settings: args };
 }
 
 /** `service <action> [name] [options] [-- claude arguments]`. */
@@ -433,6 +478,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "github-app") {
     return parseGithubAppArgs(rest);
+  }
+  if (command === "settings") {
+    return parseSettingsArgs(rest);
   }
   if (command === "proxy") {
     return parseProxyArgs(rest);

@@ -1,0 +1,418 @@
+/**
+ * Runtime settings and `settings save` (docs/configuration.md#saving-runtime-settings).
+ *
+ * The owner changes some of the bot's settings at runtime, kept in its store,
+ * and those win over the config: the group watch (`all_watch`, the store's
+ * `all_watches`, over `watch: all:`) and budget alerts (`/budget_alert`, the
+ * store's `bot_settings`, over `budget-alert`). This lists them next to what
+ * the config says, and saves them: writes them into the owner's config (its
+ * comments and layout kept, a backup first, read back and put back when it
+ * doesn't load; src/shared/config-edit.ts), then drops them from the store
+ * and takes the written values as the config in force, so the config alone
+ * decides. Not state (what the owner was already told) and not what a session
+ * sets and re-sends itself (tag watches, delegation, widget handlers).
+ *
+ * Only the sidecar's own OS user's config is written, and only the bot's own
+ * section of it (or the bot's settings file, for a key kept there).
+ */
+
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { type Document, isMap, isScalar, YAMLMap } from "yaml";
+import {
+  type BotConfig,
+  botSettingsFile,
+  ENVIRONMENT_SECTIONS,
+  parseConfig,
+} from "../shared/config.js";
+import {
+  ConfigEditError,
+  documentText,
+  readConfigDocument,
+  replaceFile,
+  writeConfigEdit,
+} from "../shared/config-edit.js";
+import type { SettingsOverride, SettingsReport } from "../shared/settings.js";
+import type { AllWatch } from "./all-watch.js";
+
+/** One runtime setting that differs from the config, as saved. */
+export type RuntimeOverride =
+  | { kind: "all-watch"; chatId: number; watched: boolean }
+  | { kind: "budget-alert"; on: boolean };
+
+/** The budget alert setting: the config's value in force, and the owner's choice. */
+export interface BudgetAlertSetting {
+  configured(): boolean;
+  /** The config was written: its value in force now. */
+  adoptConfig(on: boolean): void;
+  override(): boolean | undefined;
+  clear(): void;
+}
+
+export interface RuntimeSettingsDeps {
+  bot: Pick<BotConfig, "name" | "configName" | "environment" | "managedBy">;
+  /** The owner's config file (config.yaml). */
+  configFile: string;
+  allWatch: AllWatch;
+  budgetAlert: BudgetAlertSetting;
+  /** A group's title, when known. */
+  groupTitle?: (chatId: number) => string | undefined;
+  now?: () => number;
+  /** Reads a file back after writing it (tests make it fail). */
+  readBack?: (file: string) => Promise<string>;
+  log?: (line: string) => void;
+}
+
+/** The top-level keys of a bot's section the overrides are written to. */
+const KEYS = { "all-watch": "watch", "budget-alert": "budget-alert" } as const;
+
+export class RuntimeSettings {
+  readonly #deps: RuntimeSettingsDeps;
+  /** Saves, one at a time. */
+  #queue: Promise<unknown> = Promise.resolve();
+
+  constructor(deps: RuntimeSettingsDeps) {
+    this.#deps = deps;
+  }
+
+  /** The runtime settings that differ from the config, the group watch first. */
+  overrides(): RuntimeOverride[] {
+    const { allWatch, budgetAlert } = this.#deps;
+    const configured = new Set(allWatch.configured());
+    const overrides: RuntimeOverride[] = allWatch
+      .changes()
+      .filter((change) => configured.has(change.chatId) !== change.watched)
+      .map((change) => ({ kind: "all-watch", chatId: change.chatId, watched: change.watched }));
+    const on = budgetAlert.override();
+    if (on !== undefined && on !== budgetAlert.configured()) {
+      overrides.push({ kind: "budget-alert", on });
+    }
+    return overrides;
+  }
+
+  /** The overrides next to the config's values, and where a save writes them. */
+  async report(): Promise<SettingsReport> {
+    const overrides = this.overrides();
+    const report: SettingsReport = {
+      overrides: overrides.map((override) => this.#describe(override)),
+      fingerprint: fingerprint(overrides),
+      files: [],
+    };
+    if (overrides.length === 0) {
+      return report;
+    }
+    try {
+      const plan = await this.#plan(overrides);
+      report.files = plan.map((edit) => edit.file);
+    } catch (error) {
+      report.cannotSave = (error as Error).message;
+    }
+    return report;
+  }
+
+  /**
+   * Writes the overrides into the config and drops them from the store. The
+   * fingerprint is the one the owner saw: when the overrides changed since,
+   * nothing is written and a ConfigEditError says so.
+   */
+  save(expected: string): Promise<SettingsReport> {
+    const run = this.#queue.then(() => this.#save(expected));
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  async #save(expected: string): Promise<SettingsReport> {
+    const overrides = this.overrides();
+    if (fingerprint(overrides) !== expected) {
+      throw new ConfigEditError("the runtime settings changed since they were shown; look again");
+    }
+    if (overrides.length === 0) {
+      return { overrides: [], fingerprint: expected, files: [], saved: { files: [], backups: [] } };
+    }
+    const plan = await this.#plan(overrides);
+    // The new texts, checked together before anything is written.
+    this.#check(plan.find((edit) => edit.file === this.#deps.configFile)?.text, plan, overrides);
+    const described = overrides.map((override) => this.#describe(override));
+    const written: Edit[] = [];
+    const backups: string[] = [];
+    try {
+      for (const edit of plan) {
+        backups.push(
+          await writeConfigEdit({
+            file: edit.file,
+            original: edit.original,
+            mode: edit.mode,
+            text: edit.text,
+            // Read back: the whole config loads, with this file as written.
+            check: (text) => {
+              if (edit.file === this.#deps.configFile) {
+                this.#loadBot(text, undefined);
+              } else {
+                this.#loadBot(undefined, { file: edit.file, text });
+              }
+            },
+            ...(this.#deps.now !== undefined && { now: this.#deps.now }),
+            ...(this.#deps.readBack !== undefined && { readBack: this.#deps.readBack }),
+          }),
+        );
+        written.push(edit);
+      }
+    } catch (error) {
+      await this.#restore(written);
+      throw error;
+    }
+    let bot: BotConfig;
+    try {
+      bot = this.#loadBot(await readFile(this.#deps.configFile, "utf8"), undefined);
+      verify(bot, overrides);
+    } catch (error) {
+      await this.#restore(written);
+      throw new ConfigEditError(
+        `${(error as Error).message}; the config was put back from ${backups.join(", ")}`,
+      );
+    }
+    // The config decides now: what it says is in force, and the overrides go.
+    const { allWatch, budgetAlert } = this.#deps;
+    if (overrides.some((override) => override.kind === "all-watch")) {
+      allWatch.adoptConfig(bot.watch?.all ?? []);
+    }
+    if (overrides.some((override) => override.kind === "budget-alert")) {
+      budgetAlert.adoptConfig(bot.budgetAlert === true);
+      budgetAlert.clear();
+    }
+    this.#deps.log?.(
+      `settings saved to ${plan.map((edit) => edit.file).join(", ")}: ${overrides.length} runtime setting(s)`,
+    );
+    return {
+      overrides: described,
+      fingerprint: expected,
+      files: plan.map((edit) => edit.file),
+      saved: { files: plan.map((edit) => edit.file), backups },
+    };
+  }
+
+  async #restore(written: readonly Edit[]): Promise<void> {
+    for (const edit of written) {
+      try {
+        await replaceFile(edit.file, edit.original, edit.mode);
+      } catch (error) {
+        this.#deps.log?.(`putting ${edit.file} back failed: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  #describe(override: RuntimeOverride): SettingsOverride {
+    if (override.kind === "budget-alert") {
+      return {
+        setting: "budget-alert",
+        by: "/budget_alert",
+        config: String(this.#deps.budgetAlert.configured()),
+        runtime: String(override.on),
+      };
+    }
+    const title = this.#deps.groupTitle?.(override.chatId);
+    const configured = this.#deps.allWatch.configured().includes(override.chatId);
+    return {
+      setting: `watch.all.${override.chatId}`,
+      by: "all_watch",
+      ...(title !== undefined && { title }),
+      config: configured ? "true" : "not set",
+      runtime: String(override.watched),
+    };
+  }
+
+  /** The bot's section path in config.yaml. */
+  #section(): [string, string] {
+    const { bot } = this.#deps;
+    if (bot.managedBy !== undefined) {
+      throw new ConfigEditError(
+        `${bot.name} is managed by ${bot.managedBy} (managed-bots.yaml), with no section of its own in the config`,
+      );
+    }
+    const section = ENVIRONMENT_SECTIONS.find(([, env]) => env === bot.environment)?.[0];
+    if (section === undefined) {
+      throw new ConfigEditError(`${bot.name} has no section in the config`);
+    }
+    return [section, bot.configName];
+  }
+
+  /**
+   * The edits a save makes: the bot's section in config.yaml, and its
+   * settings file for a key kept there. Throws when they can't be made.
+   */
+  async #plan(overrides: readonly RuntimeOverride[]): Promise<Edit[]> {
+    const section = this.#section();
+    const configFile = this.#deps.configFile;
+    const config = await readConfigDocument(configFile);
+    const entry = config.doc.getIn(section, true);
+    if (!isMap(entry)) {
+      throw new ConfigEditError(`${section.join(".")} isn't in ${configFile}`);
+    }
+    let settings: (Awaited<ReturnType<typeof readConfigDocument>> & { file: string }) | undefined;
+    const settingsFile = botSettingsFile(entry.toJSON(), section.join("."), configFile);
+    if (settingsFile !== undefined) {
+      settings = { file: settingsFile, ...(await readConfigDocument(settingsFile)) };
+    }
+    const edits = new Map<string, Edit>();
+    const target = (key: string): { edit: Edit; base: string[] } => {
+      const inSettings =
+        settings !== undefined && isMap(settings.doc.contents) && settings.doc.contents.has(key);
+      const source =
+        inSettings && settings !== undefined ? settings : { file: configFile, ...config };
+      let edit = edits.get(source.file);
+      if (edit === undefined) {
+        edit = {
+          file: source.file,
+          original: source.original,
+          mode: source.mode,
+          doc: source.doc,
+          text: "",
+        };
+        edits.set(source.file, edit);
+      }
+      return { edit, base: inSettings ? [] : [...section] };
+    };
+    for (const override of overrides) {
+      const { edit, base } = target(KEYS[override.kind]);
+      if (override.kind === "budget-alert") {
+        setScalar(edit.doc, [...base, "budget-alert"], override.on);
+      } else {
+        const all = mapAt(edit.doc, [...base, "watch", "all"]);
+        const pair = all.items.find(
+          (item) => isScalar(item.key) && Number(item.key.value) === override.chatId,
+        );
+        if (pair !== undefined && isScalar(pair.value)) {
+          pair.value.value = override.watched;
+        } else if (pair !== undefined) {
+          pair.value = edit.doc.createNode(override.watched);
+        } else {
+          all.add(edit.doc.createPair(override.chatId, override.watched));
+        }
+      }
+    }
+    for (const edit of edits.values()) {
+      edit.text = documentText(edit.doc);
+    }
+    // config.yaml first, then the settings file.
+    return [...edits.values()].sort(
+      (a, b) => Number(b.file === configFile) - Number(a.file === configFile),
+    );
+  }
+
+  /** Checks the planned texts load and say what the overrides say. */
+  #check(
+    configText: string | undefined,
+    plan: readonly Edit[],
+    overrides: readonly RuntimeOverride[],
+  ): void {
+    const settings = plan.find((edit) => edit.file !== this.#deps.configFile);
+    let bot: BotConfig;
+    try {
+      bot = this.#loadBot(configText, settings);
+    } catch (error) {
+      throw new ConfigEditError(`the config wouldn't load: ${(error as Error).message}`);
+    }
+    verify(bot, overrides);
+  }
+
+  /** The bot as the config would load it: from the given texts, else the files on disk. */
+  #loadBot(
+    configText: string | undefined,
+    settings: Pick<Edit, "file" | "text"> | undefined,
+  ): BotConfig {
+    const { configFile, bot: own } = this.#deps;
+    // Synchronous reads, as the config parser reads settings files.
+    const text = configText ?? readFileSyncUtf8(configFile);
+    const bots = parseConfig(text, configFile, undefined, {
+      readFile: (file) =>
+        settings !== undefined && file === settings.file ? settings.text : readFileSyncUtf8(file),
+    });
+    const invalid = bots.invalidBots?.get(own.name);
+    if (invalid !== undefined) {
+      throw new ConfigEditError(`the bot's section wouldn't load: ${invalid}`);
+    }
+    const bot = bots.bots.get(own.name);
+    if (bot === undefined) {
+      throw new ConfigEditError(`${own.name} isn't in the config`);
+    }
+    return bot;
+  }
+}
+
+/** A file a save writes. */
+interface Edit {
+  file: string;
+  original: string;
+  mode: number;
+  doc: Document.Parsed;
+  text: string;
+}
+
+/** Names a list of overrides: what the owner saw, so a save of something else is refused. */
+export function fingerprint(overrides: readonly RuntimeOverride[]): string {
+  return createHash("sha256").update(JSON.stringify(overrides)).digest("hex").slice(0, 16);
+}
+
+/** Throws unless the loaded bot says what each override says. */
+function verify(bot: BotConfig, overrides: readonly RuntimeOverride[]): void {
+  for (const override of overrides) {
+    const actual =
+      override.kind === "budget-alert"
+        ? bot.budgetAlert === true
+        : (bot.watch?.all ?? []).includes(override.chatId);
+    const wanted = override.kind === "budget-alert" ? override.on : override.watched;
+    if (actual !== wanted) {
+      const key =
+        override.kind === "budget-alert" ? "budget-alert" : `watch.all.${override.chatId}`;
+      throw new ConfigEditError(`the written config doesn't say ${key}: ${wanted}`);
+    }
+  }
+}
+
+/** Sets a scalar, in place when there is one (its comment stays). */
+function setScalar(doc: Document, keys: readonly string[], value: unknown): void {
+  const node = doc.getIn(keys, true);
+  if (isScalar(node)) {
+    node.value = value;
+  } else {
+    ensureParents(doc, keys.slice(0, -1));
+    doc.setIn(keys, value);
+  }
+}
+
+/** The map at `keys`, made when absent or empty (`~`); throws when something else is there. */
+function mapAt(doc: Document, keys: readonly string[]): YAMLMap {
+  ensureParents(doc, keys);
+  const node = doc.getIn(keys, true);
+  if (isMap(node)) {
+    if (node.flow === true && node.items.length === 0) {
+      // `all: {}`: written as a block, like the rest of the file.
+      node.flow = false;
+    }
+    return node;
+  }
+  if (node === undefined || (isScalar(node) && node.value === null)) {
+    const map = new YAMLMap();
+    doc.setIn(keys, map);
+    return map;
+  }
+  throw new ConfigEditError(`${keys.join(".")} isn't a map; fix it first`);
+}
+
+/** Makes the maps along `keys` (all but the last) where they are absent or `~`. */
+function ensureParents(doc: Document, keys: readonly string[]): void {
+  for (let length = 1; length < keys.length; length++) {
+    const at = keys.slice(0, length);
+    const node = doc.getIn(at, true);
+    if (node === undefined || (isScalar(node) && node.value === null)) {
+      doc.setIn(at, new YAMLMap());
+    } else if (!isMap(node)) {
+      throw new ConfigEditError(`${at.join(".")} isn't a map; fix it first`);
+    }
+  }
+}
+
+function readFileSyncUtf8(file: string): string {
+  return readFileSync(file, "utf8");
+}

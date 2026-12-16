@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import type { ExtensionButton } from "../../src/extension-sdk/index.js";
 import {
@@ -276,8 +276,9 @@ describe("AppCreator", () => {
     expect(app.state(started.flow)?.status).toBe("created");
     // Closed after use, and the form's file is gone.
     await expect(fetch(`${base}?state=${state}&code=local-code`)).rejects.toThrow();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(existsSync(started.file as string)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(started.file as string)).toBe(false), {
+      timeout: 5000,
+    });
   });
 
   it("local: times out, closing the listener", async () => {
@@ -285,8 +286,9 @@ describe("AppCreator", () => {
     const started = await app.start({ name: "slave", presets: [] });
     const form = await readFile(started.file as string, "utf8");
     const port = /127\.0\.0\.1:(\d+)/.exec(form.replaceAll("\\/", "/"))?.[1];
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(app.state(started.flow)).toEqual({ status: "expired" });
+    await vi.waitFor(() => expect(app.state(started.flow)).toEqual({ status: "expired" }), {
+      timeout: 5000,
+    });
     await expect(fetch(`http://127.0.0.1:${port}/created?state=x&code=y`)).rejects.toThrow();
   });
 
@@ -320,12 +322,13 @@ describe("AppCreator", () => {
     });
     const started = await app.start({ name: "slave", presets: [] });
     expect(started.mode).toBe("manual");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(files[0]?.file).toBe(started.file);
-    expect(told[0]?.text).toContain("poor way");
+    await vi.waitFor(() => expect(files[0]?.file).toBe(started.file), { timeout: 5000 });
+    await vi.waitFor(() => expect(told[0]?.text).toContain("poor way"), { timeout: 5000 });
     give({ bytes: Buffer.from(PEM), caption: " 42 ", deleted: true });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(app.state(started.flow)?.status).toBe("created");
+    // The key is written and checked with GitHub after this: wait for it, with a wide margin.
+    await vi.waitFor(() => expect(app.state(started.flow)?.status).toBe("created"), {
+      timeout: 5000,
+    });
     expect(github.requests[0]?.auth).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     expect(await readFile(path.join(dir, "keys", "slave.pem"), "utf8")).toBe(PEM);
     expect(everythingSaid()).not.toContain("PRIVATE KEY");
@@ -347,8 +350,9 @@ describe("AppCreator", () => {
       },
     });
     const started = await app.start({ name: "slave", presets: [] });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(app.state(started.flow)?.status).toBe("failed");
+    await vi.waitFor(() => expect(app.state(started.flow)?.status).toBe("failed"), {
+      timeout: 5000,
+    });
     expect(told.map((t) => t.text).join("\n")).toContain("delete it yourself");
     expect(existsSync(path.join(dir, "keys", "slave.pem"))).toBe(false);
   });

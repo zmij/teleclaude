@@ -147,6 +147,23 @@ describe("parseArgs", () => {
     expect(parseArgs(["run", "--bot"])).toMatchObject({ kind: "error" });
     expect(parseArgs(["run", "--stop-timeout", "soon"])).toMatchObject({ kind: "error" });
   });
+
+  it("parses settings and settings save, with --bot and --yes", () => {
+    expect(parseArgs(["settings"])).toEqual({ kind: "settings", settings: { action: "list" } });
+    expect(parseArgs(["settings", "--bot=my_bot"])).toEqual({
+      kind: "settings",
+      settings: { action: "list", bot: "my_bot" },
+    });
+    expect(parseArgs(["settings", "save", "--bot", "test:my_bot", "--yes"])).toEqual({
+      kind: "settings",
+      settings: { action: "save", bot: "test:my_bot", yes: true },
+    });
+    expect(parseArgs(["settings", "--help"])).toEqual({ kind: "help" });
+    expect(parseArgs(["settings", "--yes"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["settings", "load"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["settings", "save", "--force"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["settings", "--bot"])).toMatchObject({ kind: "error" });
+  });
 });
 
 describe("findOnPath", () => {

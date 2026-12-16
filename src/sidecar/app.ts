@@ -62,6 +62,7 @@ import { restartSidecar } from "../shared/restart.js";
 import { FRONT_DESK_ROLE, rolesText } from "../shared/roles.js";
 import { routeNames } from "../shared/routes.js";
 import { factLines } from "../shared/session-facts.js";
+import { formatSettingsReport } from "../shared/settings.js";
 import { SPAWN_LIFETIMES, type SpawnSpec } from "../shared/spawn.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
@@ -141,6 +142,7 @@ import {
   type TgMessage,
   type TgUser,
 } from "./routing.js";
+import { RuntimeSettings } from "./runtime-settings.js";
 import {
   type AttributionOption,
   type DraftRequest,
@@ -1899,6 +1901,119 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     recordSent({ chatId: message.chat.id, threadId, messageIds, text, by: "sidecar" });
   };
 
+  /**
+   * `/settings`'s save confirmations waiting for the owner's press: the
+   * button's callback (`ss:<n>:save|cancel`) names the fingerprint of the
+   * runtime settings shown, kept in memory (a restart forgets them).
+   */
+  const settingsChoices = new Map<number, string>();
+  let nextSettingsChoice = 1;
+
+  /**
+   * `/settings [save]`, the owner's, in their private chat
+   * (docs/configuration.md#saving-runtime-settings): the runtime settings that
+   * override the config, next to what it says; with save, a Save button that
+   * writes them into the config and clears them here.
+   */
+  const settingsCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const word = args.trim().toLowerCase();
+    if (word !== "" && word !== "save") {
+      await answerIn(
+        message,
+        "Use /settings for the runtime settings that override the config, or /settings save to write them into it.",
+      );
+      return;
+    }
+    let report: Awaited<ReturnType<RuntimeSettings["report"]>>;
+    try {
+      report = await runtimeSettings.report();
+    } catch (error) {
+      log(`/settings failed: ${(error as Error).message}`);
+      await answerIn(message, `Couldn't read the runtime settings: ${(error as Error).message}`);
+      return;
+    }
+    if (word === "" || report.overrides.length === 0 || report.cannotSave !== undefined) {
+      await answerIn(message, formatSettingsReport(report, "/settings save"));
+      return;
+    }
+    const choice = nextSettingsChoice++;
+    settingsChoices.set(choice, report.fingerprint);
+    while (settingsChoices.size > 16) {
+      const oldest = settingsChoices.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      settingsChoices.delete(oldest);
+    }
+    const threadId = threadOf(message);
+    const text = formatSettingsReport(report);
+    const messageIds = await telegram.send(message.chat.id, text, {
+      threadId,
+      replyMarkup: {
+        inline_keyboard: [
+          [
+            { text: "Save", callback_data: `ss:${choice}:save` },
+            { text: "Cancel", callback_data: `ss:${choice}:cancel` },
+          ],
+        ],
+      },
+    });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text, by: "sidecar" });
+  };
+
+  /** A press on `/settings save`'s buttons; returns whether it was one. Owner only. */
+  const onSettingsPress = async (press: CallbackPress): Promise<boolean> => {
+    const match = /^ss:(\d+):(save|cancel)$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer = async (text: string): Promise<void> => {
+      try {
+        await telegram.answerCallback(press.id, text);
+      } catch (error) {
+        log(`answering a settings press failed: ${(error as Error).message}`);
+      }
+    };
+    if (press.from.id !== bot.ownerId) {
+      await answer("Only the bot's owner can do this.");
+      return true;
+    }
+    const expected = settingsChoices.get(Number(match[1]));
+    settingsChoices.delete(Number(match[1]));
+    const pressed = press.message?.message_id;
+    if (pressed !== undefined && pressed !== 0 && press.message !== undefined) {
+      try {
+        await telegram.callApi("editMessageReplyMarkup", {
+          chat_id: press.message.chat.id,
+          message_id: pressed,
+          reply_markup: { inline_keyboard: [] },
+        });
+      } catch (error) {
+        log(`removing the settings buttons failed: ${(error as Error).message}`);
+      }
+    }
+    if (expected === undefined) {
+      await answer("This choice expired: send /settings save again.");
+      return true;
+    }
+    if (match[2] === "cancel") {
+      await answer("Not saved.");
+      return true;
+    }
+    await answer("Saving…");
+    const chatId = press.message?.chat.id ?? bot.ownerId;
+    const threadId = press.message?.is_topic_message ? press.message.message_thread_id : undefined;
+    let text: string;
+    try {
+      text = formatSettingsReport(await runtimeSettings.save(expected));
+    } catch (error) {
+      log(`/settings save failed: ${(error as Error).message}`);
+      text = `Not saved: ${(error as Error).message}`;
+    }
+    await sendText(chatId, text, threadId, "sidecar");
+    return true;
+  };
+
   /** A press on `/spawn`'s keyboard; returns whether it was one. Owner only. */
   const onSpawnPress = async (press: CallbackPress): Promise<boolean> => {
     const match = /^sp:(\d+):([a-z]+)$/.exec(press.data ?? "");
@@ -2151,6 +2266,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     if (
+      decision.command === "settings" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await settingsCommand(message, decision.args);
+      return;
+    }
+    if (
       decision.command === "spawn" &&
       message.from?.id === bot.ownerId &&
       message.chat.id === bot.ownerId
@@ -2175,6 +2298,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       transcription: await transcription.state(),
       build: { label: buildLabel(build), uptimeMs: now() - startedAt },
       botId: identity.id,
+      budgetAlertConfigured: () => budgetAlertConfigured,
       settings: {
         describe: () => deps.telegram.describeBot(),
         set: (settings) => deps.telegram.setMySettings(settings),
@@ -3609,6 +3733,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             !(await admin.onPress(press)) &&
             !(await onFrontDeskPress(press)) &&
             !(await onSpawnPress(press)) &&
+            !(await onSettingsPress(press)) &&
             !(await keptBoard.onPress(press)) &&
             !(await permissions.onPress(press)) &&
             !(await accessRequests.onPress(press)) &&
@@ -5024,6 +5149,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   // An attachment still open from a sidecar that died ended with it: it dropped,
   // so its session may resume once it comes back.
   store.sessions.dropOpen();
+  // The config's budget-alert in force: settings save writes the owner's
+  // /budget_alert into the config, and it becomes this.
+  let budgetAlertConfigured = bot.budgetAlert === true;
   const server = new SidecarServer({
     ...(bot.offline !== undefined && { offlineRule: bot.offline }),
     ...(bot.roles !== undefined && { roles: bot.roles }),
@@ -5181,6 +5309,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     fanOuts: store.fanOuts,
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
+    runtimeSettings: {
+      report: () => runtimeSettings.report(),
+      save: (expect) => runtimeSettings.save(expect),
+    },
     readsGroups: async (chatIds) => {
       // Privacy mode off: every group; else the groups where it is an administrator.
       const all = (await deps.telegram.describeBot()).canReadAllGroupMessages;
@@ -5209,7 +5341,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     quietNotices: bot.quietNotices,
     budgetAlerts: () => {
       try {
-        return store.settings.budgetAlert();
+        return store.settings.budgetAlert(budgetAlertConfigured);
       } catch (error) {
         log(`reading /budget_alert failed: ${(error as Error).message}`);
         return false;
@@ -5420,6 +5552,24 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
     ...(deps.onShutdown !== undefined && { onShutdown: deps.onShutdown }),
+    log,
+  });
+
+  // The owner's runtime settings over the config, and saving them into it.
+  const runtimeSettings = new RuntimeSettings({
+    bot,
+    configFile: deps.configFile ?? defaultConfigPath(),
+    allWatch: server.allWatch,
+    budgetAlert: {
+      configured: () => budgetAlertConfigured,
+      adoptConfig: (on) => {
+        budgetAlertConfigured = on;
+      },
+      override: () => store.settings.budgetAlertOverride(),
+      clear: () => store.settings.clearBudgetAlert(),
+    },
+    groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
+    now,
     log,
   });
 

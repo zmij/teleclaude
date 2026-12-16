@@ -381,6 +381,12 @@ export interface BotConfig {
   /** How long a relayed prompt waits for the owner in Telegram (`permission-relay-timeout`). */
   permissionRelayTimeoutMs: number;
   /**
+   * Whether the owner is told when a session's usage window reaches warning
+   * and critical (`budget-alert`, default false); the owner's `/budget_alert`
+   * wins over it until `settings save` writes it here.
+   */
+  budgetAlert?: boolean;
+  /**
    * Start the sidecar in its own transient systemd scope where systemd runs
    * (`sidecar: { scope }`, default true), so restarting the service that
    * started it doesn't stop it; elsewhere it starts directly either way.
@@ -924,6 +930,7 @@ export const RESERVED_COMMANDS = [
   "role",
   "spawn",
   "budget_alert",
+  "settings",
 ] as const;
 
 /** A command the sidecar answers itself (its `BOT_COMMANDS` has exactly these). */
@@ -1297,6 +1304,7 @@ function parseConfigBody(
             "stream-drafts",
             "permission-relay",
             "permission-relay-timeout",
+            "budget-alert",
             "sidecar",
             "alerts",
             "tags",
@@ -1445,6 +1453,10 @@ function parseConfigBody(
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
         }
+        const budgetAlert = bot["budget-alert"] ?? false;
+        if (typeof budgetAlert !== "boolean") {
+          throw new ConfigError(`${where}: budget-alert must be true or false`);
+        }
         const permissionRelayTimeoutMs =
           bot["permission-relay-timeout"] === undefined
             ? DEFAULT_PERMISSION_RELAY_TIMEOUT_MS
@@ -1574,6 +1586,7 @@ function parseConfigBody(
           ...(roles !== undefined && { roles }),
           permissionRelay,
           permissionRelayTimeoutMs,
+          ...(budgetAlert && { budgetAlert: true }),
           // A bot's own sidecar section overrides the top-level one.
           sidecarScope:
             bot.sidecar === undefined
@@ -4286,6 +4299,26 @@ function resolvePath(value: unknown, where: string, baseDir: string | undefined)
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
   return path.resolve(baseDir, expanded);
+}
+
+/**
+ * The settings file a bot's config entry names (`settings:`), resolved as the
+ * config reads it; undefined when it names none. Throws a ConfigError on a
+ * path the config would refuse.
+ */
+export function botSettingsFile(entry: unknown, where: string, source: string): string | undefined {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    return undefined;
+  }
+  const settings = (entry as Record<string, unknown>).settings;
+  if (settings === undefined || settings === null) {
+    return undefined;
+  }
+  return resolvePath(
+    settings,
+    `${where}.settings`,
+    path.isAbsolute(source) ? path.dirname(source) : undefined,
+  );
 }
 
 /** Keys a bot's settings file may not hold: secrets stay in the private config file. */

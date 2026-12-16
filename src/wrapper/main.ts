@@ -35,6 +35,7 @@ import {
   type WrapperStall,
 } from "../shared/config.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
+import type { SettingsReport } from "../shared/settings.js";
 import { groupId, ownGroups } from "../shared/share.js";
 import {
   connectOrStartSidecar,
@@ -65,6 +66,7 @@ import {
 } from "./proxy.js";
 import { relay } from "./relay.js";
 import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
+import { settings } from "./settings.js";
 import { join, type ShareDeps, share } from "./share.js";
 import {
   type FolderState,
@@ -884,6 +886,13 @@ async function main(): Promise<number> {
         ask: callExtensionTool,
         sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       });
+    case "settings":
+      return settings(parsed.settings, {
+        request: askRuntimeSettings,
+        ...(process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo }),
+        out: (line) => process.stdout.write(`${line}\n`),
+        err: (line) => process.stderr.write(`${line}\n`),
+      });
     case "service":
       return service(parsed.service, serviceDeps());
     case "proxy":
@@ -1195,6 +1204,36 @@ async function callExtensionTool(
   try {
     const reply = await connection.request({ type: "extension-call", sessionId, tool, input });
     return reply.extensionAnswer ?? { text: "the bot gave no answer", error: true };
+  } finally {
+    connection.close();
+  }
+}
+
+/** Asks the bot's sidecar for its runtime settings, or to save them; never starts one. */
+async function askRuntimeSettings(
+  bot: string | undefined,
+  ask: { action: "list" } | { action: "save"; expect: string },
+): Promise<SettingsReport> {
+  const target = await resolveTarget(undefined, bot);
+  let connection: SidecarConnection;
+  try {
+    connection = await connectToBot(target.bot);
+  } catch (error) {
+    if (error instanceof SidecarError) {
+      throw error;
+    }
+    throw new Error(`no sidecar is running for bot ${target.bot.name}`);
+  }
+  try {
+    const reply = await connection.request({
+      type: "runtime-settings",
+      sessionId: "ctl",
+      ...ask,
+    });
+    if (reply.runtimeSettings === undefined) {
+      throw new Error("the sidecar gave no answer (an older version? restart it)");
+    }
+    return reply.runtimeSettings;
   } finally {
     connection.close();
   }

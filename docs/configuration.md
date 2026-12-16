@@ -91,6 +91,34 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
   secrets; it is read when the sidecar starts, so restart the sidecar after changing it. See
   [Delegating](delegation.md#keeping-settings-in-a-repository).
 
+### Saving runtime settings
+
+Some of a bot's settings can be changed while it runs, by a tool or a Telegram command; the
+change is kept in the bot's store and wins over the config, so a restart keeps it. They are:
+
+| Setting                     | Changed by              | Kept in the store's |
+| --------------------------- | ----------------------- | ------------------- |
+| `watch: all:` (group watch) | the `all_watch` tool    | `all_watches`       |
+| `budget-alert`              | `/budget_alert on\|off` | `bot_settings`      |
+
+A change that matches the config is dropped at once, so the config decides again. What a session
+sets for itself and sends again when it attaches (watched hashtags and topics, delegation, widget
+handlers) is the session's, not the bot's, and stays out of this.
+
+`/settings` in your private chat with the bot (or `teleclaude settings --bot=<bot>` in a
+terminal) lists the runtime settings next to what the config says. `/settings save` (or
+`teleclaude settings save --bot=<bot>`) shows the same and asks: on your Save (`--yes`, or `y` at
+the terminal's question), the sidecar writes them into the bot's section of `config.yaml`, or
+into its settings file for a key kept there, keeping the files' comments and layout. It writes a
+backup first (`config.yaml.bak-<time>`, readable by you only), reads the file back, and puts the
+backup back when it doesn't load or doesn't say what was saved. Then it drops the runtime
+settings from the store and takes the written values as the config in force: the config alone
+decides, and nothing changes in what the bot does. Only the config of the OS user the sidecar
+runs as is written; sessions of other OS users can't ask for it unless they are trusted
+(`share.trusted`). A bot from `managed-bots.yaml` has no section to write to; move its entry into
+`config.yaml` first. When the runtime settings change between the list and your Save, nothing is
+written: look again.
+
 ### Managed bots
 
 - **Managed bots:** bots the owner created through a manager bot are written by teleclaude to
@@ -151,6 +179,7 @@ telegram:
     wrapper: { progress: line, drafts: true, updates: true, stall: { model: 2m, tool: 10m } } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line), whether answers stream as drafts with a Stop button (default true), whether the wrapper restarts itself on a newly installed plugin version between turns (default true), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-wrapper
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
+    budget-alert: false # optional: tell you when a session's usage window reaches warning and critical; /budget_alert wins over it until /settings save writes it here; default false; see docs/routing.md#session-facts
     facts: { every: 5m, dir-size-every: 30m, dir-size-budget: 1m, budget-every: 15m } # optional: how often each session measures its periodic facts (the load and the free disk: every; the size of its directory: dir-size-every; its account's subscription budget, read from its CLI once per account and machine: budget-every) and how long one count of the directory may take before it stops at a lower bound (dir-size-budget): s, m, h; the defaults shown; also for remote bots; see docs/routing.md#session-facts
 ```
 
@@ -475,7 +504,7 @@ telegram:
             from: all # optional: all (default) or allowed (only people with access)
             events: [message, topic-closed] # optional: message, topic-closed, topic-reopened, topic-renamed; default all
             stranger: { route: triage } # optional: people without access go to triage; default dropped (stored only)
-      all: # optional: the group watch, groups where your @all fans out (off unless set); all_watch changes it from a session; see docs/routing.md#the-group-watch
+      all: # optional: the group watch, groups where your @all fans out (off unless set); all_watch changes it from a session (winning over this until /settings save writes it here); see docs/routing.md#the-group-watch
         -1001234567890: true # a group chat id: true (false, as absent, leaves it off)
     webhooks: # optional, config.yaml only (never a settings file); one bot per machine; see docs/watch.md#webhooks
       listen: 127.0.0.1:8470 # optional: default 127.0.0.1:8470; loopback only unless public: true

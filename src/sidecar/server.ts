@@ -114,6 +114,7 @@ import {
   roleFitKey,
   roleFitText,
 } from "../shared/session-filter.js";
+import type { SettingsReport } from "../shared/settings.js";
 import {
   groupId,
   groupName,
@@ -526,6 +527,14 @@ export interface SidecarServerOptions {
   allWatch?: { config?: readonly number[]; keeper?: AllWatchKeeper };
   /** A group's title, as the bot last saw it (for the group watch's list). */
   groupTitle?: (chatId: number) => string | undefined;
+  /**
+   * The bot's runtime settings that override the config, and saving them
+   * into it (`runtime-settings`; runtime-settings.ts). Unset: not offered.
+   */
+  runtimeSettings?: {
+    report(): Promise<SettingsReport>;
+    save(expect: string): Promise<SettingsReport>;
+  };
   /**
    * Whether the bot reads each of these groups' messages (privacy mode off, or
    * an administrator there), for the group watch: a group left out is not
@@ -1023,6 +1032,7 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "inline",
   "handoff",
   "all-watch",
+  "runtime-settings",
 ]);
 
 /** A wrapped session a spawn can go to: its wrapper's link, topic and identity. */
@@ -1613,6 +1623,11 @@ export class SidecarServer {
    * watch is turned off and on again). The fix is the owner's: make the bot an
    * administrator, or turn privacy mode off in BotFather.
    */
+  /** The group watch in force, for runtime settings (`settings save`). */
+  get allWatch(): AllWatch {
+    return this.#allWatch;
+  }
+
   async allWatchReport(): Promise<AllWatchReport> {
     const report = this.#allWatch.report(this.#options.groupTitle);
     const ask = this.#options.readsGroups;
@@ -6921,6 +6936,31 @@ export class SidecarServer {
           ok: true,
           allWatch: await this.allWatchReport(),
         });
+        return;
+      }
+      case "runtime-settings": {
+        // The owner's OS user (or a trusted one, #gate): a session or a terminal
+        // (teleclaude settings), attached or not; the save is what they confirmed.
+        const settings = this.#options.runtimeSettings;
+        if (settings === undefined) {
+          this.#respond(
+            connection,
+            id,
+            "settings-failed",
+            "this sidecar cannot save runtime settings",
+          );
+          return;
+        }
+        try {
+          const runtimeSettings =
+            request.action === "save"
+              ? await settings.save(request.expect ?? "")
+              : await settings.report();
+          this.#write(connection, { type: "response", id, ok: true, runtimeSettings });
+        } catch (error) {
+          this.#log(`runtime settings ${request.action} failed: ${(error as Error).message}`);
+          this.#respond(connection, id, "settings-failed", error as Error);
+        }
         return;
       }
       case "inline": {

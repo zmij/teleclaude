@@ -41,6 +41,19 @@ describe("the bot's own settings and /budget_alert", () => {
     expect(store.settings.budgetAlert()).toBe(true);
   });
 
+  it("wins over the config's budget-alert; a choice that matches the config is dropped", () => {
+    store = MessageStore.open(file);
+    expect(store.settings.budgetAlert(true)).toBe(true);
+    expect(budgetAlertCommand("off", store, true)).toBe("Budget alerts are off.");
+    expect(store.settings.budgetAlertOverride()).toBe(false);
+    expect(store.settings.budgetAlert(true)).toBe(false);
+    expect(budgetAlertCommand("on", store, true)).toMatch(/^Budget alerts are on/);
+    expect(store.settings.budgetAlertOverride()).toBeUndefined();
+    store.settings.setBudgetAlert(true);
+    store.settings.clearBudgetAlert();
+    expect(store.settings.budgetAlertOverride()).toBeUndefined();
+  });
+
   it("keeps the budget alerts sent across a restart, and clears them on a reset or a drop", () => {
     const now = Date.parse("2026-12-15T12:00:00Z");
     const resetsAt = now + 3_600_000;

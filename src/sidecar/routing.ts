@@ -238,6 +238,11 @@ export const BOT_COMMANDS = {
     description: "Tell me when a session's usage window fills up: /budget_alert [on|off]",
     ownerOnly: true,
   },
+  settings: {
+    description:
+      "Runtime settings over the config: /settings, /settings save to write them into it",
+    ownerOnly: true,
+  },
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 } as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 

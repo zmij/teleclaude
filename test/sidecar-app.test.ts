@@ -1318,6 +1318,7 @@ describe("sidecar with Telegram, store and sessions", () => {
           "role",
           "spawn",
           "budget_alert",
+          "settings",
         ],
       },
     ]);
@@ -1642,7 +1643,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     await wrapper.request({ type: "wrap", sessionId: "a", name: "a", harness: true });
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
-    expect(ownerMenu().slice(-3)).toEqual(["budget_alert", "reload_plugins", "reload_skills"]);
+    expect(ownerMenu().slice(-3)).toEqual(["settings", "reload_plugins", "reload_skills"]);
     expect(ownerMenu().filter((command) => command === "plugin")).toHaveLength(1);
     for (const menu of telegram.menus.filter((entry) => entry.scope !== `chat:${OWNER}`)) {
       expect(menu.commands).not.toContain("reload_plugins");
@@ -4606,6 +4607,91 @@ lines.on("line", async (line) => {
         reply_to_message: unaddressed,
       });
       await vi.waitFor(() => expect(messages(a)).toHaveLength(3));
+    });
+
+    it("/settings save writes the owner's changes into the config on Save, and clears them", async () => {
+      const configFile = path.join(dir, "config.yaml");
+      const config = [
+        "telegram:",
+        "  test_bot:",
+        '    api-key: "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" # the token',
+        `    owner-id: ${OWNER}`,
+        "    budget-alert: false # quiet for now",
+        "",
+      ].join("\n");
+      await writeFile(configFile, config, { mode: 0o600 });
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        configFile,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+      await attachedSession("a");
+      await request({ type: "all-watch", sessionId: "a", action: "add", chatId: GROUP });
+      store.settings.setBudgetAlert(true);
+      const command = (text: string): TgMessage => ({
+        ...dm(OWNER, text),
+        entities: [{ type: "bot_command", offset: 0, length: "/settings".length }],
+      });
+      const lastReply = () => telegram.sent.at(-1)?.text ?? "";
+
+      // Alone: the overrides next to the config, nothing written.
+      await telegram.receive(command("/settings"));
+      await vi.waitFor(() => expect(lastReply()).toMatch(/^Runtime settings that override/));
+      expect(lastReply()).toContain(`- watch.all.${GROUP}`);
+      expect(lastReply()).toContain("- budget-alert: config false, now true (/budget_alert)");
+      expect(lastReply()).toContain("/settings save writes them to");
+      // The same over IPC, as teleclaude settings asks.
+      const listed = await request({ type: "runtime-settings", sessionId: "ctl", action: "list" });
+      expect(listed.runtimeSettings?.overrides).toHaveLength(2);
+
+      await telegram.receive(command("/settings save"));
+      await vi.waitFor(() =>
+        expect(lastReply()).toMatch(/clear them here, so the config alone decides\?$/),
+      );
+      const keyboardId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+      const buttons = telegram.keyboards.get(keyboardId)?.inline_keyboard.flat() ?? [];
+      expect(buttons.map((button) => button.text)).toEqual(["Save", "Cancel"]);
+      const pressOn = (id: string, from: number, text: string): CallbackPress => ({
+        id,
+        from: { id: from, first_name: `user${from}` },
+        message: { message_id: keyboardId, chat: { id: OWNER } },
+        data: buttons.find((button) => button.text === text)?.callback_data ?? "",
+      });
+      await telegram.press(pressOn("cb-x", FRIEND, "Save"));
+      await vi.waitFor(() =>
+        expect(telegram.answered.at(-1)).toEqual({
+          id: "cb-x",
+          text: "Only the bot's owner can do this.",
+        }),
+      );
+      expect(await readFile(configFile, "utf8")).toBe(config);
+      await telegram.press(pressOn("cb-s", OWNER, "Save"));
+      await vi.waitFor(() => expect(lastReply()).toMatch(/^Saved to .*config\.yaml \(backup: /));
+      const written = await readFile(configFile, "utf8");
+      expect(written).toContain("# the token");
+      expect(written).toContain("budget-alert: true # quiet for now");
+      expect(written).toContain(`${GROUP}: true`);
+      // The store no longer overrides; the group watch and alerts stay as they were.
+      expect(store.allWatches.list()).toEqual([]);
+      expect(store.settings.budgetAlertOverride()).toBeUndefined();
+      const after = await request({ type: "runtime-settings", sessionId: "ctl", action: "list" });
+      expect(after.runtimeSettings?.overrides).toEqual([]);
+      const watch = await request({ type: "all-watch", sessionId: "a", action: "list" });
+      expect(watch.allWatch?.watched).toMatchObject([{ chatId: GROUP, source: "config" }]);
+      // The keyboard is used up.
+      await telegram.press(pressOn("cb-again", OWNER, "Save"));
+      await vi.waitFor(() =>
+        expect(telegram.answered.at(-1)).toEqual({
+          id: "cb-again",
+          text: "This choice expired: send /settings save again.",
+        }),
+      );
     });
 
     it("tells the owner once when the bot can't read a watched group", async () => {
