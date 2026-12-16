@@ -16,7 +16,9 @@ in Telegram, or asks a session, which helps them spawn.
 
 - **Only a wrapper spawns.** A wrapper starts and supervises the spawned session the way it
   supervises its own: headless `claude`, resumed when it exits, its answers in its own topic.
-  The sidecar never runs a harness; it carries spawn requests to a wrapper.
+  The sidecar never runs a harness; it carries spawn requests to a wrapper. "Wrapper" here is a
+  capability a link declares, not a kind of process: today only the headless wrapper declares it
+  ([What a wrapper is, for the sidecar](wrapper-extensions.md#what-a-wrapper-is-for-the-sidecar)).
 - **It is the user's act.** A session can help: when the user asks it for a new session ("do this
   big job in another session"), it spawns one with the `spawn` tool. It formulates the first
   message as the user's request, quoting them where it can, and the new session gets it as the
@@ -50,6 +52,10 @@ there is no gate. When no wrapper is attached, `/spawn` says so.
 
 ## The wizard
 
+Superseded by a pre-filled form (one message, every field with a default, a picker per field), as
+the `/spawnw` prototype shows it; its folder step is designed in
+[Wrapper extensions](wrapper-extensions.md). The wizard as first designed:
+
 `/spawn` in Telegram is a wizard: each step is a message with a reply keyboard of the choices. The
 steps (to be polished later):
 
@@ -65,7 +71,9 @@ steps (to be polished later):
 7. **Name:** the wizard suggests one ([Naming](#naming)), and the owner can type another.
 
 Arguments skip steps: `/spawn transient root` asks only what is left. A request from a session or an
-extension fills in what it knows.
+extension fills in what it knows. With the form, `/spawn <name> [folder]` spawns at once when it is
+clear and opens the form pre-filled when something is missing or unclear; what counts as that is in
+[Wrapper extensions](wrapper-extensions.md#spawn-with-arguments).
 
 ## Naming
 
@@ -106,6 +114,11 @@ sessions.
 On restart, a transient spawn's clean folder is removed, and one with uncommitted or unpushed work
 is kept. A bare folder (no version control) can't be told dirty or clean, so it is kept. Kept
 folders are removed with the [cleanup commands](#cleanup).
+
+Planned: telling a folder clean moves out of the wrapper's core into extensions' wrapper parts
+(the GitHub part's `git status`), so the core keeps no Git. Without a provider that claims it, a
+folder is removed only when it is empty
+([Wrapper extensions](wrapper-extensions.md#cleanup-without-git-in-the-core)).
 
 ## Cleanup
 
@@ -157,6 +170,13 @@ An extension takes part in spawning through the SDK ([Extensions](extensions.md#
   worktree of the repository on a branch for it, started in an explicit folder when one is given,
   or continues the worktree already there.
 
+The folder is made where the wrapper runs, so the shaping is done by the extension's **wrapper
+part**: a folder provider the wrapper loads through a small SDK of its own, which offers the
+"worktree" kind and its options, pages its lists, prepares the folder and checks it at cleanup.
+The spawn request carries the provider's spec opaquely (`{kind: "extension", extension: "github",
+spec}`), and the form gets its options through a paged choices exchange on the wrapper's link. The
+wrapper's core stays free of Git and GitHub. See [Wrapper extensions](wrapper-extensions.md).
+
 ## Steps
 
 1. **A wrapper spawns, on the user's request:** a minimal `/spawn <name> [folder]` and the session
@@ -165,7 +185,11 @@ An extension takes part in spawning through the SDK ([Extensions](extensions.md#
 2. **The wizard and cleanup:** `/spawn` with reply keyboards and naming, `/spawns`, `/spawn end`,
    `/spawn clean`, `/clear`; continuing an earlier session in a reused folder.
 3. **Streaming several sessions:** the fair share of the chat's rate budget.
-4. **The extension hook:** the SDK call, and the GitHub extension's worktrees.
+4. **The extension hook:** the SDK call, and the GitHub extension's worktrees, built as
+   [Wrapper extensions](wrapper-extensions.md#steps) orders it: the wrapper SDK and the GitHub
+   wrapper part with the extended spawn request (a model, an extension's folder); the paged choices
+   exchange and the form; then the form as the bot's built-in `/spawn` (owner only), replacing its
+   help text, and the `/spawnw` prototype removed.
 
 ### Step 1, as built
 
@@ -197,6 +221,8 @@ An extension takes part in spawning through the SDK ([Extensions](extensions.md#
 - **Records:** the wrapper keeps its spawns in its own state file. On start it revives the
   persistent ones; a transient one ends, and its folder is removed only when the wrapper made it
   and it is empty or a clean git work tree of its own (nothing uncommitted, unpushed or stashed).
+  Planned: the clean check moves to the GitHub extension's wrapper part, and without it only an
+  empty folder is removed ([Wrapper extensions](wrapper-extensions.md#cleanup-without-git-in-the-core)).
 - An update waits until every session of the wrapper is idle.
 
 ## Open questions
