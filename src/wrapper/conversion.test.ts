@@ -404,21 +404,28 @@ describe("Conversation: harness commands", () => {
 });
 
 describe("Conversation: the session's commands as /h_", () => {
-  function withMenu(plugins?: PluginCli) {
+  const EVERYTHING = ["compact", "teleclaude:telegram", "reload-plugins", "my-skill", "my_skill"];
+  function withMenu(plugins?: PluginCli, menu: readonly string[] | null = EVERYTHING) {
     const out = new FakeOut();
     const clock = new Clock();
     const stdin: string[] = [];
     const menus: (readonly MenuEntry[])[] = [];
+    const logged: string[] = [];
     const conversation = new Conversation(
       {
         out,
         now: () => clock.now,
         setTimer: clock.setTimer,
-        log: () => {},
+        log: (line) => logged.push(line),
         debug: () => {},
         ...(plugins !== undefined && { plugins }),
       },
-      { progress: "line", drafts: false, onMenu: (menu) => menus.push(menu) },
+      {
+        progress: "line",
+        drafts: false,
+        onMenu: (menu) => menus.push(menu),
+        ...(menu !== null && { menu }),
+      },
     );
     conversation.attach((line) => stdin.push(line), { connecting: false });
     /** claude's answer to the latest request for its commands. */
@@ -437,7 +444,7 @@ describe("Conversation: the session's commands as /h_", () => {
       conversation.onOwnerMessage(
         owner(`/${name}${args === "" ? "" : ` ${args}`}`, { command: { name, args } }),
       );
-    return { out, stdin, menus, conversation, answer, asks, h };
+    return { out, stdin, menus, logged, conversation, answer, asks, h };
   }
   const COMMANDS = [
     { name: "compact", description: "Free up context", builtin: true },
@@ -463,6 +470,42 @@ describe("Conversation: the session's commands as /h_", () => {
     // The same list again changes nothing.
     answer(COMMANDS);
     expect(menus).toHaveLength(1);
+  });
+
+  it("offers only the listed commands, in the list's order, and logs a missing one once", async () => {
+    const { stdin, menus, logged, answer, h, conversation } = withMenu(undefined, [
+      "teleclaude:telegram",
+      "nothing",
+      "compact",
+    ]);
+    answer(COMMANDS);
+    expect(menus).toEqual([
+      [
+        { command: "h_teleclaude_telegram", description: "Telegram" },
+        { command: "h_compact", description: "Free up context" },
+      ],
+    ]);
+    conversation.onOutput({ type: "system", subtype: "init", slash_commands: ["compact", "x"] });
+    answer([...COMMANDS, { name: "x", description: "X" }]);
+    conversation.onOutput(result());
+    expect(logged.filter((line) => line.includes("/nothing"))).toEqual([
+      "commands.menu: /nothing is not in the menu: the session has no such command or skill",
+    ]);
+    // What the list leaves out still works typed.
+    stdin.length = 0;
+    await h("h_x", "now");
+    expect(stdin).toEqual([userLine("/x now")]);
+  });
+
+  it("offers no h_ commands without a list, though every one works typed", async () => {
+    const { stdin, menus, answer, h, conversation } = withMenu(undefined, null);
+    answer(COMMANDS);
+    expect(menus).toEqual([[]]);
+    stdin.length = 0;
+    await h("h_compact");
+    conversation.onOutput(result());
+    await h("h_teleclaude_telegram", "hi");
+    expect(stdin).toEqual([userLine("/compact"), userLine("/teleclaude:telegram hi")]);
   });
 
   it("writes /h_<name> to claude as Claude Code's own name, with its arguments", async () => {

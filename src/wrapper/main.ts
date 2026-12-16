@@ -84,6 +84,7 @@ import {
 } from "./proxy.js";
 import { relay } from "./relay.js";
 import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
+import { menuFor } from "./session-commands.js";
 import { settings } from "./settings.js";
 import { join, type ShareDeps, share } from "./share.js";
 import {
@@ -627,6 +628,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
         )
         .map(([session]) => session),
     spawnDefault: effective.spawn.lifetime,
+    menu: (session) => menuFor(effective.menu, session),
     ...((codexEnvironment !== undefined || effective.capabilities !== undefined) && {
       env: {
         ...codexEnvironment,
@@ -798,6 +800,8 @@ interface SessionCommon {
   ranOut(origin: string, from: string, to: string): string[];
   /** A spawn's lifetime when it names none (`spawn.default`), told to the sidecar. */
   spawnDefault: SpawnLifetime;
+  /** The `h_` entries a session's menu offers (`commands`), by its name. */
+  menu(name: string): string[];
   /** More of claude's environment: Codex's. */
   env?: Record<string, string | undefined>;
   /** A press under one of the wrapper's own messages (Codex's); true when it was taken. */
@@ -911,6 +915,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onWaiting: (waiting) => link.setWaiting(waiting),
       onLimits: (reading) => link.reportLimits(reading),
       onMenu: (menu) => link.reportMenu(menu),
+      menu: common.menu(spec.name),
     },
   );
   conversation = talk;

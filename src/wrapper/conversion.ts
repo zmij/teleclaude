@@ -843,6 +843,10 @@ export class Conversation {
   #commandsRequest: string | undefined;
   /** The menu last reported, as JSON. */
   #reportedMenu: string | undefined;
+  /** `commands.menu`: what the menu offers, by Claude Code's names. */
+  readonly #menuList: readonly string[];
+  /** The listed names the menu left out, already logged (once each). */
+  readonly #leftOutLogged = new Set<string>();
   /** The custody plan the running claude was started on. */
   #onPlan: string | undefined;
   /** A switch to another plan the owner asked for: claude starts again on it between turns. */
@@ -867,11 +871,17 @@ export class Conversation {
        * reports the menu whenever it changes.
        */
       onMenu?: (menu: readonly MenuEntry[]) => void;
+      /**
+       * The commands and skills the menu offers, by Claude Code's names, in order
+       * (`commands.menu`); none without it. Typed, every one works.
+       */
+      menu?: readonly string[];
     },
   ) {
     this.#deps = deps;
     this.#onLimits = options.onLimits;
     this.#onMenu = options.onMenu;
+    this.#menuList = options.menu ?? [];
     const cli = deps.plugins;
     if (cli !== undefined) {
       this.#pluginMenu = new PluginMenu({
@@ -1502,7 +1512,13 @@ export class Conversation {
       );
       return;
     }
-    this.#commands = new CommandTable(commands);
+    this.#commands = new CommandTable(commands, this.#menuList);
+    for (const { name, why } of this.#commands.leftOut) {
+      if (!this.#leftOutLogged.has(name)) {
+        this.#leftOutLogged.add(name);
+        this.#deps.log(`commands.menu: /${name} is not in the menu: ${why}`);
+      }
+    }
     const menu = this.#commands.menu;
     const json = JSON.stringify(menu);
     if (json !== this.#reportedMenu) {

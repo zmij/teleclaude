@@ -301,6 +301,8 @@ model:
   provider: anthropic # or codex: Codex models through the Codex proxy (docs/codex.md), with
   # Codex's model names in name: and, optionally, tiers: { opus, sonnet, haiku }
 capabilities: [codex, xcode] # what this instance has at hand, reported with its sessions' facts (roles' require:/prefer: check them)
+commands: # the Claude Code commands and skills your menu offers as /h_ entries; none without it
+  menu: [compact, code-review] # in this order; a session's own list under sessions: <name>: [...]
 custody: # opt-in: run the sessions on plans the custodian holds (credential custody, below)
   plans: [sfp] # they start on the first, /plans switches; a session's own list under sessions: <name>: [...]
 spawn: # sessions this wrapper starts on request (below)

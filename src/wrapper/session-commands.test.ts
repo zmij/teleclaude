@@ -5,6 +5,7 @@ import {
   commandsRequestLine,
   differs,
   initCommandsOf,
+  menuFor,
   menuName,
   resolveCommand,
   type SessionCommand,
@@ -34,7 +35,7 @@ describe("menuName", () => {
 });
 
 describe("CommandTable", () => {
-  const table = new CommandTable([
+  const COMMANDS = [
     command("compact", "Free up context\nby summarizing"),
     command("teleclaude:telegram", "(teleclaude) Telegram", ["telegram"]),
     command("code-review", "Review", ["review"]),
@@ -44,14 +45,51 @@ describe("CommandTable", () => {
     command("reload-plugins"),
     command("reload-skills"),
     command("usage", "x".repeat(300), ["cost"]),
-  ]);
+  ];
+  const EVERYTHING = COMMANDS.map((entry) => entry.name);
+  const table = new CommandTable(COMMANDS, EVERYTHING);
 
-  it("lists each command that maps to a name of its own, in the session's order", () => {
+  it("lists each listed command that maps to a name of its own, in the list's order", () => {
     expect(table.menu.map((entry) => entry.command)).toEqual([
       "h_compact",
       "h_teleclaude_telegram",
       "h_code_review",
       "h_usage",
+    ]);
+    const picked = new CommandTable(COMMANDS, ["usage", "compact"]);
+    expect(picked.menu.map((entry) => entry.command)).toEqual(["h_usage", "h_compact"]);
+    expect(picked.leftOut).toEqual([]);
+  });
+
+  it("offers nothing without a list, and still resolves every command typed", () => {
+    const bare = new CommandTable(COMMANDS);
+    expect(bare.menu).toEqual([]);
+    expect(new CommandTable(COMMANDS, []).menu).toEqual([]);
+    expect(resolveCommand(bare, "h_compact")).toEqual({ kind: "session", name: "compact" });
+    expect(resolveCommand(bare, "h_review")).toEqual({ kind: "session", name: "code-review" });
+  });
+
+  it("says why a listed name is not in the menu", () => {
+    const picked = new CommandTable(COMMANDS, [
+      "compact",
+      "nothing",
+      "review",
+      "my-skill",
+      "reload-plugins",
+      "cowork-plugin-management:cowork-plugin-customizer",
+      "compact",
+    ]);
+    expect(picked.menu.map((entry) => entry.command)).toEqual(["h_compact"]);
+    expect(picked.leftOut).toEqual([
+      { name: "nothing", why: "the session has no such command or skill" },
+      // An alias is not a command's name.
+      { name: "review", why: "the session has no such command or skill" },
+      { name: "my-skill", why: "/h_my_skill could be /my-skill or /my_skill" },
+      { name: "reload-plugins", why: "the wrapper's own /reload_plugins stands for it" },
+      {
+        name: "cowork-plugin-management:cowork-plugin-customizer",
+        why: "its name is too long for Telegram",
+      },
     ]);
   });
 
@@ -104,17 +142,23 @@ describe("CommandTable", () => {
       expect(resolveCommand(current, "h_plugins")).toEqual({ kind: "wrapper", command: "plugins" });
     }
     // A skill whose name maps onto a twin's is not listed in its place.
-    const shadow = new CommandTable([command("plugin"), command("reload_plugins")]);
+    const shadow = new CommandTable(
+      [command("plugin"), command("reload_plugins")],
+      ["plugin", "reload_plugins"],
+    );
     expect(shadow.menu).toEqual([]);
     expect(resolveCommand(shadow, "h_plugin")).toEqual({ kind: "wrapper", command: "plugin" });
   });
 
   it("keeps an alias out when a command's own name, or another command's alias, takes it", () => {
-    const aliases = new CommandTable([
-      command("review"),
-      command("code-review", "", ["review", "check"]),
-      command("doctor", "", ["check"]),
-    ]);
+    const aliases = new CommandTable(
+      [
+        command("review"),
+        command("code-review", "", ["review", "check"]),
+        command("doctor", "", ["check"]),
+      ],
+      ["review", "code-review", "doctor"],
+    );
     expect(resolveCommand(aliases, "h_review")).toEqual({ kind: "session", name: "review" });
     expect(resolveCommand(aliases, "h_check")).toEqual({
       kind: "ambiguous",
@@ -131,6 +175,23 @@ describe("CommandTable", () => {
     expect(
       unresolvedText("h_my_skill", { kind: "ambiguous", names: ["my-skill", "my_skill"] }),
     ).toBe("/h_my_skill could be /my-skill or /my_skill: send the one you mean as it is.");
+  });
+});
+
+describe("menuFor", () => {
+  it("gives a session its own list, else the wrapper's, else none", () => {
+    const choice = {
+      menu: ["compact", "code-review"],
+      sessions: new Map([
+        ["research", ["usage"]],
+        ["quiet", []],
+      ]),
+    };
+    expect(menuFor(choice, "main")).toEqual(["compact", "code-review"]);
+    // A session's own list replaces the wrapper's: lists don't merge.
+    expect(menuFor(choice, "research")).toEqual(["usage"]);
+    expect(menuFor(choice, "quiet")).toEqual([]);
+    expect(menuFor(undefined, "main")).toEqual([]);
   });
 });
 

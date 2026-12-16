@@ -15,6 +15,7 @@ import { SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
 import type { RunArgs } from "./args.js";
 import type { CustodyChoice } from "./custody.js";
 import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
+import { type MenuChoice, menuName } from "./session-commands.js";
 import { TELECLAUDE_TOOLS } from "./supervisor.js";
 
 /** The file read when `--config` is not given, in the launch folder. */
@@ -82,6 +83,12 @@ export interface WrapperConfig {
    * session's own list by its name; undefined: no custody, the harness's own login.
    */
   custody?: CustodyChoice;
+  /**
+   * `commands`: the Claude Code commands and skills the owner's menu offers as `h_` entries
+   * (docs/design/headless-wrapper.md#harness-commands), with a session's own list by its name;
+   * undefined: none.
+   */
+  menu?: MenuChoice;
 }
 
 export class WrapperConfigError extends Error {}
@@ -96,6 +103,7 @@ const TOP_KEYS = [
   "teleclaude",
   "capabilities",
   "custody",
+  "commands",
 ];
 
 /** Parses a wrapper config's text; paths are taken relative to the file's folder. */
@@ -271,6 +279,41 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
     }
     config.custody = choice;
   }
+  if (top.commands !== undefined) {
+    const commands = top.commands === null ? {} : mapping(top.commands, "commands", fail);
+    known(commands, ["menu", "sessions"], "commands.", fail);
+    const names = (value: unknown, where: string): string[] => {
+      const listed: string[] = [];
+      for (const [index, item] of (value === null ? [] : list(value, where, fail)).entries()) {
+        const name = text_(item, `${where}[${index}]`, fail);
+        if (name.startsWith("/")) {
+          fail(`${where}: "${name}": name it without the /, as Claude Code does`);
+        }
+        if (/\s/.test(name)) {
+          fail(`${where}: "${name}" is not a command name`);
+        }
+        if (menuName(name) === undefined) {
+          fail(`${where}: "${name}" is too long for Telegram's menu (h_ and 30 characters)`);
+        }
+        if (!listed.includes(name)) {
+          listed.push(name);
+        }
+      }
+      return listed;
+    };
+    const choice: MenuChoice = {
+      menu: commands.menu === undefined ? [] : names(commands.menu, "commands.menu"),
+      sessions: new Map(),
+    };
+    if (commands.sessions !== undefined && commands.sessions !== null) {
+      for (const [session, value] of Object.entries(
+        mapping(commands.sessions, "commands.sessions", fail),
+      )) {
+        choice.sessions.set(session, names(value, `commands.sessions.${session}`));
+      }
+    }
+    config.menu = choice;
+  }
   if (top.teleclaude !== undefined) {
     const teleclaude = mapping(top.teleclaude, "teleclaude", fail);
     known(teleclaude, ["bots"], "teleclaude.", fail);
@@ -365,6 +408,8 @@ export interface EffectiveRun {
   capabilities?: string[];
   /** `custody`: the plans the sessions run on; undefined: no custody. */
   custody?: CustodyChoice;
+  /** `commands`: the `h_` entries the owner's menu offers; undefined: none. */
+  menu?: MenuChoice;
 }
 
 /**
@@ -435,6 +480,7 @@ export function effectiveRun(
     ...(config?.tiers !== undefined && { tiers: config.tiers }),
     ...(config?.capabilities !== undefined && { capabilities: config.capabilities }),
     ...(config?.custody !== undefined && { custody: config.custody }),
+    ...(config?.menu !== undefined && { menu: config.menu }),
   };
 }
 

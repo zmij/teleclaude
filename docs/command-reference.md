@@ -135,11 +135,14 @@ session's skill `<name>`, written to the session as `/<name> [args]`: `/h_compac
 commands and the wrapper's. Telegram takes only `a-z`, `0-9` and `_` in a command, at most 32
 characters, so a name is lowercased and anything else (`-`, `:`) becomes `_`.
 
-- The `/` menu lists them after the other commands, with their descriptions, while the wrapper
-  runs. A name too long to fit (over 30 characters), or one two of the session's commands share
-  (`my-skill` and `my_skill`), is left out; typed, the shared one says which commands it could be,
-  and you send the one you mean as it is. Telegram's menu holds 100 commands: when they don't all
-  fit, the last `/h_` ones (in the order Claude Code lists them) are left out, and still work typed.
+- The `/` menu lists the ones the wrapper config's `commands.menu` names, in its order, after
+  the other commands, with their descriptions, while the wrapper runs
+  ([configuration](configuration.md#claude-codes-commands-in-the-menu)). Without a list it lists
+  none; every one still works typed.
+- A name too long to fit (over 30 characters), or one two of the session's commands share
+  (`my-skill` and `my_skill`), is never listed; typed, the shared one says which commands it could
+  be, and you send the one you mean as it is. Telegram's menu holds 100 commands: when they don't
+  all fit, the last `/h_` ones are left out, and still work typed.
 - Where the wrapper handles a command itself, its `/h_` twin is not listed, and typed it does what
   the wrapper's does: `/h_reload_plugins` is `/reload_plugins`, `/h_plugin list` is `/plugin list`.
 - A name the session doesn't have gets a short answer and doesn't reach the session.

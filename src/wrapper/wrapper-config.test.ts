@@ -171,6 +171,46 @@ custody:
   });
 });
 
+describe("commands", () => {
+  it("is absent without the key: the menu offers no h_ commands", () => {
+    expect(parse("dir: .").menu).toBeUndefined();
+    expect(effectiveRun(run(), parse("dir: ."), "/l").menu).toBeUndefined();
+    expect(parse("commands:").menu).toEqual({ menu: [], sessions: new Map() });
+  });
+
+  it("reads the menu in its order and a session's own, without repeats", () => {
+    const config = parse(`
+commands:
+  menu: [compact, code-review, teleclaude:telegram, compact]
+  sessions:
+    research: [usage]
+    quiet: []
+`);
+    expect(config.menu).toEqual({
+      menu: ["compact", "code-review", "teleclaude:telegram"],
+      sessions: new Map([
+        ["research", ["usage"]],
+        ["quiet", []],
+      ]),
+    });
+    expect(effectiveRun(run(), config, "/l").menu).toBe(config.menu);
+  });
+
+  it("refuses what can't be a menu entry, and keys it doesn't know", () => {
+    expect(() => parse("commands: { menu: compact }")).toThrow(/commands.menu must be a list/);
+    expect(() => parse('commands: { menu: ["/compact"] }')).toThrow(
+      /commands.menu: "\/compact": name it without the \//,
+    );
+    expect(() => parse('commands: { menu: ["code review"] }')).toThrow(/is not a command name/);
+    expect(() => parse(`commands: { menu: [${"a".repeat(31)}] }`)).toThrow(/too long/);
+    expect(() => parse("commands: { menu: [''] }")).toThrow(/must be a non-empty string/);
+    expect(() => parse("commands: { sessions: { a: [1] } }")).toThrow(
+      /commands.sessions.a\[0\] must be a non-empty string/,
+    );
+    expect(() => parse("commands: { list: [compact] }")).toThrow(/unknown key commands.list/);
+  });
+});
+
 describe("findWrapperConfig", () => {
   const files = new Map([
     ["/launch/.teleclaude.yaml", "model: { name: sonnet }"],
