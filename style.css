@@ -313,7 +313,11 @@ h1.act-h { font-size: clamp(2rem, 5.4vw, 3.4rem); }
 .setup { padding: 2.5rem 0; }
 .pager-s { padding: 2.5rem 0; }
 .setup pre { margin: 0 0 1.3rem; }
-.pager { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1rem; font-family: var(--mono); font-size: .9rem; }
+.pager { display: flex; justify-content: space-between; align-items: center; flex-wrap: nowrap; gap: .75rem; font-family: var(--mono); font-size: .85rem; }
+.pager a { white-space: nowrap; }
+.pager .back { margin: 0 auto; }
+.pager .back:first-child, .pager .back:last-child { margin: 0; }
+@media (max-width: 760px) { .pager { flex-wrap: wrap; justify-content: center; } .pager .back { order: 3; margin: 0; } }
 .pager a { border: 1px solid var(--line); border-radius: 99px; padding: .45rem 1rem; }
 .pager a:hover { border-color: var(--acc); text-decoration: none; }
 .pager .back { color: var(--mute); }
