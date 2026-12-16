@@ -69281,15 +69281,35 @@ async function publishMenus(telegram, bot, commands, log2, wrapper = { offered: 
     ...bot.setupMode ? [] : [
       {
         commands: [...ownerBase, ...harness],
-        scope: { type: "chat", chat_id: bot.ownerId }
+        scope: { type: "chat", chat_id: bot.ownerId },
+        trimmable: harness.length
       }
     ]
   ];
-  for (const { commands: commands2, scope: scope2 } of menus) {
-    try {
-      await telegram.setCommands(commands2, scope2);
-    } catch (error2) {
-      log2(`publishing the ${scope2.type} command menu failed: ${error2.message}`);
+  for (const menu of menus) {
+    const { scope: scope2 } = menu;
+    let commands2 = menu.commands;
+    let trimmable = "trimmable" in menu ? menu.trimmable : 0;
+    for (; ; ) {
+      try {
+        await telegram.setCommands(commands2, scope2);
+        if (commands2.length < menu.commands.length) {
+          log2(
+            `menu: Telegram took ${commands2.length} of the owner's ${menu.commands.length} commands; the last wrapper ones are left out`
+          );
+        }
+        break;
+      } catch (error2) {
+        const message = error2.message;
+        if (/BOT_COMMANDS_TOO_MUCH/.test(message) && trimmable > 0) {
+          const cut = Math.max(1, Math.ceil(trimmable / 4));
+          trimmable -= cut;
+          commands2 = commands2.slice(0, commands2.length - cut);
+          continue;
+        }
+        log2(`publishing the ${scope2.type} command menu failed: ${message}`);
+        break;
+      }
     }
   }
 }
