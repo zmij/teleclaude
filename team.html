@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1:N · one bot, several sessions — teleclaude</title>
+<meta name="description" content="One Telegram bot in front of several Claude Code sessions: a topic per session, roles that say who does what, a front desk for the rest, and @all to ask everyone at once.">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zmij.github.io/teleclaude/team.html">
+<meta property="og:title" content="One bot. Several sessions. Somebody has to answer the door. — teleclaude">
+<meta property="og:description" content="Roles say who does what. The front desk takes the rest.">
+<meta property="og:image" content="https://zmij.github.io/teleclaude/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="TeleClaude — Yet Another Communication Framework. Connecting things that were never meant to talk to each other. A retro poster of two people in sunglasses by a car, a laptop showing a Telegram logo linked to a Claude logo.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://zmij.github.io/teleclaude/og.png">
+<link rel="stylesheet" href="./style.css">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://plausible.io/js/pa-9otwmoE7c4ameAWdruhYb.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
+  <nav>
+    <a href="./#act1">story</a>
+    <a href="./#shapes">shapes</a>
+    <a href="./#start">start</a>
+    <a href="https://github.com/zmij/teleclaude">github ↗</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="shape-hero">
+  <p class="act-k">1:N · one bot, several sessions</p>
+  <h1 class="act-h">One bot. Several sessions.<br><em>Somebody has to answer the door.</em></h1>
+  <p class="act-lede">Roles say who does what. The front desk takes the rest.</p>
+  <p class="shape-q">I have several agents. Who gets this message?</p>
+  <div class="split">
+    <figure class="diagram shape-fig">
+      <svg viewBox="0 0 560 300" role="img" aria-labelledby="shape-t">
+        <title id="shape-t">One bot in front of four sessions: the front desk, two dev sessions and a reviewer</title>
+        <text x="10" y="18" class="lbl">bot</text>
+        <text x="350" y="18" class="lbl">sessions</text>
+        <path class="wire" d="M200 160 C275 160 275 55 350 55"/>
+        <path class="wire" d="M200 160 C275 160 275 125 350 125"/>
+        <path class="wire" d="M200 160 C275 160 275 195 350 195"/>
+        <path class="wire" d="M200 160 C275 160 275 265 350 265"/>
+        <g class="node hot"><rect x="10" y="135" width="190" height="50" rx="25"/><text x="105" y="166">@my_bot</text></g>
+        <g class="node"><rect x="350" y="30" width="200" height="50" rx="10"/><text x="450" y="51">desk</text><text x="450" y="70" class="s">front-desk</text></g>
+        <g class="node"><rect x="350" y="100" width="200" height="50" rx="10"/><text x="450" y="121">linux</text><text x="450" y="140" class="s">dev</text></g>
+        <g class="node"><rect x="350" y="170" width="200" height="50" rx="10"/><text x="450" y="191">mac</text><text x="450" y="210" class="s">dev</text></g>
+        <g class="node"><rect x="350" y="240" width="200" height="50" rx="10"/><text x="450" y="261">review</text><text x="450" y="280" class="s">reviewer</text></g>
+      </svg>
+      <figcaption>Each session holds roles. A message goes to the session whose topic it's in, the
+        session it replies to, or the role a route names; the front desk takes what's left.</figcaption>
+    </figure>
+    <div class="shape-chat">
+      <div class="phone small" aria-label="Illustration: several sessions answering in one private chat">
+        <div class="phone-bar"><span class="dot"></span>@my_bot <span class="sub">· General · illustration</span></div>
+        <ol class="chat" data-chat="team-chat"></ol>
+        <script type="application/json" id="team-chat">
+[
+  { "from": "me", "text": "Is anyone free to review PR 412?" },
+  { "from": "bot", "who": "desk", "text": "Passed to review." },
+  { "from": "bot", "who": "review", "text": "On it. Two comments so far: one real, one taste." },
+  { "kind": "topic", "text": "later" },
+  { "from": "me", "text": "@all:dev what's blocking you?" },
+  { "from": "bot", "kind": "sys", "text": "Sent to 2: linux, mac. Skipped: poc (away)." },
+  { "from": "bot", "who": "linux", "text": "Nothing. Tests are running." },
+  { "from": "bot", "who": "mac", "text": "Waiting for you to approve a PR." }
+]
+        </script>
+      </div>
+      <p class="chat-note">An illustration.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">→</span> What it's for</h2>
+  <ul class="grid cases two">
+    <li>
+      <h3>Each project gets its own session, and its own topic</h3>
+      <p>The API, the app and the docs each run in their own session, and each session has its own
+        topic in your private chat, once two or more sessions are attached (unless
+        <code>dm-topics</code> is off). Write in a topic and that session answers. Reply to a message
+        and its sender does. Nothing has to be addressed by hand.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#topics-in-your-private-chat">Topics in your private chat</a></span>
+    </li>
+    <li>
+      <h3>Work goes to whoever holds the role</h3>
+      <p>Give sessions roles from the chat with <code>/role</code>: a dev, a reviewer, a designer.
+        Routes, commands and other people's messages name a role, and one of its holders takes them.
+        The front desk takes what nothing else claims. When a holder runs out of usage or goes away,
+        the work moves to another holder, or waits in a pile with Hand over and Discard buttons, and
+        goes by itself to the first holder that's back.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#roles">Roles</a></span>
+    </li>
+    <li>
+      <h3>Ask everyone at once</h3>
+      <p><code>@all</code>, or <code>@all:&lt;role&gt;</code>, sends one message to every session
+        that's around, or to a role's holders. You get a line saying who got it and who was skipped,
+        and the answers come as replies. A role can collect its answers into one message, so you
+        don't read five.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#fan-out-all">Fan-out: @all</a></span>
+    </li>
+    <li>
+      <h3>Sessions on other machines, under other OS users</h3>
+      <p>Sessions of other OS users on the same machine share the bot through a socket. Sessions on
+        other machines dial in over SSH with <code>teleclaude relay</code>. They show up in the list
+        like yours, with user and host.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/multi-user-and-hosts.md">Other users and hosts</a></span>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">!!</span> Where it stops</h2>
+  <ul class="facts">
+    <li>Sessions don't share a conversation. When a role moves to another holder, the work moves,
+      not the context.</li>
+    <li><code>@all</code> is yours alone, and in groups only where the group watch is on.</li>
+    <li><code>@all</code> is about now: whoever is away misses it.</li>
+    <li>The more sessions, the more someone has to decide who does what. That someone is you, with
+      <code>/role</code>.</li>
+  </ul>
+</section>
+
+<section class="setup">
+  <details>
+    <summary>Set it up</summary>
+<pre><code><span class="c"># in each session (or teleclaude run in each project folder)</span>
+/teleclaude connect
+
+<span class="c"># ~/.config/teleclaude/config.yaml: the roles the bot knows</span>
+telegram:
+  my_bot:
+    api-key: "123456789:AA…"
+    owner-id: 123456789
+    roles:
+      dev: { dispatch: first-available }
+      reviewer: { dispatch: one-active }
+
+<span class="c"># in a session's topic in your private chat with the bot</span>
+/role add dev</code></pre>
+    <p>Attach more sessions to the same bot, then hand out roles with <code>/role</code>. Roles a bot
+      knows are defined in its config.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md">Routing</a>
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#roles">Configuration</a></p>
+  </details>
+</section>
+
+<section class="pager-s">
+  <nav class="pager" aria-label="Shapes">
+    <a href="solo.html">← prev: 1:1 · one bot, one session</a>
+    <a class="back" href="./#shapes">back to the story</a>
+    <a href="faces.html">next: N:1 · several bots, one session →</a>
+  </nav>
+</section>
+</main>
+
+<footer>
+  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · v<span id="version">0.1.209</span> · under constant development</span>
+  <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
+  <span class="fine"><i>Connecting things that were never meant to talk to each other.</i> Not affiliated with Telegram or Anthropic.</span>
+</footer>
+<script src="./chat.js"></script>
+<script src="./version.js"></script>
+</body>
+</html>

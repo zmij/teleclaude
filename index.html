@@ -30,6 +30,7 @@
   <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
   <nav>
     <a href="#modes">modes</a>
+    <a href="#shapes">shapes</a>
     <a href="#act1">story</a>
     <a href="#trust">trust</a>
     <a href="#deep">deep</a>
@@ -90,6 +91,79 @@
   </div>
   <p class="quick">In a hurry? <code>claude plugin marketplace add zmij/teleclaude</code>, then
     <code>claude plugin install teleclaude@teleclaude</code>, then <a href="#start">two lines of config</a>.</p>
+</section>
+
+<section id="shapes" class="shapes">
+  <h2><span class="num">01</span> Pick a shape</h2>
+  <p class="act-lede">How many bots, how many sessions. Each shape has its own page: what it's for,
+    where it stops, how to set it up.</p>
+  <ul class="shapes-grid">
+    <li>
+      <a href="solo.html">
+          <svg viewBox="0 0 240 120" role="img" aria-labelledby="shape-solo-t">
+          <title id="shape-solo-t">One bot in front of one session</title>
+          <path class="wire" d="M53 60 H175"/>
+          <g class="node"><circle cx="40" cy="60" r="13"/></g>
+          <g class="node"><rect x="175" y="48" width="40" height="24" rx="5"/></g>
+          </svg>
+        <span class="act-k">1:1 · one bot, one session</span>
+        <span class="d">Your session in your pocket, or an agent that stays. Most people can stop here.</span>
+        <span class="go">solo.html →</span>
+      </a>
+    </li>
+    <li>
+      <a href="team.html">
+          <svg viewBox="0 0 240 120" role="img" aria-labelledby="shape-team-t">
+          <title id="shape-team-t">One bot in front of three sessions</title>
+          <path class="wire" d="M53 60 C115 60 115 22 175 22"/>
+          <path class="wire" d="M53 60 H175"/>
+          <path class="wire" d="M53 60 C115 60 115 98 175 98"/>
+          <g class="node"><circle cx="40" cy="60" r="13"/></g>
+          <g class="node"><rect x="175" y="10" width="40" height="24" rx="5"/></g>
+          <g class="node"><rect x="175" y="48" width="40" height="24" rx="5"/></g>
+          <g class="node"><rect x="175" y="86" width="40" height="24" rx="5"/></g>
+          </svg>
+        <span class="act-k">1:N · one bot, several sessions</span>
+        <span class="d">Roles say who does what. The front desk takes the rest.</span>
+        <span class="go">team.html →</span>
+      </a>
+    </li>
+    <li>
+      <a href="faces.html">
+          <svg viewBox="0 0 240 120" role="img" aria-labelledby="shape-faces-t">
+          <title id="shape-faces-t">Two bots in front of one session</title>
+          <path class="wire" d="M53 38 C115 38 115 60 175 60"/>
+          <path class="wire" d="M53 82 C115 82 115 60 175 60"/>
+          <g class="node"><circle cx="40" cy="38" r="13"/></g>
+          <g class="node"><circle cx="40" cy="82" r="13"/></g>
+          <g class="node"><rect x="175" y="48" width="40" height="24" rx="5"/></g>
+          </svg>
+        <span class="act-k">N:1 · several bots, one session</span>
+        <span class="d">Different names, different audiences, the same memory.</span>
+        <span class="go">faces.html →</span>
+      </a>
+    </li>
+    <li>
+      <a href="mesh.html">
+          <svg viewBox="0 0 240 120" role="img" aria-labelledby="shape-mesh-t">
+          <title id="shape-mesh-t">Two bots and three sessions, one session on both bots</title>
+          <path class="wire" d="M53 38 C115 38 115 22 175 22"/>
+          <path class="wire" d="M53 38 C115 38 115 60 175 60"/>
+          <path class="wire" d="M53 82 C115 82 115 60 175 60"/>
+          <path class="wire" d="M53 82 C115 82 115 98 175 98"/>
+          <g class="node"><circle cx="40" cy="38" r="13"/></g>
+          <g class="node"><circle cx="40" cy="82" r="13"/></g>
+          <g class="node"><rect x="175" y="10" width="40" height="24" rx="5"/></g>
+          <g class="node"><rect x="175" y="48" width="40" height="24" rx="5"/></g>
+          <g class="node"><rect x="175" y="86" width="40" height="24" rx="5"/></g>
+          </svg>
+        <span class="act-k">M:N · several bots, several sessions</span>
+        <span class="d">The other three at once. Usually you don’t need it.</span>
+        <span class="go">mesh.html →</span>
+      </a>
+    </li>
+  </ul>
+  <p class="fine-print">Bots on the left, sessions on the right.</p>
 </section>
 
 <!-- Act I -->
@@ -234,24 +308,25 @@
       session, by name or by role; work for a role travels with the role's instructions.</li>
     <li><b>The meeting proposes.</b> You decide: the plan ends with "final say is the owner's", and
       the buttons that act on it count only <a href="#trust">your press</a>.</li>
-    <li><b>Fan-out</b> <span class="tag">planned</span>: your <code>@all</code> or
-      <code>@all:&lt;role&gt;</code> reaches every matching session; each answer comes back signed
-      with the session's name and model.</li>
+    <li><b>Fan-out.</b> Your <code>@all</code> or <code>@all:&lt;role&gt;</code> reaches every
+      matching session that's around; each answer comes back as a reply, signed with the session's
+      name and model. A role can collect its holders' answers into one reply. In a group, only where
+      you turned the group watch on.</li>
   </ul>
   <figure class="diagram small">
     <svg viewBox="0 0 760 200" role="img" aria-labelledby="fan-t">
-      <title id="fan-t">Fan-out: one message from the owner reaches every session holding a role (planned)</title>
+      <title id="fan-t">Fan-out: one message from the owner reaches every session holding a role</title>
       <g class="node hot"><rect x="20" y="70" width="180" height="60" rx="30"/><text x="110" y="106">@all:reviewer</text></g>
       <path class="wire" d="M200 100 C300 100 300 30 400 30"/>
       <path class="wire" d="M200 100 H400"/>
       <path class="wire" d="M200 100 C300 100 300 170 400 170"/>
       <g class="node"><rect x="400" y="8" width="200" height="44" rx="8"/><text x="500" y="36" class="s">reviewer · linux</text></g>
       <g class="node"><rect x="400" y="78" width="200" height="44" rx="8"/><text x="500" y="106" class="s">reviewer · mac</text></g>
-      <g class="node"><rect x="400" y="148" width="200" height="44" rx="8"/><text x="500" y="176" class="s">reviewer · 2nd account</text></g>
-      <text x="685" y="106" class="tag-t">planned</text>
+      <g class="node"><rect x="400" y="148" width="200" height="44" rx="8"/><text x="500" y="176" class="s">reviewer · other host</text></g>
     </svg>
-    <figcaption>Fan-out is designed, not built yet. teleclaude carries the conversation; it is not a
-      workflow engine, and the decisions stay yours.</figcaption>
+    <figcaption>Fan-out: you get one line saying who got it and who was skipped, and the answers
+      come back as replies. teleclaude carries the conversation; it is not a workflow engine, and the
+      decisions stay yours.</figcaption>
   </figure>
 </section>
 
