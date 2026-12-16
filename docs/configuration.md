@@ -31,7 +31,10 @@ guides in this folder explain each feature in depth. Commands are listed in the
 Three words name where settings live (see the [glossary](glossary.md)): the **central config** is
 the file below, the **bot config** is one bot's section of it plus its settings file, and the
 **wrapper config** is a wrapped session's own settings: a file of its own and `teleclaude run`'s
-options ([the wrapper config](running-as-a-service.md#the-wrapper-config)).
+options ([the wrapper config](running-as-a-service.md#the-wrapper-config)). A wrapper config has an
+`extensions:` key of its own, for the extensions' wrapper parts (the GitHub extension's worktrees
+for spawned sessions: [wrapper extensions](running-as-a-service.md#wrapper-extensions)); it is not
+the bot config's `extensions:`, and neither reads the other.
 
 teleclaude reads `~/.config/teleclaude/config.yaml` (or `$XDG_CONFIG_HOME/teleclaude/config.yaml`,
 or the path in `$TELECLAUDE_CONFIG`). It must be readable by you alone; teleclaude refuses to start

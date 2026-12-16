@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { parseRequest } from "./protocol.js";
-import { parseSpawnSpec, parseSpawnStarted, slugOf } from "./spawn.js";
+import {
+  needsSpawnProtocol,
+  parseBusyReport,
+  parseSpawnSpec,
+  parseSpawnStarted,
+  slugOf,
+} from "./spawn.js";
 
 describe("slugOf", () => {
   it("makes a name of the message's first words", () => {
@@ -41,7 +47,7 @@ describe("parseSpawnSpec", () => {
     const refuses = (value: unknown, message: RegExp) =>
       expect(() => parseSpawnSpec(value)).toThrowError(message);
     refuses(undefined, /spec must be an object/);
-    refuses({ folder: { kind: "home" } }, /folder.kind must be same, root or path/);
+    refuses({ folder: { kind: "home" } }, /folder.kind must be same, root, path or extension/);
     refuses({ folder: { kind: "path", path: "relative" } }, /absolute path/);
     refuses({ folder: { kind: "path", path: "/work/../etc" } }, /absolute path/);
     refuses({ folder: { kind: "root" }, name: "Bad Name" }, /name must be lowercase/);
@@ -92,5 +98,89 @@ describe("the spawn requests", () => {
     expect(() =>
       parseRequest({ id: 2, type: "spawn-answer", sessionId: "s", request: "a b", error: "x" }),
     ).toThrowError(/request must be the id/);
+  });
+});
+
+describe("the extended spawn request (docs/design/wrapper-extensions.md)", () => {
+  it("carries an extension's folder opaquely, and a model", () => {
+    const spec = parseSpawnSpec({
+      folder: { kind: "extension", extension: "github", spec: { option: "issue", number: 292 } },
+      model: "claude-opus-4-1[1m]",
+    });
+    expect(spec).toEqual({
+      folder: { kind: "extension", extension: "github", spec: { option: "issue", number: 292 } },
+      model: "claude-opus-4-1[1m]",
+    });
+    expect(needsSpawnProtocol(spec)).toBe(true);
+    expect(needsSpawnProtocol({ folder: { kind: "root" } })).toBe(false);
+    expect(needsSpawnProtocol({ folder: { kind: "root" }, model: "opus" })).toBe(true);
+  });
+
+  it("refuses a bad extension name, an oversized or missing spec, and a model that is no name", () => {
+    const refuses = (value: unknown, message: RegExp) =>
+      expect(() => parseSpawnSpec(value)).toThrowError(message);
+    refuses({ folder: { kind: "extension", extension: "Git Hub", spec: {} } }, /extension's name/);
+    refuses({ folder: { kind: "extension", extension: "github" } }, /folder.spec is required/);
+    refuses(
+      { folder: { kind: "extension", extension: "github", spec: { x: "y".repeat(5000) } } },
+      /up to 4096/,
+    );
+    refuses({ folder: { kind: "root" }, model: "opus; rm -rf /" }, /model must be a model name/);
+    refuses({ folder: { kind: "root" }, model: "x".repeat(101) }, /model must be a model name/);
+  });
+
+  it("takes a provider's label in the answer", () => {
+    expect(
+      parseSpawnStarted({ name: "a", folder: "/w/a", lifetime: "persistent", label: "worktree" }),
+    ).toEqual({ name: "a", folder: "/w/a", lifetime: "persistent", label: "worktree" });
+    expect(() =>
+      parseSpawnStarted({ name: "a", folder: "/w/a", lifetime: "persistent", label: "" }),
+    ).toThrowError(/label/);
+  });
+
+  it("parses wrap with the spawn protocol, the wrapper parts and the busy folders", () => {
+    const busy = {
+      instance: "abc",
+      wrapper: "front",
+      seq: 1,
+      folders: [{ name: "front", folder: "/work/front" }],
+    };
+    expect(
+      parseRequest({
+        id: 1,
+        type: "wrap",
+        sessionId: "s",
+        name: "front",
+        spawnProtocol: 2,
+        extensions: [{ name: "github", version: 1 }],
+        busy,
+      }),
+    ).toEqual({
+      id: 1,
+      type: "wrap",
+      sessionId: "s",
+      name: "front",
+      spawnProtocol: 2,
+      extensions: [{ name: "github", version: 1 }],
+      busy,
+    });
+    expect(parseRequest({ id: 2, type: "busy-folders", sessionId: "s", busy })).toEqual({
+      id: 2,
+      type: "busy-folders",
+      sessionId: "s",
+      busy,
+    });
+    expect(() =>
+      parseRequest({
+        id: 2,
+        type: "busy-folders",
+        sessionId: "s",
+        busy: { ...busy, folders: [{ name: "x", folder: "relative" }] },
+      }),
+    ).toThrowError(/absolute folder/);
+    expect(() =>
+      parseRequest({ id: 1, type: "wrap", sessionId: "s", name: "f", spawnProtocol: "2" }),
+    ).toThrowError(/spawnProtocol/);
+    expect(() => parseBusyReport({ ...busy, instance: "a b" })).toThrowError(/instance/);
   });
 });

@@ -446,4 +446,73 @@ describe("SidecarLink", () => {
     controller.abort();
     await running;
   });
+
+  it("declares the spawn protocol, its wrapper parts and busy folders, and passes the others' on", async () => {
+    const connections: FakeConnection[] = [];
+    let seq = 1;
+    const others: unknown[] = [];
+    const link = new SidecarLink(
+      {
+        connect: async () => {
+          const connection = new FakeConnection({ chatId: 7 });
+          connections.push(connection);
+          return connection;
+        },
+        sleep: async () => {},
+        log: () => {},
+        debug: () => {},
+      },
+      {
+        name: "project",
+        onMessage: () => {},
+        spawnProtocol: 2,
+        extensions: () => [{ name: "github", version: 1 }],
+        busy: () => ({
+          instance: "i1",
+          wrapper: "project",
+          seq,
+          folders: [{ name: "project", folder: "/work/project" }],
+        }),
+        onBusy: (folders) => others.push(folders),
+      },
+    );
+    const controller = new AbortController();
+    const running = link.run(controller.signal);
+    // Not linked yet: nothing to report on; the wrap carries it.
+    link.reportBusy();
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    expect(connections[0]?.requests[0]).toEqual({
+      type: "wrap",
+      sessionId: "s1",
+      name: "project",
+      spawnProtocol: 2,
+      extensions: [{ name: "github", version: 1 }],
+      busy: {
+        instance: "i1",
+        wrapper: "project",
+        seq: 1,
+        folders: [{ name: "project", folder: "/work/project" }],
+      },
+    });
+    seq = 2;
+    link.reportBusy();
+    await vi.waitFor(() =>
+      expect(connections[0]?.requests.at(-1)).toMatchObject({
+        type: "busy-folders",
+        sessionId: "s1",
+        busy: { seq: 2 },
+      }),
+    );
+    connections[0]?.emit({
+      type: "busy-folders",
+      folders: [
+        { name: "review", folder: "/work/review", wrapper: "other" },
+        { name: "bad", folder: "relative", wrapper: "other" },
+      ],
+    });
+    expect(others).toEqual([[{ name: "review", folder: "/work/review", wrapper: "other" }]]);
+    controller.abort();
+    await running;
+  });
 });

@@ -11,10 +11,17 @@ import { BOT_NAME } from "../shared/config.js";
 import { PLAN_NAME } from "../shared/custody.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import { parseCapabilities } from "../shared/session-facts.js";
-import { SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
+import {
+  SPAWN_EXTENSION,
+  SPAWN_LIFETIMES,
+  SPAWN_MODEL,
+  type SpawnLifetime,
+} from "../shared/spawn.js";
 import type { RunArgs } from "./args.js";
 import type { CustodyChoice } from "./custody.js";
+import type { WrapperExtensionSection } from "./extensions.js";
 import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
+import { CODEX_DEFAULTS } from "./proxy.js";
 import { type MenuChoice, menuName } from "./session-commands.js";
 import { TELECLAUDE_TOOLS } from "./supervisor.js";
 
@@ -73,6 +80,13 @@ export interface WrapperConfig {
   spawnRoot?: string;
   /** `spawn.default`: a spawn's lifetime when the request names none. */
   spawnDefault?: SpawnLifetime;
+  /** `spawn.models`: the models the spawn form offers (docs/design/wrapper-extensions.md). */
+  spawnModels?: string[];
+  /**
+   * `extensions`: the extensions whose wrapper parts this wrapper runs, each with its
+   * section, checked by the part itself when it starts (docs/design/wrapper-extensions.md).
+   */
+  extensions: Map<string, WrapperExtensionSection>;
   /**
    * `capabilities`: what this instance has at hand (`codex`, `xcode`;
    * docs/design/session-metadata.md), reported with the session's facts.
@@ -104,6 +118,7 @@ const TOP_KEYS = [
   "capabilities",
   "custody",
   "commands",
+  "extensions",
 ];
 
 /** Parses a wrapper config's text; paths are taken relative to the file's folder. */
@@ -125,6 +140,7 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
     denyTools: [],
     args: [],
     bots: new Map(),
+    extensions: new Map(),
   };
   if (raw === null || raw === undefined) {
     return config;
@@ -238,7 +254,7 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
   }
   if (top.spawn !== undefined) {
     const spawn = top.spawn === null ? {} : mapping(top.spawn, "spawn", fail);
-    known(spawn, ["root", "default"], "spawn.", fail);
+    known(spawn, ["root", "default", "models"], "spawn.", fail);
     if (spawn.root !== undefined) {
       config.spawnRoot = place(spawn.root, "spawn.root");
     }
@@ -248,6 +264,30 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
         fail(`spawn.default takes ${SPAWN_LIFETIMES.join(", ")}, not "${lifetime}"`);
       }
       config.spawnDefault = lifetime as SpawnLifetime;
+    }
+    if (spawn.models !== undefined) {
+      const models: string[] = [];
+      for (const [index, item] of list(spawn.models, "spawn.models", fail).entries()) {
+        const model = text_(item, `spawn.models[${index}]`, fail);
+        if (!SPAWN_MODEL.test(model)) {
+          fail(
+            `spawn.models: "${model}" is not a model name (letters, digits, ., -, _, :, [ and ], up to 100)`,
+          );
+        }
+        if (!models.includes(model)) {
+          models.push(model);
+        }
+      }
+      config.spawnModels = models;
+    }
+  }
+  if (top.extensions !== undefined && top.extensions !== null) {
+    // Each section is its extension's to check; only the names are checked here.
+    for (const [name, value] of Object.entries(mapping(top.extensions, "extensions", fail))) {
+      if (!SPAWN_EXTENSION.test(name)) {
+        fail(`extensions: "${name}" is not an extension's name (a-z, 0-9 and -)`);
+      }
+      config.extensions.set(name, { value, where: `${file}: extensions.${name}`, baseDir: base });
     }
   }
   if (top.custody !== undefined) {
@@ -397,7 +437,7 @@ export interface EffectiveRun {
    * under (`spawn.root`, else `spawns` next to the session's folder), and a spawn's
    * lifetime when the request names none (`spawn.default`, else persistent).
    */
-  spawn: { root: string; lifetime: SpawnLifetime };
+  spawn: { root: string; lifetime: SpawnLifetime; models: string[] };
   /** Who answers: `--codex`, else `model.provider`, else Anthropic. */
   provider: ModelProvider;
   /** `model.name`, for the Codex models' defaults (claude gets it as --model too). */
@@ -410,6 +450,8 @@ export interface EffectiveRun {
   custody?: CustodyChoice;
   /** `commands`: the `h_` entries the owner's menu offers; undefined: none. */
   menu?: MenuChoice;
+  /** `extensions`: the extensions' sections, for their wrapper parts. */
+  extensions: ReadonlyMap<string, WrapperExtensionSection>;
 }
 
 /**
@@ -474,6 +516,7 @@ export function effectiveRun(
     spawn: {
       root: config?.spawnRoot ?? path.join(path.dirname(cwd), "spawns"),
       lifetime: config?.spawnDefault ?? "persistent",
+      models: config?.spawnModels ?? defaultSpawnModels(provider, config),
     },
     provider,
     ...(config?.model !== undefined && { model: config.model }),
@@ -481,7 +524,28 @@ export function effectiveRun(
     ...(config?.capabilities !== undefined && { capabilities: config.capabilities }),
     ...(config?.custody !== undefined && { custody: config.custody }),
     ...(config?.menu !== undefined && { menu: config.menu }),
+    extensions: config?.extensions ?? new Map(),
   };
+}
+
+/** Claude's model tiers, which claude's `--model` takes as names. */
+const CLAUDE_TIERS = ["opus", "sonnet", "haiku"] as const;
+
+/**
+ * The models the spawn form offers without `spawn.models`: the config's model and
+ * Claude's tiers; with Codex, the config's model and the Codex models the tiers stand for.
+ */
+export function defaultSpawnModels(
+  provider: ModelProvider,
+  config: Pick<WrapperConfig, "model" | "tiers"> | undefined,
+): string[] {
+  const models = [
+    ...(config?.model === undefined ? [] : [config.model]),
+    ...(provider === "codex"
+      ? CLAUDE_TIERS.map((tier) => config?.tiers?.[tier] ?? CODEX_DEFAULTS[tier])
+      : CLAUDE_TIERS),
+  ];
+  return [...new Set(models)];
 }
 
 function resolvePlace(value: string, base: string, home: string): string {

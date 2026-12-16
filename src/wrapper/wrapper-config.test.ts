@@ -64,6 +64,7 @@ describe("parseWrapperConfig", () => {
       model: "opus",
       effort: "high",
       bots: new Map([["my_bot", { roles: ["designer", "reviewer"] }]]),
+      extensions: new Map(),
     });
   });
 
@@ -76,8 +77,8 @@ describe("parseWrapperConfig", () => {
       denyTools: [],
       args: [],
     };
-    expect(parse("")).toEqual({ ...empty, bots: new Map() });
-    expect(parse("# nothing\n")).toEqual({ ...empty, bots: new Map() });
+    expect(parse("")).toEqual({ ...empty, bots: new Map(), extensions: new Map() });
+    expect(parse("# nothing\n")).toEqual({ ...empty, bots: new Map(), extensions: new Map() });
     expect(parse("teleclaude: { bots: { a: , b: {} } }\nspawn:\n").bots).toEqual(
       new Map([
         ["a", { roles: [] }],
@@ -245,16 +246,18 @@ describe("effectiveRun", () => {
       roles: ["x"],
       others: [],
       configArgs: [],
-      spawn: { root: "/spawns", lifetime: "persistent" },
+      spawn: { root: "/spawns", lifetime: "persistent", models: ["opus", "sonnet", "haiku"] },
       provider: "anthropic",
+      extensions: new Map(),
     });
     expect(effectiveRun(run(), undefined, "/work/launch")).toEqual({
       cwd: "/work/launch",
       roles: [],
       others: [],
       configArgs: [],
-      spawn: { root: "/work/spawns", lifetime: "persistent" },
+      spawn: { root: "/work/spawns", lifetime: "persistent", models: ["opus", "sonnet", "haiku"] },
       provider: "anthropic",
+      extensions: new Map(),
     });
   });
 
@@ -262,11 +265,64 @@ describe("effectiveRun", () => {
     expect(
       effectiveRun(run(), parse("spawn: { root: ~/work/spawns, default: transient }"), "/launch")
         .spawn,
-    ).toEqual({ root: "/home/u/work/spawns", lifetime: "transient" });
+    ).toEqual({
+      root: "/home/u/work/spawns",
+      lifetime: "transient",
+      models: ["opus", "sonnet", "haiku"],
+    });
     expect(effectiveRun(run(), parse("spawn: { root: spawned }"), "/launch").spawn).toEqual({
       root: "/etc/wrap/spawned",
       lifetime: "persistent",
+      models: ["opus", "sonnet", "haiku"],
     });
+  });
+
+  it("takes spawn.models, else the config's model and Claude's tiers (Codex's with Codex)", () => {
+    expect(
+      effectiveRun(run(), parse("spawn: { models: [opus, 'claude-opus-4-1[1m]', opus] }"), "/l")
+        .spawn.models,
+    ).toEqual(["opus", "claude-opus-4-1[1m]"]);
+    expect(effectiveRun(run(), parse("model: { name: claude-x }"), "/l").spawn.models).toEqual([
+      "claude-x",
+      "opus",
+      "sonnet",
+      "haiku",
+    ]);
+    expect(
+      effectiveRun(
+        run(),
+        parse("model: { provider: codex, name: gpt-5.5, tiers: { haiku: gpt-mini } }"),
+        "/l",
+      ).spawn.models,
+    ).toEqual(expect.arrayContaining(["gpt-5.5", "gpt-mini"]));
+    expect(() => parse("spawn: { models: ['rm -rf'] }")).toThrow(/is not a model name/);
+    expect(() => parse("spawn: { models: opus }")).toThrow(/spawn\.models must be a list/);
+  });
+
+  it("keeps each extension's section for its wrapper part, checking only the names", () => {
+    const config = parse(
+      "extensions:\n  github: { repo: zmij/teleclaude, checkout: ~/src }\n  other:\n",
+    );
+    expect(config.extensions).toEqual(
+      new Map([
+        [
+          "github",
+          {
+            value: { repo: "zmij/teleclaude", checkout: "~/src" },
+            where: "/etc/wrap/proj.yaml: extensions.github",
+            baseDir: "/etc/wrap",
+          },
+        ],
+        [
+          "other",
+          { value: null, where: "/etc/wrap/proj.yaml: extensions.other", baseDir: "/etc/wrap" },
+        ],
+      ]),
+    );
+    expect(effectiveRun(run(), config, "/l").extensions).toBe(config.extensions);
+    expect(() => parse("extensions: { Bad_Name: {} }")).toThrow(/is not an extension's name/);
+    expect(() => parse("extensions: [github]")).toThrow(/extensions must be a mapping/);
+    expect(parse("extensions:").extensions).toEqual(new Map());
   });
 
   it("takes the config's folder, claude, bot, roles and claude arguments", () => {
@@ -299,9 +355,14 @@ describe("effectiveRun", () => {
         "--max-turns",
         "5",
       ],
-      spawn: { root: "/etc/src/spawns", lifetime: "persistent" },
+      spawn: {
+        root: "/etc/src/spawns",
+        lifetime: "persistent",
+        models: ["opus", "sonnet", "haiku"],
+      },
       provider: "anthropic",
       model: "opus",
+      extensions: new Map(),
     });
   });
 

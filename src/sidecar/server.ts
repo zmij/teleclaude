@@ -133,10 +133,15 @@ import {
   userName,
 } from "../shared/share.js";
 import {
+  type BusyReport,
+  needsSpawnProtocol,
   SPAWN_ANSWER_MS,
+  SPAWN_EXTENSION_ANSWER_MS,
+  SPAWN_PROTOCOL,
   type SpawnLifetime,
   type SpawnResult,
   type SpawnSpec,
+  type WrapperExtensionInfo,
 } from "../shared/spawn.js";
 import type { StickerSource, StickersAction, StickersOutcome } from "../shared/stickers.js";
 import {
@@ -174,6 +179,7 @@ import {
 import { attributionLine, withAttributionPlain } from "./attribution.js";
 import type { BudgetAlertKeeper } from "./bot-settings-store.js";
 import { type BudgetAlert, BudgetAlerts } from "./budget-alerts.js";
+import { type BusyLink, othersBusy } from "./busy-folders.js";
 import { answerText, Collection, type CollectRecipient } from "./collect.js";
 import {
   type FanOutCandidate,
@@ -1054,6 +1060,8 @@ interface SpawnWrapper {
   threadId?: number;
   name: string;
   spawnDefault?: SpawnLifetime;
+  spawnProtocol?: number;
+  extensions?: readonly WrapperExtensionInfo[];
   identity: string | undefined;
 }
 
@@ -1187,8 +1195,16 @@ export class SidecarServer {
       harness?: boolean;
       /** The session's own `h_` commands for the menu (`wrap-commands`). */
       commands?: readonly WrapCommand[];
+      /** The spawn protocol it takes (`SPAWN_PROTOCOL`); absent: the first. */
+      spawnProtocol?: number;
+      /** The extensions' wrapper parts it runs. */
+      extensions?: readonly WrapperExtensionInfo[];
+      /** Its latest busy folders (docs/design/wrapper-extensions.md#busy-folders-across-wrappers). */
+      busy?: BusyReport;
     }
   >();
+  /** What each wrapper's link was last told of its group's busy folders, as JSON. */
+  readonly #toldBusy = new Map<ConnectionId, string>();
   /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported, as JSON. */
   #reportedWrapperCommands = JSON.stringify([false, []]);
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
@@ -4767,6 +4783,51 @@ export class SidecarServer {
     return clashes.sort((a, b) => a.command.localeCompare(b.command));
   }
 
+  /**
+   * Passes on busy folders (docs/design/wrapper-extensions.md#busy-folders-across-wrappers):
+   * each wrapper's link hears of the folders of the other wrappers of its OS
+   * user on its host, when they changed. Never across users or hosts.
+   */
+  #shareBusy(): void {
+    const links: BusyLink[] = [];
+    for (const wrapper of this.#wrappers.values()) {
+      const group = this.#busyGroup(wrapper.connection);
+      if (group !== undefined) {
+        links.push({
+          link: String(wrapper.connection),
+          group,
+          ...(wrapper.busy !== undefined && { report: wrapper.busy }),
+        });
+      }
+    }
+    const told = othersBusy(links);
+    for (const wrapper of this.#wrappers.values()) {
+      const folders = told.get(String(wrapper.connection));
+      // Only wrappers that report take part: an older one would not know the event.
+      if (folders === undefined || wrapper.busy === undefined) {
+        continue;
+      }
+      const text = JSON.stringify(folders);
+      if (this.#toldBusy.get(wrapper.connection) === text) {
+        continue;
+      }
+      this.#toldBusy.set(wrapper.connection, text);
+      this.#write(wrapper.connection, { type: "event", event: { type: "busy-folders", folders } });
+    }
+  }
+
+  /** A wrapper's group for busy folders: its proven OS user and host. */
+  #busyGroup(connection: ConnectionId): string | undefined {
+    const principal = this.#principalOf(connection);
+    if (principal.kind === "local") {
+      return `${this.#ownUser() ?? ""}@${this.#ownHost()}`;
+    }
+    if (principal.kind === "shared") {
+      return `${principal.user}@${principal.host ?? this.#ownHost()}`;
+    }
+    return undefined;
+  }
+
   /** Whether a linked wrapper takes the harness commands (the owner's chat's menu lists them). */
   get wrapperCommandsOffered(): boolean {
     return [...this.#wrappers.values()].some((wrapper) => wrapper.harness === true);
@@ -4917,6 +4978,8 @@ export class SidecarServer {
           }
         }
       }
+      this.#toldBusy.delete(connection);
+      this.#shareBusy();
       this.#checkWrapperCommands();
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
         this.#sessionOwners.delete(sessionId);
@@ -5787,6 +5850,9 @@ export class SidecarServer {
           ...(threadId !== undefined && { threadId }),
           ...(request.spawnDefault !== undefined && { spawnDefault: request.spawnDefault }),
           ...(request.harness === true && { harness: true }),
+          ...(request.spawnProtocol !== undefined && { spawnProtocol: request.spawnProtocol }),
+          ...(request.extensions !== undefined && { extensions: request.extensions }),
+          ...(request.busy !== undefined && { busy: request.busy }),
         });
         this.#checkWrapperCommands();
         if (threadId !== undefined) {
@@ -5805,6 +5871,18 @@ export class SidecarServer {
             attached: this.#attachments.canSend(sessionId),
           },
         });
+        this.#shareBusy();
+        return;
+      }
+      case "busy-folders": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === undefined || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper reports these");
+          return;
+        }
+        wrapper.busy = request.busy;
+        this.#write(connection, { type: "response", id, ok: true });
+        this.#shareBusy();
         return;
       }
       case "wrap-redact": {
@@ -7821,16 +7899,40 @@ export class SidecarServer {
    * for the log.
    */
   async #carrySpawn(
-    target: { connection: ConnectionId; name: string },
+    target: {
+      connection: ConnectionId;
+      name: string;
+      spawnProtocol?: number;
+      extensions?: readonly WrapperExtensionInfo[];
+    },
     spec: SpawnSpec,
     via: string,
   ): Promise<{ ok: true; spawn: SpawnResult } | { ok: false; reason: string }> {
+    // An older wrapper's parser drops a model and refuses an extension's folder: neither goes to it.
+    if (needsSpawnProtocol(spec) && (target.spawnProtocol ?? 1) < SPAWN_PROTOCOL) {
+      return {
+        ok: false,
+        reason: `${target.name}'s wrapper is older and takes no ${spec.folder.kind === "extension" ? "extension's folder" : "model"} in a spawn; update teleclaude there`,
+      };
+    }
+    const folder = spec.folder;
+    if (
+      folder.kind === "extension" &&
+      !(target.extensions ?? []).some((part) => part.name === folder.extension)
+    ) {
+      return {
+        ok: false,
+        reason: `${target.name}'s wrapper has no ${folder.extension} extension (extensions.${folder.extension} in its wrapper config)`,
+      };
+    }
     // Trust gating goes here later (#258; the owner's decision on #266): which spawns go
     // through which wrapper, and where. Nothing is gated yet: the owner asks, or an attached
     // session asks for them (other OS users' sessions too: share.users and share.trusted are
     // the only gates). The wrapper runs as its own user and makes folders under its own
     // root; the sidecar writes nothing into anyone's folders.
-    const waitMs = this.#options.spawnAnswerMs ?? SPAWN_ANSWER_MS;
+    const waitMs =
+      this.#options.spawnAnswerMs ??
+      (folder.kind === "extension" ? SPAWN_EXTENSION_ANSWER_MS : SPAWN_ANSWER_MS);
     const spawnId = `s${randomUUID().replaceAll("-", "").slice(0, 20)}`;
     const answer = await new Promise<{
       started?: Omit<SpawnResult, "wrapper">;

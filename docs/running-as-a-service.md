@@ -308,6 +308,12 @@ custody: # opt-in: run the sessions on plans the custodian holds (credential cus
 spawn: # sessions this wrapper starts on request (below)
   root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
   default: persistent # or transient: a spawn's lifetime when the request names none
+  models: [opus, sonnet, haiku] # the models a spawn is offered; default: model.name and Claude's opus, sonnet, haiku (Codex's with codex)
+extensions: # the extensions whose wrapper parts this wrapper runs (below); none without it
+  github: # Git worktrees for spawns; every key optional
+    repo: owner/repo # else from the origin remote (a github.com URL)
+    checkout: ~/src/project # the repository worktrees come from; default: the session's folder
+    branch: "{type}/{number}-{slug}" # an issue's new branch; {number} is required
 teleclaude:
   bots: # the bots to attach to, and the session's roles on each
     my_bot: { roles: [designer] } # the first is the wrapper's own: its owner's chat is the terminal
@@ -360,13 +366,52 @@ wrote them. The bot answers with buttons for how long it lives (persistent or tr
 wrapper's `spawn.default` marked as the default); your press starts it. You can also ask a session ("do this big job in another session"): it spawns one for
 you with its `spawn` tool, its first message your request. A persistent spawn (the default, or `spawn.default`) comes back when the wrapper restarts; a transient
 one does not, and on that restart its folder goes when the wrapper made it and it holds nothing to
-lose (empty, or a git work tree with nothing uncommitted, unpushed or stashed). The wrapper's log
+lose: empty, or, with the GitHub extension's wrapper part on, a Git work tree of its own with
+nothing uncommitted, unpushed or stashed. Without that part the wrapper keeps no Git of its own, so
+a folder the session filled (a clone, a `git init`) is kept. The wrapper's log
 names each spawn's lines (`[name]`); its state file lists the spawns. The wrapper stops once all its
 sessions have stopped, and an update waits until every one of them is idle.
 
 ```ini
 ExecStart=%h/.local/bin/teleclaude run --config %h/.config/teleclaude/myproject.yaml
 ```
+
+A session's `spawn` tool may also name the spawn's model (`model`, claude's `--model` for that
+session only, kept when it is revived) and a folder an extension makes (below). Both need a wrapper
+of this version or later; an older one is never sent them, and the request is refused with why.
+
+Wrappers of the same OS user on the same machine see each other's busy folders through the
+sidecar: a spawn into a folder a session of another such wrapper runs in is refused, naming that
+session. Other users' and other machines' folders are never shared.
+
+#### Wrapper extensions
+
+Some extensions have a part that runs in the wrapper, on its machine and as its OS user
+([design](design/wrapper-extensions.md)). A wrapper runs a part only when its wrapper config has
+the extension's section under `extensions:`; a mistake in a section turns only that extension off,
+said in the wrapper's log at start.
+
+**GitHub** (`extensions.github`) makes Git worktrees for spawned sessions, in the checkout (the
+session's folder, or `checkout:`), at `<spawn.root>/<name>`. A session asks for one with its
+`spawn` tool: folder `extension`, extension `github`, and a spec:
+
+- `{"option": "ongoing"}`: a worktree detached at origin's default branch.
+- `{"option": "issue", "number": 292}`: a new branch from `branch:`, from origin's default branch.
+  For now it is `feat/292`: the issue's title, its type and its slug come with a later step.
+  `"branch": "fix/292-x"` names another.
+- `{"option": "pr", "number": 301}`: the pull request's branch when it is one of origin's, else a
+  local `pr/301` from the fetched head (a fork's), tracking nothing.
+- `{"option": "branch", "branch": "feat/x"}`: that branch: the local one, origin's (tracked), or a
+  new one from origin's default branch.
+- `{"option": "existing", "path": "/abs/worktree"}`: an existing worktree of the checkout, as it
+  is; never removed at cleanup.
+
+A branch that is checked out in a worktree already gets that worktree, unless a session runs there.
+Branch names are checked (letters, digits, `.`, `_`, `/`, `-`; no `..`) and Git runs without a
+shell, without prompts, with its errors scrubbed of credentials. Fetches use the checkout's own
+credentials (`teleclaude git-credential`, when it is set up). At cleanup a transient spawn's
+worktree goes with `git worktree remove` (never forced) when it is clean, and a branch the part
+made goes only when it is merged (`git branch -d`).
 
 #### Credential custody
 

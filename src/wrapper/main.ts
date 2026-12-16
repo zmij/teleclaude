@@ -11,6 +11,7 @@ import {
   open,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -49,9 +50,17 @@ import {
   proveUser,
   resolveTarget,
 } from "../shared/sidecar.js";
-import type { SpawnLifetime } from "../shared/spawn.js";
+import {
+  type BusyReport,
+  type OtherBusyFolder,
+  parseSpawnSpec,
+  SPAWN_PROTOCOL,
+  type SpawnLifetime,
+  type WrapperExtensionInfo,
+} from "../shared/spawn.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
+import { BusyFolders } from "./busy.js";
 import { CodexSignIn } from "./codex-signin.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
@@ -67,8 +76,11 @@ import {
   planProblem,
   plansFor,
 } from "./custody.js";
+import { WrapperExtensions } from "./extensions.js";
 import { githubApp } from "./github-app.js";
+import { withoutFlags } from "./harness-args.js";
 import { SidecarLink, type SpawnHandler } from "./link.js";
+import { WRAPPER_PARTS } from "./parts.js";
 import { pluginCli } from "./plugin-cli.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
 import {
@@ -88,10 +100,10 @@ import { menuFor } from "./session-commands.js";
 import { settings } from "./settings.js";
 import { join, type ShareDeps, share } from "./share.js";
 import {
-  type FolderState,
   prepareSpawn,
   revival,
   type SpawnFiles,
+  type SpawnFolders,
   type SpawnRecord,
   spawnRecordsOf,
 } from "./spawns.js";
@@ -281,17 +293,12 @@ function stateFile(cwd: string, spawned?: string): string {
   return path.join(homedir(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
 }
 
-/** Runs git in `dir`; its output, or undefined when it fails. No shell. */
-function git(dir: string, args: string[]): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    execFile("git", ["-C", dir, ...args], { timeout: 30_000 }, (error, stdout) =>
-      resolve(error === null ? stdout : undefined),
-    );
-  });
-}
-
-/** How a folder stands, for what a restart does with a transient spawn's (see FolderState). */
-async function folderState(dir: string): Promise<FolderState> {
+/**
+ * How a folder stands as far as the core tells, for what a restart does with a
+ * transient spawn's: no version control here (an extension's provider judges
+ * a folder it claims; docs/design/wrapper-extensions.md#cleanup-without-git-in-the-core).
+ */
+async function folderState(dir: string): Promise<"missing" | "empty" | "bare"> {
   let entries: string[];
   try {
     entries = await readdir(dir);
@@ -301,23 +308,16 @@ async function folderState(dir: string): Promise<FolderState> {
     }
     throw error;
   }
-  if (entries.length === 0) {
-    return "empty";
+  return entries.length === 0 ? "empty" : "bare";
+}
+
+/** A folder through symbolic links, as busy folders are reported; the path when it can't be. */
+async function resolvedFolder(dir: string): Promise<string> {
+  try {
+    return await realpath(dir);
+  } catch {
+    return path.resolve(dir);
   }
-  // Only a work tree of its own counts: a folder inside another repository is bare here.
-  const top = (await git(dir, ["rev-parse", "--show-toplevel"]))?.trim();
-  if (top === undefined || path.resolve(top) !== path.resolve(dir)) {
-    return "bare";
-  }
-  const status = await git(dir, ["status", "--porcelain"]);
-  const unpushed = await git(dir, ["log", "--branches", "--not", "--remotes", "--oneline"]);
-  const stashed = await git(dir, ["stash", "list"]);
-  if (status === undefined || unpushed === undefined || stashed === undefined) {
-    return "dirty";
-  }
-  return status.trim() === "" && unpushed.trim() === "" && stashed.trim() === ""
-    ? "clean"
-    : "dirty";
 }
 
 const spawnFiles: SpawnFiles = {
@@ -328,6 +328,7 @@ const spawnFiles: SpawnFiles = {
   },
   remove: (dir) => rm(dir, { recursive: true, force: true }),
   folderState,
+  realpath: resolvedFolder,
 };
 
 /**
@@ -546,6 +547,37 @@ async function runWrapper(run: RunArgs): Promise<number> {
 
   // The wrapper's sessions, by name: its own, and the ones it spawned (docs/design/spawning.md).
   const sessions = new Map<string, RunningSession>();
+  // Their folders, shared with this user's other wrappers here through the sidecar.
+  const busy = new BusyFolders(randomBytes(12).toString("base64url"), name);
+  /** The busy folders changed: told on one link (the sidecar shares them per wrapper). */
+  const busyChanged = (): void => {
+    const linked = [...sessions.values()].find((session) => session.link.linked);
+    linked?.link.reportBusy();
+  };
+  const markBusy = async (session: string, folder: string): Promise<void> => {
+    busy.set(session, await resolvedFolder(folder));
+    busyChanged();
+  };
+  // The extensions' wrapper parts the config turns on (docs/design/wrapper-extensions.md).
+  const extensions = await WrapperExtensions.start({
+    parts: WRAPPER_PARTS,
+    sections: effective.extensions,
+    wrapper: {
+      name,
+      folder: cwd,
+      root: effective.spawn.root,
+      host: hostname(),
+      user: userInfo().username,
+    },
+    busy: () => busy.entries(),
+    log,
+    debug,
+  });
+  const spawnFolders: SpawnFolders = {
+    provider: (extension) => extensions.provider(extension),
+    claim: (folder) => extensions.claim(folder),
+    busyElsewhere: (folder) => busy.elsewhere(folder),
+  };
   // The spawns it keeps, in its own state: persistent ones come back when it starts again.
   let records = spawnRecordsOf(saved.spawns);
   const keepRecords = (): Promise<void> =>
@@ -556,10 +588,12 @@ async function runWrapper(run: RunArgs): Promise<number> {
     const spawnState = new StateFile(stateFile(record.cwd, record.name), record.cwd);
     const prefixed = (line: string): void => log(`[${record.name}] ${line}`);
     const plans = plansFor(custody, record.name, record.plans);
+    await markBusy(record.name, record.cwd);
     const running = startSession(common, {
       name: record.name,
       cwd: record.cwd,
       roles: record.roles ?? roles,
+      ...(record.model !== undefined && { model: record.model }),
       ...(plans !== undefined && { plans }),
       state: spawnState,
       saved: await spawnState.load(),
@@ -578,12 +612,15 @@ async function runWrapper(run: RunArgs): Promise<number> {
         if (controller.signal.aborted) {
           throw new Error("the wrapper is stopping");
         }
+        // Checked again here: the sidecar is not the only judge of what a spawn may ask.
+        const spec = parseSpawnSpec(event.spec);
         const prepared = await prepareSpawn(
-          event.spec,
+          spec,
           { name, cwd, root: effective.spawn.root, lifetime: effective.spawn.lifetime },
           new Set([...sessions.keys(), ...records.map((record) => record.name)]),
           spawnFiles,
           new Date(),
+          spawnFolders,
         );
         // Its plans: its own in the config, else the ones of the session it was asked from.
         const plans = plansFor(custody, prepared.record.name, sessions.get(from)?.plans);
@@ -594,8 +631,15 @@ async function runWrapper(run: RunArgs): Promise<number> {
         records.push(record);
         await keepRecords();
         await startSpawn(record, prepared.message);
-        log(`the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}`);
-        return { name: record.name, folder: record.cwd, lifetime: record.lifetime };
+        log(
+          `the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}${record.label === undefined ? "" : ` (${record.label})`}`,
+        );
+        return {
+          name: record.name,
+          folder: record.cwd,
+          lifetime: record.lifetime,
+          ...(record.label !== undefined && { label: record.label }),
+        };
       });
       spawning = next.catch(() => undefined);
       return next;
@@ -642,11 +686,19 @@ async function runWrapper(run: RunArgs): Promise<number> {
     ended: (session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
+        if (busy.delete(session)) {
+          busyChanged();
+        }
       }
     },
+    spawnProtocol: SPAWN_PROTOCOL,
+    extensions: () => extensions.list(),
+    busy: () => busy.report(),
+    onBusy: (folders) => busy.setOthers(folders),
   };
   let codex: CodexSignIn | undefined;
   const ownPlans = plansFor(custody, name);
+  await markBusy(name, cwd);
   const own = startSession(common, {
     name,
     cwd,
@@ -690,7 +742,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
   // end, and their clean folders go.
   const revived: SpawnRecord[] = [];
   for (const record of records) {
-    const what = await revival(record, spawnFiles).catch(
+    const what = await revival(record, spawnFiles, spawnFolders).catch(
       (error: unknown) => ({ kind: "keep", why: (error as Error).message }) as const,
     );
     if (what.kind === "revive") {
@@ -701,8 +753,8 @@ async function runWrapper(run: RunArgs): Promise<number> {
     }
     if (what.kind === "remove") {
       log(`transient spawn ${record.name} ended; removing its folder ${record.cwd}`);
-      await spawnFiles
-        .remove(record.cwd)
+      await what
+        .remove()
         .catch((error: unknown) =>
           log(`removing ${record.cwd} failed: ${(error as Error).message}`),
         );
@@ -765,6 +817,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
   if (checking !== undefined) {
     clearInterval(checking);
   }
+  await extensions.stop();
   await state.flushed();
   if (upgradeTo !== undefined) {
     log(`stopped; starting ${entryOf(upgradeTo)}`);
@@ -808,6 +861,14 @@ interface SessionCommon {
   onPress?: (label: string) => boolean;
   /** A session stopped. */
   ended(name: string, running: RunningSession): void;
+  /** The spawn protocol its links declare (SPAWN_PROTOCOL). */
+  spawnProtocol: number;
+  /** The extensions' wrapper parts it runs. */
+  extensions(): WrapperExtensionInfo[];
+  /** Its busy folders now. */
+  busy(): BusyReport;
+  /** The other wrappers' busy folders, as the sidecar tells them. */
+  onBusy(folders: OtherBusyFolder[]): void;
 }
 
 /** One session of the wrapper: its own, or a spawned one. */
@@ -822,6 +883,8 @@ interface SessionSpec {
   debug(line: string): void;
   /** Its first input, when it is new. */
   first?: string;
+  /** claude's `--model` for it, over the config's and the command line's. */
+  model?: string;
   /** The custody plans it may run on; it runs on the first. Absent: no custody. */
   plans?: string[];
 }
@@ -861,6 +924,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onSpawn: common.onSpawn(spec.name),
       spawnDefault: common.spawnDefault,
       harness: true,
+      spawnProtocol: common.spawnProtocol,
+      extensions: common.extensions,
+      busy: common.busy,
+      onBusy: common.onBusy,
     },
   );
   // The custody plan it runs on: the owner's choice (kept in its state) while in its list.
@@ -1000,8 +1067,15 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
             },
             relaunch,
           }),
-          configArgs: common.configArgs,
-          extraArgs: common.extraArgs,
+          // A spawn's own model replaces the config's and the command line's.
+          configArgs:
+            spec.model === undefined
+              ? common.configArgs
+              : [...withoutFlags(common.configArgs, MODEL_FLAG), "--model", spec.model],
+          extraArgs:
+            spec.model === undefined
+              ? common.extraArgs
+              : withoutFlags(common.extraArgs, MODEL_FLAG),
           ...(common.stopTimeoutMs !== undefined && { stopTimeoutMs: common.stopTimeoutMs }),
           appendSystemPrompt: WRAPPED_PROMPT,
           // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
@@ -1024,6 +1098,9 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   })();
   return running;
 }
+
+/** claude's model flag, which a spawn's own model replaces. */
+const MODEL_FLAG: ReadonlySet<string> = new Set(["--model"]);
 
 /** On the way out, how long what the last turn left may take to reach Telegram. */
 const SETTLE_MS = 15_000;

@@ -60,6 +60,8 @@ and report the real results.
   (`src/wrapper/custody.ts`); see `docs/design/credential-custody.md`.
 - `src/command-sdk/` — the SDK that programs answering bot commands import (`TELECLAUDE_SDK`);
   see `docs/commands.md`.
+- `src/wrapper-sdk/` — the SDK of extensions' wrapper parts (`extensions/<name>/wrapper.ts`,
+  bundled into the wrapper through `src/wrapper/parts.ts`); see `docs/design/wrapper-extensions.md`.
 - `src/shared/` — code shared between them (config, IPC framing, protocol, client, history ranges,
   the managed transcription environment).
 - `test/` — integration tests spanning several modules.

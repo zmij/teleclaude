@@ -43,6 +43,17 @@ as](#whom-sessions-act-as); the guide is [GitHub tokens for sessions](../../docs
   Its answer carries the token as data too, which `teleclaude git-credential`, `teleclaude
   github-token` and `ctl github-token` read. It is there whenever the bot has `extensions.github`.
 
+## The wrapper part
+
+`wrapper.ts` is the extension's wrapper part ([Wrapper extensions](../../docs/design/wrapper-extensions.md)):
+bundled into the wrapper, not the sidecar, and on when a wrapper config has `extensions.github`
+(`repo`, `checkout`, `branch`, `bot`; that section is the wrapper config's, not the bot config's).
+It offers the "worktree" folder kind for spawned sessions (`worktrees.ts`: ongoing work, an issue
+or a pull request by number, a new branch, an existing worktree), and judges root folders the
+wrapper made that are Git work trees of their own, at cleanup. It imports none of the head's
+modules: Git only (`git.ts`, through `execFile`), as the wrapper's user. The guide is
+[Wrapper extensions](../../docs/running-as-a-service.md#wrapper-extensions).
+
 ## Apps and identity
 
 How the extension ties bots to GitHub Apps, and whom the sessions act as on GitHub.

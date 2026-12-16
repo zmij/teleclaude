@@ -1983,7 +1983,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ? "a new folder under its spawn root"
         : spec.folder.kind === "same"
           ? "its own folder"
-          : spec.folder.path;
+          : spec.folder.kind === "path"
+            ? spec.folder.path
+            : `a folder its ${spec.folder.extension} extension makes`;
     const text = `Spawn ${spec.name} in ${where}, run by ${wrapper.name}'s wrapper. How long does it live? Persistent comes back when the wrapper restarts; transient doesn't.`;
     const messageIds = await telegram.send(message.chat.id, text, {
       threadId,
@@ -2155,7 +2157,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       await sendText(
         pending.chatId,
         result.ok
-          ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}, run by ${result.spawn.wrapper}'s wrapper.`
+          ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}${result.spawn.label === undefined ? "" : ` (${result.spawn.label})`}, run by ${result.spawn.wrapper}'s wrapper.`
           : `Not spawned: ${result.reason}.`,
         pending.threadId,
         "sidecar",
