@@ -6,6 +6,7 @@
  */
 
 import type { ExtensionSdk } from "../../src/extension-sdk/index.js";
+import { GITHUB_REPO } from "./access.js";
 import {
   APP_MODES,
   type AppCreator,
@@ -14,13 +15,15 @@ import {
   type FlowState,
   presetHelp,
 } from "./app-create.js";
+import {
+  type AppFormDeps,
+  appForm,
+  type ForSpec,
+  parseAppCommand,
+  resolveFor,
+} from "./app-form.js";
 import { DEFAULT_PRESET } from "./app-manifest.js";
-
-/** How a flow is started: the help the command, the tool and the CLI share. */
-const CREATE_HELP = `Presets: ${presetHelp()}; default ${DEFAULT_PRESET}. Modes: exposed (the bot's public URL), local (a form file and a 127.0.0.1 listener on the bot's machine), manual (you send the App's key to the bot); the best that can work by default.`;
-
-const COMMAND_USAGE =
-  "Usage: /github_app <name> [preset ...] [org:<org>] [mode:exposed|local|manual] [apps:<id>,...]";
+import type { AppBinding } from "./config-edit.js";
 
 export interface AppCreateInput {
   name: string;
@@ -28,17 +31,22 @@ export interface AppCreateInput {
   org?: string;
   mode?: AppMode;
   signInApps?: string[];
+  /** "For": a sandbox profile, or one of its creators. */
+  for?: ForSpec;
+  /** Repositories to install it on, added to the config. */
+  repos?: string[];
 }
 
-export function registerAppCreation<C>(sdk: ExtensionSdk<C>, creator: AppCreator): void {
-  const start = (request: AppCreateInput) =>
-    creator.start({
-      name: request.name,
-      presets: request.presets ?? [DEFAULT_PRESET],
-      ...(request.org !== undefined && { org: request.org }),
-      ...(request.mode !== undefined && { mode: request.mode }),
-      ...(request.signInApps !== undefined && { signInApps: request.signInApps }),
-    });
+/**
+ * Registers `/github_app` (the form), and the `github_app_create` tool the
+ * CLI calls too; both run the same name check and the same flow.
+ */
+export function registerAppCreation<C>(
+  sdk: ExtensionSdk<C>,
+  creator: AppCreator,
+  deps: AppFormDeps,
+): void {
+  const form = sdk.forms.register(appForm(deps));
   sdk.commands.telegram({
     name: "github_app",
     description: "Create a GitHub App for this bot (owner only)",
@@ -47,39 +55,65 @@ export function registerAppCreation<C>(sdk: ExtensionSdk<C>, creator: AppCreator
       if (run.chatId !== sdk.bot.ownerId) {
         return "Create GitHub Apps in your private chat with the bot.";
       }
-      const asked = parseAppCommand(run.args);
-      if (typeof asked === "string") {
-        return `${asked}\n${COMMAND_USAGE}\n${CREATE_HELP}`;
-      }
-      try {
-        const flow = await start(asked);
-        if (flow.mode === "exposed" && flow.link !== undefined) {
-          await sdk.telegram.send(run.chatId, flow.text, {
-            buttons: [[sdk.buttons.url(`Create ${asked.name} on GitHub`, flow.link)]],
-          });
-          return undefined;
-        }
-        // The manual mode tells the owner its steps itself.
-        return flow.mode === "manual" ? undefined : flow.text;
-      } catch (error) {
-        if (error instanceof CreateRefusal) {
-          return error.message;
-        }
-        throw error;
-      }
+      const prefill = parseAppCommand(run.args);
+      await form.open({
+        chatId: run.chatId,
+        ...(run.threadId !== undefined && { threadId: run.threadId }),
+        input: prefill === undefined ? {} : { prefill },
+      });
+      return undefined;
     },
   });
+  /** The tool's start: "For" resolved, the name checked, then the flow. */
+  const start = async (request: AppCreateInput) => {
+    const setup = await deps.setup();
+    if (setup === undefined) {
+      throw new CreateRefusal(
+        "this bot's section isn't in the config file (a managed bot): add the App by hand",
+      );
+    }
+    let binding: AppBinding = { kind: "bot" };
+    if (request.for !== undefined) {
+      const resolved = resolveFor(setup, request.for);
+      if (typeof resolved === "string") {
+        throw new CreateRefusal(resolved);
+      }
+      binding = resolved;
+    }
+    const login = deps.ownerLogin();
+    const checked = await deps.checkName(request.name, request.org ?? login);
+    if (checked.status === "taken") {
+      throw new CreateRefusal(checked.reason);
+    }
+    const flow = await creator.start({
+      name: request.name,
+      presets: request.presets ?? [DEFAULT_PRESET],
+      ...(request.org !== undefined && { org: request.org }),
+      ...(request.mode !== undefined && { mode: request.mode }),
+      ...(request.signInApps !== undefined && { signInApps: request.signInApps }),
+      ...(request.org === undefined && login !== undefined && { expectedOwner: login }),
+      binding,
+      ...(request.repos !== undefined && { repos: request.repos }),
+    });
+    return {
+      flow,
+      note:
+        checked.status === "unknown"
+          ? ` The name couldn't be checked on GitHub (${checked.reason}): GitHub's page may still refuse it.`
+          : "",
+    };
+  };
   sdk.tools.register({
     name: "app_create",
     description:
-      "Create a GitHub App for the bot through GitHub's manifest flow, which the bot runs itself (the owner's own sessions only). Starts one (name, presets, org, mode) and gives the link or file the owner opens; given `flow`, tells where a started one is. The bot saves the App's key, adds it to the config and tells the owner in Telegram; no secret reaches you.",
+      "Create a GitHub App for the bot through GitHub's manifest flow, which the bot runs itself (the owner's own sessions only). Starts one (name, presets, org, mode, for, repos) and gives the link or file the owner opens; given `flow`, tells where a started one is. The name is checked first (the bot's config and GitHub). The bot saves the App's key, adds it to the config (with `for`'s binding and the repositories) and tells the owner in Telegram; no secret reaches you.",
     inputSchema: {
       type: "object",
       properties: {
         name: {
           type: "string",
           description:
-            "The App's name: lower-case letters, digits and - (also its name in the config).",
+            "The App's name: lower-case letters, digits and single dashes, up to 34 (also its name in the config).",
         },
         presets: {
           type: "array",
@@ -100,6 +134,17 @@ export function registerAppCreation<C>(sdk: ExtensionSdk<C>, creator: AppCreator
           items: { type: "string" },
           description: "Mini App ids people sign in through (the sign-in preset's callbacks).",
         },
+        for: {
+          type: "string",
+          description:
+            "Whom it is for: a sandbox profile (`<profile>`) or one of its creators (`<profile>/<creator name or id>`), whose github-app it becomes. Default: the bot.",
+        },
+        repos: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Repositories (owner/name) to install it on: added to the bot's extensions.github.repos and the profile's or creator's repos.",
+        },
         flow: { type: "string", description: "A started flow's id: tells where it is." },
       },
     },
@@ -119,9 +164,9 @@ export function registerAppCreation<C>(sdk: ExtensionSdk<C>, creator: AppCreator
         return { text: describeFlow(state), data: { ...state } };
       }
       try {
-        const flow = await start(asked);
+        const { flow, note } = await start(asked);
         return {
-          text: `${flow.text}\nFlow ${flow.flow}: call again with flow to see how it went.`,
+          text: `${flow.text}${note}\nFlow ${flow.flow}: call again with flow to see how it went.`,
           data: {
             flow: flow.flow,
             mode: flow.mode,
@@ -139,7 +184,7 @@ export function registerAppCreation<C>(sdk: ExtensionSdk<C>, creator: AppCreator
     },
   });
   sdk.skills.add(
-    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot's switchboard must restart to load the new App. The owner can also run `/github_app` in Telegram, or `teleclaude github-app create` in a shell.",
+    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it checks the name first, saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. With `for` (a sandbox profile, or `<profile>/<creator>`) the App becomes that profile's or creator's `github-app`; `repos` go to the bot's `extensions.github.repos` and the profile's or creator's `repos`. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot's switchboard must restart to load the new App. The owner can also run `/github_app` in Telegram (a form), or `teleclaude github-app create` in a shell.",
   );
 }
 
@@ -151,18 +196,20 @@ export function describeFlow(state: FlowState): string {
     case "working":
       return "GitHub sent the App back: saving it";
     case "created":
-      return `created the GitHub App ${state.app.name} (id ${state.app.id}); its key: ${state.app.keyFile}; install it: ${state.app.installLink}. Restart the bot's switchboard to load it.`;
+      return `created the GitHub App ${state.app.name} (id ${state.app.id}${state.app.owner === undefined ? "" : `, owned by ${state.app.owner}`}); its key: ${state.app.keyFile}; install it: ${state.app.installLink}.${state.app.expectedOwner === undefined ? "" : ` GitHub made it for ${state.app.owner}, not ${state.app.expectedOwner} (kept).`}${state.app.install === undefined ? "" : ` Installed on ${state.app.install.installations.map((seen) => seen.account).join(", ") || "nothing yet"}${state.app.install.missing.length === 0 ? "" : `; not on ${state.app.install.missing.join(", ")}`}.`} ${state.app.configWritten ? "Restart the bot's switchboard to load it." : "The config wasn't written: add it by hand."}`;
     case "failed":
       return `failed: ${state.error}`;
     case "expired":
-      return "timed out: start again";
+      return "timed out: start again (if GitHub refused the name, pick another)";
+    case "cancelled":
+      return "cancelled";
   }
 }
 
 /** `github_app_create`'s input; a string says what is wrong. */
 export function parseAppCreateInput(input: unknown): AppCreateInput | { flow: string } | string {
   const value = (input ?? {}) as Record<string, unknown>;
-  const known = ["name", "presets", "org", "mode", "sign_in_apps", "flow"];
+  const known = ["name", "presets", "org", "mode", "sign_in_apps", "for", "repos", "flow"];
   const unknown = Object.keys(value).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     return `unknown field(s) ${unknown.join(", ")}`;
@@ -195,47 +242,30 @@ export function parseAppCreateInput(input: unknown): AppCreateInput | { flow: st
   if (value.mode !== undefined && !(APP_MODES as readonly unknown[]).includes(value.mode)) {
     return `mode must be one of ${APP_MODES.join(", ")}`;
   }
+  const repos = list(value.repos, "repos");
+  if (typeof repos === "string") {
+    return repos;
+  }
+  const badRepo = repos?.find((repo) => !GITHUB_REPO.test(repo));
+  if (badRepo !== undefined) {
+    return `repos: ${badRepo.slice(0, 60)} isn't owner/name`;
+  }
+  let target: ForSpec | undefined;
+  if (value.for !== undefined) {
+    const parts = typeof value.for === "string" ? value.for.split("/") : [];
+    const [profile, creator] = parts;
+    if (parts.length < 1 || parts.length > 2 || profile === "" || creator === "") {
+      return "for must be <profile> or <profile>/<creator>";
+    }
+    target = { profile: profile as string, ...(creator !== undefined && { creator }) };
+  }
   return {
     name: value.name,
     ...(presets !== undefined && { presets }),
     ...(typeof value.org === "string" && { org: value.org }),
     ...(value.mode !== undefined && { mode: value.mode as AppMode }),
     ...(signInApps !== undefined && { signInApps }),
+    ...(target !== undefined && { for: target }),
+    ...(repos !== undefined && { repos: [...new Set(repos.map((repo) => repo.toLowerCase()))] }),
   };
-}
-
-/** `/github_app <name> [preset ...] [org:<org>] [mode:<mode>] [apps:<id>,...]` (untrusted text). */
-export function parseAppCommand(args: string): AppCreateInput | string {
-  const [name, ...rest] = args
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word !== "");
-  if (name === undefined) {
-    return "Name the App.";
-  }
-  const request: AppCreateInput = { name };
-  const presets: string[] = [];
-  for (const word of rest) {
-    const colon = word.indexOf(":");
-    const key = colon === -1 ? "" : word.slice(0, colon);
-    const value = word.slice(colon + 1);
-    if (colon === -1) {
-      presets.push(word);
-    } else if (key === "org") {
-      request.org = value;
-    } else if (key === "mode") {
-      if (!(APP_MODES as readonly string[]).includes(value)) {
-        return `mode is one of ${APP_MODES.join(", ")}.`;
-      }
-      request.mode = value as AppMode;
-    } else if (key === "apps") {
-      request.signInApps = value.split(",").filter((id) => id !== "");
-    } else {
-      return `Unknown ${key}:.`;
-    }
-  }
-  if (presets.length > 0) {
-    request.presets = presets;
-  }
-  return request;
 }

@@ -1,0 +1,410 @@
+import { describe, expect, it, vi } from "vitest";
+import { FormEngine, type FormMessage, type FormPort } from "../../src/switchboard/form-engine.js";
+import type {
+  AppCreator,
+  CreatedSummary,
+  CreateRequest,
+  FlowState,
+  Started,
+} from "./app-create.js";
+import {
+  type AppFormDeps,
+  type AppFormInput,
+  type AppFormState,
+  appForm,
+  parseAppCommand,
+} from "./app-form.js";
+import type { NameCheck } from "./app-name.js";
+import type { BotSetup } from "./config-edit.js";
+
+const SETUP: BotSetup = {
+  apps: ["first"],
+  repos: ["zmij/one", "zmij/two"],
+  profiles: [{ name: "playground", repos: ["zmij/play"] }],
+  creators: [{ id: 2001, name: "Alice", sandbox: "playground", repos: ["alice/stuff"] }],
+};
+
+const CREATED: CreatedSummary = {
+  name: "alpha-bot-sessions",
+  slug: "alpha-bot-sessions",
+  id: 42,
+  keyFile: "/keys/alpha-bot-sessions.pem",
+  installLink: "https://github.com/apps/alpha-bot-sessions/installations/new",
+  owner: "someone-else",
+  expectedOwner: "zmij",
+  repos: ["zmij/one", "zmij/two"],
+  unselected: [],
+  lines: [
+    "Created the GitHub App alpha-bot-sessions (id 42, owned by someone-else).",
+    "GitHub made it for someone-else, not zmij: it is kept.",
+  ],
+  configWritten: true,
+};
+
+function setup(
+  options: { names?: Record<string, NameCheck>; publicUrl?: boolean; login?: string } = {},
+) {
+  const messages = new Map<number, FormMessage>();
+  let next = 1;
+  const prompts: string[] = [];
+  const port: FormPort = {
+    ownerId: 1,
+    send: async (_c, _t, message) => {
+      messages.set(next, message);
+      return next++;
+    },
+    edit: async (_c, id, message) => {
+      messages.set(id, message);
+    },
+    prompt: async (_c, _t, text) => {
+      prompts.push(text);
+      return next++;
+    },
+    delete: async (_c, id) => {
+      messages.delete(id);
+    },
+    dialog: () => 9,
+    endDialog: () => {},
+    log: () => {},
+  };
+  const started: CreateRequest[] = [];
+  const cancelled: string[] = [];
+  const restarts: string[] = [];
+  const checked: string[] = [];
+  let watch: ((state: FlowState) => boolean) | undefined;
+  const publicUrl = options.publicUrl ?? true;
+  const creator: AppFormDeps["creator"] = {
+    start: async (request: CreateRequest, watcher?: (state: FlowState) => boolean) => {
+      started.push(request);
+      watch = watcher;
+      return {
+        flow: "f1",
+        mode: request.mode ?? "exposed",
+        link: "https://example.com/tlc/github/app/new?state=s",
+        openPage: "https://example.com/tlc/github/app/open?state=s",
+        expiresAt: "2026-12-16T12:30:00.000Z",
+        text: "Open the link",
+      } satisfies Started;
+    },
+    cancel: (id: string) => {
+      cancelled.push(id);
+    },
+    checkInstallation: async (id: string) => {
+      checked.push(id);
+      const install = {
+        installations: [{ id: 7, account: "zmij", repos: ["zmij/one"] }],
+        missing: ["zmij/two"],
+      };
+      watch?.({ status: "created", app: { ...CREATED, install } });
+      return install;
+    },
+    modeFor: () => (publicUrl ? "exposed" : "local"),
+    modeProblem: (mode: string) =>
+      mode === "exposed" && !publicUrl ? "needs a public URL" : undefined,
+    hasPublicUrl: publicUrl,
+  } as unknown as Pick<
+    AppCreator,
+    "start" | "cancel" | "checkInstallation" | "modeFor" | "modeProblem" | "hasPublicUrl"
+  >;
+  const deps: AppFormDeps = {
+    bot: "alpha_bot",
+    creator,
+    setup: async () => SETUP,
+    checkName: async (name) => options.names?.[name] ?? { status: "free" },
+    ownerLogin: () => options.login,
+    ownerOrgs: async () => ["zmij-org"],
+    isOrganization: async (login) => login.endsWith("-org"),
+    miniApps: () => [{ id: "board", title: "Board" }],
+    restart: async (reason) => {
+      restarts.push(reason);
+    },
+  };
+  const engine = new FormEngine<AppFormState, AppFormInput>(appForm(deps), port);
+  const last = (): FormMessage => [...messages.values()].at(-1) as FormMessage;
+  const buttons = () => (last().rows ?? []).flat();
+  const press = async (text: string | RegExp) => {
+    const button = buttons().find((candidate) =>
+      typeof text === "string" ? candidate.text === text : text.test(candidate.text),
+    );
+    if (button === undefined) {
+      throw new Error(
+        `no button ${text} in ${buttons()
+          .map((b) => b.text)
+          .join(" | ")}`,
+      );
+    }
+    const result = engine.press(button.data, 1);
+    await engine.idle();
+    return result.toast;
+  };
+  const answer = async (text: string) => {
+    await engine.answer(text);
+    await engine.idle();
+  };
+  const open = async (input: AppFormInput = {}) => {
+    await engine.open({ chatId: 1, threadId: undefined, input });
+    await engine.idle();
+  };
+  return {
+    engine,
+    last,
+    buttons,
+    press,
+    answer,
+    open,
+    prompts,
+    started,
+    cancelled,
+    restarts,
+    checked,
+    watch: (state: FlowState) => watch?.(state),
+  };
+}
+
+/** The form's input from a command's arguments. */
+function prefilled(args: string): AppFormInput {
+  const prefill = parseAppCommand(args);
+  return prefill === undefined ? {} : { prefill };
+}
+
+describe("the /github_app form", () => {
+  it("opens pre-filled: every field with its default", async () => {
+    const t = setup({ login: "zmij" });
+    await t.open();
+    const html = t.last().html;
+    expect(html).toContain("GitHub will ask you to be signed in as <code>zmij</code>.");
+    expect(html).toContain("📛 <b>Name</b>: <code>alpha-bot-sessions</code> ✅");
+    expect(html).toContain("👤 <b>Owner</b>: your account, <code>zmij</code>");
+    expect(html).toContain("🎯 <b>Purpose</b>: sessions");
+    expect(html).toContain("📦 <b>For</b>: the bot");
+    expect(html).toContain("📚 <b>Repositories</b>: <code>zmij/one</code>, <code>zmij/two</code>");
+    expect(html).toContain("🔔 <b>Webhook</b>: on");
+    expect(html).not.toContain("Sign-in apps");
+    expect(html).toContain("🛠 <b>Mode</b>: exposed");
+    expect(t.buttons().map((b) => b.text)).toEqual([
+      "📛 Name",
+      "👤 Owner",
+      "🎯 Purpose",
+      "📦 For",
+      "📚 Repositories",
+      "🔔 Webhook",
+      "🛠 Mode",
+      "🐙 Create on GitHub",
+      "✖️ Cancel",
+    ]);
+    // The webhook toggles; the sign-in purpose brings its apps.
+    await t.press("🔔 Webhook");
+    expect(t.last().html).toContain("🔔 <b>Webhook</b>: off");
+    await t.press("🎯 Purpose");
+    await t.press("⬜️ sign-in");
+    await t.press("⬅️ Back");
+    expect(t.last().html).toContain("🎯 <b>Purpose</b>: sessions, sign-in");
+    await t.press("🔑 Sign-in apps");
+    await t.press("⬜️ Board");
+    await t.press("⬅️ Back");
+    expect(t.last().html).toContain("🔑 <b>Sign-in apps</b>: <code>board</code>");
+  });
+
+  it("locks the webhook and the exposed mode without a public URL, and names no account it doesn't know", async () => {
+    const t = setup({ publicUrl: false });
+    await t.open();
+    expect(t.last().html).toContain("🔔 <b>Webhook</b>: off");
+    expect(t.last().html).toContain("🛠 <b>Mode</b>: local");
+    expect(t.last().html).toContain("signed in as the account that will own the App (your own)");
+    expect(await t.press("🔒 🔔 Webhook")).toMatch(/no public URL/);
+    await t.press("🛠 Mode");
+    expect(await t.press("🔒 exposed")).toMatch(/needs a public URL/);
+  });
+
+  it("checks a typed name: the form's limits, the config, GitHub, and couldn't check", async () => {
+    const t = setup({
+      names: {
+        first: { status: "taken", reason: "The bot already has a GitHub App named first." },
+        "on-github": { status: "taken", reason: "A GitHub App named on-github exists on GitHub." },
+        unsure: { status: "unknown", reason: "GitHub answered 403" },
+      },
+    });
+    await t.open();
+    await t.press("📛 Name");
+    await t.press("✍️ Type a name");
+    await t.answer("Bad Name");
+    expect(t.prompts.at(-1)).toMatch(/^⚠️ Lower-case letters/);
+    await t.answer("first");
+    expect(t.prompts.at(-1)).toMatch(/already has a GitHub App named first/);
+    await t.answer("on-github");
+    expect(t.prompts.at(-1)).toMatch(/exists on GitHub/);
+    await t.answer("unsure");
+    expect(t.last().html).toContain(
+      "<code>unsure</code> ⚠️ couldn't check on GitHub (GitHub answered 403)",
+    );
+    expect(t.last().html).toContain("it may still be taken there");
+    // Couldn't check doesn't block the action.
+    await t.press("🐙 Create on GitHub");
+    expect(t.started.map((request) => request.name)).toEqual(["unsure"]);
+  });
+
+  it("takes the name back when GitHub refused it late, or no App came back", async () => {
+    const t = setup({ login: "zmij" });
+    await t.open();
+    await t.press("🐙 Create on GitHub");
+    expect(t.last().html).toContain("Waiting for GitHub");
+    expect(t.last().html).toContain("signed in as <code>zmij</code>");
+    expect(t.last().rows?.[0]).toEqual([
+      { text: "🌐 Open GitHub", webApp: "https://example.com/tlc/github/app/open?state=s" },
+      { text: "📋 Copy the link", copy: "https://example.com/tlc/github/app/new?state=s" },
+    ]);
+    // The page was opened: the button offers it again.
+    t.watch({
+      status: "waiting",
+      mode: "exposed",
+      expiresAt: "2026-12-16T12:30:00.000Z",
+      opened: true,
+    });
+    await t.engine.idle();
+    expect(t.last().rows?.[0]?.[0]?.text).toBe("🔁 Open GitHub again");
+    await t.press("🚫 GitHub said the name is taken");
+    expect(t.cancelled).toEqual(["f1"]);
+    expect(t.last().html).toContain("❌ taken on GitHub (GitHub refused it)");
+    await t.press("alpha-bot-sessions-app");
+    expect(t.last().html).toContain("<code>alpha-bot-sessions-app</code> ✅");
+    await t.press("🐙 Create on GitHub");
+    t.watch({ status: "expired" });
+    await t.engine.idle();
+    expect(t.last().html).toContain("❌ taken on GitHub (no App came back");
+    expect(t.last().html).toContain("No App came back from GitHub");
+    await t.press("🐙 Create on GitHub");
+    expect(t.last().html).toContain("GitHub refused that name: pick another.");
+    expect(t.started).toHaveLength(2);
+  });
+
+  it("follows 'For': a profile's and a creator's repositories and names, and asks before removing", async () => {
+    const t = setup();
+    await t.open();
+    await t.press("📦 For");
+    await t.press("🧪 playground");
+    expect(t.last().html).toContain("📦 <b>For</b>: the sandbox profile playground");
+    expect(t.last().html).toContain("<code>alpha-bot-playground</code>");
+    expect(t.last().html).toContain("📚 <b>Repositories</b>: <code>zmij/play</code>");
+    await t.press("📦 For");
+    await t.press("👤 Alice (playground)");
+    expect(t.last().html).toContain("📦 <b>For</b>: Alice (playground)");
+    expect(t.last().html).toContain("<code>alpha-bot-playground-alice</code>");
+    expect(t.last().html).toContain("<code>zmij/play</code>, <code>alice/stuff</code>");
+    // Unticking the creator's own configured repository asks first.
+    await t.press("📚 Repositories");
+    await t.press("☑️ alice/stuff");
+    expect(t.last().html).toContain("is in Alice (playground)'s repos");
+    await t.press("🗑 Also from the config");
+    await t.press("⬜️ zmij/one");
+    await t.press("✍️ Type one");
+    await t.answer("Some/Repo");
+    expect(t.last().html).toContain(
+      "<code>zmij/play</code>, <code>zmij/one</code>, <code>some/repo</code> (removing from the config: <code>alice/stuff</code>)",
+    );
+    await t.press("🐙 Create on GitHub");
+    expect(t.started[0]).toMatchObject({
+      name: "alpha-bot-playground-alice",
+      binding: { kind: "creator", creator: 2001 },
+      repos: ["zmij/play", "zmij/one", "some/repo"],
+      removeRepos: ["alice/stuff"],
+      webhook: true,
+    });
+  });
+
+  it("picks an organization for the owner, and names it as the account GitHub expects", async () => {
+    const t = setup({ login: "zmij" });
+    await t.open();
+    await t.press("👤 Owner");
+    expect(await t.press("🔒 🏢 alice")).toMatch(/alice is a user's account/);
+    await t.press("🏢 zmij-org");
+    expect(t.last().html).toContain("👤 <b>Owner</b>: the organization <code>zmij-org</code>");
+    expect(t.last().html).toContain("signed in as an admin of <code>zmij-org</code>");
+    await t.press("🐙 Create on GitHub");
+    expect(t.started[0]).toMatchObject({ org: "zmij-org", expectedOwner: "zmij-org" });
+  });
+
+  it("shows the App created (for another account), checks the install on Done, and restarts", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const t = setup({ login: "zmij" });
+      await t.open();
+      await t.press("🐙 Create on GitHub");
+      t.watch({ status: "working" });
+      await t.engine.idle();
+      expect(t.last().html).toContain("saving it");
+      t.watch({ status: "created", app: CREATED });
+      await t.engine.idle();
+      expect(t.last().html).toContain("GitHub made it for someone-else, not zmij: it is kept.");
+      expect(t.last().rows?.[0]?.[0]).toEqual({
+        text: "📦 Install on GitHub",
+        url: CREATED.installLink,
+      });
+      await t.press("✅ Done");
+      expect(t.checked).toEqual(["f1"]);
+      expect(t.last().html).toContain("✅ Installed on <code>zmij</code> (<code>zmij/one</code>)");
+      expect(t.last().html).toContain("Not on: <code>zmij/two</code>");
+      await t.press("🔄 Restart");
+      expect(t.last()).toEqual({ html: expect.stringContaining("Restarting the switchboard") });
+      vi.runAllTimers();
+      expect(t.restarts).toEqual(["load the GitHub App alpha-bot-sessions"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("acts at once on clear arguments, and opens the form on unclear ones", async () => {
+    const clear = setup();
+    await clear.open(prefilled("team-bot read for:playground repo:o/r"));
+    expect(clear.started).toEqual([
+      expect.objectContaining({
+        name: "team-bot",
+        presets: ["read"],
+        binding: { kind: "profile", profile: "playground" },
+        repos: ["o/r"],
+      }),
+    ]);
+    expect(clear.last().html).toContain("Waiting for GitHub");
+    const unclear = setup({
+      names: { "on-github": { status: "taken", reason: "Taken on GitHub." } },
+    });
+    await unclear.open(prefilled("on-github for:nowhere"));
+    expect(unclear.started).toEqual([]);
+    expect(unclear.last().html).toContain(
+      "⚠️ For: there is no sandbox profile nowhere (playground).",
+    );
+    expect(unclear.last().html).toContain("Taken on GitHub.");
+    const unsure = setup({
+      names: { maybe: { status: "unknown", reason: "GitHub answered 500" } },
+    });
+    await unsure.open(prefilled("maybe"));
+    expect(unsure.started).toEqual([]);
+    expect(unsure.last().html).toContain("press Create if you're sure");
+  });
+});
+
+describe("parseAppCommand", () => {
+  it("fills what it can and notes the rest", () => {
+    expect(parseAppCommand("")).toBeUndefined();
+    expect(
+      parseAppCommand(
+        "my-app sessions sign-in org:acme mode:local apps:a,b for:play/Alice repo:O/R",
+      ),
+    ).toEqual({
+      name: "my-app",
+      presets: ["sessions", "sign-in"],
+      org: "acme",
+      mode: "local",
+      signInApps: ["a", "b"],
+      for: { profile: "play", creator: "Alice" },
+      repos: ["o/r"],
+      notes: [],
+    });
+    expect(parseAppCommand("x admin mode:cloud for:a/b/c repo:nope what:1")?.notes).toEqual([
+      "admin isn't a purpose (sessions, read, sign-in).",
+      "mode is one of exposed, local, manual.",
+      "for:a/b/c: for:<profile> or for:<profile>/<creator>.",
+      "repo:nope: a repository is owner/name.",
+      "Unknown what: (org:, mode:, apps:, for:, repo:).",
+    ]);
+  });
+});

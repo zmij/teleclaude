@@ -18,6 +18,10 @@ export interface GithubAppArgs {
   org?: string;
   mode?: string;
   signInApps?: string[];
+  /** "For": a sandbox profile, or `<profile>/<creator>`. */
+  for?: string;
+  /** Repositories (owner/name) to install it on, added to the config. */
+  repos?: string[];
   flow?: string;
   /** Don't wait for the flow to end. */
   noWait?: boolean;
@@ -39,7 +43,7 @@ export interface GithubAppDeps {
   pollMs?: number;
 }
 
-const DONE = new Set(["created", "failed", "expired"]);
+const DONE = new Set(["created", "failed", "expired", "cancelled"]);
 
 export async function githubApp(args: GithubAppArgs, deps: GithubAppDeps): Promise<number> {
   const sessionId = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
@@ -70,6 +74,8 @@ export async function githubApp(args: GithubAppArgs, deps: GithubAppDeps): Promi
       ...(args.org !== undefined && { org: args.org }),
       ...(args.mode !== undefined && { mode: args.mode }),
       ...(args.signInApps !== undefined && { sign_in_apps: args.signInApps }),
+      ...(args.for !== undefined && { for: args.for }),
+      ...(args.repos !== undefined && { repos: args.repos }),
     });
     if (started === undefined) {
       return 1;
@@ -92,7 +98,7 @@ export async function githubApp(args: GithubAppArgs, deps: GithubAppDeps): Promi
       last = answer.text;
     }
     if (args.action === "status" || (typeof status === "string" && DONE.has(status))) {
-      return status === "failed" || status === "expired" ? 1 : 0;
+      return status === "failed" || status === "expired" || status === "cancelled" ? 1 : 0;
     }
     await deps.sleep(deps.pollMs ?? 3000);
   }

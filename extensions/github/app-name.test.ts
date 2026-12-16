@@ -7,7 +7,7 @@ import { checkAppName, nameFormProblem, slugOf, suggestNames } from "./app-name.
 /** A fake GitHub: status by path; the requests it got. */
 function github(answers: Record<string, { status: number; body?: unknown }>) {
   const requests: { path: string; auth?: string }[] = [];
-  const fetch = (async (url: URL | string, init?: RequestInit) => {
+  const fake = (async (url: URL | string, init?: RequestInit) => {
     const at = new URL(url.toString()).pathname;
     const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
     requests.push({ path: at, ...(auth !== undefined && { auth }) });
@@ -20,7 +20,7 @@ function github(answers: Record<string, { status: number; body?: unknown }>) {
     }
     return Response.json(answer.body ?? {}, { status: answer.status });
   }) as typeof fetch;
-  return { fetch, requests };
+  return { fetch: fake, requests };
 }
 
 describe("the name check", () => {
