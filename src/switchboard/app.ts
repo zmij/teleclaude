@@ -69,7 +69,6 @@ import { FRONT_DESK_ROLE, rolesText } from "../shared/roles.js";
 import { routeNames } from "../shared/routes.js";
 import { factLines } from "../shared/session-facts.js";
 import { formatSettingsReport } from "../shared/settings.js";
-import { SPAWN_LIFETIMES, type SpawnSpec } from "../shared/spawn.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
@@ -99,7 +98,6 @@ import {
   answerCommand,
   HANDOFF_USAGE,
   parseHandoffArgs,
-  parseSpawnArgs,
   RECENT_FORWARD_MS,
   ROLE_USAGE,
 } from "./commands.js";
@@ -116,6 +114,13 @@ import {
   extensionKeyboard,
 } from "./extensions.js";
 import { parseFanOut } from "./fan-out.js";
+import {
+  escapeHtml,
+  FORM_PROMPT_MS,
+  FormEngine,
+  type FormMessage,
+  type FormPort,
+} from "./form-engine.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
@@ -165,6 +170,7 @@ import {
   type ShareDeps,
   SwitchboardServer,
 } from "./server.js";
+import { parseSpawnPrefill, spawnForm } from "./spawn-form.js";
 import { StatusBoard } from "./status-message.js";
 import { StickerService } from "./stickers.js";
 import {
@@ -1930,75 +1936,22 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   };
 
   /**
-   * `/spawn`'s choices waiting for the owner's press: the button's callback
-   * (`sp:<n>:<lifetime>`) names one of these, kept in memory (a restart
-   * forgets them, and the button then says so).
-   */
-  const spawnChoices = new Map<
-    number,
-    {
-      chatId: number;
-      threadId: number | undefined;
-      here: { identity: string; threadId: number } | undefined;
-      spec: SpawnSpec;
-    }
-  >();
-  let nextSpawnChoice = 1;
-
-  /**
-   * `/spawn <name> [folder]`, the owner's, in their private chat
-   * (docs/design/spawning.md): a runner starts a new interactive session. In
-   * a session's own topic, that session's runner; elsewhere, the only one.
-   * Lines after the first are its first message, the owner's words. The bot
-   * answers with a keyboard of lifetimes, the runner's `spawn.default`
-   * marked; the owner's press starts it.
+   * `/spawn [<name> [folder]]`, the owner's, in their private chat
+   * (docs/design/spawning.md, docs/design/runner-extensions.md#spawn-with-arguments):
+   * the pre-filled form, or with a clear request the lifetime's buttons and
+   * then the spawn. In a session's own topic that session's runner is chosen.
    */
   const spawnCommand = async (message: TgMessage, args: string): Promise<void> => {
-    const parsed = parseSpawnArgs(args);
-    if ("error" in parsed) {
-      await answerIn(message, parsed.error);
-      return;
-    }
     const threadId = threadOf(message);
     const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
     const here =
       threadId === undefined || identity === undefined ? undefined : { identity, threadId };
-    const runner = server.spawnRunnerFor(here);
-    if (!runner.ok) {
-      await answerIn(message, `Not spawned: ${runner.reason}.`);
-      return;
-    }
-    const choice = nextSpawnChoice++;
-    spawnChoices.set(choice, { chatId: message.chat.id, threadId, here, spec: parsed.spec });
-    while (spawnChoices.size > 16) {
-      const oldest = spawnChoices.keys().next().value;
-      if (oldest === undefined) {
-        break;
-      }
-      spawnChoices.delete(oldest);
-    }
-    const { spec } = parsed;
-    const where =
-      spec.folder.kind === "root"
-        ? "a new folder under its spawn root"
-        : spec.folder.kind === "same"
-          ? "its own folder"
-          : spec.folder.kind === "path"
-            ? spec.folder.path
-            : `a folder its ${spec.folder.extension} extension makes`;
-    const text = `Spawn ${spec.name} in ${where}, run by ${runner.name}'s runner. How long does it live? Persistent comes back when the runner restarts; transient doesn't.`;
-    const messageIds = await telegram.send(message.chat.id, text, {
+    const prefill = parseSpawnPrefill(args);
+    await spawnForms.open({
+      chatId: message.chat.id,
       threadId,
-      replyMarkup: {
-        inline_keyboard: [
-          SPAWN_LIFETIMES.map((lifetime) => ({
-            text: `${lifetime[0]?.toUpperCase()}${lifetime.slice(1)}${lifetime === runner.spawnDefault ? " (default)" : ""}`,
-            callback_data: `sp:${choice}:${lifetime}`,
-          })),
-        ],
-      },
+      input: { here, ...(prefill !== undefined && { prefill }) },
     });
-    recordSent({ chatId: message.chat.id, threadId, messageIds, text, by: "switchboard" });
   };
 
   /**
@@ -2114,55 +2067,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     return true;
   };
 
-  /** A press on `/spawn`'s keyboard; returns whether it was one. Owner only. */
-  const onSpawnPress = async (press: CallbackPress): Promise<boolean> => {
-    const match = /^sp:(\d+):([a-z]+)$/.exec(press.data ?? "");
-    if (match === null) {
+  /** A press on a built-in form's buttons (`/spawn`); returns whether it was one. */
+  const onFormPress = async (press: CallbackPress): Promise<boolean> => {
+    const pressed = spawnForms.press(press.data, press.from.id);
+    if (!pressed.handled) {
       return false;
     }
-    const answer = async (text: string): Promise<void> => {
-      try {
-        await telegram.answerCallback(press.id, text);
-      } catch (error) {
-        log(`answering a spawn press failed: ${(error as Error).message}`);
-      }
-    };
-    if (press.from.id !== bot.ownerId) {
-      await answer("Only the bot's owner can do this.");
-      return true;
+    try {
+      await telegram.answerCallback(press.id, pressed.toast);
+    } catch (error) {
+      log(`answering a form press failed: ${(error as Error).message}`);
     }
-    const lifetime = SPAWN_LIFETIMES.find((known) => known === match[2]);
-    const pending = spawnChoices.get(Number(match[1]));
-    spawnChoices.delete(Number(match[1]));
-    const pressed = press.message?.message_id;
-    if (pressed !== undefined && pressed !== 0 && press.message !== undefined) {
-      try {
-        await telegram.callApi("editMessageReplyMarkup", {
-          chat_id: press.message.chat.id,
-          message_id: pressed,
-          reply_markup: { inline_keyboard: [] },
-        });
-      } catch (error) {
-        log(`removing the spawn buttons failed: ${(error as Error).message}`);
-      }
-    }
-    if (pending === undefined || lifetime === undefined) {
-      await answer("This choice expired: send /spawn again.");
-      return true;
-    }
-    await answer(`Spawning ${pending.spec.name} (${lifetime})…`);
-    // Not awaited: the runner may take seconds to answer, and the chat goes on meanwhile.
-    void (async () => {
-      const result = await server.spawnForOwner(pending.here, { ...pending.spec, lifetime });
-      await sendText(
-        pending.chatId,
-        result.ok
-          ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}${result.spawn.label === undefined ? "" : ` (${result.spawn.label})`}, run by ${result.spawn.runner}'s runner.`
-          : `Not spawned: ${result.reason}.`,
-        pending.threadId,
-        "switchboard",
-      );
-    })().catch((error: unknown) => log(`/spawn failed: ${(error as Error).message}`));
     return true;
   };
 
@@ -3850,7 +3765,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           if (
             !(await admin.onPress(press)) &&
             !(await onFrontDeskPress(press)) &&
-            !(await onSpawnPress(press)) &&
+            !(await onFormPress(press)) &&
             !(await onSettingsPress(press)) &&
             !(await keptBoard.onPress(press)) &&
             !(await permissions.onPress(press)) &&
@@ -4660,8 +4575,111 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const dialogs = new Dialogs({
     store: store.dialogs,
     now,
-    onEnd: (dialog, reason) => runDialogEnd(dialog, reason),
+    onEnd: (dialog, reason) =>
+      dialog.command === spawnForms.dialogName
+        ? void spawnForms.dialogEnded(dialog.id, reason)
+        : runDialogEnd(dialog, reason),
   });
+  /** A built-in form's message: its HTML, and its buttons as callback data. */
+  const formSend = async (
+    chatId: number,
+    threadId: number | undefined,
+    message: FormMessage,
+    forceReply?: { placeholder: string },
+  ): Promise<number> => {
+    const styled = formatFor(message.html, "html");
+    const thread = await dmThreads.resolve(chatId, threadId);
+    const messageIds = await withEntities(
+      styled.formatted.entities,
+      (entities) =>
+        telegram.send(chatId, styled.formatted.text, {
+          threadId: thread,
+          entities,
+          ...(message.rows !== undefined && {
+            replyMarkup: {
+              inline_keyboard: message.rows.map((row) =>
+                row.map((button) => ({ text: button.text, callback_data: button.data })),
+              ),
+            },
+          }),
+          ...(forceReply !== undefined && { forceReply }),
+        }),
+      () => {},
+    );
+    recordSent({
+      chatId,
+      threadId: thread,
+      messageIds,
+      text: styled.formatted.text,
+      by: "switchboard",
+    });
+    const last = messageIds.at(-1);
+    if (last === undefined) {
+      throw new Error("Telegram sent nothing");
+    }
+    return last;
+  };
+  // The built-in forms (src/switchboard/form-engine.ts): /spawn.
+  const formPort: FormPort = {
+    ownerId: bot.ownerId,
+    send: (chatId, threadId, message) => formSend(chatId, threadId, message),
+    edit: async (chatId, messageId, message) => {
+      const styled = formatFor(message.html, "html");
+      await withEntities(
+        styled.formatted.entities,
+        (entities) =>
+          telegram.callApi("editMessageText", {
+            chat_id: chatId,
+            message_id: messageId,
+            text: styled.formatted.text,
+            ...(entities !== undefined && { entities }),
+            reply_markup: {
+              inline_keyboard: (message.rows ?? []).map((row) =>
+                row.map((button) => ({ text: button.text, callback_data: button.data })),
+              ),
+            },
+          }),
+        () => {},
+      );
+    },
+    prompt: (chatId, threadId, text, placeholder) =>
+      formSend(chatId, threadId, { html: escapeHtml(text) }, { placeholder }),
+    delete: async (chatId, messageId) => {
+      await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
+    },
+    dialog: (name, chatId, threadId, prompt, id) => {
+      const open = id === undefined ? undefined : dialogs.byId(id);
+      if (open !== undefined) {
+        dialogs.prompt(open.id, prompt);
+        dialogs.touch(open.id);
+        return open.id;
+      }
+      return dialogs.start(
+        name,
+        { chatId, threadId, userId: bot.ownerId },
+        { chatType: "private", user: {}, timeoutMs: FORM_PROMPT_MS, prompt },
+      ).id;
+    },
+    endDialog: (id) => {
+      dialogs.end(id);
+    },
+    log,
+  };
+  const spawnForms = new FormEngine(
+    spawnForm({
+      runners: (here) => server.spawnFormRunners(here),
+      // The server is made later on: read when a form asks.
+      get queries() {
+        return server.spawnQueries;
+      },
+      spawn: (runner, spec) => server.spawnForOwnerOn(runner, spec),
+      roles: () => server.spawnRoles(),
+      get host() {
+        return server.spawnHost;
+      },
+    }),
+    formPort,
+  );
   /**
    * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,
@@ -5062,6 +5080,22 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       // Commands go where they go today.
       return false;
     }
+    if (open.command === spawnForms.dialogName) {
+      // A built-in form's typed answer: the owner's only, in their private chat.
+      if (from.id !== bot.ownerId) {
+        dialogs.close(open.id, "refused");
+        return false;
+      }
+      store.record(message, { action: "dialog", command: "spawn" }, undefined, hashtagsOf(message));
+      telemetry.routed("dialog");
+      if (command?.name === "cancel") {
+        dialogs.close(open.id, "cancelled");
+        return true;
+      }
+      dialogs.taken(open.id, message.message_id);
+      void spawnForms.answer(message.text ?? "");
+      return true;
+    }
     const spec = dialogSpec(open, message, from.id);
     if (spec === undefined) {
       return false;
@@ -5093,7 +5127,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return;
     }
     const open = dialogs.takenBy(message.chat.id, message.message_id);
-    if (open === undefined || open.userId !== from.id) {
+    if (open === undefined || open.userId !== from.id || open.command === spawnForms.dialogName) {
+      // A built-in form takes no edits: its answer was taken when it came.
       return;
     }
     const spec = dialogSpec(open, message, from.id);

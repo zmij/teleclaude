@@ -140,6 +140,7 @@ import {
   SPAWN_ANSWER_MS,
   SPAWN_EXTENDED_PROTOCOL,
   SPAWN_EXTENSION_ANSWER_MS,
+  SPAWN_RESUME_PROTOCOL,
   type SpawnLifetime,
   type SpawnResult,
   type SpawnSpec,
@@ -222,7 +223,7 @@ import {
   widgetTargetSetting,
 } from "./session-routing.js";
 import type { IdentityClaim, IdentityDetails, SessionEnd, StoredRoles } from "./session-store.js";
-import { type QueryLink, SpawnQueries } from "./spawn-query.js";
+import { type FormRunnerLink, linkKey, type QueryLink, SpawnQueries } from "./spawn-query.js";
 import type { SwitchboardTelemetry } from "./telemetry.js";
 import { Transfers } from "./transfers.js";
 import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
@@ -7952,37 +7953,8 @@ export class SwitchboardServer {
   }
 
   /**
-   * The runner an owner's spawn goes to (docs/design/spawning.md). `here` is
-   * the session's own topic the owner asked in: that session's runner takes
-   * it. Else the only runner there is; with several, choosing is the wizard's
-   * (step 2), so it is refused. With it, the lifetime its config gives a spawn
-   * that names none (`spawn.default`), when the runner said.
-   */
-  spawnRunnerFor(here: { identity: string; threadId: number } | undefined):
-    | {
-        ok: true;
-        name: string;
-        spawnDefault?: SpawnLifetime;
-        /** The models it offers, by provider, as it last reported them. */
-        models?: readonly ProviderModels[];
-      }
-    | { ok: false; reason: string } {
-    const chosen = this.#ownerSpawnRunner(here);
-    if (!chosen.ok) {
-      return chosen;
-    }
-    const { name, spawnDefault, models } = chosen.runner;
-    return {
-      ok: true,
-      name,
-      ...(spawnDefault !== undefined && { spawnDefault }),
-      ...(models !== undefined && { models }),
-    };
-  }
-
-  /**
-   * The owner's spawn (docs/design/spawning.md): carries it to the runner
-   * {@link spawnRunnerFor} names and waits for its answer.
+   * The owner's spawn (docs/design/spawning.md): carries it to the runner of
+   * the topic `here`, else the only one, and waits for its answer.
    */
   async spawnForOwner(
     here: { identity: string; threadId: number } | undefined,
@@ -8086,6 +8058,82 @@ export class SwitchboardServer {
     }));
   }
 
+  /**
+   * The runners the spawn form offers (docs/design/runner-extensions.md), once
+   * per runner process, in the order they linked, with what each told the
+   * switchboard; and the one `here` names: the runner of the session whose
+   * topic the owner asked in. `refusal` says why `here` has none.
+   */
+  spawnFormRunners(here: { identity: string; threadId: number } | undefined): {
+    runners: FormRunnerLink[];
+    here?: string;
+    refusal?: string;
+  } {
+    const links = this.#channelLinks();
+    const runners = this.spawnQueryLinks().map((link): FormRunnerLink => {
+      const runner = this.#runners.get(link.hosted);
+      const channel = links.find((candidate) => candidate.hosted === link.hosted);
+      return {
+        ...link,
+        owner: channel?.owner ?? true,
+        ...(runner?.spawnDefault !== undefined && { spawnDefault: runner.spawnDefault }),
+        ...(runner?.models !== undefined && { models: runner.models }),
+        sessions: runner?.busy?.folders.map((folder) => folder.name) ?? [runner?.name ?? link.name],
+        extensions: (runner?.extensions ?? []).map((part) => part.name),
+      };
+    });
+    if (here === undefined) {
+      return { runners };
+    }
+    const chosen = this.#ownerSpawnRunner(here);
+    if (!chosen.ok) {
+      return { runners, refusal: chosen.reason };
+    }
+    // A spawned session's topic: its runner process speaks through its own session's link.
+    const instance = links.find((link) => link.hosted === chosen.runner.hosted)?.instance;
+    const peer =
+      runners.find((runner) => runner.hosted === chosen.runner.hosted) ??
+      runners.find(
+        (runner) =>
+          instance !== undefined &&
+          links.find((link) => link.hosted === runner.hosted)?.instance === instance,
+      );
+    return peer === undefined
+      ? { runners, refusal: "this session's runner is not attached" }
+      : { runners, here: linkKey(peer) };
+  }
+
+  /**
+   * The owner's spawn from the form: carried to the runner it names (by
+   * identity, else its link's session) and waited for.
+   */
+  async spawnForOwnerOn(
+    runner: string,
+    spec: SpawnSpec,
+  ): Promise<{ ok: true; spawn: SpawnResult } | { ok: false; reason: string; gone?: true }> {
+    const chosen = this.#spawnRunners().find(
+      (candidate) => candidate.identity === runner || candidate.hosted === runner,
+    );
+    if (chosen === undefined) {
+      return { ok: false, reason: "that runner is not attached any more", gone: true };
+    }
+    return this.#carrySpawn(chosen, spec, "the owner");
+  }
+
+  /** This host's name: runners on it are on "this machine" in the spawn form. */
+  get spawnHost(): string {
+    return this.#ownHost();
+  }
+
+  /** The roles the bot defines, with the attached sessions that hold each: for the spawn form. */
+  spawnRoles(): { name: string; holders: string[] }[] {
+    const attached = this.attachedSessions();
+    return [...this.#rolesConfig.defined.keys()].map((role) => ({
+      name: role,
+      holders: attached.filter((session) => session.roles.includes(role)).map((s) => s.name),
+    }));
+  }
+
   /** The runner sessions, with their runners and identities: where a spawn can go. */
   #spawnRunners(): SpawnRunner[] {
     return [...this.#runners].map(([hosted, runner]) => ({
@@ -8116,6 +8164,12 @@ export class SwitchboardServer {
       return {
         ok: false,
         reason: `${target.name}'s runner is older and takes no ${spec.folder.kind === "extension" ? "extension's folder" : "model"} in a spawn; update teleclaude there`,
+      };
+    }
+    if (spec.resume !== undefined && (target.spawnProtocol ?? 1) < SPAWN_RESUME_PROTOCOL) {
+      return {
+        ok: false,
+        reason: `${target.name}'s runner is older and can't continue a conversation; update teleclaude there`,
       };
     }
     const folder = spec.folder;
