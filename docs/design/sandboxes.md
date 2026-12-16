@@ -1,6 +1,6 @@
 # Creators and sandboxes: design
 
-Status: first sketch, for review. Uses the names of the rename
+Status: second pass, with the owner's answers under [Decided](#decided). Uses the names of the rename
 ([#361](https://github.com/zmij/teleclaude/pull/361)): **switchboard** (was the sidecar) and
 **runner** (was the wrapper). Builds on [roles](roles.md), [multi-session](multi-session.md),
 [spawning](spawning.md), [the runner](headless-wrapper.md), [apps](apps-sdk.md),
@@ -73,10 +73,10 @@ A creator never has owner powers, in their sandbox or anywhere else: no `/allow`
 roles, no `/bind`, no restarts, no other people's chats. The owner's own commands and buttons
 stay owner-only.
 
-> **Naming clash.** [Routing rule 4](multi-session.md#the-rules) is also called "Creator": the
-> session that made a button, poll or app gets its events. This design suggests renaming that rule
-> to **origin** (the session a message, button, poll or app originated from). The person-level
-> word stays `creator`.
+> **Naming.** [Routing rule 4](multi-session.md#the-rules) was also called "Creator": the session
+> that made a button, poll or app gets its events. That rule is renamed **origin** (the session a
+> message, button, poll or app came from), in the docs and the code, together with the
+> switchboard and runner rename. `creator` is the person-level word only.
 
 ## Sandboxes
 
@@ -112,29 +112,39 @@ switchboard decides from the connection:
 
 A sandbox link can never:
 
-- take a role, be the front desk, or hold a topic in the owner's DM;
+- take a role, except the front desk where its profile allows it (`front-desk: true`, below);
+- hold a topic in the owner's DM, unless the owner opted in (`owner-terminal: true`, below);
 - attach to another bot, or to sessions outside its profile;
 - send owner-only requests (`OWNER_ONLY_REQUESTS`), whatever the `share.trusted` setting;
 - name files outside what it sent as contents.
 
 ### Routing
 
-A creator's messages reach their own sandbox session:
+The usual [routing rules](multi-session.md#the-rules) apply. A sandbox adds a terminal and one
+kind of message, but no new rule:
 
-- **In a chat the profile serves,** a message from a creator goes to that creator's sandbox
-  session. This is a new rule, after reply (2) and before target session (3). A message that
-  replies to another sandbox's message also goes to the sender's own sandbox, with the replied
-  message as data. The other sandbox gets a copy as data, marked "addressed to you by
-  <creator>". The first sandbox can answer it with `session_send` if the two may talk.
-- **In the creator's DM:** to their sandbox session. This is today's per-user `dms:` rule, which
-  a creator entry sets by itself.
-- **Forum topics** in a served chat may be bound to a sandbox session, as topics are bound to
-  sessions today. A non-creator's message there is data for that sandbox.
-- **The owner's messages in a served chat** follow the usual rules. A reply to a sandbox's message
-  goes to that sandbox, as the owner's instructions. The owner may also bind a topic, or address
-  a sandbox by its name (`@<sandbox-name>`).
-- **People with plain access** in a served chat go to the front desk, as today. A reply to a
-  sandbox's message goes to that sandbox as data.
+- **The creator's DM is the sandbox's terminal.** A creator's private chat with the bot goes to
+  their sandbox session, as the owner's DM topic goes to a session. It's the same per-user `dms:`
+  rule as today, which a creator entry sets by itself. The terminal shows what the session is doing,
+  including requests waiting for the owner (below).
+- **Groups follow the usual rules.** The bot's front desk sits in the group as the catch-all, and
+  passes messages to the creators' sessions or talks to them with `session_send`. A reply to a
+  sandbox's message goes to that sandbox (rule 2). It's instructions if the sender is that
+  sandbox's creator or the owner, and data from anyone else. Forum topics may be bound to a sandbox
+  session, as to any session.
+- **The front desk may run in a container too.** A profile with `front-desk: true` and no
+  creators hosts one session that may take the front-desk role. Its link has the sandbox limits,
+  plus the front desk's catch-all, and it may talk to every profile it lists in `talks-to`. On a
+  bot whose front desk faces creators and guests, this keeps the one session that sees all of the
+  untrusted input out of the owner's machine.
+- **Requests that need the owner** (a permission the profile lacks, another repository, a chat,
+  more apps, a settings change) go to the owner alone, in their DM, with Allow and Deny. The
+  creator's terminal says the request is waiting for the owner's approval, and is updated when
+  the owner decides. Nothing a creator writes or presses decides it.
+- **The owner's own terminal** for a sandbox, opt-in per profile (`owner-terminal: true`): each
+  sandbox session also gets a topic in the owner's DM, as other sessions do, where the owner's
+  messages are instructions. Without it, the owner reaches a sandbox through replies, escalation
+  answers and the front desk.
 - **A sandbox session that is offline** has its creator's messages held, never sent elsewhere.
   The creator is told once, as held messages are announced today.
 
@@ -147,7 +157,7 @@ The switchboard enforces every limit below on the link, per request.
 | Send, edit, react, poll, media | only in the profile's chats, and its creator's DM                                                                                                                |
 | History, contacts, topics      | only the profile's chats; contacts lists only that chat's members                                                                                                |
 | Download, transcribe           | only messages in those chats                                                                                                                                     |
-| `session_send`                 | only to sandboxes its profile `talks-to` (its own profile's by default), and to the owner through escalation                                                     |
+| `session_send`                 | only to the front desk and the sandboxes its profile `talks-to` (its own profile's by default); to the owner only through escalation                             |
 | Apps                           | publish, with `sandbox` isolation forced, access no wider than the profile's chats and creators; a quota of apps and size per profile                            |
 | GitHub                         | tokens only for the profile's repositories (its shared ones and its creator's), from its App alone, never the bot's configured token                             |
 | Spawn                          | none                                                                                                                                                             |
@@ -174,7 +184,8 @@ The built-in part says:
 ### Escalation and oversight
 
 - **Permission prompts.** If the profile keeps the harness's prompts on, they go to the owner
-  through [permission relay](../permission-relay.md), never to the creator. Inside a container a
+  through [permission relay](../permission-relay.md), never to the creator; the creator's terminal
+  shows that one is waiting. Inside a container a
   profile normally runs with prompts off, and escalation is the next point.
 - **`escalate`** sends the owner a question from the sandbox, in their DM, with the creator and
   the context, and Allow/Deny or free-text answers. The answer goes back to the sandbox as the
@@ -206,15 +217,20 @@ The built-in part says:
 ### The bot's settings repository
 
 A bot with sandboxes usually gets its own settings repository, separate from the sandboxes' work
-repositories and from the owner's other bots' settings. It is private, and it holds the bot's settings file, the profile and creator instructions, and the owner's
-skills for reviewing the sandboxes. The bot config points at it, as `settings:` and
-`instructions-file:` do today.
+repositories and from the owner's other bots' settings. It is private, and it holds the bot's
+settings file, the profile and creator instructions, and the owner's skills for reviewing the
+sandboxes. The bot config points at a local checkout of it, as `settings:` and `instructions-file:`
+do today.
 
-- **The sandboxes never get it:** it's not one of their repositories, so no token is issued for it,
-  and it isn't mounted into the container. A sandbox sees its instructions only as delivered
-  instructions, never as files it could edit.
-- **Changes are the owner's:** edits land through the owner (or the owner's dev session), and the
-  switchboard picks up changed instruction files as it does today (checked every 30 s).
+- **Sandboxes may propose changes,** as pull requests, with their App installed on the settings
+  repository. The owner reviews and merges.
+- **No extra fences.** A private repository on a free account can't truly enforce branch
+  protection, so what an App could push is decided by its installation and permissions, which the
+  owner juggles. teleclaude builds nothing more. The switchboard reads the owner's local
+  checkout, which changes only when the owner (or the owner's session) pulls, so a push alone
+  changes no instructions.
+- **Not mounted** into the containers: a sandbox works on its own clone, like any repository of
+  its own.
 
 ### Hosting: runners in containers
 
@@ -228,11 +244,11 @@ spawns, restarts and resumes one session per creator. Normally the runner runs i
   (workspace, repositories, harness state and transcripts). Nothing from the owner's home.
 - **Network:** open by default (the profile's choice). The switchboard is reached only through the
   socket.
-- **The harness's credentials:** the container holds no claude.ai login of the owner's. The runner
-  asks the owner's [custodian](credential-custody.md) for the plan the profile names, over the
-  sandbox link. The custodian only answers for plans the owner allowed for that profile. The
-  token is in the container while a session runs, so a profile's plan should be one the owner
-  accepts a sandbox using (see [Open questions](#open-questions)).
+- **The harness's credentials:** the container holds no claude.ai login file of the owner's. The
+  runner asks the owner's [custodian](credential-custody.md) for the plan the profile names, over
+  the sandbox link. The custodian only answers for plans the owner allowed for that profile. For
+  now that is one of the owner's own plans. The token is in the container while a session runs.
+  Plans of the creators' own are a [follow-up](#follow-ups).
 - **Permissions inside:** `bypassPermissions` is acceptable, since the container is the boundary.
   Without a container, the runner turns on the harness's own sandbox (bubblewrap on Linux,
   Seatbelt on macOS), with writes only inside the creator's folder, and keeps permission prompts
@@ -269,11 +285,17 @@ telegram:
         instructions-file: ~/.config/teleclaude/sandboxes/playground.md
         repos: [me/shared-projects] # shared; per-creator ones are on the creator
         github-app: playground-bot # default App for the profile's sessions
-        talks-to: [playground] # default: its own profile
-        plan: playground # a custody plan this profile may use
+        talks-to: [playground] # default: its own profile; the front desk always
+        owner-terminal: true # a topic per sandbox session in the owner's DM; default false
+        plan: main # one of the owner's custody plans this profile may use
         model: sonnet # the runner may also let the creator pick, within spawn.models filters
         digest: { at: "20:00", to: dm }
         apps: { max: 50, max-size: 20MiB }
+      lobby:
+        front-desk: true # hosts the bot's front desk, in a container too
+        chats: [-1001234567890]
+        talks-to: [playground]
+        plan: main
 ```
 
 The runner's side, inside the container:
@@ -290,7 +312,8 @@ workspace: /workspace # a folder per creator under it
 
 1. **The creator level and the sandbox link:** `creators:` and `sandboxes:` in the bot config;
    the per-profile socket and `relay --sandbox`; the link's limits in the switchboard; envelopes
-   that mark creators; the routing rule; instructions.
+   that mark creators; the creator's terminal; requests waiting for the owner; instructions;
+   the origin rename.
 2. **The runner's sandbox mode:** one session per creator, workspace folders, repositories cloned
    at spawn, git-credential over the link, plan from custody; the base image and a compose example.
 3. **Oversight:** `escalate` to the owner from sandboxes, the digest, `sandbox-transcript` and the
@@ -303,18 +326,24 @@ workspace: /workspace # a folder per creator under it
 - Live app backends proxied from the container.
 - Creators picking their own model, within the profile's filters.
 - A sandbox created from Telegram by the owner (`/sandbox new`), building on the spawn form.
+- Plans of the creators' own, instead of the owner's.
+
+## Decided
+
+The owner's answers to the first pass:
+
+1. Routing rule 4 is renamed **origin**.
+2. Replies follow the usual rules. The front desk sits in the group chat and talks to the
+   creators' sessions. Each creator's DM is their session's terminal. Only requests that need the
+   owner go to the owner, and the terminal shows that they are waiting.
+3. Sandboxes use one of the owner's plans; plans of their own may come later.
+4. A sandbox may propose changes to the settings repository. Its protection is the Apps'
+   permissions, with no extra fences.
+5. The owner may give a sandbox instructions directly, opt-in per profile (`owner-terminal`).
 
 ## Open questions
 
-1. **The name of routing rule 4:** rename it to "origin", as suggested above, or name the new
-   level differently?
-2. **A reply to another creator's sandbox:** the design sends it to the sender's own sandbox, with
-   a copy to the other as data. Or should it go to the other sandbox as data only?
-3. **The plan inside the container:** the harness needs its token while it runs. Is a dedicated
-   plan per profile the rule, or may a profile use one of the owner's plans?
-4. **Shared and per-creator repositories:** both are supported. Should a new creator get a
+1. **Shared and per-creator repositories:** both are supported. Should a new creator get a
    repository of their own automatically, or only on request?
-5. **The settings repository:** should a sandbox be able to propose changes to its own
-   instructions (a pull request the owner reviews), or never touch them at all?
-6. **Can the owner act inside a sandbox** (send it instructions from their DM topic, as with
-   other sessions), or only through replies and escalations?
+2. **Harness commands in a creator's terminal** (`/clear`, `/compact`, `/model`): which, if any,
+   may a creator run in their own sandbox?
