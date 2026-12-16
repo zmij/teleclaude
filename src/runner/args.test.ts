@@ -184,3 +184,15 @@ describe("projectKey", () => {
     expect(projectKey("/", () => "ffffffffffff")).toBe("root-ffffffffff");
   });
 });
+
+describe("run --sandbox", () => {
+  it("takes the profile, its socket and the workspace", () => {
+    expect(
+      parseArgs(["run", "--sandbox", "playground", "--socket=/run/p.sock", "--workspace", "/w"]),
+    ).toMatchObject({
+      kind: "run",
+      run: { sandbox: "playground", socket: "/run/p.sock", workspace: "/w" },
+    });
+    expect(parseArgs(["run", "--sandbox", "Not A Profile"])).toMatchObject({ kind: "error" });
+  });
+});

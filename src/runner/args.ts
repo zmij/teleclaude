@@ -15,6 +15,10 @@ export const USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
       Run Claude Code headless in the current folder, attached to a Telegram bot,
       and start it again (resuming the session) whenever it exits.
+  teleclaude run --sandbox <profile> [--socket <path>] [--workspace <folder>] [--bot <name>]
+      Run a sandbox profile's sessions (docs/sandboxes.md), usually in a container: one
+      per creator (or one for the profile), each in its own folder under the workspace,
+      over the profile's socket.
   teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>] [--trusted <a,b>]
       Share the bot's switchboard with sessions of other OS users on this host:
       check and fix the shared folder, and print what is left to do.
@@ -98,6 +102,12 @@ Options of run:
   --debug                   log each event type claude emits (never message text)
   --codex                   Codex (OpenAI) models through the Codex proxy, whatever the
                             config's model.provider says (docs/codex.md)
+  --sandbox <profile>       run the bot's sandbox profile: its sessions, not one of the
+                            owner's (docs/sandboxes.md); the config's sandbox:
+  --socket <path>           with --sandbox: the profile's socket (default: the config's
+                            socket:, else the profile's own on this host)
+  --workspace <folder>      with --sandbox: where each creator's folder goes (default: the
+                            config's workspace:, else ./workspace)
 
 The owner's private chat with the bot (or the session's topic in it) becomes the
 session's terminal: messages there go to the session, its answers and progress
@@ -189,6 +199,12 @@ export interface RunArgs {
   debug: boolean;
   /** --codex: Codex models through the proxy (docs/codex.md), whatever the config says. */
   codex: boolean;
+  /** --sandbox: the sandbox profile it runs (docs/design/sandboxes.md). */
+  sandbox?: string;
+  /** --socket: the profile's socket. */
+  socket?: string;
+  /** --workspace: where the creators' folders go. */
+  workspace?: string;
   extraArgs: string[];
 }
 
@@ -203,6 +219,9 @@ const VALUED = new Set([
   "--stall-model",
   "--stall-tool",
   "--role",
+  "--sandbox",
+  "--socket",
+  "--workspace",
 ]);
 
 /** `git-credential` and `github-token`: `--bot`, `--repo`, `--app`, `--session`, and git's operation. */
@@ -643,6 +662,21 @@ export function parseArgs(argv: readonly string[]): Parsed {
         break;
       case "--name":
         run.name = value;
+        break;
+      case "--sandbox":
+        if (!/^[a-z][a-z0-9-]{0,31}$/.test(value)) {
+          return {
+            kind: "error",
+            message: `--sandbox takes a sandbox profile's name, not "${value}"`,
+          };
+        }
+        run.sandbox = value;
+        break;
+      case "--socket":
+        run.socket = value;
+        break;
+      case "--workspace":
+        run.workspace = value;
         break;
       case "--role":
         if (!ROLE_NAME.test(value) || value === GENERIC_ROLE) {

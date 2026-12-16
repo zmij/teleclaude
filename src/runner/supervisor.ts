@@ -121,6 +121,21 @@ export interface SupervisorOptions {
   stopTimeoutMs?: number;
   /** Aborting it stops the supervisor (SIGTERM, SIGINT). */
   signal: AbortSignal;
+  /**
+   * A new session's id, chosen here (`--session-id`) rather than by claude: the runner knows
+   * it before claude starts (a sandbox's runner names it to the switchboard first).
+   */
+  newSessionId?: () => string;
+  /**
+   * Called before each start with the session id it resumes or starts with (when known),
+   * and awaited: a sandbox's runner names the session's creator to the switchboard.
+   */
+  prepare?: (sessionId: string) => Promise<void>;
+  /**
+   * TELECLAUDE_RUNNER for claude: `1` (the default) for the owner's runner sessions, which
+   * the runner answers for; `sandbox` for a sandbox's, which the plugin answers for.
+   */
+  mark?: string;
 }
 
 /** One launch's credentials (docs/design/credential-custody.md). */
@@ -170,8 +185,12 @@ export const KILL_GRACE_MS = 10_000;
 /** The tools teleclaude registers: allowed, so a headless session can answer through them. */
 export const TELECLAUDE_TOOLS = "mcp__teleclaude__*";
 
-/** The `claude` arguments for one run. */
-export function claudeArgs(options: SupervisorOptions, resume: string | undefined): string[] {
+/** The `claude` arguments for one run: resuming `resume`, or starting session `fresh`. */
+export function claudeArgs(
+  options: SupervisorOptions,
+  resume: string | undefined,
+  fresh?: string,
+): string[] {
   return [
     options.claude,
     "-p",
@@ -187,6 +206,7 @@ export function claudeArgs(options: SupervisorOptions, resume: string | undefine
     ...(options.partialMessages === true ? ["--include-partial-messages"] : []),
     ...(options.promptOnStdio === true ? ["--permission-prompt-tool", "stdio"] : []),
     ...(resume !== undefined ? ["--resume", resume] : []),
+    ...(resume === undefined && fresh !== undefined ? ["--session-id", fresh] : []),
     ...(options.appendSystemPrompt !== undefined
       ? ["--append-system-prompt", options.appendSystemPrompt]
       : []),
@@ -350,14 +370,19 @@ async function runOnce(
   if (options.shell !== undefined) {
     env.SHELL = options.shell;
   }
-  // The plugin and the skill can tell the session runs under the runner.
-  env.TELECLAUDE_RUNNER = "1";
+  // The plugin and the skill can tell the session runs under the runner (and which kind).
+  env.TELECLAUDE_RUNNER = options.mark ?? "1";
   if (launch !== undefined) {
     // The plan's name, never its token: the session (and its bridge) can tell it runs on one.
     env[PLAN_ENV] = launch.plan;
   }
+  const fresh = resume === undefined ? options.newSessionId?.() : undefined;
+  const known = resume ?? fresh;
+  if (known !== undefined && options.prepare !== undefined) {
+    await options.prepare(known);
+  }
   const child = deps.spawn({
-    argv: claudeArgs(options, resume),
+    argv: claudeArgs(options, resume, fresh),
     cwd: options.cwd,
     env,
     ...(launch !== undefined && { secretEnv: launch.secretEnv }),
