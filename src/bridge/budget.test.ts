@@ -259,4 +259,10 @@ describe("which CLI reports a session's budget", () => {
     expect(budgetAccountOf("claude", { CLAUDE_CONFIG_DIR: "/a", CODEX_HOME: "/b" })).toBe("/a");
     expect(budgetAccountOf("codex", { CLAUDE_CONFIG_DIR: "/a", CODEX_HOME: "/b" })).toBe("/b");
   });
+
+  it("is none on a custody plan or a setup-token: /usage would read the account-wide login", () => {
+    expect(budgetSourceOf({ TELECLAUDE_PLAN: "sfp" })).toBeUndefined();
+    expect(budgetSourceOf({ CLAUDE_CODE_OAUTH_TOKEN: "fake-token" })).toBeUndefined();
+    expect(budgetSourceOf({ TELECLAUDE_PLAN: "", CLAUDE_CODE_OAUTH_TOKEN: "" })).toBe("claude");
+  });
 });

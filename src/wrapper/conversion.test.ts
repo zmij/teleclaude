@@ -28,6 +28,8 @@ import {
   MAX_RETRY_MS,
   type OwnerMessage,
   ownerPrompt,
+  PLAN_CONTINUE_PROMPT,
+  type PlanControl,
   PROGRESS_INTERVAL_MS,
   pauseButtons,
   rateLimitOf,
@@ -42,6 +44,7 @@ import {
   usageLimitOf,
   userLine,
 } from "./conversion.js";
+import { planButtons } from "./custody.js";
 import type { PluginCli } from "./harness-commands.js";
 import type { KillOutcome } from "./processes.js";
 import { STALL_CHECK_MS } from "./stall.js";
@@ -2212,5 +2215,245 @@ describe("Conversation stall checks", () => {
     clock.advance(SETTINGS.tool * 3);
     await conversation.settled();
     expect(notices(out)).toEqual([]);
+  });
+});
+
+describe("Conversation on custody plans: switching", () => {
+  /** A conversation on plans `list`, started on `on`, with the custodian's problems faked. */
+  const onPlans = (
+    list: string[],
+    on: string,
+    problems: Record<string, string> = {},
+    readBudget?: () => Promise<BudgetFact | undefined>,
+  ) => {
+    const out = new FakeOut();
+    const clock = new Clock();
+    const stdin: string[] = [];
+    const logs: string[] = [];
+    const plans = {
+      chosen: on,
+      relaunches: 0,
+      ranOut: [] as string[],
+      followers: [] as string[],
+    };
+    const control: PlanControl = {
+      list: () => list,
+      chosen: () => plans.chosen,
+      choose: (plan) => {
+        plans.chosen = plan;
+      },
+      problem: async (plan) => problems[plan],
+      relaunch: () => {
+        plans.relaunches += 1;
+      },
+      ranOut: (from, to) => {
+        plans.ranOut.push(`${from}->${to}`);
+        return plans.followers;
+      },
+    };
+    const conversation = new Conversation(
+      {
+        out,
+        now: () => clock.now,
+        setTimer: clock.setTimer,
+        log: (line) => logs.push(line),
+        debug: () => {},
+        plans: control,
+        ...(readBudget !== undefined && { readBudget }),
+      },
+      { progress: "none" },
+    );
+    conversation.attach((line) => stdin.push(line), { connecting: false, plan: on });
+    /** claude exits and starts again on `plan`, its connect turn done. */
+    const restart = (plan: string) => {
+      conversation.detach();
+      conversation.attach((line) => stdin.push(line), { connecting: true, plan });
+      conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+      conversation.onOutput(result());
+    };
+    return { out, clock, stdin, logs, plans, conversation, restart };
+  };
+  const limitHit = (conversation: Conversation, resetsAtMs: number) => {
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(rateLimitEvent("rejected", Math.round(resetsAtMs / 1000), 1));
+    conversation.onOutput(apiFailure("rate_limit"));
+    conversation.onOutput(result());
+  };
+  const plan = (args = "") => owner(`/plan ${args}`.trim(), { command: { name: "plan", args } });
+  const flush = async (conversation: Conversation) => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await conversation.settled();
+  };
+
+  it("offers the next plan when one runs out; one press switches, and it goes on there", async () => {
+    const { out, clock, stdin, plans, conversation, restart } = onPlans(["sfp", "max2"], "sfp");
+    plans.followers = ["b"];
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 3_600_000);
+    await conversation.onOwnerMessage(owner("later"));
+    await conversation.settled();
+    const notice = out.sent[0];
+    expect(notice?.text).toMatch(/^⏸ Paused until .*\(usage limit on plan sfp\)/);
+    expect(notice?.buttons).toEqual(pauseButtons(1, "max2"));
+
+    conversation.onButtonPress(press(notice?.id ?? 0, "limit:1:plan:max2"));
+    await flush(conversation);
+    expect(conversation.paused).toBe(false);
+    expect(plans.chosen).toBe("max2");
+    expect(plans.ranOut).toEqual(["sfp->max2"]);
+    expect(plans.relaunches).toBe(1);
+    expect(out.edits.at(-1)).toEqual({
+      id: notice?.id,
+      text: "🔀 Going on on plan max2.",
+      removeButtons: true,
+    });
+    expect(out.sent.at(-1)?.text).toBe("🔀 Switching to max2 (also: b).");
+    // Nothing goes to the old claude.
+    expect(stdin).toHaveLength(1);
+
+    restart("max2");
+    await conversation.settled();
+    expect(out.sent.some((sent) => sent.text === "🔀 On plan max2 now.")).toBe(true);
+    expect(stdin.at(-1)).toBe(userLine(PLAN_CONTINUE_PROMPT));
+    conversation.onOutput(result());
+    expect(stdin.at(-1)).toBe(userLine("later"));
+    // The old plan's reset no longer does anything.
+    clock.advance(2 * 3_600_000);
+    expect(stdin.filter((line) => line === userLine(LIMIT_CONTINUE_PROMPT))).toHaveLength(0);
+  });
+
+  it("never lifts a plan's pause on the budget reading (the account-wide login's)", async () => {
+    let reads = 0;
+    const { out, clock, stdin, conversation } = onPlans(["sfp", "max2"], "sfp", {}, async () => {
+      reads += 1;
+      return {
+        source: "claude",
+        windows: [{ kind: "seven_day", percent: 8 }],
+        limited: false,
+        at: clock.now,
+      };
+    });
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 2 * 86_400_000);
+    await conversation.settled();
+    expect(out.sent[0]?.text).toMatch(/goes on by itself at the reset\.$/);
+    for (let n = 0; n < 5; n++) {
+      clock.advance(LIMIT_CHECK_MS);
+      await flush(conversation);
+    }
+    expect(reads).toBe(0);
+    expect(conversation.paused).toBe(true);
+    expect(stdin).toHaveLength(1);
+    // A reading of the session's own (a turn's rate_limit_event) still counts.
+    conversation.onOutput(rateLimitEvent("allowed", Math.round(clock.now / 1000) + 3600));
+    expect(conversation.paused).toBe(false);
+  });
+
+  it("offers no switch with a single plan", async () => {
+    const { out, clock, conversation } = onPlans(["sfp"], "sfp");
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 3_600_000);
+    await conversation.settled();
+    expect(out.sent[0]?.buttons).toEqual(pauseButtons(1));
+  });
+
+  it("/plan shows the plan and a button per other one", async () => {
+    const { out, stdin, conversation } = onPlans(["sfp", "max2", "pro"], "max2");
+    await conversation.onOwnerMessage(plan());
+    await conversation.settled();
+    expect(out.sent[0]?.text).toBe("Plan: max2. This session's plans: sfp, max2, pro.");
+    expect(out.sent[0]?.buttons).toEqual(planButtons(["sfp", "max2", "pro"], "max2"));
+    // The wrapper's own: never claude's.
+    expect(stdin).toHaveLength(0);
+  });
+
+  it("switches at the end of the current turn, holding what waits until then", async () => {
+    const { out, stdin, plans, conversation, restart } = onPlans(["sfp", "max2"], "sfp");
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    await conversation.onOwnerMessage(plan("max2"));
+    await flush(conversation);
+    expect(out.sent.at(-1)?.text).toBe("🔀 Switching to plan max2 at the end of the turn.");
+    expect(plans.relaunches).toBe(0);
+    await conversation.onOwnerMessage(owner("next"));
+    conversation.onOutput(result());
+    expect(plans.relaunches).toBe(1);
+    expect(stdin).toEqual([userLine("work")]);
+
+    restart("max2");
+    await conversation.settled();
+    expect(out.sent.at(-1)?.text).toBe("🔀 On plan max2 now.");
+    expect(stdin.at(-1)).toBe(userLine("next"));
+  });
+
+  it("switches at once between turns, by /plan's button too", async () => {
+    const { out, plans, conversation } = onPlans(["sfp", "max2"], "sfp");
+    conversation.onButtonPress(press(1, "plan:max2"));
+    await flush(conversation);
+    expect(out.sent.at(-1)?.text).toBe("🔀 Switching to plan max2.");
+    expect(plans.relaunches).toBe(1);
+    // No follower is asked about: the plan didn't run out.
+    expect(plans.ranOut).toEqual([]);
+  });
+
+  it("takes only the session's own plans, and only ones the custodian can serve", async () => {
+    const { out, plans, conversation } = onPlans(["sfp", "max2"], "sfp", {
+      max2: "no setup-token file",
+    });
+    await conversation.onOwnerMessage(plan("other"));
+    await conversation.onOwnerMessage(plan("max2"));
+    await flush(conversation);
+    expect(out.sent.map((sent) => sent.text)).toEqual([
+      "other isn't one of this session's plans (sfp, max2).",
+      "⚠️ Can't switch to plan max2: no setup-token file. Still on sfp.",
+    ]);
+    expect(plans.chosen).toBe("sfp");
+    expect(plans.relaunches).toBe(0);
+  });
+
+  it("stays when switched back before the turn ended", async () => {
+    const { out, stdin, plans, conversation } = onPlans(["sfp", "max2"], "sfp");
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    await conversation.onOwnerMessage(plan("max2"));
+    await conversation.onOwnerMessage(plan("sfp"));
+    await conversation.onOwnerMessage(owner("next"));
+    await flush(conversation);
+    expect(out.sent.at(-1)?.text).toBe("Staying on plan sfp.");
+    expect(plans.chosen).toBe("sfp");
+    conversation.onOutput(result());
+    expect(plans.relaunches).toBe(0);
+    expect(stdin.at(-1)).toBe(userLine("next"));
+  });
+
+  it("follows another session's switch off a plan that ran out, when it is on it", async () => {
+    const { out, plans, conversation } = onPlans(["sfp", "max2"], "sfp");
+    expect(conversation.followSwitch("pro", "max2")).toBe(false);
+    expect(conversation.followSwitch("sfp", "other")).toBe(false);
+    expect(conversation.followSwitch("sfp", "max2")).toBe(true);
+    await flush(conversation);
+    expect(out.sent.at(-1)?.text).toBe("🔀 Plan sfp ran out: switching to max2.");
+    expect(plans.relaunches).toBe(1);
+    // A follower doesn't make others follow.
+    expect(plans.ranOut).toEqual([]);
+  });
+
+  it("goes on on the new plan when the old one runs out while the switch waits", async () => {
+    const { clock, stdin, plans, conversation, restart } = onPlans(["sfp", "max2"], "sfp");
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    await conversation.onOwnerMessage(plan("max2"));
+    await flush(conversation);
+    limitHit(conversation, clock.now + 3_600_000);
+    expect(conversation.paused).toBe(false);
+    expect(plans.relaunches).toBe(1);
+    restart("max2");
+    expect(stdin.at(-1)).toBe(userLine(PLAN_CONTINUE_PROMPT));
+  });
+
+  it("leaves /plan to claude in a session without custody plans", async () => {
+    const { stdin, conversation } = setup("none");
+    await conversation.onOwnerMessage(plan());
+    expect(stdin).toEqual([userLine("/plan")]);
   });
 });

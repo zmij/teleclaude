@@ -718,8 +718,9 @@ Set in Claude Code (`/config`, or `pluginConfigs.teleclaude.options` in its sett
 Opt-in: wrapped sessions run on **plans**, accounts of yours whose credentials a **custodian**
 holds, instead of the account-wide login in `~/.claude` ([design](design/credential-custody.md)).
 Without it, sessions start on their own login as always. So far a plan is a Claude
-`setup-token` (made with `claude setup-token`, valid a year); switching a session among its plans,
-plan usage in Telegram, adding plans from Telegram and Codex plans come later.
+`setup-token` (made with `claude setup-token`, valid a year); the owner switches a session among
+its plans from Telegram ([below](#switching-plans)). Plan usage in Telegram, adding plans from
+Telegram and Codex plans come later.
 
 The plans are in `~/.config/teleclaude/custody.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name;
 each plan's secret is in its own folder, `custody/<plan>/`:
@@ -749,7 +750,7 @@ custodian reads the files when asked, and keeps no token in memory between reque
 
 ```yaml
 custody:
-  plans: [sfp, work] # the plans the wrapper's sessions may use, in order: they run on the first
+  plans: [sfp, work] # the plans the wrapper's sessions may use, in order: they start on the first
   sessions: # a session's own list, by its name (the wrapper's session, or a spawn's)
     research: [work]
     mail: [] # none: this one runs on the account-wide login (claude.ai connectors need it)
@@ -767,7 +768,16 @@ in that process's environment only; the token goes into no log, state file, mess
 When the custodian can't give it (no such plan, a file with a loose mode, ...), `claude` is not
 started on another login: the wrapper logs why and tries again after the usual back-off, keeping
 the session to resume. On a plan a session goes without claude.ai connectors, Remote Control and
-the account's details in `/status` (a `setup-token` can only run models).
+the account's details in `/status` (a `setup-token` can only run models). Its `claude` gets the
+plan's name in `TELECLAUDE_PLAN` (no secret).
+
+A session on a plan has no account budget fact: the budget poll (`claude -p /usage`) can't read a
+`setup-token`'s usage, and its cached reading would be the account-wide login's, so the session's
+bridge doesn't poll (nor for any session started with `CLAUDE_CODE_OAUTH_TOKEN`). The usage its own
+turns report (`rate_limit_event`) still reaches the sidecar, as for every wrapped session; plan usage
+from the custodian comes later. For the same reason a usage-limit pause on a plan doesn't end early
+on the budget reading, only on a reading of the session's own, at the reset, on Resume now, or on a
+switch.
 
 `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` win over `CLAUDE_CODE_OAUTH_TOKEN` in Claude Code.
 The wrapper leaves them alone, but when a session on a plan would start with either set in the
@@ -787,3 +797,23 @@ version before its first request; a custodian of another version (after a plugin
 stopped and the wrapper's own started in its place. The old one answers the stop once no
 request of any wrapper is in flight, and refuses new ones meanwhile. Each wrapper does this once,
 so two wrappers of different versions don't take turns restarting it.
+
+### Switching plans
+
+A switch restarts the session's `claude` with `--resume` on another plan's token, between turns,
+never in one: a running turn ends first, and what you send meanwhile waits. Only the plans in the
+session's own list may be picked, and only one the custodian can serve now (otherwise you're told
+why, and the session stays). The choice is kept in the session's wrapper state file (under
+`~/.local/state/teleclaude/`), so it survives restarts of the wrapper while the plan is still in
+the list; `custody.yaml` and the wrapper config aren't touched. A session not yet switched runs on the first plan of its
+list.
+
+- **`/plan`** in the session's topic (or your private chat with the bot) shows the plan it is on
+  and its list, with a button per other plan; **`/plan <name>`** switches to one. They are the
+  wrapper's commands, only in sessions on plans: in others `/plan` goes to the session as before.
+- **When a plan runs out**, the "⏸ Paused … (usage limit on plan sfp)" notice has a
+  🔀 Switch to _next_ button beside Resume now and Cancel: the next plan of the session's list after
+  the one that ran out (going round to the start). Your press switches the session, and every other
+  session of the same wrapper on that plan whose list has the new plan too; each goes on where it
+  left off on the new plan. Only your press counts. Sessions in other wrappers aren't switched yet.
+- The session tells you "🔀 On plan _name_ now." once it runs there.

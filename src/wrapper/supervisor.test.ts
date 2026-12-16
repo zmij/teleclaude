@@ -10,6 +10,7 @@ import {
   MAX_FAILED_RESUMES,
   nextBackoff,
   parseOutputLine,
+  Relaunch,
   rolesEnv,
   type SpawnRequest,
   type SupervisorDeps,
@@ -495,7 +496,10 @@ describe("supervise", () => {
         env: { KEEP: "1" },
         credentials: async () => {
           asked += 1;
-          return { CLAUDE_CODE_OAUTH_TOKEN: new Secret(`fake-token-${asked}`) };
+          return {
+            plan: "sfp",
+            secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret(`fake-token-${asked}`) },
+          };
         },
         signal: controller.signal,
       },
@@ -506,6 +510,8 @@ describe("supervise", () => {
     // Never among the plain variables, nor in what is logged.
     expect(JSON.stringify(first.request)).not.toContain("fake-token");
     expect(first.request.env.KEEP).toBe("1");
+    // The plan's name goes in claude's environment, so its bridge doesn't poll /usage.
+    expect(first.request.env.TELECLAUDE_PLAN).toBe("sfp");
     first.exit(1);
     await h.settle();
     await h.advance(h.sleeps.at(-1)?.ms ?? 0);
@@ -530,7 +536,7 @@ describe("supervise", () => {
             failures -= 1;
             throw new Error("there is no plan sfp");
           }
-          return { CLAUDE_CODE_OAUTH_TOKEN: new Secret("fake-token") };
+          return { plan: "sfp", secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret("fake-token") } };
         },
         signal: controller.signal,
       },
@@ -548,5 +554,78 @@ describe("supervise", () => {
     controller.abort();
     child.exit(0);
     await done;
+  });
+});
+
+describe("relaunching (a switch of plans)", () => {
+  it("starts claude again at once, resumed on the plan chosen by then", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    const relaunch = new Relaunch();
+    let plan = "sfp";
+    const plans: (string | undefined)[] = [];
+    h.deps.hooks = { started: (_write, info) => plans.push(info.plan) };
+    const done = supervise(
+      {
+        ...base,
+        credentials: async () => ({
+          plan,
+          secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret(`fake-${plan}`) },
+        }),
+        relaunch,
+        signal: controller.signal,
+      },
+      h.deps,
+    );
+    const first = await h.childAt(0);
+    first.emit({ type: "system", subtype: "init", session_id: "s" });
+    await h.settle();
+    plan = "max2";
+    relaunch.request();
+    // Its input ends: it finishes what it does and exits.
+    expect(first.inputEnded).toBe(true);
+    first.exit(0);
+    const second = await h.childAt(1);
+    // No back-off, the same session, the other plan's token.
+    expect(h.logs.some((line) => line.includes("starting it again in"))).toBe(false);
+    expect(second.request.argv.slice(-2)).toEqual(["--resume", "s"]);
+    expect(second.request.secretEnv?.CLAUDE_CODE_OAUTH_TOKEN?.reveal()).toBe("fake-max2");
+    expect(second.request.env.TELECLAUDE_PLAN).toBe("max2");
+    expect(plans).toEqual(["sfp", "max2"]);
+    controller.abort();
+    second.exit(0);
+    await done;
+  });
+
+  it("cuts a back-off short, and leaves a stop a stop", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    const relaunch = new Relaunch();
+    let fail = true;
+    const done = supervise(
+      {
+        ...base,
+        credentials: async () => {
+          if (fail) {
+            throw new Error("plan sfp has no token");
+          }
+          return { plan: "max2", secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret("fake") } };
+        },
+        relaunch,
+        signal: controller.signal,
+      },
+      h.deps,
+    );
+    await h.settle();
+    expect(h.children).toHaveLength(0);
+    fail = false;
+    relaunch.request();
+    const child = await h.childAt(0);
+    expect(child.request.env.TELECLAUDE_PLAN).toBe("max2");
+    controller.abort();
+    relaunch.request();
+    child.exit(0);
+    await done;
+    expect(h.children).toHaveLength(1);
   });
 });

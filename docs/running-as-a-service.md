@@ -302,7 +302,7 @@ model:
   # Codex's model names in name: and, optionally, tiers: { opus, sonnet, haiku }
 capabilities: [codex, xcode] # what this instance has at hand, reported with its sessions' facts (roles' require:/prefer: check them)
 custody: # opt-in: run the sessions on plans the custodian holds (credential custody, below)
-  plans: [sfp] # they run on the first; a session's own list under sessions: <name>: [...]
+  plans: [sfp] # they start on the first, /plan switches; a session's own list under sessions: <name>: [...]
 spawn: # sessions this wrapper starts on request (below)
   root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
   default: persistent # or transient: a spawn's lifetime when the request names none
@@ -372,8 +372,10 @@ With `custody:` in the wrapper config, the wrapper's sessions run on plans (Clau
 held by your custodian instead of your login in `~/.claude`: at each start of `claude` the wrapper
 asks the custodian for the session's plan and puts its token in that `claude`'s environment alone.
 The custodian is started by the first wrapper that needs it, in a systemd scope of its own on
-Linux, so restarting the wrapper's service leaves it running. Setting it up, the files and the
-keys: [credential custody](configuration.md#credential-custody).
+Linux, so restarting the wrapper's service leaves it running. `/plan` in the session's topic shows
+its plan and switches it to another of its list, between turns; when a plan runs out, the pause
+notice offers the next one (below). Setting it up, the files and the keys:
+[credential custody](configuration.md#credential-custody).
 
 #### Your private chat as the session's terminal
 
@@ -424,8 +426,14 @@ Under the wrapper, your private chat with the bot is the session's terminal:
   The wrapper reads the same `/usage` reading the session's budget fact comes from, so this can
   take up to `facts.budget-every` (15 min by default). Resume now
   goes on at once (if the limit has really lifted); Cancel, or `/stop`, doesn't go on, and your
-  waiting messages go. The wrapper also reports the session's usage to the sidecar, so with
+  waiting messages go. A session on a [custody plan](configuration.md#switching-plans) doesn't go on
+  early on that reading (it is the account-wide login's, not the plan's); its notice names the plan
+  and, when the session has another, offers 🔀 Switch to it: your press moves the session, and the
+  wrapper's other sessions on that plan, to the next plan, and they go on there. The wrapper also reports the session's usage to the sidecar, so with
   several sessions the front desk fails over to one with headroom (below).
+- **`/plan`** (sessions on [custody plans](configuration.md#switching-plans) only) shows the plan the
+  session runs on, with a button per other plan of its list; `/plan <name>` switches. The session
+  restarts on the other plan (`--resume`d) once the current turn ends; your messages wait for it.
 - **Restarts and updates** don't lose your messages. Messages that wait for the session are kept
   on disk across a restart, and a turn a restart cuts off (or one claude stops in) ends
   "✗ interrupted by restart". Once the session is back you're asked whether to go on with it
