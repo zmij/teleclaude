@@ -144,7 +144,8 @@ target, and other people's private chats.
   `/teleclaude connect` neither restores nor forgets the choice.
 - **Who is told:** every move is noted in your Status topic, and the old and new front desk are
   each told once (`front-desk-changed`). A session that held the role before a sidecar restart and
-  comes back without it is told too.
+  comes back without it is told too. A session reads the notice once it is idle; one that is no
+  longer true by then (the role moved again while it was busy or restarting) is dropped.
 
 ### Roles
 
