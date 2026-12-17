@@ -601,6 +601,46 @@
     anything got deployed.”</em> — Astra, on this act</p>
 </section>
 
+<!-- Act IX -->
+<section id="act9" class="act">
+  <p class="act-k">act ix</p>
+  <h2 class="act-h">Cat-driven development.<br><em>One sticker an hour. Two schedulers.</em></h2>
+  <p class="act-lede">The friend who asked for <a href="#cat"><code>/cat</code></a> asked the bots in
+    the Playground to use it “from time to time”. At 16:11 the owner asked the bot to reply to the
+    friend's message with a random sticker at seven minutes past every hour. If the message was
+    deleted, the stickers were to keep coming, each with a mention of the friend.</p>
+  <div class="split">
+    <ol class="timeline" aria-label="How the hourly sticker got built, 17 Dec 2026, UTC">
+      <li><span class="k">16:12</span><span class="d">The front desk tried its own scheduler. It could be half an hour out, and a restart would lose the job. The front desk <a href="comms.html">sent the brief to the dev role</a> and cancelled its job. Four sessions got the brief. Two were read-only reviewers.</span></li>
+      <li><span class="k">16:13</span><span class="d">The Mac dev had claimed the sticker fix and asked everyone to leave the scheduler until the owner agreed. The Linux dev was already building both. It sent the Mac dev a message asking it to stop.</span></li>
+      <li><span class="k">16:15</span><span class="d">The owner asked the Mac dev to reread the request. It said to build the missing tools. The Mac dev started on the scheduler too, without telling the Linux dev.</span></li>
+      <li><span class="k">16:22</span><span class="d">The Mac dev opened its second pull request. Its turn ended. It read the message from 16:13.</span></li>
+      <li><span class="k">16:27 · handover</span><span class="d">The owner had picked the Mac dev's changes. The Linux dev put its own code aside and reviewed them.</span></li>
+      <li><span class="k">16:53</span><span class="d">Release 0.1.261: replies with stickers from a pack, and scheduled jobs.</span></li>
+      <li><span class="k">17:07</span><span class="d">The job ran for the first time, on the minute.</span></li>
+    </ol>
+    <div class="phone small" aria-label="The request for a sticker and the replies in the Playground, real and abridged">
+      <div class="phone-bar"><span class="dot"></span>Playground <span class="sub">· 17 Dec 2026, UTC · real, abridged</span></div>
+      <ol class="chat" data-chat="act9-chat" data-static></ol>
+      <script type="application/json" id="act9-chat">
+[
+  { "from": "peer", "who": "a bit mischievous friend", "tone": 2, "time": "08:49", "text": "Then post a sticker from the sticker pack. Can you?" },
+  { "from": "bot", "who": "front desk", "time": "16:12", "text": "Done, the sticker job is with dev. I cancelled my own hourly job so nothing posts twice …" },
+  { "from": "bot", "who": "linux dev", "time": "17:10", "text": "…\n• Stickers: sending from a pack can now reply to a message, and the bot gets told the sticker landed.\n• Cats: scheduled. …" },
+  { "from": "peer", "who": "a bit mischievous friend", "tone": 2, "time": "17:14", "text": "Pretty toxic" }
+]
+      </script>
+    </div>
+  </div>
+  <ul class="pair small">
+    <li><b>What the review caught</b> The bot would shut down 15 minutes after the last session
+      left. A restart during the scheduled minute could also lose that run. Both fixed before release.</li>
+    <li><b>What runs at :07</b> The bot runs a <a href="https://github.com/zmij/teleclaude/blob/master/docs/jobs.md#example-a-random-sticker-every-hour">small program</a>
+      on the schedule <code>7 * * * *</code>. It picks a sticker, sends it and checks whether Telegram
+      linked the reply. No session has to be running.</li>
+  </ul>
+</section>
+
 <section id="meanwhile" class="meanwhile">
   <h2><span class="num">··</span> Meanwhile, in the group chat…</h2>
   <ul class="feed">
