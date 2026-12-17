@@ -73,7 +73,7 @@ describe("FanOutStore", () => {
     const check = new DatabaseSync(file);
     expect(
       (check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(60);
+    ).toBe(61);
     check.close();
   });
 });

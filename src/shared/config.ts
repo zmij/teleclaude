@@ -94,6 +94,7 @@ import {
   routeNames,
 } from "./routes.js";
 import { parseSandboxes, type SandboxesConfig } from "./sandboxes.js";
+import { parseSchedule, type Schedule } from "./schedule.js";
 import { parseFilter } from "./session-filter.js";
 import { type InstructionsFromEntry, PEOPLE_ACCESS, TRIGGER_KINDS } from "./session-trust.js";
 import {
@@ -467,6 +468,8 @@ export interface BotConfig {
   extensions?: ExtensionSection[];
   /** Inline mode (`inline:`): what `@bot <query>` answers in any chat (#184). */
   inline?: InlineConfig;
+  /** `jobs`: programs run on a schedule (docs/jobs.md), by name; unset: none. */
+  jobs?: ReadonlyMap<string, JobConfig>;
   /**
    * A second, shared socket for sessions of other OS users on this host
    * (`share:`, #225 step 12; see src/shared/share.ts). Off by default.
@@ -954,6 +957,19 @@ export interface CommandConfig {
   role?: string;
 }
 
+/** A scheduled job (`jobs.<name>`, docs/jobs.md): when it runs, the program, and where it posts. */
+export interface JobConfig {
+  schedule: Schedule;
+  /** The chat its program posts to; unset: your private chat. */
+  chatId?: number;
+  /** The forum topic (thread) in that chat. */
+  threadId?: number;
+  code: CodeCommandSpec;
+}
+
+/** A job's name: lowercase letters, digits and dashes. */
+const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
 /** Telegram allows lowercase letters, digits and underscores, up to 32 characters. */
 export const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 
@@ -1407,6 +1423,7 @@ function parseConfigBody(
             "apps",
             "github",
             "inline",
+            "jobs",
             "runner",
             "share",
             "creators",
@@ -1582,6 +1599,10 @@ function parseConfigBody(
               : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
         const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
         const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
+        const jobs =
+          bot.jobs === undefined || bot.jobs === null
+            ? undefined
+            : parseJobs(bot.jobs, `${where}.jobs`, baseOf("jobs"));
         for (const handler of inline?.handlers.values() ?? []) {
           if (handler.type === "command" && commands.get(handler.command)?.code === undefined) {
             throw new ConfigError(
@@ -1717,6 +1738,7 @@ function parseConfigBody(
             return all === undefined ? {} : { extensions: all };
           })(),
           ...(inline !== undefined && { inline }),
+          ...(jobs !== undefined && { jobs }),
           ...(share !== undefined && { share }),
           ...(sandboxes !== undefined && { sandboxes }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
@@ -2105,6 +2127,62 @@ function parseCodeCommand(
     limits,
     ...(dialog !== undefined && { dialog }),
   };
+}
+
+/**
+ * `jobs:` (docs/jobs.md): each with a `schedule` (cron), an optional `timezone`,
+ * the `chat` and `thread` it posts to, and a program (`handler`, `limits`) as a
+ * code command's. A job runs by the clock, so it has no access or rate.
+ */
+function parseJobs(
+  value: unknown,
+  where: string,
+  baseDir: string | undefined,
+): ReadonlyMap<string, JobConfig> {
+  const jobs = new Map<string, JobConfig>();
+  for (const [name, entry] of Object.entries(expectMap(value, where))) {
+    const at = `${where}.${name}`;
+    if (!JOB_NAME.test(name)) {
+      throw new ConfigError(
+        `${at}: a job's name is 1 to 32 lowercase letters, digits and dashes, starting with a letter or digit`,
+      );
+    }
+    const map = expectMap(entry, at);
+    rejectUnknownKeys(map, ["schedule", "timezone", "chat", "thread", "handler", "limits"], at);
+    if (typeof map.schedule !== "string") {
+      throw new ConfigError(`${at}.schedule is required: a cron expression such as "0 9 * * *"`);
+    }
+    if (map.timezone !== undefined && typeof map.timezone !== "string") {
+      throw new ConfigError(`${at}.timezone must be a time zone such as Europe/Paris`);
+    }
+    let schedule: Schedule;
+    try {
+      schedule = parseSchedule(map.schedule, map.timezone);
+    } catch (error) {
+      throw new ConfigError(`${at}.schedule: ${(error as Error).message}`);
+    }
+    const { chat, thread } = map;
+    if (chat !== undefined && (!Number.isSafeInteger(chat) || chat === 0)) {
+      throw new ConfigError(`${at}.chat must be a chat's numeric id`);
+    }
+    if (thread !== undefined && (!Number.isSafeInteger(thread) || (thread as number) <= 0)) {
+      throw new ConfigError(`${at}.thread must be a topic's numeric id`);
+    }
+    if (thread !== undefined && chat === undefined) {
+      throw new ConfigError(`${at}.thread needs chat: the chat the topic is in`);
+    }
+    if (map.limits !== undefined && expectMap(map.limits, `${at}.limits`).rate !== undefined) {
+      throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
+    }
+    const code = parseCodeCommand({ handler: map.handler, limits: map.limits }, at, baseDir);
+    jobs.set(name, {
+      schedule,
+      ...(chat !== undefined && { chatId: chat as number }),
+      ...(thread !== undefined && { threadId: thread as number }),
+      code: { ...code, access: "owner" },
+    });
+  }
+  return jobs;
 }
 
 /** A code command's `dialog:` (docs/design/dialogs.md): restart or concurrent. */

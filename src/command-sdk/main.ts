@@ -499,6 +499,8 @@ export interface Handlers {
   dialogEnd?: Handler;
   /** The switchboard is back after a restart this command asked for (`invocation.restarted`). */
   restarted?: Handler;
+  /** A scheduled job is due (`invocation.job`: its name and the minute; docs/jobs.md). */
+  job?: Handler;
 }
 
 const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
@@ -510,6 +512,7 @@ const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
   "dialog-message": "dialogMessage",
   "dialog-end": "dialogEnd",
   restarted: "restarted",
+  job: "job",
 };
 
 /**
