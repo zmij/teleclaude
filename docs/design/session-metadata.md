@@ -2,11 +2,11 @@
 
 Status: steps 1 (facts, with the periodic facts) and 2 (capabilities) built, with roles'
 `require:` and `prefer:` as warnings; the rest proposed. Builds on [several sessions on one bot](multi-session.md), [roles](roles.md) and
-[fan-out](fan-out.md). The **central config**, **bot config**, **wrapper config** and **plugin
+[fan-out](fan-out.md). The **central config**, **bot config**, **runner config** and **plugin
 options** are used as defined in the [glossary](../glossary.md).
 
 Two sessions can hold the same role: `dev` on the maintainer's Linux machine and `dev` on a Mac.
-Today the sidecar knows each session's name, project, host and OS user (the identity claim of
+Today the switchboard knows each session's name, project, host and OS user (the identity claim of
 [#225](https://github.com/zmij/teleclaude/issues/225)), and nothing about what the session can
 do or what it is for. So nobody can send macOS work to the Mac holder, or ask "the session with
 Codex" or "the one with the Claude Docs" for something.
@@ -26,22 +26,22 @@ dispatches by default.
 
 **Built.** The attach request's identity claim has a `facts` object. The plugin's ctl (a Node
 process on the session's host, which inherits the harness's environment) fills what it can see;
-the wrapper and `teleclaude service` add what only they know through the environment
-(`TELECLAUDE_WRAPPED`, `TELECLAUDE_SERVICE`). Nobody types them.
+the runner and `teleclaude service` add what only they know through the environment
+(`TELECLAUDE_RUNNER`, `TELECLAUDE_SERVICE`). Nobody types them.
 
-| Fact         | Example                                     | Reported by                                                                                            |
-| ------------ | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `os`         | `darwin`, `linux`                           | plugin (ctl: Node's `os.platform()`)                                                                   |
-| `arch`       | `arm64`, `x64`                              | plugin                                                                                                 |
-| `os-version` | `25.6.0`                                    | plugin                                                                                                 |
-| `harness`    | `claude-code 2.1.347`                       | plugin (Claude Code's `AI_AGENT`, else `CLAUDE_CODE_EXECPATH`)                                         |
-| `mode`       | `interactive`, `headless`, `remote-control` | plugin (`CLAUDE_CODE_ENVIRONMENT_KIND=bridge`); `headless` set by the wrapper                          |
-| `service`    | `systemd`, `launchd`, none                  | wrapper (`teleclaude service` writes it; else systemd's `INVOCATION_ID`, launchd's `XPC_SERVICE_NAME`) |
-| `model`      | the session's current model                 | plugin, on attach and when it changes (as [attribution](fan-out.md#attribution) needs)                 |
-| `via`        | `ssh`, `shared-socket`, local               | sidecar (it already knows)                                                                             |
+| Fact         | Example                                     | Reported by                                                                                           |
+| ------------ | ------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `os`         | `darwin`, `linux`                           | plugin (ctl: Node's `os.platform()`)                                                                  |
+| `arch`       | `arm64`, `x64`                              | plugin                                                                                                |
+| `os-version` | `25.6.0`                                    | plugin                                                                                                |
+| `harness`    | `claude-code 2.1.347`                       | plugin (Claude Code's `AI_AGENT`, else `CLAUDE_CODE_EXECPATH`)                                        |
+| `mode`       | `interactive`, `headless`, `remote-control` | plugin (`CLAUDE_CODE_ENVIRONMENT_KIND=bridge`); `headless` set by the runner                          |
+| `service`    | `systemd`, `launchd`, none                  | runner (`teleclaude service` writes it; else systemd's `INVOCATION_ID`, launchd's `XPC_SERVICE_NAME`) |
+| `model`      | the session's current model                 | plugin, on attach and when it changes (as [attribution](fan-out.md#attribution) needs)                |
+| `via`        | `ssh`, `shared-socket`, local               | switchboard (it already knows)                                                                        |
 
 `host` and `user` stay where they are. No probes (is `xcodebuild` on PATH?): what an instance has
-is a capability, declared. More facts will come; each is a new key the plugin or wrapper reports.
+is a capability, declared. More facts will come; each is a new key the plugin or runner reports.
 
 - **Stored per identity** in the store, replaced on each attach (the latest report wins), with the
   time of that report. A fact that a newer plugin stops sending disappears with the next attach.
@@ -52,7 +52,7 @@ is a capability, declared. More facts will come; each is a new key the plugin or
 ### Periodic facts
 
 **Built.** Facts that change while a session runs, measured on its host by its bridge (a Node
-child of the plugin, so a long count never holds up the session; the wrapper's sessions have one
+child of the plugin, so a long count never holds up the session; the runner's sessions have one
 too), reported when the bridge registers, when the session attaches and after each measurement:
 
 | Fact      | Example                                                             | Measured                                                                           |
@@ -67,7 +67,7 @@ too), reported when the bridge registers, when the session attaches and after ea
   `facts.dir-size-budget` (default 1m). Out of time, or with entries it couldn't read, the size is a
   lower bound, marked so, and the bridge logs why; nothing is skipped silently.
 - **Stored like the other facts:** only the latest of each, with when it was measured, and shown
-  with its age. The sidecar takes them only from the connection that registered the session.
+  with its age. The switchboard takes them only from the connection that registered the session.
 - **Settings:** `facts:` in the bot's section of the central config (docs/configuration.md); no
   other limits.
 
@@ -85,13 +85,13 @@ inside the facts JSON (no store step of its own):
 Three sources, the newest reading wins:
 
 1. **The usage reports teleclaude already gets:** the plugin's `ctl limits` (`session.measure`'s
-   rate limits) and the wrapper's `rate_limit_event`. The sidecar keeps them in the facts too, not
+   rate limits) and the runner's `rate_limit_event`. The switchboard keeps them in the facts too, not
    only in memory for failover.
 2. **`claude -p --safe-mode --no-session-persistence --output-format stream-json --verbose
    "/usage"`,** run by the bridge (execFile, no shell) at attach and every `budget-every`: a local
    command, no model turn and no cost. Its synthetic message carries the `usage_report` (Claude
    Code calls it experimental, so it is read leniently).
-3. **`codex app-server`** for a session on Codex models (the wrapper marks them
+3. **`codex app-server`** for a session on Codex models (the runner marks them
    `TELECLAUDE_PROVIDER=codex`) when the `codex` CLI is installed: JSON-RPC on stdio, `initialize`,
    `initialized`, then `account/rateLimits/read` only (never `account/rateLimitResetCredit/consume`,
    which spends a credit). The primary window is the five hours, the secondary the week. Through
@@ -105,22 +105,24 @@ others take its reading. A failure is cached for the round too; a CLI that isn't
 once in the bridge's log and not tried again. A session on an API key or another gateway has no
 budget and is not polled.
 
-**Alerts** (`/budget_alert on`, off by default, kept in the store's `bot_settings`, schema 54):
+**Alerts** (`/budget_alert on`, off by default or as the config's `budget-alert` says; the owner's
+choice is kept in the store's `bot_settings`, schema 54, and wins over the config until `/settings
+save` writes it there):
 the owner is told when an account's window reaches warning and again at critical: the severity
 Claude reports, else 75% and 90% (Claude's own meter). Once per account (the OS user, host and
 CLI), window and level, until the window's reset time passes or its level drops below it. What was
 told (account, window, level, reset time) is kept in the store's `budget_alerts_sent`, also schema
-54, so a sidecar restart (every release) doesn't tell it again; a reset or a drop clears it.
+54, so a switchboard restart (every release) doesn't tell it again; a reset or a drop clears it.
 
 ## Capabilities: per running instance
 
 **Built.** Reported inside the identity claim's `facts` (`capabilities: [codex, xcode]`), so they
 are stored and replaced with the facts, with no store step of their own. The plugin passes its
-option to ctl (`--capabilities`); the wrapper gives its config's list to its sessions as
+option to ctl (`--capabilities`); the runner gives its config's list to its sessions as
 `TELECLAUDE_CAPABILITIES`, and ctl reports both together. Names are lower-case letters, digits,
 `.`, `_` and `-`, up to 32 of them, each up to 32 characters.
 
-What the running instance (a wrapper, or the plugin in an interactive Claude Code) has at hand:
+What the running instance (a runner, or the plugin in an interactive Claude Code) has at hand:
 `codex`, `xcode`, `docker`, `gpu`. Free-form tags. Never a secret, a token or a path to one: a
 capability says that something is available, not how to reach it.
 
@@ -129,10 +131,10 @@ Declared in that instance's own config, and reported with its facts on attach:
 - **Interactive sessions:** the plugin options (`pluginConfigs.teleclaude.options.capabilities` in
   Claude Code's settings). User-level settings cover every session of that user on that machine (a
   Codex subscription belongs there); a project's settings can add to them.
-- **Wrapped sessions:** the wrapper config (`capabilities:`), added to what the wrapped Claude
+- **Runner sessions:** the runner config (`capabilities:`), added to what the hosted Claude
   Code's plugin options say.
 
-The sidecar keeps the last report per identity, like the facts, and doesn't interpret the tags:
+The switchboard keeps the last report per identity, like the facts, and doesn't interpret the tags:
 routing only compares them. Capabilities are changed where they are declared, so a session or the
 owner can't add one from Telegram: they describe the instance, not a wish.
 
@@ -141,7 +143,7 @@ owner can't add one from Telegram: they describe the instance, not a wish.
 What a session is for: `claude-docs`, `site`, `release`, `qa`. Free-form. They name the session's
 job, so they can change while it runs.
 
-- **In config:** the wrapper config's `tags:` for a wrapped session. An interactive session starts
+- **In config:** the runner config's `tags:` for a runner session. An interactive session starts
   with none from config.
 - **From Telegram (the owner):** `/teleclaude tag add|remove <tag>` in a session's topic, and from
   the `sessions` list.
@@ -187,11 +189,11 @@ going to its lead (the Linux session) unless a sender or a pick names `os=darwin
 
 1. **Facts on attach (built):** the identity claim's `facts`, stored per identity (a store step),
    shown in `sessions`, `status` and `info` (`/info` in a session's topic, `/teleclaude info` in a
-   session). The wrapper adds `mode` and `service`. With them, the periodic facts (load, free
+   session). The runner adds `mode` and `service`. With them, the periodic facts (load, free
    disk, the folder's size), measured by the bridge.
-2. **Capabilities:** the plugin option and the wrapper config key, reported with the facts; shown
+2. **Capabilities:** the plugin option and the runner config key, reported with the facts; shown
    the same way.
-3. **Tags:** the wrapper config key, the store, `/teleclaude tag`, the `session_tags` tool; shown the
+3. **Tags:** the runner config key, the store, `/teleclaude tag`, the `session_tags` tool; shown the
    same way.
 4. **Filters in sending:** `where:` on `session_send`, and facts, capabilities and tags in pick
    choosers' input.
@@ -199,7 +201,7 @@ going to its lead (the Linux session) unless a sender or a pick names `os=darwin
 
 ## Decided
 
-- Capabilities belong to a running instance (wrapper or plugin), declared in its config; tags
+- Capabilities belong to a running instance (runner or plugin), declared in its config; tags
   belong to a session.
 - Tags are set in config and also added or removed from Telegram (the owner) and by the session.
 - Both are free-form.
@@ -210,10 +212,10 @@ going to its lead (the Linux session) unless a sender or a pick names `os=darwin
 ## Roles' require: and prefer:
 
 **Built, as warnings.** A role's `require:` and `prefer:` are filters (the syntax above, with `|`
-for alternatives) on its holders. They don't route: the sidecar checks each holder,
+for alternatives) on its holders. They don't route: the switchboard checks each holder,
 deterministically, when it attaches, when its roles change and when its model changes. An unmet
 `require:` is told to the owner in Telegram once per session identity, role and condition, and
-what was told is kept in the bot's store (`role_warnings`, schema 53), so a sidecar restart
+what was told is kept in the bot's store (`role_warnings`, schema 53), so a switchboard restart
 doesn't tell it again: only a change does (the condition met in between and unmet again, a
 changed `require:`, or other facts leaving a different condition unmet). A condition met again,
 or no longer asked for, is dropped; forgetting the identity drops them all. An unmet `prefer:` is

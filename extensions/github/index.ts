@@ -10,11 +10,19 @@ import { watchValues } from "../../src/shared/watch.js";
 import { GITHUB_REPO } from "./access.js";
 import { registerAppCreation } from "./app-commands.js";
 import { AppCreator } from "./app-create.js";
+import { checkAppName } from "./app-name.js";
 import { ApproveButtons, type ApproveTarget, watchApproveOf } from "./approve.js";
 import { type GithubConfig, parseGithubSection } from "./config.js";
+import { configuredAppNames, readBotSetup } from "./config-edit.js";
 import { importHandoff } from "./handoff.js";
+import {
+  issueBranchOf,
+  OpenItems,
+  parseIssueBranchInput,
+  parseOpenItemsInput,
+} from "./open-items.js";
 import { fetchGet, type HttpGet } from "./poll.js";
-import { GithubProxy } from "./proxy.js";
+import { GITHUB_API as GITHUB_API_URL, GithubProxy } from "./proxy.js";
 import { callbackPage, finishPage, githubReadRoute, githubUserRoute } from "./routes.js";
 import {
   configuredSource,
@@ -145,6 +153,11 @@ export function githubExtension(
         registerTokenTool(sdk, tokens);
         // Which configured repositories no App covers, for status; never in the way of starting.
         void tokens.checkCoverage();
+      }
+      if (access !== undefined) {
+        registerSpawnMethods(sdk, access.repos, access.slug ?? {}, options, (repo) =>
+          tokens === undefined ? Promise.resolve(undefined) : tokenFor(tokens, repo),
+        );
       }
       // People's own sign-ins (user-auth), in a database of the extension's own.
       let users: GithubUsers | undefined;
@@ -309,7 +322,33 @@ export function githubExtension(
           }
         },
       });
-      // Creating Apps (manifest flow), run here in the sidecar; the owner hears how it went.
+      /** The bot's configured token (no App), as text; undefined without one. */
+      const ownToken = async (): Promise<string | undefined> => {
+        try {
+          return (await proxy?.ownToken())?.reveal();
+        } catch {
+          return undefined;
+        }
+      };
+      /** A GET of GitHub's API: its JSON, or undefined when it isn't there or GitHub can't say. */
+      const githubGet = async (apiPath: string, token?: string): Promise<unknown> => {
+        try {
+          const response = await (options.fetch ?? fetch)(new URL(apiPath, GITHUB_API_URL), {
+            redirect: "error",
+            signal: AbortSignal.timeout(10_000),
+            headers: {
+              accept: "application/vnd.github+json",
+              "x-github-api-version": "2022-11-28",
+              "user-agent": "teleclaude",
+              ...(token !== undefined && { authorization: `Bearer ${token}` }),
+            },
+          });
+          return response.ok ? await response.json() : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+      // Creating Apps (manifest flow), run here in the switchboard; the owner hears how it went.
       creator = new AppCreator({
         log: sdk.log,
         ...(sdk.bot.config !== undefined && { config: sdk.bot.config }),
@@ -325,18 +364,76 @@ export function githubExtension(
           takeDocument: (claim) => sdk.telegram.takeOwnerDocument(claim),
           url: (text, url) => sdk.buttons.url(text, url),
         },
+        // A repository's id for the install link: with an App's token on it, the bot's, or none.
+        repoId: async (repo) => {
+          const token =
+            (tokens === undefined ? undefined : await tokenFor(tokens, repo)) ?? (await ownToken());
+          const answer = await githubGet(`/repos/${repo}`, token);
+          const id = (answer as { id?: unknown } | undefined)?.id;
+          return typeof id === "number" && Number.isSafeInteger(id) ? id : undefined;
+        },
         ...(options.fetch !== undefined && { fetch: options.fetch }),
         ...(options.now !== undefined && { now: options.now }),
         ...(options.hasBrowser !== undefined && { hasBrowser: options.hasBrowser }),
         ...(options.keyDir !== undefined && { keyDir: options.keyDir }),
       });
       handle.creator = creator;
-      registerAppCreation(sdk, creator);
+      const made = creator;
+      const botConfig = sdk.bot.config;
+      registerAppCreation(sdk, creator, {
+        bot: sdk.bot.name,
+        creator,
+        setup: async () =>
+          botConfig === undefined ? undefined : readBotSetup(botConfig.file, botConfig.section),
+        checkName: (name, owner) =>
+          checkAppName(name, owner, {
+            configured: async () => [
+              ...config.apps.map((app) => app.name),
+              ...(botConfig === undefined
+                ? []
+                : await configuredAppNames(botConfig.file, botConfig.section)),
+            ],
+            keyDir: made.keyDir ?? sdk.dataPath("keys"),
+            token: ownToken,
+            ...(options.fetch !== undefined && { fetch: options.fetch }),
+          }),
+        ownerLogin: () => {
+          const link = users?.linkOf(sdk.bot.ownerId);
+          return link?.state === "active" ? link.login : undefined;
+        },
+        ownerOrgs: async () => {
+          const token = await users?.token(sdk.bot.ownerId);
+          if (token === undefined) {
+            return [];
+          }
+          const orgs = await githubGet("/user/orgs?per_page=100", token.reveal());
+          return Array.isArray(orgs)
+            ? orgs.flatMap((org) => {
+                const login = (org as { login?: unknown } | null)?.login;
+                return typeof login === "string" ? [login] : [];
+              })
+            : [];
+        },
+        isOrganization: async (login) => {
+          const account = (await githubGet(
+            `/users/${encodeURIComponent(login)}`,
+            await ownToken(),
+          )) as { type?: unknown } | undefined;
+          return typeof account?.type === "string" ? account.type === "Organization" : undefined;
+        },
+        miniApps: () =>
+          sdk.apps
+            .list()
+            .filter((app) => !app.discarded)
+            .map((app) => ({ id: app.id, title: app.title })),
+        restart: (reason) => sdk.bot.restart(reason),
+      });
       // The endpoint is there whenever the extension is on: without a secret it refuses (403).
       const webhook = new GithubWebhook({
         config: config.webhook,
         log: sdk.log,
         onDelivery: (event, payload) => github.handleWebhook(event, payload),
+        onInstallation: (event, payload) => made.installationEvent(event, payload),
         ...(options.now !== undefined && { now: options.now }),
       });
       handle.webhook = webhook;
@@ -364,6 +461,62 @@ export function githubExtension(
       usersDb?.close();
     },
   });
+}
+
+/** A token for a repository, as text for a request's header; undefined when there is none. */
+async function tokenFor(tokens: SessionTokens, repo: string): Promise<string | undefined> {
+  try {
+    return (await tokens.token(repo)).token.reveal();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What the runner parts call for the spawn form
+ * (docs/design/runner-extensions.md#how-the-github-extension-uses-it): only for
+ * the configured `repos`; a runner part's input is untrusted.
+ */
+function registerSpawnMethods(
+  sdk: ExtensionSdk<GithubConfig>,
+  repos: readonly string[],
+  slug: { off: true } | { model?: string },
+  options: GithubExtensionOptions,
+  token: (repo: string) => Promise<string | undefined>,
+): OpenItems {
+  const items = new OpenItems({
+    http: options.http ?? fetchGet(),
+    token,
+    log: sdk.log,
+    ...(options.now !== undefined && { now: options.now }),
+    ...(options.api !== undefined && { api: options.api }),
+  });
+  const allowed = (repo: string): void => {
+    if (!repos.includes(repo)) {
+      throw new Error(`${repo} is not in the bot's extensions.github.repos`);
+    }
+  };
+  sdk.methods.register("open-items", async (input) => {
+    const asked = parseOpenItemsInput(input);
+    allowed(asked.repo);
+    return items.page(asked.repo, asked.kind, asked.offset, asked.limit);
+  });
+  sdk.methods.register("issue-branch", async (input) => {
+    const asked = parseIssueBranchInput(input);
+    allowed(asked.repo);
+    return issueBranchOf(
+      {
+        items,
+        storage: sdk.storage,
+        slug,
+        ask: (request) => sdk.helpers.ask(request),
+        log: sdk.log,
+      },
+      asked.repo,
+      asked.number,
+    );
+  });
+  return items;
 }
 
 /** The help the sessions' `teleclaude:extensions` skill gets about tokens. */

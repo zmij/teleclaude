@@ -36,6 +36,8 @@ import {
   DEFAULT_CODE_RATE,
   DEFAULT_CODE_STORAGE_BYTES,
   DEFAULT_CODE_TIMEOUT_MS,
+  DIALOG_MODES,
+  type DialogMode,
   MAX_CODE_STORAGE_BYTES,
   parseTimeout,
 } from "./code-commands.js";
@@ -93,6 +95,7 @@ import {
   type RouteSpecOptions,
   routeNames,
 } from "./routes.js";
+import { parseSandboxes, type SandboxesConfig } from "./sandboxes.js";
 import { parseFilter } from "./session-filter.js";
 import {
   coveredByUsers,
@@ -324,7 +327,7 @@ export interface BotConfig {
   transcribe?: TranscribeConfig;
   /** Which admin actions a session asks for wait for the owner's confirmation in Telegram. */
   confirm: ConfirmPolicy;
-  /** Where and how much the sidecar logs (OpenTelemetry files; never delivered anywhere). */
+  /** Where and how much the switchboard logs (OpenTelemetry files; never delivered anywhere). */
   telemetry: TelemetryConfig;
   /** Defaults for handling widget requests (who answers them). */
   widgets?: WidgetsConfig;
@@ -337,16 +340,17 @@ export interface BotConfig {
   /** A reaction emoji that marks a message to keep forever (opt-in; owner and allowed users only). */
   keepReaction?: string;
   /**
-   * The sidecar's lifecycle notices (attached, detached, disconnected,
+   * The switchboard's lifecycle notices (attached, detached, disconnected,
    * restarting, the offline backlog) go without a sound (`quiet-notices`, default true).
    */
   quietNotices: boolean;
   /**
    * In private chats with topics, keep a General topic (and a Status topic in
    * the owner's chat, for the status message) and send there what names no
-   * topic (`dm-topics`, default true). `false` turns it off.
+   * topic (`dm-topics`, default true). `false` turns it off; `{ status: false }`
+   * keeps General but no Status topic (what would go there goes to General).
    */
-  dmTopics?: false;
+  dmTopics?: false | { status: false };
   /**
    * What happens to a message for a session that is away, with several
    * sessions attached (#225; `offline`): `hold` (the default) keeps it until
@@ -361,8 +365,8 @@ export interface BotConfig {
    * reply replaces it. Private chats only: Telegram has no drafts elsewhere.
    */
   streamDrafts?: boolean;
-  /** The headless wrapper (`teleclaude run`) of sessions on this bot (`wrapper:`). */
-  wrapper?: WrapperConfig;
+  /** The runner (`teleclaude run`) of sessions on this bot (`runner:`). */
+  runner?: RunnerConfig;
   /**
    * How often sessions measure their periodic facts (`facts:`,
    * docs/design/session-metadata.md); the defaults when unset.
@@ -383,12 +387,18 @@ export interface BotConfig {
   /** How long a relayed prompt waits for the owner in Telegram (`permission-relay-timeout`). */
   permissionRelayTimeoutMs: number;
   /**
-   * Start the sidecar in its own transient systemd scope where systemd runs
-   * (`sidecar: { scope }`, default true), so restarting the service that
+   * Whether the owner is told when a session's usage window reaches warning
+   * and critical (`budget-alert`, default false); the owner's `/budget_alert`
+   * wins over it until `settings save` writes it here.
+   */
+  budgetAlert?: boolean;
+  /**
+   * Start the switchboard in its own transient systemd scope where systemd runs
+   * (`switchboard: { scope }`, default true), so restarting the service that
    * started it doesn't stop it; elsewhere it starts directly either way.
    */
-  sidecarScope: boolean;
-  /** Owner alerts in Telegram when the sidecar is in trouble (`alerts:`). */
+  switchboardScope: boolean;
+  /** Owner alerts in Telegram when the switchboard is in trouble (`alerts:`). */
   alerts: AlertsConfig;
   /** Hashtags the bot watches (`tags:`), in config order. */
   tags: readonly TagWatch[];
@@ -436,7 +446,7 @@ export interface BotConfig {
    */
   guard?: GuardConfig;
   /**
-   * Watches (`watch:`): sources outside Telegram the sidecar follows, routed
+   * Watches (`watch:`): sources outside Telegram the switchboard follows, routed
    * like tags. Opt-in; the first source polls public GitHub repositories.
    */
   watch?: WatchConfig;
@@ -453,7 +463,7 @@ export interface BotConfig {
   /**
    * Extensions (`extensions:`, docs/design/extensions.md): each one named
    * there is on for the bot, with its section as written; the extension
-   * validates it when the sidecar loads it.
+   * validates it when the switchboard loads it.
    */
   extensions?: ExtensionSection[];
   /** Inline mode (`inline:`): what `@bot <query>` answers in any chat (#184). */
@@ -464,11 +474,17 @@ export interface BotConfig {
    */
   share?: ShareConfig;
   /**
-   * The bot's sidecar is another OS user's (`remote:`): sessions connect to
+   * The bot's switchboard is another OS user's (`remote:`): sessions connect to
    * its shared socket and never start, restart or stop it. Such a bot has no
-   * token here (`token` is empty) and its settings come from the sidecar.
+   * token here (`token` is empty) and its settings come from the switchboard.
    */
   remote?: RemoteConfig;
+  /**
+   * Creators and sandbox profiles (`creators:`, `sandboxes:`;
+   * docs/design/sandboxes.md): people whose messages are instructions in
+   * their own sandbox, and what the sandbox sessions may reach.
+   */
+  sandboxes?: SandboxesConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -479,7 +495,7 @@ export const STRANGER_ROUTES: readonly StrangerRoute[] = ["refuse", "ignore"];
 export interface StrangerRules {
   /** refuse (default): a fixed answer, ephemeral in groups; ignore: nothing. */
   route: StrangerRoute;
-  /** The refusal; the sidecar's default text when absent. */
+  /** The refusal; the switchboard's default text when absent. */
   refusal?: string;
   /** At most this many refusals per person per hour; after that, silence. */
   ratePerHour: number;
@@ -496,7 +512,7 @@ export interface StrangersConfig extends StrangerRules {
 /**
  * How other people's private chats are handled (`dms:` `route:`): by the
  * session (`agent`), a triage model or a delegate with their instructions, or
- * by the sidecar alone (`deterministic`: `response` and/or `photo`, as a
+ * by the switchboard alone (`deterministic`: `response` and/or `photo`, as a
  * command's).
  */
 export interface DmRoute {
@@ -592,7 +608,7 @@ export interface PeerLimits {
 
 export const DEFAULT_PEER_LIMITS: PeerLimits = { ratePerMinute: 10, maxChain: 6 };
 
-/** What the sidecar alerts the owner about. */
+/** What the switchboard alerts the owner about. */
 export type AlertKind = "polling" | "telegram-errors" | "transcription" | "store";
 
 export const ALERT_KINDS: readonly AlertKind[] = [
@@ -688,7 +704,7 @@ export type ConfirmPolicy = "destructive" | "always" | "never";
 
 export const CONFIRM_POLICIES: readonly ConfirmPolicy[] = ["destructive", "always", "never"];
 
-/** The `telemetry:` section: where the sidecar writes its OpenTelemetry logs. */
+/** The `telemetry:` section: where the switchboard writes its OpenTelemetry logs. */
 export interface TelemetryConfig {
   /** The folder for the OTLP/JSON files; unset: the platform's state folder. */
   dir?: string;
@@ -846,6 +862,32 @@ export interface ManagedTranscribe {
   language?: string;
 }
 
+/**
+ * A bot's `dm-topics`: true (the default), false, or a map turning off the
+ * owner's Status topic (`status: false`).
+ */
+function parseDmTopics(value: unknown, where: string): boolean | { status: false } {
+  if (value === undefined || value === true) {
+    return true;
+  }
+  if (value === false) {
+    return false;
+  }
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    for (const [key, item] of entries) {
+      if (key !== "status") {
+        throw new ConfigError(`${where}: dm-topics has an unknown key: ${key}`);
+      }
+      if (typeof item !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics.status must be true or false`);
+      }
+    }
+    return (value as { status?: boolean }).status === false ? { status: false } : true;
+  }
+  throw new ConfigError(`${where}: dm-topics must be true, false or a map (status: false)`);
+}
+
 /** A command the user installed: an argument list, `{input}` standing for the audio file. */
 export interface CommandTranscribe {
   kind: "command";
@@ -874,10 +916,10 @@ const DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1000;
 export interface CommandConfig {
   /** Shown in Telegram's command menu. */
   description: string;
-  /** If set, the sidecar answers with this text; otherwise the command goes to the session. */
+  /** If set, the switchboard answers with this text; otherwise the command goes to the session. */
   response?: string;
   /**
-   * A picture the sidecar sends as the answer (with `response` as its caption
+   * A picture the switchboard sends as the answer (with `response` as its caption
    * when that fits): an absolute path, already checked to be an image file.
    */
   photo?: string;
@@ -886,11 +928,17 @@ export interface CommandConfig {
    * its sender and the bot see it, and the answer goes back the same way.
    */
   ephemeral?: boolean;
-  /** The sidecar answers with an entry link to this app (or a refusal); see docs/apps.md. */
+  /** The switchboard answers with an entry link to this app (or a refusal); see docs/apps.md. */
   app?: string;
   /** An extension's command, answered by that extension (docs/design/extensions.md#commands). */
   extension?: string;
-  /** Handled by a program the sidecar runs for each call (#165); see docs/commands.md. */
+  /**
+   * Only the owner may run it (an extension's `access: "owner"` command): it
+   * is listed in the owner's private chat's menu only, never in other
+   * private chats' or groups' menus.
+   */
+  ownerOnly?: boolean;
+  /** Handled by a program the switchboard runs for each call (#165); see docs/commands.md. */
   code?: CodeCommandSpec;
   /**
    * The inline keyword the command answers under (`@bot <keyword> ...`): its
@@ -900,7 +948,7 @@ export interface CommandConfig {
   inline?: string;
   /**
    * The session the command goes to, by name (`session:`), for one the
-   * sidecar does not answer; unset: the front desk (#225).
+   * switchboard does not answer; unset: the front desk (#225).
    */
   session?: string;
   /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
@@ -926,9 +974,10 @@ export const RESERVED_COMMANDS = [
   "role",
   "spawn",
   "budget_alert",
+  "settings",
 ] as const;
 
-/** A command the sidecar answers itself (its `BOT_COMMANDS` has exactly these). */
+/** A command the switchboard answers itself (its `BOT_COMMANDS` has exactly these). */
 export type ReservedCommand = (typeof RESERVED_COMMANDS)[number];
 
 /** Whether `name` is one of teleclaude's own commands. */
@@ -1057,7 +1106,7 @@ export async function loadConfig(file = defaultConfigPath()): Promise<Config> {
 }
 
 /**
- * The config as the plugin side (bridge, ctl, wrapper) sees it: the file,
+ * The config as the plugin side (bridge, ctl, runner) sees it: the file,
  * plus the remote bot `TELECLAUDE_SOCKET` names. With that variable set, a
  * user with no config file of their own needs none.
  */
@@ -1065,7 +1114,7 @@ export async function loadClientConfig(
   file = defaultConfigPath(),
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Config> {
-  if (env.TELECLAUDE_SOCKET) {
+  if (env.TELECLAUDE_SOCKET || (env.TELECLAUDE_SANDBOX && env.TELECLAUDE_SSH)) {
     try {
       await stat(file);
     } catch {
@@ -1192,6 +1241,7 @@ function parseConfigBody(
       `${source}: github: moved to each bot's extensions.github.apps (the bot's GitHub Apps; see docs/github-tokens.md)`,
     );
   }
+  refuseRenamedKeys(root, ["sidecar"], source);
   rejectUnknownKeys(
     root,
     [
@@ -1204,12 +1254,14 @@ function parseConfigBody(
       "transcribe",
       "confirm",
       "telemetry",
-      "sidecar",
+      "switchboard",
     ],
     source,
   );
-  const defaultSidecarScope =
-    root.sidecar === undefined ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
+  const defaultSwitchboardScope =
+    root.switchboard === undefined
+      ? true
+      : parseSwitchboard(root.switchboard, true, `${source}: switchboard`);
   const defaultTelemetry =
     root.telemetry === undefined
       ? DEFAULT_TELEMETRY
@@ -1254,23 +1306,26 @@ function parseConfigBody(
         // Relative paths in a key from the settings file resolve against its folder.
         const baseOf = (key: string): string | undefined =>
           settings.keys.has(key) ? settings.dir : undefined;
+        refuseRenamedKeys(bot, ["sidecar", "wrapper"], where);
         if (bot.delegate !== undefined) {
           throw new ConfigError(
             `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`,
           );
         }
         if (bot.remote !== undefined) {
-          // Another OS user's sidecar: only where it is, and this user's wrapper settings.
+          // Another OS user's switchboard: only where it is, and this user's runner settings.
           if (bot["api-key"] !== undefined) {
-            throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
+            throw new ConfigError(
+              `${where}: a remote bot has no api-key; its switchboard holds it`,
+            );
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          rejectUnknownKeys(bot, ["remote", "runner", "facts"], where);
           const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-              ...(bot.wrapper !== undefined &&
-                bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) }),
+              ...(bot.runner !== undefined &&
+                bot.runner !== null && { runner: parseRunner(bot.runner, `${where}.runner`) }),
               ...(remoteFacts !== undefined && { facts: remoteFacts }),
             }),
           );
@@ -1299,7 +1354,8 @@ function parseConfigBody(
             "stream-drafts",
             "permission-relay",
             "permission-relay-timeout",
-            "sidecar",
+            "budget-alert",
+            "switchboard",
             "alerts",
             "tags",
             "peers",
@@ -1314,8 +1370,10 @@ function parseConfigBody(
             "apps",
             "github",
             "inline",
-            "wrapper",
+            "runner",
             "share",
+            "creators",
+            "sandboxes",
             "roles",
             "instructions",
             "instructions-file",
@@ -1413,10 +1471,7 @@ function parseConfigBody(
         if (typeof quietNotices !== "boolean") {
           throw new ConfigError(`${where}: quiet-notices must be true or false`);
         }
-        const dmTopics = bot["dm-topics"] ?? true;
-        if (typeof dmTopics !== "boolean") {
-          throw new ConfigError(`${where}: dm-topics must be true or false`);
-        }
+        const dmTopics = parseDmTopics(bot["dm-topics"], where);
         const offline = bot.offline ?? "hold";
         if (offline !== "hold" && offline !== "front-desk") {
           throw new ConfigError(`${where}: offline must be hold or front-desk`);
@@ -1425,10 +1480,10 @@ function parseConfigBody(
         if (typeof streamDrafts !== "boolean") {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
-        const wrapper =
-          bot.wrapper === undefined || bot.wrapper === null
+        const runner =
+          bot.runner === undefined || bot.runner === null
             ? undefined
-            : parseWrapper(bot.wrapper, `${where}.wrapper`);
+            : parseRunner(bot.runner, `${where}.runner`);
         const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
@@ -1446,6 +1501,10 @@ function parseConfigBody(
         const permissionRelay = bot["permission-relay"] ?? false;
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
+        }
+        const budgetAlert = bot["budget-alert"] ?? false;
+        if (typeof budgetAlert !== "boolean") {
+          throw new ConfigError(`${where}: budget-alert must be true or false`);
         }
         const permissionRelayTimeoutMs =
           bot["permission-relay-timeout"] === undefined
@@ -1535,6 +1594,20 @@ function parseConfigBody(
             : bot.transcribe === undefined
               ? defaultTranscribe
               : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
+        const sandboxes = parseSandboxes(bot.creators, bot.sandboxes, where, ownerId as number, {
+          fail: (message) => {
+            throw new ConfigError(message);
+          },
+          instructions: (entry, at) =>
+            parseInstructionsSource(
+              entry,
+              at,
+              baseOf(at.startsWith(`${where}.creators`) ? "creators" : "sandboxes"),
+            ),
+          size: parseSize,
+          socket: (value, at) => parseSocketPath(value, at),
+        });
+        checkCreatorDms(sandboxes, dms, where);
         const parsedBot: BotConfig = {
           name: canonical,
           environment,
@@ -1568,19 +1641,20 @@ function parseConfigBody(
           pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
           ...(keepReaction !== undefined && { keepReaction }),
           quietNotices,
-          ...(!dmTopics && { dmTopics: false as const }),
+          ...(dmTopics !== true && { dmTopics }),
           ...(offline === "front-desk" && { offline }),
           ...(streamDrafts && { streamDrafts: true }),
-          ...(wrapper !== undefined && { wrapper }),
+          ...(runner !== undefined && { runner }),
           ...(facts !== undefined && { facts }),
           ...(roles !== undefined && { roles }),
           permissionRelay,
           permissionRelayTimeoutMs,
-          // A bot's own sidecar section overrides the top-level one.
-          sidecarScope:
-            bot.sidecar === undefined
-              ? defaultSidecarScope
-              : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
+          ...(budgetAlert && { budgetAlert: true }),
+          // A bot's own switchboard section overrides the top-level one.
+          switchboardScope:
+            bot.switchboard === undefined
+              ? defaultSwitchboardScope
+              : parseSwitchboard(bot.switchboard, defaultSwitchboardScope, `${where}.switchboard`),
           alerts,
           tags,
           peers,
@@ -1599,6 +1673,7 @@ function parseConfigBody(
           })(),
           ...(inline !== undefined && { inline }),
           ...(share !== undefined && { share }),
+          ...(sandboxes !== undefined && { sandboxes }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
         };
         checkRouteRoles(parsedBot, where);
@@ -1643,6 +1718,22 @@ function parseConfigBody(
     projects,
     ...(invalidBots.size > 0 && { invalidBots }),
   };
+}
+
+/** A creator's DM is their sandbox's terminal: a `dms.users` entry of theirs would contradict it. */
+function checkCreatorDms(
+  sandboxes: SandboxesConfig | undefined,
+  dms: DmsConfig | undefined,
+  where: string,
+): void {
+  for (const userId of dms?.users.keys() ?? []) {
+    const creator = sandboxes?.creators.get(userId);
+    if (creator !== undefined) {
+      throw new ConfigError(
+        `${where}.dms.users.${userId}: ${creator.name} is a creator; their DM goes to their sandbox (${creator.sandbox})`,
+      );
+    }
+  }
 }
 
 /**
@@ -1739,7 +1830,7 @@ export function parseCommandEntries(
     }
     if (isReservedCommand(name)) {
       throw new ConfigError(
-        `${at}: /${name} is one of teleclaude's own commands, which the sidecar answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`,
+        `${at}: /${name} is one of teleclaude's own commands, which the switchboard answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`,
       );
     }
     const map = spec === null ? {} : expectMap(spec, at);
@@ -1753,7 +1844,7 @@ export function parseCommandEntries(
         "session",
         "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...(options.wire === true ? ["code"] : ["handler", "access", "limits", "inline"]),
+        ...(options.wire === true ? ["code"] : ["handler", "access", "limits", "inline", "dialog"]),
         ...(options.apps === true ? ["app"] : []),
       ],
       at,
@@ -1776,9 +1867,14 @@ export function parseCommandEntries(
     }
     if (
       code === undefined &&
-      (map.access !== undefined || map.limits !== undefined || map.inline !== undefined)
+      (map.access !== undefined ||
+        map.limits !== undefined ||
+        map.inline !== undefined ||
+        map.dialog !== undefined)
     ) {
-      throw new ConfigError(`${at}: access, limits and inline are for commands with a handler`);
+      throw new ConfigError(
+        `${at}: access, limits, inline and dialog are for commands with a handler`,
+      );
     }
     const inlineKeyword = map.inline === true ? name : map.inline;
     if (
@@ -1956,13 +2052,33 @@ function parseCodeCommand(
       limits.storageBytes = bytes;
     }
   }
-  return { handler: { type: "code", dir, run, args }, access, limits };
+  const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
+  return {
+    handler: { type: "code", dir, run, args },
+    access,
+    limits,
+    ...(dialog !== undefined && { dialog }),
+  };
+}
+
+/** A code command's `dialog:` (docs/design/dialogs.md): restart or concurrent. */
+function checkDialogMode(value: unknown, at: string): DialogMode | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value === "shared") {
+    throw new ConfigError(`${at}: shared dialogues are planned, not available yet`);
+  }
+  if (typeof value !== "string" || !(DIALOG_MODES as readonly string[]).includes(value)) {
+    throw new ConfigError(`${at} must be restart (the default) or concurrent`);
+  }
+  return value as DialogMode;
 }
 
 /** A parsed handler spec from the wire (a session's project commands): checked again. */
 function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   const map = expectMap(value, at);
-  rejectUnknownKeys(map, ["handler", "access", "limits"], at);
+  rejectUnknownKeys(map, ["handler", "access", "limits", "dialog"], at);
   const handler = expectMap(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
@@ -1985,6 +2101,7 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   ) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
+  const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
     handler: { type: "code", dir: handler.dir, run, args },
     access,
@@ -1993,6 +2110,7 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
       timeoutMs: limits.timeoutMs,
       storageBytes: limits.storageBytes,
     },
+    ...(dialog !== undefined && { dialog }),
   };
 }
 
@@ -2089,7 +2207,7 @@ function expectMap(value: unknown, where: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-/** The `sidecar:` section: how the sidecar process is started. */
+/** The `switchboard:` section: how the switchboard process is started. */
 /** OS user and group names, as `share.group` and `share.users` take them. */
 const OS_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 
@@ -2164,8 +2282,8 @@ function parseShare(value: unknown, where: string): ShareConfig {
 }
 
 /**
- * `remote: { socket }`: another OS user's sidecar, reached on its shared
- * socket; `remote: { ssh, command }`: a sidecar on another host, reached over
+ * `remote: { socket }`: another OS user's switchboard, reached on its shared
+ * socket; `remote: { ssh, command }`: a switchboard on another host, reached over
  * SSH through `teleclaude relay` (#225, step 13).
  */
 function parseRemote(value: unknown, where: string): RemoteConfig {
@@ -2200,21 +2318,21 @@ function parseSshRemote(destination: unknown, command: unknown, where: string): 
 }
 
 /**
- * A bot whose sidecar another OS user runs: everything the sidecar decides is
- * left at its default here, since only the sidecar's own config counts.
+ * A bot whose switchboard another OS user runs: everything the switchboard decides is
+ * left at its default here, since only the switchboard's own config counts.
  */
 export function remoteBot(
   environment: BotEnvironment,
   name: string,
   remote: RemoteConfig,
-  extra: { wrapper?: WrapperConfig; facts?: FactsConfig } = {},
+  extra: { runner?: RunnerConfig; facts?: FactsConfig } = {},
 ): BotConfig {
   return {
     name: canonicalBotName(environment, name),
     environment,
     configName: name,
     fileKey: botFileKey(environment, name),
-    // No token: the sidecar holds it, and nothing here talks to Telegram.
+    // No token: the switchboard holds it, and nothing here talks to Telegram.
     token: new Secret(""),
     ownerId: 0,
     setupMode: false,
@@ -2227,11 +2345,11 @@ export function remoteBot(
     quietNotices: true,
     permissionRelay: false,
     permissionRelayTimeoutMs: DEFAULT_PERMISSION_RELAY_TIMEOUT_MS,
-    sidecarScope: false,
+    switchboardScope: false,
     alerts: DEFAULT_ALERTS,
     tags: [],
     remote,
-    ...(extra.wrapper !== undefined && { wrapper: extra.wrapper }),
+    ...(extra.runner !== undefined && { runner: extra.runner }),
     ...(extra.facts !== undefined && { facts: extra.facts }),
   };
 }
@@ -2286,14 +2404,25 @@ function parseFacts(value: unknown, where: string): FactsConfig | undefined {
 /**
  * The bot `TELECLAUDE_SOCKET` and `TELECLAUDE_BOT` name, as a remote bot
  * (it replaces a configured one of that name), added to the config; the
- * config as it is without them.
+ * config as it is without them. With `TELECLAUDE_SANDBOX` (a profile's name),
+ * the socket is that sandbox profile's (docs/design/sandboxes.md): a client in
+ * the profile's container, which proves nothing on it.
  */
 export function withRemoteFromEnv(
   config: Config | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): Config {
   const socket = env.TELECLAUDE_SOCKET;
-  if (socket === undefined || socket === "") {
+  const sandbox = env.TELECLAUDE_SANDBOX;
+  if (sandbox !== undefined && sandbox !== "" && !/^[a-z][a-z0-9-]{0,31}$/.test(sandbox)) {
+    throw new ConfigError("TELECLAUDE_SANDBOX must name a sandbox profile");
+  }
+  // A sandbox profile's runner on another host: its sessions reach the profile over SSH.
+  const ssh =
+    sandbox === undefined || sandbox === "" || (socket !== undefined && socket !== "")
+      ? undefined
+      : env.TELECLAUDE_SSH;
+  if ((socket === undefined || socket === "") && (ssh === undefined || ssh === "")) {
     if (config === undefined) {
       throw new ConfigError("no config file, and TELECLAUDE_SOCKET is not set");
     }
@@ -2301,16 +2430,26 @@ export function withRemoteFromEnv(
   }
   const named = env.TELECLAUDE_BOT;
   if (named === undefined || named === "") {
-    throw new ConfigError("TELECLAUDE_SOCKET needs TELECLAUDE_BOT, the bot's name");
+    throw new ConfigError(
+      `${ssh === undefined ? "TELECLAUDE_SOCKET" : "TELECLAUDE_SSH"} needs TELECLAUDE_BOT, the bot's name`,
+    );
   }
   const environment: BotEnvironment = named.startsWith("test:") ? "test" : "production";
   const name = environment === "test" ? named.slice(5) : named;
   if (!BOT_NAME.test(name)) {
     throw new ConfigError("TELECLAUDE_BOT: bot names may contain only letters, digits, _ and -");
   }
-  const bot = remoteBot(environment, name, {
-    socket: parseSocketPath(socket, "TELECLAUDE_SOCKET"),
-  });
+  const remote: RemoteConfig =
+    ssh !== undefined && ssh !== ""
+      ? {
+          ssh: parseSshRemote(ssh, env.TELECLAUDE_SSH_COMMAND || undefined, "TELECLAUDE_SSH"),
+          sandbox: sandbox as string,
+        }
+      : {
+          socket: parseSocketPath(socket, "TELECLAUDE_SOCKET"),
+          ...(sandbox !== undefined && sandbox !== "" && { sandbox }),
+        };
+  const bot = remoteBot(environment, name, remote);
   const bots = new Map(config?.bots ?? []);
   bots.set(bot.name, bot);
   return {
@@ -2319,7 +2458,7 @@ export function withRemoteFromEnv(
   };
 }
 
-function parseSidecar(value: unknown, base: boolean, where: string): boolean {
+function parseSwitchboard(value: unknown, base: boolean, where: string): boolean {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, ["scope"], where);
   if (map.scope === undefined) {
@@ -3481,7 +3620,7 @@ const REPO_WATCH_KEYS = [
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /**
- * `watch:`: sources the sidecar follows. `github:` polls public repositories
+ * `watch:`: sources the switchboard follows. `github:` polls public repositories
  * anonymously: `interval` (default 5m, at least 1m), `budget` (requests an
  * hour the polls may use, default 50, at most 60) and `repos:` keyed by
  * owner/name, each with a route (default agent), the `events` it routes, and
@@ -4290,21 +4429,65 @@ function resolvePath(value: unknown, where: string, baseDir: string | undefined)
   return path.resolve(baseDir, expanded);
 }
 
-/** Keys a bot's settings file may not hold: secrets stay in the private config file. */
-/** How much of a wrapped session's tool activity the owner sees (`wrapper: progress:`). */
-export const WRAPPER_PROGRESS = ["none", "line", "each"] as const;
-export type WrapperProgress = (typeof WRAPPER_PROGRESS)[number];
+/**
+ * The settings file a bot's config entry names (`settings:`), resolved as the
+ * config reads it; undefined when it names none. Throws a ConfigError on a
+ * path the config would refuse.
+ */
+export function botSettingsFile(entry: unknown, where: string, source: string): string | undefined {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    return undefined;
+  }
+  const settings = (entry as Record<string, unknown>).settings;
+  if (settings === undefined || settings === null) {
+    return undefined;
+  }
+  return resolvePath(
+    settings,
+    `${where}.settings`,
+    path.isAbsolute(source) ? path.dirname(source) : undefined,
+  );
+}
 
-export interface WrapperConfig {
+/**
+ * The keys renamed when the sidecar became the switchboard and the wrapper the
+ * runner: refused, never read, with the command that rewrites them. Remove
+ * together with `teleclaude migrate` (src/runner/migrate.ts).
+ */
+const RENAMED_KEYS: Readonly<Record<string, string>> = {
+  sidecar: "switchboard",
+  wrapper: "runner",
+};
+
+function refuseRenamedKeys(
+  map: Record<string, unknown>,
+  keys: readonly (keyof typeof RENAMED_KEYS)[],
+  where: string,
+): void {
+  for (const key of keys) {
+    if (Object.hasOwn(map, key)) {
+      throw new ConfigError(
+        `${where}: ${key}: is now ${RENAMED_KEYS[key]}:; run \`teleclaude migrate\` to rewrite the config files`,
+      );
+    }
+  }
+}
+
+/** Keys a bot's settings file may not hold: secrets stay in the private config file. */
+/** How much of a runner session's tool activity the owner sees (`runner: progress:`). */
+export const RUNNER_PROGRESS = ["none", "line", "each"] as const;
+export type RunnerProgress = (typeof RUNNER_PROGRESS)[number];
+
+export interface RunnerConfig {
   /** none: only the answers; line (default): one progress line per turn; each: a line per tool. */
-  progress: WrapperProgress;
+  progress: RunnerProgress;
   /**
    * Answers stream as a live draft with a Stop button while they are written
    * (default true); false: "typing…" only.
    */
   drafts: boolean;
   /**
-   * The wrapper restarts itself on a newly installed plugin version between
+   * The runner restarts itself on a newly installed plugin version between
    * turns (default true); false: it keeps running the version it started with.
    */
   updates: boolean;
@@ -4313,11 +4496,11 @@ export interface WrapperConfig {
    * output, and a tool call go without a result, before the owner is told and
    * offered to stop the turn or kill the command; false: no stall checks.
    */
-  stall: WrapperStall | false;
+  stall: RunnerStall | false;
 }
 
-/** The stall checks' thresholds, in milliseconds (`wrapper: stall:`). */
-export interface WrapperStall {
+/** The stall checks' thresholds, in milliseconds (`runner: stall:`). */
+export interface RunnerStall {
   /** No output while waiting on the model (default 2m). */
   model: number;
   /** A Bash (or other slow) tool call with no result (default 10m). */
@@ -4328,7 +4511,7 @@ export interface WrapperStall {
   background: number;
 }
 
-export const DEFAULT_WRAPPER_STALL: WrapperStall = {
+export const DEFAULT_RUNNER_STALL: RunnerStall = {
   model: 2 * 60_000,
   tool: 10 * 60_000,
   quick: 2 * 60_000,
@@ -4577,17 +4760,17 @@ function parseRolePick(value: unknown, where: string, baseDir: string | undefine
   };
 }
 
-function parseWrapperStall(value: unknown, where: string): WrapperStall | false {
+function parseRunnerStall(value: unknown, where: string): RunnerStall | false {
   if (value === false) {
     return false;
   }
   if (value === true || value === undefined || value === null) {
-    return { ...DEFAULT_WRAPPER_STALL };
+    return { ...DEFAULT_RUNNER_STALL };
   }
   const map = expectMap(value, where);
   const keys = ["model", "tool", "quick", "background"] as const;
   rejectUnknownKeys(map, [...keys], where);
-  const out = { ...DEFAULT_WRAPPER_STALL };
+  const out = { ...DEFAULT_RUNNER_STALL };
   for (const key of keys) {
     if (map[key] !== undefined) {
       out[key] = parseShortDuration(map[key], `${where}.${key}`);
@@ -4596,12 +4779,12 @@ function parseWrapperStall(value: unknown, where: string): WrapperStall | false 
   return out;
 }
 
-function parseWrapper(value: unknown, where: string): WrapperConfig {
+function parseRunner(value: unknown, where: string): RunnerConfig {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
   const progress = map.progress ?? "line";
-  if (typeof progress !== "string" || !(WRAPPER_PROGRESS as readonly string[]).includes(progress)) {
-    throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
+  if (typeof progress !== "string" || !(RUNNER_PROGRESS as readonly string[]).includes(progress)) {
+    throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
   }
   const drafts = map.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -4611,8 +4794,8 @@ function parseWrapper(value: unknown, where: string): WrapperConfig {
   if (typeof updates !== "boolean") {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
-  const stall = parseWrapperStall(map.stall, `${where}.stall`);
-  return { progress: progress as WrapperProgress, drafts, updates, stall };
+  const stall = parseRunnerStall(map.stall, `${where}.stall`);
+  return { progress: progress as RunnerProgress, drafts, updates, stall };
 }
 
 const SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
@@ -4742,7 +4925,7 @@ function checkRouteRoles(bot: BotConfig, where: string): void {
 /**
  * The session names a bot's config routes to (`session:` on any routable
  * entry, `dms:`), in order, each once; deterministic routes left out (they
- * run on the sidecar). For status and doctor to name the ones no session
+ * run on the switchboard). For status and doctor to name the ones no session
  * goes by (#225).
  */
 export function configuredTargets(bot: BotConfig): string[] {
@@ -4772,7 +4955,7 @@ export function configuredTargets(bot: BotConfig): string[] {
     if (
       typeof record.session === "string" &&
       record.route !== "deterministic" &&
-      // A `dms:` level whose route the sidecar answers.
+      // A `dms:` level whose route the switchboard answers.
       (record.route as { route?: unknown } | undefined)?.route !== "deterministic" &&
       !names.has(record.session.toLowerCase())
     ) {

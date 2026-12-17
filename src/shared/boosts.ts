@@ -4,7 +4,7 @@ import type { RouteSpec } from "./routes.js";
 /**
  * Group boosts (`boosts:` in a bot's settings): optional thanks to the person
  * who boosted a group, and an optional notice to the owner. Both are off by
- * default; the sidecar records boosts either way.
+ * default; the switchboard records boosts either way.
  */
 
 /**

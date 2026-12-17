@@ -5,20 +5,20 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
+import { relay } from "../src/runner/relay.js";
+import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shared/client.js";
 import { remoteBot } from "../src/shared/config.js";
 import { botPaths } from "../src/shared/paths.js";
 import { readProof } from "../src/shared/share.js";
-import { connectToBot, proveUser, type SidecarTarget } from "../src/shared/sidecar.js";
 import { connectOverSsh } from "../src/shared/ssh-relay.js";
-import { type Messenger, SidecarServer } from "../src/sidecar/server.js";
-import { MessageStore } from "../src/sidecar/store.js";
-import { relay } from "../src/wrapper/relay.js";
+import { connectToBot, proveUser, type SwitchboardTarget } from "../src/shared/switchboard.js";
+import { type Messenger, SwitchboardServer } from "../src/switchboard/server.js";
+import { MessageStore } from "../src/switchboard/store.js";
 
 /**
  * Sessions on other hosts (#225, step 13), end to end but for ssh itself: a
  * fake ssh process whose pipes run `teleclaude relay` here, which connects
- * to a real sidecar as the account ssh logged into (alice, faked as in the
+ * to a real switchboard as the account ssh logged into (alice, faked as in the
  * shared-socket tests, or the owner), and the session on the far side names
  * its own user and host.
  */
@@ -39,13 +39,13 @@ describe("a session on another host, through teleclaude relay", () => {
   let dir: string;
   let privateSocket: string;
   let sharedSocket: string;
-  let server: SidecarServer;
+  let server: SwitchboardServer;
   let store: MessageStore;
-  const open: SidecarConnection[] = [];
+  const open: SwitchboardConnection[] = [];
   const relays: Promise<number>[] = [];
 
   async function start(allowed?: string[], trusted?: string[] | "*"): Promise<void> {
-    server = new SidecarServer({
+    server = new SwitchboardServer({
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
@@ -102,12 +102,12 @@ describe("a session on another host, through teleclaude relay", () => {
       const bot = remoteBot("production", "tcl", {
         socket: asOwner ? privateSocket : sharedSocket,
       });
-      const target: SidecarTarget = { bot, paths: botPaths(bot.fileKey), configWarnings: [] };
+      const target: SwitchboardTarget = { bot, paths: botPaths(bot.fileKey), configWarnings: [] };
       const running = relay("tcl", {
         resolve: async () => target,
         connect: async () =>
           asOwner
-            ? SidecarConnection.connect(privateSocket)
+            ? SwitchboardConnection.connect(privateSocket)
             : connectToBot(target.bot, { relay: true }),
         stdin: child.stdin,
         stdout: child.stdout,
@@ -123,7 +123,11 @@ describe("a session on another host, through teleclaude relay", () => {
     };
   }
 
-  async function dialIn(user: string, host: string, asOwner = false): Promise<SidecarConnection> {
+  async function dialIn(
+    user: string,
+    host: string,
+    asOwner = false,
+  ): Promise<SwitchboardConnection> {
     const connection = await connectOverSsh({ destination: "box", command: "tc" }, "tcl", {
       spawn: sshTo(asOwner),
       identity: { user, host },
@@ -136,7 +140,7 @@ describe("a session on another host, through teleclaude relay", () => {
     try {
       await promise;
     } catch (error) {
-      if (error instanceof SidecarError) {
+      if (error instanceof SwitchboardError) {
         return error.code;
       }
       throw error;
@@ -145,7 +149,7 @@ describe("a session on another host, through teleclaude relay", () => {
   }
 
   async function ownerView(): Promise<Reply> {
-    const owner = await SidecarConnection.connect(privateSocket);
+    const owner = await SwitchboardConnection.connect(privateSocket);
     open.push(owner);
     return owner.request({ type: "sessions", sessionId: "owner-ctl" });
   }
@@ -195,7 +199,7 @@ describe("a session on another host, through teleclaude relay", () => {
 
   /** Whether a session on another host gets in, and with the owner's rights. */
   async function admits(user: string, host: string): Promise<"refused" | "limited" | "trusted"> {
-    let connection: SidecarConnection;
+    let connection: SwitchboardConnection;
     try {
       connection = await connectOverSsh({ destination: "box", command: "tc" }, "tcl", {
         spawn: sshTo(false),
@@ -250,7 +254,7 @@ describe("a session on another host, through teleclaude relay", () => {
   });
 
   it("lets a relay's connection do nothing before it names its user", async () => {
-    const relayed = await SidecarConnection.connect(sharedSocket);
+    const relayed = await SwitchboardConnection.connect(sharedSocket);
     open.push(relayed);
     await proveUser(relayed, sharedSocket, true);
     expect(await refusal(relayed.request({ type: "status", sessionId: "r" }))).toBe("unauthorized");
@@ -266,7 +270,7 @@ describe("a session on another host, through teleclaude relay", () => {
     expect(await refusal(owner.request({ type: "resume-polling", sessionId: "o1" }))).not.toBe(
       "not-shared",
     );
-    // A path would be read on the sidecar's host, not the session's.
+    // A path would be read on the switchboard's host, not the session's.
     expect(
       await refusal(
         owner.request({ type: "send-media", sessionId: "o1", files: [{ path: "/etc/passwd" }] }),
@@ -291,7 +295,7 @@ describe("a session on another host, through teleclaude relay", () => {
   });
 
   it("tells a taken name apart by host for the owner's sessions, by user for others'", async () => {
-    const attach = async (connection: SidecarConnection, sessionId: string) => {
+    const attach = async (connection: SwitchboardConnection, sessionId: string) => {
       await connection.request({ type: "register", sessionId, label: sessionId });
       const reply = await connection.request({
         type: "attach",
@@ -300,7 +304,7 @@ describe("a session on another host, through teleclaude relay", () => {
       });
       return reply.identity?.name;
     };
-    const local = await SidecarConnection.connect(privateSocket);
+    const local = await SwitchboardConnection.connect(privateSocket);
     open.push(local);
     expect(await attach(local, "l1")).toBe("teleclaude");
     // The owner's own OS user on another host: the short host name.
@@ -315,7 +319,7 @@ describe("a session on another host, through teleclaude relay", () => {
   });
 
   it("names itself once, before registering, and only once proven", async () => {
-    const unproven = await SidecarConnection.connect(sharedSocket);
+    const unproven = await SwitchboardConnection.connect(sharedSocket);
     open.push(unproven);
     expect(
       await refusal(
@@ -326,7 +330,7 @@ describe("a session on another host, through teleclaude relay", () => {
     expect(
       await refusal(carol.request({ type: "auth-remote", sessionId: "a", user: "eve", host: "x" })),
     ).toBe("bad-request");
-    const owner = await SidecarConnection.connect(privateSocket);
+    const owner = await SwitchboardConnection.connect(privateSocket);
     open.push(owner);
     await owner.request({ type: "register", sessionId: "o2", label: "o2" });
     expect(

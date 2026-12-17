@@ -1,7 +1,7 @@
 /**
  * Buttons under a bot message (Telegram's inline keyboard), as a session asks
  * for them. A callback button carries the session's own label; Telegram only
- * ever sees a short id the sidecar maps back to it, so a press can never pass
+ * ever sees a short id the switchboard maps back to it, so a press can never pass
  * the session text it did not write.
  */
 

@@ -39,6 +39,11 @@ export interface GithubWebhookDeps {
   log: ExtensionLog;
   /** A verified delivery to handle (called after the answer went out). */
   onDelivery: (event: string, payload: unknown) => Promise<unknown>;
+  /**
+   * A verified `installation` or `installation_repositories` delivery (an App
+   * the bot created being installed: docs/design/github-app-form.md#after-the-action).
+   */
+  onInstallation?: (event: string, payload: unknown) => void;
   now?: () => number;
 }
 
@@ -175,6 +180,17 @@ export class GithubWebhook {
     if (event === "ping") {
       log.info("webhook.ping", "GitHub pinged the webhook");
       return text(200, "pong");
+    }
+    const installation = event === "installation" || event === "installation_repositories";
+    if (installation && this.#deps.onInstallation !== undefined) {
+      const onInstallation = this.#deps.onInstallation;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(request.body.toString("utf8"));
+      } catch {
+        return text(400, "unreadable JSON");
+      }
+      return { ...text(202, "accepted"), after: async () => onInstallation(event, payload) };
     }
     if (!GITHUB_WEBHOOK_EVENTS.includes(event)) {
       this.#ignore(event);

@@ -1,0 +1,346 @@
+/**
+ * The choices exchange (docs/design/runner-extensions.md#the-choices-exchange):
+ * what the spawn form asks a runner over its link, and the bounds the
+ * switchboard checks every answer against. The form is the switchboard's; the
+ * options are the runner's. The core carries the exchange without knowing
+ * what a worktree is.
+ */
+import type {
+  ChoiceItem,
+  ChoicePage,
+  FolderOffer,
+  FolderOption,
+  Resolved,
+} from "../runner-sdk/index.js";
+import {
+  MAX_FOLDER_SPEC,
+  type ProviderModels,
+  parseProviderModels,
+  SPAWN_EXTENSION,
+  SPAWN_LIFETIMES,
+  type SpawnLifetime,
+} from "./spawn.js";
+
+/** Items per page of the form's lists (four rows of two buttons), and the most a page may ask. */
+export const SPAWN_PAGE = 8;
+export const MAX_SPAWN_PAGE = 20;
+/** How long the switchboard waits: `options` and `list`, and `resolve`. */
+export const SPAWN_QUERY_MS = 10_000;
+export const SPAWN_RESOLVE_MS = 15_000;
+/** Text bounds of an answer. */
+export const MAX_CHOICE_LABEL = 64;
+export const MAX_CHOICE_TEXT = 200;
+/** The most folder kinds and options an `options` answer lists. */
+export const MAX_FOLDER_KINDS = 8;
+export const MAX_FOLDER_OPTIONS = 12;
+
+/** What the form asks. */
+export type SpawnQuery =
+  | { what: "options" }
+  /** A folder's earlier conversations, the most recent first (protocol 4). */
+  | { what: "sessions"; folder: string; offset: number; limit: number }
+  | {
+      what: "list";
+      extension: string;
+      kind: string;
+      option: string;
+      offset: number;
+      limit: number;
+    }
+  | {
+      what: "resolve";
+      extension: string;
+      kind: string;
+      option: string;
+      id?: string;
+      text?: string;
+      /** The owner's typed value for `Resolved.edit` (a branch). */
+      edit?: string;
+    };
+
+/** A folder kind an extension offers, as `options` lists it. */
+export interface SpawnKind extends FolderOffer {
+  extension: string;
+  kind: string;
+}
+
+/** What the form needs to fill its defaults. */
+export interface SpawnOptions {
+  /** The runner's own folder and its spawn root: absolute, on its host; shown, never used here. */
+  folder: string;
+  root: string;
+  /** `spawn.default`. */
+  lifetime: SpawnLifetime;
+  /** The runner's own session's roles. */
+  roles: string[];
+  /** The runner's own model, when its config names one, and its provider. */
+  model: { name?: string; provider: string };
+  /** The models it offers for spawns, by provider (discovered, filtered). */
+  models: ProviderModels[];
+  kinds: SpawnKind[];
+}
+
+/** The switchboard → runner event. */
+export interface SpawnQueryEvent {
+  type: "spawn-query";
+  request: string;
+  query: SpawnQuery;
+  /** When an answer is refused (ms since epoch). */
+  deadline: number;
+}
+
+/** An answer by what was asked. */
+export type SpawnQueryAnswer = SpawnOptions | ChoicePage | Resolved | { error: string };
+
+/** A request's id on the wire. */
+export const SPAWN_QUERY_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Option ids and kinds. */
+const OPTION_ID = /^[a-z][a-z0-9-]{0,31}$/;
+
+function record(value: unknown, what: string): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${what} must be an object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function text(value: unknown, what: string, max: number, optional = false): string | undefined {
+  if (value === undefined && optional) {
+    return undefined;
+  }
+  if (typeof value !== "string" || value.length > max) {
+    throw new Error(`${what} must be a text of up to ${max} characters`);
+  }
+  return value;
+}
+
+function required(value: unknown, what: string, max: number): string {
+  return text(value, what, max) as string;
+}
+
+function absolute(value: unknown, what: string): string {
+  if (typeof value !== "string" || !value.startsWith("/") || value.length > 4096) {
+    throw new Error(`${what} must be an absolute path`);
+  }
+  return value;
+}
+
+function pageBounds(query: Record<string, unknown>): { offset: number; limit: number } {
+  const { offset, limit } = query;
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error("query.offset must be a whole number from 0");
+  }
+  if (
+    typeof limit !== "number" ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_SPAWN_PAGE
+  ) {
+    throw new Error(`query.limit must be 1 to ${MAX_SPAWN_PAGE}`);
+  }
+  return { offset, limit };
+}
+
+/** A query off the wire (the runner checks what the switchboard sends). */
+export function parseSpawnQuery(value: unknown): SpawnQuery {
+  const query = record(value, "query");
+  if (query.what === "options") {
+    return { what: "options" };
+  }
+  if (query.what === "sessions") {
+    const { offset, limit } = pageBounds(query);
+    return { what: "sessions", folder: absolute(query.folder, "query.folder"), offset, limit };
+  }
+  if (query.what !== "list" && query.what !== "resolve") {
+    throw new Error("query.what must be options, sessions, list or resolve");
+  }
+  const { extension, kind, option } = query;
+  if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
+    throw new Error("query.extension must be an extension's name");
+  }
+  if (typeof kind !== "string" || !OPTION_ID.test(kind)) {
+    throw new Error("query.kind must be a folder kind");
+  }
+  if (typeof option !== "string" || !OPTION_ID.test(option)) {
+    throw new Error("query.option must be an option's id");
+  }
+  if (query.what === "list") {
+    const { offset, limit } = pageBounds(query);
+    return { what: "list", extension, kind, option, offset, limit };
+  }
+  const id = text(query.id, "query.id", 4096, true);
+  const typed = text(query.text, "query.text", 4096, true);
+  const edit = text(query.edit, "query.edit", 4096, true);
+  return {
+    what: "resolve",
+    extension,
+    kind,
+    option,
+    ...(id !== undefined && { id }),
+    ...(typed !== undefined && { text: typed }),
+    ...(edit !== undefined && { edit }),
+  };
+}
+
+function parseOption(value: unknown): FolderOption {
+  const option = record(value, "an option");
+  const { id, takes } = option;
+  if (typeof id !== "string" || !OPTION_ID.test(id)) {
+    throw new Error("an option's id must be a-z, 0-9 and -");
+  }
+  if (takes !== "none" && takes !== "list" && takes !== "text") {
+    throw new Error("an option takes none, list or text");
+  }
+  let typed: FolderOption["typed"];
+  if (option.typed !== undefined) {
+    const raw = record(option.typed, "an option's typed");
+    typed = {
+      ask: required(raw.ask, "typed.ask", MAX_CHOICE_TEXT),
+      placeholder: required(raw.placeholder, "typed.placeholder", MAX_CHOICE_LABEL),
+    };
+  }
+  return {
+    id,
+    label: required(option.label, "an option's label", MAX_CHOICE_LABEL),
+    about: required(option.about, "an option's about", MAX_CHOICE_TEXT),
+    takes,
+    ...(typed !== undefined && { typed }),
+    ...(option.across === true && { across: true as const }),
+  };
+}
+
+/** An `options` answer, checked. */
+export function parseSpawnOptions(value: unknown): SpawnOptions {
+  const answer = record(value, "the options");
+  const lifetime = answer.lifetime;
+  if (!(SPAWN_LIFETIMES as readonly unknown[]).includes(lifetime)) {
+    throw new Error(`lifetime must be one of ${SPAWN_LIFETIMES.join(", ")}`);
+  }
+  if (
+    !Array.isArray(answer.roles) ||
+    answer.roles.length > 32 ||
+    !answer.roles.every((role) => typeof role === "string" && role.length <= MAX_CHOICE_LABEL)
+  ) {
+    throw new Error("roles must be a list of role names");
+  }
+  const model = record(answer.model, "model");
+  const name = text(model.name, "model.name", 100, true);
+  const provider = required(model.provider, "model.provider", 32);
+  if (!Array.isArray(answer.kinds) || answer.kinds.length > MAX_FOLDER_KINDS) {
+    throw new Error(`kinds must be a list (up to ${MAX_FOLDER_KINDS})`);
+  }
+  const kinds = answer.kinds.map((item): SpawnKind => {
+    const kind = record(item, "kinds[]");
+    if (typeof kind.extension !== "string" || !SPAWN_EXTENSION.test(kind.extension)) {
+      throw new Error("kinds[].extension must be an extension's name");
+    }
+    if (typeof kind.kind !== "string" || !OPTION_ID.test(kind.kind)) {
+      throw new Error("kinds[].kind must be a folder kind");
+    }
+    if (!Array.isArray(kind.options) || kind.options.length > MAX_FOLDER_OPTIONS) {
+      throw new Error(`kinds[].options must be a list (up to ${MAX_FOLDER_OPTIONS})`);
+    }
+    const scope = text(kind.scope, "kinds[].scope", MAX_CHOICE_TEXT, true);
+    return {
+      extension: kind.extension,
+      kind: kind.kind,
+      label: required(kind.label, "kinds[].label", MAX_CHOICE_LABEL),
+      about: required(kind.about, "kinds[].about", MAX_CHOICE_TEXT),
+      ...(kind.default === true && { default: true as const }),
+      ...(scope !== undefined && { scope }),
+      options: kind.options.map(parseOption),
+    };
+  });
+  return {
+    folder: absolute(answer.folder, "folder"),
+    root: absolute(answer.root, "root"),
+    lifetime: lifetime as SpawnLifetime,
+    roles: answer.roles as string[],
+    model: { ...(name !== undefined && { name }), provider },
+    models: parseProviderModels(answer.models),
+    kinds,
+  };
+}
+
+/** A `list` answer, checked: at most `limit` items. */
+export function parseChoicePage(value: unknown, limit: number): ChoicePage {
+  const page = record(value, "the page");
+  if (!Array.isArray(page.items) || page.items.length > limit) {
+    throw new Error(`items must be a list of up to ${limit}`);
+  }
+  if (typeof page.more !== "boolean") {
+    throw new Error("more must be a boolean");
+  }
+  const total = page.total;
+  if (
+    total !== undefined &&
+    (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0)
+  ) {
+    throw new Error("total must be a whole number");
+  }
+  const asOf = text(page.asOf, "asOf", 40, true);
+  if (asOf !== undefined && !Number.isFinite(Date.parse(asOf))) {
+    throw new Error("asOf must be an ISO time");
+  }
+  const note = text(page.note, "note", MAX_CHOICE_TEXT, true);
+  const items = page.items.map((value): ChoiceItem => {
+    const item = record(value, "items[]");
+    const detail = text(item.detail, "items[].detail", MAX_CHOICE_TEXT, true);
+    const unavailable = text(item.unavailable, "items[].unavailable", MAX_CHOICE_TEXT, true);
+    const path = item.path === undefined ? undefined : absolute(item.path, "items[].path");
+    return {
+      id: required(item.id, "items[].id", 4096),
+      label: required(item.label, "items[].label", MAX_CHOICE_LABEL),
+      ...(detail !== undefined && { detail }),
+      ...(unavailable !== undefined && { unavailable }),
+      ...(path !== undefined && { path }),
+    };
+  });
+  return {
+    items,
+    more: page.more,
+    ...(total !== undefined && { total: total as number }),
+    ...(asOf !== undefined && { asOf }),
+    ...(note !== undefined && { note }),
+  };
+}
+
+/** A `resolve` answer, checked: the spec up to 4 KB of JSON, or why not. */
+export function parseResolved(value: unknown): Resolved | { error: string } {
+  const answer = record(value, "the resolved value");
+  if (answer.error !== undefined) {
+    return { error: required(answer.error, "error", MAX_CHOICE_TEXT) };
+  }
+  let size: number | undefined;
+  try {
+    size = JSON.stringify(answer.spec ?? null).length;
+  } catch {
+    size = undefined;
+  }
+  if (answer.spec === undefined || size === undefined || size > MAX_FOLDER_SPEC) {
+    throw new Error("spec must be JSON of up to 4 KB");
+  }
+  const suggestName = text(answer.suggestName, "suggestName", MAX_CHOICE_LABEL, true);
+  let edit: Resolved["edit"];
+  if (answer.edit !== undefined) {
+    const raw = record(answer.edit, "edit");
+    edit = {
+      label: required(raw.label, "edit.label", MAX_CHOICE_LABEL),
+      value: required(raw.value, "edit.value", MAX_CHOICE_TEXT),
+      ask: required(raw.ask, "edit.ask", MAX_CHOICE_TEXT),
+      placeholder: required(raw.placeholder, "edit.placeholder", MAX_CHOICE_LABEL),
+    };
+  }
+  return {
+    spec: answer.spec,
+    summary: required(answer.summary, "summary", MAX_CHOICE_TEXT),
+    ...(suggestName !== undefined && { suggestName }),
+    ...(edit !== undefined && { edit }),
+  };
+}
+
+/** Text clipped to a bound, for a runner making its answer fit. */
+export function clip(value: string, max: number): string {
+  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+}

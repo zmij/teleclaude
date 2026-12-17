@@ -1,7 +1,7 @@
 /**
  * Metering: what the session spends on its Telegram messages, measured by the
  * plugin from the engine's usage reports (never written by the model). Pure
- * state; the plugin stamps the result on its requests to the sidecar.
+ * state; the plugin stamps the result on its requests to the switchboard.
  *
  * Usage collects in pools: the main loop's (its own steps and its subagents'),
  * each helper agent's, and triage's per bot. A metered request drains its
@@ -21,7 +21,7 @@ export interface EngineUsage {
   cache_creation_input_tokens: number;
 }
 
-/** One model's tokens, as the sidecar takes them. */
+/** One model's tokens, as the switchboard takes them. */
 export interface MeterModel {
   model: string;
   input: number;
@@ -35,9 +35,9 @@ export interface Meter {
   models: MeterModel[];
 }
 
-/** At most this many models in one meter (the sidecar's limit). */
+/** At most this many models in one meter (the switchboard's limit). */
 const MAX_MODELS = 16;
-/** Model ids the sidecar accepts. */
+/** Model ids the switchboard accepts. */
 const MODEL_ID = /^[\w.:@/[\]-]{1,128}$/;
 
 /** Tokens per model, collecting until drained. */
@@ -97,7 +97,7 @@ export class MeterPool {
     return { route: this.route, models };
   }
 
-  /** Puts a drained meter back (its request never reached the sidecar). */
+  /** Puts a drained meter back (its request never reached the switchboard). */
   restore(meter: Meter | undefined): void {
     if (meter === undefined) {
       return;

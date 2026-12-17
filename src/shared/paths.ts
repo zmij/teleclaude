@@ -13,7 +13,7 @@ import path from "node:path";
  * Unix socket paths are limited to about 104 bytes on macOS and 108 on Linux.
  * Longer socket paths fall back to a hashed file name.
  */
-const MAX_SOCKET_PATH = 100;
+export const MAX_SOCKET_PATH = 100;
 
 export interface BotPaths {
   socket: string;

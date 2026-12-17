@@ -12,13 +12,17 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
+import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shared/client.js";
 import { fetchDownload, uploadFile } from "../src/shared/contents.js";
 import type { DownloadRequest, SendMediaRequest, SessionEvent } from "../src/shared/protocol.js";
 import { readProof, writeProof } from "../src/shared/share.js";
-import { proveUser } from "../src/shared/sidecar.js";
-import { type IncomingMessage, type Messenger, SidecarServer } from "../src/sidecar/server.js";
-import { MessageStore } from "../src/sidecar/store.js";
+import { proveUser } from "../src/shared/switchboard.js";
+import {
+  type IncomingMessage,
+  type Messenger,
+  SwitchboardServer,
+} from "../src/switchboard/server.js";
+import { MessageStore } from "../src/switchboard/store.js";
 
 /**
  * The shared socket (#225, step 12): another OS user's sessions prove who
@@ -50,7 +54,7 @@ describe("a shared socket", () => {
   let shareDir: string;
   let privateSocket: string;
   let sharedSocket: string;
-  let server: SidecarServer;
+  let server: SwitchboardServer;
   let store: MessageStore;
   /** Who the next proof shows: a fake uid, and its name. */
   let proofUid: number;
@@ -59,12 +63,12 @@ describe("a shared socket", () => {
   let downloads: DownloadRequest[];
   /** alice's groups, as `id -G` would give them. */
   let aliceGroups: number[];
-  /** A file only the sidecar's user may read (0600). */
+  /** A file only the switchboard's user may read (0600). */
   let privateFile: string;
-  const open: SidecarConnection[] = [];
+  const open: SwitchboardConnection[] = [];
 
   async function start(allowed?: string[], trusted?: string[] | "*"): Promise<void> {
-    server = new SidecarServer({
+    server = new SwitchboardServer({
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
@@ -84,7 +88,7 @@ describe("a shared socket", () => {
         },
         async send(request) {
           sent.push(request);
-          // The sidecar's own copy is readable while it sends.
+          // The switchboard's own copy is readable while it sends.
           for (const file of request.files) {
             await stat(file.path ?? "");
           }
@@ -112,13 +116,13 @@ describe("a shared socket", () => {
     );
   }
 
-  async function connectShared(): Promise<SidecarConnection> {
-    const connection = await SidecarConnection.connect(sharedSocket);
+  async function connectShared(): Promise<SwitchboardConnection> {
+    const connection = await SwitchboardConnection.connect(sharedSocket);
     open.push(connection);
     return connection;
   }
 
-  async function asAlice(): Promise<SidecarConnection> {
+  async function asAlice(): Promise<SwitchboardConnection> {
     const connection = await connectShared();
     await proveUser(connection, sharedSocket);
     return connection;
@@ -128,7 +132,7 @@ describe("a shared socket", () => {
     try {
       await promise;
     } catch (error) {
-      if (error instanceof SidecarError) {
+      if (error instanceof SwitchboardError) {
         return error.code;
       }
       throw error;
@@ -180,7 +184,7 @@ describe("a shared socket", () => {
   it("refuses a folder others can enter or that is not sticky", async () => {
     await server.close();
     await chmod(shareDir, 0o775);
-    const other = new SidecarServer({
+    const other = new SwitchboardServer({
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: () => true,
@@ -255,11 +259,68 @@ describe("a shared socket", () => {
     expect(sent).toEqual([]);
   });
 
+  it("shares busy folders between one user's runners only, never across users", async () => {
+    const report = (instance: string, runner: string, folder: string) => ({
+      instance,
+      runner,
+      seq: 1,
+      folders: [{ name: runner, folder }],
+    });
+    const wrapOn = async (
+      connection: SwitchboardConnection,
+      sessionId: string,
+      busy: ReturnType<typeof report>,
+    ) => {
+      const events: SessionEvent[] = [];
+      connection.onEvent((event) => events.push(event));
+      await connection.request({
+        type: "runner",
+        sessionId,
+        name: sessionId,
+        spawnProtocol: 2,
+        busy,
+      });
+      return events;
+    };
+    const lastBusy = (events: SessionEvent[]) =>
+      events.filter((event) => event.type === "busy-folders").at(-1);
+    const owner = await SwitchboardConnection.connect(privateSocket);
+    open.push(owner);
+    const ownerEvents = await wrapOn(owner, "o1", report("owner-1", "mine", "/home/owner/a"));
+    const aliceOne = await wrapOn(
+      await asAlice(),
+      "a1",
+      report("alice-1", "alice-front", "/home/alice/a"),
+    );
+    const aliceTwo = await wrapOn(
+      await asAlice(),
+      "a2",
+      report("alice-2", "alice-back", "/home/alice/b"),
+    );
+    await vi.waitFor(() =>
+      expect(lastBusy(aliceOne)).toEqual({
+        type: "busy-folders",
+        folders: [{ name: "alice-back", folder: "/home/alice/b", runner: "alice-back" }],
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(lastBusy(aliceTwo)).toEqual({
+        type: "busy-folders",
+        folders: [{ name: "alice-front", folder: "/home/alice/a", runner: "alice-front" }],
+      }),
+    );
+    // The owner's runner hears of none of alice's folders, and she of none of the owner's.
+    expect(lastBusy(ownerEvents)).toEqual({ type: "busy-folders", folders: [] });
+    for (const events of [aliceOne, aliceTwo]) {
+      expect(JSON.stringify(events)).not.toContain("/home/owner");
+    }
+  });
+
   it("does not gate spawns: an untrusted user's session may ask (#258 adds gating later)", async () => {
     const alice = await asAlice();
     await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
     await alice.request({ type: "attach", sessionId: "a1" });
-    // Past the gate: no wrapper runs here, so the spawn itself fails.
+    // Past the gate: no runner runs here, so the spawn itself fails.
     expect(
       await refusal(
         alice.request({ type: "spawn", sessionId: "a1", spec: { folder: { kind: "root" } } }),
@@ -280,7 +341,7 @@ describe("a shared socket", () => {
     const { status } = await alice.request({ type: "status", sessionId: "a1" });
     expect(status?.sharedAs).toBe("alice");
     expect(status?.sharedTrusted).toBe(true);
-    // The sidecar runs as the owner: a path alice can't read herself is refused.
+    // The switchboard runs as the owner: a path alice can't read herself is refused.
     expect(
       await refusal(
         alice.request({ type: "send-media", sessionId: "a1", files: [{ path: privateFile }] }),
@@ -308,7 +369,7 @@ describe("a shared socket", () => {
     expect(server.isAttached).toBe(false);
     expect(await server.deliverMessage(ownerMessage("for the front desk"))).toBe(false);
 
-    const owner = await SidecarConnection.connect(privateSocket);
+    const owner = await SwitchboardConnection.connect(privateSocket);
     open.push(owner);
     const ownerEvents: SessionEvent[] = [];
     owner.onEvent((event) => ownerEvents.push(event));
@@ -360,7 +421,7 @@ describe("a shared socket", () => {
         alice.request({ type: "send-media", sessionId: "a1", files: [{ path: privateFile }] }),
       ),
     ).toBe("not-shared");
-    const owner = await SidecarConnection.connect(privateSocket);
+    const owner = await SwitchboardConnection.connect(privateSocket);
     open.push(owner);
     await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
     const mine = await owner.request({ type: "status", sessionId: "own" });
@@ -442,7 +503,7 @@ describe("a shared socket", () => {
         alice.request({ type: "apps", sessionId: "a1", action: { kind: "publish", dir: app } });
       expect(await refusal(publish())).toBe("not-shared");
       await chmod(path.join(app, "secret.json"), 0o644);
-      // Past the path check: this test sidecar has no apps, so it says so.
+      // Past the path check: this test switchboard has no apps, so it says so.
       expect(await refusal(publish())).not.toBe("not-shared");
     });
 
@@ -463,7 +524,7 @@ describe("a shared socket", () => {
   });
 
   it("keeps each user's sessions their own", async () => {
-    const owner = await SidecarConnection.connect(privateSocket);
+    const owner = await SwitchboardConnection.connect(privateSocket);
     open.push(owner);
     await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
     const alice = await asAlice();
@@ -474,7 +535,7 @@ describe("a shared socket", () => {
   });
 
   it("records the proven user, and never hands alice another user's identity", async () => {
-    const owner = await SidecarConnection.connect(privateSocket);
+    const owner = await SwitchboardConnection.connect(privateSocket);
     open.push(owner);
     await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
     const mine = await owner.request({
@@ -539,7 +600,7 @@ describe("a shared socket", () => {
   });
 
   it("carries messages between alice's and the owner's sessions, naming her (#225, step 11)", async () => {
-    const owner = await SidecarConnection.connect(privateSocket);
+    const owner = await SwitchboardConnection.connect(privateSocket);
     open.push(owner);
     const ownerEvents: SessionEvent[] = [];
     owner.onEvent((event) => ownerEvents.push(event));
@@ -583,7 +644,7 @@ describe("a shared socket", () => {
   });
 
   it("names alice's session after her when its name is taken, and lets her rename it (#231)", async () => {
-    const owner = await SidecarConnection.connect(privateSocket);
+    const owner = await SwitchboardConnection.connect(privateSocket);
     open.push(owner);
     await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
     await owner.request({ type: "attach", sessionId: "own", identity: { name: "teleclaude" } });
@@ -642,7 +703,7 @@ describe("a shared socket", () => {
       download?.path ?? "",
     );
     expect((await readFile(written)).length).toBe(700 * 1024);
-    // Fetched once: the sidecar's copy is gone.
+    // Fetched once: the switchboard's copy is gone.
     expect(
       await refusal(
         alice.request({
@@ -656,17 +717,27 @@ describe("a shared socket", () => {
   });
 
   it("hands alice's files to the owner's session through the group's hand-off folder", async () => {
-    const owner = await SidecarConnection.connect(privateSocket);
+    const owner = await SwitchboardConnection.connect(privateSocket);
     open.push(owner);
     const ownerEvents: SessionEvent[] = [];
     owner.onEvent((event) => ownerEvents.push(event));
     await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
-    await owner.request({ type: "attach", sessionId: "own", identity: { name: "main" } });
+    await owner.request({
+      type: "attach",
+      sessionId: "own",
+      identity: { name: "main" },
+      features: ["hand-offs"],
+    });
     const alice = await asAlice();
     await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
-    await alice.request({ type: "attach", sessionId: "a1", identity: { name: "helper" } });
+    await alice.request({
+      type: "attach",
+      sessionId: "a1",
+      identity: { name: "helper" },
+      features: ["hand-offs"],
+    });
 
-    // A path she can't read herself is refused, whatever the sidecar could read.
+    // A path she can't read herself is refused, whatever the switchboard could read.
     expect(
       await refusal(
         alice.request({
@@ -750,7 +821,7 @@ describe("opening the shared socket again", () => {
   let dir: string;
   let shareDir: string;
   let sharedSocket: string;
-  let server: SidecarServer;
+  let server: SwitchboardServer;
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -760,7 +831,7 @@ describe("opening the shared socket again", () => {
     await mkdir(shareDir);
     await chmod(shareDir, 0o1770);
     sharedSocket = path.join(shareDir, "bot.sock");
-    server = new SidecarServer({
+    server = new SwitchboardServer({
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: () => true,
@@ -818,7 +889,7 @@ describe("opening the shared socket again", () => {
       { groupId: async () => undefined, uid },
       { onListening: () => {}, onFailure: () => {} },
     );
-    const connection = await SidecarConnection.connect(privateSocket);
+    const connection = await SwitchboardConnection.connect(privateSocket);
     try {
       const { status } = await connection.request({ type: "status", sessionId: "s" });
       expect(status?.sharedSocket).toBeUndefined();

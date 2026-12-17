@@ -2,7 +2,7 @@
  * The read-only GitHub proxy behind apps' `github` routes (#186). A page asks
  * `<mount>_tc/api/<route>/<path>?<query>`; the path and query are checked
  * against a fixed set of GitHub REST reads for the route's repository, and the
- * sidecar asks api.github.com with the bot's token, which never leaves it.
+ * switchboard asks api.github.com with the bot's token, which never leaves it.
  * Answers are cached briefly and revalidated with ETags, so many viewers share
  * one rate budget (GitHub doesn't count 304s against it).
  */

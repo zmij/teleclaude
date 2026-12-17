@@ -2,7 +2,7 @@ import type { Secret } from "./config.js";
 
 /**
  * Webhooks (`webhooks:` in a bot's section of the private config file): an
- * HTTP listener in that bot's sidecar that takes deliveries from outside, so
+ * HTTP listener in that bot's switchboard that takes deliveries from outside, so
  * far GitHub's, for the bot's `watch:` repositories with `source: webhook`.
  *
  * Opt-in, on one bot per machine (one process can bind an address), on the

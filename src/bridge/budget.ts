@@ -345,8 +345,9 @@ function errorText(error: unknown): string {
 
 /**
  * Which CLI reports the session's budget: `codex` for a session on Codex
- * models (the wrapper's `TELECLAUDE_PROVIDER=codex`), `claude` for one on its
- * own subscription; none for a session on an API key or another gateway.
+ * models (the runner's `TELECLAUDE_PROVIDER=codex`), `claude` for one on its
+ * own subscription; none for a session on an API key, another gateway or a
+ * custody plan's `setup-token`.
  */
 export function budgetSourceOf(
   env: Readonly<Record<string, string | undefined>>,
@@ -355,6 +356,12 @@ export function budgetSourceOf(
     return "codex";
   }
   if ((env.ANTHROPIC_API_KEY ?? "") !== "" || (env.ANTHROPIC_BASE_URL ?? "") !== "") {
+    return undefined;
+  }
+  // On a custody plan (the runner's TELECLAUDE_PLAN) or any setup-token: `/usage` can't read
+  // that token's usage (docs/design/credential-custody.md), and the poll's reading, cached by
+  // config folder, would be the account-wide login's. The session's own turns report its usage.
+  if ((env.TELECLAUDE_PLAN ?? "") !== "" || (env.CLAUDE_CODE_OAUTH_TOKEN ?? "") !== "") {
     return undefined;
   }
   return "claude";

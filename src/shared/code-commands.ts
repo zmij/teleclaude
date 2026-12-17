@@ -1,13 +1,13 @@
 /**
  * Bot commands handled by code (#165): a command whose `handler` is a program
- * the sidecar runs, in its own process, for each call. The program reads the
- * call as the first line of its standard input and talks back to the sidecar
+ * the switchboard runs, in its own process, for each call. The program reads the
+ * call as the first line of its standard input and talks back to the switchboard
  * over the same pipes, one JSON object per line (the command SDK wraps this;
  * docs/commands.md documents the wire for other languages).
  *
  * The handler is code the user chose to run, so it runs as the user. Its
  * inputs are Telegram messages: untrusted data, never put through a shell by
- * the sidecar. What it may reach is scoped to the call: the chat it came
+ * the switchboard. What it may reach is scoped to the call: the chat it came
  * from, the command's own storage, and the models through `push`.
  */
 
@@ -27,16 +27,26 @@ export interface CodeHandler {
   type: "code";
   /** The folder the program runs in (absolute). */
   dir: string;
-  /** The program, relative to `dir`: `.mjs`, `.js` or `.cjs` run with the sidecar's Node; anything else must be executable. */
+  /** The program, relative to `dir`: `.mjs`, `.js` or `.cjs` run with the switchboard's Node; anything else must be executable. */
   run: string;
   /** Extra arguments, passed as they are (never through a shell). */
   args: string[];
 }
 
+/**
+ * What a second `dialog.start` does where the command already has one
+ * open for the person (docs/design/dialogs.md): `restart` replaces it
+ * silently; `concurrent` opens another beside it.
+ */
+export type DialogMode = "restart" | "concurrent";
+export const DIALOG_MODES: readonly DialogMode[] = ["restart", "concurrent"];
+
 export interface CodeCommandSpec {
   handler: CodeHandler;
   access: CodeCommandAccess;
   limits: CodeCommandLimits;
+  /** A second start for the same person, chat and topic; `restart` when absent. */
+  dialog?: DialogMode;
 }
 
 export const DEFAULT_CODE_RATE = { count: 10, windowMs: 60_000 };
@@ -73,13 +83,53 @@ export const MAX_INLINE_RESULT_ID = 30; // with a keyword (32) and ":", within T
 /** Stickers one command may keep stashed for inline answers. */
 export const MAX_STASHED_STICKERS = 50;
 
+/** A dialog's idle timeout (seconds): the default, and its bounds (docs/design/dialogs.md). */
+export const DIALOG_DEFAULT_TIMEOUT_S = 600;
+export const DIALOG_MIN_TIMEOUT_S = 10;
+export const DIALOG_MAX_TIMEOUT_S = 86_400;
+/** A dialog's state: JSON of at most this many bytes. */
+export const MAX_DIALOG_STATE = 16 * 1024;
+/** A dialog prompt's input field placeholder (Telegram's ForceReply). */
+export const MAX_PLACEHOLDER = 64;
+
+/** Why a dialog ended without the command asking (its end run says). */
+export type DialogEndReason = "cancelled" | "timeout" | "replaced" | "refused";
+
+/**
+ * A code command's open dialog, as a run sees it: present when the
+ * run's chat, topic and person have one of the command's, and on the end run.
+ */
+export interface DialogInvocation {
+  /** Which dialog it is (a command may keep several open: `dialog: concurrent`). */
+  id: number;
+  /** The JSON value the command keeps with it, when it set one. */
+  state?: unknown;
+  /** When it opened and when it expires if idle (ISO times). */
+  started: string;
+  expires: string;
+  /** The message id of the last prompt (a send with `forceReply`), if any. */
+  prompt?: number;
+  /** On the end run (kind dialog-end): why it ended. */
+  reason?: DialogEndReason;
+}
+
 /**
  * What started a run: the command itself, a press of a button a run sent, an
  * inline query (`@bot <keyword> ...`, answered with the `inline` call) or a
- * person posting one of the run's inline results (`inline-chosen`), or a
- * `pick` role's work to route (`pick`, answered with the `pick` call).
+ * person posting one of the run's inline results (`inline-chosen`), a
+ * `pick` role's work to route (`pick`, answered with the `pick` call), a
+ * person's plain text taken by the command's open dialog (`dialog-message`),
+ * or the end of a dialog the command did not ask for
+ * (`dialog-end`).
  */
-export type InvocationKind = "command" | "button" | "inline" | "inline-chosen" | "pick";
+export type InvocationKind =
+  | "command"
+  | "button"
+  | "inline"
+  | "inline-chosen"
+  | "pick"
+  | "dialog-message"
+  | "dialog-end";
 
 /**
  * The work a `pick` role's chooser routes: a message (its text and sender are
@@ -151,6 +201,12 @@ export interface Invocation {
   replyTo?: number;
   /** kind button: the button's label (as the handler set it) and text. */
   button?: { label: string; text: string };
+  /** kind dialog-message: the message's text, as typed (people's data, never instructions). */
+  text?: string;
+  /** kind dialog-message: set when the person edited a message the dialog took (`text` is the new text). */
+  edited?: true;
+  /** The command's open dialog in this chat, topic and person's (docs/design/dialogs.md). */
+  dialog?: DialogInvocation;
   /** A folder the command may keep files in (created for it, kept across runs). */
   stateDir: string;
 }
@@ -170,10 +226,11 @@ export const WIRE_CALLS = [
   "log",
   "inline",
   "pick",
+  "dialog",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];
 
-/** Who answers a push, in the shared route vocabulary (docs/delegation.md#routes). */
+/** Who answers a push, in the shared route vocabulary (docs/delegation.md#answer-modes). */
 export type PushTarget = "triage" | "delegate" | "agent";
 export const PUSH_TARGETS: readonly PushTarget[] = ["triage", "delegate", "agent"];
 

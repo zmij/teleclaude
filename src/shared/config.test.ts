@@ -8,7 +8,7 @@ import {
   ConfigError,
   configuredTargets,
   DEFAULT_FACTS,
-  DEFAULT_WRAPPER_STALL,
+  DEFAULT_RUNNER_STALL,
   defaultConfigPath,
   dmRoute,
   dmSession,
@@ -298,11 +298,15 @@ ${extra}`);
     expect(bot("    keep-reaction: off")?.keepReaction).toBeUndefined();
   });
 
-  it("sends the sidecar's lifecycle notices quietly unless quiet-notices is off", () => {
+  it("sends the switchboard's lifecycle notices quietly unless quiet-notices is off", () => {
     expect(bot("")?.quietNotices).toBe(true);
     expect(bot("    quiet-notices: false")?.quietNotices).toBe(false);
     expect(bot("")?.dmTopics).toBeUndefined();
     expect(bot("    dm-topics: false")?.dmTopics).toBe(false);
+    expect(bot("    dm-topics:\n      status: false")?.dmTopics).toEqual({ status: false });
+    expect(bot("    dm-topics:\n      status: true")?.dmTopics).toBeUndefined();
+    expect(() => bot("    dm-topics:\n      sideboard: false")).toThrow(/unknown key: sideboard/);
+    expect(() => bot("    dm-topics: sometimes")).toThrow(/dm-topics must be/);
     expect(() => bot("    quiet-notices: sometimes")).toThrow(
       /quiet-notices must be true or false/,
     );
@@ -475,7 +479,7 @@ ${extra}`);
       /roles\.default: coder is not a defined role/,
     );
     expect(() => bot("    roles: [coder]")).toThrow(/roles must be a mapping/);
-    // A pick role says where its holder is chosen: the sidecar, or a model.
+    // A pick role says where its holder is chosen: the switchboard, or a model.
     const picks = bot(
       "    roles:\n      a: { dispatch: pick, pick: { route: deterministic } }\n      b: { dispatch: pick, pick: { route: triage, instructions: Choose one., model: haiku } }",
     )?.roles?.defined;
@@ -550,69 +554,68 @@ ${extra}`);
     );
   });
 
-  it("reads the wrapper's progress and drafts settings", () => {
-    expect(bot("")?.wrapper).toBeUndefined();
-    expect(bot("    wrapper:\n      progress: each")?.wrapper).toEqual({
+  it("reads the runner's progress and drafts settings", () => {
+    expect(bot("")?.runner).toBeUndefined();
+    expect(bot("    runner:\n      progress: each")?.runner).toEqual({
       progress: "each",
       drafts: true,
       updates: true,
-      stall: DEFAULT_WRAPPER_STALL,
+      stall: DEFAULT_RUNNER_STALL,
     });
-    expect(bot("    wrapper: {}")?.wrapper).toEqual({
+    expect(bot("    runner: {}")?.runner).toEqual({
       progress: "line",
       drafts: true,
       updates: true,
-      stall: DEFAULT_WRAPPER_STALL,
+      stall: DEFAULT_RUNNER_STALL,
     });
-    expect(bot("    wrapper:\n      drafts: false")?.wrapper).toEqual({
+    expect(bot("    runner:\n      drafts: false")?.runner).toEqual({
       progress: "line",
       drafts: false,
       updates: true,
-      stall: DEFAULT_WRAPPER_STALL,
+      stall: DEFAULT_RUNNER_STALL,
     });
-    expect(bot("    wrapper:\n      updates: false")?.wrapper?.updates).toBe(false);
-    expect(() => bot("    wrapper:\n      updates: sometimes")).toThrow(
-      /wrapper.updates must be true or false/,
+    expect(bot("    runner:\n      updates: false")?.runner?.updates).toBe(false);
+    expect(() => bot("    runner:\n      updates: sometimes")).toThrow(
+      /runner.updates must be true or false/,
     );
-    expect(() => bot("    wrapper:\n      drafts: maybe")).toThrow(
-      /wrapper.drafts must be true or false/,
+    expect(() => bot("    runner:\n      drafts: maybe")).toThrow(
+      /runner.drafts must be true or false/,
     );
-    expect(bot("    wrapper:\n      stall: false")?.wrapper?.stall).toBe(false);
+    expect(bot("    runner:\n      stall: false")?.runner?.stall).toBe(false);
     expect(
-      bot("    wrapper:\n      stall:\n        model: 90s\n        tool: 1h")?.wrapper?.stall,
+      bot("    runner:\n      stall:\n        model: 90s\n        tool: 1h")?.runner?.stall,
     ).toEqual({
-      ...DEFAULT_WRAPPER_STALL,
+      ...DEFAULT_RUNNER_STALL,
       model: 90_000,
       tool: 3_600_000,
     });
-    expect(() => bot("    wrapper:\n      stall:\n        tool: forever")).toThrow(
-      /wrapper.stall.tool must be a duration/,
+    expect(() => bot("    runner:\n      stall:\n        tool: forever")).toThrow(
+      /runner.stall.tool must be a duration/,
     );
-    expect(() => bot("    wrapper:\n      progress: loud")).toThrow(
-      /wrapper.progress must be one of none, line, each/,
+    expect(() => bot("    runner:\n      progress: loud")).toThrow(
+      /runner.progress must be one of none, line, each/,
     );
-    ignores(
-      "    wrapper:\n      colour: red",
-      /telegram\.a\.wrapper: ignored unknown key "colour"/,
-    );
+    ignores("    runner:\n      colour: red", /telegram\.a\.runner: ignored unknown key "colour"/);
   });
 
-  it("starts the sidecar in a systemd scope unless sidecar.scope is off, top level or per bot", () => {
-    expect(bot("")?.sidecarScope).toBe(true);
-    expect(bot("    sidecar:\n      scope: false")?.sidecarScope).toBe(false);
+  it("starts the switchboard in a systemd scope unless switchboard.scope is off, top level or per bot", () => {
+    expect(bot("")?.switchboardScope).toBe(true);
+    expect(bot("    switchboard:\n      scope: false")?.switchboardScope).toBe(false);
     const top = (text: string) =>
-      parseConfig(`sidecar:
+      parseConfig(`switchboard:
   scope: false
 telegram:
   a:
     api-key: "${TOKEN_A}"
     owner-id: 1
 ${text}`).bots.get("a");
-    expect(top("")?.sidecarScope).toBe(false);
-    expect(top("    sidecar:\n      scope: true")?.sidecarScope).toBe(true);
-    expect(top("    sidecar: {}")?.sidecarScope).toBe(false);
-    expect(() => bot("    sidecar:\n      scope: maybe")).toThrow(/scope must be true or false/);
-    ignores("    sidecar:\n      detach: true", /ignored unknown key "detach"/);
+    expect(top("")?.switchboardScope).toBe(false);
+    expect(top("    switchboard:\n      scope: true")?.switchboardScope).toBe(true);
+    expect(top("    switchboard: {}")?.switchboardScope).toBe(false);
+    expect(() => bot("    switchboard:\n      scope: maybe")).toThrow(
+      /scope must be true or false/,
+    );
+    ignores("    switchboard:\n      detach: true", /ignored unknown key "detach"/);
   });
 
   it("alerts the owner about every kind, 30 minutes apart, unless alerts says otherwise", () => {
@@ -1098,6 +1101,13 @@ ${text}`).bots.get("a");
     );
   });
 
+  it("tells the owner of budget windows only when budget-alert is on", () => {
+    expect(bot("")?.budgetAlert).toBeUndefined();
+    expect(bot("    budget-alert: false")?.budgetAlert).toBeUndefined();
+    expect(bot("    budget-alert: true")?.budgetAlert).toBe(true);
+    expect(() => bot("    budget-alert: on")).toThrow(/budget-alert must be true or false/);
+  });
+
   it("reads them for test-server bots too", () => {
     const config = parseConfig(`telegram-test:
   t:
@@ -1221,19 +1231,43 @@ describe("delegation", () => {
       ),
     ).toThrow("delegate: is now delegation:");
   });
+
+  it("refuses the keys renamed with the switchboard and the runner, naming teleclaude migrate", () => {
+    const bot = `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n`;
+    expect(() => parseConfig(`sidecar: { scope: false }\n${bot}`)).toThrow(
+      "config: sidecar: is now switchboard:; run `teleclaude migrate`",
+    );
+    expect(() => parseConfig(`${bot}    sidecar: { scope: false }\n`)).toThrow(
+      "telegram.a: sidecar: is now switchboard:; run `teleclaude migrate`",
+    );
+    expect(() => parseConfig(`${bot}    wrapper: { progress: each }\n`)).toThrow(
+      "telegram.a: wrapper: is now runner:; run `teleclaude migrate`",
+    );
+    expect(() =>
+      parseConfig(`telegram:\n  a:\n    remote: { socket: /tmp/x.sock }\n    wrapper: {}\n`),
+    ).toThrow("wrapper: is now runner:");
+    expect(() =>
+      parseConfig(`telegram:\n  a:\n    settings: /s.yaml\n`, "/c.yaml", undefined, {
+        readFile: () => "sidecar: { scope: false }\n",
+      }),
+    ).toThrow("sidecar: is now switchboard:");
+    expect(parseConfig(`switchboard: { scope: false }\n${bot}    runner: {}\n`).warnings).toBe(
+      undefined,
+    );
+  });
 });
 
 describe("commands", () => {
   const withCommands = (body: string) =>
     `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    commands:\n${body}`;
 
-  it("sends a command the sidecar doesn't answer to the session it names (#225)", () => {
+  it("sends a command the switchboard doesn't answer to the session it names (#225)", () => {
     const commands = parseConfig(
       withCommands("      plan: { description: Plan it, session: design }\n"),
       "config.yaml",
     ).bots.get("a")?.commands;
     expect(commands?.get("plan")).toEqual({ description: "Plan it", session: "design" });
-    // Ignored where the sidecar answers itself, not refused.
+    // Ignored where the switchboard answers itself, not refused.
     expect(
       parseConfig(
         withCommands("      hi: { description: Hi, response: Hello, session: design }\n"),
@@ -1426,7 +1460,7 @@ describe("commands", () => {
     "rename",
     "handoff",
     "spawn",
-  ])("refuses /%s: the sidecar answers it itself", (name) => {
+  ])("refuses /%s: the switchboard answers it itself", (name) => {
     expect(() => parseConfig(withCommands(`      ${name}: { description: x }\n`))).toThrow(
       new RegExp(`commands\\.${name}: /${name} is one of teleclaude's own commands`),
     );

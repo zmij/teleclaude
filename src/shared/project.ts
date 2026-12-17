@@ -5,7 +5,7 @@ import { checkUnknownKeys, collectUnknownKeys } from "./unknown-keys.js";
 /**
  * A project's teleclaude file (by default `.claude/teleclaude.md`), owned by
  * the Claude Code side: the plugin reads it and hands its parts to the
- * sidecar while the session is attached.
+ * switchboard while the session is attached.
  *
  * Optional YAML frontmatter declares the Telegram commands the project adds
  * to the bot (`commands:`, as in the config); the Markdown after it is

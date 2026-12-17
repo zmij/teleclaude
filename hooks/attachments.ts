@@ -27,7 +27,7 @@ export interface PersistedWidgetHandler {
 }
 
 /**
- * A session's change to one watched hashtag (tag_watch), as the sidecar takes
+ * A session's change to one watched hashtag (tag_watch), as the switchboard takes
  * it: the watch in config form (`retention: "3d"`), or none to stop watching.
  */
 export interface PersistedTagOverride {
@@ -48,7 +48,7 @@ export interface PersistedTagOverride {
 /** The key of the default handler among a bot's widget handlers (not a valid widget type). */
 export const DEFAULT_WIDGET_TYPE = "*";
 
-/** A forum topic the session watches (topic_watch), as the sidecar takes it. */
+/** A forum topic the session watches (topic_watch), as the switchboard takes it. */
 export interface PersistedTopicWatch {
   chat: number;
   topic: number;
@@ -78,8 +78,8 @@ export interface PersistedBot {
    * This session's roles on the bot as a person's command last set them
    * (docs/design/roles.md: `/teleclaude role`, or the owner's `/role` in
    * Telegram); an empty list: cleared (the bot's default role). Absent: none set (the
-   * wrapper's `--role`, else the bot's default). Sent on every attach: this
-   * copy wins over the sidecar's.
+   * runner's `--role`, else the bot's default). Sent on every attach: this
+   * copy wins over the switchboard's.
    */
   roles?: string[];
 }
@@ -194,7 +194,7 @@ function readWidgetHandlers(value: unknown): Record<string, PersistedWidgetHandl
 
 const TAG = /^[\p{L}\p{N}_]{1,64}$/u;
 
-/** Stored tag changes; the sidecar validates their settings again when they are sent. */
+/** Stored tag changes; the switchboard validates their settings again when they are sent. */
 function readTagOverrides(value: unknown): PersistedTagOverride[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
@@ -217,7 +217,7 @@ function readTagOverrides(value: unknown): PersistedTagOverride[] | undefined {
   return overrides.length === 0 ? undefined : overrides;
 }
 
-/** Stored topic watches; the sidecar validates their settings again when they are sent. */
+/** Stored topic watches; the switchboard validates their settings again when they are sent. */
 function readTopicWatches(value: unknown): PersistedTopicWatch[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
@@ -419,7 +419,7 @@ export function withTopicWatches(
   };
 }
 
-/** A bot's identity for this session, as the sidecar gave it on attach (#225). */
+/** A bot's identity for this session, as the switchboard gave it on attach (#225). */
 export interface SessionIdentityNote {
   id: string;
   name: string;

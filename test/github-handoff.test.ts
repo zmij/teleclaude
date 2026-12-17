@@ -8,11 +8,11 @@ import { githubExtension } from "../extensions/github/index.js";
 import { GITHUB_USERS_SCHEMA } from "../extensions/github/user-store.js";
 import type { ExtensionDefinition } from "../src/extension-sdk/index.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
-import { EventRouter } from "../src/sidecar/event-router.js";
-import { ExtensionHost } from "../src/sidecar/extensions.js";
-import { handoffPath, readHandoff } from "../src/sidecar/handoff.js";
-import { type GithubHandoff, MessageStore } from "../src/sidecar/store.js";
-import { WATCH_SCHEMA } from "../src/sidecar/watch-store.js";
+import { EventRouter } from "../src/switchboard/event-router.js";
+import { ExtensionHost } from "../src/switchboard/extensions.js";
+import { handoffPath, readHandoff } from "../src/switchboard/handoff.js";
+import { type GithubHandoff, MessageStore } from "../src/switchboard/store.js";
+import { WATCH_SCHEMA } from "../src/switchboard/watch-store.js";
 
 /** GitHub's data moving out of the bot's store into its extension (schema 50). */
 describe("the GitHub handoff", () => {

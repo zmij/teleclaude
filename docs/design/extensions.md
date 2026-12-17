@@ -6,7 +6,7 @@ here are the owner's, from the comments on #256. Builds on [Mini Apps](../apps.m
 [Roles](roles.md). The **bot config**, **central config** and the other words are used as defined in
 the [glossary](../glossary.md).
 
-An **extension** is code a bot's sidecar loads to add support for an outside service. The name keeps
+An **extension** is code a bot's switchboard loads to add support for an outside service. The name keeps
 it apart from the teleclaude plugin for Claude Code (the mod in `hooks/register.ts`), which the docs
 call "the plugin".
 
@@ -25,19 +25,19 @@ service. Everything that knows a particular service lives in an extension.
 ## What an extension is
 
 - **A very powerful Mini App.** An extension is code plus a manifest, like an app. Unlike an app, it
-  isn't a web page, and it reaches more of the sidecar: event sources, endpoints, app route types,
+  isn't a web page, and it reaches more of the switchboard: event sources, endpoints, app route types,
   storage, session tools, skills and commands for sessions, Telegram commands, a hook into spawning
   sessions, its config section, and its health and status (the [SDK surface](#the-sdk-surface)).
-- **Loaded into the sidecar process.** The sidecar imports the extension's module when it starts.
-  There is no separate extension process: no sidecar to a sidecar. An extension runs with the
-  sidecar's rights, like anything else the owner runs.
+- **Loaded into the switchboard process.** The switchboard imports the extension's module when it starts.
+  There is no separate extension process: no switchboard to a switchboard. An extension runs with the
+  switchboard's rights, like anything else the owner runs.
 - **Bundled.** The extensions teleclaude ships live in this repository under `extensions/`, and they
   are built and released together with teleclaude. The GitHub extension is `extensions/github/`.
 - **From anywhere on disk, later.** The design lets an extension load from any path the owner names.
   The first version loads only the bundled extensions.
 - **Turned on per bot.** A bot loads an extension only when its bot config turns that extension on.
   A bot that doesn't use GitHub loads none of the GitHub code.
-- **Opaque to the sidecar.** The sidecar knows nothing about what an extension does. It offers the
+- **Opaque to the switchboard.** The switchboard knows nothing about what an extension does. It offers the
   means, and the extension decides what goes through them.
 
 ## The SDK surface
@@ -51,7 +51,7 @@ parts follow.
 
 An extension registers **event sources**. Each one is a named stream of events from outside
 Telegram, such as GitHub's issues and pull requests. The extension produces the events by polling,
-from an endpoint, or by any other means. The sidecar routes them the same way it routes watches
+from an endpoint, or by any other means. The switchboard routes them the same way it routes watches
 today:
 
 - **Watched and routed:** an event source is a new kind of watch (`watch.<source>`) and a new kind
@@ -59,7 +59,7 @@ today:
   `deterministic`), and they name a session with `session:` or a role with `role:`, never both
   ([Routing](../routing.md#targets-which-session-answers)). A role's dispatch strategy picks the
   holder ([Roles](roles.md#dispatch-strategies)).
-- **The sidecar keeps the routing machinery:**
+- **The switchboard keeps the routing machinery:**
   - queueing while no session is attached, with the per-source cap and `stale-after`;
   - the backlog summary on attach;
   - topics and deterministic posts;
@@ -80,8 +80,8 @@ with the secret in its config section. The GitHub extension keeps today's path,
 
 An extension registers **extension tools** for sessions. Each has a name, a description and an input
 schema. A session attached to a bot that has the extension on sees them as MCP tools, alongside
-teleclaude's own. A call goes from the session's teleclaude plugin through ctl to the sidecar, and
-the sidecar hands it to the extension's handler.
+teleclaude's own. A call goes from the session's teleclaude plugin through ctl to the switchboard, and
+the switchboard hands it to the extension's handler.
 
 The session registers them when it attaches to the bot, not when it starts: the engine accepts a
 tool registered at any time after the session starts, and a name registered again is replaced.
@@ -111,18 +111,22 @@ An extension defines its own **commands**, on both sides:
   ([Commands](../commands.md)). They show in the bot's command menu while the extension is on, and
   the reserved names stay refused.
 - **Session:** subcommands of `/teleclaude` (for example `/teleclaude github ...`), which the
-  session's teleclaude plugin passes to the sidecar and the sidecar hands to the extension.
+  session's teleclaude plugin passes to the switchboard and the switchboard hands to the extension.
 
 ### Spawning sessions
 
 An extension may take part in **spawning** new sessions
 ([#266](https://github.com/zmij/teleclaude/issues/266)):
 
-- ask for a spawn, which the sidecar carries to a wrapper (only a wrapper spawns);
+- ask for a spawn, which the switchboard carries to a runner (only a runner spawns);
 - shape the spawn: for example, the GitHub extension asks for a new session in a new worktree of the
   repository, on a branch for an issue or a pull request.
 
-See [Spawning sessions](spawning.md).
+See [Spawning sessions](spawning.md). The worktree itself is made on the runner's host, by one of
+the extension's **runner parts** (`extensions/<name>/runner.ts`, bundled into the runner). The
+module described here is then the extension's **switchboard part**: its runner parts ask it for what only the
+switchboard has (issue and pull request lists), and it can call or notify them, over a two-way channel
+on the runners' links: see [Runner extensions](runner-extensions.md).
 
 ### Buttons
 
@@ -176,7 +180,9 @@ Later steps add:
 
 - **Calling an extension's methods.** An app's server-side handlers call methods an extension
   exposes. The board, for example, asks the GitHub extension for a token or a list of pull requests
-  instead of carrying GitHub code of its own.
+  instead of carrying GitHub code of its own. The extension's runner parts are the first callers,
+  through a two-way channel with the switchboard part
+  ([Runner extensions](runner-extensions.md#the-switchboard-part-and-its-runner-parts)).
 - **Following an extension's event sources.** An app's live events can follow an extension's event
   sources, so a page updates when, say, a pull request changes.
 
@@ -191,7 +197,7 @@ moved over once, the first time it loads.
 ### Its own config section
 
 An extension reads its own section of the bot config through the SDK, and it validates that section
-itself. The sidecar hands over the section and reports the extension's errors, so a bad section
+itself. The switchboard hands over the section and reports the extension's errors, so a bad section
 shows up the way a bad bot config does ([Configuration](../configuration.md#the-config-file)).
 
 ### Health and status
@@ -212,16 +218,16 @@ where they are today, with no migration: see [its README](../../extensions/githu
 
 ## How today's code maps onto it
 
-| Today                                                     | Becomes                                                            |
-| --------------------------------------------------------- | ------------------------------------------------------------------ |
-| `src/sidecar/watch-github.ts` (polling)                   | the extension's `github` event source                              |
-| `src/sidecar/watch.ts` (queue, routes, posts, topics)     | the core's generic watch routing, fed by event sources             |
-| `src/sidecar/webhook-server.ts`, `src/shared/webhooks.ts` | the core listener and endpoints; signature checks in the extension |
-| `src/sidecar/github-proxy.ts` (`github` route)            | the extension, behind the `github` app route type                  |
-| `src/sidecar/github-users.ts`, `github-user-store.ts`     | the extension, behind the `github-user` app route type             |
-| `src/sidecar/approve-buttons.ts`, `send`'s `approve`      | the extension's buttons and an extension tool                      |
-| `src/shared/github-access.ts`, the GitHub parts of config | the extension's config section                                     |
-| GitHub lines in `status`                                  | the extension's health and status                                  |
+| Today                                                         | Becomes                                                            |
+| ------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `src/switchboard/watch-github.ts` (polling)                   | the extension's `github` event source                              |
+| `src/switchboard/watch.ts` (queue, routes, posts, topics)     | the core's generic watch routing, fed by event sources             |
+| `src/switchboard/webhook-server.ts`, `src/shared/webhooks.ts` | the core listener and endpoints; signature checks in the extension |
+| `src/switchboard/github-proxy.ts` (`github` route)            | the extension, behind the `github` app route type                  |
+| `src/switchboard/github-users.ts`, `github-user-store.ts`     | the extension, behind the `github-user` app route type             |
+| `src/switchboard/approve-buttons.ts`, `send`'s `approve`      | the extension's buttons and an extension tool                      |
+| `src/shared/github-access.ts`, the GitHub parts of config     | the extension's config section                                     |
+| GitHub lines in `status`                                      | the extension's health and status                                  |
 
 ## GitHub: Apps and identity
 
@@ -246,7 +252,10 @@ How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as 
    (`bot.publicUrl`, `bot.config`), whether a calling session has the owner's rights
    (`Caller.owner`), an app's public URL (`AppInfo.url`), a file to the owner
    (`telegram.ownerFile`), and a document taken from the owner (`telegram.takeOwnerDocument`: the
-   sidecar deletes the owner's message at once, never stores it and never routes it to a session).
+   switchboard deletes the owner's message at once, never stores it and never routes it to a session).
+   The [`/github_app` form](github-app-form.md) added forms on the switchboard's form engine
+   (`forms.register`, as `/spawn` is), the bot's live apps (`apps.list`) and the owner's restart
+   (`bot.restart`, for a button the owner pressed).
 3. **Tokens for sessions.** An extension tool mints a short-lived installation token for the session
    that calls it, so a session can push and call the API without keys of its own, for example a
    session on another host over the SSH relay. The token covers the bot's repositories and

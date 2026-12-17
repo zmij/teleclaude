@@ -1,4 +1,4 @@
-// The bundled sidecar must still reach Telegram through grammY. Bundling once renamed the
+// The bundled switchboard must still reach Telegram through grammY. Bundling once renamed the
 // abort-controller shim's AbortSignal class (to AbortSignal2) when our own code used the global
 // AbortSignal, and node-fetch, which grammY uses, accepts a signal only by its constructor's name:
 // every Telegram call failed with "Network request for 'getMe' failed!". This bundles a small entry

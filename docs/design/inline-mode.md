@@ -11,7 +11,7 @@ sticker and photo stash; see [the guide](../inline.md)); `discovery: triage` to 
 In inline mode, a person types `@<bot> <query>` in **any** chat (a DM with a friend, a group the bot
 isn't in, a channel they post to). Telegram sends the bot an `inline_query`, the bot answers with a
 list of results, and the result the person taps is sent into that chat **by the person**, "via
-@bot". Today the sidecar recognises `inline_query` updates and files them as unhandled.
+@bot". Today the switchboard recognises `inline_query` updates and files them as unhandled.
 
 This document decides what teleclaude answers, to whom, how it is configured, how fast it must be,
 how it stays out of the way of ordinary mentions, what the session and code commands see, and the
@@ -50,7 +50,7 @@ queries"), and a model answering synchronously in the results list.
 | Switch buttons                            | `switch_inline_query`, `switch_inline_query_current_chat`, `switch_inline_query_chosen_chat` on our own messages put `@bot <query>` into an input field.                                                                                                                                                                                             |
 | **Setup: `setMySettings` (Bot API 10.5)** | The bot can **turn inline mode on itself**: `supports_inline_queries`, `inline_query_placeholder`, `inline_feedback_share_denominator` (1, 10, 100, 1000; 0 = off), `needs_inline_query_location`. BotFather's `/setinline`, `/setinlinefeedback` and `/setinlinegeo` do the same by hand.                                                           |
 
-**Decision: the bot's inline settings are set by the sidecar**, through `setMySettings`, not by
+**Decision: the bot's inline settings are set by the switchboard**, through `setMySettings`, not by
 hand in BotFather. Rejected: requiring BotFather (it was the only way before 10.5, and it drifts
 from what teleclaude believes). Two places set them:
 
@@ -72,7 +72,7 @@ from what teleclaude believes). Two places set them:
   (`inline_feedback_share_denominator`), when given, are applied at start-up and win over what
   `/inline` set. `/inline on|off` stays the switch.
 
-From phase 1 the sidecar adds `inline_query` and `chosen_inline_result` to `allowed_updates` when
+From phase 1 the switchboard adds `inline_query` and `chosen_inline_result` to `allowed_updates` when
 `inline:` is configured.
 
 ## 2. Access
@@ -137,7 +137,7 @@ inline:
     `url` button, thumbnail URL) and links. Deterministic.
   - **`apps`**: the results button that opens the app list in place, and/or results that post a
     share card with a link, chosen by `offer`. Section 3.2.
-  - **`stickers`**: `InlineQueryResultCachedSticker` from a pack the bot owns (the sidecar already
+  - **`stickers`**: `InlineQueryResultCachedSticker` from a pack the bot owns (the switchboard already
     knows its packs through the stickers service), optionally filtered by the argument against the
     stickers' emoji and keywords. Paginated with `next_offset` (50 per page).
   - **`command`**: a code command from `commands:` runs with a new invocation kind `inline`
@@ -148,8 +148,8 @@ inline:
 - **The project file** (`.claude/teleclaude.md`) **may not declare inline handlers.** Inline mode is
   bot-wide and reaches chats the bot can't see; a session-scoped handler that appears and disappears
   with attachment would change what strangers' chats receive. Rejected for now.
-- Settings files are read by every sidecar version on the machine, so `inline:` must only be added
-  after every sidecar reading that file runs a version that knows the key (the `direct-link` lesson).
+- Settings files are read by every switchboard version on the machine, so `inline:` must only be added
+  after every switchboard reading that file runs a version that knows the key (the `direct-link` lesson).
 
 ### 3.1 The empty query and the keyword menu
 
@@ -234,7 +234,7 @@ What Telegram allows here:
   the only edit is its `reply_markup`, through `inline_message_id`, which exists only if the
   message has an inline keyboard and arrives only with `chosen_inline_result` (feedback on).
 
-**How long /cat takes today** (tcldbot, 11 Dec 2026). The sidecar doesn't log run durations, so
+**How long /cat takes today** (tcldbot, 11 Dec 2026). The switchboard doesn't log run durations, so
 these are from the store and /cat's own state: from the `/cat` message (Telegram's date, whole
 seconds) to the time /cat marked that picture used. They include delivery of the update, starting
 the process, converting the picture, `addStickerToSet` and `sendSticker`.
@@ -275,7 +275,7 @@ our 2.5 s budget with any margin, and a refill run is far over it.
    Over the rate limit, the same with /cat's rate-limit joke.
 6. A refill (searching and downloading more pictures) never runs inside an `inline` run; it runs
    in the background, like /cat's own refills.
-7. Phase 2 also makes the sidecar log each command run's duration at info level, so these numbers
+7. Phase 2 also makes the switchboard log each command run's duration at info level, so these numbers
    can be measured properly rather than inferred.
 
 Rejected:
@@ -338,7 +338,7 @@ sent message has an inline keyboard. That is enough for a **deferred answer**:
    inline keyboard (one button, e.g. "⏳ working", so the message gets an `inline_message_id`).
 2. The person taps it; the message appears in their chat. With `feedback: 1`, the bot receives
    `chosen_inline_result` with the `inline_message_id`.
-3. The sidecar sends the question to the configured route (triage or the delegate) as untrusted data, marked as an inline question from that user, with the handler's
+3. The switchboard sends the question to the configured route (triage or the delegate) as untrusted data, marked as an inline question from that user, with the handler's
    `deadline`.
 4. The answer replaces the message text through `editMessageText(inline_message_id)`; the button is
    removed or becomes a link. On timeout or refusal, the text says so.

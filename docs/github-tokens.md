@@ -2,13 +2,13 @@
 
 Sessions attached to a bot can get GitHub tokens from it, so they can push and open pull requests
 without keys of their own. That includes sessions of other OS users through a
-[shared sidecar](multi-user-and-hosts.md) and sessions on other hosts over SSH. The bot's GitHub
+[shared switchboard](multi-user-and-hosts.md) and sessions on other hosts over SSH. The bot's GitHub
 extension hands them out in one of two ways:
 
 - **With GitHub Apps** (`extensions.github.apps`): an installation token of one of the bot's Apps,
   narrowed to that one repository, with every permission the installation grants. The extension
   mints it itself from the App's key. The session acts as the App's bot (`my-app[bot]`) on GitHub.
-  Tokens last an hour; the sidecar mints one per repository and hands it out until five minutes
+  Tokens last an hour; the switchboard mints one per repository and hands it out until five minutes
   before it expires.
 - **Without an App:** the bot's configured token (`token-file`, `token-env` or `token-command`), as
   it is. Whose token that is, teleclaude can't know: the session acts on GitHub as whoever it
@@ -35,19 +35,51 @@ Any session attached to the bot may get one; the only gates are who may attach a
 **The quick way: let the bot create it.** The bot's GitHub extension runs GitHub's manifest flow
 itself: it builds the App's manifest, you create the App on GitHub with one click, and the bot
 saves the App's key (mode 600), adds the App to the bot's `extensions.github.apps` in `config.yaml`
-(after a backup, keeping your comments) and sends you the install link. Start it as the owner:
+(after a backup, keeping your comments), with the repositories you picked, and offers to install
+it and to restart the switchboard. Start it as the owner:
 
-- in Telegram, in your private chat with the bot: `/github_app my-app` (add presets, `org:<org>`
-  or `mode:<mode>`; `/github_app` alone says how);
+- in Telegram, in your private chat with the bot: `/github_app`. It opens a form with every field
+  filled in (the name, the owner, the purpose, whom it is for, the repositories, the webhook, the
+  sign-in apps, how to create it), a button per field to change it, and **Create on GitHub**.
+  `/github_app my-app` fills the name (and more: `org:<org>`, presets,
+  `for:<profile>[/<creator>]`, `repo:<owner/name>`, and `mode:exposed|local|manual`: through the
+  bot, in a browser on its machine, or by hand), and goes straight to GitHub when everything is
+  clear;
 - in a session of yours: ask it to create the App (the `github_app_create` tool);
 - in a shell, in a session attached to the bot: `teleclaude github-app create --name=my-app
-  --bot=my_bot`.
+  --bot=my_bot` (with `--for=<profile>[/<creator>]` and `--repos=<owner/name,...>`).
 
-The bot needs the GitHub extension on (`extensions: { github: {} }` is enough to start). Then
-install the App where the bot tells you, list the repositories in `extensions.github.repos`, and
-restart the sidecar. The modes (a page the bot serves when it has a public URL, a local file and a
-127.0.0.1 listener, or, as a last resort, sending the bot the key), the permission presets and how
-the config is edited are in [the extension's README](../extensions/github/README.md#creating-an-app).
+The name is checked before you leave Telegram: GitHub's limits, the bot's config, and GitHub
+itself (another account's public App, or an account of that name). Another account's private App
+can't be seen from outside: if GitHub's page still refuses the name, press "GitHub said the name is
+taken", and the form comes back with the name marked and other names suggested.
+
+**Signed in to GitHub, as the right account.** GitHub's page creates the App for whoever is signed
+in there. The form says which account that should be: your login when you've
+[signed in to GitHub through the bot](apps.md#github-sign-in) (or typed it in the Owner field), or
+an admin of the organization you picked. With a public URL, **Open GitHub** opens a small page of
+the bot's that sends you on to your system browser, where you're usually signed in (Telegram's own
+browser usually isn't); **Copy the link** gives the link for any other browser. If GitHub sent you to
+sign in and came back without the form, **Open GitHub again**: the flow still waits. If the App was
+made for another account anyway, the bot says so and keeps it: use it, or delete it on GitHub and
+create it again.
+
+**For a sandbox.** "For" picks the bot, a sandbox profile or one of its creators
+([Creators and sandboxes](configuration.md#creators-and-sandboxes)). A profile or a creator gets
+the App as its `github-app`, and the repositories picked go to its `repos` as well as to the bot's
+`extensions.github.repos` (in the bot's settings file when `creators:` and `sandboxes:` are there).
+Unticking a repository that is already configured asks whether to remove it from the config too.
+
+**After it is created**, the progress message offers **Install on GitHub** (GitHub's install page,
+with your account and the repositories picked ticked where GitHub can tell them), **Done** (the bot
+asks GitHub where the App is installed, and names the repositories it isn't on; with the App's
+webhook it hears the installation by itself), and **Restart**, which restarts the switchboard so it
+loads the App.
+
+The bot needs the GitHub extension on (`extensions: { github: {} }` is enough to start). The modes
+(a page the bot serves when it has a public URL, a local file and a 127.0.0.1 listener, or, as a
+last resort, sending the bot the key), the permission presets and how the config is edited are in
+[the extension's README](../extensions/github/README.md#creating-an-app).
 
 **By hand:**
 
@@ -78,7 +110,7 @@ the config is edited are in [the extension's README](../extensions/github/README
    No `token-command` is needed: the extension mints the App's tokens itself. The same entry takes
    `client-id` and `client-secret-file` when people [sign in](apps.md#github-sign-in) through it.
 
-5. **Restart the sidecar.** `/teleclaude status` shows a line saying the sessions act as the App.
+5. **Restart the switchboard.** `/teleclaude status` shows a line saying the sessions act as the App.
 
 ## Using it in a session
 

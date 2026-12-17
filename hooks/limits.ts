@@ -1,6 +1,6 @@
 /**
  * Usage limits (#225, step 6): the session's reading as the plugin reports it
- * to the sidecar, made from the engine's `session.measure` windows and its
+ * to the switchboard, made from the engine's `session.measure` windows and its
  * `StopFailure` hook. Pure; the plugin sends the result with `ctl limits`.
  */
 

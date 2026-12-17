@@ -1,7 +1,7 @@
 # Command reference
 
 teleclaude's commands come in three sets: `/teleclaude` in Claude Code, the `teleclaude`
-executable in a terminal, and the bot's own Telegram commands, which the sidecar answers itself. Your own Telegram commands come from the config and
+executable in a terminal, and the bot's own Telegram commands, which the switchboard answers itself. Your own Telegram commands come from the config and
 from project files; see [Your own Telegram commands](#your-own-telegram-commands).
 
 ## In Claude Code: `/teleclaude`
@@ -14,14 +14,14 @@ from project files; see [Your own Telegram commands](#your-own-telegram-commands
 | `/teleclaude forget [bot]`                                   | Detach and drop this session's identity with the bot, and all it held                                        |
 | `/teleclaude status [bot]`                                   | The bot, its polling, the attached sessions, transcription                                                   |
 | `/teleclaude resume [bot]`                                   | Resume polling after another program took the bot                                                            |
-| `/teleclaude restart [bot]`                                  | Restart the bot's sidecar (a new build) and attach again                                                     |
+| `/teleclaude restart [bot]`                                  | Restart the bot's switchboard (a new build) and attach again                                                 |
 | `/teleclaude delegate [bot] [mode]`                          | Let triage or a helper agent handle routine messages ([Delegation](delegation.md))                           |
 | `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                                                                 |
 | `/teleclaude offline [bot] [hold\|front-desk\|default]`      | While this session is away: hold its messages, or give them to the front desk                                |
 | `/teleclaude role [add\|remove\|lead <role>] [bot]`          | This session's roles on the bot ([Routing](routing.md#roles)); a person's command                            |
 | `/teleclaude name [name] [bot]`                              | The name this session goes by (its topic follows); kept with its identity                                    |
 | `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows; this session's facts too when it is attached |
-| `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings                                                    |
+| `/teleclaude logs [bot]`                                     | The switchboard log of the last hour, and its latest warnings                                                |
 | `/teleclaude doctor [bot]`                                   | Check the setup, with a fix for each problem (every bot)                                                     |
 | `/teleclaude group <id or title> [bot]`                      | The bot's role and admin rights in a group, and its settings                                                 |
 | `/teleclaude transcription status\|install\|uninstall [bot]` | The voice transcription setup                                                                                |
@@ -29,7 +29,7 @@ from project files; see [Your own Telegram commands](#your-own-telegram-commands
 | `/teleclaude transcription download <model> [bot]`           | Download another model (switch with `transcribe.model`)                                                      |
 | `/teleclaude transcription remove-model <model> [bot]`       | Delete a downloaded model other than the configured one                                                      |
 | `/teleclaude bots`                                           | List the configured bots (names only) and the default                                                        |
-| `/teleclaude install-cli [remove]`                           | Put the `teleclaude` wrapper in `~/.local/bin` (or remove it)                                                |
+| `/teleclaude install-cli [remove]`                           | Put the `teleclaude` runner in `~/.local/bin` (or remove it)                                                 |
 | `/teleclaude help`                                           | A short usage summary                                                                                        |
 
 Without a bot name the commands use the project's bot (see
@@ -43,74 +43,147 @@ for `connect`, `disconnect`, `restart` and `status`.
 The plugin's executable (on `PATH` in Claude Code sessions; elsewhere after
 `/teleclaude install-cli`). `teleclaude --help` lists every option.
 
-| Command                                                      | What it does                                                                                                                        |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `teleclaude run [options] [-- <claude arguments>]`           | Run a headless session ([the wrapper](running-as-a-service.md#the-teleclaude-wrapper))                                              |
-| `teleclaude service install --config <file>`                 | Run the wrapper as a systemd user unit or launchd agent ([the short way](running-as-a-service.md#the-short-way-teleclaude-service)) |
-| `teleclaude service install --remote-control --dir <folder>` | The same for `claude remote-control`                                                                                                |
-| `teleclaude service list`                                    | The services it installed, with their state                                                                                         |
-| `teleclaude service status\|restart\|uninstall <name>`       | A service's state and last log lines, a graceful restart, or removing it (its logs stay)                                            |
-| `teleclaude service --help`                                  | The service commands and options (`--path`, `--dry-run`, ...)                                                                       |
-| `teleclaude proxy install\|login\|status\|uninstall`         | The Codex proxy for sessions with Codex models ([Codex models](codex.md))                                                           |
-| `teleclaude share <bot>` / `teleclaude join <bot>`           | Share a sidecar with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                       |
-| `teleclaude git-credential` / `teleclaude github-token`      | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                    |
+| Command                                                        | What it does                                                                                                                                                         |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `teleclaude run [options] [-- <claude arguments>]`             | Run a headless session ([the runner](running-as-a-service.md#the-teleclaude-runner))                                                                                 |
+| `teleclaude service install --config <file>`                   | Run the runner as a systemd user unit or launchd agent ([the short way](running-as-a-service.md#the-short-way-teleclaude-service))                                   |
+| `teleclaude service install --remote-control --dir <folder>`   | The same for `claude remote-control`                                                                                                                                 |
+| `teleclaude service list`                                      | The services it installed, with their state                                                                                                                          |
+| `teleclaude service status\|restart\|uninstall <name>`         | A service's state and last log lines, a graceful restart, or removing it (its logs stay)                                                                             |
+| `teleclaude service --help`                                    | The service commands and options (`--path`, `--dry-run`, ...)                                                                                                        |
+| `teleclaude proxy install\|login\|status\|uninstall`           | The Codex proxy for sessions with Codex models ([Codex models](codex.md))                                                                                            |
+| `teleclaude custodian status\|stop\|run`                       | The custodian of your plans for runner sessions ([credential custody](configuration.md#credential-custody))                                                          |
+| `teleclaude share <bot>` / `teleclaude join <bot>`             | Share a switchboard with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                                                    |
+| `teleclaude git-credential` / `teleclaude github-token`        | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                                                     |
+| `teleclaude github-app create\|status`                         | Create a GitHub App for the bot (`--for`, `--repos`), or ask how a flow went ([GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app))                     |
+| `teleclaude settings [save] --bot=<bot> [--yes]`               | The bot's runtime settings over its config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                                     |
+| `teleclaude migrate [--dry-run] [--no-stop] [<runner config>]` | Rewrite configs from before the switchboard and runner names, stop an old sidecar ([Troubleshooting](troubleshooting.md#after-the-rename-to-switchboard-and-runner)) |
 
 ## In Telegram: the bot's own commands
 
-The sidecar answers these itself, without involving a session. This is the canonical list. The
+The switchboard answers these itself, without involving a session. This is the canonical list. The
 config and a project file (the commands a session brings when it attaches) refuse these names (a
 project file that names one has none of its commands loaded).
 
-| Command                            | Who            | What it does                                                                                                               |
-| ---------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `/help`                            | anyone allowed | What the bot does and how to use it                                                                                        |
-| `/status`                          | anyone allowed | Whether a Claude session is connected, and which; in an away session's own topic, that it is offline                       |
-| `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)                          |
-| `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                 |
-| `/users`                           | you            | Who has access                                                                                                             |
-| `/info`                            | you            | The bot's settings and its rights in groups; in a session's own topic, that session's facts too                            |
-| `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                        |
-| `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                           |
-| `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk)) |
-| `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                |
-| `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                            |
-| `/handoff <to>`                    | you            | Hand what is held for an away session to another ([Routing](routing.md#offline-and-limited-sessions))                      |
-| `/spawn <name> [folder]`           | you            | Start a new session in a wrapper ([Running as a service](running-as-a-service.md#spawned-sessions))                        |
-| `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))      |
+| Command                            | Who            | What it does                                                                                                                                         |
+| ---------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/help`                            | anyone allowed | What the bot does and how to use it                                                                                                                  |
+| `/status`                          | anyone allowed | Whether a Claude session is connected, and which; in an away session's own topic, that it is offline                                                 |
+| `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)                                                    |
+| `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                                           |
+| `/users`                           | you            | Who has access                                                                                                                                       |
+| `/info`                            | you            | The bot's settings and its rights in groups; in a session's own topic, that session's facts too                                                      |
+| `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                                                  |
+| `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                                                     |
+| `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk))                           |
+| `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                                          |
+| `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                                                      |
+| `/handoff <to>`                    | you            | Hand an away session's queue to another session  ([Routing](routing.md#offline-and-limited-sessions))                                                |
+| `/spawn [<name> [folder]]`         | you            | Start a new session in a runner, through a pre-filled form ([Running as a service](running-as-a-service.md#spawned-sessions))                        |
+| `/github_app [<name> ...]`         | you            | Create a GitHub App for the bot, through a pre-filled form (the GitHub extension; [GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app)) |
+| `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))                                |
+| `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                  |
 
 The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`
-(or `<from> -> <to>` for names with spaces). `/spawn` in a wrapped session's own topic goes to that
-session's wrapper; elsewhere to the only wrapper running, and with several it is refused. Its
-folder is a new one under the wrapper's spawn root when left out, `.` for the wrapper's own, or an
-absolute path; lines after the first are the new session's first message. The bot then asks how
-long it lives (persistent or transient, the wrapper's `spawn.default` marked); your press starts it.
+(or `<from> -> <to>` for names with spaces). `/spawn` opens a form with every field of the new session filled in
+(runner, folder, session, lifetime, roles, first message, name, model), a button per field to
+change it; in a runner session's own topic that session's runner is chosen. `/spawn <name>
+[folder]` with a clear request (the folder a new one when left out, `.` for the runner's own, or an
+absolute path) only asks how long it lives; otherwise it opens the form with a note on what needs
+you. Lines after the first are the new session's first message.
+
+`/github_app` (the GitHub extension's) opens a form with every field of the new GitHub App filled
+in: its name (checked before you leave Telegram), its owner, its purpose, whom it is for (the bot,
+a sandbox profile or a creator), the repositories, the webhook, the sign-in apps and the mode. Its
+action takes you to GitHub, then shows the App created, a button to install it with the
+repositories ticked, Done to see where it was installed, and a restart to load it.
+`/github_app <name> [preset ...] [org:<org>] [mode:<mode>] [apps:<id>,...] [for:<profile>[/<creator>]]
+[repo:<owner/name> ...]` fills the fields, and goes straight to GitHub when all of them are clear.
 
 `/budget_alert on` tells you in your private chat when an account's usage window (five hours,
 week, a model's week) reaches warning, and again at critical: the level Claude's `/usage` gives,
 else 75% and 90%. Each account, window and level is told once, until the window resets or its
-level drops below it, also across sidecar restarts. It is off by default and kept in the bot's store. (Telegram allows only
-letters, digits and `_` in command names, hence the underscore.)
+level drops below it, also across switchboard restarts. It is off by default (the config's
+`budget-alert`); your choice is kept in the bot's store and wins over the config until
+`/settings save` writes it there. (Telegram allows only letters, digits and `_` in command names,
+hence the underscore.)
 
-Under the [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper), these are the
-wrapper's, in the wrapped session's own chat or topic, and never reach the model (elsewhere they
+`/settings` lists the bot's runtime settings (changed by a tool or a command, kept in its store)
+that override its config, next to what the config says; `/settings save` asks with a Save button,
+then writes them into the config (a backup first, comments kept) and clears them from the store,
+so the config alone decides. See [Saving runtime settings](configuration.md#saving-runtime-settings).
+
+Under the [runner](running-as-a-service.md#the-teleclaude-runner), these are the
+runner's, in the runner session's own chat or topic, and never reach the model (elsewhere they
 are ordinary commands):
 
-| Command                                           | What it does                                                                                     |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `/stop`                                           | Interrupt the current turn                                                                       |
-| `/reload_plugins` (or `/reload-plugins`)          | Reload the session's plugins: Claude Code's own command, after the current turn                  |
-| `/reload_skills` (or `/reload-skills`)            | Reload its skills, the same way                                                                  |
-| `/plugin` (or `/plugins`)                         | The plugins as a menu: each one's page has Update, Enable or Disable, Uninstall, Reload and Back |
-| `/plugin list`                                    | The installed plugins as text                                                                    |
-| `/plugin update [name\|all]`                      | Update the marketplaces, then the plugin (or all of them); then offer to reload                  |
-| `/plugin enable <name>`, `/plugin disable <name>` | Enable or disable an installed plugin; then offer to reload                                      |
+| Command                                                       | What it does                                                                                                                                                     |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/stop`                                                       | Interrupt the current turn                                                                                                                                       |
+| `/reload_plugins` (or `/reload-plugins`)                      | Reload the session's plugins: Claude Code's own command, after the current turn                                                                                  |
+| `/reload_skills` (or `/reload-skills`)                        | Reload its skills, the same way                                                                                                                                  |
+| `/plugin` (or `/plugins`)                                     | The plugins as a menu: each one's page has Update, Enable or Disable, Uninstall, Reload and Back; Marketplaces browses each marketplace's plugins to install one |
+| `/plugin list`                                                | The installed plugins as text                                                                                                                                    |
+| `/plugin update [name\|all]`                                  | Update the marketplaces, then the plugin (or all of them); then offer to reload                                                                                  |
+| `/plugin enable <name>`, `/plugin disable <name>`             | Enable or disable an installed plugin; then offer to reload                                                                                                      |
+| `/plugin search <words>`                                      | The menu at the marketplaces' plugins that match, to install one                                                                                                 |
+| `/plugin install <name[@marketplace]> [user\|project\|local]` | Install a plugin a marketplace offers (for you, `user`, unless a scope is named); then offer to reload                                                           |
+| `/plugin marketplace [list]`                                  | The marketplaces as text                                                                                                                                         |
+| `/plugin marketplace add <owner/repo\|url\|path>`             | Add a marketplace                                                                                                                                                |
+| `/plugin marketplace remove <name>`                           | Remove a marketplace (its plugins lose their source); then offer to reload                                                                                       |
+| `/plugin marketplace update [name\|all]`                      | Update one marketplace, or all of them                                                                                                                           |
+
+While a runner runs, the bot's `/` menu in your private chat lists `/plugin`, `/reload_plugins`
+and `/reload_skills` (after the other commands, and never in place of one of the same name); they
+leave the menu when no runner runs. The menu is the chat's, so they show in every topic of it, but
+only the runner session's topic takes them.
+
+#### Claude Code's commands and skills (`/h_`)
+
+In the runner session's own chat or topic, `/h_<name> [args]` is Claude Code's own command or the
+session's skill `<name>`, written to the session as `/<name> [args]`: `/h_compact` is `/compact`,
+`/h_teleclaude_telegram` is `/teleclaude:telegram`. The prefix keeps them apart from the bot's
+commands and the runner's. Telegram takes only `a-z`, `0-9` and `_` in a command, at most 32
+characters, so a name is lowercased and anything else (`-`, `:`) becomes `_`.
+
+- The `/` menu lists the ones the runner config's `commands.menu` names, in its order, after
+  the other commands, with their descriptions, while the runner runs
+  ([configuration](configuration.md#claude-codes-commands-in-the-menu)). Without a list it lists
+  none; every one still works typed.
+- A name too long to fit (over 30 characters), or one two of the session's commands share
+  (`my-skill` and `my_skill`), is never listed; typed, the shared one says which commands it could
+  be, and you send the one you mean as it is. Telegram's menu holds 100 commands: when they don't
+  all fit, the last `/h_` ones are left out, and still work typed.
+- Where the runner handles a command itself, its `/h_` twin is not listed, and typed it does what
+  the runner's does: `/h_reload_plugins` is `/reload_plugins`, `/h_plugin list` is `/plugin list`.
+- A name the session doesn't have gets a short answer and doesn't reach the session.
+- A plain `/<name>` still goes to the session as before.
 
 The menu is one message, edited as you move through it; its buttons are yours only, and a plugin's
-uninstall asks first. teleclaude itself is never disabled or uninstalled from there (that would cut
-the chat off), and Claude Code's own plugins are listed but not updated or removed. An update never
-accepts a changed marketplace install command for you: it fails with the CLI's reason, to be
-confirmed in a terminal.
+uninstall and a marketplace's removal ask first. Marketplaces lists the marketplaces with how many
+plugins each offers that aren't installed; a marketplace's page browses them eight at a time, the
+most installed first, and a plugin's page shows its description and installs it for you (`user`),
+for the project (`project`, in its `.claude/settings.json`) or only for you in the project
+(`local`). teleclaude itself is never disabled or uninstalled from there, nor its marketplace
+removed (that could cut the chat off), and Claude Code's own plugins are listed but not updated or
+removed.
+
+When a plugin's marketplace declares a command that installs it (or fetches it), the menu shows
+you that exact command, as Claude Code reports it, with Accept and install and Cancel. Only your
+press accepts it, and only that command: if the marketplace changes it before you press, nothing
+runs and the new command is shown instead. An update never accepts a changed command for you: it
+fails with the CLI's reason, to be confirmed in a terminal.
+
+After an install, the menu asks for the plugin's options (its `userConfig`) that aren't set, one at
+a time: its description, what it takes and its default, with buttons for its choices, its default
+and Skip (not for a required one). Send any other value as a message. A secret's message (an option
+marked `sensitive`) is deleted from the chat at once and from the bot's history; only Claude Code
+gets it, which keeps it in its secure storage, and the session never sees it. Each option waits ten
+minutes for its answer; then the asking stops (the options after it too), and the menu says which
+are left unset: the plugin's Options button sets them later. Any other button stops it as well;
+after that your messages go to the session again. A plugin's page has Options to see what each is set to (a secret only as set) and change
+one. Options apply once the session's plugins are reloaded.
 
 ## Your own Telegram commands
 
@@ -118,7 +191,7 @@ Commands for the bot's menu come from `commands:` in the config and from the
 [project file](delegation.md#the-project-file) of each attached session. `/start` is always in the
 menu. Each command is answered in one of three ways:
 
-- **By the sidecar,** from the config: a fixed `response` (and/or a `photo`), an entry link to a
+- **By the switchboard,** from the config: a fixed `response` (and/or a `photo`), an entry link to a
   Mini App (`app:`), or a program of yours (`handler:`; see
   [Commands handled by code](commands.md)). No session is involved.
 - **By a session,** for everything else: it reaches a session marked as a Telegram command (never
@@ -131,7 +204,7 @@ The configuration is in [Telegram commands](configuration.md#telegram-commands).
    `.claude/teleclaude.md`. A command a session answers goes to the front desk unless it is typed
    in a session's topic or replies to a session's message, also when a project file declared it:
    give it `session:` (or `role:`) to send it to a particular session from anywhere.
-2. Make it take effect: restart the sidecar (`/teleclaude restart`) after changing the config; run
+2. Make it take effect: restart the switchboard (`/teleclaude restart`) after changing the config; run
    `/teleclaude connect` again in the session after changing the project file.
 3. Check the bot's menu in Telegram, and `/teleclaude status`.
 4. For a command a session answers, tell that session what it means (see

@@ -28,23 +28,23 @@ telegram:
         retention: forever # not delivered; only kept, and findable by tag
 ```
 
-| Key                  | Meaning                                                                                                                                                                               | Default             |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `route`              | Where tagged messages go: `agent`, `delegate` or `triage` ([routes](#routes)). Without it, tagged messages are only kept.                                                             | none                |
-| `instructions`       | For `triage` and `delegate`: what the helper may handle for this tag.                                                                                                                 | a generic note      |
-| `instructions-file`  | Instead of `instructions`: a file holding them, read when the sidecar starts; relative to a [settings file](delegation.md#keeping-settings-in-a-repository). Not from `tag_watch`.    | none                |
-| `model`              | For `triage` and `delegate`: the helper's model.                                                                                                                                      | `haiku`             |
-| `triage`, `delegate` | Instead of the flat `instructions` and `model`: each helper's own definition (`instructions` or `instructions-file`, `model`), so switching `route` picks the right one. Config only. | none                |
-| `stranger`           | Where tagged messages from [people without access](#people-without-access) go: `off`, or `{ route: triage, ... }`. Config only.                                                       | none (only kept)    |
-| `actions`            | What the sidecar itself does with a tagged message: [move it into a topic](#moving-tagged-messages-into-a-topic). Config only; needs `chats`.                                         | none                |
-| `from`               | `all`: everyone's messages, as data unless the sender has access. `allowed`: only people with access.                                                                                 | `all`               |
-| `chats`              | Only messages in these chats (numeric ids; see `contacts` or `/teleclaude info`).                                                                                                     | every chat          |
-| `retention`          | How long tagged messages are kept: `12h`, `30d`, `2w`, `3m` (months), `1y`, or `forever`.                                                                                             | the bot's retention |
-| `priority`           | Which tag decides when a message carries several: the highest priority, then the first in config order.                                                                               | `0`                 |
+| Key                  | Meaning                                                                                                                                                                                | Default             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `route`              | Where tagged messages go: `agent`, `delegate` or `triage` ([routes](#routes)). Without it, tagged messages are only kept.                                                              | none                |
+| `instructions`       | For `triage` and `delegate`: what the helper may handle for this tag.                                                                                                                  | a generic note      |
+| `instructions-file`  | Instead of `instructions`: a file holding them, read when the switchboard starts; relative to a [settings file](delegation.md#keeping-settings-in-a-repository). Not from `tag_watch`. | none                |
+| `model`              | For `triage` and `delegate`: the helper's model.                                                                                                                                       | `haiku`             |
+| `triage`, `delegate` | Instead of the flat `instructions` and `model`: each helper's own definition (`instructions` or `instructions-file`, `model`), so switching `route` picks the right one. Config only.  | none                |
+| `stranger`           | Where tagged messages from [people without access](#people-without-access) go: `off`, or `{ route: triage, ... }`. Config only.                                                        | none (only kept)    |
+| `actions`            | What the switchboard itself does with a tagged message: [move it into a topic](#moving-tagged-messages-into-a-topic). Config only; needs `chats`.                                      | none                |
+| `from`               | `all`: everyone's messages, as data unless the sender has access. `allowed`: only people with access.                                                                                  | `all`               |
+| `chats`              | Only messages in these chats (numeric ids; see `contacts` or `/teleclaude info`).                                                                                                      | every chat          |
+| `retention`          | How long tagged messages are kept: `12h`, `30d`, `2w`, `3m` (months), `1y`, or `forever`.                                                                                              | the bot's retention |
+| `priority`           | Which tag decides when a message carries several: the highest priority, then the first in config order.                                                                                | `0`                 |
 
 The tag is written with or without `#`, in any case: tags match exactly and case-insensitively
 (`#Bug` and `#bug` are the same tag, `#bugs` is another). An invalid entry is a configuration
-error that names the key. The routes are the [shared vocabulary](delegation.md#routes) every routing
+error that names the key. The answer modes are the [shared vocabulary](delegation.md#answer-modes) every routing
 setting uses; the older `to:` (`session`, `agent`, `triage`) is an error that names its route
 (`to: session is now route: agent`, `to: agent is now route: delegate`).
 
@@ -145,7 +145,7 @@ tag to another `route` (with new instructions or model), and `reset` goes back t
 session cannot set `stranger`, `actions` or an `instructions-file`: those keep the config's.
 Changes override the config, tag by tag, while the session is attached, and the tag's messages
 go to that session (or the one its `session` names). They belong to the session's identity: the
-plugin sends them again after a sidecar restart, and the bot's store keeps a copy, so the session
+plugin sends them again after a switchboard restart, and the bot's store keeps a copy, so the session
 gets them back when it attaches again, also after its own restart. When two sessions change the
 same tag, the later change wins. `/teleclaude disconnect`, `forget` or `reset` drops them.
 `/teleclaude status` lists the watched tags in force and says which session changed them. See

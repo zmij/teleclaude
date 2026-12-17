@@ -1,0 +1,7 @@
+# The runner's config inside the container (mounted at /etc/teleclaude/runner.yaml).
+sandbox: playground # the profile it hosts
+bot: my_bot
+socket: /run/teleclaude/playground.sock # the profile's socket, mounted from the host
+workspace: /workspace # a folder per creator under it
+# creator: 2001 # or --creator: run only this creator's session (compose.yaml passes it)
+# contents: /srv/settings/.teleclaude/contents # work in worktrees of a shared contents checkout

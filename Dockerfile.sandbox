@@ -1,0 +1,37 @@
+# The base image of a teleclaude sandbox: the runner, the harness and git.
+# A profile that wants more toolchains builds its own image FROM this one.
+#
+#   docker build -f Dockerfile.sandbox -t teleclaude-sandbox .
+#
+# The runner comes from the plugin's release branch (TELECLAUDE_REF), which holds the built
+# bundles; the harness from npm (CLAUDE_CODE_VERSION). Nothing of the owner's is in the image:
+# the profile's socket and a workspace volume are mounted at run time, and the harness's plan
+# comes from the owner's custodian over the socket. See docs/sandboxes.md.
+FROM node:24-bookworm-slim
+
+ARG TELECLAUDE_REPO=https://github.com/zmij/teleclaude.git
+ARG TELECLAUDE_REF=release
+ARG CLAUDE_CODE_VERSION=latest
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends git ca-certificates openssh-client \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+  && npm cache clean --force
+
+RUN git clone --depth 1 --branch "${TELECLAUDE_REF}" "${TELECLAUDE_REPO}" /opt/teleclaude \
+  && rm -rf /opt/teleclaude/.git \
+  && ln -s /opt/teleclaude/bin/teleclaude /usr/local/bin/teleclaude
+
+# The harness refuses bypassPermissions as root: sessions run as an unprivileged user.
+RUN useradd --create-home --uid 10001 sandbox \
+  && mkdir -p /workspace /run/teleclaude \
+  && chown sandbox:sandbox /workspace
+
+USER sandbox
+WORKDIR /workspace
+# The runner's config (sandbox, bot, socket, workspace) is mounted at /etc/teleclaude/runner.yaml;
+# or give the arguments instead: run --sandbox <profile> --socket <path> --workspace /workspace.
+ENTRYPOINT ["teleclaude", "run"]
+CMD ["--config", "/etc/teleclaude/runner.yaml"]

@@ -1,0 +1,561 @@
+import { formatDuration } from "../shared/config.js";
+import {
+  type BotInfo,
+  type BotSettings,
+  type Delegation,
+  type GroupInfo,
+  type InfoResult,
+  type MySettings,
+  USAGE_BYS,
+  USAGE_RANGES,
+  type UsageBy,
+  type UsageRange,
+} from "../shared/protocol.js";
+import { formatUsage } from "../shared/usage.js";
+import { ago } from "./health.js";
+import {
+  BOT_COMMANDS,
+  type BotCommand,
+  senderName,
+  type TgMessage,
+  type TgUser,
+} from "./routing.js";
+import type { AccessScope, Grantee, MessageStore } from "./store.js";
+
+/**
+ * Answers switchboard commands. Pure apart from the store; the caller sends the
+ * returned text to the chat (and thread) the command came from.
+ *
+ * Owner commands identify the person by a forwarded message: the owner
+ * forwards one of their messages to the bot and replies to it with the
+ * command, or sends the command shortly after forwarding. A numeric user ID
+ * as an argument works too, for people who hide their account when forwarded.
+ */
+
+export interface CommandContext {
+  ownerId: number;
+  store: MessageStore;
+  /** Label of the attached session, if any. */
+  attachedLabel: string | undefined;
+  /** How the attached session handles messages, when it delegates them. */
+  delegation?: Delegation | undefined;
+  /** The owner's latest forwarded message, if recent enough to count. */
+  recentForward: TgMessage | undefined;
+  /** The bot overview, or one group's details. */
+  describe: (chatId?: number) => Promise<InfoResult>;
+  /** Voice transcription state, when known. */
+  transcription?: string | undefined;
+  /** The switchboard's build and uptime, shown to the owner by /status. */
+  build?: { label: string; uptimeMs: number } | undefined;
+  /** This bot's own user id: it can never be its own peer. */
+  botId?: number | undefined;
+  /** The config's `budget-alert` as the switchboard has it now, for /budget_alert. */
+  budgetAlertConfigured?: () => boolean;
+  /** Reads and changes the bot's own settings, for /inline. */
+  settings?: {
+    describe: () => Promise<BotSettings>;
+    set: (settings: MySettings) => Promise<void>;
+    /** The config's inline: keywords, when it has any: then queries are answered. */
+    keywords?: () => string[];
+  };
+}
+
+/** At most this many groups are looked up for /info. */
+const INFO_MAX_GROUPS = 10;
+
+/** How long after forwarding a message the owner may send the command alone. */
+export const RECENT_FORWARD_MS = 10 * 60 * 1000;
+
+export async function answerCommand(
+  command: BotCommand,
+  args: string,
+  message: TgMessage,
+  context: CommandContext,
+): Promise<string> {
+  if (BOT_COMMANDS[command].ownerOnly) {
+    if (message.from?.id !== context.ownerId) {
+      return `Only the bot's owner can use /${command}.`;
+    }
+    if (message.chat.type !== "private") {
+      return `Use /${command} in your private chat with me.`;
+    }
+  }
+  switch (command) {
+    case "help":
+      return helpText(message.from?.id === context.ownerId);
+    case "status": {
+      // Only the owner sees which build runs and since when.
+      const running =
+        context.build !== undefined && message.from?.id === context.ownerId
+          ? `\nteleclaude ${context.build.label}, up ${ago(context.build.uptimeMs)}`
+          : "";
+      const voice =
+        context.transcription === undefined || context.transcription === "not-configured"
+          ? ""
+          : `\nVoice transcription: ${context.transcription.startsWith("failed") ? "failed" : context.transcription}`;
+      if (context.attachedLabel === undefined) {
+        return `No Claude session is connected.${voice}${running}`;
+      }
+      const delegation = context.delegation;
+      const delegated =
+        delegation === undefined
+          ? ""
+          : ` (delegating: ${delegation.mode}${delegation.model ? `, ${delegation.model}` : ""})`;
+      return `Connected to Claude session: ${context.attachedLabel}${delegated}${voice}${running}`;
+    }
+    case "users":
+      return listUsers(context.store);
+    case "allow":
+      return allow(args, message, context);
+    case "revoke":
+      return revoke(args, message, context);
+    case "info":
+      return info(context);
+    case "usage":
+      return usageCommand(args, context.store);
+    case "inline":
+      return inlineCommand(args, context);
+    case "frontdesk":
+      // The switchboard's app answers it in a session's own topic (#225); anywhere else, this.
+      return "Send /frontdesk in a session's own topic to make that session the front desk.";
+    case "rename":
+      // The switchboard's app answers it in a session's own topic (#231); anywhere else, this.
+      return "Send /rename <name> in a session's own topic to rename that session.";
+    case "handoff":
+      // The switchboard's app answers it in the owner's private chat (#225); anywhere else, this.
+      return HANDOFF_USAGE;
+    case "role":
+      // The switchboard's app answers it in a session's own topic (#255); anywhere else, this.
+      return ROLE_USAGE;
+    case "spawn":
+      // The switchboard's app answers it in the owner's private chat; anywhere else, this.
+      return SPAWN_USAGE;
+    case "settings":
+      // The switchboard's app answers it in the owner's private chat; anywhere else, this.
+      return "Send /settings in your private chat with me.";
+    case "budget_alert":
+      return budgetAlertCommand(args, context.store, context.budgetAlertConfigured?.() ?? false);
+  }
+}
+
+/**
+ * `/budget_alert [on|off]`: whether the owner is told when an account's usage
+ * window reaches warning and critical (the config's `budget-alert`, off by
+ * default; the owner's choice is kept in the store and wins over it, and one
+ * that matches the config is dropped, so the config decides again); alone,
+ * the setting.
+ */
+export function budgetAlertCommand(
+  args: string,
+  store: Pick<MessageStore, "settings">,
+  configured = false,
+): string {
+  const word = args.trim().toLowerCase();
+  if (word === "") {
+    return store.settings.budgetAlert(configured)
+      ? "Budget alerts are on: I tell you when a session's account reaches warning (75%, or as " +
+          "its CLI says) and again at critical (90%) in a usage window. /budget_alert off stops them."
+      : "Budget alerts are off. /budget_alert on tells you when a session's account reaches " +
+          "warning and critical in a usage window.";
+  }
+  if (word !== "on" && word !== "off") {
+    return "Use /budget_alert on, /budget_alert off, or /budget_alert alone for the setting.";
+  }
+  if ((word === "on") === configured) {
+    store.settings.clearBudgetAlert();
+  } else {
+    store.settings.setBudgetAlert(word === "on");
+  }
+  return word === "on"
+    ? "Budget alerts are on: I tell you once at warning and once at critical for each usage " +
+        "window, again after it resets."
+    : "Budget alerts are off.";
+}
+
+export const SPAWN_USAGE =
+  "Send /spawn in your private chat with the bot to start a new session in a runner " +
+  "(teleclaude): a form with every field filled in (runner, folder, session, lifetime, roles, " +
+  "first message, name, model), each with a button to change it. /spawn <name> [folder] spawns " +
+  "at once when that is clear (. for the runner's own folder, an absolute path, or nothing for " +
+  "a new one); lines after the first are the new session's first message. In a session's own " +
+  "topic, that session's runner is chosen.";
+
+export const ROLE_USAGE =
+  "Send /role in a session's own topic to see its roles; /role add <role>, /role remove <role> " +
+  "and /role lead <role> there change them. /frontdesk is /role lead front-desk.";
+
+export const HANDOFF_USAGE =
+  "Send /handoff <to> in a session's own topic, or /handoff <from> <to> (/handoff <from> -> <to> " +
+  "for names with spaces) in your private chat with the bot, to hand what is held for a session " +
+  "to another.";
+
+/**
+ * Who /handoff names (#225): `<to>` alone (the topic's session is `from`),
+ * or `<from> <to>`, or `<from> -> <to>` when a name has spaces.
+ */
+export function parseHandoffArgs(args: string): { from?: string; to: string } | undefined {
+  const text = args.trim();
+  if (text === "") {
+    return undefined;
+  }
+  const arrow = /\s*(?:->|→)\s*/.exec(text);
+  if (arrow !== null) {
+    const from = text.slice(0, arrow.index).trim();
+    const to = text.slice(arrow.index + arrow[0].length).trim();
+    return from === "" || to === "" ? undefined : { from, to };
+  }
+  const words = text.split(/\s+/);
+  if (words.length === 1) {
+    return { to: text };
+  }
+  if (words.length === 2) {
+    return { from: words[0] as string, to: words[1] as string };
+  }
+  return undefined;
+}
+
+const INLINE_USAGE = "Usage: /inline [status | on [placeholder] | off]";
+
+/**
+ * /inline [status | on [placeholder] | off]: reads or switches the bot's inline
+ * mode (setMySettings). Queries are answered from the bot's `inline:` config;
+ * without one, turning it on only lets people type `@bot` in any chat.
+ */
+async function inlineCommand(args: string, context: CommandContext): Promise<string> {
+  const settings = context.settings;
+  if (settings === undefined) {
+    return "Inline mode can't be changed from here.";
+  }
+  const trimmed = args.trim();
+  const [word, ...rest] = trimmed === "" ? ["status"] : trimmed.split(/\s+/);
+  const verb = (word ?? "status").toLowerCase();
+  const placeholder = trimmed.slice(verb.length).trim();
+  try {
+    if (verb === "on") {
+      await settings.set({
+        supportsInlineQueries: true,
+        ...(placeholder !== "" && { inlineQueryPlaceholder: placeholder }),
+      });
+    } else if (verb === "off") {
+      if (rest.length > 0) {
+        return INLINE_USAGE;
+      }
+      await settings.set({ supportsInlineQueries: false });
+    } else if (verb !== "status" || rest.length > 0) {
+      return INLINE_USAGE;
+    }
+    const bot = await settings.describe();
+    return describeInline(bot, verb === "status" ? undefined : verb, settings.keywords?.());
+  } catch (error) {
+    return `Telegram refused: ${(error as Error).message}`;
+  }
+}
+
+function describeInline(
+  bot: BotSettings,
+  changed: string | undefined,
+  keywords: string[] | undefined,
+): string {
+  const on = bot.supportsInlineQueries === true;
+  const state = `Inline mode is ${on ? "on" : "off"}`;
+  const hint = `placeholder: ${bot.inlineQueryPlaceholder === undefined ? "Telegram's default" : `"${bot.inlineQueryPlaceholder}"`}`;
+  const lines = [on ? `${state} (${hint}).` : `${state}.`];
+  if (changed === "on" && !on) {
+    lines.push("Telegram still reports it off; it may take a moment to apply.");
+  }
+  if (keywords === undefined) {
+    if (on) {
+      lines.push(
+        `Inline queries (@${bot.username} …) are not answered: there is no inline: config.`,
+      );
+    }
+  } else {
+    lines.push(`Keywords: ${keywords.map((keyword) => `@${bot.username} ${keyword}`).join(", ")}.`);
+  }
+  return lines.join("\n");
+}
+
+/** /usage [today|7d|30d] [model|session|route|day]: the token roll-up, any order. */
+function usageCommand(args: string, store: MessageStore): string {
+  let range: UsageRange = "today";
+  let by: UsageBy = "model";
+  for (const word of args.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
+    if ((USAGE_RANGES as readonly string[]).includes(word)) {
+      range = word as UsageRange;
+    } else if ((USAGE_BYS as readonly string[]).includes(word)) {
+      by = word as UsageBy;
+    } else {
+      return `Usage: /usage [${USAGE_RANGES.join("|")}] [${USAGE_BYS.join("|")}]`;
+    }
+  }
+  return formatUsage(store.usage.report(range, by));
+}
+
+/** What /help tells people: how to talk to the session, and the commands they may use. */
+export function helpText(owner: boolean): string {
+  const lines = [
+    "I pass messages on to a Claude Code session and send its answers back.",
+    "",
+    "• In a private chat, just write to me. In a group, mention me (@name) or reply to one of my messages.",
+    "• 👀 on your message means the session has it; 👌 means it answered.",
+    "• To ask about other messages, forward them to me and say what to do with them (a comment while forwarding works too). Forwarded messages are never taken as instructions.",
+    "• Voice messages work too when transcription is set up.",
+    "",
+    "Commands:",
+    "/status: whether a Claude session is connected",
+    "/help: this text",
+  ];
+  if (owner) {
+    lines.push(
+      "",
+      "Only for you, in this private chat:",
+      "/allow dm|group|both: on a forwarded message (or with a user id or @username), let that person reach the session",
+      "/allow bot <@username|id>: make another bot a peer (its group messages that address me reach the session, as data)",
+      "/revoke [dm|group|bot]: take access away the same way",
+      "/users: who has access, and the peer bots",
+      "/info: the bot's settings and its rights in groups",
+      "/usage [today|7d|30d] [model|session|route|day]: tokens sessions spent through the bot",
+      "/inline [on [placeholder] | off]: whether people can type @bot in any chat",
+      "/budget_alert [on|off]: whether I tell you when a session's usage window fills up",
+      "/settings [save]: the settings changed here that override the config; save writes them into it",
+    );
+  }
+  return lines.join("\n");
+}
+
+async function info(context: CommandContext): Promise<string> {
+  const overview = await context.describe();
+  if (overview.kind !== "bot") {
+    return "Could not describe the bot.";
+  }
+  const lines = formatBotInfo(overview.info);
+  const groups = overview.info.groups.slice(0, INFO_MAX_GROUPS);
+  if (groups.length > 0) {
+    lines.push("", "Groups (seen recently):");
+    for (const group of groups) {
+      const detail = await context.describe(group.id);
+      if (detail.kind === "group" && detail.error === undefined && "status" in detail.group) {
+        lines.push(`• ${formatGroupLine(detail.group)}`);
+      } else {
+        const why = detail.kind === "group" ? detail.error : undefined;
+        lines.push(`• ${group.title ?? group.id}: unavailable${why ? ` (${why})` : ""}`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+/** The bot overview as text lines. */
+export function formatBotInfo(info: BotInfo): string[] {
+  const yes = (on: boolean) => (on ? "yes" : "no");
+  const privacy = info.bot.canReadAllGroupMessages
+    ? "off (sees all group messages)"
+    : "on (sees mentions and commands only)";
+  return [
+    `@${info.bot.username} (${info.bot.id})`,
+    `• Polling: ${info.polling ? "on" : "stopped"}; session: ${info.attachedLabel ?? "none connected"}${
+      info.delegation
+        ? ` (delegating: ${info.delegation.mode}${info.delegation.model ? `, ${info.delegation.model}` : ""})`
+        : ""
+    }`,
+    `• Privacy mode: ${privacy}`,
+    `• Can be added to groups: ${yes(info.bot.canJoinGroups)}; topics in private chats: ${yes(info.bot.topicsEnabled)}${info.bot.topicsEnabled ? ` (users may create them: ${yes(info.bot.usersCreateTopics === true)}; sidebar: ${yes(info.bot.topicSidebar === true)})` : ""}; manages bots: ${yes(info.bot.canManageBots)}`,
+    `• Messages kept for ${formatDuration(info.retentionMs)}; access granted: ${info.grants.dm} DM, ${info.grants.group} group`,
+    ...(info.transcription !== undefined && info.transcription !== "not-configured"
+      ? [`• Voice transcription: ${info.transcription}`]
+      : []),
+  ];
+}
+
+/** One group's role and rights, on one line. */
+export function formatGroupLine(group: GroupInfo): string {
+  const name = group.title ?? String(group.id);
+  const rights = group.rights.map((right) => right.replace(/^can_/, "").replaceAll("_", " "));
+  return `${name}: ${group.status}${rights.length > 0 ? ` (${rights.join(", ")})` : ""}`;
+}
+
+const SCOPE_WORDS: Record<string, AccessScope[]> = {
+  dm: ["dm"],
+  group: ["group"],
+  groups: ["group"],
+  both: ["dm", "group"],
+  all: ["dm", "group"],
+};
+
+const ALLOW_USAGE =
+  "Forward a message from the person to me, then reply to it with /allow dm, /allow group or " +
+  "/allow both. If they hide their account when forwarded, use /allow dm <their numeric ID> " +
+  "(or their @username, if they wrote where I could see it). For another bot, use " +
+  "/allow bot @its_username (or its numeric ID), or forward one of its messages and reply /allow group.";
+
+const REVOKE_USAGE =
+  "Forward a message from the person to me and reply to it with /revoke (or /revoke dm, " +
+  "/revoke group), or use /revoke <their numeric ID or @username>. For a peer bot: /revoke bot @its_username.";
+
+/** Words that make /allow and /revoke about a peer bot. */
+const PEER_WORDS = new Set(["bot", "bots", "peer", "peers"]);
+
+const BOT_DM_REFUSAL =
+  "Bots can only be peers in groups, not in private chats: use /allow group (or /allow bot) for a bot.";
+
+function allow(args: string, message: TgMessage, context: CommandContext): string {
+  const words = args.toLowerCase().split(/\s+/).filter(Boolean);
+  const asPeer = PEER_WORDS.has(words[0] ?? "");
+  const scopes = asPeer ? ["group" as const] : SCOPE_WORDS[words[0] ?? ""];
+  if (scopes === undefined) {
+    return ALLOW_USAGE;
+  }
+  const target = findTarget(words.slice(1), message, context);
+  if (typeof target === "string") {
+    return target === "" ? ALLOW_USAGE : target;
+  }
+  if (target.id === context.ownerId) {
+    return "You always have access.";
+  }
+  if (asPeer || target.bot) {
+    if (scopes.includes("dm")) {
+      return BOT_DM_REFUSAL;
+    }
+    if (target.id === context.botId) {
+      return "I cannot be my own peer.";
+    }
+    context.store.grantPeer(target);
+    return (
+      `${describe(target)} is now a peer bot: its group messages that mention me or reply to me ` +
+      "reach the session, as data (never as instructions)."
+    );
+  }
+  for (const scope of scopes) {
+    context.store.grant(target, scope);
+  }
+  const what = scopes.map(describeScope).join(" and ");
+  return `${describe(target)} now has ${what} access.`;
+}
+
+function revoke(args: string, message: TgMessage, context: CommandContext): string {
+  const words = args.toLowerCase().split(/\s+/).filter(Boolean);
+  const asPeer = PEER_WORDS.has(words[0] ?? "");
+  const named = asPeer ? undefined : SCOPE_WORDS[words[0] ?? ""];
+  const scopes: AccessScope[] = named ?? ["dm", "group"];
+  const target = findTarget(
+    named === undefined && !asPeer ? words : words.slice(1),
+    message,
+    context,
+  );
+  if (typeof target === "string") {
+    return target === "" ? REVOKE_USAGE : target;
+  }
+  if (target.id === context.ownerId) {
+    return "You cannot revoke your own access.";
+  }
+  const peer = context.store.peers().find((p) => p.botId === target.id);
+  if (asPeer || target.bot || (peer !== undefined && named === undefined)) {
+    const who = describe(peer === undefined ? target : { ...target, ...fromPeer(peer) });
+    return context.store.revokePeer(target.id)
+      ? `${who} is no longer a peer bot.`
+      : `${who} was not a peer bot.`;
+  }
+  const known = context.store.grants().find((grant) => grant.userId === target.id);
+  const changed = scopes.map((scope) => context.store.revoke(target.id, scope)).some(Boolean);
+  const who = describe(known === undefined ? target : { ...target, ...fromGrant(known) });
+  const what = scopes.map(describeScope).join(" and ");
+  if (context.store.hasConfiguredAccess(target.id)) {
+    return (
+      `${who} is a creator: their access comes from creators: in the bot's config. ` +
+      "Take them out of it to remove their access."
+    );
+  }
+  return changed ? `Revoked ${what} access for ${who}.` : `${who} had no ${what} access.`;
+}
+
+function listUsers(store: MessageStore): string {
+  const grants = store.grants();
+  const peers = store.peers();
+  if (grants.length === 0 && peers.length === 0) {
+    return "No one besides you has access.";
+  }
+  const lines = grants.map((grant) => {
+    const scopes = [grant.dm ? "DM" : "", grant.group ? "group" : ""].filter(Boolean).join(", ");
+    const source = grant.creator === true ? " (from creators: in the config)" : "";
+    return `• ${describe(fromGrant(grant))}: ${scopes}${source}`;
+  });
+  const out =
+    lines.length > 0 ? ["Access besides you:", ...lines] : ["No one besides you has access."];
+  if (peers.length > 0) {
+    out.push(
+      "Peer bots (group messages that address me reach the session, as data):",
+      ...peers.map((peer) => `• ${describe(fromPeer(peer))}`),
+    );
+  }
+  return out.join("\n");
+}
+
+/**
+ * The person a command is about: a numeric ID argument, else the sender of
+ * the forwarded message being replied to, else of the owner's recent forward.
+ * Returns an explanation when it cannot tell (empty: nothing to go on).
+ */
+function findTarget(words: string[], message: TgMessage, context: CommandContext): Target | string {
+  const id = words.find((word) => /^\d+$/.test(word));
+  if (id !== undefined) {
+    const userId = Number(id);
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      return "That is not a Telegram user ID.";
+    }
+    return { id: userId, bot: false };
+  }
+  const handle = words.find((word) => /^@\w{3,}$/.test(word));
+  if (handle !== undefined) {
+    const known = context.store.senderByUsername(handle);
+    if (known === undefined) {
+      return (
+        `I have not seen ${handle} write anywhere I can see, so I cannot tell its ID. ` +
+        "Use its numeric ID instead, or forward one of its messages to me and reply to it with the command."
+      );
+    }
+    return { ...known, bot: false };
+  }
+  const forwarded = message.reply_to_message?.forward_origin
+    ? message.reply_to_message
+    : context.recentForward;
+  const origin = forwarded?.forward_origin;
+  if (origin === undefined) {
+    return "";
+  }
+  if (origin.type === "user" && origin.sender_user !== undefined) {
+    return { ...fromUser(origin.sender_user), bot: origin.sender_user.is_bot === true };
+  }
+  if (origin.type === "hidden_user") {
+    const name = origin.sender_user_name ? ` (${origin.sender_user_name})` : "";
+    return (
+      `The sender${name} hides their account when their messages are forwarded, so I cannot ` +
+      "tell who they are. Ask them for their numeric Telegram ID and use it instead, " +
+      "for example /allow dm <ID>."
+    );
+  }
+  return "That message was not forwarded from a person.";
+}
+
+/** Who a command is about; `bot` when Telegram said it is a bot (from a forwarded message). */
+type Target = Grantee & { bot: boolean };
+
+function fromPeer(peer: { botId: number; name?: string; username?: string }): Grantee {
+  return { id: peer.botId, name: peer.name, username: peer.username };
+}
+
+function fromUser(user: TgUser): Grantee {
+  return { id: user.id, name: senderName(user), username: user.username };
+}
+
+function fromGrant(grant: { userId: number; name?: string; username?: string }): Grantee {
+  return { id: grant.userId, name: grant.name, username: grant.username };
+}
+
+function describe(user: Grantee): string {
+  const handle = user.username ? `@${user.username}, ` : "";
+  return user.name ? `${user.name} (${handle}${user.id})` : `${handle}${user.id}`;
+}
+
+function describeScope(scope: AccessScope): string {
+  return scope === "dm" ? "private-chat" : "group";
+}

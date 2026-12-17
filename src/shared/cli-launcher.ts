@@ -146,7 +146,7 @@ export async function stableNodePath(
 }
 
 /**
- * The node to run the wrapper again with, after it updated itself. The running
+ * The node to run the runner again with, after it updated itself. The running
  * node's own path (`execPath`) is the resolved file, which a package manager's
  * upgrade removes (Homebrew's Cellar), so a link that follows upgrades wins, as
  * for a launcher ({@link stableNodePath}). When even the running node's file is

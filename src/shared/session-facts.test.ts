@@ -49,13 +49,13 @@ describe("collectFacts", () => {
     expect(collectFacts({ ...HOST, env: { CLAUDECODE: "1" } }).harness).toBe("claude-code");
   });
 
-  it("knows the wrapper's sessions as headless, and the service teleclaude service wrote", () => {
+  it("knows the runner's sessions as headless, and the service teleclaude service wrote", () => {
     expect(
       collectFacts({
         ...HOST,
         env: {
           CLAUDECODE: "1",
-          TELECLAUDE_WRAPPED: "1",
+          TELECLAUDE_RUNNER: "1",
           CLAUDE_CODE_ENVIRONMENT_KIND: "bridge",
           TELECLAUDE_SERVICE: "launchd",
         },
@@ -94,7 +94,7 @@ describe("capabilities", () => {
     );
   });
 
-  it("collects the wrapper's and the plugin option's, skipping what isn't a name", () => {
+  it("collects the runner's and the plugin option's, skipping what isn't a name", () => {
     expect(
       collectFacts({
         ...HOST,

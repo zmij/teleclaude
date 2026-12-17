@@ -42,7 +42,7 @@ projects:
 The usual "what's my id" bots don't exist on the test server. Leave `owner-id` out and the bot
 starts in **setup mode**: it answers anyone who writes to it privately with _their own_ id (at most
 once a minute each) and does nothing else; no messages reach a session, and sessions can't attach.
-Write to it from your test account, put the id in as `owner-id`, and restart its sidecar
+Write to it from your test account, put the id in as `owner-id`, and restart its switchboard
 (`/teleclaude restart test:mybot`). Setup mode works the same for production bots.
 
 Telegram Desktop can also show ids: **Settings → Advanced → Experimental settings → Show peer IDs

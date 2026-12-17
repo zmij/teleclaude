@@ -1,7 +1,7 @@
 # Commands handled by code
 
 A bot command can be answered by a program of yours, not just by a fixed `response` or by the
-session. The sidecar runs that program for each use of the command. The program gets an SDK to
+session. The switchboard runs that program for each use of the command. The program gets an SDK to
 send messages, react, put buttons under its messages and hear their presses, keep data, and hand
 tasks to a model (triage, the delegate or the session).
 
@@ -27,6 +27,7 @@ commands:
     access: access # optional: access (default), owner, or a list of Telegram user ids
     limits: { rate: 6/min, timeout: 30s, storage-bytes: 1MiB } # optional
     inline: true # optional: also answer @your_bot dice (or a keyword), see Answering inline
+    dialog: restart # optional: restart (default) or concurrent, see Dialogues
 ```
 
 Or in a project's [project file](delegation.md#the-project-file) (`.claude/teleclaude.md`), where
@@ -43,18 +44,21 @@ commands:
 - `handler.dir` is the folder the program runs in, and `handler.run` a file in it (no `..`). In
   `config.yaml`, `dir` is an absolute path or starts with `~/`; in a bot's settings file it may
   also be relative to that file's folder; in a project file, relative to the project.
-  Files ending in `.mjs`, `.js` or `.cjs` run with the sidecar's own Node.js. Any other file must
+  Files ending in `.mjs`, `.js` or `.cjs` run with the switchboard's own Node.js. Any other file must
   be executable (a script with a `#!` line, or a binary). No shell is involved: `args` are passed
   as they are.
 - `access` narrows who may run it. The chat's usual rules apply first: only people with access to
   the chat reach any command. `owner` leaves only you; a list of ids leaves those people and you.
-  `access`, `limits` and `inline` are read only on a command with a `handler`; other commands
+  `access`, `limits`, `inline` and `dialog` are read only on a command with a `handler`; other commands
   (`response`, `photo`, `app`, or one a session answers) follow the chat's usual rules alone.
 - `limits`:
   - `rate`: runs per person per command, such as `6/min` or `1/s` (default `10/min`);
   - `timeout`: how long a run may take, from `1s` to `10m` (default `60s`). After that the program
     gets SIGTERM, and SIGKILL 2 s later;
   - `storage-bytes`: the command's storage, up to `100MiB` (default `5MiB`).
+- `dialog`: what a second `dialog.start` does where the command already has one open
+  for the same person, chat and topic: `restart` (the default) replaces it silently, `concurrent`
+  opens another beside it. See [Dialogues](#dialogues).
 - A command with a `handler` can't also have a `response`, `photo` or `app`, and `/start` can't
   have one.
 - At most 8 runs go at once across the bot. People who hit a limit are told so.
@@ -64,7 +68,7 @@ not a surprise later.
 
 ## Writing a handler
 
-The sidecar passes the SDK's path in `TELECLAUDE_SDK`:
+The switchboard passes the SDK's path in `TELECLAUDE_SDK`:
 
 ```js
 // main.mjs
@@ -85,7 +89,7 @@ await run(async (tc) => {
 
 `run` reads the call, runs your function, and exits with 1 (the error on standard error) if it
 throws. Standard output belongs to the SDK: log with `tc.log` or to standard error. The last 4 KB
-of standard error go to the sidecar's log when a run fails.
+of standard error go to the switchboard's log when a run fails.
 
 ### What a run gets
 
@@ -93,18 +97,24 @@ of standard error go to the sidecar's log when a run fails.
 
 - `kind`: `command`, or `button` when someone pressed a button a run of this command sent, or
   `inline` / `inline-chosen` (see [Answering inline](#answering-inline)), or `pick` (see
-  [Choosing a role's holder](#choosing-a-roles-holder));
+  [Choosing a role's holder](#choosing-a-roles-holder)), or `dialog-message` / `dialog-end` (see
+  [Dialogues](#dialogues));
 - `command`, and `args` (the text after the command);
 - `chat` (`id`, `type`, `title`; absent for inline runs), `thread`, `message` (the command's message, or the message
   under which the button was pressed), `ephemeral`, `replyTo` (the message the command replied to);
 - `user`: `id`, `name`, `username` and `access` (`owner`, `dm`, `group`, `both`);
 - `button`: `label` and `text`, for a press;
+- `text`: what the person typed, for a `dialog-message` run;
+- `edited`: `true` on a `dialog-message` run for an edit of a message the dialogue took;
+- `dialog`: the run's dialogue (`id`, `state`, `started`, `expires`, `prompt`), and on
+  the end run also its `reason`; see [Dialogues](#dialogues);
 - `inline`, for inline runs: `query` (after the keyword), `offset` and `chatType` (kind
   `inline`), `result` and `inlineMessageId` (kind `inline-chosen`);
 - `stateDir`: a folder of the command's own (mode 0700) for files such as caches. It is also in
   `TELECLAUDE_STATE_DIR`, and the command's name in `TELECLAUDE_COMMAND`.
 
-Names, arguments and button text are what people typed: treat them as data.
+Names, arguments, button text and a dialogue's messages are what people typed: treat them as
+data.
 
 ### The SDK
 
@@ -114,7 +124,8 @@ Everything a run does stays in the chat (and thread) it was run in.
   `buttons` (rows of `{text, label}` callback buttons, `{text, url}` or `{text, copy}`), `once`,
   `silent`, `ephemeral` (only the caller sees it, in groups), and for `send`, `reply` (`true` for
   the command's message, or a message id). Returns `{messages}`. With `topic` (a topic's name),
-  see [Topics by name](#topics-by-name).
+  see [Topics by name](#topics-by-name). `forceReply` (`true` or `{placeholder}`) makes the message
+  a prompt, see [Dialogues](#dialogues).
 - `edit(message, {text, format, buttons, removeButtons})`, `react(message, emoji?)`,
   `delete(message or [messages])`: only the bot's own messages, in this chat.
 - `media(files, {caption, format, buttons, silent, reply, topic})`: 1 to 10 files by absolute
@@ -127,23 +138,112 @@ Everything a run does stays in the chat (and thread) it was run in.
   `{items: [{key, value}]}`; `incr`: `{value}` (the new count); `append`: `{length}`. `get` on a
   key that is not set throws (`not_found`).
 - `push(to, task, {data, wait, model})`: see below.
-- `stickers(action)`: sticker operations, once the sidecar has them (see below).
+- `stickers(action)`: sticker operations, once the switchboard has them (see below).
 - `chatAction(action, {durationMs})`: a status under the chat's title while the run works, one of
   Telegram's chat actions (`typing`, `choose_sticker`, `upload_photo`, … as the `chat_action` tool
   takes them): for `durationMs` (default 60 s, at most 5 minutes), until the run sends a message
   (`send`, `media` or a sticker), or until the run ends. `chatAction(null)` stops it.
 - `owner.send(text, {format, silent, topic})`: the same, to the bot owner's private chat, e.g. to
   report an error (see below).
-- `log(text)`: a line in the sidecar's log (event `commands.log`, up to 2000 characters), which
+- `dialog.start({state, timeout})`, `dialog.set(state)`, `dialog.end()`: see
+  [Dialogues](#dialogues).
+- `log(text)`: a line in the switchboard's log (event `commands.log`, up to 2000 characters), which
   the owner reads with `/teleclaude logs`; it is not sent to Telegram. To tell the owner there,
   use `owner.send`.
 - `call(name, args)`: any call by name, for the wire protocol below.
 
-A failed call rejects with `CallFailed` and the sidecar's reason; the run goes on.
+A failed call rejects with `CallFailed` and the switchboard's reason; the run goes on.
 
 **Buttons.** A callback button a run sends belongs to its command: a press by someone with access
 runs the command again with `kind: "button"`, and never reaches the session. The press is answered
 (its `toast` shown) before the run starts. Link and copy buttons work as anywhere else.
+
+### Dialogues
+
+A command can ask for words: a name, a path, a first message. A run opens a **dialogue** with
+the person it ran for, in its chat and topic; while it is open, that person's plain-text messages
+there come to the command as runs of kind `dialog-message` (`tc.invocation.text`), and never reach a
+session. Their commands still go where they go; `/cancel` ends the dialogue.
+
+```js
+const { run } = await import(process.env.TELECLAUDE_SDK);
+
+await run({
+  command: async (tc) => {
+    await tc.dialog.start({ state: { step: "name" }, timeout: 300 });
+    await tc.send("What should the session be called?", {
+      forceReply: { placeholder: "my-session" },
+    });
+  },
+  dialogMessage: async (tc) => {
+    const { text, dialog } = tc.invocation;
+    if (dialog.state.step === "name") {
+      await tc.dialog.set({ step: "task", name: text });
+      await tc.send(`And its first task, ${text}?`, { forceReply: true });
+      return;
+    }
+    await tc.dialog.end();
+    await tc.reply(`Starting ${dialog.state.name}: ${text}`);
+  },
+  dialogEnd: async (tc) => {
+    // cancelled, timeout, replaced or refused: tidy up.
+    const { prompt, reason } = tc.invocation.dialog;
+    if (prompt !== undefined) {
+      await tc.edit(prompt, { text: `Never mind (${reason}).` });
+    }
+  },
+});
+```
+
+- `dialog.start({state, timeout})` opens it, and returns `{id, started, expires}`. `state`
+  is any JSON value up to 16 KB, kept with the dialogue and handed to each of its runs as
+  `tc.invocation.dialog.state`; `timeout` is how long it may stay idle, in seconds (10 to
+  86400, default 600). Opening one where another command has a dialogue with the person ends
+  that one (reason `replaced`). Where this command already has one, the command's `dialog`
+  setting decides: `restart` (the default) replaces it silently, with no end run; `concurrent`
+  opens another beside it (see below).
+- `dialog.set(state)` replaces the state of the run's dialogue (`null` clears it); it
+  fails when there is none.
+- `dialog.end()` ends the run's dialogue, with no end run; it returns `{ended}`.
+- The run's dialogue is the one it is in (`tc.invocation.dialog.id`): the one a
+  `dialog-message` or end run is for, or the one the run opened. A button run is in the dialogue
+  whose run sent the message the button is under, when that one is still open; otherwise, like a
+  command run, in the command's newest with the person there.
+- **Edits.** When the person edits a message the dialogue took, while it is open, the command
+  runs again with kind `dialog-message`, the new `text` and `edited: true`; what that means is the
+  command's to decide. Edits of other messages are not acted on.
+- Each message it takes, the command itself and a press of its buttons (by that person, there)
+  restart the idle clock.
+- When it ends without the command asking (the person sent `/cancel`, it was idle past its
+  timeout, another replaced it, or the person may no longer run the command), the command runs
+  once more with kind `dialog-end` and `tc.invocation.dialog.reason` (`cancelled`,
+  `timeout`, `replaced`, `refused`), to edit its form or take buttons away. That run goes even
+  when the person lost access, and cannot open another dialogue there.
+- Dialogues are kept in the bot's database: a restart of the switchboard keeps them, and one
+  that expired while it was down ends (with its end run) when it starts.
+- A dialogue's runs go one at a time, in order: a quick double message is handled in turn.
+  They count against the command's `rate`.
+- Not taken: media, forwarded messages, messages from a backlog, and other people's messages.
+
+**Several at once.** A command declared `dialog: concurrent` may keep several dialogues
+open with one person in one chat and topic (say, one per session it asks about). An answer that
+replies to one of their prompts goes to that dialogue; any other plain text goes to the newest.
+`/cancel` as a reply to a prompt ends that dialogue; a plain `/cancel` ends the newest. A press
+of a button goes to the dialogue whose run sent the message under it (what a run sends with
+`send` or `media` in its chat while in a dialogue is that dialogue's), so each form's
+buttons act on their own dialogue. Each run knows which it is in by
+`tc.invocation.dialog.id`.
+
+**Prompts.** `send(text, {forceReply: true})` (or `{forceReply: {placeholder}}`, up to 64
+characters) sends Telegram's ForceReply: the person's client opens a reply to the message, with
+the placeholder in the input field. It is only a hint (a plain message is taken the same), but in
+groups it matters: with privacy mode on, the bot sees only commands and replies to it, so the
+reply is what brings the answer to the bot at all. In a group a prompt always opens only for the
+person (`selective`): it replies to their own message (the command, or the answer just taken),
+and when there is none (a button run) or the send replies elsewhere, it starts with their name,
+linked to them, which Telegram's `selective` takes as well. The prompt's id is kept as `dialog.prompt`. A message carries buttons or a
+ForceReply, not both, so `forceReply` fails with `buttons` (and with `ephemeral`): put Skip and
+Cancel buttons on a message of their own.
 
 ### Answering inline
 
@@ -209,7 +309,7 @@ work. Their limits and the stash are in [Inline mode](inline.md#code-commands-an
 
 ### Stickers
 
-`stickers(action)` passes a sticker action (as the `stickers` tool takes it) to the sidecar's
+`stickers(action)` passes a sticker action (as the `stickers` tool takes it) to the switchboard's
 sticker operations, with the run's chat filled in where the action sends a sticker or reads a
 source message. Actions naming another chat are refused; deleting a set needs the owner. Sending
 a sticker (`{kind: "pack", op: "send", name, position}`) also takes `topic` and `reply` as `send`
@@ -218,7 +318,7 @@ does, and then returns `thread` and `note` as well. The actions and their result
 
 ### Topics by name
 
-`send(text, {topic: "Errors"})` is one call for every kind of chat: the sidecar works out whether
+`send(text, {topic: "Errors"})` is one call for every kind of chat: the switchboard works out whether
 the chat has topics, and the result says where the message went.
 
 - **The owner's private chat, with topics** (the owner turned them on for the bot's private
@@ -356,7 +456,7 @@ A handler has three ways in for its settings, and /cat reads all three, later on
    be in the example's public folder: the pack's name and title, the owner's user id, your own
    joke lists. Keep it with your config, in your settings repository.
 2. **The environment** (`CAT_PACK`, `CAT_RATE_PER_HOUR`, ...). A run's environment is the
-   sidecar's, so these are set where the sidecar is started, and apply to every run.
+   switchboard's, so these are set where the switchboard is started, and apply to every run.
 3. **Arguments** (`--failure-rate=0.05`), from `args`. No shell is involved, so each item of
    `args` arrives as one argument, exactly as written: `--key=value` needs no quoting.
 
@@ -385,15 +485,15 @@ In one run, `handleCat` makes these calls:
   `count`. A set that doesn't exist yet fails with Telegram's `STICKERSET_INVALID`.
 - **Add the cat:** the first run creates the set, with
   `{ kind: "pack", op: "create", name, title, stickers: [{ source: { path }, emoji, keywords }], userId }`.
-  Every later run adds to it, with `{ kind: "pack", op: "add", name, sticker }`. The sidecar makes
+  Every later run adds to it, with `{ kind: "pack", op: "add", name, sticker }`. The switchboard makes
   the sticker from the downloaded file: stills are fitted, and GIFs become video stickers when
-  ffmpeg is installed. `name` is given without the `_by_<bot>` suffix, which the sidecar adds.
+  ffmpeg is installed. `name` is given without the `_by_<bot>` suffix, which the switchboard adds.
 - **Send the new sticker:** `{ kind: "pack", op: "send", name, position: -1 }` sends the last one.
   The run's chat and thread are filled in for you.
 - **When the pack is full:** `{ kind: "pack", op: "send", name, position }` sends an older
   sticker, with a joke sent by `tc.reply` first.
 - **Talk to people:** `tc.reply(text)`, for the jokes.
-- **Record what went wrong:** `tc.log(text)`, a line in the sidecar's log, where the owner reads it
+- **Record what went wrong:** `tc.log(text)`, a line in the switchboard's log, where the owner reads it
   (`/teleclaude logs`, event `commands.log`); `tc.owner.send(text)` when the owner should be told
   in Telegram.
 
@@ -416,17 +516,17 @@ for a single `incr` or `append`.
 
 ### One run at a time
 
-The sidecar runs up to 8 commands at once, so two people typing `/cat` together get two runs. /cat
+The switchboard runs up to 8 commands at once, so two people typing `/cat` together get two runs. /cat
 must not hand the same picture to both, or read and write its bucket twice. So a run takes a lock
 on its state folder before anything else: an `owner.lock` file, created exclusively, with the
 run's process id in it. A lock left by a process that is no longer running is taken over. A
 second run retries for up to `busyWaitSeconds` (20 by default), then gives up with a joke. Keep
 that wait well inside the command's `timeout`.
 
-### Rate limits: the sidecar's and your own
+### Rate limits: the switchboard's and your own
 
-`limits.rate` is the sidecar's limit, and it is **per person**: each person may run the command
-that often. The sidecar checks it before starting the program, and tells the person when they
+`limits.rate` is the switchboard's limit, and it is **per person**: each person may run the command
+that often. The switchboard checks it before starting the program, and tells the person when they
 are over it.
 
 /cat also wants a **global** budget: 15 cats at once and 10 an hour across everyone, so a busy
@@ -438,12 +538,12 @@ group can't empty the sources or fill the pack in an afternoon. That is the hand
 - An empty bucket is answered by the handler itself, with a joke and a rough wait: "Next cat in
   ~6 minutes".
 
-Use both: the sidecar's limit keeps one person from flooding the handler, and your own limit
+Use both: the switchboard's limit keeps one person from flooding the handler, and your own limit
 protects whatever the handler spends.
 
 ### Errors: a joke for the person, the details for the owner
 
-A failed SDK call rejects with `CallFailed`, carrying the sidecar's reason. Sticker reasons quote
+A failed SDK call rejects with `CallFailed`, carrying the switchboard's reason. Sticker reasons quote
 Telegram, such as `Telegram refused addStickerToSet: Bad Request: STICKERS_TOO_MUCH`. /cat reads
 some of them as answers rather than failures:
 
@@ -457,7 +557,7 @@ Anything else is a real error:
 
 - The person gets a joke, from the same list as the deliberate failures, so a broken run looks
   like any other joke.
-- The full error, stack included, goes to the sidecar's log through `tc.log`, for the owner to
+- The full error, stack included, goes to the switchboard's log through `tc.log`, for the owner to
   read with `/teleclaude logs`.
 - Optionally (`notifyOwner`, off by default), the owner also gets a short notice in their chat
   with the bot: one `tc.owner.send(text, {topic: "Errors"})`, which lands in an Errors topic when
@@ -483,11 +583,12 @@ can be written in any language:
 2. It writes calls, one JSON object a line: `{"id": 1, "call": "send", "args": {"text": "Hi"}}`.
    Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `storage`, `history`, `stickers`,
    `chatAction` (`{action, durationMs}` or `{stop: true}`), `log`, `inline`
-   (`{op: "answer", results, cacheTime, nextOffset}`) and `pick` (`{holder}`, pick runs only);
+   (`{op: "answer", results, cacheTime, nextOffset}`), `pick` (`{holder}`, pick runs only) and
+   `dialog` (`{op: "start", state, timeout}`, `{op: "set", state}` or `{op: "end"}`);
    `owner.send` is `send` with
    `to: "owner"`. Their arguments are the SDK's, with the message id as `message` (`messages` for
    several) and the storage operation as `op`.
-3. The sidecar answers each, possibly out of order: `{"id": 1, "ok": true, "result": {...}}` or
+3. The switchboard answers each, possibly out of order: `{"id": 1, "ok": true, "result": {...}}` or
    `{"id": 1, "ok": false, "error": "..."}`.
 4. The run ends when the program exits. A line over 1 MiB stops it.
 
@@ -500,4 +601,4 @@ can be written in any language:
   from them.
 - The SDK can reach only the run's chat, the command's own storage and folder, and the models
   through pushes; it can't change access, the bot or other chats.
-- A run's environment is the sidecar's: don't keep secrets there that its code shouldn't see.
+- A run's environment is the switchboard's: don't keep secrets there that its code shouldn't see.

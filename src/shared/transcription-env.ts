@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { acquireLock } from "../sidecar/lock.js";
+import { acquireLock } from "../switchboard/lock.js";
 import type { ManagedTranscribe, TranscribeConfig } from "./config.js";
 
 /**

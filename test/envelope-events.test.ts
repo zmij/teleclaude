@@ -19,6 +19,7 @@ import {
   reactionEvent,
   renderEnvelope,
   roleLeadEvent,
+  sessionFilesNotReceivedEvent,
   sessionMessageEvent,
   sessionMessageFailedEvent,
   telegramBacklogEvent,
@@ -385,6 +386,16 @@ const KINDS: [string, ModelEvent][] = [
       reason: "expired",
       yours: true,
       role: "reviewer",
+    }),
+  ],
+  [
+    "session-files-not-received",
+    sessionFilesNotReceivedEvent("tcldbot", {
+      to: { identity: "0195f3a0-0000-7000-8000-00000000000b", name: EVIL },
+      reason: "its teleclaude plugin is too old to receive files; update it",
+      files: [EVIL],
+      sentAt: NOW,
+      excerpt: EVIL,
     }),
   ],
   [

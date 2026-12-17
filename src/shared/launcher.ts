@@ -3,9 +3,9 @@ import { appendFile, open, stat } from "node:fs/promises";
 import { classifyScopeFailure, scopeCommand } from "./scope.js";
 
 /**
- * Lazy sidecar start-up: try the bot's socket; if nothing answers, start a
- * sidecar in the background and wait for its socket. Several clients may do
- * this at once; the sidecar's lock lets only one of the started processes
+ * Lazy switchboard start-up: try the bot's socket; if nothing answers, start a
+ * switchboard in the background and wait for its socket. Several clients may do
+ * this at once; the switchboard's lock lets only one of the started processes
  * stay, and every client ends up connected to it.
  */
 
@@ -26,19 +26,21 @@ export type SpawnFn = (
 export interface LaunchOptions<C> {
   /** Connects to the socket, rejecting while nothing listens there. */
   connect: () => Promise<C>;
-  /** Command line that starts the sidecar, e.g. `[process.execPath, "sidecar.mjs", "--bot", name]`. */
+  /** Command line that starts the switchboard, e.g. `[process.execPath, "switchboard.mjs", "--bot", name]`. */
   command: readonly string[];
-  /** File the sidecar's output is appended to. */
+  /** File the switchboard's output is appended to. */
   logPath: string;
-  /** How long to wait for the socket after starting the sidecar. */
+  /** How long to wait for the socket after starting the switchboard. */
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   /**
-   * Start the sidecar in this transient systemd scope (through
+   * Start the switchboard in this transient systemd scope (through
    * `systemd-run --user --scope`); if systemd-run fails, start it directly.
    */
   scopeUnit?: string;
   spawn?: SpawnFn;
+  /** What is started, in messages (default "the switchboard"). */
+  what?: string;
 }
 
 interface Exit {
@@ -55,9 +57,10 @@ export async function connectOrStart<C>(options: LaunchOptions<C>): Promise<C> {
     // Not running (or a stale socket): start one below.
   }
   if (options.command[0] === undefined) {
-    throw new Error("no sidecar command given");
+    throw new Error("no switchboard command given");
   }
   const spawn = options.spawn ?? (nodeSpawn as unknown as SpawnFn);
+  const what = options.what ?? "the switchboard";
 
   const start = async (argv: readonly string[]): Promise<{ exited?: Exit }> => {
     const [executable, ...args] = argv as [string, ...string[]];
@@ -95,9 +98,7 @@ export async function connectOrStart<C>(options: LaunchOptions<C>): Promise<C> {
   );
   const fallBack = async (why: string) => {
     scoped = false;
-    await note(
-      `could not start the sidecar in ${options.scopeUnit} (${why}); starting it directly`,
-    );
+    await note(`could not start ${what} in ${options.scopeUnit} (${why}); starting it directly`);
     current = await start(options.command);
   };
 
@@ -119,25 +120,25 @@ export async function connectOrStart<C>(options: LaunchOptions<C>): Promise<C> {
       if (scoped && exited.code !== null) {
         const failure = classifyScopeFailure(await readFrom(options.logPath, logStart));
         if (failure === "exists") {
-          // A sidecar for this bot runs or is starting in that scope: wait for its socket.
+          // A switchboard for this bot runs or is starting in that scope: wait for its socket.
           existing = true;
         } else if (failure === "systemd-run") {
           await fallBack(`systemd-run exited with code ${exited.code}`);
           continue;
         }
       }
-      // A clean exit means another sidecar won the lock; keep waiting for it.
+      // A clean exit means another switchboard won the lock; keep waiting for it.
       if (!existing) {
         throw new Error(
-          `the sidecar exited (${exited.signal ?? exited.spawnError ?? `code ${exited.code}`}); see ${options.logPath}`,
+          `${what} exited (${exited.signal ?? exited.spawnError ?? `code ${exited.code}`}); see ${options.logPath}`,
         );
       }
     }
     if (Date.now() > deadline) {
       throw new Error(
         existing
-          ? `the sidecar in ${options.scopeUnit} did not answer in time; see ${options.logPath}`
-          : `the sidecar did not start in time; see ${options.logPath}`,
+          ? `${what} in ${options.scopeUnit} did not answer in time; see ${options.logPath}`
+          : `${what} did not start in time; see ${options.logPath}`,
       );
     }
     await new Promise((resolve) => setTimeout(resolve, wait));

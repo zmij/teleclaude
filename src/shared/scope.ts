@@ -2,17 +2,17 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 /**
- * Starting the sidecar in its own transient systemd scope. A sidecar started
+ * Starting the switchboard in its own transient systemd scope. A switchboard started
  * from inside a service (a `claude remote-control` unit, say) otherwise stays
  * in that service's cgroup, and restarting the service kills it with
  * everything else there, whichever project's bot it serves. A scope created
  * with `systemd-run --user --scope` moves only the cgroup: the process keeps
  * its environment, output and working directory, needs no unit file, and the
- * scope goes away when the sidecar exits.
+ * scope goes away when the switchboard exits.
  */
 
-/** Prefix of every sidecar scope's unit name. */
-export const SCOPE_PREFIX = "teleclaude-sidecar-";
+/** Prefix of every switchboard scope's unit name. */
+export const SCOPE_PREFIX = "teleclaude-switchboard-";
 
 /**
  * Escapes a string for use in a unit name the way `systemd-escape` does:
@@ -36,8 +36,8 @@ export function escapeUnitName(text: string): string {
   return out;
 }
 
-/** The scope unit a bot's sidecar runs in, e.g. `teleclaude-sidecar-test:mybot.scope`. */
-export function sidecarScopeUnit(bot: string): string {
+/** The scope unit a bot's switchboard runs in, e.g. `teleclaude-switchboard-test:mybot.scope`. */
+export function switchboardScopeUnit(bot: string): string {
   return `${SCOPE_PREFIX}${escapeUnitName(bot)}.scope`;
 }
 
@@ -87,8 +87,8 @@ export type ScopeFailure = "exists" | "systemd-run" | undefined;
 
 /**
  * Classifies the output of a scoped start that exited with an error: the
- * scope already exists (a sidecar for the bot runs or is starting), systemd-run
- * itself failed (fall back to a direct start), or neither (the sidecar failed).
+ * scope already exists (a switchboard for the bot runs or is starting), systemd-run
+ * itself failed (fall back to a direct start), or neither (the switchboard failed).
  */
 export function classifyScopeFailure(output: string): ScopeFailure {
   // systemd 259 says "was already loaded or has a fragment file"; older ones "already exists".
@@ -106,8 +106,8 @@ export function classifyScopeFailure(output: string): ScopeFailure {
 }
 
 /**
- * The sidecar scope this process runs in, from `/proc/self/cgroup`'s text
- * (`0::/user.slice/…/app.slice/teleclaude-sidecar-bot.scope`), if any.
+ * The switchboard scope this process runs in, from `/proc/self/cgroup`'s text
+ * (`0::/user.slice/…/app.slice/teleclaude-switchboard-bot.scope`), if any.
  */
 export function ownScope(cgroup: string): string | undefined {
   for (const line of cgroup.split("\n")) {

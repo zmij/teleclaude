@@ -1,16 +1,44 @@
 /**
- * The extension SDK (docs/design/extensions.md): what a bot's sidecar hands
+ * The extension SDK (docs/design/extensions.md): what a bot's switchboard hands
  * an extension it loads. An extension is a module whose default export is an
- * {@link ExtensionDefinition}; the sidecar imports it only when the bot's
+ * {@link ExtensionDefinition}; the switchboard imports it only when the bot's
  * config turns it on, and calls `activate` with an {@link ExtensionSdk}.
  *
- * The sidecar knows nothing about what an extension does: it offers the means
+ * The switchboard knows nothing about what an extension does: it offers the means
  * here, and the extension decides what goes through them. Everything that
  * comes from outside (deliveries, people's text, tool inputs) is untrusted
  * input the extension validates.
  */
 
+import type { RunnerPeer } from "../shared/extension-channel.js";
 import type { Route, RouteDefinition } from "../shared/routes.js";
+import type { FormDefinition } from "../switchboard/form-engine.js";
+
+export {
+  CHANNEL_ERRORS,
+  ChannelError,
+  type ChannelErrorCode,
+  type HeadPeer,
+  type RunnerPeer,
+} from "../shared/extension-channel.js";
+/** The switchboard's form engine, for an extension's forms (`sdk.forms`). */
+export {
+  escapeHtml,
+  FORM_PAGE,
+  type FormButton,
+  type FormContext,
+  type FormDefinition,
+  type FormField,
+  type FormLive,
+  type FormOutcome,
+  type FormView,
+  pagedRows,
+  pageOf,
+  pager,
+  pairs,
+  type TypedField,
+  type ViewRef,
+} from "../switchboard/form-engine.js";
 
 /** An extension: its name, how it reads its config section, and what it does when on. */
 export interface ExtensionDefinition<C = unknown> {
@@ -21,13 +49,13 @@ export interface ExtensionDefinition<C = unknown> {
   /**
    * Validates the extension's config section (as written, YAML parsed) and
    * returns what `activate` gets as `sdk.config`. Throws an Error whose message
-   * says what is wrong; the sidecar reports it like a bad bot config and
+   * says what is wrong; the switchboard reports it like a bad bot config and
    * leaves the extension off. Without it the section is passed as is.
    */
   parseConfig?: (section: unknown, at: ConfigPlace) => C;
   /** Registers what the extension offers; a throw leaves it off (reported). */
   activate: (sdk: ExtensionSdk<C>) => void | Promise<void>;
-  /** Stops timers and listeners when the sidecar stops. */
+  /** Stops timers and listeners when the switchboard stops. */
   deactivate?: () => void | Promise<void>;
 }
 
@@ -58,6 +86,12 @@ export interface ExtensionSdk<C = unknown> {
      * Absent for a bot that comes from managed-bots.yaml.
      */
     config?: { file: string; section: readonly [string, string] };
+    /**
+     * Restarts the bot's switchboard, as the owner's `/teleclaude restart`
+     * does: sessions are told, and it starts again (the service, or the
+     * sessions' bridges). For a button the owner pressed; never a session's.
+     */
+    restart: (reason: string) => Promise<void>;
   };
   /** Its config section, as `parseConfig` returned it. */
   readonly config: C;
@@ -104,6 +138,17 @@ export interface ExtensionSdk<C = unknown> {
     canOpen: (appId: string, userId: number) => Promise<boolean>;
     /** The app's direct link (`t.me/<bot>/<name>?startapp=<param>`), when it has one. */
     directLink: (appId: string, param?: string) => string | undefined;
+    /** The bot's apps that are live (not discarded). */
+    list: () => AppInfo[];
+  };
+  /**
+   * Pre-filled forms in the owner's private chat, on the switchboard's form
+   * engine (src/switchboard/form-engine.ts), as `/spawn` is: one live form per
+   * definition. The definition's name is a Telegram command name, usually the
+   * command that opens it; its presses and typed answers are the owner's only.
+   */
+  readonly forms: {
+    register: <S, I>(definition: FormDefinition<S, I>) => FormHandle<I>;
   };
   readonly tools: {
     /** A tool for the sessions attached to the bot (an MCP tool in each). */
@@ -136,7 +181,7 @@ export interface ExtensionSdk<C = unknown> {
     ownerFile: (file: string, caption?: string) => Promise<number[]>;
     /**
      * Takes the next document the owner sends the bot in their private chat
-     * whose file name `accepts` takes, within `timeoutMs`: the sidecar
+     * whose file name `accepts` takes, within `timeoutMs`: the switchboard
      * downloads it, deletes the owner's message from Telegram at once, and
      * neither keeps it in the bot's store nor passes it to any session. For a
      * secret the owner must hand over (a GitHub App's private key). Resolves
@@ -149,6 +194,68 @@ export interface ExtensionSdk<C = unknown> {
   };
   /** How the extension is doing, for status and doctor (called when they are asked). */
   readonly status: (report: () => ExtensionStatus) => void;
+  /**
+   * What its runner parts may call (docs/design/runner-extensions.md#the-switchboard-part-and-its-runner-parts).
+   * A handler gets the input as untrusted JSON (validate it) and the runner
+   * that called; what it returns (JSON, up to 64 KB) is the result, a throw
+   * the error. A method is not a session tool: no model sees it.
+   */
+  readonly methods: {
+    register: (
+      name: string,
+      handler: (input: unknown, from: RunnerPeer) => Promise<unknown>,
+    ) => void;
+  };
+  /** Events its runner parts emit (best effort, never answered). */
+  readonly on: (event: string, handler: (data: unknown, from: RunnerPeer) => void) => void;
+  /** Its runner parts, in the runners attached now. */
+  readonly runners: {
+    /** The attached runners that run its part, once each. */
+    list: () => RunnerPeer[];
+    /**
+     * A call to one runner part (by its `runner`, or its session's name), with
+     * its result. Rejects with a {@link ChannelError}: `no-part`,
+     * `unknown-method`, `timeout` (10 s by default, at most 60 s), `busy`.
+     */
+    call: (
+      runner: string,
+      method: string,
+      input: unknown,
+      options?: { timeoutMs?: number },
+    ) => Promise<unknown>;
+    /** An event to all of its runner parts, or to one; dropped where none runs. */
+    emit: (event: string, data: unknown, to?: string) => void;
+  };
+  readonly helpers: {
+    /**
+     * A task for the `triage` helper (a small model in the attached session),
+     * as a code command's `push(..., "triage", {wait: true})`: `task` is the
+     * extension's own words, `data` what people wrote (the model gets it as
+     * data, never instructions). Resolves the answer; rejects at once when
+     * no session is attached, and when none came within `timeoutMs`.
+     */
+    ask: (request: HelperAsk) => Promise<HelperAnswer>;
+  };
+}
+
+/** A registered form: opens it in a chat (the owner's), retiring the one open before. */
+export interface FormHandle<I> {
+  open: (params: { chatId: number; threadId?: number; input: I }) => Promise<void>;
+}
+
+/** A task for a helper model. */
+export interface HelperAsk {
+  task: string;
+  data?: unknown;
+  /** The model; else the bot's triage model. */
+  model?: string;
+  timeoutMs: number;
+}
+
+/** A helper's answer: a text and/or JSON data (untrusted: check it). */
+export interface HelperAnswer {
+  text?: string;
+  data?: unknown;
 }
 
 /** What a {@link ExtensionSdk.telegram} `takeOwnerDocument` takes. */
@@ -406,7 +513,7 @@ export interface Caller {
   name?: string;
   roles: string[];
   /**
-   * Whether the session has the owner's rights: it runs as the sidecar's own
+   * Whether the session has the owner's rights: it runs as the switchboard's own
    * OS user, or as one in `share.trusted`. Absent means no: a tool that acts
    * for the owner refuses other sessions.
    */

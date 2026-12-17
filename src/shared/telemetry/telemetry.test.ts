@@ -28,16 +28,16 @@ describe("OTLP/JSON encoding", () => {
     };
     const line = encodeLogLine(
       record,
-      { "service.name": "teleclaude-sidecar" },
-      { name: "teleclaude.sidecar" },
+      { "service.name": "teleclaude-switchboard" },
+      { name: "teleclaude.switchboard" },
     );
     expect(line).not.toContain("\n");
     const parsed = JSON.parse(line);
     const logRecord = parsed.resourceLogs[0].scopeLogs[0].logRecords[0];
     expect(parsed.resourceLogs[0].resource.attributes).toEqual([
-      { key: "service.name", value: { stringValue: "teleclaude-sidecar" } },
+      { key: "service.name", value: { stringValue: "teleclaude-switchboard" } },
     ]);
-    expect(parsed.resourceLogs[0].scopeLogs[0].scope).toEqual({ name: "teleclaude.sidecar" });
+    expect(parsed.resourceLogs[0].scopeLogs[0].scope).toEqual({ name: "teleclaude.switchboard" });
     // fixed64 timestamps as decimal strings; enums as integers; lowerCamelCase keys.
     expect(logRecord.timeUnixNano).toBe("1796000000123000000");
     expect(logRecord.severityNumber).toBe(13);
@@ -122,13 +122,13 @@ describe("Logger", () => {
     const lines: string[] = [];
     const logger = new Logger({
       level: "debug",
-      sinks: [textSink((l) => lines.push(l), "sidecar[x:1]")],
+      sinks: [textSink((l) => lines.push(l), "switchboard[x:1]")],
       now: () => 0,
     });
     logger.info("a", "fine");
     logger.warn("polling.stopped", "polling stopped");
     expect(lines).toEqual([
-      "1970-01-01T00:00:00.000Z sidecar[x:1] warn polling.stopped: polling stopped\n",
+      "1970-01-01T00:00:00.000Z switchboard[x:1] warn polling.stopped: polling stopped\n",
     ]);
   });
 });
@@ -178,7 +178,7 @@ describe("telemetry files", () => {
   it("adds OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES", () => {
     expect(
       resourceAttributes(
-        { "service.name": "teleclaude-sidecar", bot: "b" },
+        { "service.name": "teleclaude-switchboard", bot: "b" },
         {
           OTEL_SERVICE_NAME: "tc",
           OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=home,team=a%20b",

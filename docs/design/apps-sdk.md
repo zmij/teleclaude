@@ -11,10 +11,10 @@ user guide.
 Umbrella issue [#153](https://github.com/zmij/teleclaude/issues/153); parts
 [#154](https://github.com/zmij/teleclaude/issues/154)–[#158](https://github.com/zmij/teleclaude/issues/158).
 
-A session builds small web apps, the sidecar serves them and routes their requests, and people open
+A session builds small web apps, the switchboard serves them and routes their requests, and people open
 them in a browser or inside Telegram. The main use is **fast prototyping**: the agent writes a few
 files, publishes them in one tool call, the person reloads the page and asks for the next change.
-Beside those scratch apps, **permanent apps** are declared in the sidecar's config and served
+Beside those scratch apps, **permanent apps** are declared in the switchboard's config and served
 statically. Every app lives at a **mount point the user or the agent chooses**. Launching apps as
 Telegram Mini Apps (buttons, direct links, the menu button) comes later, on top of the same serving.
 
@@ -31,11 +31,11 @@ Goals, in order:
    change, with no stale caches. Many apps side by side, each at its own path.
 2. **Permanent apps** declared in the config: static files, served across restarts, owned by no
    session.
-3. **Arbitrary mount points,** chosen by the user or the controlling agent, validated by the sidecar.
+3. **Arbitrary mount points,** chosen by the user or the controlling agent, validated by the switchboard.
 4. **Deterministic serving.** Static files and simple data operations never involve a model.
 5. **The app declares its routes.** Each route says who answers it: a built-in operation, a model
    (triage, delegate, the session), and later an external handler.
-6. **Access per app and per route,** decided by the sidecar, never from anything the page says about
+6. **Access per app and per route,** decided by the switchboard, never from anything the page says about
    itself; it works in a plain browser, not only inside Telegram.
 7. **Live updates** the session can push, including "reload, there is a new version".
 8. **Telegram launch** (later): `web_app` buttons, direct links, the menu button, `initData`.
@@ -46,9 +46,9 @@ hosting (see "Telegram Serverless"); arbitrary server-side code in an app (only 
 ## Where it runs
 
 The HTTP listener from [#152](https://github.com/zmij/teleclaude/pull/152) (`webhooks:` in the
-private config) runs in one bot's sidecar, on loopback behind a tunnel, under a base path. Apps are
+private config) runs in one bot's switchboard, on loopback behind a tunnel, under a base path. Apps are
 served by the same listener, at mounts under that base path. They belong to **the bot that hosts the
-listener**: its sidecar holds the token that signs entry links and checks Telegram's launch data.
+listener**: its switchboard holds the token that signs entry links and checks Telegram's launch data.
 
 ```yaml
 # ~/.config/teleclaude/config.yaml, under the hosting bot (the private file)
@@ -89,14 +89,14 @@ scratch app gets `/apps/<id>/`.
 
 **Reserved,** refused as a mount or as the start of one:
 
-| Path under `<base>` | Why                                                                  |
-| ------------------- | -------------------------------------------------------------------- |
-| `/webhooks/`        | GitHub deliveries (#152) and later webhook sources                   |
-| `/health`           | the tunnel check (#152)                                              |
-| `/_tc/`             | the sidecar's own pages: the SDK, entry links, the Telegram launcher |
-| `/`                 | the whole base: one app would shadow every other path                |
+| Path under `<base>` | Why                                                                      |
+| ------------------- | ------------------------------------------------------------------------ |
+| `/webhooks/`        | GitHub deliveries (#152) and later webhook sources                       |
+| `/health`           | the tunnel check (#152)                                                  |
+| `/_tc/`             | the switchboard's own pages: the SDK, entry links, the Telegram launcher |
+| `/`                 | the whole base: one app would shadow every other path                    |
 
-Inside every mount, the segment `_tc/` is the sidecar's (authentication, API, storage, events); an
+Inside every mount, the segment `_tc/` is the switchboard's (authentication, API, storage, events); an
 app's files may not start with `_tc`.
 
 **No nesting.** No mount may be a prefix of another: `/proto/` and `/proto/cats/` can't both exist.
@@ -116,7 +116,7 @@ path-scoped browser protections below meaningful. Siblings are fine: `/proto/cat
 - Moving an app to another mount (`app_publish` with the same `id` and a new `mount`) revokes its
   sessions and entry links: they are scoped to the old path.
 
-**Routes nest under the mount:** files at `<mount><file>`, the sidecar's paths at `<mount>_tc/...`
+**Routes nest under the mount:** files at `<mount><file>`, the switchboard's paths at `<mount>_tc/...`
 (see "Paths"), so everything an app needs is under its own prefix.
 
 ## 2. The manifest
@@ -214,13 +214,13 @@ refused extension, starts with `_tc`, or the version exceeds `max-app-bytes` or 
 origin isn't HTTPS or uses a refused wildcard; a route's access is wider than the app's; a limit
 exceeds its cap; an `external` handler is unknown; the bot already has `max-apps` apps; `live` is
 asked for an app that isn't owner-only. Validation is a pure function with its own tests, shared by
-the sidecar and the plugin (the plugin validates before sending, so the session sees errors at once).
+the switchboard and the plugin (the plugin validates before sending, so the session sees errors at once).
 
 ## 3. Publishing and the iteration loop
 
 ### Snapshots (the default)
 
-`app_publish` (section 8) **copies** the folder's declared files into the sidecar's data directory
+`app_publish` (section 8) **copies** the folder's declared files into the switchboard's data directory
 (`~/.local/share/teleclaude/apps/<bot>/<id>/<version>/`) and switches the app to the new version
 atomically. A later change to the folder, a symlink or a deleted file can't change what is served
 until the next publish. The previous version is deleted once no request is using it (a few seconds;
@@ -252,7 +252,7 @@ and it comes with trade-offs, which is why it is limited:
 | Live mode gives                                   | And costs                                                                                                                                                                                                                                         |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | changes visible without a tool call               | a reload during a write can see a half-written file                                                                                                                                                                                               |
-| no copies, no size of a version to check up front | each request resolves a path on disk: the sidecar resolves it with `realpath`, requires the result inside the folder, refuses symlinks, dotfiles, `_tc*` and refused extensions, and checks the size before reading, on every request             |
+| no copies, no size of a version to check up front | each request resolves a path on disk: the switchboard resolves it with `realpath`, requires the result inside the folder, refuses symlinks, dotfiles, `_tc*` and refused extensions, and checks the size before reading, on every request         |
 | any file the agent adds is served at once         | a file the agent didn't mean to publish (a note, a draft) is served too, as long as its extension is allowed; so the folder must be a dedicated app folder (the tool refuses the session's working directory, its parents and the home directory) |
 |                                                   | no `version`, so no automatic reload signal: the SDK's `reload: "auto"` falls back to polling the newest modification time                                                                                                                        |
 
@@ -264,14 +264,14 @@ what is there. Publishing again without `live` freezes it into a snapshot at onc
 
 Declared in the config (above, `apps.permanent`): a name (the id), a `mount`, a `dir`, and optionally
 `access`, `isolation` and `title`; an `app.json` in the folder may add routes and storage, but the
-config's `mount` and `access` win. The sidecar takes a snapshot at startup and on `apps` action
-`reload` (owner's session) or a sidecar restart; it never serves the folder live. A session can't
+config's `mount` and `access` win. The switchboard takes a snapshot at startup and on `apps` action
+`reload` (owner's session) or a switchboard restart; it never serves the folder live. A session can't
 publish over, discard or move a permanent app; `apps list` shows it as `config`. Permanent apps keep
 their storage across restarts like any app.
 
 ### Lifetime
 
-Scratch apps belong to the bot, not the session: they survive session changes and sidecar restarts
+Scratch apps belong to the bot, not the session: they survive session changes and switchboard restarts
 (the registry is in the store). They are discarded on `app_discard`, at `expires`, or after 7 days
 without a request (configurable; `apps list` shows the last use). The owner gets a notice a day
 before an unused app is discarded. Model routes answer 503 while no
@@ -279,9 +279,9 @@ session is attached; files and deterministic routes keep working.
 
 ## 4. Access
 
-An app's `access` says **who** may open it; the sidecar must also know **who is asking**. Inside
+An app's `access` says **who** may open it; the switchboard must also know **who is asking**. Inside
 Telegram that comes with the launch (later, section 10); in a plain browser or in Telegram's in-app
-browser (a link or `url` button) there is no launch data, so the sidecar needs another way.
+browser (a link or `url` button) there is no launch data, so the switchboard needs another way.
 
 ### Who may open it
 
@@ -296,10 +296,10 @@ bot's allowlist (except `public`, which identifies nobody and so grants nothing 
 
 ### How a person proves who they are (options)
 
-1. **Entry links (capability links), the default.** The sidecar sends a person a link:
+1. **Entry links (capability links), the default.** The switchboard sends a person a link:
    `<public>/_tc/enter/<ticket>` where the ticket is 32 random bytes, bound to one app and one
    Telegram user, **single-use**, valid 10 minutes. Opening it gives that browser a session for that
-   app (below). The link is sent **by the sidecar itself** (the session asks with `app_link`, naming
+   app (below). The link is sent **by the switchboard itself** (the session asks with `app_link`, naming
    the person), as a `url` button in the person's private chat with the bot, or ephemerally in a
    group, so the ticket never passes through the model or a tool result. Works in any browser and in
    Telegram's in-app browser. Forwarding an unused link hands it over, which is why it is single-use
@@ -330,7 +330,7 @@ waiting for the session to send a link:
   `command: { name, description }`, and `app_discard` removes it. Session commands join the bot's
   menu while the session is attached, like the project file's commands, and can't replace a
   configured command or teleclaude's own.
-- **The sidecar answers the command itself**, without a model. A person who may open the app gets a
+- **The switchboard answers the command itself**, without a model. A person who may open the app gets a
   fresh entry link (single-use, 10 minutes) as a `url` button in their private chat with the bot.
   In a group, the button goes ephemerally to the person who asked. Anyone else gets a short refusal.
   The link never passes through the session.
@@ -340,7 +340,7 @@ waiting for the session to send a link:
 ### Sessions (isolation `path`, the default)
 
 Opening an entry link (or, later, a Telegram launch) creates a session: 32 random bytes in a cookie,
-`tc_<id>`, with `HttpOnly; Secure; SameSite=Strict; Path=<mount>`; the sidecar keeps
+`tc_<id>`, with `HttpOnly; Secure; SameSite=Strict; Path=<mount>`; the switchboard keeps
 `{ app, user, access, created, last }` (hashed, in the store, so restarts don't sign people out).
 Lifetime 24 hours sliding, at most 7 days; revoked on discard, on a mount change, when `access`
 narrows and the person no longer qualifies, and when the bot's access for the person is revoked.
@@ -382,9 +382,9 @@ is shared widely. Hence three isolation levels:
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `path` (default) | shared origin, path-scoped CSP and cookies, as above                                                                                                                                                                                                                                                                                                                                                               | apps on the origin trust each other                                                                                                                                                  |
 | `sandbox`        | every document of the app is served with CSP `sandbox allow-scripts allow-forms allow-popups` (no `allow-same-origin`), so it runs in an **opaque origin**: other apps can't script it and it can't script them. Cookies aren't sent from an opaque origin, so the session is a bearer token: the entry page puts it in the URL fragment, the SDK moves it into memory and removes it with `history.replaceState`. | no cookies, `localStorage` or `sessionStorage`: a reload loses the token, so a reload needs a fresh entry link (or, inside Telegram, a fresh launch). Not for the fast scratch loop. |
-| `origin`         | each app on its own subdomain, `https://<id>.<apps-domain>/`, a real browser boundary. Needs a wildcard DNS record and a tunnel that serves a wildcard domain (`apps.origin-template` in the config); the sidecar routes by `Host`.                                                                                                                                                                                | infrastructure; not available until the owner sets it up                                                                                                                             |
+| `origin`         | each app on its own subdomain, `https://<id>.<apps-domain>/`, a real browser boundary. Needs a wildcard DNS record and a tunnel that serves a wildcard domain (`apps.origin-template` in the config); the switchboard routes by `Host`.                                                                                                                                                                            | infrastructure; not available until the owner sets it up                                                                                                                             |
 
-The sidecar refuses `path` isolation for `public` apps that have storage or model routes, and warns
+The switchboard refuses `path` isolation for `public` apps that have storage or model routes, and warns
 when a `path` app is shared beyond the owner and renders people's data with inline scripts enabled.
 
 ### The CSP for `path` apps
@@ -399,14 +399,14 @@ form-action 'none'; base-uri 'none'; object-src 'none';
 frame-ancestors https://web.telegram.org https://*.telegram.org;
 ```
 
-CSP path matching is relaxed after a redirect, so the sidecar never redirects under a mount. Plus
+CSP path matching is relaxed after a redirect, so the switchboard never redirects under a mount. Plus
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy:
 same-origin`, `Cross-Origin-Opener-Policy: same-origin`, and a `Permissions-Policy` denying camera,
 microphone and geolocation.
 
 ## 6. The client library
 
-The sidecar serves one file at `<public>/_tc/sdk/teleclaude.js` (an ES module, a few KB, no
+The switchboard serves one file at `<public>/_tc/sdk/teleclaude.js` (an ES module, a few KB, no
 dependencies) and its types at `<public>/_tc/sdk/teleclaude.d.ts`, versioned with the plugin. A
 page uses it, plus Telegram's own script only when it wants Telegram features, from a module file
 (the CSP refuses inline scripts):
@@ -422,7 +422,7 @@ const app = await connect({ reload: "auto" });
 const diff = await app.api.call("diff");
 ```
 
-The SDK finds its app's mount from the page's own path (the longest mount prefix the sidecar
+The SDK finds its app's mount from the page's own path (the longest mount prefix the switchboard
 reports in `X-Teleclaude-Mount`), so the same code works at any mount.
 
 ### Types
@@ -434,7 +434,7 @@ export interface AppUser {
   id?: number; // absent for public visitors
   firstName?: string;
   username?: string;
-  access: Access; // how this person got access to the app, as the sidecar decided
+  access: Access; // how this person got access to the app, as the switchboard decided
 }
 
 export interface AppContext {
@@ -524,7 +524,7 @@ export function connect(options?: {
   the URL), parses the event stream, reconnects with `Last-Event-ID` and back-off from 1 to 30 s.
 - **Errors** are always `AppError`; failed requests' bodies are `{ "error": { "code", "message",
   "retry_after"? } }`.
-- **Telegram helpers** are thin wrappers over `Telegram.WebApp` and do nothing outside Telegram.
+- **Telegram helpers** are thin runners over `Telegram.WebApp` and do nothing outside Telegram.
 
 ## 7. The server side
 
@@ -557,7 +557,7 @@ field asks for it).
 
 ### Deterministic handlers
 
-`static-json` and `storage` answer from the sidecar alone, with no session needed, in milliseconds.
+`static-json` and `storage` answer from the switchboard alone, with no session needed, in milliseconds.
 
 Storage lives in the bot's store, in a table keyed by `(app, ns, scope_key, key)` where `scope_key`
 is `""`, the user id or the `chat_instance`. Values are JSON, at most `max-value`; a namespace at most
@@ -582,7 +582,7 @@ storage`). An app's storage survives new versions and moves; it is deleted 7 day
 ([widgets](../widgets.md#handlers-who-answers-requests)): the same vocabulary and fallbacks.
 
 - **What the model gets:** an app request event with the app id, title and mount, the route, method
-  and `path`, the person's id and access (decided by the sidecar), a request id, and the body, marked
+  and `path`, the person's id and access (decided by the switchboard), a request id, and the body, marked
   as data written by that person. In the structured envelope
   ([#145](https://github.com/zmij/teleclaude/issues/145)) it is `kind="app-request"`, with the body
   in the JSON payload. The route's `instructions` come from the manifest; they are guidance, never
@@ -605,14 +605,14 @@ session creates with `app_push` (each with an access rule like a route's). A rin
 
 ## 8. Session tools
 
-| Tool          | Parameters                                                                                                                                                   | Result                                                                                   |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `app_publish` | `dir` (absolute path of the app folder), optional `id`, `mount`, `replace`, `title`, `access`, `isolation`, `expires`, `command`                             | id, mount, version, the URL; or every validation error. Creates or replaces in one call. |
-| `app_link`    | `app`, `user_id`, optional `chat_id` (a group: sent ephemerally), `text`, `param`                                                                            | "sent" or why not; the sidecar sends the entry link itself, the result never contains it |
-| `app_discard` | `app`                                                                                                                                                        | confirmation; sessions and links revoked, the mount answers 410, storage kept 7 days     |
-| `apps`        | `action`: `list` (scratch and permanent apps, mounts, versions, access, expiry, last use), `storage` (read or write), `reload` (re-snapshot a permanent app) | the list or the values (values are people's data)                                        |
-| `app_push`    | `app`, `channel`, `type`, `data` (JSON, at most 64 KiB), optional channel `access` when new                                                                  | event id                                                                                 |
-| `app_answer`  | `request`, `status`, `body`                                                                                                                                  | delivered, or why not                                                                    |
+| Tool          | Parameters                                                                                                                                                   | Result                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `app_publish` | `dir` (absolute path of the app folder), optional `id`, `mount`, `replace`, `title`, `access`, `isolation`, `expires`, `command`                             | id, mount, version, the URL; or every validation error. Creates or replaces in one call.     |
+| `app_link`    | `app`, `user_id`, optional `chat_id` (a group: sent ephemerally), `text`, `param`                                                                            | "sent" or why not; the switchboard sends the entry link itself, the result never contains it |
+| `app_discard` | `app`                                                                                                                                                        | confirmation; sessions and links revoked, the mount answers 410, storage kept 7 days         |
+| `apps`        | `action`: `list` (scratch and permanent apps, mounts, versions, access, expiry, last use), `storage` (read or write), `reload` (re-snapshot a permanent app) | the list or the values (values are people's data)                                            |
+| `app_push`    | `app`, `channel`, `type`, `data` (JSON, at most 64 KiB), optional channel `access` when new                                                                  | event id                                                                                     |
+| `app_answer`  | `request`, `status`, `body`                                                                                                                                  | delivered, or why not                                                                        |
 
 The URL in `app_publish`'s result is the plain app URL (no secret in it): opening it without a
 session shows a short page saying to ask the bot for a link. The owner usually gets
@@ -635,7 +635,7 @@ telegram:
         repo-stats: { command: [~/bin/repo-stats], mode: persistent, timeout: 10s }
 ```
 
-The sidecar starts it without a shell and speaks JSON lines on stdin/stdout:
+The switchboard starts it without a shell and speaks JSON lines on stdin/stdout:
 
 ```text
 → {"type":"request","id":"r1","app":"pr-review","route":"stats","method":"GET","path":"",
@@ -647,7 +647,7 @@ The sidecar starts it without a shell and speaks JSON lines on stdin/stdout:
 
 `mode: per-request` starts the program for each request; `persistent` keeps one running and restarts
 it with back-off. It gets no token, no message text and no store access beyond what the request
-carries; storage operations go through `{"type":"storage", ...}` lines the sidecar checks against the
+carries; storage operations go through `{"type":"storage", ...}` lines the switchboard checks against the
 manifest. The same protocol serves widgets (#70). A local-HTTP variant can follow.
 
 ## 10. Telegram launch (later)
@@ -731,7 +731,7 @@ treats it as optional and checks it whenever present.
 
 The Mini Apps page now describes `Telegram.WebApp.Serverless` for apps "hosted on Telegram
 Serverless" ([Mini Apps](https://core.telegram.org/bots/webapps)). It would remove the tunnel but
-move the code to Telegram's hosting; it doesn't fit a sidecar serving session-made prototypes from
+move the code to Telegram's hosting; it doesn't fit a switchboard serving session-made prototypes from
 the owner's machine. Worth a look for permanent apps that must stay up when the machine is off.
 
 ## 11. Security review
@@ -746,7 +746,7 @@ the owner's machine. Worth a look for permanent apps that must stay up when the 
   filesystem join). Live mode resolves with `realpath`, requires the result inside the folder, and
   refuses symlinks, dotfiles, `_tc*` and refused extensions on every request; live folders can't be
   the session's working directory, its parents or the home directory.
-- **Entry links.** Single-use, 10 minutes, bound to app and person, sent by the sidecar to that
+- **Entry links.** Single-use, 10 minutes, bound to app and person, sent by the switchboard to that
   person's own chat, never shown to the model, never logged. A used or expired link explains itself
   and offers nothing.
 - **Sessions.** Random, stored hashed, `HttpOnly; Secure; SameSite=Strict; Path=<mount>`; sliding
@@ -799,7 +799,7 @@ After #154 alone, the main loop works: publish, reload, iterate; permanent stati
 
 1. **Default mount:** `/apps/<id>/` when `app_publish` names no `mount`; any other mount can be
    chosen.
-2. **Entry links:** sent only by the sidecar, into the person's chat. Never returned to the session.
+2. **Entry links:** sent only by the switchboard, into the person's chat. Never returned to the session.
 3. **Session length:** 24 hours, extended while in use, up to 7 days.
 4. **Live mode:** not in the first version; snapshots are the loop (section 3).
 5. **Isolation:** `path` is the default for owner-only prototypes. A wildcard domain for `origin`

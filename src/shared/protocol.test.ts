@@ -25,11 +25,20 @@ describe("parseRequest", () => {
     { id: 10, type: "delegation", sessionId: "s", mode: "off" },
     { id: 8, type: "send", sessionId: "s", text: "in a thread", chatId: 5, threadId: 42 },
     { id: 81, type: "send", sessionId: "s", text: "an answer", fanOut: "fo-0123456789ab" },
-    { id: 11, type: "wrap", sessionId: "s", name: "project" },
-    { id: 14, type: "wrap", sessionId: "s", name: "project", spawnDefault: "transient" },
-    { id: 12, type: "wrap-status", sessionId: "s", status: "waiting" },
-    { id: 15, type: "wrap-check", sessionId: "s" },
-    { id: 16, type: "wrap-check", sessionId: "s", notify: true },
+    { id: 11, type: "runner", sessionId: "s", name: "project" },
+    { id: 14, type: "runner", sessionId: "s", name: "project", spawnDefault: "transient" },
+    { id: 17, type: "runner", sessionId: "s", name: "project", harness: true },
+    { id: 18, type: "runner-redact", sessionId: "s", messageId: 42 },
+    {
+      id: 19,
+      type: "runner-commands",
+      sessionId: "s",
+      commands: [{ command: "h_compact", description: "Free up context" }],
+    },
+    { id: 20, type: "runner-commands", sessionId: "s", commands: [] },
+    { id: 12, type: "runner-status", sessionId: "s", status: "waiting" },
+    { id: 15, type: "runner-check", sessionId: "s" },
+    { id: 16, type: "runner-check", sessionId: "s", notify: true },
     {
       id: 13,
       type: "limits",
@@ -162,19 +171,45 @@ describe("parseRequest", () => {
     expect(fetch({ file: 0, offset: -1 })).toThrow(/offset/);
   });
 
-  it("wants a name on wrap", () => {
-    expect(() => parseRequest({ id: 1, type: "wrap", sessionId: "s" })).toThrow(/name/);
+  it("wants a name on runner", () => {
+    expect(() => parseRequest({ id: 1, type: "runner", sessionId: "s" })).toThrow(/name/);
+    expect(() =>
+      parseRequest({ id: 1, type: "runner", sessionId: "s", name: "p", harness: "yes" }),
+    ).toThrow(/harness/);
+    expect(() =>
+      parseRequest({ id: 1, type: "runner-redact", sessionId: "s", messageId: -1 }),
+    ).toThrow(/messageId/);
   });
 
-  it("takes only a spawn lifetime as a wrapper's spawn default", () => {
+  it("takes only h_ commands Telegram can show from a runner's session", () => {
+    const wrapCommands = (commands: unknown) => () =>
+      parseRequest({ id: 1, type: "runner-commands", sessionId: "s", commands });
+    const one = (command: unknown, description: unknown = "does it") =>
+      wrapCommands([{ command, description }]);
+    expect(one(`h_${"a".repeat(30)}`)).not.toThrow();
+    for (const name of ["compact", "h_", "h_Compact", "h_a-b", `h_${"a".repeat(31)}`, "/h_x", 1]) {
+      expect(one(name)).toThrow(/h_ and up to 30/);
+    }
+    for (const description of ["", " ", "two\nlines", "x".repeat(257), null]) {
+      expect(one("h_x", description)).toThrow(/description/);
+    }
+    expect(wrapCommands("h_x")).toThrow(/list/);
+    expect(
+      wrapCommands(
+        Array.from({ length: 101 }, (_, i) => ({ command: `h_${i}`, description: "d" })),
+      ),
+    ).toThrow(/at most 100/);
+  });
+
+  it("takes only a spawn lifetime as a runner's spawn default", () => {
     expect(() =>
-      parseRequest({ id: 1, type: "wrap", sessionId: "s", name: "p", spawnDefault: "forever" }),
+      parseRequest({ id: 1, type: "runner", sessionId: "s", name: "p", spawnDefault: "forever" }),
     ).toThrow(/spawnDefault/);
   });
 
-  it("takes only online or waiting as a wrapper's status", () => {
+  it("takes only online or waiting as a runner's status", () => {
     for (const status of ["offline", "working", undefined, 1]) {
-      expect(() => parseRequest({ id: 1, type: "wrap-status", sessionId: "s", status })).toThrow(
+      expect(() => parseRequest({ id: 1, type: "runner-status", sessionId: "s", status })).toThrow(
         /status must be one of online, waiting/,
       );
     }
@@ -412,6 +447,79 @@ describe("settings requests", () => {
     expect(() => parseRequest({ id: 1, type: "settings", sessionId: "s", settings: huge })).toThrow(
       /at most/,
     );
+  });
+});
+
+describe("replies (docs/messages.md#replies)", () => {
+  const send = (extra: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "send", sessionId: "s", text: "hi", ...extra });
+
+  it("takes a message id, latest or none, and a quote with a send", () => {
+    expect(send({ reply: 42, quote: "the plan" })).toMatchObject({ reply: 42, quote: "the plan" });
+    expect(send({ reply: "latest" })).toMatchObject({ reply: "latest" });
+    expect(send({ reply: "none" })).toMatchObject({ reply: "none" });
+    expect(send({})).not.toHaveProperty("reply");
+    expect(
+      parseRequest({
+        id: 1,
+        type: "send-media",
+        sessionId: "s",
+        files: [{ path: "/f" }],
+        reply: 7,
+      }),
+    ).toMatchObject({ reply: 7 });
+    expect(
+      parseRequest({
+        id: 1,
+        type: "poll-create",
+        sessionId: "s",
+        poll: { question: "q?", options: ["a", "b"] },
+        reply: "latest",
+      }),
+    ).toMatchObject({ reply: "latest" });
+    expect(
+      parseRequest({
+        id: 1,
+        type: "widget",
+        sessionId: "s",
+        action: { kind: "create", layoutPath: "/w.html" },
+        reply: 9,
+      }),
+    ).toMatchObject({ reply: 9 });
+  });
+
+  it("refuses bad values, and a reply that conflicts with an ephemeral or fan-out answer", () => {
+    for (const reply of [0, -5, 1.5, "first", true]) {
+      expect(() => send({ reply })).toThrow(/reply must be a positive message id, latest or none/);
+    }
+    expect(() => send({ reply: 42, toUserId: 7 })).toThrow(/does not go with toUserId/);
+    expect(() => send({ reply: "latest", fanOut: "fo-0123456789ab" })).toThrow(
+      /does not go with fanOut/,
+    );
+    // none is no conflict: those replies are their own.
+    expect(send({ reply: "none", toUserId: 7 })).toMatchObject({ reply: "none" });
+    expect(() => send({ quote: "x" })).toThrow(/quote needs reply/);
+    expect(() => send({ reply: "none", quote: "x" })).toThrow(/quote must be/);
+    expect(() => send({ reply: 4, quote: "x".repeat(1025) })).toThrow(/quote must be/);
+    expect(() =>
+      parseRequest({
+        id: 1,
+        type: "send-media",
+        sessionId: "s",
+        files: [{ path: "/f" }],
+        reply: 7,
+        quote: "x",
+      }),
+    ).toThrow(/quote goes only with a text send/);
+    expect(() =>
+      parseRequest({
+        id: 1,
+        type: "widget",
+        sessionId: "s",
+        action: { kind: "remove", widgetId: 3 },
+        reply: 9,
+      }),
+    ).toThrow(/only with a widget's create/);
   });
 });
 
@@ -677,7 +785,7 @@ describe("admin requests", () => {
     [{ kind: "promote", userId: 5, rights: {}, customTitle: "boss 🦄" }, /emoji/],
     [{ kind: "bot-topic-settings" }, /needs hasTopics/],
     [{ kind: "member-events", limit: 500 }, /at most 200/],
-    // Only the sidecar builds grants, through the access request and the owner's confirmation.
+    // Only the switchboard builds grants, through the access request and the owner's confirmation.
     [{ kind: "grant-access", target: "bot", userId: 7, scopes: ["group"] }, /access request/],
   ])("refuses %j", (action, error) => {
     expect(() => admin(action)).toThrow(error);
@@ -862,6 +970,34 @@ describe("claim requests", () => {
     [{ target: "fo-0123456789ab", action: "steal" }, /action must be one of claim, release/],
   ])("refuses %j", (body, error) => {
     expect(() => claim(body)).toThrow(error);
+  });
+});
+
+describe("runtime-settings requests", () => {
+  const settings = (body: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "runtime-settings", sessionId: "ctl", ...body });
+
+  it("parses list, and save with the fingerprint shown", () => {
+    expect(settings({ action: "list" })).toEqual({
+      id: 1,
+      type: "runtime-settings",
+      sessionId: "ctl",
+      action: "list",
+    });
+    expect(settings({ action: "save", expect: "0123abcd" })).toMatchObject({
+      action: "save",
+      expect: "0123abcd",
+    });
+  });
+
+  it.each([
+    [{}, /action must be one of/],
+    [{ action: "dump" }, /action must be one of/],
+    [{ action: "list", expect: "00" }, /list takes no expect/],
+    [{ action: "save" }, /save needs expect/],
+    [{ action: "save", expect: "not hex" }, /save needs expect/],
+  ])("refuses %j", (body, error) => {
+    expect(() => settings(body)).toThrow(error);
   });
 });
 

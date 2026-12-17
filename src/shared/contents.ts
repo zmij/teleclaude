@@ -1,5 +1,6 @@
-import { mkdir, open, stat } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { type AppContents, MAX_CONTENTS_FILES } from "./apps.js";
 import type { Reply } from "./client.js";
 import {
   type HandOffFile,
@@ -10,10 +11,10 @@ import {
 } from "./protocol.js";
 
 /**
- * Files as contents (#225, step 12): the sidecar of another OS user never
+ * Files as contents (#225, step 12): the switchboard of another OS user never
  * writes into this user's folders, and from another host it can't open this
  * host's files. Its ctl uploads what it sends (on the same host: what the
- * sidecar's user couldn't read) and fetches what it downloads, in chunks
+ * switchboard's user couldn't read) and fetches what it downloads, in chunks
  * over the same connection.
  */
 
@@ -22,8 +23,8 @@ const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 /**
  * Whether a file's mode bits let users other than its owner read it (group or
- * world), so another user's sidecar on this host may open it by its path.
- * The sidecar checks for itself; this only spares the upload.
+ * world), so another user's switchboard on this host may open it by its path.
+ * The switchboard checks for itself; this only spares the upload.
  */
 export async function othersMayRead(file: string): Promise<boolean> {
   const info = await stat(file).catch(() => undefined);
@@ -71,7 +72,7 @@ export async function uploadFile(
         ...(upload === undefined ? { name: path.basename(file) } : { upload }),
       });
       if (reply.transfer === undefined) {
-        throw new Error("the sidecar did not take the upload");
+        throw new Error("the switchboard did not take the upload");
       }
       upload = reply.transfer.id;
       offset += bytesRead;
@@ -83,7 +84,7 @@ export async function uploadFile(
 }
 
 /**
- * Fetches a download's contents into `dir` under the name the sidecar gave
+ * Fetches a download's contents into `dir` under the name the switchboard gave
  * it; returns the file's path. Never replaces or follows anything there.
  */
 export async function fetchDownload(
@@ -100,7 +101,7 @@ export async function fetchDownload(
     for (;;) {
       const reply = await connection.request({ type: "fetch", sessionId, transfer, offset });
       if (reply.chunk === undefined) {
-        throw new Error("the sidecar sent no contents");
+        throw new Error("the switchboard sent no contents");
       }
       const bytes = Buffer.from(reply.chunk.data, "base64");
       await handle.write(bytes, 0, bytes.length, offset);
@@ -120,7 +121,7 @@ export async function fetchDownload(
 
 /**
  * The files a session-send hands over (`--files`, a JSON array of absolute
- * paths), checked before anything is asked of the sidecar: 1 to 10 regular
+ * paths), checked before anything is asked of the switchboard: 1 to 10 regular
  * files of at most 50 MB, none empty. A folder is refused with how to pack it.
  */
 export async function sessionFiles(json: string): Promise<string[]> {
@@ -184,7 +185,7 @@ async function ignoreInGit(inbox: string): Promise<void> {
 }
 
 /**
- * Fetches a hand-off's files from a sidecar on another host into
+ * Fetches a hand-off's files from a switchboard on another host into
  * `<inbox>/<hand-off id>/`; returns them with their paths here. Never
  * replaces or follows anything there.
  */
@@ -199,7 +200,7 @@ export async function fetchHandOff(
   await ignoreInGit(inbox);
   const files: HandOffFile[] = [];
   for (const [index, file] of handOff.files.entries()) {
-    // The sidecar made the name safe; it is checked again: it names a file here.
+    // The switchboard made the name safe; it is checked again: it names a file here.
     const name = path.basename(file.name);
     if (name === "" || name.startsWith(".")) {
       throw new Error(`the hand-off names a file ${JSON.stringify(file.name)}, which is not safe`);
@@ -217,7 +218,7 @@ export async function fetchHandOff(
           offset,
         });
         if (reply.chunk === undefined) {
-          throw new Error("the sidecar sent no contents");
+          throw new Error("the switchboard sent no contents");
         }
         const bytes = Buffer.from(reply.chunk.data, "base64");
         await handle.write(bytes, 0, bytes.length, offset);
@@ -237,7 +238,7 @@ export async function fetchHandOff(
   return { id: handOff.id, files };
 }
 
-/** Checks a download's folder before anything is asked of the sidecar. */
+/** Checks a download's folder before anything is asked of the switchboard. */
 export async function checkDownloadDir(dir: string): Promise<void> {
   if (!path.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");
@@ -246,4 +247,82 @@ export async function checkDownloadDir(dir: string): Promise<void> {
   if (info === undefined || !info.isDirectory()) {
     throw new Error(`${dir} is not a directory`);
   }
+}
+
+/** The most an app's folder sent as contents may hold, all files together. */
+export const MAX_APP_CONTENTS_BYTES = 100 * 1024 * 1024;
+
+/**
+ * The files of an app's folder to send as contents: regular files by their path in it,
+ * dot files and dot folders left out (an app never includes them), symbolic links too.
+ */
+export async function appFolderFiles(
+  dir: string,
+): Promise<{ path: string; file: string; size: number }[]> {
+  if (!path.isAbsolute(dir)) {
+    throw new Error(`${dir}: the app's folder must be an absolute path`);
+  }
+  const info = await lstat(dir).catch(() => undefined);
+  if (info === undefined || !info.isDirectory()) {
+    throw new Error(`${dir} is not a folder`);
+  }
+  const files: { path: string; file: string; size: number }[] = [];
+  let total = 0;
+  const visit = async (rel: string): Promise<void> => {
+    const entries = await readdir(path.join(dir, rel), { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) {
+        continue;
+      }
+      const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        await visit(childRel);
+      } else if (entry.isFile()) {
+        const file = path.join(dir, childRel);
+        const { size } = await stat(file);
+        total += size;
+        if (files.length >= MAX_CONTENTS_FILES) {
+          throw new Error(`${dir} has more than ${MAX_CONTENTS_FILES} files to publish`);
+        }
+        if (total > MAX_APP_CONTENTS_BYTES) {
+          throw new Error(`${dir} holds more than 100 MB to publish`);
+        }
+        files.push({ path: childRel, file, size });
+      }
+    }
+  };
+  await visit("");
+  if (files.length === 0) {
+    throw new Error(`${dir} has no files to publish`);
+  }
+  return files;
+}
+
+/**
+ * An app's folder as contents: each file uploaded on the connection (an empty one goes
+ * without an upload), for a publish from a session that names no files on the
+ * switchboard's host.
+ */
+export async function uploadAppFolder(
+  connection: RequestSender,
+  sessionId: string,
+  dir: string,
+): Promise<AppContents> {
+  // The folder's name, as the switchboard takes one (it guesses the app's id from it).
+  const name =
+    path
+      .basename(path.resolve(dir))
+      .replace(/[^A-Za-z0-9._-]+/g, "-")
+      .replace(/^[^A-Za-z0-9]+/, "")
+      .slice(0, 64) || "app";
+  const files: AppContents["files"] = [];
+  for (const file of await appFolderFiles(dir)) {
+    files.push(
+      file.size === 0
+        ? { path: file.path }
+        : { path: file.path, upload: await uploadFile(connection, sessionId, file.file) },
+    );
+  }
+  return { name, files };
 }

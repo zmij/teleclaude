@@ -91,8 +91,8 @@ export interface RoleDefinition {
   /**
    * How its holders answer what reaches all of them (its `all` dispatch,
    * `@all:<role>`, a multicast to it): `each` (unset), `collect`, the
-   * sidecar gathering their answers into one, or `one`, one holder answering
-   * through a claim (docs/design/fan-out.md).
+   * switchboard gathering their answers into one, or `one`, one holder
+   * answering through a claim (docs/design/fan-out.md).
    */
   response?: RoleResponse;
   /**
@@ -147,6 +147,27 @@ export interface SessionGuidance {
   tools: RoleTools;
   /** Instruction files that could not be read, with why. */
   problems?: string[];
+  /** A sandbox session's (docs/design/sandboxes.md): whose sandbox it is, and its instructions. */
+  sandbox?: SandboxGuidance;
+}
+
+/**
+ * What a sandbox session is told (docs/design/sandboxes.md): its profile,
+ * its creator (or the creators a `per: profile` session serves), and the
+ * profile's and creator's instructions, after the bot-wide ones.
+ */
+export interface SandboxGuidance {
+  profile: string;
+  /** The creator whose messages are instructions here; none in a shared session. */
+  creator?: { id: number; name: string };
+  /** A `per: profile` session's creators: each one's messages are instructions here. */
+  creators?: { id: number; name: string }[];
+  /** It may hold the front desk. */
+  frontDesk?: boolean;
+  /** It has a topic in the owner's DM (`owner-terminal`). */
+  ownerTerminal?: boolean;
+  instructions?: string;
+  creatorInstructions?: string;
 }
 
 /**

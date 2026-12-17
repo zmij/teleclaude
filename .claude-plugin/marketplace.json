@@ -11,7 +11,7 @@
         "repo": "zmij/teleclaude",
         "ref": "release"
       },
-      "description": "Talk to a running Claude Code session from Telegram through a per-bot sidecar.",
+      "description": "Talk to a running Claude Code session from Telegram through a per-bot switchboard.",
       "author": {
         "name": "zmij"
       }

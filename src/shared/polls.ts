@@ -1,7 +1,7 @@
 import type { SenderRef } from "./protocol.js";
 
 /**
- * Telegram polls a session asks through the sidecar. The sidecar builds the
+ * Telegram polls a session asks through the switchboard. The switchboard builds the
  * Bot API call, stores the poll and every vote, and closes it when a close
  * condition is met. Limits follow the Bot API (10.5) `sendPoll`.
  */
@@ -336,6 +336,8 @@ export interface PollState {
   closedBy?: PollCloseReason;
   /** Who voted for what (non-anonymous polls only). */
   voters: PollVoter[];
+  /** On a create that was to reply: why it went without the reply link. */
+  replyFallback?: string;
 }
 
 /** A poll in a list: no voters. */

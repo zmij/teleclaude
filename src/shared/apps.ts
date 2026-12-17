@@ -1,8 +1,8 @@
 /**
  * Mini Apps (#153; this part #154): small web apps a session publishes and
- * the sidecar serves on the webhook listener, and permanent apps declared in
+ * the switchboard serves on the webhook listener, and permanent apps declared in
  * the config. Pure rules shared by the config parser, the IPC protocol and
- * the sidecar: mounts, ids, file names, the manifest, access and the CSP.
+ * the switchboard: mounts, ids, file names, the manifest, access and the CSP.
  * See docs/apps.md (and the design, docs/design/apps-sdk.md).
  */
 
@@ -82,7 +82,7 @@ export interface RouteLimits {
   timeoutMs: number;
 }
 
-/** Who answers a model route, in the shared route vocabulary (docs/delegation.md#routes). */
+/** Who answers a model route, in the shared route vocabulary (docs/delegation.md#answer-modes). */
 export type ModelRouteType = "triage" | "delegate" | "agent";
 export const MODEL_ROUTE_TYPES: readonly ModelRouteType[] = ["triage", "delegate", "agent"];
 
@@ -275,7 +275,7 @@ export const MAX_STREAMS = 500;
 export const EVENTS_CONNECT_RATE = { count: 30, windowMs: 60_000 };
 /** The data of one pushed event, as JSON. */
 export const MAX_PUSH_BYTES = 64 * 1024;
-/** A channel the session names with app_push (`app`, `user` and `_version` are the sidecar's). */
+/** A channel the session names with app_push (`app`, `user` and `_version` are the switchboard's). */
 export const CHANNEL_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 /** An event's type. */
 export const EVENT_TYPE = /^[a-z][a-z0-9_.-]{0,39}$/;
@@ -296,7 +296,7 @@ export const BEARER_TTL_MS = 15 * 60 * 1000;
 export const LINKS_PER_HOUR = 5;
 export const OWNER_LINKS_PER_HOUR = 30;
 
-/** The path every sidecar page sits under, globally and inside each mount. */
+/** The path every switchboard page sits under, globally and inside each mount. */
 export const TC_SEGMENT = "_tc";
 
 /** Mount prefixes that are never an app's (under the base path). */
@@ -1303,6 +1303,96 @@ export function appCsp(
   return directives.join("; ");
 }
 
+/**
+ * An app's folder as contents (docs/design/sandboxes.md, "Apps and pages"), for
+ * sessions that name no files on the switchboard's host (sandboxes, other hosts):
+ * the folder's name, and each file's path in it with the upload that carries it
+ * (none for an empty file). The switchboard unpacks them into a private
+ * temporary folder and publishes from there.
+ */
+export interface AppContents {
+  name: string;
+  files: { path: string; upload?: string }[];
+}
+
+/** The most files an app as contents may have. */
+export const MAX_CONTENTS_FILES = 2000;
+
+/** A publish as it travels: from a folder (`dir`), or from contents. */
+export type AppPublishAction = Extract<AppsAction, { kind: "publish" }>;
+export type AppPublishContents = Omit<AppPublishAction, "dir"> & { contents: AppContents };
+
+/** What a session asks of the apps, as it travels: a publish may carry contents. */
+export type AppsRequestAction = AppsAction | AppPublishContents;
+
+/** Whether a publish carries contents rather than naming a folder. */
+export function isContentsPublish(action: AppsRequestAction): action is AppPublishContents {
+  return action.kind === "publish" && "contents" in action;
+}
+
+const CONTENTS_UPLOAD = /^[0-9a-f]{16,64}$/;
+const CONTENTS_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** A relative path inside an app's folder: no absolute path, no `.` or `..`, no empty part. */
+function contentsPath(value: unknown, where: string): string {
+  if (typeof value !== "string" || value === "" || value.length > 1024) {
+    throw new Error(`${where} must be a path of up to 1024 characters`);
+  }
+  const parts = value.split("/");
+  if (
+    value.startsWith("/") ||
+    value.includes("\\") ||
+    value.includes("\0") ||
+    parts.some((part) => part === "" || part === "." || part === "..")
+  ) {
+    throw new Error(`${where} must be a relative path inside the app's folder`);
+  }
+  return value;
+}
+
+function parseContents(value: unknown): AppContents {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("contents must be {name, files}");
+  }
+  const map = value as Record<string, unknown>;
+  if (typeof map.name !== "string" || !CONTENTS_NAME.test(map.name)) {
+    throw new Error("contents.name must be the folder's name: letters, digits, ., _ and -");
+  }
+  if (!Array.isArray(map.files) || map.files.length === 0) {
+    throw new Error("contents.files must list the folder's files");
+  }
+  if (map.files.length > MAX_CONTENTS_FILES) {
+    throw new Error(`an app as contents has at most ${MAX_CONTENTS_FILES} files`);
+  }
+  const seen = new Set<string>();
+  const files = map.files.map((entry: unknown, index) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`contents.files[${index}] must be {path, upload}`);
+    }
+    const file = entry as Record<string, unknown>;
+    const filePath = contentsPath(file.path, `contents.files[${index}].path`);
+    if (seen.has(filePath)) {
+      throw new Error(`contents.files[${index}].path repeats ${filePath}`);
+    }
+    seen.add(filePath);
+    const upload = file.upload;
+    if (upload !== undefined && (typeof upload !== "string" || !CONTENTS_UPLOAD.test(upload))) {
+      throw new Error(`contents.files[${index}].upload must be an upload id`);
+    }
+    return { path: filePath, ...(typeof upload === "string" && { upload }) };
+  });
+  // A file can't also be a folder of others.
+  for (const file of seen) {
+    const parts = file.split("/");
+    for (let depth = 1; depth < parts.length; depth++) {
+      if (seen.has(parts.slice(0, depth).join("/"))) {
+        throw new Error(`contents: ${parts.slice(0, depth).join("/")} is a file and a folder`);
+      }
+    }
+  }
+  return { name: map.name, files };
+}
+
 /** What a session asks of the apps (the `apps` request). */
 export type AppsAction =
   | {
@@ -1453,7 +1543,7 @@ export interface AppsOutcome {
 }
 
 const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
-/** A model request's id, as the sidecar makes them. */
+/** A model request's id, as the switchboard makes them. */
 export const REQUEST_ID = /^r[A-Za-z0-9_-]{16}$/;
 
 /**
@@ -1478,14 +1568,14 @@ export interface AppRequestEvent {
   body?: unknown;
   /** When an answer is refused (ms since epoch). */
   deadline: number;
-  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  /** The session its route names (`session:`), by name; the switchboard routes it there (#225). */
   session?: string;
   /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
   role?: string;
 }
 
 /** Validates an `apps` action from the wire. Throws Error with a reason. */
-export function parseAppsAction(value: unknown): AppsAction {
+export function parseAppsAction(value: unknown): AppsRequestAction {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("action must be an object with kind");
   }
@@ -1520,7 +1610,14 @@ export function parseAppsAction(value: unknown): AppsAction {
   switch (map.kind) {
     case "publish": {
       const dir = text("dir", 4096);
-      if (dir === undefined || !dir.startsWith("/")) {
+      const contents =
+        map.contents === undefined || map.contents === null
+          ? undefined
+          : parseContents(map.contents);
+      if (contents !== undefined && dir !== undefined) {
+        throw new Error("give the app's folder (dir) or its contents, not both");
+      }
+      if (contents === undefined && (dir === undefined || !dir.startsWith("/"))) {
         throw new Error("dir must be the absolute path of the app's folder");
       }
       if (map.replace !== undefined && typeof map.replace !== "boolean") {
@@ -1550,7 +1647,7 @@ export function parseAppsAction(value: unknown): AppsAction {
       const expires = text("expires", 40);
       return {
         kind: "publish",
-        dir,
+        ...(contents !== undefined ? { contents } : { dir: dir as string }),
         ...(id !== undefined && { id }),
         ...(mount !== undefined && { mount }),
         ...(map.replace === true && { replace: true }),

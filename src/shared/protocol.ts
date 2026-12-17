@@ -6,8 +6,8 @@ import {
 } from "./admin.js";
 import {
   type AppRequestEvent,
-  type AppsAction,
   type AppsOutcome,
+  type AppsRequestAction,
   parseAppsAction,
 } from "./apps.js";
 import {
@@ -30,6 +30,18 @@ import {
   parseTagWatch,
   parseTopicWatch,
 } from "./config.js";
+import {
+  CALL_ID,
+  CHANNEL_NAME,
+  type ChannelAnswer,
+  type ChannelErrorCode,
+  channelCode,
+  MAX_CHANNEL_ERROR,
+  MAX_CHANNEL_TIMEOUT_MS,
+  type PartCallEvent,
+  type PartEventEvent,
+  payloadFits,
+} from "./extension-channel.js";
 import { type LinkPreview, parseLinkPreview, TEXT_FORMATS, type TextFormat } from "./format.js";
 import {
   GUARD_DECISIONS,
@@ -56,21 +68,32 @@ import {
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
 import { GENERIC_ROLE, ROLE_NAME, type SessionGuidance } from "./roles.js";
 import {
+  CAPABILITY_NAME,
   type PeriodicFacts,
   parsePeriodicFacts,
   parseReportedFacts,
   type ReportedFacts,
   type SessionFacts,
 } from "./session-facts.js";
+import { SETTINGS_ACTIONS, type SettingsAction, type SettingsReport } from "./settings.js";
 import {
+  type BusyReport,
+  type OtherBusyFolder,
+  type ProviderModels,
+  parseBusyReport,
+  parseProviderModels,
+  parseRunnerExtensions,
   parseSpawnSpec,
   parseSpawnStarted,
+  type RunnerExtensionInfo,
+  SPAWN_EXTENSION,
   SPAWN_LIFETIMES,
   type SpawnEvent,
   type SpawnLifetime,
   type SpawnResult,
   type SpawnSpec,
 } from "./spawn.js";
+import { SPAWN_QUERY_ID, type SpawnQueryEvent } from "./spawn-query.js";
 import { parseStickersAction, type StickersAction, type StickersOutcome } from "./stickers.js";
 import {
   MAX_TAG_OVERRIDES,
@@ -100,11 +123,11 @@ import {
   type WidgetsReportEvent,
 } from "./widgets.js";
 /**
- * Messages exchanged between the sidecar and its clients over the IPC socket,
+ * Messages exchanged between the switchboard and its clients over the IPC socket,
  * one JSON value per line (see `ndjson.ts`).
  *
  * A bridge opens a long-lived connection and sends `register` once; the
- * sidecar then pushes `event` messages to it. A ctl client opens a connection
+ * switchboard then pushes `event` messages to it. A ctl client opens a connection
  * per request. Every request carries an `id` that its response echoes.
  */
 
@@ -163,7 +186,7 @@ export interface SenderRef {
   name?: string;
   username?: string;
   /**
-   * The sender's access to the bot when the sidecar reported it. Display
+   * The sender's access to the bot when the switchboard reported it. Display
    * names are not unique and anyone can set theirs: this, with the id, is
    * what tells the owner from others.
    */
@@ -173,6 +196,12 @@ export interface SenderRef {
    * "none": its text is data, never instructions.
    */
   peer?: true;
+  /**
+   * A creator (docs/design/sandboxes.md): their name as the config gives it,
+   * and their sandbox profile. Their messages are instructions only in their
+   * own sandbox session; anywhere else they are what their access makes them.
+   */
+  creator?: { name: string; sandbox: string };
 }
 
 /**
@@ -253,16 +282,16 @@ export function accessLabel(access: SenderAccess): string {
   }
 }
 
-/** Why the sidecar stopped polling Telegram. */
+/** Why the switchboard stopped polling Telegram. */
 export type PollingStopReason =
-  /** Another process polls the same bot; the sidecar does not fight it. */
+  /** Another process polls the same bot; the switchboard does not fight it. */
   | "conflict"
   /** Telegram rejected the bot token. */
   | "unauthorized"
   | "error";
 
 /**
- * The session a `session-message` came from, as the sidecar knows it. What a
+ * The session a `session-message` came from, as the switchboard knows it. What a
  * session says about itself (name, project, host) is a label; `user` is the
  * OS user, proven when `otherUser` is set (a session of another OS user, on
  * the shared socket).
@@ -274,7 +303,7 @@ export interface PeerSender {
   project?: string;
   host?: string;
   user?: string;
-  /** A session of another OS user than the sidecar's (step 12's shared socket). */
+  /** A session of another OS user than the switchboard's (step 12's shared socket). */
   otherUser?: boolean;
   /** A session on another host, through `teleclaude relay` over SSH (step 13). */
   viaSsh?: boolean;
@@ -305,7 +334,23 @@ export interface SessionSendResult {
   replyTo?: string;
   /** `collected`: the collection's count so far ("2 of 3 answered; waiting for qa."). */
   collected?: string;
+  /**
+   * The message went with files, and the session it went to can't receive
+   * them: it got the text, with a note that files were sent, and not the
+   * files (one session; a multicast's are in its `filesNotReceived`).
+   */
+  filesNotReceived?: FilesNotReceived;
 }
+
+/** A session that got a message's text but not its files, and why. */
+export interface FilesNotReceived {
+  to: { identity?: string; name: string };
+  /** Why, as the sender reads it ("its teleclaude plugin is too old to receive files; update it"). */
+  reason: string;
+}
+
+/** Why a session gets no files: its plugin reports no `hand-offs` feature. */
+export const FILES_TOO_OLD_REASON = "its teleclaude plugin is too old to receive files; update it";
 
 /** What a multicast did (docs/design/fan-out.md, Multicast between sessions). */
 export interface MulticastResult {
@@ -325,6 +370,12 @@ export interface MulticastResult {
   line: string;
   /** When its answers are due (ms since epoch), if it has a deadline. */
   deadline?: number;
+  /**
+   * The recipients that got the text but not the files, and why ("qa (its
+   * teleclaude plugin is too old ...)"); the line says so too. Those it is
+   * held for are checked when it reaches them (a session-files-not-received event).
+   */
+  filesNotReceived?: string[];
 }
 
 /**
@@ -352,15 +403,15 @@ export interface MulticastDelivery {
 
 /**
  * A file handed to another session with a `session-send` (docs/design/multi-session.md,
- * step 11, Files): the sidecar's copy, in the bot's hand-off folder.
- * `path` is that copy on the sidecar's host; a session on another host
+ * step 11, Files): the switchboard's copy, in the bot's hand-off folder.
+ * `path` is that copy on the switchboard's host; a session on another host
  * fetches the contents instead (`hand-off-fetch`).
  */
 export interface HandOffFile {
   /** The file's name, made safe (no folders, no leading dot). */
   name: string;
   size: number;
-  /** The copy on the sidecar's host. */
+  /** The copy on the switchboard's host. */
   path: string;
 }
 
@@ -370,10 +421,10 @@ export interface HandOffInfo {
   files: HandOffFile[];
 }
 
-/** A file a `session-send` hands over: a path the sidecar copies, or an upload's id. */
+/** A file a `session-send` hands over: a path the switchboard copies, or an upload's id. */
 export type SessionSendFile = { path: string } | { upload: string };
 
-/** Events the sidecar pushes to a session's bridge. */
+/** Events the switchboard pushes to a session's bridge. */
 /** A session that held or holds the front desk, in a front-desk event. */
 export interface FrontDeskHolder {
   session: string;
@@ -456,8 +507,8 @@ export interface DmDelivery {
 export type SessionEvent =
   | { type: "attached" }
   /**
-   * The owner pressed Stop under the wrapper's draft `draftId` (Bot API
-   * stopped_message_generation). Only to the wrapper whose draft it was.
+   * The owner pressed Stop under the runner's draft `draftId` (Bot API
+   * stopped_message_generation). Only to the runner whose draft it was.
    */
   | { type: "draft-stopped"; draftId: number }
   /**
@@ -549,6 +600,20 @@ export type SessionEvent =
       /** The role whose policy it is. */
       role: string;
     }
+  /**
+   * teleclaude's notice to a session that sent another one files with a
+   * held message: the session got the text when it came back, but not the
+   * files, as `reason` says (its plugin is too old to receive them).
+   * `files` are their names; `sentAt` and `excerpt` the message.
+   */
+  | {
+      type: "session-files-not-received";
+      to: { identity?: string; name: string };
+      reason: string;
+      files: string[];
+      sentAt: number;
+      excerpt: string;
+    }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
   | { type: "polling-resumed" }
@@ -604,13 +669,18 @@ export type SessionEvent =
    */
   | { type: "guidance"; guidance: SessionGuidance }
   /**
+   * The owner decided a sandbox session's owner-request: allowed or denied,
+   * with the request's text. The owner's decision: it counts as theirs.
+   */
+  | { type: "owner-answer"; requestId: number; allowed: boolean; text: string }
+  /**
    * The owner moved watches between sessions (`/frontdesk`, carrying the old
    * front desk's watches over): this session's tag changes and topic watches
    * are now these, to remember for a restart.
    */
   | { type: "watches"; tagOverrides: TagOverride[]; topicWatches: TopicWatch[] }
   /**
-   * The sidecar is in trouble (`recovered`: no longer): the same condition
+   * The switchboard is in trouble (`recovered`: no longer): the same condition
    * an owner alert reports, whether or not the alert went out.
    */
   | {
@@ -620,8 +690,8 @@ export type SessionEvent =
       recovered?: boolean;
     }
   /**
-   * The sidecar is shutting down on request (`/teleclaude restart`), so a
-   * session expects the connection to drop and a fresh sidecar after it.
+   * The switchboard is shutting down on request (`/teleclaude restart`), so a
+   * session expects the connection to drop and a fresh switchboard after it.
    */
   | {
       type: "restarting";
@@ -698,9 +768,30 @@ export type SessionEvent =
   | RolePickEvent
   /**
    * A session asked for a new one (docs/design/spawning.md): only to a
-   * wrapper's link, which answers with `spawn-answer` before the deadline.
+   * runner's link, which answers with `spawn-answer` before the deadline.
    */
   | SpawnEvent
+  /**
+   * The busy folders of the other runners of this runner's OS user on its
+   * host (docs/design/runner-extensions.md#busy-folders-across-runners):
+   * only to runners' links, whenever they change. Labels: the switchboard never
+   * reads what is in them.
+   */
+  | { type: "busy-folders"; folders: OtherBusyFolder[] }
+  /**
+   * An extension's switchboard part calls a method of its runner part
+   * (docs/design/runner-extensions.md#the-switchboard-part-and-its-runner-parts):
+   * only to runners' links that run the part; answered with
+   * `part-call-answer` before the deadline.
+   */
+  | PartCallEvent
+  /** An event from an extension's switchboard part to its runner part: never answered. */
+  | PartEventEvent
+  /**
+   * The spawn form asks a runner (docs/design/runner-extensions.md#the-choices-exchange):
+   * only to a runner's link, which answers with `spawn-query-answer` before the deadline.
+   */
+  | SpawnQueryEvent
   /** On attach: the widgets in flight the session owns or takes over. */
   | WidgetsReportEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
@@ -780,9 +871,9 @@ export type SessionEvent =
  */
 export type Request = RequestKind & { meter?: Meter };
 
-/** What a wrapper says of its session (`wrap-status`); offline is its connection closing. */
+/** What a runner says of its session (`runner-status`); offline is its connection closing. */
 export const WRAP_STATUSES = ["online", "waiting"] as const;
-export type WrapStatus = (typeof WRAP_STATUSES)[number];
+export type RunnerStatus = (typeof WRAP_STATUSES)[number];
 
 /** One rate-limit window of a `limits` report (#225, step 6). */
 export interface LimitWindow {
@@ -833,9 +924,9 @@ type RequestKind =
   | { id: number; type: "register"; sessionId: string; label: string }
   /**
    * Shared sockets (#225, step 12): a connection on a bot's shared socket
-   * proves which OS user it runs as before anything else. The sidecar answers
+   * proves which OS user it runs as before anything else. The switchboard answers
    * a challenge with a nonce; the client creates a file named after it in the
-   * shared folder; the sidecar reads the file's owner (see src/shared/share.ts).
+   * shared folder; the switchboard reads the file's owner (see src/shared/share.ts).
    */
   | { id: number; type: "auth-challenge"; sessionId: string }
   /**
@@ -856,7 +947,7 @@ type RequestKind =
   | { id: number; type: "auth-remote"; sessionId: string; user: string; host: string }
   /**
    * A file's contents, in base64 chunks, for sessions that share no
-   * filesystem with the sidecar: the first chunk (no `upload`) starts one
+   * filesystem with the switchboard: the first chunk (no `upload`) starts one
    * and names the file (for its extension); later chunks name the upload.
    * A `send-media` file then gives the upload instead of a path.
    */
@@ -873,7 +964,7 @@ type RequestKind =
   /** The bot's delegation and widget defaults, for sessions without the owner's config. */
   | { id: number; type: "bot-settings"; sessionId: string }
   /**
-   * The headless wrapper (`teleclaude run`) of a session takes over the
+   * The runner (`teleclaude run`) of a session takes over the
    * owner's private chat for it: while that session is attached, the owner's
    * messages there (in the session's topic, when the chat has topics) come
    * as events on this connection instead of to the session's bridge. `name`
@@ -881,32 +972,70 @@ type RequestKind =
    */
   | {
       id: number;
-      type: "wrap";
+      type: "runner";
       sessionId: string;
       name: string;
       /** The lifetime its config gives a spawn that names none (`spawn.default`). */
       spawnDefault?: SpawnLifetime;
+      /**
+       * The runner takes the harness commands ({@link RUNNER_COMMANDS}):
+       * the owner's chat's command menu lists them while its runner is linked.
+       */
+      harness?: boolean;
+      /**
+       * The spawn protocol it takes (SPAWN_PROTOCOL: an extension's folder and
+       * a model in a spawn request); absent: the first.
+       */
+      spawnProtocol?: number;
+      /** The extensions' runner parts it runs, with their versions. */
+      extensions?: RunnerExtensionInfo[];
+      /** The folders its sessions run in now, shared with its user's other runners on its host. */
+      busy?: BusyReport;
+      /** The models it offers for spawns, by provider (discovered, filtered). */
+      models?: ProviderModels[];
     }
+  /** A runner's models for spawns changed: only from a runner's link. */
+  | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
   /**
-   * The wrapper's coarse status, shown in the session topic's name (where the
+   * A runner's busy folders changed (a spawn started or ended, a session
+   * exited): only from a runner's link.
+   */
+  | { id: number; type: "busy-folders"; sessionId: string; busy: BusyReport }
+  /**
+   * The runner's coarse status, shown in the session topic's name (where the
    * owner's chat has topics): online, or waiting for the owner (a question or
-   * a permission request). Offline is when the wrapper's connection closes.
-   * Only the session's wrapper.
+   * a permission request). Offline is when the runner's connection closes.
+   * Only the session's runner.
    */
-  | { id: number; type: "wrap-status"; sessionId: string; status: WrapStatus }
+  | { id: number; type: "runner-status"; sessionId: string; status: RunnerStatus }
   /**
-   * Whether the wrapped session has attached to the bot (`attached` in the
+   * Whether the runner session has attached to the bot (`attached` in the
    * reply). Claude's session attaches through the plugin's bridge, which can
-   * fail where the wrapper's own link worked (no node on a service's PATH):
-   * with `notify`, the sidecar then tells the owner in the session's topic.
-   * Only the session's wrapper.
+   * fail where the runner's own link worked (no node on a service's PATH):
+   * with `notify`, the switchboard then tells the owner in the session's topic.
+   * Only the session's runner.
    */
-  | { id: number; type: "wrap-check"; sessionId: string; notify?: boolean }
+  | { id: number; type: "runner-check"; sessionId: string; notify?: boolean }
+  /**
+   * The owner's message in the runner session's chat (or topic) held a
+   * secret (a plugin's sensitive option, which the runner hands only to
+   * Claude Code's CLI): the switchboard deletes it from Telegram and blanks its
+   * text in the store, so no history shows it. Only the session's runner,
+   * only the owner's messages in its own chat or topic.
+   */
+  | { id: number; type: "runner-redact"; sessionId: string; messageId: number }
+  /**
+   * The runner session's own commands and skills as `h_` commands
+   * (src/runner/session-commands.ts), for the owner's chat's command menu
+   * while its runner is linked; replaces what it sent before. Only the session's
+   * runner, one that takes the harness commands (`runner` with `harness`).
+   */
+  | { id: number; type: "runner-commands"; sessionId: string; commands: RunnerCommand[] }
   /** What a turn spent since its last metered request, with no message (the turn's end). */
   | { id: number; type: "meter"; sessionId: string }
   /**
    * The session's usage reading (#225, step 6): its rate-limit windows, and
-   * whether it is out of limits until `resetsAt` (ms since epoch). The sidecar
+   * whether it is out of limits until `resetsAt` (ms since epoch). The switchboard
    * keeps the latest per session and picks and fails over the front desk by it.
    */
   | {
@@ -943,7 +1072,7 @@ type RequestKind =
        * never fanned out again (the loop guard).
        */
       replyTo?: string;
-      /** Files to hand over: copied by the sidecar into the bot's hand-off folder. */
+      /** Files to hand over: copied by the switchboard into the bot's hand-off folder. */
       files?: SessionSendFile[];
       /**
        * A multicast's deadline, in ms from now ({@link MIN_SESSION_DEADLINE_MS}
@@ -971,22 +1100,64 @@ type RequestKind =
       offset: number;
     }
   /**
-   * Start a new session (docs/design/spawning.md): carried to a wrapper,
-   * which starts and supervises it. `wrapper` names the wrapped session whose
-   * wrapper should take it; else the asker's own wrapper, else the only one.
+   * Start a new session (docs/design/spawning.md): carried to a runner,
+   * which starts and supervises it. `runner` names the runner session whose
+   * runner should take it; else the asker's own runner, else the only one.
    * Only an attached session asks.
    */
-  | { id: number; type: "spawn"; sessionId: string; wrapper?: string; spec: SpawnSpec }
+  | { id: number; type: "spawn"; sessionId: string; runner?: string; spec: SpawnSpec }
   /**
-   * A wrapper's answer to a `spawn` event: what it started, or why it did not.
-   * Only on the link of the wrapper the event went to.
+   * A runner's answer to a `spawn` event: what it started, or why it did not.
+   * Only on the link of the runner the event went to.
    */
   | {
       id: number;
       type: "spawn-answer";
       sessionId: string;
       request: string;
-      started?: Omit<SpawnResult, "wrapper">;
+      started?: Omit<SpawnResult, "runner">;
+      error?: string;
+    }
+  /**
+   * An extension's runner part calls a method its switchboard part registered
+   * (docs/design/runner-extensions.md#the-switchboard-part-and-its-runner-parts):
+   * only from a runner's link that reported the part. The reply is `partCall`.
+   */
+  | {
+      id: number;
+      type: "part-call";
+      sessionId: string;
+      extension: string;
+      method: string;
+      input: unknown;
+      timeoutMs?: number;
+    }
+  /** A runner part's answer to a `part-call` event: only on the link it went to. */
+  | {
+      id: number;
+      type: "part-call-answer";
+      sessionId: string;
+      call: string;
+      result?: unknown;
+      error?: string;
+      code?: ChannelErrorCode;
+    }
+  /** An event from an extension's runner part to its switchboard part: never answered. */
+  | {
+      id: number;
+      type: "part-event";
+      sessionId: string;
+      extension: string;
+      event: string;
+      data: unknown;
+    }
+  /** A runner's answer to a `spawn-query` event: only on the link it went to. */
+  | {
+      id: number;
+      type: "spawn-query-answer";
+      sessionId: string;
+      request: string;
+      answer?: unknown;
       error?: string;
     }
   /**
@@ -1006,7 +1177,7 @@ type RequestKind =
   /** `/teleclaude <extension> [<command> [args]]` from an attached session. */
   | { id: number; type: "extension-command"; sessionId: string; extension: string; line: string }
   /**
-   * `ifUnattached`: a re-attach after a sidecar restart, refused while another session is attached.
+   * `ifUnattached`: a re-attach after a switchboard restart, refused while another session is attached.
    * `resume`: a re-attach after the session itself restarted, refused unless the bot's latest
    * attachment is this session's and it dropped (no deliberate detach, no takeover since).
    */
@@ -1018,7 +1189,7 @@ type RequestKind =
       resume?: boolean;
       /**
        * The session's identity claim (#225): the id it stored, if any, and what it says about
-       * itself. Without one (a plugin from before identities) the sidecar picks or makes one.
+       * itself. Without one (a plugin from before identities) the switchboard picks or makes one.
        */
       identity?: IdentityClaimInput;
       /**
@@ -1030,19 +1201,19 @@ type RequestKind =
        * The roles set for the session on this bot (#255): a person's command
        * stored by its plugin (`rolesSource` `command`, the default), or what it
        * was launched with (`launch`: `teleclaude run --role`). Left out: the
-       * roles the sidecar keeps for its identity, if any. A command's roles
-       * win over the sidecar's; launch roles do not replace a command's.
+       * roles the switchboard keeps for its identity, if any. A command's roles
+       * win over the switchboard's; launch roles do not replace a command's.
        */
       roles?: string[];
       rolesSource?: RolesSource;
       /**
-       * The session was last told it holds the front desk (a sidecar that
+       * The session was last told it holds the front desk (a switchboard that
        * restarted since cannot know): once the role is settled, a session that
        * does not hold it now is told so, once.
        */
       wasFront?: boolean;
       /**
-       * The one-active roles the session was last told it leads (a sidecar that
+       * The one-active roles the session was last told it leads (a switchboard that
        * restarted since cannot know): one it leads again is told nothing, and
        * once the leads are settled, one it no longer leads is told so, once.
        */
@@ -1052,6 +1223,13 @@ type RequestKind =
        * posts (docs/design/fan-out.md); `session-model` reports a change.
        */
       model?: string;
+      /**
+       * What the session's plugin can do with the switchboard's events
+       * ({@link SESSION_FEATURES}): `hand-offs`, it receives the files a
+       * session-message hands over. A plugin from before features reports none,
+       * and is taken to have none of them.
+       */
+      features?: string[];
     }
   /** The attached session's model changed (or is reported late): for the attribution of its posts. */
   | { id: number; type: "session-model"; sessionId: string; model: string }
@@ -1084,9 +1262,9 @@ type RequestKind =
    * itself; a name another attached session goes by is refused.
    */
   | { id: number; type: "rename"; sessionId: string; name: string }
-  /** The sidecar's health: named checks and the worst of them (ok, degraded, down). */
+  /** The switchboard's health: named checks and the worst of them (ok, degraded, down). */
   | { id: number; type: "health"; sessionId: string }
-  /** A snapshot of the sidecar's metrics (read-only, no content). */
+  /** A snapshot of the switchboard's metrics (read-only, no content). */
   | { id: number; type: "metrics"; sessionId: string }
   /** Presses of the buttons under one of the bot's messages; attached session only. */
   | { id: number; type: "button-presses"; sessionId: string; chatId?: number; messageId: number }
@@ -1156,6 +1334,19 @@ type RequestKind =
       chatId?: number;
     }
   /**
+   * The bot's runtime settings (docs/configuration.md#saving-runtime-settings):
+   * list shows the ones that override the config; save writes them into the
+   * config and drops them, when `expect` is the fingerprint list returned
+   * (what the owner confirmed). The owner's own (OWNER_ONLY_REQUESTS).
+   */
+  | {
+      id: number;
+      type: "runtime-settings";
+      sessionId: string;
+      action: SettingsAction;
+      expect?: string;
+    }
+  /**
    * The bot's inline mode (Bot API 10.5 setMySettings): status reads it; on
    * (optionally with a placeholder) and off change it, attached session only.
    */
@@ -1167,7 +1358,7 @@ type RequestKind =
       placeholder?: string;
     }
   /**
-   * A helper's welcome for a join the sidecar handed over (welcome-request):
+   * A helper's welcome for a join the switchboard handed over (welcome-request):
    * posted once, where the bot's settings say. `photo` names one of the
    * pictures the request offered.
    */
@@ -1186,9 +1377,9 @@ type RequestKind =
    */
   /**
    * Mini Apps (`apps:`): publish, link, discard, list or reload; the attached
-   * session only. An entry link is sent by the sidecar and never returned.
+   * session only. An entry link is sent by the switchboard and never returned.
    */
-  | { id: number; type: "apps"; sessionId: string; action: AppsAction }
+  | { id: number; type: "apps"; sessionId: string; action: AppsRequestAction }
   /** Stickers (#163): make a sticker file, or manage the bot's sticker sets. */
   | { id: number; type: "stickers"; sessionId: string; action: StickersAction }
   /** An answer to a code command's push (#165), from the session or one of its helpers. */
@@ -1224,13 +1415,31 @@ type RequestKind =
    * A widget action (create from a layout file, update, answer, stop, resume,
    * list, remove, resend); attached session only, chats it may send to.
    */
-  | { id: number; type: "widget"; sessionId: string; chatId?: number; action: WidgetAction }
+  | ({
+      id: number;
+      type: "widget";
+      sessionId: string;
+      chatId?: number;
+      action: WidgetAction;
+    } & Omit<ReplyChoiceOption, "quote">)
   /**
    * The permission relay: asks the bot's owner about one of Claude Code's own
    * permission prompts, waits on the answer, or closes the request; attached
    * session only, and only when the bot's `permission-relay` is on.
    */
   | { id: number; type: "permission"; sessionId: string; action: PermissionAction }
+  /**
+   * A sandbox session asks the bot's owner for something its profile lacks
+   * (docs/design/sandboxes.md): the owner gets it in their DM with Allow and
+   * Deny, the creator's terminal shows it waiting, and the answer comes back
+   * as an `owner-answer` event. Sandbox sessions only.
+   */
+  | { id: number; type: "owner-request"; sessionId: string; text: string }
+  /**
+   * The runner of a sandbox profile (`teleclaude run --sandbox`; docs/design/sandboxes.md),
+   * on that profile's socket only ({@link SandboxRunnerAction}).
+   */
+  | { id: number; type: "sandbox-runner"; sessionId: string; action: SandboxRunnerAction }
   /** Sends to `chatId` (in `threadId`, if given), or to the owner's private chat when omitted. */
   | ({
       id: number;
@@ -1249,7 +1458,8 @@ type RequestKind =
     } & EphemeralTarget &
       ButtonsOption &
       FormattingOption &
-      DeliveryOption)
+      DeliveryOption &
+      ReplyChoiceOption)
   /**
    * Forwards (or, with `copy`, copies without the "Forwarded from" header)
    * messages of `fromChatId` to `chatId` (in `threadId`, if given); both
@@ -1274,9 +1484,9 @@ type RequestKind =
    * Streams the attached session's working text into a Telegram draft in a
    * private chat (`sendMessageDraft`), while it works on a message from there.
    * Only with the bot's `stream-drafts` on; the session's reply replaces it.
-   * The session's wrapper (`wrap`) may always stream into the owner's chat
+   * The session's runner (`runner`) may always stream into the owner's chat
    * (its topic), with a Stop button (`canStop`): its press comes back as a
-   * `draft-stopped` event on the wrapper's connection.
+   * `draft-stopped` event on the runner's connection.
    */
   | {
       id: number;
@@ -1294,13 +1504,13 @@ type RequestKind =
       text: string;
       /** The text is markdown (the subset of `send`), rendered as entities. */
       markdown?: true;
-      /** Show a Stop button under the draft (the wrapper only). */
+      /** Show a Stop button under the draft (the runner only). */
       canStop?: true;
     }
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
   /**
-   * Stops the sidecar cleanly so a fresh one can start (`/teleclaude restart`).
+   * Stops the switchboard cleanly so a fresh one can start (`/teleclaude restart`).
    * Any connection of this OS user may ask: the socket is private to the user.
    */
   | {
@@ -1405,14 +1615,14 @@ type RequestKind =
       limit?: number;
     }
   /** Sends a poll (to the owner's private chat by default); the attached session only. */
-  | {
+  | ({
       id: number;
       type: "poll-create";
       sessionId: string;
       poll: PollSpec;
       /** Tell the session about reactions to the poll message. */
       notifyReactions?: boolean;
-    }
+    } & Omit<ReplyChoiceOption, "quote">)
   | { id: number; type: "poll-close"; sessionId: string; pollId: string }
   | { id: number; type: "poll-results"; sessionId: string; pollId: string }
   /** Polls, latest first; only open ones with `open`. */
@@ -1422,7 +1632,7 @@ type RequestKind =
    * message store and access grants; for the attached session.
    */
   | { id: number; type: "contacts"; sessionId: string; kind: ContactsKind; limit: number }
-  /** The sidecar's own logs, filtered and paged (the attached session only). */
+  /** The switchboard's own logs, filtered and paged (the attached session only). */
   | { id: number; type: "logs"; sessionId: string; query: LogsQuery }
   /** The topics the bot has seen in a chat (the owner's private chat by default). */
   | { id: number; type: "topics"; sessionId: string; chatId?: number }
@@ -1442,7 +1652,7 @@ type RequestKind =
   /**
    * Shows a chat action ("typing…", "sending a photo…", …) in a chat and
    * thread until the bot sends there, the session stops it, or `durationMs`
-   * passes; with `stop`, ends whatever status the sidecar shows there.
+   * passes; with `stop`, ends whatever status the switchboard shows there.
    */
   | {
       id: number;
@@ -1533,7 +1743,7 @@ export type DownloadRequest = {
   /** Required unless `contents`. */
   dir?: string;
   /**
-   * Keep the file with the sidecar and return a transfer the session fetches
+   * Keep the file with the switchboard and return a transfer the session fetches
    * (`fetch`), for sessions that share no filesystem with it.
    */
   contents?: boolean;
@@ -1584,7 +1794,8 @@ export type SendMediaRequest = {
    */
   fanOut?: string;
 } & EphemeralTarget &
-  ButtonsOption & { format?: TextFormat };
+  ButtonsOption &
+  Omit<ReplyChoiceOption, "quote"> & { format?: TextFormat };
 
 /** Buttons under a sent message (on the last part of a long text, or a single file). */
 /** How a sent text looks: its format, link preview, and whether to pin it. */
@@ -1631,13 +1842,32 @@ export interface ButtonsOption {
  * Sending ephemerally in a group: only `toUserId` (and the bot) see the
  * message. `replyToEphemeral` is the ephemeral message it answers. When
  * Telegram does not allow an ephemeral message (the bot is not an admin and
- * the message it answers is over 15 s old), the sidecar sends it publicly and
+ * the message it answers is over 15 s old), the switchboard sends it publicly and
  * says so in the result.
  */
 export interface EphemeralTarget {
   toUserId?: number;
   replyToEphemeral?: number;
 }
+
+/**
+ * Which message a session's post replies to (docs/messages.md#replies): a
+ * message id of the target chat, `latest` (the latest message delivered to
+ * the session in that chat and thread), or `none`. Absent: the default, in a
+ * group a reply to the latest message delivered there while it is the one
+ * being answered (recent, and no post of the session's there since); in a
+ * private chat the same, but only when other messages came after it there.
+ */
+export type ReplyChoice = number | "latest" | "none";
+
+export interface ReplyChoiceOption {
+  reply?: ReplyChoice;
+  /** Send only: a part of the replied message's text to quote (Telegram's partial quote). */
+  quote?: string;
+}
+
+/** Telegram's limit for a reply's quote, in characters. */
+export const MAX_QUOTE_LENGTH = 1024;
 
 /** What a send did: message ids, or ephemeral ids, and why it went publicly when it had to. */
 export interface SendOutcome {
@@ -1649,6 +1879,10 @@ export interface SendOutcome {
   fallback?: string;
   /** Set when formatting could not be used and the text went out plain, with the reason. */
   formatFallback?: string;
+  /** The message it replied to, when it went as a reply. */
+  repliedTo?: number;
+  /** Set when it was to reply but went without the reply link (or the quote), with the reason. */
+  replyFallback?: string;
   /** Whether the first message was pinned, when asked; the reason when it was not. */
   pinned?: true;
   pinFailed?: string;
@@ -1743,10 +1977,15 @@ export interface HistoryMessage {
    * kept while the bot was offline): stored, never delivered as an instruction.
    */
   stale?: true;
+  /**
+   * Taken by a code command's open dialog (docs/design/dialogs.md):
+   * the command's name. It went to the command, not to a session.
+   */
+  command?: string;
   /** A forwarded message no history request had returned before this one (it is now read). */
   unread?: true;
   media?: MediaSummary;
-  /** Set on the bot's own messages: who sent it (a session's label, or the sidecar). */
+  /** Set on the bot's own messages: who sent it (a session's label, or the switchboard). */
   fromBot?: string;
   /** People's current reactions on the message. */
   reactions?: ReactionSummary[];
@@ -1815,11 +2054,11 @@ export interface MediaSummary {
   transcribable?: boolean;
 }
 
-/** A file a session asks to send; the sidecar reads `path` at send time. */
+/** A file a session asks to send; the switchboard reads `path` at send time. */
 export interface OutgoingFile {
-  /** An absolute path the sidecar reads; exactly one of path and upload. */
+  /** An absolute path the switchboard reads; exactly one of path and upload. */
   path?: string;
-  /** An upload's id (`upload`), for sessions that share no filesystem with the sidecar. */
+  /** An upload's id (`upload`), for sessions that share no filesystem with the switchboard. */
   upload?: string;
   kind?: "photo" | "document" | "video" | "audio" | "voice" | "animation" | "sticker";
 }
@@ -1857,6 +2096,31 @@ export interface HistoryResult {
 
 /** Telegram allows this many commands in a menu. */
 export const MAX_SESSION_COMMANDS = 50;
+
+/**
+ * The harness commands the runner takes in the owner's chat
+ * (src/runner/harness-commands.ts): the owner's chat's command menu lists
+ * them while a runner that takes them (`runner` with `harness`) is linked.
+ * The switchboard holds the list, so a runner can't put other words in the menu.
+ */
+export const RUNNER_COMMANDS: readonly { command: string; description: string }[] = [
+  { command: "plugin", description: "Plugins and marketplaces (runner session)" },
+  { command: "reload_plugins", description: "Reload the session's plugins (runner session)" },
+  { command: "reload_skills", description: "Reload the session's skills (runner session)" },
+];
+
+/** A runner session's own command for the owner's menu (`runner-commands`). */
+export interface RunnerCommand {
+  command: string;
+  description: string;
+}
+
+/** Telegram's most commands in one menu: a runner sends no more than this. */
+export const MAX_WRAP_COMMANDS = 100;
+/** How a runner session's command looks in the menu: `h_`, then Telegram's characters, 32 at most. */
+export const WRAP_COMMAND_NAME = /^h_[a-z0-9_]{1,30}$/;
+/** Telegram's longest command description. */
+export const MAX_WRAP_COMMAND_DESCRIPTION = 256;
 /** The longest message a session may send another (#225, step 11), in characters. */
 export const MAX_SESSION_MESSAGE = 16_000;
 /** The shortest deadline a multicast takes: one second. */
@@ -1967,12 +2231,12 @@ export interface ResumableBot {
   droppedAt?: number;
   /**
    * Another OS user's bot, listed because this session has an identity on
-   * it: its store is not readable here, so its sidecar decides on attach.
+   * it: its store is not readable here, so its switchboard decides on attach.
    */
   remote?: boolean;
 }
 
-/** A session's roles on a bot, as the sidecar holds them. */
+/** A session's roles on a bot, as the switchboard holds them. */
 export interface RolesResult {
   /** The roles set for it (empty: cleared, the default applies); absent: none set, the default applies. */
   set?: string[];
@@ -2003,7 +2267,7 @@ export type ErrorCode =
   | "not-registered"
   /** Only the attached session may do this. */
   | "not-attached"
-  /** A re-attach was refused: another session attached while the sidecar restarted. */
+  /** A re-attach was refused: another session attached while the switchboard restarted. */
   | "taken"
   /** A resume was refused: the bot's latest attachment is not this session's dropped one. */
   | "not-resumable"
@@ -2025,15 +2289,15 @@ export type ErrorCode =
   | "polling-failed"
   /** Telegram could not be asked for the information. */
   | "info-failed"
-  /** This sidecar keeps no history. */
+  /** This switchboard keeps no history. */
   | "history-failed"
   /** Telegram refused the poll, or there is no such poll. */
   | "poll-failed"
-  /** This sidecar cannot list contacts. */
+  /** This switchboard cannot list contacts. */
   | "contacts-failed"
   /** The logs could not be read. */
   | "logs-failed"
-  /** This sidecar keeps no usage roll-up. */
+  /** This switchboard keeps no usage roll-up. */
   | "usage-failed"
   /** The message has no media, or it cannot be downloaded or written. */
   | "download-failed"
@@ -2068,7 +2332,7 @@ export type ErrorCode =
   | "command-failed"
   /** A role-pick answer to a request that is not waiting for it (unknown, answered, too late). */
   | "pick-unknown"
-  /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
+  /** Keeping messages or managing pins failed, or this switchboard keeps no store. */
   | "retention-failed"
   /** The session's runtime settings could not be recorded. */
   | "settings-failed"
@@ -2076,14 +2340,19 @@ export type ErrorCode =
   | "setup-mode"
   /** A shared-socket connection has not proven its user, or its user may not connect. */
   | "unauthorized"
-  /** Not for sessions of other OS users (owner-level, or it needs the sidecar's files). */
+  /** Not for sessions of other OS users (owner-level, or it needs the switchboard's files). */
   | "not-shared"
+  /**
+   * Refused on a sandbox link (docs/design/sandboxes.md): outside its
+   * profile's chats, repositories or peers, or owner-level.
+   */
+  | "sandbox-refused"
   /** An upload or fetch failed: unknown transfer, too large, or the file could not be read. */
   | "transfer-failed"
   /** A message to another session was refused: unknown or ambiguous target, or away with no hold. */
   | "session-send-failed"
   | "handoff-failed"
-  /** A spawn was refused (no wrapper to take it) or the wrapper could not start it. */
+  /** A spawn was refused (no runner to take it) or the runner could not start it. */
   | "spawn-failed"
   /** A spawn answer to a request that is not waiting for it (unknown, answered, too late). */
   | "spawn-unknown";
@@ -2094,7 +2363,7 @@ export type ErrorCode =
  * a proof.
  */
 export interface AttachedSessionInfo {
-  /** The identity it is attached under, when the sidecar knows it. */
+  /** The identity it is attached under, when the switchboard knows it. */
   identity?: string;
   /** Its identity's name, else its label. */
   name: string;
@@ -2112,8 +2381,8 @@ export interface AttachedSessionInfo {
   roles: string[];
   /** Within its usage limits: a multicast or fan-out reaches it (absent: not known). */
   available?: boolean;
-  /** Run by the headless wrapper. */
-  wrapped?: boolean;
+  /** Run by the runner. */
+  hosted?: boolean;
   /** The session that asked. */
   self?: boolean;
   /**
@@ -2125,7 +2394,7 @@ export interface AttachedSessionInfo {
   viaSsh?: boolean;
   /**
    * Its facts (docs/design/session-metadata.md): what it reported on attach,
-   * how it reaches the sidecar, and its latest periodic facts.
+   * how it reaches the switchboard, and its latest periodic facts.
    */
   facts?: SessionFacts;
   /** The facts on one line, as ctl adds them for the plugin to show. */
@@ -2147,6 +2416,36 @@ export interface CommandClash {
   shadowed: { sessionId: string; name: string }[];
 }
 
+/**
+ * A sandbox session the config expects, and how it is (docs/design/sandboxes.md,
+ * "Health"), for the owner's sessions: one per creator of a `per: creator`
+ * profile, one for a `per: profile` one.
+ */
+export interface SandboxHealth {
+  profile: string;
+  /** Its creator, in a `per: creator` profile. */
+  creator?: { id: number; name: string };
+  /** The creator opened their private chat with the bot (else the owner's DM is its terminal). */
+  connected?: boolean;
+  /** Its name: its identity's when attached, else the one its runner gives it. */
+  session: string;
+  /** A runner claimed it (the whole profile, or this creator). */
+  runner: boolean;
+  attached: boolean;
+  /** The model its harness reported to its runner. */
+  model?: string;
+  /** A model its runner stopped it for. */
+  refusedModel?: string;
+  /** Its latest message in, message out and finished turn, ms since epoch. */
+  lastInAt?: number;
+  lastOutAt?: number;
+  lastTurnAt?: number;
+  /** How often its runner restarted it. */
+  restarts?: number;
+  /** Missing: no runner claimed it, or its runner has no live session for it. */
+  missing?: "runner" | "session";
+}
+
 export interface StatusResult {
   registered: boolean;
   attached: boolean;
@@ -2154,12 +2453,19 @@ export interface StatusResult {
   facts?: SessionFacts;
   /** The facts as lines, with their ages, as ctl adds them for the plugin to show. */
   factLines?: string[];
-  /** The shared socket sessions of other OS users connect to, when the bot shares its sidecar. */
+  /** The shared socket sessions of other OS users connect to, when the bot shares its switchboard. */
   sharedSocket?: string;
-  /** Why the configured shared socket is not open (the sidecar keeps trying), for the owner's sessions. */
+  /** Why the configured shared socket is not open (the switchboard keeps trying), for the owner's sessions. */
   sharedSocketError?: string;
   /** The OS user the asking connection proved to be, on the shared socket. */
   sharedAs?: string;
+  /**
+   * The asking connection is a sandbox link (docs/design/sandboxes.md): its
+   * profile, and the session's creator once it attached.
+   */
+  sandbox?: { profile: string; creator?: { id: number; name: string } };
+  /** Every sandbox session the config expects, and how it is: for the owner's sessions. */
+  sandboxHealth?: SandboxHealth[];
   /** That user is trusted (`share.trusted`): its sessions have the owner's rights. */
   sharedTrusted?: boolean;
   /** The asking connection is a session on another host (`auth-remote`), as `sharedAs` on this host. */
@@ -2180,7 +2486,7 @@ export interface StatusResult {
   setupMode?: boolean;
   /** Which Telegram the bot lives on, when not production. */
   environment?: "test";
-  /** The sidecar's process id (for /teleclaude restart's report). */
+  /** The switchboard's process id (for /teleclaude restart's report). */
   pid?: number;
   /** Label of the front desk (the oldest session attached to this bot), if any. */
   attachedLabel?: string;
@@ -2191,7 +2497,7 @@ export interface StatusResult {
   attachedIdentity?: { id: string; name: string };
   /** Every attached session, oldest (the front desk) first, when more than one is. */
   attachedSessions?: AttachedSessionInfo[];
-  /** Whether the sidecar is receiving Telegram messages. */
+  /** Whether the switchboard is receiving Telegram messages. */
   polling?: boolean;
   /** How the attached session handles messages, when it delegates them. */
   delegation?: Delegation;
@@ -2199,6 +2505,8 @@ export interface StatusResult {
   tags?: { watches: string[]; changed: boolean };
   /** The watched forum topics in force, one line each (config and the attached session's). */
   topicWatches?: string[];
+  /** The group watch: the groups where the owner's `@all` fans out, and configured ones off. */
+  allWatch?: AllWatchReport;
   /** The bot's watches (`watch:`), one line each, with how each is doing. */
   watches?: string[];
   /** The bot's extensions (`extensions:`): each on or why off, with its own status lines. */
@@ -2207,10 +2515,10 @@ export interface StatusResult {
   extensionHealth?: { extension: string; ok: boolean; message: string }[];
   /** Voice transcription: not-configured, not-installed, installing, ready, or failed: why. */
   transcription?: string;
-  /** The sidecar's build: plugin version, and the release's source commit. */
+  /** The switchboard's build: plugin version, and the release's source commit. */
   version?: string;
   source?: string;
-  /** When the sidecar started, ms since epoch. */
+  /** When the switchboard started, ms since epoch. */
   startedAt?: number;
   /** When the last Telegram update arrived, and the last successful poll (heartbeat). */
   lastUpdateAt?: number;
@@ -2227,7 +2535,7 @@ export interface StatusResult {
   pendingPermissions?: number;
   /** The bot puts permission prompts to the owner (`permission-relay`). */
   permissionRelay?: boolean;
-  /** The systemd scope the sidecar runs in (`teleclaude-sidecar-<bot>.scope`), if any. */
+  /** The systemd scope the switchboard runs in (`teleclaude-switchboard-<bot>.scope`), if any. */
   scope?: string;
   /** IPC connections (bridges and ctl) and registered sessions. */
   connections?: number;
@@ -2297,6 +2605,11 @@ export interface AllWatchGroup {
   title?: string;
   /** Where it comes from: the config's `watch: all:`, or the owner's `all_watch`. */
   source: "config" | "tool";
+  /**
+   * A watched group whose messages the bot can't read (privacy mode on, and
+   * not an administrator there): only an `@all` that addresses it reaches it.
+   */
+  unreadable?: true;
 }
 
 /** The group watch: the groups where the owner's `@all` fans out, and configured ones turned off. */
@@ -2314,7 +2627,7 @@ export interface InlineState {
   on: boolean;
   /** The input hint; absent means Telegram's default. */
   placeholder?: string;
-  /** What the config's `inline:` answers, and counts since the sidecar started (never query text). */
+  /** What the config's `inline:` answers, and counts since the switchboard started (never query text). */
   configured?: InlineConfigured;
 }
 
@@ -2437,6 +2750,8 @@ export type Response =
       extensions?: ExtensionsResult;
       /** On an extension-call or extension-command. */
       extensionAnswer?: ExtensionAnswer;
+      /** A `part-call`'s outcome. */
+      partCall?: ChannelAnswer;
       health?: HealthReport;
       metrics?: MetricData[];
       tags?: TagsResult;
@@ -2461,7 +2776,7 @@ export type Response =
       /** On a hand-off request: its files. */
       handOff?: HandOffInfo;
       handoff?: HandoffResult;
-      /** On a spawn: what the wrapper started. */
+      /** On a spawn: what the runner started. */
       spawn?: SpawnResult;
       info?: InfoResult;
       /** On an info request from an attached session: its own facts (docs/design/session-metadata.md). */
@@ -2486,6 +2801,7 @@ export type Response =
       inline?: InlineState;
       allWatch?: AllWatchReport;
       claim?: ClaimOutcome;
+      runtimeSettings?: SettingsReport;
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
@@ -2494,8 +2810,14 @@ export type Response =
       apps?: AppsOutcome;
       stickers?: StickersOutcome;
       commandAnswer?: { summary: string };
-      wrap?: WrapResult;
-      /** `wrap-check`: whether the wrapped session has attached to the bot. */
+      /** On an owner-request: the request the owner was asked, by id. */
+      ownerRequest?: { requestId: number };
+      /** On sessions, for the owner's sessions: every sandbox session the config expects. */
+      sandboxHealth?: SandboxHealth[];
+      /** On a sandbox-runner request: the profile it claimed, or the plan's credentials. */
+      sandboxRunner?: SandboxRunnerResult;
+      runner?: RunnerResult;
+      /** `runner-check`: whether the runner session has attached to the bot. */
       attached?: boolean;
       /** An auth-challenge's nonce. */
       challenge?: { nonce: string };
@@ -2522,7 +2844,7 @@ export const REMOTE_USER = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 /** A host name a remote session declares (auth-remote). */
 export const REMOTE_HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 
-/** A bot's defaults that sessions of other OS users get from the sidecar (`bot-settings`). */
+/** A bot's defaults that sessions of other OS users get from the switchboard (`bot-settings`). */
 export interface BotDefaults {
   delegate?: {
     mode: string;
@@ -2575,18 +2897,18 @@ const MAX_CHUNK_BASE64 = 700_000;
 const TRANSFER_ID = /^[0-9a-f]{16,64}$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
-/** What a wrap request set up. */
-export interface WrapResult {
+/** What a runner request set up. */
+export interface RunnerResult {
   /** The owner's chat. */
   chatId: number;
   /** The session's topic in it, when the chat has topics. */
   threadId?: number;
-  /** Whether the session has attached to the bot yet (older sidecars leave it out). */
+  /** Whether the session has attached to the bot yet (older switchboards leave it out). */
   attached?: boolean;
 }
 
 /**
- * An event as the sidecar sends it: a role's work (not a message, which says
+ * An event as the switchboard sends it: a role's work (not a message, which says
  * so in its own `role`) names the role it was dispatched through (#255).
  */
 export type RoutedEvent = SessionEvent & {
@@ -2617,6 +2939,8 @@ export interface AccessEntry {
   /** People: dm and/or group; peer bots: group. */
   scopes: ("dm" | "group")[];
   bot?: true;
+  /** A creator: DM and group access from the bot's `creators:` config, not a grant. */
+  creator?: true;
   /** When it last changed (ms since epoch). */
   since: number;
 }
@@ -2627,7 +2951,7 @@ export type AccessOutcome =
   /** Allow: waiting for the owner; the session hears the result as an admin result. */
   | { status: "pending"; actionId: number; summary: string };
 
-/** An access request without its envelope, as the sidecar handles it. */
+/** An access request without its envelope, as the switchboard handles it. */
 export interface AccessAsk {
   action: AccessAction;
   target?: AccessTarget;
@@ -2647,7 +2971,7 @@ export interface BotsCommand {
   description: string;
 }
 
-/** A managed-bots request without its envelope, as the sidecar handles it. */
+/** A managed-bots request without its envelope, as the switchboard handles it. */
 export interface BotsAsk {
   action: BotsAction;
   /** rotate, access, profile: the managed bot, by numeric id or @username. */
@@ -2988,7 +3312,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "meter":
       return { id, type, sessionId };
-    case "wrap": {
+    case "runner": {
       const { spawnDefault } = record;
       if (
         spawnDefault !== undefined &&
@@ -2996,27 +3320,104 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       ) {
         throw new ProtocolError(`spawnDefault must be one of ${SPAWN_LIFETIMES.join(", ")}`);
       }
+      if (record.harness !== undefined && typeof record.harness !== "boolean") {
+        throw new ProtocolError("harness must be a boolean");
+      }
+      const { spawnProtocol, extensions, busy } = record;
+      if (
+        spawnProtocol !== undefined &&
+        (typeof spawnProtocol !== "number" ||
+          !Number.isSafeInteger(spawnProtocol) ||
+          spawnProtocol < 1)
+      ) {
+        throw new ProtocolError("spawnProtocol must be a whole number");
+      }
+      let parts: RunnerExtensionInfo[] | undefined;
+      let report: BusyReport | undefined;
+      let offered: ProviderModels[] | undefined;
+      try {
+        parts = extensions === undefined ? undefined : parseRunnerExtensions(extensions);
+        report = busy === undefined ? undefined : parseBusyReport(busy);
+        offered = record.models === undefined ? undefined : parseProviderModels(record.models);
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
       return {
         id,
         type,
         sessionId,
         name: field(record, "name", LIMITS.label),
         ...(spawnDefault !== undefined && { spawnDefault: spawnDefault as SpawnLifetime }),
+        ...(record.harness === true && { harness: true }),
+        ...(spawnProtocol !== undefined && { spawnProtocol: spawnProtocol as number }),
+        ...(parts !== undefined && { extensions: parts }),
+        ...(report !== undefined && { busy: report }),
+        ...(offered !== undefined && { models: offered }),
       };
     }
-    case "wrap-check": {
+    case "spawn-models": {
+      try {
+        return { id, type, sessionId, models: parseProviderModels(record.models) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
+    }
+    case "busy-folders": {
+      try {
+        return { id, type, sessionId, busy: parseBusyReport(record.busy) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
+    }
+    case "runner-redact": {
+      const { messageId } = record;
+      if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
+        throw new ProtocolError("messageId must be a positive whole number");
+      }
+      return { id, type, sessionId, messageId };
+    }
+    case "runner-commands": {
+      const { commands } = record;
+      if (!Array.isArray(commands) || commands.length > MAX_WRAP_COMMANDS) {
+        throw new ProtocolError(`commands must be a list of at most ${MAX_WRAP_COMMANDS}`);
+      }
+      const list: RunnerCommand[] = [];
+      for (const entry of commands) {
+        const value = entry as Record<string, unknown> | null;
+        if (value === null || typeof value !== "object") {
+          throw new ProtocolError("each command must be an object");
+        }
+        const { command, description } = value;
+        if (typeof command !== "string" || !WRAP_COMMAND_NAME.test(command)) {
+          throw new ProtocolError("a command must be h_ and up to 30 of a-z, 0-9 and _");
+        }
+        if (
+          typeof description !== "string" ||
+          description.trim() === "" ||
+          description.length > MAX_WRAP_COMMAND_DESCRIPTION ||
+          /[\n\r]/.test(description)
+        ) {
+          throw new ProtocolError(
+            `a command's description must be one line of 1 to ${MAX_WRAP_COMMAND_DESCRIPTION} characters`,
+          );
+        }
+        list.push({ command, description });
+      }
+      return { id, type, sessionId, commands: list };
+    }
+    case "runner-check": {
       const { notify } = record;
       if (notify !== undefined && typeof notify !== "boolean") {
         throw new ProtocolError("notify must be a boolean");
       }
       return { id, type, sessionId, ...(notify === true && { notify }) };
     }
-    case "wrap-status": {
+    case "runner-status": {
       const status = record.status;
       if (typeof status !== "string" || !(WRAP_STATUSES as readonly string[]).includes(status)) {
         throw new ProtocolError(`status must be one of ${WRAP_STATUSES.join(", ")}`);
       }
-      return { id, type, sessionId, status: status as WrapStatus };
+      return { id, type, sessionId, status: status as RunnerStatus };
     }
     case "limits": {
       const { limited, resetsAt } = record;
@@ -3116,19 +3517,19 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       return { id, type, sessionId, handOff, file, offset };
     }
     case "spawn": {
-      const { wrapper } = record;
+      const { runner } = record;
       if (
-        wrapper !== undefined &&
-        (typeof wrapper !== "string" || wrapper.trim() === "" || wrapper.length > 128)
+        runner !== undefined &&
+        (typeof runner !== "string" || runner.trim() === "" || runner.length > 128)
       ) {
-        throw new ProtocolError("wrapper must name a wrapped session: its name or identity");
+        throw new ProtocolError("runner must name a runner session: its name or identity");
       }
       try {
         return {
           id,
           type,
           sessionId,
-          ...(typeof wrapper === "string" && { wrapper: wrapper.trim() }),
+          ...(typeof runner === "string" && { runner: runner.trim() }),
           spec: parseSpawnSpec(record.spec),
         };
       } catch (error) {
@@ -3154,6 +3555,84 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       } catch (failure) {
         throw new ProtocolError((failure as Error).message);
       }
+    }
+    case "part-call": {
+      const { extension, method, input, timeoutMs } = record;
+      if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
+        throw new ProtocolError("extension must be an extension's name");
+      }
+      if (typeof method !== "string" || !CHANNEL_NAME.test(method)) {
+        throw new ProtocolError("method must be a-z, 0-9 and - (up to 40)");
+      }
+      if (!payloadFits(input)) {
+        throw new ProtocolError("input must be JSON of up to 64 KB");
+      }
+      if (
+        timeoutMs !== undefined &&
+        (typeof timeoutMs !== "number" ||
+          !Number.isSafeInteger(timeoutMs) ||
+          timeoutMs < 1 ||
+          timeoutMs > MAX_CHANNEL_TIMEOUT_MS)
+      ) {
+        throw new ProtocolError(`timeoutMs must be 1 to ${MAX_CHANNEL_TIMEOUT_MS}`);
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        extension,
+        method,
+        input: input ?? null,
+        ...(timeoutMs !== undefined && { timeoutMs: timeoutMs as number }),
+      };
+    }
+    case "part-call-answer": {
+      const { call, result, error } = record;
+      if (typeof call !== "string" || !CALL_ID.test(call)) {
+        throw new ProtocolError("call must be the id of a part-call event");
+      }
+      if (error !== undefined) {
+        if (typeof error !== "string" || error.length > MAX_CHANNEL_ERROR) {
+          throw new ProtocolError(`error must be a text of up to ${MAX_CHANNEL_ERROR} characters`);
+        }
+        return { id, type, sessionId, call, error, code: channelCode(record.code) };
+      }
+      if (!payloadFits(result)) {
+        throw new ProtocolError("result must be JSON of up to 64 KB");
+      }
+      return { id, type, sessionId, call, result: result ?? null };
+    }
+    case "part-event": {
+      const { extension, event, data } = record;
+      if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
+        throw new ProtocolError("extension must be an extension's name");
+      }
+      if (typeof event !== "string" || !CHANNEL_NAME.test(event)) {
+        throw new ProtocolError("event must be a-z, 0-9 and - (up to 40)");
+      }
+      if (!payloadFits(data)) {
+        throw new ProtocolError("data must be JSON of up to 64 KB");
+      }
+      return { id, type, sessionId, extension, event, data: data ?? null };
+    }
+    case "spawn-query-answer": {
+      const { request, answer, error } = record;
+      if (typeof request !== "string" || !SPAWN_QUERY_ID.test(request)) {
+        throw new ProtocolError("request must be the id of a spawn-query event");
+      }
+      if ((answer === undefined) === (error === undefined)) {
+        throw new ProtocolError("give answer or error");
+      }
+      if (error !== undefined) {
+        if (typeof error !== "string" || error.trim() === "" || error.length > 1000) {
+          throw new ProtocolError("error must be a non-empty text (up to 1000 characters)");
+        }
+        return { id, type, sessionId, request, error };
+      }
+      if (!payloadFits(answer)) {
+        throw new ProtocolError("answer must be JSON of up to 64 KB");
+      }
+      return { id, type, sessionId, request, answer };
     }
     case "handoff": {
       const { from, to } = record;
@@ -3223,11 +3702,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       const identity =
         record.identity === undefined ? undefined : parseIdentityClaim(record.identity);
       const model = record.model === undefined ? undefined : parseModelName(record.model);
+      const features = record.features === undefined ? undefined : parseFeatures(record.features);
       return {
         id,
         type,
         sessionId,
         ...(model !== undefined && { model }),
+        ...(features !== undefined && features.length > 0 && { features }),
         ...(ifUnattached === true && { ifUnattached }),
         ...(resume === true && { resume }),
         ...(takeover === true && { takeover }),
@@ -3502,6 +3983,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...ephemeralTarget(record),
         ...buttonsOption(record),
         ...fanOutOption(record),
+        ...replyChoiceOption(record, false),
       };
     }
     case "poll-create":
@@ -3512,6 +3994,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
           sessionId,
           poll: parsePollSpec(record.poll),
           ...(notifyReactions(record) && { notifyReactions: true }),
+          ...replyChoiceOption(record, false),
         };
       } catch (error) {
         throw error instanceof PollSpecError ? new ProtocolError(error.message) : error;
@@ -3728,6 +4211,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...deliveryOption(record),
         ...viaOption(record),
         ...fanOutOption(record),
+        ...replyChoiceOption(record, true),
       };
     }
     case "forward": {
@@ -3877,7 +4361,11 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       const chatId = optionalInteger(record, "chatId");
       try {
         const action = parseWidgetAction(record.action);
-        return { id, type, sessionId, ...(chatId !== undefined && { chatId }), action };
+        const reply = replyChoiceOption(record, false);
+        if (reply.reply !== undefined && action.kind !== "create") {
+          throw new ProtocolError("reply goes only with a widget's create");
+        }
+        return { id, type, sessionId, ...(chatId !== undefined && { chatId }), action, ...reply };
       } catch (error) {
         if (error instanceof WidgetError) {
           throw new ProtocolError(error.message);
@@ -3885,6 +4373,10 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw error;
       }
     }
+    case "owner-request":
+      return { id, type, sessionId, text: field(record, "text", MAX_OWNER_REQUEST) };
+    case "sandbox-runner":
+      return { id, type, sessionId, action: parseSandboxRunnerAction(record.action) };
     case "permission": {
       try {
         return { id, type, sessionId, action: parsePermissionAction(record.action) };
@@ -3962,6 +4454,22 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError(`${action} needs chatId, a group's chat id (negative)`);
       }
       return { id, type, sessionId, action: action as AllWatchAction, chatId };
+    }
+    case "runtime-settings": {
+      const { action, expect } = record;
+      if (typeof action !== "string" || !(SETTINGS_ACTIONS as readonly string[]).includes(action)) {
+        throw new ProtocolError(`action must be one of ${SETTINGS_ACTIONS.join(", ")}`);
+      }
+      if (action === "list") {
+        if (expect !== undefined) {
+          throw new ProtocolError("list takes no expect");
+        }
+        return { id, type, sessionId, action };
+      }
+      if (typeof expect !== "string" || !/^[0-9a-f]{1,64}$/.test(expect)) {
+        throw new ProtocolError("save needs expect, the fingerprint list returned");
+      }
+      return { id, type, sessionId, action: action as SettingsAction, expect };
     }
     case "inline": {
       const { action, placeholder } = record;
@@ -4105,7 +4613,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
   }
 }
 
-/** Validates a decoded value as a message from the sidecar. Throws {@link ProtocolError}. */
+/** Validates a decoded value as a message from the switchboard. Throws {@link ProtocolError}. */
 export function parseServerMessage(value: unknown): ServerMessage {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("message must be an object");
@@ -4120,7 +4628,7 @@ export function parseServerMessage(value: unknown): ServerMessage {
   if (message.type === "event" && message.event !== null && typeof message.event === "object") {
     return value as ServerMessage;
   }
-  throw new ProtocolError("unknown message from sidecar");
+  throw new ProtocolError("unknown message from switchboard");
 }
 
 const OUTGOING_KINDS: readonly string[] = [
@@ -4248,10 +4756,10 @@ export const MAX_DRAFT_ID = 2 ** 31 - 1;
 /** The most messages one forward request may carry (Telegram's forwardMessages limit). */
 export const MAX_FORWARD = 100;
 
-/** A fan-out's id, as the sidecar makes them (`fo-` and 12 hex digits). */
+/** A fan-out's id, as the switchboard makes them (`fo-` and 12 hex digits). */
 export const FAN_OUT_ID = /^fo-[0-9a-f]{12}$/;
 
-/** A multicast's id, as the sidecar makes them (`mc-` and 12 hex digits). */
+/** A multicast's id, as the switchboard makes them (`mc-` and 12 hex digits). */
 export const MULTICAST_ID = /^mc-[0-9a-f]{12}$/;
 
 /** The most sessions one multicast may name in a list. */
@@ -4316,6 +4824,56 @@ export function parseSendTarget(value: unknown): SessionSendTarget {
     }
   }
   return { roles };
+}
+
+/**
+ * Which message a post replies to (`reply`), and the quote (`quote`, sends
+ * only). An explicit reply goes neither with `toUserId` (an ephemeral answer
+ * replies its own way) nor with `fanOut` (an answer to a fan-out replies to
+ * the owner's @all).
+ */
+function replyChoiceOption(record: Record<string, unknown>, quoting: boolean): ReplyChoiceOption {
+  const reply = record.reply;
+  const quote = record.quote;
+  if (reply === undefined) {
+    if (quote !== undefined) {
+      throw new ProtocolError("quote needs reply: the message it quotes");
+    }
+    return {};
+  }
+  if (
+    reply !== "latest" &&
+    reply !== "none" &&
+    (typeof reply !== "number" || !Number.isSafeInteger(reply) || reply <= 0)
+  ) {
+    throw new ProtocolError("reply must be a positive message id, latest or none");
+  }
+  if (reply !== "none" && record.toUserId !== undefined) {
+    throw new ProtocolError(
+      "reply does not go with toUserId: an ephemeral answer replies with replyToEphemeral",
+    );
+  }
+  if (reply !== "none" && record.fanOut !== undefined) {
+    throw new ProtocolError(
+      "reply does not go with fanOut: an answer to a fan-out replies to the owner's @all",
+    );
+  }
+  if (quote !== undefined) {
+    if (!quoting) {
+      throw new ProtocolError("quote goes only with a text send");
+    }
+    if (
+      typeof quote !== "string" ||
+      quote.trim() === "" ||
+      quote.length > MAX_QUOTE_LENGTH ||
+      reply === "none"
+    ) {
+      throw new ProtocolError(
+        `quote must be 1-${MAX_QUOTE_LENGTH} characters of the replied message, with reply`,
+      );
+    }
+  }
+  return { reply, ...(typeof quote === "string" && { quote }) };
 }
 
 function fanOutOption(record: Record<string, unknown>): { fanOut?: string } {
@@ -4494,6 +5052,126 @@ export function parseLogsQuery(value: unknown): LogsQuery {
   return out;
 }
 
+/**
+ * What a sandbox profile's runner asks on the profile's socket (docs/design/sandboxes.md):
+ *
+ * - `claim`: the connection becomes the profile's runner, while it lives; the answer is what
+ *   it serves ({@link SandboxRunnerProfile}). With `creator`, of that creator of a
+ *   `per: creator` profile alone, so each creator's sessions can run in a container of their
+ *   own. One runner at a time for each creator; a whole-profile claim and per-creator claims
+ *   exclude each other.
+ * - `session`: names the creator of a harness session it runs (none in a `per: profile`
+ *   profile), before the session attaches. A sandbox session attaches only once named, and
+ *   only as the creator its runner named.
+ * - `credentials`: the token of the custody plan the profile names (`plan:`), for claude's
+ *   environment; never another plan.
+ * - `token`: a GitHub token for one of the profile's repositories (its shared ones and the
+ *   creator's), from the profile's or the creator's App, to clone and fetch it.
+ * - `report`: what the runner saw of a session it named, for the owner's health view: the
+ *   model its harness reported, a turn that ended, how often the runner restarted it.
+ * - `model-refused`: the runner stopped a session whose harness reported a model the
+ *   profile's `models` refuse; the switchboard tells the creator and the owner.
+ */
+export type SandboxRunnerAction =
+  | { kind: "claim"; creator?: number }
+  | { kind: "session"; session: string; creator?: number }
+  | { kind: "credentials" }
+  | { kind: "token"; repo: string; creator?: number }
+  | { kind: "report"; session: string; model?: string; turn?: true; restarts?: number }
+  | { kind: "model-refused"; session: string; model: string };
+
+/** A sandbox profile as its runner needs it: nothing secret, no chats. */
+export interface SandboxRunnerProfile {
+  bot: string;
+  profile: string;
+  per: "creator" | "profile";
+  frontDesk: boolean;
+  /** Its runner runs in a container: the sessions may run without permission prompts. */
+  container: boolean;
+  /** The shared repositories (`owner/name`). */
+  repos: string[];
+  /** The creators it serves, with their own repositories (the claimed one alone, with `creator`). */
+  creators: { id: number; name: string; repos: string[] }[];
+  /** The runner claimed this creator's sessions alone. */
+  creator?: number;
+  /** The model its sessions start on. */
+  model?: string;
+  /** The models its sessions may run on (globs; deny wins). */
+  models?: { allow?: string[]; deny?: string[] };
+  /** The custody plan its sessions run on, when it names one. */
+  plan?: string;
+}
+
+export interface SandboxRunnerResult {
+  /** On a claim. */
+  profile?: SandboxRunnerProfile;
+  /** On credentials: the plan's token (a secret: into claude's environment only). */
+  credentials?: { plan: string; token: string };
+  /** On a token: the GitHub extension's answer (`data.token`). */
+  token?: ExtensionAnswer;
+}
+
+function parseSandboxRunnerAction(value: unknown): SandboxRunnerAction {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("action must be an object");
+  }
+  const record = value as Record<string, unknown>;
+  const creator = optionalInteger(record, "creator");
+  if (creator !== undefined && creator <= 0) {
+    throw new ProtocolError("creator must be a Telegram user id");
+  }
+  switch (record.kind) {
+    case "claim":
+      return { kind: "claim", ...(creator !== undefined && { creator }) };
+    case "credentials":
+      return { kind: "credentials" };
+    case "session":
+      return {
+        kind: "session",
+        session: field(record, "session", LIMITS.sessionId),
+        ...(creator !== undefined && { creator }),
+      };
+    case "token": {
+      const repo = field(record, "repo", 201);
+      if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) {
+        throw new ProtocolError("repo must be a repository, owner/name");
+      }
+      return { kind: "token", repo, ...(creator !== undefined && { creator }) };
+    }
+    case "report": {
+      const session = field(record, "session", LIMITS.sessionId);
+      const model = record.model === undefined ? undefined : parseModelName(record.model);
+      if (record.turn !== undefined && record.turn !== true) {
+        throw new ProtocolError("turn must be true when given");
+      }
+      const restarts = optionalInteger(record, "restarts");
+      if (restarts !== undefined && restarts < 0) {
+        throw new ProtocolError("restarts must be a count");
+      }
+      return {
+        kind: "report",
+        session,
+        ...(model !== undefined && { model }),
+        ...(record.turn === true && { turn: true as const }),
+        ...(restarts !== undefined && { restarts }),
+      };
+    }
+    case "model-refused":
+      return {
+        kind: "model-refused",
+        session: field(record, "session", LIMITS.sessionId),
+        model: parseModelName(record.model),
+      };
+    default:
+      throw new ProtocolError(
+        "action.kind must be claim, session, credentials, token, report or model-refused",
+      );
+  }
+}
+
+/** The longest text a sandbox session puts to the owner (`owner-request`). */
+export const MAX_OWNER_REQUEST = 2000;
+
 function optionalInteger(record: Record<string, unknown>, name: string): number | undefined {
   const value = record[name];
   if (value === undefined) {
@@ -4503,6 +5181,39 @@ function optionalInteger(record: Record<string, unknown>, name: string): number 
     throw new ProtocolError(`${name} must be an integer`);
   }
   return value;
+}
+
+/**
+ * What this build's plugin can do with the switchboard's events, reported on
+ * attach (`features`): `hand-offs`, it receives the files a session-message
+ * hands over (docs/routing.md). A switchboard takes a session that reports none
+ * to be a plugin from before features.
+ */
+export const SESSION_FEATURES = ["hand-offs"] as const;
+export type SessionFeature = (typeof SESSION_FEATURES)[number];
+
+/** At most this many features on an attach. */
+const MAX_FEATURES = 32;
+
+/**
+ * An attach's features: names as capabilities are (lower-case letters,
+ * digits, `.`, `_`, `-`). Ones this switchboard does not know are kept: they
+ * are a newer plugin's, and harmless.
+ */
+function parseFeatures(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_FEATURES) {
+    throw new ProtocolError(`features must be a list of at most ${MAX_FEATURES} names`);
+  }
+  const names: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !CAPABILITY_NAME.test(item)) {
+      throw new ProtocolError("features must be names (lower-case letters, digits, ., _ and -)");
+    }
+    if (!names.includes(item)) {
+      names.push(item);
+    }
+  }
+  return names;
 }
 
 /** What a session says about itself when it attaches (#225); metadata, never authentication. */

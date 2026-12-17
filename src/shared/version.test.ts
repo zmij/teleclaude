@@ -19,7 +19,7 @@ describe("readBuild", () => {
   });
 
   it("reads a checkout's version, from dist/ or deeper", () => {
-    expect(readBuild(path.join(dir, "dist", "sidecar.mjs"))).toEqual({ version: "0.1.42" });
+    expect(readBuild(path.join(dir, "dist", "switchboard.mjs"))).toEqual({ version: "0.1.42" });
   });
 
   it("adds a release's source commit", async () => {
@@ -27,7 +27,7 @@ describe("readBuild", () => {
       path.join(dir, "RELEASE"),
       "teleclaude plugin 0.1.42\nbuilt from 253031570ea1476e4f02b4025203afb1001f1fbdb9b1d152e19a961829c0cc53\n",
     );
-    const build = readBuild(path.join(dir, "dist", "sidecar.mjs"));
+    const build = readBuild(path.join(dir, "dist", "switchboard.mjs"));
     expect(build).toEqual({ version: "0.1.42", source: "253031570ea1" });
     expect(buildLabel(build)).toBe("0.1.42 (253031570ea1)");
   });

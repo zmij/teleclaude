@@ -1,6 +1,6 @@
 /**
  * The command SDK (#165): what a bot command handled by code imports to talk
- * to the sidecar. The sidecar runs the handler for each call and passes this
+ * to the switchboard. The switchboard runs the handler for each call and passes this
  * module's path in TELECLAUDE_SDK:
  *
  *   const { run } = await import(process.env.TELECLAUDE_SDK);
@@ -29,6 +29,20 @@
  *     },
  *   });
  *
+ * A run may open a dialog (docs/design/dialogs.md), so that the
+ * person's next plain-text messages in that chat come to the command:
+ *
+ *   await run({
+ *     command: async (tc) => {
+ *       await tc.dialog.start({ state: { step: "name" } });
+ *       await tc.send("What should it be called?", { forceReply: { placeholder: "a name" } });
+ *     },
+ *     dialogMessage: async (tc) => {                     // what they typed: tc.invocation.text
+ *       await tc.dialog.end();
+ *     },
+ *     dialogEnd: async (tc) => { ... },      // cancelled, timed out, replaced, refused
+ *   });
+ *
  * It speaks the wire protocol in docs/commands.md over the process's own
  * standard input and output, so a handler must not print anything else to
  * standard output: log with `tc.log` or to standard error.
@@ -37,6 +51,8 @@ import { createInterface } from "node:readline";
 import type { ChatAction } from "../shared/chat-actions.js";
 import type {
   CommandAnswer,
+  DialogEndReason,
+  DialogInvocation,
   InlineInvocation,
   Invocation,
   InvocationKind,
@@ -49,6 +65,8 @@ import type {
 export type {
   ChatAction,
   CommandAnswer,
+  DialogEndReason,
+  DialogInvocation,
   InlineInvocation,
   Invocation,
   InvocationKind,
@@ -101,7 +119,7 @@ export type InlineResult =
     };
 
 export interface InlineAnswerOptions {
-  /** Seconds Telegram (and the sidecar) may keep this answer for the same person and query; default 0. */
+  /** Seconds Telegram (and the switchboard) may keep this answer for the same person and query; default 0. */
   cacheTime?: number;
   /** The offset of the next page, which the next run gets as `invocation.inline.offset`. */
   nextOffset?: string;
@@ -132,6 +150,16 @@ export interface SendOptions {
    * a `note`. Not with `ephemeral`.
    */
   topic?: string;
+  /**
+   * A prompt: Telegram's ForceReply, so the person's client opens a reply to
+   * it, with `placeholder` (up to 64 characters) in the input field. A hint
+   * only: a plain message is taken the same. In groups it is `selective`, so
+   * it opens only for the person: it replies to their message, or (a button
+   * run) starts with their name, linked to them. Its id is kept as the
+   * dialog's `prompt`; a reply to it answers that dialog. Not
+   * with `buttons` or `ephemeral`.
+   */
+  forceReply?: boolean | { placeholder?: string };
 }
 
 /** Options for `owner.send`: text only. */
@@ -146,6 +174,14 @@ export interface Sent {
 }
 
 export type StorageScope = "command" | "user";
+
+/** Options for `dialog.start`. */
+export interface DialogStartOptions {
+  /** Any JSON value up to 16 KB, kept with the dialog (`invocation.dialog.state`). */
+  state?: unknown;
+  /** Seconds it may stay idle before it ends (reason timeout): 10 to 86400, default 600. */
+  timeout?: number;
+}
 
 export class CallFailed extends Error {
   override name = "CallFailed";
@@ -175,7 +211,7 @@ export interface Client {
     },
   ): Promise<Pick<Sent, "messages" | "thread" | "note">>;
   delete(messages: number | number[]): Promise<{ summary: string }>;
-  /** The chat's latest messages, as the sidecar stored them (people's data). */
+  /** The chat's latest messages, as the switchboard stored them (people's data). */
   history(last?: number): Promise<unknown>;
   /**
    * Hands a task to a model: `triage` (a small model), `delegate` (a helper
@@ -234,9 +270,25 @@ export interface Client {
    * name no chat: only storage, log and owner.send work besides.
    */
   pick(holder: string): Promise<void>;
+  /**
+   * The command's dialog with the run's person in its chat and topic
+   * (docs/design/dialogs.md). While it is open, their plain-text
+   * messages there come to the command as runs of kind `dialog-message`.
+   * `start` opens one (another command's open there ends, with reason
+   * `replaced`; the command's own is replaced silently, or kept beside it
+   * when the command is declared `dialog: concurrent`), and the run is
+   * in it from then on. `set` replaces the state of the run's dialog;
+   * `end` ends it, with no end run. Not for inline or pick runs; an end run
+   * cannot start one.
+   */
+  dialog: {
+    start(options?: DialogStartOptions): Promise<{ id: number; started: string; expires: string }>;
+    set(state: unknown): Promise<void>;
+    end(): Promise<{ ended: boolean }>;
+  };
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
-  /** Stops listening to the sidecar, so the process can end. */
+  /** Stops listening to the switchboard, so the process can end. */
   close(): void;
 }
 
@@ -283,10 +335,10 @@ export function connect(
     lines.on("close", () => {
       closed = true;
       if (invocation === undefined) {
-        rejectClient(new Error("no call came from the sidecar (is this run by teleclaude?)"));
+        rejectClient(new Error("no call came from the switchboard (is this run by teleclaude?)"));
       }
       for (const entry of waiting.values()) {
-        entry.reject(new CallFailed("the sidecar closed the connection"));
+        entry.reject(new CallFailed("the switchboard closed the connection"));
       }
       waiting.clear();
     });
@@ -354,6 +406,18 @@ export function connect(
       pick: async (holder) => {
         await call("pick", { holder });
       },
+      dialog: {
+        start: (options = {}) =>
+          call("dialog", { op: "start", ...options }) as Promise<{
+            id: number;
+            started: string;
+            expires: string;
+          }>,
+        set: async (state) => {
+          await call("dialog", { op: "set", state });
+        },
+        end: () => call("dialog", { op: "end" }) as Promise<{ ended: boolean }>,
+      },
       call,
       close: () => {
         closed = true;
@@ -380,6 +444,10 @@ export interface Handlers {
   inlineChosen?: Handler;
   /** A `pick` role's work to route: name its holder with `tc.pick`. */
   pick?: Handler;
+  /** A plain-text message the command's open dialog took (`invocation.text`), or an edit of one (`invocation.edited`). */
+  dialogMessage?: Handler;
+  /** A dialog ended without the command asking (`invocation.dialog.reason`). */
+  dialogEnd?: Handler;
 }
 
 const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
@@ -388,6 +456,8 @@ const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
   inline: "inline",
   "inline-chosen": "inlineChosen",
   pick: "pick",
+  "dialog-message": "dialogMessage",
+  "dialog-end": "dialogEnd",
 };
 
 /**

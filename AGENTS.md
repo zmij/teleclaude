@@ -7,13 +7,14 @@ skill, [`skills/telegram/SKILL.md`](skills/telegram/SKILL.md); keep it in step w
 
 ## Project
 
-**teleclaude** is a plugin for the Claude Code harness with a sidecar Telegram bot that
-talks to one of the running Claude sessions, so a user can drive that session from Telegram.
+**teleclaude** is a plugin for the Claude Code harness with a per-bot Telegram switchboard
+that routes messages to the running Claude sessions, so a user can drive that session from Telegram.
 
-The brief and the design decisions that refine it are on
-[issue #2](https://github.com/zmij/teleclaude/issues/2); read them before changing the
-architecture. In short: a Claude Code mod spawns a per-session `bridge`, which connects over a
-Unix socket to a per-bot `sidecar` that polls Telegram and keeps a SQLite store; one-shot `ctl`
+The design is documented in [`docs/design/`](docs/design/), one document per area (multi-session,
+the runner, roles, spawning, credential custody, extensions and so on); read the ones
+your change touches before changing the architecture.
+[Issue #2](https://github.com/zmij/teleclaude/issues/2) holds the original brief. In short: a Claude Code mod spawns a per-session `bridge`, which connects over a
+Unix socket to a per-bot switchboard (`src/switchboard/`) that polls Telegram and keeps a SQLite store; one-shot `ctl`
 processes carry every other request (attach, send, history, polls, media, reactions, transcription
 and so on).
 
@@ -35,7 +36,7 @@ pnpm lint          # biome check (lint + format check)
 pnpm format        # biome check --write
 pnpm test          # vitest run
 pnpm check         # typecheck + lint + test
-pnpm build         # bundle src/{sidecar,bridge,ctl,command-sdk,wrapper}/main.ts into dist/*.mjs
+pnpm build         # bundle src/{switchboard,bridge,ctl,command-sdk,runner}/main.ts into dist/*.mjs
 ```
 
 Before declaring a task done, run `pnpm check` (and `pnpm build` if entry points changed),
@@ -43,19 +44,28 @@ and report the real results.
 
 ## Layout
 
-- `src/sidecar/` — the shared, long-lived Telegram sidecar (one per bot per OS user): routing
+- `src/switchboard/` — the shared, long-lived Telegram switchboard (one per bot per OS user): routing
   (`routing.ts`), the store (`store.ts`), the Telegram adapter (`telegram.ts`), the IPC server
   (`server.ts`) and the wiring (`app.ts`), plus feature modules (polls, media, reactions,
   transcription).
-- `src/bridge/` — per-session child spawned by the mod; streams sidecar events to stdout.
+- `src/bridge/` — per-session child spawned by the mod; streams switchboard events to stdout.
 - `src/ctl/` — one-shot client the mod runs for each request; prints one JSON line.
-- `src/wrapper/` — the headless wrapper, bundled to `dist/teleclaude.mjs` and run as `teleclaude`
+- `src/runner/` — the runner, bundled to `dist/teleclaude.mjs` and run as `teleclaude`
   (`bin/teleclaude`, which Claude Code puts on `PATH` in sessions; `/teleclaude install-cli` writes
-  a launcher to `~/.local/bin` on request). See `docs/design/headless-wrapper.md`. It also
+  a launcher to `~/.local/bin` on request). See `docs/design/headless-runner.md`. It also
   installs the Codex proxy (`proxy.ts`, `teleclaude proxy`) for sessions with Codex models; see
   `docs/codex.md`.
+- `src/custodian/` — the custodian of an OS user's plans (credential custody), run as
+  `teleclaude custodian run` from the runner's bundle and started on demand by the runner
+  (`src/runner/custody.ts`); see `docs/design/credential-custody.md`.
 - `src/command-sdk/` — the SDK that programs answering bot commands import (`TELECLAUDE_SDK`);
   see `docs/commands.md`.
+- `src/runner-sdk/` — the SDK of extensions' runner parts (`extensions/<name>/runner.ts`,
+  bundled into the runner through `src/runner/parts.ts`); see `docs/design/runner-extensions.md`.
+- `src/runner/migrate.ts` (`teleclaude migrate`) and `src/shared/legacy-names.ts` (stopping an old
+  sidecar, the runner's old state file names) — the move from the old names (sidecar, wrapper);
+  self-contained, to be removed about 50 releases after the rename, with `RENAMED_KEYS` in
+  `src/shared/config.ts`.
 - `src/shared/` — code shared between them (config, IPC framing, protocol, client, history ranges,
   the managed transcription environment).
 - `test/` — integration tests spanning several modules.
@@ -63,7 +73,8 @@ and report the real results.
   mod (`hooks/register.ts`), which runs inside Claude Code without Node and drives `dist/bridge.mjs`
   and `dist/ctl.mjs`. Check it with `claude plugin validate .`; it is not covered by `pnpm typecheck`.
   The marketplace entry installs from the `release` branch, which `.github/workflows/release.yml`
-  publishes from `master` (via `scripts/assemble-release.mjs`); never edit that branch by hand.
+  publishes from `master` (via `scripts/assemble-release.mjs`) when it is run by hand, not on
+  every merge; never edit that branch by hand.
   To try a checkout, `pnpm build` and run Claude Code with `--plugin-dir .` (or
   `CLAUDE_CODE_PLUGIN_DIRS`).
 - `skills/telegram/` — the skill shipped with the plugin: how a session uses the tools.
@@ -72,12 +83,12 @@ and report the real results.
 - `docs/` — human-facing guides, one per topic; the README is a short overview, and
   `docs/configuration.md` is the configuration reference.
 
-The design decisions are recorded on issue #2.
+The design documents are in `docs/design/`.
 
 ## Architecture notes
 
 - **Adding a request end to end:** the request and its validation in `src/shared/protocol.ts`
-  (`parseRequest`), the handler in `src/sidecar/server.ts` (behind an option that `app.ts` wires to
+  (`parseRequest`), the handler in `src/switchboard/server.ts` (behind an option that `app.ts` wires to
   the store or Telegram), the reply field in `src/shared/client.ts`, a verb in `src/ctl/main.ts`
   (options always as `--key=value`, so negative chat ids are not taken for options), and the tool
   or command in `hooks/register.ts`. Requests from sessions are checked there: only the attached
@@ -86,15 +97,15 @@ The design decisions are recorded on issue #2.
   `docs/design/multi-session.md#sessions-of-other-os-users`) pass `#gate` in `server.ts` first. A
   new request that acts for the owner goes in `OWNER_ONLY_REQUESTS` (trusted users,
   `share.trusted`, pass those; untrusted ones also never take the front desk by themselves); one
-  that names a file is checked there by `src/sidecar/peer-paths.ts` (the user may read it by mode
-  bits, and so may the sidecar) or takes its contents (`upload`, `download` with `contents`); the
-  sidecar never writes into another user's folders, for trusted users too. Sessions on other hosts come through `teleclaude relay`
+  that names a file is checked there by `src/switchboard/peer-paths.ts` (the user may read it by mode
+  bits, and so may the switchboard) or takes its contents (`upload`, `download` with `contents`); the
+  switchboard never writes into another user's folders, for trusted users too. Sessions on other hosts come through `teleclaude relay`
   over ssh and name their user with `auth-remote` (handled in `#gate`); they are that user, as
   if local, but name no paths: files go as contents (`target.bot.remote.ssh` in ctl). Their
-  clients (`connectToBot` in `src/shared/sidecar.ts`) never start, restart or upgrade the sidecar.
+  clients (`connectToBot` in `src/shared/switchboard.ts`) never start, restart or upgrade the switchboard.
 - **The store:** one SQLite database per bot (`node:sqlite`, no native dependency). Its schema is
-  a **baseline** (`src/sidecar/store-baseline.ts`: the whole schema at `BASELINE_VERSION`) plus
-  the migration steps after it, in `MessageStore.open` (`src/sidecar/store.ts`). A new database is
+  a **baseline** (`src/switchboard/store-baseline.ts`: the whole schema at `BASELINE_VERSION`) plus
+  the migration steps after it, in `MessageStore.open` (`src/switchboard/store.ts`). A new database is
   created from the baseline, then takes the steps after it; an older one upgrades through the old
   steps up to the baseline (`upgradeToBaseline`), then the same. A change to the tables adds a step
   after the baseline and bumps `SCHEMA_VERSION`; it never edits the baseline or the old steps. Add a
@@ -163,6 +174,11 @@ rather than falling back to the maintainer's own credentials.
 - Errors: never swallow silently. Log with context, surface user-facing failures to the chat.
 - Add or update tests alongside behavior changes. Tests must not hit the real Telegram API.
 - Don't add dependencies casually — prefer the standard library; justify new deps in the PR.
+- Spelling: American in code (identifiers, config keys, wire values, file names, code
+  comments: `dialog`, `color`, `serialize`); British in the project's prose (docs, error and
+  log texts: dialogue, colour, behaviour), except where the prose names something in code
+  (`tc.dialog`, `dialog-end`). The rule doesn't cover what is written in Telegram: that is the
+  user's own choice. Existing text is respelled only when it is touched anyway.
 
 ## Security — read this
 

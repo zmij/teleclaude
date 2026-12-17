@@ -40,7 +40,7 @@ export interface TagWatch {
    * or nowhere (`route` unset: only kept). Never the main session.
    */
   stranger?: TagStrangerRoute;
-  /** What the sidecar itself does with a tagged message (config only; see TagActions). */
+  /** What the switchboard itself does with a tagged message (config only; see TagActions). */
   actions?: TagActions;
 }
 
@@ -60,7 +60,7 @@ export type MovedNote = "ephemeral" | "public" | "none";
 export const MOVED_NOTES: readonly MovedNote[] = ["ephemeral", "public", "none"];
 
 /**
- * Actions the owner grants a tag in the config: the sidecar runs them itself,
+ * Actions the owner grants a tag in the config: the switchboard runs them itself,
  * without a model and without the admin confirmation, on messages carrying the tag.
  */
 export interface TagActions {
@@ -140,7 +140,7 @@ export function applyTagOverrides(
       watches.push(watch);
     } else if (change.watch !== undefined) {
       // A session changes where tagged messages go, never what only the
-      // config grants: the strangers' route and the sidecar's actions stay.
+      // config grants: the strangers' route and the switchboard's actions stay.
       watches.push({
         ...change.watch,
         ...(watch.stranger !== undefined && { stranger: watch.stranger }),

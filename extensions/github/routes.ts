@@ -7,7 +7,7 @@
  *   to asking GitHub itself.
  * - `github-user` (docs/design/github-user-sign-in.md): `GET me`, `POST start`,
  *   `POST signout` and `POST pulls/<n>/approve`, as the person signed in to
- *   GitHub. The person's tokens stay in the sidecar.
+ *   GitHub. The person's tokens stay in the switchboard.
  * - `_tc/github/callback`, where GitHub sends the person back, and
  *   `_tc/github/finish`, the callback page's POST with the app session.
  */

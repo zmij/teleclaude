@@ -8,7 +8,7 @@ import type { WelcomeLevel } from "./welcome.js";
  *
  * - A group can make the bot its guard (Bot API 10.1): every join request then
  *   comes with a query the bot must answer within 10 seconds, approve, decline
- *   or queue (leave it to the other administrators). The sidecar always answers
+ *   or queue (leave it to the other administrators). The switchboard always answers
  *   these, with these settings, or `queue` when the group has none.
  * - Elsewhere the bot sees join requests only as an administrator with the
  *   "invite users" right (`can_invite_users`), and answers them only where
@@ -156,9 +156,9 @@ export interface GuardRequestEvent {
   applicant: GuardApplicant;
   instructions: string;
   model?: string;
-  /** Until when (ms since epoch) the sidecar waits for the decision. */
+  /** Until when (ms since epoch) the switchboard waits for the decision. */
   deadline: number;
-  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  /** The session its route names (`session:`), by name; the switchboard routes it there (#225). */
   session?: string;
   /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
   role?: string;

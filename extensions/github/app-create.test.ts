@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import type { ExtensionButton } from "../../src/extension-sdk/index.js";
 import {
@@ -12,7 +12,9 @@ import {
   type AppCreatorDeps,
   CREATED_APP_PATH,
   CreateRefusal,
+  type FlowState,
   NEW_APP_PATH,
+  OPEN_APP_PATH,
 } from "./app-create.js";
 
 // A fake token in the shape BotFather issues; GitHub is always a fake here.
@@ -176,7 +178,7 @@ describe("AppCreator", () => {
     expect(await readFile(configFile, "utf8")).toContain("# hand-written");
 
     const state2 = app.state(started.flow);
-    expect(state2).toEqual({
+    expect(state2).toMatchObject({
       status: "created",
       app: {
         name: "slave",
@@ -184,6 +186,9 @@ describe("AppCreator", () => {
         id: 42,
         keyFile: key,
         installLink: "https://github.com/apps/slave/installations/new",
+        owner: "zmij",
+        repos: ["zmij/one", "other/two"],
+        configWritten: true,
       },
     });
     const last = told.at(-1);
@@ -193,7 +198,7 @@ describe("AppCreator", () => {
     expect(last?.text).toContain("Install it on the bot's repositories");
     expect(last?.text).toContain("zmij/one, other/two");
     expect(last?.text).toContain("other/two belong to others");
-    expect(last?.text).toContain("Restart the bot's sidecar");
+    expect(last?.text).toContain("Restart the bot's switchboard");
     for (const secret of [PEM, CLIENT_SECRET, WEBHOOK_SECRET, "PRIVATE KEY"]) {
       expect(everythingSaid()).not.toContain(secret);
       expect(JSON.stringify(state2)).not.toContain(secret);
@@ -276,8 +281,9 @@ describe("AppCreator", () => {
     expect(app.state(started.flow)?.status).toBe("created");
     // Closed after use, and the form's file is gone.
     await expect(fetch(`${base}?state=${state}&code=local-code`)).rejects.toThrow();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(existsSync(started.file as string)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(started.file as string)).toBe(false), {
+      timeout: 5000,
+    });
   });
 
   it("local: times out, closing the listener", async () => {
@@ -285,8 +291,9 @@ describe("AppCreator", () => {
     const started = await app.start({ name: "slave", presets: [] });
     const form = await readFile(started.file as string, "utf8");
     const port = /127\.0\.0\.1:(\d+)/.exec(form.replaceAll("\\/", "/"))?.[1];
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(app.state(started.flow)).toEqual({ status: "expired" });
+    await vi.waitFor(() => expect(app.state(started.flow)).toEqual({ status: "expired" }), {
+      timeout: 5000,
+    });
     await expect(fetch(`http://127.0.0.1:${port}/created?state=x&code=y`)).rejects.toThrow();
   });
 
@@ -320,12 +327,13 @@ describe("AppCreator", () => {
     });
     const started = await app.start({ name: "slave", presets: [] });
     expect(started.mode).toBe("manual");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(files[0]?.file).toBe(started.file);
-    expect(told[0]?.text).toContain("poor way");
+    await vi.waitFor(() => expect(files[0]?.file).toBe(started.file), { timeout: 5000 });
+    await vi.waitFor(() => expect(told[0]?.text).toContain("poor way"), { timeout: 5000 });
     give({ bytes: Buffer.from(PEM), caption: " 42 ", deleted: true });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(app.state(started.flow)?.status).toBe("created");
+    // The key is written and checked with GitHub after this: wait for it, with a wide margin.
+    await vi.waitFor(() => expect(app.state(started.flow)?.status).toBe("created"), {
+      timeout: 5000,
+    });
     expect(github.requests[0]?.auth).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     expect(await readFile(path.join(dir, "keys", "slave.pem"), "utf8")).toBe(PEM);
     expect(everythingSaid()).not.toContain("PRIVATE KEY");
@@ -347,8 +355,9 @@ describe("AppCreator", () => {
       },
     });
     const started = await app.start({ name: "slave", presets: [] });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(app.state(started.flow)?.status).toBe("failed");
+    await vi.waitFor(() => expect(app.state(started.flow)?.status).toBe("failed"), {
+      timeout: 5000,
+    });
     expect(told.map((t) => t.text).join("\n")).toContain("delete it yourself");
     expect(existsSync(path.join(dir, "keys", "slave.pem"))).toBe(false);
   });
@@ -363,5 +372,154 @@ describe("AppCreator", () => {
       error: "GitHub didn't take the code (used already, or over an hour old)",
     });
     expect(await readFile(configFile, "utf8")).toBe(CONFIG);
+  });
+
+  it("tells a watcher instead of the owner, notices another account, and writes the binding", async () => {
+    await writeFile(configFile, `${CONFIG}    sandboxes:\n      playground: {}\n`);
+    const github = fakeGithub({
+      "POST /app-manifests/c/conversions": () =>
+        Response.json(
+          {
+            id: 42,
+            slug: "slave",
+            name: "slave",
+            owner: { login: "someone-else", id: 555 },
+            pem: PEM,
+          },
+          { status: 201 },
+        ),
+    });
+    const ids: Record<string, number> = { "zmij/one": 11 };
+    const app = make(github, {
+      publicUrl: "https://example.com/tlc",
+      repoId: async (repo) => ids[repo],
+    });
+    const seen: FlowState[] = [];
+    const started = await app.start(
+      {
+        name: "slave",
+        presets: ["sessions"],
+        expectedOwner: "zmij",
+        binding: { kind: "profile", profile: "playground" },
+        repos: ["zmij/one", "zmij/two"],
+      },
+      (state) => {
+        seen.push(state);
+        return true;
+      },
+    );
+    expect(started.openPage).toMatch(
+      new RegExp(`^https://example.com/tlc${OPEN_APP_PATH}\\?state=`),
+    );
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    // The opener page opens GitHub in the system browser, and the flow notes it was opened.
+    const opener = await endpoint(app, OPEN_APP_PATH)({ state });
+    expect(opener.body).toContain("Telegram.WebApp");
+    expect(opener.body).toContain("openLink(link)");
+    expect(seen.at(-1)).toMatchObject({ status: "waiting", opened: true });
+    await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
+    // The owner got no message of the flow's own: the watcher shows it.
+    expect(told).toEqual([]);
+    const created = app.state(started.flow);
+    expect(created).toMatchObject({
+      status: "created",
+      app: {
+        owner: "someone-else",
+        expectedOwner: "zmij",
+        installLink:
+          "https://github.com/apps/slave/installations/new/permissions?suggested_target_id=555&repository_ids%5B%5D=11",
+        unselected: ["zmij/two"],
+      },
+    });
+    const lines = created?.status === "created" ? created.app.lines.join("\n") : "";
+    expect(lines).toContain("GitHub made it for someone-else, not zmij");
+    expect(lines).toContain("It is kept");
+    expect(lines).toContain("as the sandbox profile playground's github-app");
+    expect(lines).toContain("Tick these on GitHub's install page yourself: zmij/two");
+    const bot = parse(await readFile(configFile, "utf8")).telegram.alpha_bot;
+    expect(bot.sandboxes.playground).toEqual({
+      "github-app": "slave",
+      repos: ["zmij/one", "zmij/two"],
+    });
+    expect(bot.extensions.github.repos).toEqual(["zmij/one", "other/two", "zmij/two"]);
+  });
+
+  it("checks the installation with the App's JWT, and takes the installation webhook", async () => {
+    const github = fakeGithub({
+      "POST /app-manifests/c/conversions": () =>
+        Response.json(
+          { id: 42, slug: "slave", owner: { login: "zmij", id: 9 }, pem: PEM },
+          { status: 201 },
+        ),
+      "GET /app/installations": () =>
+        Response.json([
+          { id: 7, account: { login: "zmij" }, repository_selection: "selected", app_id: 42 },
+        ]),
+      "POST /app/installations/7/access_tokens": () =>
+        Response.json({ token: "ghs_fake" }, { status: 201 }),
+      "GET /installation/repositories": () =>
+        Response.json({ repositories: [{ full_name: "zmij/one" }] }),
+    });
+    const app = make(github, { publicUrl: "https://example.com/tlc" });
+    const seen: FlowState[] = [];
+    const started = await app.start(
+      { name: "slave", presets: [], repos: ["zmij/one", "zmij/two"] },
+      (state) => {
+        seen.push(state);
+        return true;
+      },
+    );
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
+    const install = await app.checkInstallation(started.flow);
+    expect(install).toEqual({
+      installations: [{ id: 7, account: "zmij", repos: ["zmij/one"] }],
+      missing: ["zmij/two"],
+    });
+    const calls = github.requests.map(
+      (request) => `${request.method} ${new URL(request.url).pathname}`,
+    );
+    expect(calls).toContain("GET /app/installations");
+    expect(github.requests.find((r) => r.url.includes("/app/installations?"))?.auth).toMatch(
+      /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/,
+    );
+    expect(github.requests.find((r) => r.url.includes("/installation/repositories"))?.auth).toBe(
+      "Bearer ghs_fake",
+    );
+    // GitHub's webhook says it was added to the other one too.
+    app.installationEvent("installation_repositories", {
+      action: "added",
+      installation: {
+        id: 7,
+        app_id: 42,
+        account: { login: "zmij" },
+        repository_selection: "selected",
+      },
+      repositories_added: [{ full_name: "zmij/two" }],
+    });
+    expect(seen.at(-1)).toMatchObject({
+      status: "created",
+      app: { install: { missing: [], installations: [{ repos: ["zmij/one", "zmij/two"] }] } },
+    });
+    // Another App's installation is none of this flow's.
+    app.installationEvent("installation", {
+      action: "created",
+      installation: { id: 8, app_id: 99, account: { login: "x" }, repository_selection: "all" },
+    });
+    expect(seen.at(-1)).toMatchObject({ app: { install: { installations: [{ id: 7 }] } } });
+  });
+
+  it("cancels a waiting flow, and messages the owner once the watcher is gone", async () => {
+    const github = fakeGithub({ "POST /app-manifests/c/conversions": conversion });
+    const app = make(github, { publicUrl: "https://example.com/tlc" });
+    const first = await app.start({ name: "one", presets: [] }, () => true);
+    app.cancel(first.flow);
+    expect(app.state(first.flow)).toEqual({ status: "cancelled" });
+    const state1 = new URL(first.link as string).searchParams.get("state") as string;
+    expect((await endpoint(app, CREATED_APP_PATH)({ state: state1, code: "c" })).status).toBe(400);
+    const second = await app.start({ name: "two", presets: [] }, () => false);
+    const state2 = new URL(second.link as string).searchParams.get("state") as string;
+    await endpoint(app, CREATED_APP_PATH)({ state: state2, code: "c" });
+    expect(told.at(-1)?.text).toContain("Created the GitHub App two");
   });
 });

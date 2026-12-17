@@ -1,0 +1,52 @@
+# A sandbox profile in containers, next to the switchboard on the same host: one runner per
+# creator, each in a container of its own. See docs/sandboxes.md. Replace playground with your
+# profile's name, 2001 and 2002 with your creators' Telegram user ids, and my_bot (in runner.yaml)
+# with your bot's.
+#
+# The switchboard makes the profile's socket (sandboxes.<profile>.socket in the bot config, or the
+# default in its runtime folder). Mount only that socket: nothing else of the owner's home.
+# A single runner for the whole profile is the same service without --creator, with ./workspace
+# mounted; it and per-creator runners exclude each other.
+x-sandbox: &sandbox
+  build:
+    context: ../..
+    dockerfile: Dockerfile.sandbox
+  image: teleclaude-sandbox
+  restart: unless-stopped
+  # The socket is the owner's (mode 0600): run the container as the owner's uid:gid, or give the
+  # socket to a group the container's user is in.
+  user: "${UID:-1000}:${GID:-1000}"
+  environment:
+    HOME: /workspace
+
+services:
+  playground-2001:
+    <<: *sandbox
+    # The image runs `teleclaude run`; these are its arguments.
+    command: ["--config", "/etc/teleclaude/runner.yaml", "--creator", "2001"]
+    volumes:
+      - /run/teleclaude/playground.sock:/run/teleclaude/playground.sock
+      - ./runner.yaml:/etc/teleclaude/runner.yaml:ro
+      - ./workspace/2001:/workspace # create it first, owned by the same uid
+
+  playground-2002:
+    <<: *sandbox
+    command: ["--config", "/etc/teleclaude/runner.yaml", "--creator", "2002"]
+    volumes:
+      - /run/teleclaude/playground.sock:/run/teleclaude/playground.sock
+      - ./runner.yaml:/etc/teleclaude/runner.yaml:ro
+      - ./workspace/2002:/workspace
+
+  # A creator working in a worktree of a shared contents checkout instead (runner.yaml then also
+  # says contents: /srv/settings/.teleclaude/contents): mount the creator's worktree and the git
+  # folder it points at, at the same paths as on the host; never the settings checkout.
+  #
+  # playground-2003:
+  #   <<: *sandbox
+  #   command: ["--config", "/etc/teleclaude/runner.yaml", "--creator", "2003"]
+  #   volumes:
+  #     - /run/teleclaude/playground.sock:/run/teleclaude/playground.sock
+  #     - ./runner-contents.yaml:/etc/teleclaude/runner.yaml:ro
+  #     - ./workspace/2003:/workspace
+  #     - /srv/settings/.teleclaude/contents/.git:/srv/settings/.teleclaude/contents/.git
+  #     - /srv/settings/.teleclaude/contents.wt/2003:/srv/settings/.teleclaude/contents.wt/2003

@@ -2,7 +2,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { CallFailed, connect, dispatch } from "./main.js";
 
-/** The sidecar's side of the pipes: what the handler wrote, and a way to answer. */
+/** The switchboard's side of the pipes: what the handler wrote, and a way to answer. */
 function pipes() {
   const toHandler = new PassThrough();
   const fromHandler = new PassThrough();
@@ -155,7 +155,59 @@ describe("the command SDK", () => {
     expect(ran).toEqual(["inline fluffy", "command"]);
   });
 
-  it("rejects a failed call with the sidecar's reason", async () => {
+  it("opens, sets and ends a dialog, and sends prompts", async () => {
+    const { toHandler, fromHandler, written, answer } = pipes();
+    answer(invocation);
+    const client = await connect(toHandler, fromHandler);
+    const started = client.dialog.start({ state: { step: 1 }, timeout: 300 });
+    const set = client.dialog.set({ step: 2 });
+    const ended = client.dialog.end();
+    const prompt = client.send("Name?", { forceReply: { placeholder: "a name" } });
+    await expect.poll(() => written.length).toBe(4);
+    expect(written).toEqual([
+      { id: 1, call: "dialog", args: { op: "start", state: { step: 1 }, timeout: 300 } },
+      { id: 2, call: "dialog", args: { op: "set", state: { step: 2 } } },
+      { id: 3, call: "dialog", args: { op: "end" } },
+      { id: 4, call: "send", args: { text: "Name?", forceReply: { placeholder: "a name" } } },
+    ]);
+    answer({ id: 1, ok: true, result: { started: "s", expires: "e" } });
+    answer({ id: 2, ok: true, result: {} });
+    answer({ id: 3, ok: true, result: { ended: true } });
+    answer({ id: 4, ok: true, result: { messages: [12] } });
+    await expect(started).resolves.toEqual({ started: "s", expires: "e" });
+    await expect(set).resolves.toBeUndefined();
+    await expect(ended).resolves.toEqual({ ended: true });
+    await expect(prompt).resolves.toEqual({ messages: [12] });
+    client.close();
+  });
+
+  it("calls the message and dialogEnd handlers for their kinds", async () => {
+    const ran: string[] = [];
+    const handlers = {
+      command: () => {
+        ran.push("command");
+      },
+      dialogMessage: (tc: { invocation: { text?: string } }) => {
+        ran.push(`message ${tc.invocation.text}`);
+      },
+      dialogEnd: (tc: { invocation: { dialog?: { reason?: string } } }) => {
+        ran.push(`end ${tc.invocation.dialog?.reason}`);
+      },
+    };
+    for (const extra of [
+      { kind: "dialog-message", text: "Tom" },
+      { kind: "dialog-end", dialog: { started: "", expires: "", reason: "timeout" } },
+    ]) {
+      const { toHandler, fromHandler, answer } = pipes();
+      answer({ ...invocation, ...extra });
+      const client = await connect(toHandler, fromHandler);
+      await dispatch(client, handlers);
+      client.close();
+    }
+    expect(ran).toEqual(["message Tom", "end timeout"]);
+  });
+
+  it("rejects a failed call with the switchboard's reason", async () => {
     const { toHandler, fromHandler, answer } = pipes();
     answer(invocation);
     const client = await connect(toHandler, fromHandler);

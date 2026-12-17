@@ -42,7 +42,7 @@ It is off by default and takes two switches:
        permission-relay-timeout: 10m # optional; default 10m
    ```
 
-   then restart the sidecar (`/teleclaude restart`).
+   then restart the switchboard (`/teleclaude restart`).
 
 2. **The plugin:** turn on teleclaude's `permissionRelay` option (`/config`, or
    `pluginConfigs.teleclaude.options.permissionRelay: true` in Claude Code's settings), then start
@@ -78,7 +78,7 @@ rule.
   latest Telegram message first.
 - **Same call, twice at once.** The plugin tells calls apart by tool and input; two identical calls
   waiting at the same moment can be confused (the second answer then goes to the app).
-- **A sidecar restart** forgets open requests: the session's prompt stays in the app, and a press on
+- **A switchboard restart** forgets open requests: the session's prompt stays in the app, and a press on
   an old question only takes its buttons off.
 - **Terminal sessions.** The relay was built for sessions whose prompts a host answers (remote
   control, the Claude app, the SDK). In a plain terminal session Claude Code may show the prompt
@@ -86,7 +86,7 @@ rule.
 
 ## Observability
 
-The sidecar logs `permission.asked`, `permission.resolved` (with the outcome and how long it took),
+The switchboard logs `permission.asked`, `permission.resolved` (with the outcome and how long it took),
 late or refused presses, and failures, with ids, tool names and timings only, never a call's input.
 The metrics `teleclaude.permission.requests`, `teleclaude.permission.outcomes` (by outcome),
 `teleclaude.permission.duration` and `teleclaude.permission.pending` count them. See
