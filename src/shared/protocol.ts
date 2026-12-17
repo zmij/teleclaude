@@ -521,6 +521,12 @@ export interface DmDelivery {
 export type SessionEvent =
   | { type: "attached" }
   /**
+   * A sandbox session's attach was refused because its runner had not named it
+   * yet (both linking again after a switchboard restart, in either order); the
+   * runner has named it since: attach now (docs/design/sandboxes.md).
+   */
+  | { type: "attach-again" }
+  /**
    * The owner pressed Stop under the runner's draft `draftId` (Bot API
    * stopped_message_generation). Only to the runner whose draft it was.
    */

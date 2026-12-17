@@ -1427,6 +1427,12 @@ export class SwitchboardServer {
    */
   readonly #sandboxNamed = new Map<string, { profile: string; creator?: number }>();
   /**
+   * Registered sandbox sessions whose attach was refused because their profile's
+   * runner had not named them yet, by id: the profile. Once the runner names
+   * one, it is told to attach again (`attach-again`).
+   */
+  readonly #sandboxAwaitingName = new Map<string, string>();
+  /**
    * The sandbox profiles' runners, by connection, while it lives: the profile it
    * claimed, and the creator when it claimed only that creator's sessions.
    */
@@ -6218,6 +6224,7 @@ export class SwitchboardServer {
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
         this.#sessionOwners.delete(sessionId);
         this.#sandboxSessions.delete(sessionId);
+        this.#sandboxAwaitingName.delete(sessionId);
         this.#delegations.delete(sessionId);
         this.#tagOverrides.delete(sessionId);
         this.#topicWatches.delete(sessionId);
@@ -6418,10 +6425,17 @@ export class SwitchboardServer {
       // The creator is the one the profile's runner named, never the session's word.
       const named = this.#sandboxNamed.get(sessionId);
       if (named === undefined || named.profile !== name) {
+        // Its runner may be linking again (it and the session both come back after a
+        // switchboard restart, in either order): once it names the session, it attaches.
+        const waits = holder === owner && this.#attachments.status(sessionId).registered;
+        if (waits) {
+          this.#sandboxAwaitingName.set(sessionId, name);
+        }
         return refuse(
-          `session ${sessionId} was not named by sandbox ${name}'s runner: sandbox sessions are run by teleclaude run --sandbox ${name}`,
+          `session ${sessionId} was not named by sandbox ${name}'s runner: sandbox sessions are run by teleclaude run --sandbox ${name}${waits ? " (it is told to attach again once its runner names it)" : ""}`,
         );
       }
+      this.#sandboxAwaitingName.delete(sessionId);
       const why = this.#sandboxCreatorProblem(sessionId, profile, named.creator);
       if (why !== undefined) {
         return refuse(why);
@@ -6700,6 +6714,7 @@ export class SwitchboardServer {
           ...(creator !== undefined && { creator }),
         });
         this.#write(connection, { type: "response", id, ok: true });
+        this.#attachAgainOnceNamed(action.session, name);
         return;
       }
       case "credentials": {
@@ -6770,6 +6785,24 @@ export class SwitchboardServer {
         return;
       }
     }
+  }
+
+  /**
+   * A session its runner just named: if its attach was refused for want of that
+   * name (the session came back before its runner did) and it is still registered
+   * and unattached, it is told to attach again.
+   */
+  #attachAgainOnceNamed(sessionId: string, profile: string): void {
+    if (this.#sandboxAwaitingName.get(sessionId) !== profile) {
+      return;
+    }
+    this.#sandboxAwaitingName.delete(sessionId);
+    const registration = this.#attachments.bySession(sessionId);
+    if (registration === undefined || this.#attachments.status(sessionId).attached) {
+      return;
+    }
+    this.#log(`sandbox ${profile}: session ${sessionId} named by its runner: told to attach again`);
+    this.#write(registration.connection, { type: "event", event: { type: "attach-again" } });
   }
 
   /**
