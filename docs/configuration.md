@@ -213,6 +213,14 @@ telegram:
           deny: [WebFetch, "Bash(git push:*)"] # never called
         require: os=darwin # optional: what its holders must have: conditions on their facts and capabilities (a holder without them: you are told)
         prefer: [capability=xcode, "mode=headless|interactive"] # optional: what they should have (shown in status, not told)
+        settings: true # optional: its holders may edit the bot's settings through the extensions' settings tools (github_app_bind and so on); default false
+        github-app: designer-bot # optional: one of extensions.github.apps: its holders' GitHub tokens are this App's
+      artist:
+        dispatch: first-available
+        instructions-from: # optional: whose session messages its holders take as instructions (all others are data)
+          - { role: designer, people: [owner, creator] } # holders of designer, working for the owner or a creator
+          - { role: front-desk } # holders of the front desk, working for any person
+          - { role: designer, people: [owner], triggered-by: [github-webhook] } # the owner, and GitHub webhook deliveries (triggers only when listed)
       critic:
         dispatch: all
         response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers) or collect (one combined reply); default each
@@ -265,6 +273,39 @@ A route names a session or a role, never both. The details are in
 [Routing: roles](routing.md#roles). A role you remove from here is dropped from the sessions
 holding it, and they and you are told when they attach; a route naming a role this section does
 not define makes the bot's config invalid.
+
+**Trust between sessions.** A message from another session (`session_send`) is data to its
+recipient, unless one of the recipient's roles takes it as instructions: `instructions-from` lists
+`{ role, people, triggered-by }` entries
+([design](design/multi-session.md#trust-between-sessions)). The switchboard stamps each session
+message with whom the sender's current work is for (its attribution: the person whose message,
+press or request started it, with their access to the bot, or the non-human trigger that did) and
+the roles the sender holds, from what it delivered, never from what the sender says. An entry
+matches when the sender holds `role` (`generic`: a sender with no role) and the attribution
+matches: a person whose access is in `people` (`owner`, `creator`, `dm`, `group`, `stranger`;
+someone with DM and group access matches `dm` and `group`), any person when the entry has no
+`people` (with `triggered-by` or not), or a trigger whose kind is in `triggered-by`: `github-webhook`,
+`github-poll`, `event-source`, `watch-backlog`, `poll-closed`, `peer-bot` or `telegram-event`. A
+non-human trigger matches only an entry that lists it, and work nothing delivered started
+(`unknown`) matches nothing. A spawned session starts out working for whom its spawn is for: the
+asking session's current work, or the owner for `/spawn` and the spawn form. The recipient is told the attribution, the sender's roles and how it
+takes the message; as instructions, it follows the message as that person's request, within its
+role's instructions. Roles, access levels and trigger kinds are checked when the config loads, and
+an unknown key in an entry is always an error. This is the only gate between sessions: nothing
+else adds or removes trust.
+
+**Settings and GitHub Apps.** `settings: true` lets the sessions holding the role edit the bot's
+settings through the tools extensions build on the core's settings API (the GitHub extension's
+`github_app_bind`, `github_app_unbind`, `github_repos` and `github_app_bindings`): each edit is
+written to the file that holds the key (`config.yaml` or the bot's settings file), comments kept,
+a backup first, checked by the config's parser before anything is written, then the config is
+reloaded. Sessions without such a role don't get those tools. There is no confirmation from you
+yet: giving a role `settings: true` is your word. `github-app:` binds one of the bot's GitHub Apps
+to the role: `github_token`, `teleclaude git-credential` and `teleclaude github-token` give its
+holders that App's tokens, the first of their roles' Apps installed on the repository, else the
+bot's default App ([GitHub tokens](github-tokens.md#which-app)). A reload takes changes to
+`settings`, `github-app` and `instructions-from`, and added roles, at once; other changes to roles
+need a restart.
 
 **Instructions and tools** ([#255](https://github.com/zmij/teleclaude/issues/255)). A session on
 the bot is told the bot-wide `instructions` (a key of the bot, beside `roles:`), then each of its
@@ -346,6 +387,32 @@ telemetry: # optional: the switchboard's OpenTelemetry files (never sent anywher
   traces: false # write spans to <bot>.traces.jsonl
 ```
 
+### Reloading the config
+
+`/teleclaude reload` (the owner's sessions only) reads `config.yaml` and the bot's settings file
+again, through the same parser and checks as at startup. A config that doesn't parse is refused
+with the reason, and the switchboard keeps the one it has. Otherwise what can change live is
+applied, and the answer says which keys were applied and which still need a restart
+(`/teleclaude restart`). Extensions and command programs ask for the same through their SDKs
+(`bot.reloadConfig()`, `tc.reloadConfig()`).
+
+A reload picks up:
+
+- **Extensions' sections** (`extensions.<name>`), when the extension takes changes live: the GitHub
+  extension takes new Apps, repositories, token settings and the webhook secret, but turning its
+  access on or off, or its user sign-in, needs a restart. An extension turned on or off needs a
+  restart.
+- **Roles**, when no role is removed and the others change only in `settings` and `github-app`
+  (roles may be added): who may edit settings and which App a role acts as apply at once.
+- **Creators and sandboxes**, when the profiles stay the same ones with the same sockets: a
+  profile's or creator's `roles`, `repos` and other settings apply to the next request (a
+  sandbox session's roles change at once).
+  Profiles added, removed or moved, or sandboxes turned on or off, need a restart.
+
+Everything else (the token, other changes to roles, commands, groups, watches, the switchboard's own settings and
+so on) is reported as needing a restart. A change that needs one stays reported by later reloads
+until the switchboard restarts.
+
 ## People without access
 
 ```yaml
@@ -378,14 +445,17 @@ telegram:
           sandbox: playground,
           instructions-file: ~/.config/teleclaude/creators/alice.md,
         }
-      2002: { name: Bob, sandbox: playground, repos: [me/bob-stuff], github-app: bob-bot }
+      2002: { name: Bob, sandbox: playground, repos: [me/bob-stuff], roles: [bob] } # roles: Bob's sessions hold these too
+    roles: # the roles sandboxes hold are defined here, as any other
+      bob: { dispatch: first-available, github-app: bob-bot }
+      player: { dispatch: all, github-app: playground-bot }
     sandboxes: # optional: the profiles, by name
       playground:
         per: creator # optional: creator (a session per creator) or profile (one shared session); default creator
         chats: [-1001234567890] # optional: groups its sessions may read, post to and be reached in, besides the creator's DM
         instructions-file: ~/.config/teleclaude/sandboxes/playground.md # optional: or instructions: "..."
         repos: [me/shared-projects] # optional: owner/name, for the profile's sessions; per-creator ones are on the creator
-        github-app: playground-bot # optional: the App its github_token mints with; the creator's own wins
+        roles: [player] # optional: roles its sessions hold (with the creator's); defined in roles:, never front-desk
         talks-to: [playground] # optional: profiles its sessions may session_send to; default its own; the front desk always
         owner-terminal: true # optional: its sessions may post to your DM and answer @all; default false
         socket: /run/teleclaude/playground.sock # optional: the link's socket; default in the runtime folder
@@ -409,6 +479,15 @@ telegram:
   connects to it for that profile and nothing more: no user proof, no owner rights. A container
   mounts that socket; a sandbox on another host comes in with `teleclaude relay my_bot --sandbox
   playground` (put it as the forced command of the key in `authorized_keys`).
+- **Roles:** a sandbox session holds the roles its creator's `roles:` and its profile's `roles:`
+  give it (the creator's first), and `front-desk` on a front-desk profile; never the bot's default
+  role, and nobody changes them but the config (`/role` on a sandbox session says so). They are
+  real roles: work routed to them reaches the sandbox, their instructions and tool rules apply,
+  and `sessions` and `/teleclaude status` show them. The sandbox's other limits stay: its chats,
+  peers and repositories. A role with `github-app:` gives its sandbox sessions that App's tokens
+  (for the sandbox's repositories only), and one with `settings: true` gives them the settings
+  tools: only through a role you named here. `github-app:` is no longer taken on a profile or a
+  creator: bind the App to a role and give the role with `roles:`.
 - **Instructions** add up: the bot's (`roles:`), then the profile's, then the creator's.
 - **Before a creator connects:** the bot can't message someone who never opened their private
   chat with it. Until the creator does, their session's terminal is a topic in your DM, named after
@@ -738,9 +817,23 @@ telegram:
   my_bot:
     delegation: # optional: defaults for /teleclaude delegate; see docs/delegation.md
       mode: delegate+triage # off | triage | delegate | delegate+triage; default delegate
-      triage: { model: haiku, instructions: "Answer greetings and pings." } # optional: the triage model's definition
+      triage: # optional: the triage model's definition
+        model: haiku
+        instructions: "Answer greetings and pings."
+        handoff: # optional: roles triage may hand a message to, each with what it takes; each must be a role roles: defines
+          reviewer: Requests to review a change. # short form: with no holder available, the message stays with the session
+          artist: # long form
+            takes: Requests to draw, generate or change a picture. # required
+            unavailable: # optional: with no holder available, the message goes to no session
+              answer: "Sorry, nobody can draw right now." # optional: a fixed answer in the person's chat, replying to their message; without it (unavailable: {}), triage writes the refusal
+              warn-owner: true # optional: a warning in your private chat (role, why, whose message); default false
+        history: { within: 5m, max: 10 } # optional: the recent conversation triage reads to judge a hand-off: within this window, at most this many (the latest); these are the defaults
       delegate: { model: haiku, instructions-file: ~/.config/teleclaude/agents/my_bot.md } # optional: the delegate's
 ```
+
+A handed-off message goes to a holder of the role as the person's own message; with no holder
+available it stays with the session that triaged it, unless the entry's `unavailable:` is set. See
+[Delegation: handing messages to roles](delegation.md#handing-messages-to-roles).
 
 ## Voice transcription
 

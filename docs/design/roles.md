@@ -150,9 +150,36 @@ roles:
     offline: front-desk # or hold
     instructions-file: ~/.config/teleclaude/roles/designer.md # or instructions: short text
     tools: { allow: [Read], deny: ["Bash(git push:*)"] }
+    settings: true # its holders may use the extensions' settings tools (the settings API)
+    github-app: designer-bot # its holders' GitHub tokens are this App's
+    instructions-from: # whose session messages its holders take as instructions (others: data)
+      - { role: dev, people: [owner, creator] }
   front-desk: # built in; dispatch, offline, instructions and tools may be tuned
     dispatch: one-active
 ```
+
+### Settings rights and GitHub Apps
+
+Three keys make a role carry rights that are the owner's word, so they are deterministic (never a
+role instruction):
+
+- **`settings: true`:** only sessions holding such a role may use the settings API the core gives
+  extensions (`sdk.settings.edit`, [Extensions](extensions.md#editing-settings)), and the tools
+  built on it (`settings: true` on a tool): other sessions don't get those tools, and a call is
+  refused. A sandbox session has the right only through a role its profile's or creator's
+  `roles:` names (below).
+- **`github-app:`** binds one of the bot's GitHub Apps to the role. The GitHub extension mints a
+  session's tokens as its roles' App, in the order it holds them (the first installed on the
+  repository), else the bot's default App; the answer says which and why
+  ([GitHub tokens](../github-tokens.md#which-app)). There is no per-session place for an App.
+- **`instructions-from:`** says whose session messages its holders take as instructions: holders
+  of a role, working for people of an access level or started by a non-human trigger; every other
+  session message is data. The switchboard decides it per message, from whom the sender's work is
+  for as it delivered it and the roles the sender holds
+  ([Trust between sessions](multi-session.md#trust-between-sessions)).
+
+A reload takes changes to these three keys, and new roles, at once; other changes to `roles:` need
+a restart.
 
 ### Instructions and tools
 
@@ -218,7 +245,13 @@ The owner sets them:
   config: they hold the bot's default role unless their plugin has roles stored for them from an
   earlier command.
 
-The bot config defines roles and the default one; it gives no session a role by name. The runner
+- **In the config, for sandbox sessions:** `roles:` on a sandbox profile and on a creator
+  ([Sandboxes](sandboxes.md#roles-in-sandboxes)). A sandbox session holds exactly those (the
+  creator's, then the profile's): the switchboard imposes them at attach and on a reload, and
+  neither the session nor the owner's command changes them.
+
+The bot config defines roles and the default one; it gives no session a role by name, except a
+sandbox's through its profile and creator. The runner
 config is orthogonal to it: it holds the settings of the sessions the runner hosts, the harness's and
 teleclaude's, roles per bot among them.
 
@@ -344,6 +377,26 @@ A sketch, not a plan:
   reason (`#pickTold`); both route as `first-available` (`dispatchRole`'s `chosen` left out).
   Messages for a `pick` role are queued per role, chat and thread (`#inPickOrder`,
   `pickOrderKey`): each one's pick and delivery start once the previous one's are done.
+- **Triage hand-offs** (`delegation.triage.handoff`, [delegation](../delegation.md#handing-messages-to-roles)):
+  the plugin's triage (`routeMessage` in `hooks/register.ts`) may name a listed role, and asks
+  with the `handoff-message` request; the server (`#handOffMessage`) takes it only for a message
+  routed to that session and not answered there yet (`#handoffable`, noted as messages are
+  written to sessions and dropped by `#answeredIn`), and only for a role in the bot's
+  `handoff:`. It routes the message as a `role:` target (dispatch and `pick` included) and
+  delivers it as the person's own, marked `handedOffBy` (role and session), or, with no holder
+  available, refuses: the message stays with the session. An entry with `unavailable:` takes it
+  instead (`#handOffUnavailable`: the fixed answer, the owner's `handoff-unavailable` notice).
+  Messages triage doesn't answer (media, forwards, replies) get a hand-off-only triage
+  (`triageHandoff`); both read the recent conversation with a `history` peek, which marks
+  nothing read, within `delegation.triage.history`. The window is `HANDOFF_WINDOW_MS` (a
+  minute): hand-offs are decided on arrival. Triage may name a holder (`holder` on
+  `handoff-message`), used when it holds the role and is available. Without an `answer`, the
+  session's triage writes the refusal and sends it with `handoff-refusal`; both refusals go
+  through `src/switchboard/refusal.ts` (blocked: dropped; reply target gone: resent naming the
+  person, via a strict reply; rate limit, 5xx or network: backoff for up to
+  `REFUSAL_RETRY_LIMIT_MS`; 418: a 🫖, then a ☕). When triage fails (`handoff-refusal` with
+  `failed`) or sends nothing within `HANDOFF_WINDOW_MS` (a timer), the message goes to the front
+  desk.
 - **Stand-ins and the role queue** (answer 3): `roles_held` in the store (schema 49) is the evidence
   a role had holders; `Attachments` takes a stand-in policy (allowed while the front desk was
   never held; generic sessions first); the server keeps work under the role's held key and tells

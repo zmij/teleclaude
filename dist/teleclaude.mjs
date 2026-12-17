@@ -10328,7 +10328,7 @@ import { createHash as createHash3 } from "node:crypto";
 import path6 from "node:path";
 var PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
-var APP_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+var ROLE_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 var MODEL_PATTERN = /^[A-Za-z0-9._:[\]*?-]{1,100}$/;
 var PROFILE_KEYS = [
   "per",
@@ -10336,7 +10336,7 @@ var PROFILE_KEYS = [
   "instructions",
   "instructions-file",
   "repos",
-  "github-app",
+  "roles",
   "talks-to",
   "owner-terminal",
   "front-desk",
@@ -10348,14 +10348,8 @@ var PROFILE_KEYS = [
   "apps",
   "socket"
 ];
-var CREATOR_KEYS = [
-  "name",
-  "sandbox",
-  "instructions",
-  "instructions-file",
-  "repos",
-  "github-app"
-];
+var CREATOR_KEYS = ["name", "sandbox", "instructions", "instructions-file", "repos", "roles"];
+var SANDBOX_GITHUB_APP_MOVED = "github-app is no longer set on sandbox profiles or creators: bind the App to a role (roles.<role>.github-app) and give the role here with roles: [<role>]";
 function isMap(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -10368,6 +10362,9 @@ function map(value, where, help) {
 }
 __name(map, "map");
 function known(value, keys, where, help) {
+  if (Object.hasOwn(value, "github-app") && !keys.includes("github-app")) {
+    help.fail(`${where}: ${SANDBOX_GITHUB_APP_MOVED}`);
+  }
   for (const key of Object.keys(value)) {
     if (!keys.includes(key)) {
       help.fail(`${where}: unknown key ${key} (known: ${keys.join(", ")})`);
@@ -10419,6 +10416,29 @@ function repos(value, where, help) {
   });
 }
 __name(repos, "repos");
+function roles(value, where, help) {
+  const given = list(value, where, help).map((item, index) => {
+    const role = text3(item, `${where}[${index}]`, help, ROLE_NAME_PATTERN);
+    if (role === void 0) {
+      help.fail(`${where}[${index}] must name a role`);
+    }
+    if (role === "generic") {
+      help.fail(`${where}[${index}]: generic means no role; leave it out`);
+    }
+    if (role === "front-desk") {
+      help.fail(
+        `${where}[${index}]: a sandbox holds the front desk only on a profile with front-desk: true`
+      );
+    }
+    const problem = help.roleProblem(role);
+    if (problem !== void 0) {
+      help.fail(`${where}[${index}]: ${problem}`);
+    }
+    return role;
+  });
+  return [...new Set(given)];
+}
+__name(roles, "roles");
 function chatId(value, where, help) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value === 0) {
     help.fail(`${where} must be a chat id (a group's is negative)`);
@@ -10488,7 +10508,6 @@ function parseProfile(name, value, where, help) {
     return target;
   });
   const instructions = help.instructions(profile, where);
-  const githubApp2 = text3(profile["github-app"], `${where}.github-app`, help, APP_NAME);
   const plan = text3(profile.plan, `${where}.plan`, help, PLAN_NAME);
   const model = text3(profile.model, `${where}.model`, help, MODEL_PATTERN);
   const frontDesk = flag2(profile["front-desk"], `${where}.front-desk`, help);
@@ -10503,7 +10522,7 @@ function parseProfile(name, value, where, help) {
     chats: [...new Set(chats)],
     ...instructions !== void 0 && { instructions },
     repos: repos(profile.repos, `${where}.repos`, help),
-    ...githubApp2 !== void 0 && { githubApp: githubApp2 },
+    ...profile.roles !== void 0 && profile.roles !== null && { roles: roles(profile.roles, `${where}.roles`, help) },
     talksTo: profile["talks-to"] === void 0 ? [name] : [...new Set(talksTo)],
     ownerTerminal: flag2(profile["owner-terminal"], `${where}.owner-terminal`, help),
     frontDesk,
@@ -10533,14 +10552,13 @@ function parseCreator(key, value, where, help) {
     help.fail(`${where}.sandbox is required: the profile of their sandbox`);
   }
   const instructions = help.instructions(creator, where);
-  const githubApp2 = text3(creator["github-app"], `${where}.github-app`, help, APP_NAME);
   return {
     id,
     name,
     sandbox,
     ...instructions !== void 0 && { instructions },
     repos: repos(creator.repos, `${where}.repos`, help),
-    ...githubApp2 !== void 0 && { githubApp: githubApp2 }
+    ...creator.roles !== void 0 && creator.roles !== null && { roles: roles(creator.roles, `${where}.roles`, help) }
   };
 }
 __name(parseCreator, "parseCreator");
@@ -10682,6 +10700,18 @@ function parseFilter(value, where) {
   return conditions;
 }
 __name(parseFilter, "parseFilter");
+
+// src/shared/session-trust.ts
+var TRIGGER_KINDS = [
+  "github-webhook",
+  "github-poll",
+  "event-source",
+  "watch-backlog",
+  "poll-closed",
+  "peer-bot",
+  "telegram-event"
+];
+var PEOPLE_ACCESS = ["owner", "creator", "dm", "group", "stranger"];
 
 // src/shared/share.ts
 import { execFile as execFile2 } from "node:child_process";
@@ -11341,6 +11371,7 @@ var OLD_DELEGATE_MODES = {
   agent: "delegate",
   "agent+triage": "delegate+triage"
 };
+var DEFAULT_TRIAGE_HISTORY = { withinMs: 5 * 6e4, max: 10 };
 function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
@@ -11670,7 +11701,7 @@ function parseConfigBody(text5, source, managed, options) {
           baseOf("instructions-file")
         );
         const parsedRoles = bot.roles === void 0 || bot.roles === null ? void 0 : parseRoles(bot.roles, `${where}.roles`, baseOf("roles"));
-        const roles = sessionInstructions === void 0 ? parsedRoles : { ...parsedRoles ?? DEFAULT_ROLES, instructions: sessionInstructions };
+        const roles2 = sessionInstructions === void 0 ? parsedRoles : { ...parsedRoles ?? DEFAULT_ROLES, instructions: sessionInstructions };
         const permissionRelay = bot["permission-relay"] ?? false;
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
@@ -11751,7 +11782,8 @@ function parseConfigBody(text5, source, managed, options) {
             baseOf(at.startsWith(`${where}.creators`) ? "creators" : "sandboxes")
           ), "instructions"),
           size: parseSize,
-          socket: /* @__PURE__ */ __name((value2, at) => parseSocketPath(value2, at), "socket")
+          socket: /* @__PURE__ */ __name((value2, at) => parseSocketPath(value2, at), "socket"),
+          roleProblem: /* @__PURE__ */ __name((role) => parsedRoles?.defined.has(role) === true ? void 0 : `${role} is not a role the bot defines (${where}.roles${parsedRoles === void 0 ? " defines none" : `: ${[...parsedRoles.defined.keys()].join(", ")}`})`, "roleProblem")
         });
         checkCreatorDms(sandboxes, dms, where);
         const parsedBot = {
@@ -11783,7 +11815,7 @@ function parseConfigBody(text5, source, managed, options) {
           ...streamDrafts && { streamDrafts: true },
           ...runner !== void 0 && { runner },
           ...facts !== void 0 && { facts },
-          ...roles !== void 0 && { roles },
+          ...roles2 !== void 0 && { roles: roles2 },
           permissionRelay,
           permissionRelayTimeoutMs,
           ...budgetAlert && { budgetAlert: true },
@@ -11810,6 +11842,7 @@ function parseConfigBody(text5, source, managed, options) {
           ...sandboxes !== void 0 && { sandboxes },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
         };
+        checkTriageHandoff(parsedBot, where);
         checkRouteRoles(parsedBot, where);
         bots.set(canonical, parsedBot);
       } catch (error) {
@@ -12212,7 +12245,13 @@ function parseDelegate(value, where, baseDir) {
       continue;
     }
     const at = `${where}.${helper}`;
-    const definition = expectMap2(given, at);
+    const { handoff, history, ...definition } = expectMap2(given, at);
+    if (helper === "delegate" && handoff !== void 0) {
+      throw new ConfigError(`${at}.handoff: only the triage helper hands messages to roles`);
+    }
+    if (helper === "delegate" && history !== void 0) {
+      throw new ConfigError(`${at}.history: only the triage helper reads the conversation`);
+    }
     rejectUnknownKeys(definition, ["instructions", "instructions-file", "model"], at);
     const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
       allowed: [helper],
@@ -12220,13 +12259,106 @@ function parseDelegate(value, where, baseDir) {
       readInstructions: /* @__PURE__ */ __name((file, fileAt) => readInstructionsFile(file, fileAt, baseDir), "readInstructions")
     });
     const parsed = spec[helper];
-    if (parsed !== void 0) {
-      definitions[helper] = parsed;
+    const handoffs = helper === "triage" && handoff !== void 0 && handoff !== null ? parseTriageHandoff(handoff, `${at}.handoff`) : void 0;
+    const reads = helper === "triage" && history !== void 0 && history !== null ? parseTriageHistory(history, `${at}.history`) : void 0;
+    if (parsed !== void 0 || handoffs !== void 0 || reads !== void 0) {
+      definitions[helper] = {
+        ...parsed,
+        ...handoffs !== void 0 && { handoff: handoffs },
+        ...reads !== void 0 && { history: reads }
+      };
     }
   }
   return { mode, ...definitions };
 }
 __name(parseDelegate, "parseDelegate");
+function parseTriageHistory(value, where) {
+  const map2 = expectMap2(value, where);
+  const unknown = Object.keys(map2).filter((key) => key !== "within" && key !== "max");
+  if (unknown.length > 0) {
+    throw new ConfigError(`${where}: unknown key ${unknown[0]} (within, max)`);
+  }
+  const withinMs = map2.within === void 0 ? DEFAULT_TRIAGE_HISTORY.withinMs : parseShortDuration(map2.within, `${where}.within`);
+  const max = map2.max ?? DEFAULT_TRIAGE_HISTORY.max;
+  if (typeof max !== "number" || !Number.isSafeInteger(max) || max < 1 || max > 100) {
+    throw new ConfigError(`${where}.max must be a whole number from 1 to 100`);
+  }
+  return { withinMs, max };
+}
+__name(parseTriageHistory, "parseTriageHistory");
+function parseTriageHandoff(value, where) {
+  const map2 = expectMap2(value, where);
+  const handoffs = [];
+  const text5 = /* @__PURE__ */ __name((given, at, what) => {
+    if (typeof given !== "string" || given.trim() === "") {
+      throw new ConfigError(`${at} must say ${what}`);
+    }
+    if (given.length > 1e3) {
+      throw new ConfigError(`${at} is longer than 1000 characters`);
+    }
+    return given.trim();
+  }, "text");
+  for (const [role, entry] of Object.entries(map2)) {
+    if (!ROLE_NAME.test(role)) {
+      throw new ConfigError(`${where}: ${role} is not a role name`);
+    }
+    const at = `${where}.${role}`;
+    const takes2 = 'what the role takes, such as "Requests to draw a picture."';
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      handoffs.push({ role, description: text5(entry, at, takes2) });
+      continue;
+    }
+    const long = expectMap2(entry, at);
+    const unknown = Object.keys(long).filter((key) => key !== "takes" && key !== "unavailable");
+    if (unknown.length > 0) {
+      throw new ConfigError(`${at}: unknown key ${unknown[0]} (takes, unavailable)`);
+    }
+    if (long.takes === void 0) {
+      throw new ConfigError(`${at}.takes is required: ${takes2}`);
+    }
+    const description = text5(long.takes, `${at}.takes`, takes2);
+    if (long.unavailable === void 0) {
+      handoffs.push({ role, description });
+      continue;
+    }
+    const unavailableAt = `${at}.unavailable`;
+    const given = long.unavailable === null ? {} : expectMap2(long.unavailable, unavailableAt);
+    const extra = Object.keys(given).filter((key) => key !== "answer" && key !== "warn-owner");
+    if (extra.length > 0) {
+      throw new ConfigError(`${unavailableAt}: unknown key ${extra[0]} (answer, warn-owner)`);
+    }
+    const warnOwner = given["warn-owner"];
+    if (warnOwner !== void 0 && typeof warnOwner !== "boolean") {
+      throw new ConfigError(`${unavailableAt}.warn-owner must be true or false`);
+    }
+    const answer = given.answer === void 0 ? void 0 : text5(given.answer, `${unavailableAt}.answer`, "what the person is told");
+    handoffs.push({
+      role,
+      description,
+      unavailable: {
+        ...answer !== void 0 && { answer },
+        ...warnOwner === true && { warnOwner: true }
+      }
+    });
+  }
+  if (handoffs.length === 0) {
+    throw new ConfigError(`${where} must name at least one role`);
+  }
+  return handoffs;
+}
+__name(parseTriageHandoff, "parseTriageHandoff");
+function checkTriageHandoff(bot, where) {
+  const defined = bot.roles?.defined ?? DEFAULT_ROLES.defined;
+  for (const { role } of bot.delegate?.triage?.handoff ?? []) {
+    if (!defined.has(role)) {
+      const names = [...defined.keys()].filter((name) => name !== FRONT_DESK_ROLE);
+      throw new ConfigError(
+        `${where}.delegation.triage.handoff.${role}: ${role} is not a role the bot defines (${names.length === 0 ? "its roles: defines none" : `its roles: ${names.join(", ")}`})`
+      );
+    }
+  }
+}
+__name(checkTriageHandoff, "checkTriageHandoff");
 function expectMap2(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be a mapping`);
@@ -14037,7 +14169,10 @@ function parseRoles(value, where, baseDir) {
         "tools",
         "require",
         "prefer",
-        "response"
+        "response",
+        "settings",
+        "github-app",
+        "instructions-from"
       ],
       at
     );
@@ -14080,6 +14215,20 @@ function parseRoles(value, where, baseDir) {
     }, "conditions");
     const require2 = conditions("require");
     const prefer = conditions("prefer");
+    const settings2 = fields.settings;
+    if (settings2 !== void 0 && settings2 !== null && typeof settings2 !== "boolean") {
+      throw new ConfigError(`${at}.settings must be true or false`);
+    }
+    const githubApp2 = fields["github-app"];
+    if (githubApp2 !== void 0 && githubApp2 !== null && (typeof githubApp2 !== "string" || !ROLE_GITHUB_APP.test(githubApp2.trim()))) {
+      throw new ConfigError(
+        `${at}.github-app must name one of the bot's GitHub Apps (extensions.github.apps)`
+      );
+    }
+    const instructionsFrom = parseInstructionsFrom(
+      fields["instructions-from"],
+      `${at}.instructions-from`
+    );
     defined.set(name, {
       dispatch,
       ...require2 !== void 0 && { require: require2 },
@@ -14088,7 +14237,19 @@ function parseRoles(value, where, baseDir) {
       ...offline !== void 0 && { offline },
       ...pick !== void 0 && { pick },
       ...instructions !== void 0 && { instructions },
-      ...tools !== void 0 && { tools }
+      ...tools !== void 0 && { tools },
+      ...settings2 === true && { settings: true },
+      ...typeof githubApp2 === "string" && { githubApp: githubApp2.trim() },
+      ...instructionsFrom !== void 0 && { instructionsFrom }
+    });
+  }
+  for (const [name, role] of defined) {
+    role.instructionsFrom?.forEach((entry, index) => {
+      if (entry.role !== GENERIC_ROLE && !defined.has(entry.role)) {
+        throw new ConfigError(
+          `${where}.${name}.instructions-from[${index}].role: ${entry.role} is not a defined role (generic, ${[...defined.keys()].join(", ")})`
+        );
+      }
     });
   }
   const fallback = map2.default ?? GENERIC_ROLE;
@@ -14125,6 +14286,56 @@ function parseInstructionsSource(map2, where, baseDir) {
   return { text: text5.trim() };
 }
 __name(parseInstructionsSource, "parseInstructionsSource");
+function parseInstructionsFrom(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (!Array.isArray(value)) {
+    throw new ConfigError(
+      `${where} must be a list of { role, people, triggered-by } entries (whose messages its holders take as instructions)`
+    );
+  }
+  return value.map((item, index) => {
+    const at = `${where}[${index}]`;
+    const map2 = expectMap2(item, at);
+    const keys = ["role", "people", "triggered-by"];
+    for (const key of Object.keys(map2)) {
+      if (!keys.includes(key)) {
+        throw new ConfigError(`${at}: unknown key "${key}" (expected: ${keys.join(", ")})`);
+      }
+    }
+    const role = map2.role;
+    if (typeof role !== "string" || !ROLE_NAME.test(role.trim())) {
+      throw new ConfigError(`${at}.role is required: the role the sending session holds`);
+    }
+    const list4 = /* @__PURE__ */ __name((key, known3, what) => {
+      const given = map2[key];
+      if (given === void 0 || given === null) {
+        return void 0;
+      }
+      const items = Array.isArray(given) ? given : [given];
+      if (items.length === 0) {
+        throw new ConfigError(`${at}.${key} must list at least one ${what} (${known3.join(", ")})`);
+      }
+      return items.map((entry, position) => {
+        if (typeof entry !== "string" || !known3.includes(entry.trim())) {
+          throw new ConfigError(
+            `${at}.${key}[${position}]: ${JSON.stringify(entry)} is not ${what === "access level" ? "an" : "a"} ${what} (${known3.join(", ")})`
+          );
+        }
+        return entry.trim();
+      });
+    }, "list");
+    const people = list4("people", PEOPLE_ACCESS, "access level");
+    const triggeredBy = list4("triggered-by", TRIGGER_KINDS, "trigger kind");
+    return {
+      role: role.trim(),
+      ...people !== void 0 && { people },
+      ...triggeredBy !== void 0 && { triggeredBy }
+    };
+  });
+}
+__name(parseInstructionsFrom, "parseInstructionsFrom");
 function parseRoleTools(value, where) {
   const map2 = expectMap2(value, where);
   rejectUnknownKeys(map2, ["allow", "deny"], where);
@@ -14148,6 +14359,7 @@ function parseRoleTools(value, where) {
   return { allow: rules("allow"), deny: rules("deny") };
 }
 __name(parseRoleTools, "parseRoleTools");
+var ROLE_GITHUB_APP = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 var TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;
 function parseRolePick(value, where, baseDir) {
   const map2 = expectMap2(value, where);
@@ -14481,6 +14693,8 @@ var SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 var MAX_SPAWN_MESSAGE = 16e3;
+var SPAWN_ID = /^[A-Za-z0-9_-]{8,64}$/;
+var SPAWN_ID_ENV = "TELECLAUDE_SPAWN";
 function slugOf(text5) {
   const words = text5.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
   let slug = "";
@@ -14546,16 +14760,16 @@ function parseSpawnSpec(value) {
   } else {
     throw new Error("folder.kind must be same, root, path or extension");
   }
-  const { name, roles, message, model, resume } = spec;
+  const { name, roles: roles2, message, model, resume } = spec;
   if (name !== void 0 && (typeof name !== "string" || !SPAWN_NAME.test(name))) {
     throw new Error("name must be lowercase letters, digits and dashes (up to 40)");
   }
   let roleList;
-  if (roles !== void 0) {
-    if (!Array.isArray(roles) || roles.length > 16 || !roles.every((role) => typeof role === "string" && ROLE_NAME.test(role))) {
+  if (roles2 !== void 0) {
+    if (!Array.isArray(roles2) || roles2.length > 16 || !roles2.every((role) => typeof role === "string" && ROLE_NAME.test(role))) {
       throw new Error("roles must be a list of role names");
     }
-    roleList = [...new Set(roles)];
+    roleList = [...new Set(roles2)];
   }
   if (message !== void 0) {
     if (typeof message !== "string" || message.trim() === "") {
@@ -14833,6 +15047,8 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
         ...message.handOff !== void 0 && { handOff: message.handOff },
         ...message.handoff !== void 0 && { handoff: message.handoff },
+        ...message.handedOff !== void 0 && { handedOff: message.handedOff },
+        ...message.refusal !== void 0 && { refusal: message.refusal },
         ...message.spawn !== void 0 && { spawn: message.spawn },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
@@ -14861,6 +15077,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.usage !== void 0 && { usage: message.usage },
         ...message.extensions !== void 0 && { extensions: message.extensions },
         ...message.partCall !== void 0 && { partCall: message.partCall },
+        ...message.reload !== void 0 && { reload: message.reload },
         ...message.extensionAnswer !== void 0 && {
           extensionAnswer: message.extensionAnswer
         },
@@ -17563,19 +17780,21 @@ var USAGE = `Usage:
       the other end says (force it in the SSH key's authorized_keys entry).
   teleclaude git-credential [--bot <name>] [--repo <owner/name>] [--app <name>] <get|store|erase>
       A git credential helper: a GitHub token from the bot's GitHub extension for the
-      session it runs in: an installation token of the bot's GitHub App named by --app
-      (without --app, the first of the bot's Apps installed on the repository), or, on a
-      bot without Apps, the bot's configured token (token-env, token-file or token-command).
+      session it runs in (CLAUDE_CODE_SESSION_ID): an installation token of the App of
+      that session's roles, else the bot's default App for the repository (the owner's
+      sessions may name another with --app), or, on a bot without Apps, the bot's
+      configured token (token-env, token-file or token-command). Outside a session, only
+      with --app, from the owner's own account.
       Set it up with: git config credential.https://github.com.helper '!teleclaude
       git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
       Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
   teleclaude github-app create --name <name> [--bot <name>] [--preset <a,b>] [--org <org>]
                     [--mode exposed|local|manual] [--sign-in-apps <id,...>]
-                    [--for <profile>[/<creator>]] [--repos <owner/name,...>] [--no-wait]
+                    [--for <role>] [--repos <owner/name,...>] [--no-wait]
       Create a GitHub App for the bot through GitHub's manifest flow, run by the bot's
       GitHub extension: it checks the name, saves the App's key, adds the App to the bot's
-      config (as the profile's or creator's github-app with --for, and the repositories)
+      config (as the role's github-app with --for, a new role added; and the repositories)
       and tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
   teleclaude github-app status --flow <id> [--bot <name>]
       Where a started flow is.
@@ -23222,6 +23441,7 @@ __name(turnErrorText, "turnErrorText");
 
 // src/runner/credential.ts
 var TOKEN_TOOL = "github_token";
+var NO_SESSION = "ctl";
 function parseCredentialInput(text5) {
   const attributes = /* @__PURE__ */ new Map();
   for (const line of text5.split("\n")) {
@@ -23244,12 +23464,14 @@ function repoOfPath(path25) {
 }
 __name(repoOfPath, "repoOfPath");
 async function tokenOf(args, repo, deps) {
-  const sessionId = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
-  if (sessionId === void 0 || sessionId === "") {
+  const own = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
+  const inSession = own !== void 0 && own !== "";
+  if (!inSession && args.app === void 0) {
     return {
-      problem: "no session: run it in a Claude Code session attached to the bot (or name one with --session)"
+      problem: "no session: run it in a Claude Code session attached to the bot (or name one with --session), or name the App with --app from your own account"
     };
   }
+  const sessionId = inSession ? own : NO_SESSION;
   let answer;
   try {
     answer = await deps.ask(args.bot, sessionId, {
@@ -23567,6 +23789,8 @@ var SwitchboardLink = class {
   #sessionId;
   #hosted;
   #waiters = [];
+  /** The spawns the runner discarded when it started, told on each link. */
+  #endedSpawns;
   /** Wakes the run loop when the session id changes. */
   #wake;
   /** The session the owner was told has not attached: told once per session. */
@@ -23585,6 +23809,7 @@ var SwitchboardLink = class {
     this.#busy = options.busy;
     this.#onBusy = options.onBusy;
     this.#models = options.models;
+    this.#endedSpawns = options.endedSpawns ?? [];
     this.#onPartCall = options.onPartCall;
     this.#onPartEvent = options.onPartEvent;
     this.#onSpawnQuery = options.onSpawnQuery;
@@ -23794,7 +24019,8 @@ var SwitchboardLink = class {
           ...this.#spawnProtocol !== void 0 && { spawnProtocol: this.#spawnProtocol },
           ...this.#extensions !== void 0 && { extensions: this.#extensions() },
           ...this.#busy !== void 0 && { busy: this.#busy() },
-          ...this.#models !== void 0 && { models: this.#models() }
+          ...this.#models !== void 0 && { models: this.#models() },
+          ...this.#endedSpawns.length > 0 && { endedSpawns: [...this.#endedSpawns] }
         });
         const place = reply.runner ?? { chatId: 0 };
         this.#hosted = { connection, sessionId, place };
@@ -25522,8 +25748,8 @@ function userMessage(text5) {
   return JSON.stringify({ type: "user", message: { role: "user", content: text5 } });
 }
 __name(userMessage, "userMessage");
-function rolesEnv(roles) {
-  const entries = [...roles].filter(([, list4]) => list4.length > 0).map(([bot, list4]) => `${bot}=${list4.join(",")}`);
+function rolesEnv(roles2) {
+  const entries = [...roles2].filter(([, list4]) => list4.length > 0).map(([bot, list4]) => `${bot}=${list4.join(",")}`);
   return entries.length === 0 ? void 0 : entries.join(";");
 }
 __name(rolesEnv, "rolesEnv");
@@ -25622,15 +25848,18 @@ __name(wait, "wait");
 async function runOnce(options, deps, resume, launch) {
   const startedAt = deps.now();
   const env = { ...options.env };
+  if (env[SPAWN_ID_ENV] === void 0) {
+    env[SPAWN_ID_ENV] = void 0;
+  }
   if (options.bot !== void 0) {
     env.TELECLAUDE_BOT = options.bot;
   }
   if (options.name !== void 0) {
     env.TELECLAUDE_NAME = options.name;
   }
-  const roles = options.roles === void 0 ? void 0 : rolesEnv(options.roles);
-  if (roles !== void 0) {
-    env.TELECLAUDE_ROLES = roles;
+  const roles2 = options.roles === void 0 ? void 0 : rolesEnv(options.roles);
+  if (roles2 !== void 0) {
+    env.TELECLAUDE_ROLES = roles2;
   }
   if (options.shell !== void 0) {
     env.SHELL = options.shell;
@@ -26096,7 +26325,7 @@ function parseRunnerConfig(text5, file, home) {
         }
         const entry = value === null ? {} : mapping2(value, where, fail);
         known2(entry, ["roles"], `${where}.`, fail);
-        const roles = [];
+        const roles2 = [];
         if (entry.roles !== void 0) {
           for (const [index, item] of list3(entry.roles, `${where}.roles`, fail).entries()) {
             const role = text_(item, `${where}.roles[${index}]`, fail);
@@ -26105,12 +26334,12 @@ function parseRunnerConfig(text5, file, home) {
                 `${where}.roles: "${role}" is not a role (lowercase letters, digits and dashes; generic is no role)`
               );
             }
-            if (!roles.includes(role)) {
-              roles.push(role);
+            if (!roles2.includes(role)) {
+              roles2.push(role);
             }
           }
         }
-        config.bots.set(bot, { roles });
+        config.bots.set(bot, { roles: roles2 });
       }
     }
   }
@@ -26136,7 +26365,7 @@ function effectiveRun(run4, config, launchDir) {
   const listed = config === void 0 ? [] : [...config.bots.entries()];
   const bot = run4.bot ?? listed[0]?.[0];
   const configured = bot === void 0 ? void 0 : config?.bots.get(bot);
-  const roles = run4.roles.length > 0 ? run4.roles : configured?.roles ?? [];
+  const roles2 = run4.roles.length > 0 ? run4.roles : configured?.roles ?? [];
   const others = listed.filter(([name]) => name !== bot).map(([name, entry]) => ({ bot: name, roles: entry.roles }));
   const claude = run4.claude ?? config?.claude;
   const provider = run4.codex ? "codex" : config?.provider ?? "anthropic";
@@ -26174,7 +26403,7 @@ function effectiveRun(run4, config, launchDir) {
     cwd,
     ...claude !== void 0 && { claude },
     ...bot !== void 0 && { bot },
-    roles,
+    roles: roles2,
     others,
     configArgs,
     spawn: {
@@ -26631,7 +26860,12 @@ var SandboxRunner = class {
       cwd: at.work,
       bot: profile.bot,
       name: sandboxSessionName(profile.profile, creator),
-      ...profile.frontDesk && { roles: /* @__PURE__ */ new Map([[profile.bot, ["front-desk"]]]) },
+      // The roles the config gives the session (the switchboard holds it to them either way).
+      ...(() => {
+        const roles2 = (creator === void 0 ? profile.roles : creator.roles) ?? [];
+        const all = profile.frontDesk && !roles2.includes("front-desk") ? ["front-desk", ...roles2] : roles2;
+        return all.length === 0 ? {} : { roles: /* @__PURE__ */ new Map([[profile.bot, all]]) };
+      })(),
       ...options.shell !== void 0 && { shell: options.shell },
       env: {
         ...options.clientEnv,
@@ -27319,7 +27553,20 @@ function spawnRecordsOf(value) {
       continue;
     }
     const raw = item;
-    const { name, cwd, lifetime, roles, plans, created, at, extension, label, model, provider } = raw;
+    const {
+      name,
+      cwd,
+      lifetime,
+      roles: roles2,
+      plans,
+      created,
+      at,
+      extension,
+      label,
+      model,
+      provider,
+      spawnId
+    } = raw;
     if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path22.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
       continue;
     }
@@ -27327,7 +27574,7 @@ function spawnRecordsOf(value) {
       name,
       cwd,
       lifetime,
-      ...Array.isArray(roles) && roles.every((role) => typeof role === "string") && { roles },
+      ...Array.isArray(roles2) && roles2.every((role) => typeof role === "string") && { roles: roles2 },
       ...Array.isArray(plans) && plans.every((plan) => typeof plan === "string" && PLAN_NAME.test(plan)) && {
         plans
       },
@@ -27336,7 +27583,8 @@ function spawnRecordsOf(value) {
       ...keptExtension(extension) ?? {},
       ...typeof label === "string" && label.length <= 200 && { label },
       ...typeof model === "string" && SPAWN_MODEL.test(model) && { model },
-      ...(provider === "anthropic" || provider === "codex") && { provider }
+      ...(provider === "anthropic" || provider === "codex") && { provider },
+      ...typeof spawnId === "string" && SPAWN_ID.test(spawnId) && { spawnId }
     });
   }
   return records;
@@ -27849,7 +28097,7 @@ async function runRunner(run4) {
     }
     throw error;
   }
-  const { cwd, bot, roles, others } = effective;
+  const { cwd, bot, roles: roles2, others } = effective;
   const custodian2 = effective.custody === void 0 ? void 0 : new CustodianClient({
     ask: /* @__PURE__ */ __name((request, start) => askCustodian(request, { script: fileURLToPath3(import.meta.url), start }), "ask"),
     running: custodianRunning,
@@ -27992,6 +28240,9 @@ async function runRunner(run4) {
     busyElsewhere: /* @__PURE__ */ __name((folder) => busy.elsewhere(folder), "busyElsewhere")
   };
   let records = spawnRecordsOf(saved.spawns);
+  const endedSpawns = records.flatMap(
+    (record4) => record4.lifetime !== "persistent" && record4.spawnId !== void 0 ? [record4.spawnId] : []
+  );
   const keepRecords = /* @__PURE__ */ __name(() => state.update({ spawns: records.length === 0 ? void 0 : records }), "keepRecords");
   const spawnStates = /* @__PURE__ */ new Map();
   const conversationInUse = /* @__PURE__ */ __name((id) => {
@@ -28016,12 +28267,13 @@ async function runRunner(run4) {
     const prefixed = /* @__PURE__ */ __name((line) => log(`[${record4.name}] ${line}`), "prefixed");
     const provider = record4.provider ?? effective.provider ?? "anthropic";
     const plans = provider === "codex" ? void 0 : plansFor(custody, record4.name, record4.plans);
-    const env = await spawnEnv(provider, record4.model);
+    const providerEnv = await spawnEnv(provider, record4.model);
+    const env = record4.spawnId === void 0 ? providerEnv : { ...providerEnv, [SPAWN_ID_ENV]: record4.spawnId };
     await markBusy(record4.name, record4.cwd);
     const running = startSession(common, {
       name: record4.name,
       cwd: record4.cwd,
-      roles: record4.roles ?? roles,
+      roles: record4.roles ?? roles2,
       provider,
       ...env !== void 0 && { env },
       ...record4.model !== void 0 && { model: record4.model },
@@ -28074,7 +28326,8 @@ async function runRunner(run4) {
       const record4 = {
         ...prepared.record,
         ...plans !== void 0 && { plans },
-        ...provider !== own2 && { provider }
+        ...provider !== own2 && { provider },
+        ...event.spawnId !== void 0 && SPAWN_ID.test(event.spawnId) && { spawnId: event.spawnId }
       };
       records.push(record4);
       await keepRecords();
@@ -28107,6 +28360,7 @@ async function runRunner(run4) {
     sleep,
     signal: controller.signal,
     onSpawn: takeSpawn,
+    endedSpawns,
     ...custodian2 !== void 0 && {
       credentials: /* @__PURE__ */ __name((plan) => claudeCredentials(plan, (request) => custodian2.ask(request)), "credentials"),
       planProblem: /* @__PURE__ */ __name((plan) => planProblem(plan, (request) => custodian2.ask(request)), "planProblem")
@@ -28136,7 +28390,7 @@ async function runRunner(run4) {
         folder: cwd,
         root: effective.spawn.root,
         lifetime: effective.spawn.lifetime,
-        roles,
+        roles: roles2,
         model: {
           ...effective.model !== void 0 && { name: effective.model },
           provider: effective.provider ?? "anthropic"
@@ -28159,7 +28413,7 @@ async function runRunner(run4) {
   const own = startSession(common, {
     name,
     cwd,
-    roles,
+    roles: roles2,
     provider: effective.provider ?? "anthropic",
     ...ownEnv !== void 0 && { env: ownEnv },
     ...ownPlans !== void 0 && { plans: ownPlans },
@@ -28441,6 +28695,7 @@ function startSession(common, spec) {
       onSpawnQuery: common.onSpawnQuery,
       busy: common.busy,
       onBusy: common.onBusy,
+      endedSpawns: common.endedSpawns,
       models: common.models
     }
   );

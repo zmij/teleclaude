@@ -90,6 +90,12 @@ Any session attached to the bot may call them. The only gates are the ones every
 passes: `share.users` and `share.trusted` for sessions of other OS users. There is no separate trust
 model for peer sessions ([#258](https://github.com/zmij/teleclaude/issues/258)).
 
+The one exception is **settings tools** (`settings: true` on the tool): they are offered and
+served only to sessions holding a role with `settings: true` ([below](#editing-settings)). The
+caller the handler gets says so (`caller.settings`), with the session's roles (`caller.roles`),
+whether it is a sandbox's (`caller.sandbox`) or the owner's (`caller.owner`), and, for a GitHub
+token asked from a shell outside any session, `caller.outside`.
+
 ### Skills
 
 An extension can add **skills** to the sessions attached to a bot that has it on. They teach a
@@ -200,6 +206,64 @@ An extension reads its own section of the bot config through the SDK, and it val
 itself. The switchboard hands over the section and reports the extension's errors, so a bad section
 shows up the way a bad bot config does ([Configuration](../configuration.md#the-config-file)).
 
+When the bot's config is reloaded while the switchboard runs
+([Configuration](../configuration.md#reloading-the-config)), an extension whose section changed
+is told through `onConfigChanged(handler)`: the handler gets the newly parsed section and applies
+what it can. It answers with `{restart: [...]}` for what it can only take at a restart (each a
+short reason), or nothing when all of it applied. Before any part applies anything, each changed
+section is parsed again: one that doesn't parse refuses the whole reload, and the old config stays.
+An extension without a handler, or one turned on or off, needs a restart. `sdk.config` is always
+the latest section. An extension asks for a reload itself with `bot.reloadConfig()`, for example
+after writing its own section; it answers what was applied (`applied`, the config keys) and what
+still needs a restart (`restart`), and the extension can then offer the restart below.
+
+### Editing settings
+
+An extension may edit the bot's settings through `sdk.settings.edit(by, edits)`, where `by` is the
+calling session (a `Caller`) or `"owner"` for the owner's own action (a form):
+
+- **Who:** a caller is refused unless it holds a role with `settings: true`
+  ([Roles](roles.md#settings-rights-and-github-apps)). There is no confirmation from the owner yet
+  ([#255](https://github.com/zmij/teleclaude/issues/255) holds the trust discussion): the role is
+  the owner's word.
+- **What:** each edit is `{scope, path, value, ifAbsent}`. `own` (the default) is a path in the
+  extension's own section (`extensions.<name>`); `core` is a path in the bot's section that the
+  extension's definition allows in `coreSettings` (patterns, `*` for one key: the GitHub extension
+  has `roles.*.github-app` and `roles.*.dispatch`). A value left out removes the key; `ifAbsent`
+  writes only where the key isn't set.
+- **How:** each key is written to the file that holds it: the bot's section of `config.yaml`, or
+  the bot's settings file when that has the key's top-level name (a new top-level key goes to
+  `config.yaml`). The files are edited as YAML documents, so comments and layout stay. The new
+  texts are checked together, by the config's parser and by the extension's own parser of its new
+  section, before anything is written: a refusal leaves every file alone. A backup of each file is
+  written first, the new text goes in through a private temporary file and a rename, and the file
+  is read back and checked; when one doesn't load, every file is put back. Edits run one at a time
+  (`src/switchboard/settings-edit.ts`).
+- **Then** the core reloads the config, as `bot.reloadConfig()` does, and the outcome says which
+  files were written, their backups, and what the reload applied or needs a restart for. A
+  refusal is a `SettingsRefusal`, whose message is safe to show the session.
+
+`sdk.bot.roles()` lists the bot's roles with their `settings` and `github-app`, as the running
+config has them.
+
+### A restart that reports back
+
+`bot.restart(reason, notice)` restarts the switchboard, as `/teleclaude restart` does, and reports
+back after it. The core records the notice in the bot's store before it stops the switchboard; the
+new switchboard, once it has started and loaded its extensions, delivers it:
+
+- `notice.messageId` (with `chatId` and `threadId`): that message, which the bot sent, is edited to
+  `notice.html` followed by "✅ Restarted ✓ (teleclaude <version>)".
+- `bot.onRestarted(handler)`: the extension that asked is called with `{data, version, reason,
+  chatId, threadId, messageId}`, `data` being the JSON it passed in `notice.data` (up to 16 KiB).
+- When the message couldn't be edited and no handler ran (the extension is gone, say), a plain
+  "Restarted (teleclaude <version>)." goes to `chatId` (the owner's chat by default).
+
+A note is delivered once, and expires 15 minutes after it was made: a restart that failed or never
+came back leaves nothing behind for a later one. A form's action asks for the same with
+`c.restart(reason, html, data)`: its message shows "Restarting the switchboard…" and then the
+restarted line. Command programs have it as `tc.restart` ([Commands](../commands.md#restarting-and-reloading)).
+
 ### Health and status
 
 An extension reports its **health** (whether it works) and its **status** (lines worth showing). The
@@ -254,8 +318,10 @@ How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as 
    (`telegram.ownerFile`), and a document taken from the owner (`telegram.takeOwnerDocument`: the
    switchboard deletes the owner's message at once, never stores it and never routes it to a session).
    The [`/github_app` form](github-app-form.md) added forms on the switchboard's form engine
-   (`forms.register`, as `/spawn` is), the bot's live apps (`apps.list`) and the owner's restart
-   (`bot.restart`, for a button the owner pressed).
+   (`forms.register`, as `/spawn` is), the bot's live apps (`apps.list`), the owner's restart
+   (`bot.restart`, for a button the owner pressed, which [reports back](#a-restart-that-reports-back))
+   and the core's config reload (`bot.reloadConfig`, `onConfigChanged`), so a new App is loaded
+   without a restart.
 3. **Tokens for sessions.** An extension tool mints a short-lived installation token for the session
    that calls it, so a session can push and call the API without keys of its own, for example a
    session on another host over the SSH relay. The token covers the bot's repositories and

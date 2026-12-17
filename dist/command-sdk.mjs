@@ -114,6 +114,10 @@ function connect(input = process.stdin, output = process.stdout) {
         }, "set"),
         end: /* @__PURE__ */ __name(() => call("dialog", { op: "end" }), "end")
       },
+      restart: /* @__PURE__ */ __name(async (options = {}) => {
+        await call("restart", options);
+      }, "restart"),
+      reloadConfig: /* @__PURE__ */ __name(() => call("reloadConfig"), "reloadConfig"),
       call,
       close: /* @__PURE__ */ __name(() => {
         closed = true;
@@ -134,7 +138,8 @@ var HANDLER_OF = {
   "inline-chosen": "inlineChosen",
   pick: "pick",
   "dialog-message": "dialogMessage",
-  "dialog-end": "dialogEnd"
+  "dialog-end": "dialogEnd",
+  restarted: "restarted"
 };
 async function dispatch(client, handler) {
   if (typeof handler === "function") {

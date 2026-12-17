@@ -49,9 +49,9 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
     var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
-    var isMap4 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isMap5 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
     var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
-    var isScalar2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
+    var isScalar3 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
     var isSeq = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
     function isCollection(node) {
       if (node && typeof node === "object")
@@ -75,7 +75,7 @@ var require_identity = __commonJS({
       return false;
     }
     __name(isNode, "isNode");
-    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar2(node) || isCollection(node)) && !!node.anchor, "hasAnchor");
+    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar3(node) || isCollection(node)) && !!node.anchor, "hasAnchor");
     exports.ALIAS = ALIAS;
     exports.DOC = DOC;
     exports.MAP = MAP;
@@ -87,10 +87,10 @@ var require_identity = __commonJS({
     exports.isAlias = isAlias;
     exports.isCollection = isCollection;
     exports.isDocument = isDocument;
-    exports.isMap = isMap4;
+    exports.isMap = isMap5;
     exports.isNode = isNode;
     exports.isPair = isPair;
-    exports.isScalar = isScalar2;
+    exports.isScalar = isScalar3;
     exports.isSeq = isSeq;
   }
 });
@@ -2096,7 +2096,7 @@ var require_YAMLMap = __commonJS({
       return void 0;
     }
     __name(findPair, "findPair");
-    var YAMLMap2 = class extends Collection2.Collection {
+    var YAMLMap3 = class extends Collection2.Collection {
       static {
         __name(this, "YAMLMap");
       }
@@ -2216,7 +2216,7 @@ var require_YAMLMap = __commonJS({
         });
       }
     };
-    exports.YAMLMap = YAMLMap2;
+    exports.YAMLMap = YAMLMap3;
     exports.findPair = findPair;
   }
 });
@@ -2226,18 +2226,18 @@ var require_map = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/common/map.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var YAMLMap2 = require_YAMLMap();
+    var YAMLMap3 = require_YAMLMap();
     var map2 = {
       collection: "map",
       default: true,
-      nodeClass: YAMLMap2.YAMLMap,
+      nodeClass: YAMLMap3.YAMLMap,
       tag: "tag:yaml.org,2002:map",
       resolve(map3, onError) {
         if (!identity.isMap(map3))
           onError("Expected a mapping for this tag");
         return map3;
       },
-      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap2.YAMLMap.from(schema, obj, ctx), "createNode")
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap3.YAMLMap.from(schema, obj, ctx), "createNode")
     };
     exports.map = map2;
   }
@@ -2814,7 +2814,7 @@ var require_omap = __commonJS({
     "use strict";
     var identity = require_identity();
     var toJS = require_toJS();
-    var YAMLMap2 = require_YAMLMap();
+    var YAMLMap3 = require_YAMLMap();
     var YAMLSeq = require_YAMLSeq();
     var pairs2 = require_pairs();
     var YAMLOMap = class _YAMLOMap extends YAMLSeq.YAMLSeq {
@@ -2823,11 +2823,11 @@ var require_omap = __commonJS({
       }
       constructor() {
         super();
-        this.add = YAMLMap2.YAMLMap.prototype.add.bind(this);
-        this.delete = YAMLMap2.YAMLMap.prototype.delete.bind(this);
-        this.get = YAMLMap2.YAMLMap.prototype.get.bind(this);
-        this.has = YAMLMap2.YAMLMap.prototype.has.bind(this);
-        this.set = YAMLMap2.YAMLMap.prototype.set.bind(this);
+        this.add = YAMLMap3.YAMLMap.prototype.add.bind(this);
+        this.delete = YAMLMap3.YAMLMap.prototype.delete.bind(this);
+        this.get = YAMLMap3.YAMLMap.prototype.get.bind(this);
+        this.has = YAMLMap3.YAMLMap.prototype.has.bind(this);
+        this.set = YAMLMap3.YAMLMap.prototype.set.bind(this);
         this.tag = _YAMLOMap.tag;
       }
       /**
@@ -3058,8 +3058,8 @@ var require_set = __commonJS({
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
-    var YAMLMap2 = require_YAMLMap();
-    var YAMLSet = class _YAMLSet extends YAMLMap2.YAMLMap {
+    var YAMLMap3 = require_YAMLMap();
+    var YAMLSet = class _YAMLSet extends YAMLMap3.YAMLMap {
       static {
         __name(this, "YAMLSet");
       }
@@ -3075,7 +3075,7 @@ var require_set = __commonJS({
           pair = new Pair.Pair(key.key, null);
         else
           pair = new Pair.Pair(key, null);
-        const prev = YAMLMap2.findPair(this.items, pair.key);
+        const prev = YAMLMap3.findPair(this.items, pair.key);
         if (!prev)
           this.items.push(pair);
       }
@@ -3084,13 +3084,13 @@ var require_set = __commonJS({
        * Otherwise, returns the value of that Pair's key.
        */
       get(key, keepPair) {
-        const pair = YAMLMap2.findPair(this.items, key);
+        const pair = YAMLMap3.findPair(this.items, key);
         return !keepPair && identity.isPair(pair) ? identity.isScalar(pair.key) ? pair.key.value : pair.key : pair;
       }
       set(key, value) {
         if (typeof value !== "boolean")
           throw new Error(`Expected boolean value for set(key, value) in a YAML set, not ${typeof value}`);
-        const prev = YAMLMap2.findPair(this.items, key);
+        const prev = YAMLMap3.findPair(this.items, key);
         if (prev && !value) {
           this.items.splice(this.items.indexOf(prev), 1);
         } else if (!prev && value) {
@@ -4095,14 +4095,14 @@ var require_resolve_block_map = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/resolve-block-map.js"(exports) {
     "use strict";
     var Pair = require_Pair();
-    var YAMLMap2 = require_YAMLMap();
+    var YAMLMap3 = require_YAMLMap();
     var resolveProps = require_resolve_props();
     var utilContainsNewline = require_util_contains_newline();
     var utilFlowIndentCheck = require_util_flow_indent_check();
     var utilMapIncludes = require_util_map_includes();
     var startColMsg = "All mapping items must start at the same column";
     function resolveBlockMap({ composeNode, composeEmptyNode }, ctx, bm, onError, tag) {
-      const NodeClass = tag?.nodeClass ?? YAMLMap2.YAMLMap;
+      const NodeClass = tag?.nodeClass ?? YAMLMap3.YAMLMap;
       const map2 = new NodeClass(ctx.schema);
       if (ctx.atRoot)
         ctx.atRoot = false;
@@ -4301,7 +4301,7 @@ var require_resolve_flow_collection = __commonJS({
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
-    var YAMLMap2 = require_YAMLMap();
+    var YAMLMap3 = require_YAMLMap();
     var YAMLSeq = require_YAMLSeq();
     var resolveEnd = require_resolve_end();
     var resolveProps = require_resolve_props();
@@ -4310,9 +4310,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap4 = fc.start.source === "{";
-      const fcName = isMap4 ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap4 ? YAMLMap2.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap5 = fc.start.source === "{";
+      const fcName = isMap5 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap5 ? YAMLMap3.YAMLMap : YAMLSeq.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4348,7 +4348,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap4 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap5 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4388,7 +4388,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap4 && !sep && !props.found) {
+        if (!isMap5 && !sep && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4411,7 +4411,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap4 && !props.found && ctx.options.strict) {
+            if (!isMap5 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4443,13 +4443,13 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap4) {
+          if (isMap5) {
             const map2 = coll;
             if (utilMapIncludes.mapIncludes(ctx, map2.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
             map2.items.push(pair);
           } else {
-            const map2 = new YAMLMap2.YAMLMap(ctx.schema);
+            const map2 = new YAMLMap3.YAMLMap(ctx.schema);
             map2.flow = true;
             map2.items.push(pair);
             const endRange = (valueNode ?? keyNode).range;
@@ -4459,7 +4459,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap4 ? "}" : "]";
+      const expectedEnd = isMap5 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -4496,7 +4496,7 @@ var require_compose_collection = __commonJS({
     "use strict";
     var identity = require_identity();
     var Scalar = require_Scalar();
-    var YAMLMap2 = require_YAMLMap();
+    var YAMLMap3 = require_YAMLMap();
     var YAMLSeq = require_YAMLSeq();
     var resolveBlockMap = require_resolve_block_map();
     var resolveBlockSeq = require_resolve_block_seq();
@@ -4525,7 +4525,7 @@ var require_compose_collection = __commonJS({
         }
       }
       const expType = token.type === "block-map" ? "map" : token.type === "block-seq" ? "seq" : token.start.source === "{" ? "map" : "seq";
-      if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap2.YAMLMap.tagName && expType === "map" || tagName === YAMLSeq.YAMLSeq.tagName && expType === "seq") {
+      if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap3.YAMLMap.tagName && expType === "map" || tagName === YAMLSeq.YAMLSeq.tagName && expType === "seq") {
         return resolveCollection(CN, ctx, token, onError, tagName);
       }
       let tag = ctx.schema.tags.find((t) => t.tag === tagName && t.collection === expType);
@@ -5782,7 +5782,7 @@ var require_cst = __commonJS({
     var FLOW_END = "";
     var SCALAR = "";
     var isCollection = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
-    var isScalar2 = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
+    var isScalar3 = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
     function prettyToken(token) {
       switch (token) {
         case BOM:
@@ -5868,7 +5868,7 @@ var require_cst = __commonJS({
     exports.FLOW_END = FLOW_END;
     exports.SCALAR = SCALAR;
     exports.isCollection = isCollection;
-    exports.isScalar = isScalar2;
+    exports.isScalar = isScalar3;
     exports.prettyToken = prettyToken;
     exports.tokenType = tokenType;
   }
@@ -7499,7 +7499,7 @@ var require_dist = __commonJS({
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
-    var YAMLMap2 = require_YAMLMap();
+    var YAMLMap3 = require_YAMLMap();
     var YAMLSeq = require_YAMLSeq();
     var cst = require_cst();
     var lexer = require_lexer();
@@ -7524,7 +7524,7 @@ var require_dist = __commonJS({
     exports.isSeq = identity.isSeq;
     exports.Pair = Pair.Pair;
     exports.Scalar = Scalar.Scalar;
-    exports.YAMLMap = YAMLMap2.YAMLMap;
+    exports.YAMLMap = YAMLMap3.YAMLMap;
     exports.YAMLSeq = YAMLSeq.YAMLSeq;
     exports.CST = cst;
     exports.Lexer = lexer.Lexer;
@@ -25000,7 +25000,7 @@ var require_jpeg_js = __commonJS({
 });
 
 // src/switchboard/main.ts
-import { readFileSync as readFileSync7, statSync as statSync3 } from "node:fs";
+import { readFileSync as readFileSync8, statSync as statSync3 } from "node:fs";
 import { rm as rm14 } from "node:fs/promises";
 import { hostname as hostname2 } from "node:os";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
@@ -25061,7 +25061,7 @@ var PICK_DEADLINE_MS = 1e4;
 var PICK_TRIAGE_DEADLINE_MS = 3e4;
 var ROLE_RESPONSES = ["each", "collect"];
 var FRONT_DESK_INSTRUCTIONS = "You hold the front desk: whatever no rule routes to a particular session comes to you (General and Status in the owner's private chat, other people's private chats, unaddressed work). Answer what you can yourself. When another attached session is meant for the work (its role or its topic fits better), say so and pass it on with session_send rather than doing that session's job. Keep the owner informed of anything you could not handle.";
-function guidanceFor(held, roles, read) {
+function guidanceFor(held, roles2, read) {
   const problems = [];
   const text8 = /* @__PURE__ */ __name((source) => {
     if (source === void 0) {
@@ -25081,7 +25081,7 @@ function guidanceFor(held, roles, read) {
   const deny = [];
   const shown = [];
   for (const role of held) {
-    const definition = roles.defined.get(role);
+    const definition = roles2.defined.get(role);
     const own = text8(definition?.instructions);
     const instructions2 = own ?? (role === FRONT_DESK_ROLE ? FRONT_DESK_INSTRUCTIONS : void 0);
     shown.push({ role, ...instructions2 !== void 0 && { instructions: instructions2 } });
@@ -25096,7 +25096,7 @@ function guidanceFor(held, roles, read) {
       }
     }
   }
-  const instructions = text8(roles.instructions);
+  const instructions = text8(roles2.instructions);
   return {
     ...instructions !== void 0 && { instructions },
     roles: shown,
@@ -25105,8 +25105,8 @@ function guidanceFor(held, roles, read) {
   };
 }
 __name(guidanceFor, "guidanceFor");
-function roleInstructions(role, roles, read, problem) {
-  const source = roles.defined.get(role)?.instructions;
+function roleInstructions(role, roles2, read, problem) {
+  const source = roles2.defined.get(role)?.instructions;
   if (source !== void 0) {
     if ("text" in source) {
       return source.text;
@@ -25121,15 +25121,15 @@ function roleInstructions(role, roles, read, problem) {
   return role === FRONT_DESK_ROLE ? FRONT_DESK_INSTRUCTIONS : void 0;
 }
 __name(roleInstructions, "roleInstructions");
-function instructionFiles(roles) {
+function instructionFiles(roles2) {
   const files = /* @__PURE__ */ new Set();
   const add = /* @__PURE__ */ __name((source) => {
     if (source !== void 0 && "file" in source) {
       files.add(source.file);
     }
   }, "add");
-  add(roles.instructions);
-  for (const definition of roles.defined.values()) {
+  add(roles2.instructions);
+  for (const definition of roles2.defined.values()) {
     add(definition.instructions);
   }
   return [...files];
@@ -25140,25 +25140,25 @@ var DEFAULT_ROLES = {
   default: GENERIC_ROLE,
   defined: /* @__PURE__ */ new Map([[FRONT_DESK_ROLE, FRONT_DESK_DEFINITION]])
 };
-function effectiveRoles(set, roles = DEFAULT_ROLES) {
+function effectiveRoles(set, roles2 = DEFAULT_ROLES) {
   if (set !== void 0 && set.length > 0) {
     return [...set];
   }
-  return roles.default === GENERIC_ROLE ? [] : [roles.default];
+  return roles2.default === GENERIC_ROLE ? [] : [roles2.default];
 }
 __name(effectiveRoles, "effectiveRoles");
 function rolesText(held) {
   return held.length === 0 ? GENERIC_ROLE : held.join(", ");
 }
 __name(rolesText, "rolesText");
-function checkRoles(given, roles = DEFAULT_ROLES) {
+function checkRoles(given, roles2 = DEFAULT_ROLES) {
   const kept = [];
   const undefinedRoles = [];
   for (const role of given) {
     if (role === GENERIC_ROLE || kept.includes(role) || undefinedRoles.includes(role)) {
       continue;
     }
-    if (roles.defined.has(role)) {
+    if (roles2.defined.has(role)) {
       kept.push(role);
     } else {
       undefinedRoles.push(role);
@@ -26786,7 +26786,9 @@ var WIRE_CALLS = [
   "log",
   "inline",
   "pick",
-  "dialog"
+  "dialog",
+  "restart",
+  "reloadConfig"
 ];
 var PUSH_TARGETS = ["triage", "delegate", "agent"];
 var CODE_BUTTON_PREFIX = "cmd:";
@@ -27966,7 +27968,7 @@ __name(ensureRuntimeDir, "ensureRuntimeDir");
 // src/shared/sandboxes.ts
 var PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
-var APP_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+var ROLE_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 var MODEL_PATTERN = /^[A-Za-z0-9._:[\]*?-]{1,100}$/;
 var PROFILE_KEYS = [
   "per",
@@ -27974,7 +27976,7 @@ var PROFILE_KEYS = [
   "instructions",
   "instructions-file",
   "repos",
-  "github-app",
+  "roles",
   "talks-to",
   "owner-terminal",
   "front-desk",
@@ -27986,14 +27988,8 @@ var PROFILE_KEYS = [
   "apps",
   "socket"
 ];
-var CREATOR_KEYS = [
-  "name",
-  "sandbox",
-  "instructions",
-  "instructions-file",
-  "repos",
-  "github-app"
-];
+var CREATOR_KEYS = ["name", "sandbox", "instructions", "instructions-file", "repos", "roles"];
+var SANDBOX_GITHUB_APP_MOVED = "github-app is no longer set on sandbox profiles or creators: bind the App to a role (roles.<role>.github-app) and give the role here with roles: [<role>]";
 function isMap(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -28006,6 +28002,9 @@ function map(value, where, help) {
 }
 __name(map, "map");
 function known(value, keys, where, help) {
+  if (Object.hasOwn(value, "github-app") && !keys.includes("github-app")) {
+    help.fail(`${where}: ${SANDBOX_GITHUB_APP_MOVED}`);
+  }
   for (const key of Object.keys(value)) {
     if (!keys.includes(key)) {
       help.fail(`${where}: unknown key ${key} (known: ${keys.join(", ")})`);
@@ -28057,6 +28056,29 @@ function repos(value, where, help) {
   });
 }
 __name(repos, "repos");
+function roles(value, where, help) {
+  const given = list(value, where, help).map((item, index) => {
+    const role = text2(item, `${where}[${index}]`, help, ROLE_NAME_PATTERN);
+    if (role === void 0) {
+      help.fail(`${where}[${index}] must name a role`);
+    }
+    if (role === "generic") {
+      help.fail(`${where}[${index}]: generic means no role; leave it out`);
+    }
+    if (role === "front-desk") {
+      help.fail(
+        `${where}[${index}]: a sandbox holds the front desk only on a profile with front-desk: true`
+      );
+    }
+    const problem = help.roleProblem(role);
+    if (problem !== void 0) {
+      help.fail(`${where}[${index}]: ${problem}`);
+    }
+    return role;
+  });
+  return [...new Set(given)];
+}
+__name(roles, "roles");
 function chatId(value, where, help) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value === 0) {
     help.fail(`${where} must be a chat id (a group's is negative)`);
@@ -28126,7 +28148,6 @@ function parseProfile(name, value, where, help) {
     return target;
   });
   const instructions = help.instructions(profile, where);
-  const githubApp = text2(profile["github-app"], `${where}.github-app`, help, APP_NAME);
   const plan = text2(profile.plan, `${where}.plan`, help, PLAN_NAME);
   const model = text2(profile.model, `${where}.model`, help, MODEL_PATTERN);
   const frontDesk = flag2(profile["front-desk"], `${where}.front-desk`, help);
@@ -28141,7 +28162,7 @@ function parseProfile(name, value, where, help) {
     chats: [...new Set(chats)],
     ...instructions !== void 0 && { instructions },
     repos: repos(profile.repos, `${where}.repos`, help),
-    ...githubApp !== void 0 && { githubApp },
+    ...profile.roles !== void 0 && profile.roles !== null && { roles: roles(profile.roles, `${where}.roles`, help) },
     talksTo: profile["talks-to"] === void 0 ? [name] : [...new Set(talksTo)],
     ownerTerminal: flag2(profile["owner-terminal"], `${where}.owner-terminal`, help),
     frontDesk,
@@ -28171,14 +28192,13 @@ function parseCreator(key, value, where, help) {
     help.fail(`${where}.sandbox is required: the profile of their sandbox`);
   }
   const instructions = help.instructions(creator, where);
-  const githubApp = text2(creator["github-app"], `${where}.github-app`, help, APP_NAME);
   return {
     id,
     name,
     sandbox,
     ...instructions !== void 0 && { instructions },
     repos: repos(creator.repos, `${where}.repos`, help),
-    ...githubApp !== void 0 && { githubApp }
+    ...creator.roles !== void 0 && creator.roles !== null && { roles: roles(creator.roles, `${where}.roles`, help) }
   };
 }
 __name(parseCreator, "parseCreator");
@@ -28260,10 +28280,13 @@ function sandboxRepos(config, profile, creator) {
   return [.../* @__PURE__ */ new Set([...profile.repos, ...own])];
 }
 __name(sandboxRepos, "sandboxRepos");
-function sandboxGithubApp(config, profile, creator) {
-  return (creator === void 0 ? void 0 : config.creators.get(creator)?.githubApp) ?? profile.githubApp;
+function sandboxRoles(config, profile, creator) {
+  const own = creator === void 0 ? [] : config.creators.get(creator)?.roles ?? [];
+  return [
+    .../* @__PURE__ */ new Set([...profile.frontDesk ? ["front-desk"] : [], ...own, ...profile.roles ?? []])
+  ];
 }
-__name(sandboxGithubApp, "sandboxGithubApp");
+__name(sandboxRoles, "sandboxRoles");
 function sandboxSocketPath(fileKey, profile, dir = runtimeDir()) {
   if (profile.socket !== void 0) {
     return profile.socket;
@@ -28378,10 +28401,10 @@ function unmetText(condition, facts) {
   return value === void 0 ? `it reports no ${condition.key}` : `it reports ${condition.key} ${value}`;
 }
 __name(unmetText, "unmetText");
-function roleFitIssues(held, roles, facts) {
+function roleFitIssues(held, roles2, facts) {
   const issues = [];
   for (const role of held) {
-    const definition = roles.get(role);
+    const definition = roles2.get(role);
     for (const kind of ["require", "prefer"]) {
       for (const condition of definition?.[kind] ?? []) {
         if (!meets(condition, facts)) {
@@ -28401,6 +28424,90 @@ function roleFitText(issue) {
   return `${issue.role} ${issue.kind === "require" ? "requires" : "prefers"} ${conditionText(issue.condition)} (${issue.instead})`;
 }
 __name(roleFitText, "roleFitText");
+
+// src/shared/session-trust.ts
+var TRIGGER_KINDS = [
+  "github-webhook",
+  "github-poll",
+  "event-source",
+  "watch-backlog",
+  "poll-closed",
+  "peer-bot",
+  "telegram-event"
+];
+var PEOPLE_ACCESS = ["owner", "creator", "dm", "group", "stranger"];
+function parseWorkAttribution(value) {
+  if (typeof value !== "object" || value === null) {
+    return { kind: "unknown" };
+  }
+  const record3 = value;
+  if (record3.kind === "trigger") {
+    const trigger = record3.trigger;
+    return TRIGGER_KINDS.includes(trigger) ? { kind: "trigger", trigger } : { kind: "unknown" };
+  }
+  if (record3.kind === "person") {
+    const { id, access: access2 } = record3;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || !(access2 === "owner" || access2 === "dm" || access2 === "group" || access2 === "both" || access2 === "stranger")) {
+      return { kind: "unknown" };
+    }
+    return {
+      kind: "person",
+      id,
+      access: access2,
+      ...record3.creator === true && { creator: true }
+    };
+  }
+  return { kind: "unknown" };
+}
+__name(parseWorkAttribution, "parseWorkAttribution");
+function peopleAccessOf(attribution) {
+  if (attribution.access === "owner") {
+    return ["owner"];
+  }
+  const levels = [];
+  if (attribution.creator === true) {
+    levels.push("creator");
+  }
+  if (attribution.access === "dm" || attribution.access === "both") {
+    levels.push("dm");
+  }
+  if (attribution.access === "group" || attribution.access === "both") {
+    levels.push("group");
+  }
+  if (attribution.access === "stranger") {
+    levels.push("stranger");
+  }
+  return levels;
+}
+__name(peopleAccessOf, "peopleAccessOf");
+function attributionMatches(entry, attribution) {
+  switch (attribution.kind) {
+    case "person": {
+      if (entry.people === void 0) {
+        return true;
+      }
+      const levels = peopleAccessOf(attribution);
+      return entry.people.some((level) => levels.includes(level));
+    }
+    case "trigger":
+      return entry.triggeredBy?.includes(attribution.trigger) === true;
+    case "unknown":
+      return false;
+  }
+}
+__name(attributionMatches, "attributionMatches");
+function treatmentOf(recipientRoles, senderRoles, attribution, roles2) {
+  const sender = senderRoles.length === 0 ? [GENERIC_ROLE] : senderRoles;
+  for (const role of recipientRoles) {
+    for (const entry of roles2.defined.get(role)?.instructionsFrom ?? []) {
+      if (sender.includes(entry.role) && attributionMatches(entry, attribution)) {
+        return { treatment: "instructions", trust: { role, senderRole: entry.role } };
+      }
+    }
+  }
+  return { treatment: "data" };
+}
+__name(treatmentOf, "treatmentOf");
 
 // src/shared/share.ts
 import { execFile } from "node:child_process";
@@ -29492,6 +29599,7 @@ var OLD_DELEGATE_MODES = {
   agent: "delegate",
   "agent+triage": "delegate+triage"
 };
+var DEFAULT_TRIAGE_HISTORY = { withinMs: 5 * 6e4, max: 10 };
 function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
@@ -29653,8 +29761,8 @@ function parseConfigBody(text8, source, managed, options) {
     const telegram = expectMap2(root[section], `${source}: ${section}`);
     for (const [name, value] of Object.entries(telegram)) {
       const where = `${source}: ${section}.${name}`;
-      const canonical = canonicalBotName(environment, name);
-      const outerScope = setWarningScope(canonical);
+      const canonical2 = canonicalBotName(environment, name);
+      const outerScope = setWarningScope(canonical2);
       try {
         if (!BOT_NAME.test(name)) {
           throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
@@ -29677,7 +29785,7 @@ function parseConfigBody(text8, source, managed, options) {
           rejectUnknownKeys(bot, ["remote", "runner", "facts"], where);
           const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
-            canonical,
+            canonical2,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
               ...bot.runner !== void 0 && bot.runner !== null && { runner: parseRunner(bot.runner, `${where}.runner`) },
               ...remoteFacts !== void 0 && { facts: remoteFacts }
@@ -29810,7 +29918,7 @@ function parseConfigBody(text8, source, managed, options) {
           baseOf("instructions-file")
         );
         const parsedRoles = bot.roles === void 0 || bot.roles === null ? void 0 : parseRoles(bot.roles, `${where}.roles`, baseOf("roles"));
-        const roles = sessionInstructions === void 0 ? parsedRoles : { ...parsedRoles ?? DEFAULT_ROLES, instructions: sessionInstructions };
+        const roles2 = sessionInstructions === void 0 ? parsedRoles : { ...parsedRoles ?? DEFAULT_ROLES, instructions: sessionInstructions };
         const permissionRelay = bot["permission-relay"] ?? false;
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
@@ -29891,11 +29999,12 @@ function parseConfigBody(text8, source, managed, options) {
             baseOf(at.startsWith(`${where}.creators`) ? "creators" : "sandboxes")
           ), "instructions"),
           size: parseSize,
-          socket: /* @__PURE__ */ __name((value2, at) => parseSocketPath(value2, at), "socket")
+          socket: /* @__PURE__ */ __name((value2, at) => parseSocketPath(value2, at), "socket"),
+          roleProblem: /* @__PURE__ */ __name((role) => parsedRoles?.defined.has(role) === true ? void 0 : `${role} is not a role the bot defines (${where}.roles${parsedRoles === void 0 ? " defines none" : `: ${[...parsedRoles.defined.keys()].join(", ")}`})`, "roleProblem")
         });
         checkCreatorDms(sandboxes, dms, where);
         const parsedBot = {
-          name: canonical,
+          name: canonical2,
           environment,
           configName: name,
           fileKey: botFileKey(environment, name),
@@ -29923,7 +30032,7 @@ function parseConfigBody(text8, source, managed, options) {
           ...streamDrafts && { streamDrafts: true },
           ...runner !== void 0 && { runner },
           ...facts !== void 0 && { facts },
-          ...roles !== void 0 && { roles },
+          ...roles2 !== void 0 && { roles: roles2 },
           permissionRelay,
           permissionRelayTimeoutMs,
           ...budgetAlert && { budgetAlert: true },
@@ -29948,15 +30057,16 @@ function parseConfigBody(text8, source, managed, options) {
           ...inline2 !== void 0 && { inline: inline2 },
           ...share !== void 0 && { share },
           ...sandboxes !== void 0 && { sandboxes },
-          ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
+          ...managedBy.has(canonical2) && { managedBy: managedBy.get(canonical2) }
         };
+        checkTriageHandoff(parsedBot, where);
         checkRouteRoles(parsedBot, where);
-        bots.set(canonical, parsedBot);
+        bots.set(canonical2, parsedBot);
       } catch (error2) {
         if (!(error2 instanceof ConfigError)) {
           throw error2;
         }
-        invalidBots.set(canonical, error2.message);
+        invalidBots.set(canonical2, error2.message);
       } finally {
         setWarningScope(outerScope);
       }
@@ -30312,7 +30422,13 @@ function parseDelegate(value, where, baseDir) {
       continue;
     }
     const at = `${where}.${helper}`;
-    const definition = expectMap2(given, at);
+    const { handoff, history, ...definition } = expectMap2(given, at);
+    if (helper === "delegate" && handoff !== void 0) {
+      throw new ConfigError(`${at}.handoff: only the triage helper hands messages to roles`);
+    }
+    if (helper === "delegate" && history !== void 0) {
+      throw new ConfigError(`${at}.history: only the triage helper reads the conversation`);
+    }
     rejectUnknownKeys(definition, ["instructions", "instructions-file", "model"], at);
     const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
       allowed: [helper],
@@ -30320,13 +30436,106 @@ function parseDelegate(value, where, baseDir) {
       readInstructions: /* @__PURE__ */ __name((file, fileAt) => readInstructionsFile(file, fileAt, baseDir), "readInstructions")
     });
     const parsed = spec[helper];
-    if (parsed !== void 0) {
-      definitions[helper] = parsed;
+    const handoffs = helper === "triage" && handoff !== void 0 && handoff !== null ? parseTriageHandoff(handoff, `${at}.handoff`) : void 0;
+    const reads = helper === "triage" && history !== void 0 && history !== null ? parseTriageHistory(history, `${at}.history`) : void 0;
+    if (parsed !== void 0 || handoffs !== void 0 || reads !== void 0) {
+      definitions[helper] = {
+        ...parsed,
+        ...handoffs !== void 0 && { handoff: handoffs },
+        ...reads !== void 0 && { history: reads }
+      };
     }
   }
   return { mode, ...definitions };
 }
 __name(parseDelegate, "parseDelegate");
+function parseTriageHistory(value, where) {
+  const map2 = expectMap2(value, where);
+  const unknown = Object.keys(map2).filter((key) => key !== "within" && key !== "max");
+  if (unknown.length > 0) {
+    throw new ConfigError(`${where}: unknown key ${unknown[0]} (within, max)`);
+  }
+  const withinMs = map2.within === void 0 ? DEFAULT_TRIAGE_HISTORY.withinMs : parseShortDuration(map2.within, `${where}.within`);
+  const max = map2.max ?? DEFAULT_TRIAGE_HISTORY.max;
+  if (typeof max !== "number" || !Number.isSafeInteger(max) || max < 1 || max > 100) {
+    throw new ConfigError(`${where}.max must be a whole number from 1 to 100`);
+  }
+  return { withinMs, max };
+}
+__name(parseTriageHistory, "parseTriageHistory");
+function parseTriageHandoff(value, where) {
+  const map2 = expectMap2(value, where);
+  const handoffs = [];
+  const text8 = /* @__PURE__ */ __name((given, at, what) => {
+    if (typeof given !== "string" || given.trim() === "") {
+      throw new ConfigError(`${at} must say ${what}`);
+    }
+    if (given.length > 1e3) {
+      throw new ConfigError(`${at} is longer than 1000 characters`);
+    }
+    return given.trim();
+  }, "text");
+  for (const [role, entry] of Object.entries(map2)) {
+    if (!ROLE_NAME.test(role)) {
+      throw new ConfigError(`${where}: ${role} is not a role name`);
+    }
+    const at = `${where}.${role}`;
+    const takes = 'what the role takes, such as "Requests to draw a picture."';
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      handoffs.push({ role, description: text8(entry, at, takes) });
+      continue;
+    }
+    const long = expectMap2(entry, at);
+    const unknown = Object.keys(long).filter((key) => key !== "takes" && key !== "unavailable");
+    if (unknown.length > 0) {
+      throw new ConfigError(`${at}: unknown key ${unknown[0]} (takes, unavailable)`);
+    }
+    if (long.takes === void 0) {
+      throw new ConfigError(`${at}.takes is required: ${takes}`);
+    }
+    const description = text8(long.takes, `${at}.takes`, takes);
+    if (long.unavailable === void 0) {
+      handoffs.push({ role, description });
+      continue;
+    }
+    const unavailableAt = `${at}.unavailable`;
+    const given = long.unavailable === null ? {} : expectMap2(long.unavailable, unavailableAt);
+    const extra = Object.keys(given).filter((key) => key !== "answer" && key !== "warn-owner");
+    if (extra.length > 0) {
+      throw new ConfigError(`${unavailableAt}: unknown key ${extra[0]} (answer, warn-owner)`);
+    }
+    const warnOwner = given["warn-owner"];
+    if (warnOwner !== void 0 && typeof warnOwner !== "boolean") {
+      throw new ConfigError(`${unavailableAt}.warn-owner must be true or false`);
+    }
+    const answer2 = given.answer === void 0 ? void 0 : text8(given.answer, `${unavailableAt}.answer`, "what the person is told");
+    handoffs.push({
+      role,
+      description,
+      unavailable: {
+        ...answer2 !== void 0 && { answer: answer2 },
+        ...warnOwner === true && { warnOwner: true }
+      }
+    });
+  }
+  if (handoffs.length === 0) {
+    throw new ConfigError(`${where} must name at least one role`);
+  }
+  return handoffs;
+}
+__name(parseTriageHandoff, "parseTriageHandoff");
+function checkTriageHandoff(bot, where) {
+  const defined2 = bot.roles?.defined ?? DEFAULT_ROLES.defined;
+  for (const { role } of bot.delegate?.triage?.handoff ?? []) {
+    if (!defined2.has(role)) {
+      const names = [...defined2.keys()].filter((name) => name !== FRONT_DESK_ROLE);
+      throw new ConfigError(
+        `${where}.delegation.triage.handoff.${role}: ${role} is not a role the bot defines (${names.length === 0 ? "its roles: defines none" : `its roles: ${names.join(", ")}`})`
+      );
+    }
+  }
+}
+__name(checkTriageHandoff, "checkTriageHandoff");
 function expectMap2(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be a mapping`);
@@ -32097,7 +32306,10 @@ function parseRoles(value, where, baseDir) {
         "tools",
         "require",
         "prefer",
-        "response"
+        "response",
+        "settings",
+        "github-app",
+        "instructions-from"
       ],
       at
     );
@@ -32121,8 +32333,8 @@ function parseRoles(value, where, baseDir) {
     if (offline !== void 0 && (typeof offline !== "string" || !ROLE_OFFLINES.includes(offline))) {
       throw new ConfigError(`${at}: offline must be ${ROLE_OFFLINES.join(" or ")}`);
     }
-    const pick = fields.pick === void 0 ? void 0 : parseRolePick(fields.pick, `${at}.pick`, baseDir);
-    if (pick !== void 0 && dispatch !== "pick") {
+    const pick2 = fields.pick === void 0 ? void 0 : parseRolePick(fields.pick, `${at}.pick`, baseDir);
+    if (pick2 !== void 0 && dispatch !== "pick") {
       throw new ConfigError(`${at}.pick: only a role with dispatch: pick has one`);
     }
     const instructions = parseInstructionsSource(fields, at, baseDir);
@@ -32140,15 +32352,41 @@ function parseRoles(value, where, baseDir) {
     }, "conditions");
     const require2 = conditions("require");
     const prefer = conditions("prefer");
+    const settings = fields.settings;
+    if (settings !== void 0 && settings !== null && typeof settings !== "boolean") {
+      throw new ConfigError(`${at}.settings must be true or false`);
+    }
+    const githubApp = fields["github-app"];
+    if (githubApp !== void 0 && githubApp !== null && (typeof githubApp !== "string" || !ROLE_GITHUB_APP.test(githubApp.trim()))) {
+      throw new ConfigError(
+        `${at}.github-app must name one of the bot's GitHub Apps (extensions.github.apps)`
+      );
+    }
+    const instructionsFrom = parseInstructionsFrom(
+      fields["instructions-from"],
+      `${at}.instructions-from`
+    );
     defined2.set(name, {
       dispatch,
       ...require2 !== void 0 && { require: require2 },
       ...prefer !== void 0 && { prefer },
       ...response === "collect" && { response: "collect" },
       ...offline !== void 0 && { offline },
-      ...pick !== void 0 && { pick },
+      ...pick2 !== void 0 && { pick: pick2 },
       ...instructions !== void 0 && { instructions },
-      ...tools !== void 0 && { tools }
+      ...tools !== void 0 && { tools },
+      ...settings === true && { settings: true },
+      ...typeof githubApp === "string" && { githubApp: githubApp.trim() },
+      ...instructionsFrom !== void 0 && { instructionsFrom }
+    });
+  }
+  for (const [name, role] of defined2) {
+    role.instructionsFrom?.forEach((entry, index) => {
+      if (entry.role !== GENERIC_ROLE && !defined2.has(entry.role)) {
+        throw new ConfigError(
+          `${where}.${name}.instructions-from[${index}].role: ${entry.role} is not a defined role (generic, ${[...defined2.keys()].join(", ")})`
+        );
+      }
     });
   }
   const fallback = map2.default ?? GENERIC_ROLE;
@@ -32185,6 +32423,56 @@ function parseInstructionsSource(map2, where, baseDir) {
   return { text: text8.trim() };
 }
 __name(parseInstructionsSource, "parseInstructionsSource");
+function parseInstructionsFrom(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (!Array.isArray(value)) {
+    throw new ConfigError(
+      `${where} must be a list of { role, people, triggered-by } entries (whose messages its holders take as instructions)`
+    );
+  }
+  return value.map((item, index) => {
+    const at = `${where}[${index}]`;
+    const map2 = expectMap2(item, at);
+    const keys = ["role", "people", "triggered-by"];
+    for (const key of Object.keys(map2)) {
+      if (!keys.includes(key)) {
+        throw new ConfigError(`${at}: unknown key "${key}" (expected: ${keys.join(", ")})`);
+      }
+    }
+    const role = map2.role;
+    if (typeof role !== "string" || !ROLE_NAME.test(role.trim())) {
+      throw new ConfigError(`${at}.role is required: the role the sending session holds`);
+    }
+    const list2 = /* @__PURE__ */ __name((key, known2, what) => {
+      const given = map2[key];
+      if (given === void 0 || given === null) {
+        return void 0;
+      }
+      const items = Array.isArray(given) ? given : [given];
+      if (items.length === 0) {
+        throw new ConfigError(`${at}.${key} must list at least one ${what} (${known2.join(", ")})`);
+      }
+      return items.map((entry, position) => {
+        if (typeof entry !== "string" || !known2.includes(entry.trim())) {
+          throw new ConfigError(
+            `${at}.${key}[${position}]: ${JSON.stringify(entry)} is not ${what === "access level" ? "an" : "a"} ${what} (${known2.join(", ")})`
+          );
+        }
+        return entry.trim();
+      });
+    }, "list");
+    const people = list2("people", PEOPLE_ACCESS, "access level");
+    const triggeredBy = list2("triggered-by", TRIGGER_KINDS, "trigger kind");
+    return {
+      role: role.trim(),
+      ...people !== void 0 && { people },
+      ...triggeredBy !== void 0 && { triggeredBy }
+    };
+  });
+}
+__name(parseInstructionsFrom, "parseInstructionsFrom");
 function parseRoleTools(value, where) {
   const map2 = expectMap2(value, where);
   rejectUnknownKeys(map2, ["allow", "deny"], where);
@@ -32208,6 +32496,7 @@ function parseRoleTools(value, where) {
   return { allow: rules("allow"), deny: rules("deny") };
 }
 __name(parseRoleTools, "parseRoleTools");
+var ROLE_GITHUB_APP = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 var TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;
 function parseRolePick(value, where, baseDir) {
   const map2 = expectMap2(value, where);
@@ -34053,6 +34342,7 @@ var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 var MAX_SPAWN_MESSAGE = 16e3;
 var SPAWN_ANSWER_MS = 3e4;
 var SPAWN_EXTENSION_ANSWER_MS = 12e4;
+var SPAWN_ID = /^[A-Za-z0-9_-]{8,64}$/;
 function slugOf(text8) {
   const words = text8.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
   let slug = "";
@@ -34118,16 +34408,16 @@ function parseSpawnSpec(value) {
   } else {
     throw new Error("folder.kind must be same, root, path or extension");
   }
-  const { name, roles, message, model, resume } = spec;
+  const { name, roles: roles2, message, model, resume } = spec;
   if (name !== void 0 && (typeof name !== "string" || !SPAWN_NAME.test(name))) {
     throw new Error("name must be lowercase letters, digits and dashes (up to 40)");
   }
   let roleList;
-  if (roles !== void 0) {
-    if (!Array.isArray(roles) || roles.length > 16 || !roles.every((role) => typeof role === "string" && ROLE_NAME.test(role))) {
+  if (roles2 !== void 0) {
+    if (!Array.isArray(roles2) || roles2.length > 16 || !roles2.every((role) => typeof role === "string" && ROLE_NAME.test(role))) {
       throw new Error("roles must be a list of role names");
     }
-    roleList = [...new Set(roles)];
+    roleList = [...new Set(roles2)];
   }
   if (message !== void 0) {
     if (typeof message !== "string" || message.trim() === "") {
@@ -34912,14 +35202,14 @@ function parseRoleNames(value) {
   if (!Array.isArray(value) || value.length > MAX_ROLES) {
     throw new ProtocolError(`roles must be a list of at most ${MAX_ROLES} role names`);
   }
-  const roles = [];
+  const roles2 = [];
   for (const role of value) {
     if (typeof role !== "string" || !ROLE_NAME.test(role)) {
       throw new ProtocolError("roles must be role names (lowercase letters, digits and -)");
     }
-    if (!roles.includes(role)) roles.push(role);
+    if (!roles2.includes(role)) roles2.push(role);
   }
-  return roles;
+  return roles2;
 }
 __name(parseRoleNames, "parseRoleNames");
 var MAX_KEEP_MS = 10 * 366 * 24 * 60 * 60 * 1e3;
@@ -35169,6 +35459,7 @@ function parseRequestKind(record3) {
       if (spawnProtocol !== void 0 && (typeof spawnProtocol !== "number" || !Number.isSafeInteger(spawnProtocol) || spawnProtocol < 1)) {
         throw new ProtocolError("spawnProtocol must be a whole number");
       }
+      const ended = record3.endedSpawns === void 0 ? void 0 : spawnIds(record3.endedSpawns);
       let parts;
       let report;
       let offered;
@@ -35189,7 +35480,8 @@ function parseRequestKind(record3) {
         ...spawnProtocol !== void 0 && { spawnProtocol },
         ...parts !== void 0 && { extensions: parts },
         ...report !== void 0 && { busy: report },
-        ...offered !== void 0 && { models: offered }
+        ...offered !== void 0 && { models: offered },
+        ...ended !== void 0 && ended.length > 0 && { endedSpawns: ended }
       };
     }
     case "spawn-models": {
@@ -35487,7 +35779,7 @@ function parseRequestKind(record3) {
       if (takeover !== void 0 && typeof takeover !== "boolean") {
         throw new ProtocolError("takeover must be a boolean");
       }
-      const roles = record3.roles === void 0 ? void 0 : parseRoleNames(record3.roles);
+      const roles2 = record3.roles === void 0 ? void 0 : parseRoleNames(record3.roles);
       if (rolesSource !== void 0 && rolesSource !== "command" && rolesSource !== "launch") {
         throw new ProtocolError("rolesSource must be command or launch");
       }
@@ -35498,17 +35790,19 @@ function parseRequestKind(record3) {
       const identity = record3.identity === void 0 ? void 0 : parseIdentityClaim(record3.identity);
       const model = record3.model === void 0 ? void 0 : parseModelName(record3.model);
       const features = record3.features === void 0 ? void 0 : parseFeatures(record3.features);
+      const spawn3 = record3.spawn === void 0 ? void 0 : spawnIds([record3.spawn])[0];
       return {
         id,
         type,
         sessionId,
+        ...spawn3 !== void 0 && { spawn: spawn3 },
         ...model !== void 0 && { model },
         ...features !== void 0 && features.length > 0 && { features },
         ...ifUnattached === true && { ifUnattached },
         ...resume === true && { resume },
         ...takeover === true && { takeover },
-        ...roles !== void 0 && { roles },
-        ...roles !== void 0 && rolesSource === "launch" && { rolesSource },
+        ...roles2 !== void 0 && { roles: roles2 },
+        ...roles2 !== void 0 && rolesSource === "launch" && { rolesSource },
         ...wasFront === true && { wasFront },
         ...leads !== void 0 && leads.length > 0 && { leads },
         ...identity !== void 0 && { identity }
@@ -35544,9 +35838,51 @@ function parseRequestKind(record3) {
       const [role] = parseRoleNames([record3.role]);
       return { id, type, sessionId, role: role ?? "" };
     }
+    case "handoff-refusal": {
+      const chatId2 = optionalInteger2(record3, "chatId");
+      const messageId = optionalInteger2(record3, "messageId");
+      if (chatId2 === void 0 || messageId === void 0) {
+        throw new ProtocolError("chatId and messageId are required");
+      }
+      if (record3.failed !== void 0) {
+        if (record3.failed !== true || record3.text !== void 0) {
+          throw new ProtocolError("failed must be true, and comes without text");
+        }
+        return { id, type, sessionId, chatId: chatId2, messageId, failed: true };
+      }
+      const text8 = record3.text;
+      if (typeof text8 !== "string" || text8.trim() === "" || text8.length > 4096) {
+        throw new ProtocolError("text must be the refusal (up to 4096 characters)");
+      }
+      return { id, type, sessionId, chatId: chatId2, messageId, text: text8.trim() };
+    }
+    case "handoff-message": {
+      const chatId2 = optionalInteger2(record3, "chatId");
+      const messageId = optionalInteger2(record3, "messageId");
+      if (chatId2 === void 0 || messageId === void 0) {
+        throw new ProtocolError("chatId and messageId are required");
+      }
+      const role = record3.role;
+      if (typeof role !== "string" || !ROLE_NAME.test(role)) {
+        throw new ProtocolError("role must be a role's name");
+      }
+      const holder = record3.holder;
+      if (holder !== void 0 && (typeof holder !== "string" || holder.trim() === "" || holder.length > MAX_IDENTITY_NAME)) {
+        throw new ProtocolError("holder must be a session's name");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        chatId: chatId2,
+        messageId,
+        role,
+        ...typeof holder === "string" && { holder: holder.trim() }
+      };
+    }
     case "roles": {
-      const roles = parseRoleNames(record3.roles);
-      return { id, type, sessionId, roles };
+      const roles2 = parseRoleNames(record3.roles);
+      return { id, type, sessionId, roles: roles2 };
     }
     case "detach":
     case "status":
@@ -35563,6 +35899,7 @@ function parseRequestKind(record3) {
     case "health":
     case "metrics":
     case "resume-polling":
+    case "reload-config":
       return { id, type, sessionId };
     case "shutdown": {
       const reason = record3.reason;
@@ -35864,7 +36201,7 @@ function parseRequestKind(record3) {
     case "history-count": {
       const chatId2 = optionalInteger2(record3, "chatId");
       const threadId = optionalInteger2(record3, "threadId");
-      for (const flag3 of ["unread", "kept", "pinned"]) {
+      for (const flag3 of ["unread", "kept", "pinned", "peek"]) {
         if (record3[flag3] !== void 0 && typeof record3[flag3] !== "boolean") {
           throw new ProtocolError(`${flag3} must be true or false`);
         }
@@ -35886,7 +36223,8 @@ function parseRequestKind(record3) {
         ...record3.unread === true && { unread: true },
         ...record3.kept === true && { kept: true },
         ...record3.pinned === true && { pinned: true },
-        ...tag !== void 0 && { tag }
+        ...tag !== void 0 && { tag },
+        ...record3.peek === true && { peek: true }
       };
     }
     case "keep": {
@@ -36528,20 +36866,20 @@ function parseSendTarget(value) {
   if (role === null) {
     return wanted;
   }
-  const roles = [
+  const roles2 = [
     ...new Set(
       (role[1] ?? "").split(",").map((name) => name.trim().toLowerCase()).filter((name) => name !== "")
     )
   ];
-  if (roles.length === 0) {
+  if (roles2.length === 0) {
     throw new ProtocolError("role: names one role or more (role:coder, role:coder,design)");
   }
-  for (const name of roles) {
+  for (const name of roles2) {
     if (name !== GENERIC_ROLE && !ROLE_NAME.test(name)) {
       throw new ProtocolError(`${name} is not a role's name`);
     }
   }
-  return { roles };
+  return { roles: roles2 };
 }
 __name(parseSendTarget, "parseSendTarget");
 function replyChoiceOption(record3, quoting) {
@@ -36843,6 +37181,13 @@ function parseModelName(value) {
 }
 __name(parseModelName, "parseModelName");
 var IDENTITY_TEXT = 512;
+function spawnIds(value) {
+  if (!Array.isArray(value) || value.length > 1e3 || !value.every((item) => typeof item === "string" && SPAWN_ID.test(item))) {
+    throw new ProtocolError("spawn ids must be spawn ids (letters, digits, - and _)");
+  }
+  return value;
+}
+__name(spawnIds, "spawnIds");
 function parseIdentityClaim(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("identity must be an object");
@@ -37005,6 +37350,8 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
         ...message.handOff !== void 0 && { handOff: message.handOff },
         ...message.handoff !== void 0 && { handoff: message.handoff },
+        ...message.handedOff !== void 0 && { handedOff: message.handedOff },
+        ...message.refusal !== void 0 && { refusal: message.refusal },
         ...message.spawn !== void 0 && { spawn: message.spawn },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
@@ -37033,6 +37380,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.usage !== void 0 && { usage: message.usage },
         ...message.extensions !== void 0 && { extensions: message.extensions },
         ...message.partCall !== void 0 && { partCall: message.partCall },
+        ...message.reload !== void 0 && { reload: message.reload },
         ...message.extensionAnswer !== void 0 && {
           extensionAnswer: message.extensionAnswer
         },
@@ -44632,6 +44980,608 @@ import { spawn as spawn2 } from "node:child_process";
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
 import path14 from "node:path";
+
+// src/switchboard/form-engine.ts
+var RESTARTING_LINE = "\u{1F504} Restarting the switchboard\u2026";
+function formDialogName(name) {
+  return `builtin:${name}`;
+}
+__name(formDialogName, "formDialogName");
+function pairs(items) {
+  const rows = [];
+  for (let index = 0; index < items.length; index += 2) {
+    rows.push(items.slice(index, index + 2));
+  }
+  return rows;
+}
+__name(pairs, "pairs");
+var FORM_PROMPT_MS = 6e5;
+var FORM_PAGE = 8;
+function pageOf(items, page2) {
+  const pages = Math.max(1, Math.ceil(items.length / FORM_PAGE));
+  const at = Math.min(Math.max(0, page2), pages - 1);
+  return { items: items.slice(at * FORM_PAGE, at * FORM_PAGE + FORM_PAGE), page: at, pages };
+}
+__name(pageOf, "pageOf");
+function pager(page2, pages, more, go) {
+  const row = [];
+  if (page2 > 0) {
+    row.push({ text: "\u2039", run: /* @__PURE__ */ __name((ctx) => go(page2 - 1, ctx), "run") });
+  }
+  if (page2 > 0 || more) {
+    row.push({
+      text: pages === void 0 ? `${page2 + 1}` : `${page2 + 1}/${pages}`,
+      toast: pages === void 0 ? `Page ${page2 + 1}` : `Page ${page2 + 1} of ${pages}`
+    });
+  }
+  if (more) {
+    row.push({ text: "\u203A", run: /* @__PURE__ */ __name((ctx) => go(page2 + 1, ctx), "run") });
+  }
+  return row;
+}
+__name(pager, "pager");
+function pagedRows(buttons, paging) {
+  return [...pairs(buttons), ...paging.length > 0 ? [paging] : []];
+}
+__name(pagedRows, "pagedRows");
+var escapeHtml2 = /* @__PURE__ */ __name((value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), "escapeHtml");
+var HOME = { id: "form" };
+var FormEngine = class {
+  static {
+    __name(this, "FormEngine");
+  }
+  #definition;
+  #port;
+  #live;
+  #nextId = 1;
+  /** The latest step queued, of any form. */
+  #last = Promise.resolve();
+  constructor(definition, port) {
+    this.#definition = definition;
+    this.#port = port;
+  }
+  /** The form's name (its command's, and its callback prefix). */
+  get name() {
+    return this.#definition.name;
+  }
+  /** The dialogue's command name. */
+  get dialogName() {
+    return formDialogName(this.#definition.name);
+  }
+  /** Resolves once the live form has done what it was asked so far (tests). */
+  async idle() {
+    let seen;
+    while (seen !== this.#last) {
+      seen = this.#last;
+      await seen;
+    }
+  }
+  /** The live form's state (tests). */
+  get state() {
+    return this.#live?.state;
+  }
+  /** Opens a form in a chat (the owner's), retiring the one before it. */
+  async open(params) {
+    await this.#retire("Replaced by a newer form below.");
+    const id = this.#nextId++;
+    const loading = this.#definition.loading === void 0 ? void 0 : await this.#port.send(params.chatId, params.threadId, {
+      html: this.#definition.loading
+    });
+    const started = await this.#definition.init(params.input);
+    if ("refuse" in started) {
+      if (loading === void 0) {
+        await this.#port.send(params.chatId, params.threadId, { html: started.refuse });
+      } else {
+        await this.#port.edit(params.chatId, loading, { html: started.refuse });
+      }
+      return;
+    }
+    const live = {
+      id,
+      chatId: params.chatId,
+      threadId: params.threadId,
+      ...loading !== void 0 && { messageId: loading },
+      stack: [HOME, ...started.view === void 0 ? [] : [started.view]],
+      ...started.note !== void 0 && { note: started.note },
+      state: started.state,
+      renders: /* @__PURE__ */ new Map(),
+      render: 0,
+      busy: false,
+      closed: false,
+      queue: Promise.resolve()
+    };
+    await this.#retire("Replaced by a newer form below.");
+    this.#live = live;
+    await this.#enqueue(live, async () => {
+      if (started.act === true) {
+        await this.#act(live);
+      } else {
+        await this.#show(live);
+      }
+    });
+  }
+  /**
+   * A press on a button (callback data); `handled` is false for another
+   * engine's. The toast answers the press at once; the run goes in turn.
+   */
+  press(data, fromId) {
+    const prefix2 = `${this.#definition.name}:`;
+    if (data === void 0 || !data.startsWith(prefix2)) {
+      return { handled: false };
+    }
+    const match = /^(\d+):(\d+):(\d+)$/.exec(data.slice(prefix2.length));
+    if (match === null) {
+      return { handled: false };
+    }
+    if (fromId !== this.#port.ownerId) {
+      return { handled: true, toast: "Only the bot's owner can do this." };
+    }
+    const live = this.#live;
+    if (live === void 0 || live.id !== Number(match[1]) || live.closed) {
+      return {
+        handled: true,
+        toast: `This form is out of date: send /${this.#definition.name} for a fresh one.`
+      };
+    }
+    const button = live.renders.get(Number(match[2]))?.[Number(match[3])];
+    if (button === void 0) {
+      return { handled: true, toast: "That was an older view of the form: use it as it is now." };
+    }
+    if (button.locked !== void 0 || button.toast !== void 0) {
+      return { handled: true, toast: (button.locked ?? button.toast ?? "").slice(0, 190) };
+    }
+    if (live.busy) {
+      return { handled: true, toast: "Working on it\u2026" };
+    }
+    const run4 = button.run;
+    if (run4 !== void 0) {
+      void this.#enqueue(live, () => this.#run(live, run4));
+    }
+    return { handled: true };
+  }
+  /** The owner's typed answer, which the form's dialogue took. */
+  async answer(text8) {
+    const live = this.#live;
+    if (live === void 0 || live.awaiting === void 0) {
+      return;
+    }
+    await this.#enqueue(live, () => this.#take(live, text8.trim()));
+  }
+  /** The dialogue ended without an answer: /cancel, its timeout, or another took its place. */
+  async dialogEnded(id, reason) {
+    const live = this.#live;
+    if (live === void 0 || live.dialog !== id) {
+      return;
+    }
+    live.dialog = void 0;
+    await this.#enqueue(
+      live,
+      () => this.#reform(
+        live,
+        reason === "timeout" ? "The answer timed out; nothing changed." : reason === "replaced" ? "Another command took the chat's answers; nothing changed." : void 0
+      )
+    );
+  }
+  // ------------------------------------------------------------------ internals
+  #enqueue(live, step) {
+    const next = live.queue.then(async () => {
+      if (live.closed) {
+        return;
+      }
+      try {
+        await step();
+      } catch (error2) {
+        this.#port.log(`the /${this.#definition.name} form failed: ${error2.message}`);
+      }
+    });
+    live.queue = next;
+    this.#last = next;
+    return next;
+  }
+  #close(live) {
+    live.closed = true;
+    if (this.#live === live) {
+      this.#live = void 0;
+    }
+    if (live.dialog !== void 0) {
+      this.#port.endDialog(live.dialog);
+      live.dialog = void 0;
+    }
+  }
+  async #retire(line) {
+    const live = this.#live;
+    if (live === void 0) {
+      return;
+    }
+    this.#close(live);
+    if (live.promptId !== void 0) {
+      await this.#port.delete(live.chatId, live.promptId).catch(() => {
+      });
+    }
+    if (live.messageId !== void 0) {
+      await this.#port.edit(live.chatId, live.messageId, { html: line }).catch(() => {
+      });
+    }
+  }
+  /** A context for one run: what it asked for is the effect. */
+  #context(live, effect) {
+    const top = /* @__PURE__ */ __name(() => live.stack.at(-1) ?? HOME, "top");
+    return {
+      state: live.state,
+      get view() {
+        return top();
+      },
+      open: /* @__PURE__ */ __name((view) => {
+        live.stack.push(view);
+      }, "open"),
+      replace: /* @__PURE__ */ __name((view) => {
+        if (live.stack.length > 1) {
+          live.stack[live.stack.length - 1] = view;
+        } else {
+          live.stack.push(view);
+        }
+      }, "replace"),
+      back: /* @__PURE__ */ __name(() => {
+        if (live.stack.length > 1) {
+          live.stack.pop();
+        }
+      }, "back"),
+      home: /* @__PURE__ */ __name(() => {
+        live.stack = [HOME];
+      }, "home"),
+      note: /* @__PURE__ */ __name((text8) => {
+        live.note = live.note === void 0 ? text8 : `${live.note}
+${text8}`;
+      }, "note"),
+      ask: /* @__PURE__ */ __name((field2) => {
+        effect.value = { kind: "ask", field: field2 };
+      }, "ask"),
+      act: /* @__PURE__ */ __name(() => {
+        effect.value = { kind: "act" };
+      }, "act"),
+      cancel: /* @__PURE__ */ __name(() => {
+        effect.value = { kind: "cancel" };
+      }, "cancel"),
+      finish: /* @__PURE__ */ __name((html) => {
+        effect.value = { kind: "finish", html };
+      }, "finish"),
+      restart: /* @__PURE__ */ __name((reason, html, data) => {
+        effect.value = { kind: "restart", reason, html, ...data !== void 0 && { data } };
+      }, "restart"),
+      later: /* @__PURE__ */ __name((step) => {
+        void this.#enqueue(live, () => this.#run(live, step, false));
+      }, "later")
+    };
+  }
+  /** Runs a button's (or a late) step, then does what it asked. */
+  async #run(live, step, fresh = true) {
+    if (fresh) {
+      live.note = void 0;
+    }
+    const effect = { value: { kind: "show" } };
+    live.busy = true;
+    try {
+      await step(this.#context(live, effect));
+    } finally {
+      live.busy = false;
+    }
+    switch (effect.value.kind) {
+      case "ask":
+        await this.#ask(live, effect.value.field);
+        return;
+      case "act":
+        await this.#act(live);
+        return;
+      case "cancel":
+        await this.#retire(this.#definition.cancelled ?? "Cancelled: nothing was done.");
+        return;
+      case "finish":
+        this.#close(live);
+        await this.#update(live, { html: effect.value.html });
+        return;
+      case "restart":
+        await this.#restart(live, effect.value);
+        return;
+      default:
+        if (live.awaiting === void 0) {
+          await this.#show(live);
+        }
+    }
+  }
+  /** Ends the form with "Restarting…", then restarts with a notice to edit it once back. */
+  async #restart(live, asked) {
+    this.#close(live);
+    const restart = this.#port.restart;
+    if (restart === void 0) {
+      await this.#update(live, {
+        html: `${asked.html}
+
+\u26A0\uFE0F This switchboard can't be restarted from a form: restart it with /teleclaude restart.`
+      });
+      return;
+    }
+    await this.#update(live, { html: `${asked.html}
+
+${RESTARTING_LINE}` });
+    const notice = {
+      chatId: live.chatId,
+      ...live.threadId !== void 0 && { threadId: live.threadId },
+      ...live.messageId !== void 0 && { messageId: live.messageId },
+      html: asked.html,
+      ...asked.data !== void 0 && { data: asked.data }
+    };
+    void restart.call(this.#port, asked.reason, notice).catch(async (error2) => {
+      this.#port.log(
+        `the /${this.#definition.name} form's restart failed: ${error2.message}`
+      );
+      await this.#update(live, {
+        html: `${asked.html}
+
+\u274C The restart failed: ${escapeHtml2(error2.message)}`
+      }).catch(() => {
+      });
+    });
+  }
+  async #ask(live, field2, error2) {
+    if (live.messageId !== void 0 && live.promptId === void 0) {
+      await this.#port.edit(live.chatId, live.messageId, {
+        html: "<i>The form comes back after your answer below.</i>"
+      }).catch(() => {
+      });
+    }
+    if (live.promptId !== void 0) {
+      await this.#port.delete(live.chatId, live.promptId).catch(() => {
+      });
+    }
+    const text8 = `${error2 === void 0 ? "" : `\u26A0\uFE0F ${error2}
+
+`}\u270D\uFE0F ${field2.ask}
+
+Reply here, or send /cancel to go back to the form.`;
+    live.promptId = await this.#port.prompt(
+      live.chatId,
+      live.threadId,
+      text8,
+      field2.placeholder.slice(0, 64)
+    );
+    live.awaiting = field2;
+    live.dialog = this.#port.dialog(
+      this.dialogName,
+      live.chatId,
+      live.threadId,
+      live.promptId,
+      live.dialog
+    );
+  }
+  async #take(live, text8) {
+    const field2 = live.awaiting;
+    if (field2 === void 0) {
+      return;
+    }
+    live.note = void 0;
+    const effect = { value: { kind: "show" } };
+    live.busy = true;
+    let error2;
+    try {
+      error2 = await field2.take(text8, this.#context(live, effect));
+    } finally {
+      live.busy = false;
+    }
+    if (error2 !== void 0) {
+      await this.#ask(live, field2, error2);
+      return;
+    }
+    await this.#reform(live, live.note);
+  }
+  /** The form back at the bottom of the chat, after a prompt. */
+  async #reform(live, note2) {
+    if (live.dialog !== void 0) {
+      this.#port.endDialog(live.dialog);
+      live.dialog = void 0;
+    }
+    if (live.promptId !== void 0) {
+      await this.#port.delete(live.chatId, live.promptId).catch(() => {
+      });
+      live.promptId = void 0;
+    }
+    if (live.messageId !== void 0) {
+      await this.#port.delete(live.chatId, live.messageId).catch(() => {
+      });
+      live.messageId = void 0;
+    }
+    live.awaiting = void 0;
+    live.note = note2;
+    live.stack = [HOME];
+    await this.#show(live);
+  }
+  async #act(live) {
+    const missing = this.#definition.missing?.(live.state);
+    if (missing !== void 0) {
+      live.note = missing;
+      live.stack = [HOME];
+      await this.#show(live);
+      return;
+    }
+    live.busy = true;
+    let outcome;
+    const handle2 = {
+      update: /* @__PURE__ */ __name((step) => {
+        if (live.closed) {
+          return false;
+        }
+        void this.#enqueue(live, () => this.#run(live, step ?? (() => {
+        }), false));
+        return true;
+      }, "update"),
+      get live() {
+        return !live.closed;
+      }
+    };
+    try {
+      outcome = await this.#definition.action.run(
+        live.state,
+        (html) => this.#update(live, { html }),
+        handle2
+      );
+    } catch (error2) {
+      outcome = { retry: error2.message };
+    } finally {
+      live.busy = false;
+    }
+    if ("done" in outcome) {
+      this.#close(live);
+      await this.#update(live, { html: outcome.done });
+      return;
+    }
+    if ("view" in outcome) {
+      live.note = void 0;
+      live.stack = [HOME, outcome.view];
+      await this.#show(live);
+      return;
+    }
+    live.note = outcome.retry;
+    live.stack = [HOME];
+    await this.#show(live);
+  }
+  async #update(live, message) {
+    if (live.messageId === void 0) {
+      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
+      return;
+    }
+    try {
+      await this.#port.edit(live.chatId, live.messageId, message);
+    } catch (error2) {
+      if (/message is not modified/i.test(error2.message)) {
+        return;
+      }
+      this.#port.log(
+        `editing the /${this.#definition.name} form failed: ${error2.message}`
+      );
+      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
+    }
+  }
+  async #show(live) {
+    const effect = { value: { kind: "show" } };
+    const ctx = this.#context(live, effect);
+    const view = ctx.view;
+    let built;
+    if (view.id === HOME.id) {
+      built = this.#form(live);
+    } else {
+      built = this.#definition.view(view, ctx);
+      if (built.back !== false) {
+        built = {
+          ...built,
+          rows: [...built.rows, [{ text: built.back ?? "\u2B05\uFE0F Back", run: /* @__PURE__ */ __name((c) => c.back(), "run") }]]
+        };
+      }
+    }
+    const buttons = [];
+    const render = ++live.render;
+    const rows = built.rows.map(
+      (row) => row.map((button) => {
+        if (button.locked === void 0) {
+          if (button.url !== void 0) {
+            return { text: button.text, url: button.url };
+          }
+          if (button.webApp !== void 0) {
+            return { text: button.text, webApp: button.webApp };
+          }
+          if (button.copy !== void 0) {
+            return { text: button.text, copy: button.copy };
+          }
+        }
+        buttons.push(button);
+        return {
+          text: button.locked === void 0 ? button.text : `\u{1F512} ${button.text.replace(/^🔒 /, "")}`,
+          data: `${this.#definition.name}:${live.id}:${render}:${buttons.length - 1}`
+        };
+      })
+    ).filter((row) => row.length > 0);
+    live.renders.set(render, buttons);
+    for (const old of [...live.renders.keys()]) {
+      if (old <= render - 4) {
+        live.renders.delete(old);
+      }
+    }
+    const note2 = live.note === void 0 ? "" : `
+
+\u26A0\uFE0F ${escapeHtml2(live.note)}`;
+    await this.#update(live, { html: `${built.html}${note2}`, rows });
+  }
+  /** The form: the title, a line per field, a button per field, the action and Cancel. */
+  #form(live) {
+    const definition = this.#definition;
+    const fields = definition.fields(live.state);
+    const fieldButtons = fields.filter((field2) => field2.noButton !== true).map((field2) => {
+      if (field2.locked !== void 0) {
+        return { text: field2.button, locked: field2.locked };
+      }
+      const open9 = field2.open;
+      const typed = field2.typed;
+      return {
+        text: field2.button,
+        run: /* @__PURE__ */ __name((ctx) => {
+          if (typed !== void 0) {
+            ctx.ask(typed);
+          } else if (typeof open9 === "function") {
+            return open9(ctx);
+          } else if (open9 !== void 0) {
+            ctx.open(open9);
+          }
+          return void 0;
+        }, "run")
+      };
+    });
+    return {
+      html: [definition.title(live.state), "", ...fields.map((field2) => field2.line)].join("\n"),
+      rows: [
+        ...pairs(fieldButtons),
+        ...definition.extraRows?.(live.state) ?? [],
+        [
+          { text: definition.action.button, run: /* @__PURE__ */ __name((ctx) => ctx.act(), "run") },
+          { text: "\u2716\uFE0F Cancel", run: /* @__PURE__ */ __name((ctx) => ctx.cancel(), "run") }
+        ]
+      ],
+      back: false
+    };
+  }
+};
+var FormRegistry = class {
+  static {
+    __name(this, "FormRegistry");
+  }
+  #engines = /* @__PURE__ */ new Map();
+  /** Adds an engine; a second one of the same name is refused. */
+  add(engine) {
+    if (this.#engines.has(engine.name)) {
+      throw new Error(`there is a form named ${engine.name} already`);
+    }
+    this.#engines.set(engine.name, engine);
+    return engine;
+  }
+  /** A press on any form's buttons; `handled` false when it is none of theirs. */
+  press(data, fromId) {
+    for (const engine of this.#engines.values()) {
+      const pressed = engine.press(data, fromId);
+      if (pressed.handled) {
+        return pressed;
+      }
+    }
+    return { handled: false };
+  }
+  /** The engine whose dialogue this is, by the dialogue's command name. */
+  forDialog(command) {
+    for (const engine of this.#engines.values()) {
+      if (engine.dialogName === command) {
+        return engine;
+      }
+    }
+    return void 0;
+  }
+};
+
+// src/switchboard/code-commands.ts
 var INLINE_RUN_CALLS = ["storage", "log", "stickers", "send", "inline"];
 var PICK_RUN_CALLS = ["storage", "log", "send", "pick"];
 function pickRunName(role) {
@@ -45150,7 +46100,22 @@ var CodeCommands = class {
     } else if (call === "pick") {
       throw new CallError("pick is for pick runs (kind pick)");
     }
+    if ((call === "restart" || call === "reloadConfig") && invocation.user.id !== this.#deps.ownerId) {
+      throw new CallError(`${call} is only for runs by the bot's owner`);
+    }
     switch (call) {
+      case "restart":
+        return this.#restart(name, target, args);
+      case "reloadConfig": {
+        if (this.#deps.host.reloadConfig === void 0) {
+          throw new CallError("this switchboard can't reload its config");
+        }
+        try {
+          return await this.#deps.host.reloadConfig();
+        } catch (error2) {
+          throw new CallError(error2.message);
+        }
+      }
       case "pick": {
         if (target.pick === void 0 || target.pick.settled) {
           throw new CallError("the holder was already named, or the run took too long");
@@ -45249,6 +46214,37 @@ var CodeCommands = class {
         return {};
       }
     }
+  }
+  /**
+   * `restart` (the owner's runs only): the switchboard restarts and reports
+   * back, editing `message` (of the run's chat) to `text` and "Restarted ✓",
+   * and running the command again as kind `restarted` with `data`. On success
+   * the run ends with the switchboard and gets no answer.
+   */
+  async #restart(name, target, args) {
+    const restart = this.#deps.host.restart;
+    if (restart === void 0) {
+      throw new CallError("this switchboard can't be restarted by a command");
+    }
+    const reason = args.reason === void 0 ? `/${name} asked` : requireText(args.reason, "reason", 200);
+    const format = formatOf(args).format ?? "plain";
+    if (format !== "plain" && format !== "html") {
+      throw new CallError("format must be plain or html for a restart's text");
+    }
+    const text8 = args.text === void 0 ? void 0 : requireText(args.text, "text", 4096);
+    const notice = {
+      chatId: target.chatId,
+      ...target.threadId !== void 0 && { threadId: target.threadId },
+      ...args.message !== void 0 && { messageId: requireId(args.message, "message") },
+      ...text8 !== void 0 && { html: format === "html" ? text8 : escapeHtml2(text8) },
+      ...args.data !== void 0 && { data: args.data }
+    };
+    try {
+      await restart(name, reason, notice);
+    } catch (error2) {
+      throw new CallError(`the restart failed: ${error2.message}`);
+    }
+    return {};
   }
   /**
    * `send`: to the run's own chat, or with `to: "owner"` to the bot owner's
@@ -46678,6 +47674,160 @@ function describeScope(scope2) {
   return scope2 === "dm" ? "private-chat" : "group";
 }
 __name(describeScope, "describeScope");
+
+// src/switchboard/config-reload.ts
+import { createHash as createHash6 } from "node:crypto";
+var ConfigReloadError = class extends Error {
+  static {
+    __name(this, "ConfigReloadError");
+  }
+  name = "ConfigReloadError";
+};
+var ConfigReloader = class {
+  static {
+    __name(this, "ConfigReloader");
+  }
+  #deps;
+  #current;
+  /** What earlier reloads found needing a restart. */
+  #pending = /* @__PURE__ */ new Set();
+  #turn = Promise.resolve();
+  constructor(deps) {
+    this.#deps = deps;
+    this.#current = deps.current;
+  }
+  /** The config as it runs now: the start-up one, with what reloads applied. */
+  get current() {
+    return this.#current;
+  }
+  /** Reads the config again and applies what can change live; one reload at a time. */
+  reload() {
+    const next = this.#turn.then(() => this.#reload());
+    this.#turn = next.catch(() => void 0);
+    return next;
+  }
+  async #reload() {
+    let next;
+    try {
+      next = await this.#deps.load();
+    } catch (error2) {
+      const message = error2 instanceof ConfigError ? error2.message : error2.message;
+      this.#deps.log("config.reload_refused", "the config doesn't load; the running one stays", {
+        error: message
+      });
+      throw new ConfigReloadError(`the config doesn't load: ${message}`);
+    }
+    const current = this.#current;
+    const changed = changedKeys(current, next);
+    const claimed = new Set(this.#deps.parts.flatMap((part2) => part2.keys));
+    const parts = this.#deps.parts.filter((part2) => part2.keys.some((key) => changed.has(key)));
+    for (const part2 of parts) {
+      try {
+        await part2.check?.(next, current);
+      } catch (error2) {
+        this.#deps.log(
+          "config.reload_refused",
+          "the new config was refused; the running one stays",
+          {
+            error: error2.message
+          }
+        );
+        throw new ConfigReloadError(error2.message);
+      }
+    }
+    const applied = [];
+    const restart = [];
+    let merged = current;
+    for (const part2 of parts) {
+      const outcome = await part2.apply(next, current);
+      applied.push(...outcome.applied);
+      restart.push(...outcome.restart);
+      merged = { ...merged, ...pick(next, part2.keys) };
+    }
+    for (const key of changed) {
+      if (!claimed.has(key)) {
+        restart.push(configKeyName(key));
+      }
+    }
+    this.#current = merged;
+    for (const item of restart) {
+      this.#pending.add(item);
+    }
+    this.#deps.log("config.reloaded", "the config was read again", {
+      applied: applied.join(", ") || "nothing",
+      restart: restart.join(", ") || "nothing"
+    });
+    return { unchanged: changed.size === 0, applied, restart: [...this.#pending] };
+  }
+};
+function pick(config, keys) {
+  const picked = {};
+  for (const key of keys) {
+    picked[key] = config[key];
+  }
+  return picked;
+}
+__name(pick, "pick");
+function changedKeys(current, next) {
+  const keys = /* @__PURE__ */ new Set([...Object.keys(current), ...Object.keys(next)]);
+  const changed = /* @__PURE__ */ new Set();
+  for (const key of keys) {
+    let before = current[key];
+    let after = next[key];
+    if (key === "watch" || key === "webhooks") {
+      before = withoutGithub(before);
+      after = withoutGithub(after);
+    }
+    if (!sameValue(before, after)) {
+      changed.add(key);
+    }
+  }
+  return changed;
+}
+__name(changedKeys, "changedKeys");
+function withoutGithub(value) {
+  if (value === void 0 || value === null || typeof value !== "object") {
+    return value;
+  }
+  const { github: _github, ...rest } = value;
+  return rest;
+}
+__name(withoutGithub, "withoutGithub");
+function sameValue(a, b) {
+  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+}
+__name(sameValue, "sameValue");
+function canonical(value) {
+  if (value instanceof Secret) {
+    return { secret: createHash6("sha256").update(value.reveal()).digest("hex") };
+  }
+  if (value instanceof Map) {
+    return { map: [...value].map(([key, entry]) => [canonical(key), canonical(entry)]) };
+  }
+  if (value instanceof Set) {
+    return { set: [...value].map(canonical) };
+  }
+  if (value instanceof RegExp) {
+    return { regexp: `${value.source}/${value.flags}` };
+  }
+  if (Array.isArray(value)) {
+    return value.map(canonical);
+  }
+  if (typeof value === "function") {
+    return "function";
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.keys(value).sort().map((key) => [key, canonical(value[key])])
+    );
+  }
+  return value;
+}
+__name(canonical, "canonical");
+function configKeyName(key) {
+  return key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+}
+__name(configKeyName, "configKeyName");
 
 // src/switchboard/dialogs.ts
 var DIALOGS_SCHEMA = `
@@ -48331,7 +49481,7 @@ var Telegram = class {
       const reply = replying ? {
         reply_parameters: {
           message_id: options.replyTo,
-          allow_sending_without_reply: true,
+          allow_sending_without_reply: options.replyStrict !== true,
           ...options.quote !== void 0 && { quote: options.quote }
         }
       } : {};
@@ -49463,571 +50613,18 @@ var EventRouter = class {
 };
 
 // src/switchboard/extensions.ts
-import { mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync4 } from "node:fs";
-import path16 from "node:path";
+import { mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync5 } from "node:fs";
+import path17 from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
-// src/switchboard/form-engine.ts
-function formDialogName(name) {
-  return `builtin:${name}`;
-}
-__name(formDialogName, "formDialogName");
-function pairs(items) {
-  const rows = [];
-  for (let index = 0; index < items.length; index += 2) {
-    rows.push(items.slice(index, index + 2));
-  }
-  return rows;
-}
-__name(pairs, "pairs");
-var FORM_PROMPT_MS = 6e5;
-var FORM_PAGE = 8;
-function pageOf(items, page2) {
-  const pages = Math.max(1, Math.ceil(items.length / FORM_PAGE));
-  const at = Math.min(Math.max(0, page2), pages - 1);
-  return { items: items.slice(at * FORM_PAGE, at * FORM_PAGE + FORM_PAGE), page: at, pages };
-}
-__name(pageOf, "pageOf");
-function pager(page2, pages, more, go) {
-  const row = [];
-  if (page2 > 0) {
-    row.push({ text: "\u2039", run: /* @__PURE__ */ __name((ctx) => go(page2 - 1, ctx), "run") });
-  }
-  if (page2 > 0 || more) {
-    row.push({
-      text: pages === void 0 ? `${page2 + 1}` : `${page2 + 1}/${pages}`,
-      toast: pages === void 0 ? `Page ${page2 + 1}` : `Page ${page2 + 1} of ${pages}`
-    });
-  }
-  if (more) {
-    row.push({ text: "\u203A", run: /* @__PURE__ */ __name((ctx) => go(page2 + 1, ctx), "run") });
-  }
-  return row;
-}
-__name(pager, "pager");
-function pagedRows(buttons, paging) {
-  return [...pairs(buttons), ...paging.length > 0 ? [paging] : []];
-}
-__name(pagedRows, "pagedRows");
-var escapeHtml2 = /* @__PURE__ */ __name((value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), "escapeHtml");
-var HOME = { id: "form" };
-var FormEngine = class {
-  static {
-    __name(this, "FormEngine");
-  }
-  #definition;
-  #port;
-  #live;
-  #nextId = 1;
-  /** The latest step queued, of any form. */
-  #last = Promise.resolve();
-  constructor(definition, port) {
-    this.#definition = definition;
-    this.#port = port;
-  }
-  /** The form's name (its command's, and its callback prefix). */
-  get name() {
-    return this.#definition.name;
-  }
-  /** The dialogue's command name. */
-  get dialogName() {
-    return formDialogName(this.#definition.name);
-  }
-  /** Resolves once the live form has done what it was asked so far (tests). */
-  async idle() {
-    let seen;
-    while (seen !== this.#last) {
-      seen = this.#last;
-      await seen;
-    }
-  }
-  /** The live form's state (tests). */
-  get state() {
-    return this.#live?.state;
-  }
-  /** Opens a form in a chat (the owner's), retiring the one before it. */
-  async open(params) {
-    await this.#retire("Replaced by a newer form below.");
-    const id = this.#nextId++;
-    const loading = this.#definition.loading === void 0 ? void 0 : await this.#port.send(params.chatId, params.threadId, {
-      html: this.#definition.loading
-    });
-    const started = await this.#definition.init(params.input);
-    if ("refuse" in started) {
-      if (loading === void 0) {
-        await this.#port.send(params.chatId, params.threadId, { html: started.refuse });
-      } else {
-        await this.#port.edit(params.chatId, loading, { html: started.refuse });
-      }
-      return;
-    }
-    const live = {
-      id,
-      chatId: params.chatId,
-      threadId: params.threadId,
-      ...loading !== void 0 && { messageId: loading },
-      stack: [HOME, ...started.view === void 0 ? [] : [started.view]],
-      ...started.note !== void 0 && { note: started.note },
-      state: started.state,
-      renders: /* @__PURE__ */ new Map(),
-      render: 0,
-      busy: false,
-      closed: false,
-      queue: Promise.resolve()
-    };
-    await this.#retire("Replaced by a newer form below.");
-    this.#live = live;
-    await this.#enqueue(live, async () => {
-      if (started.act === true) {
-        await this.#act(live);
-      } else {
-        await this.#show(live);
-      }
-    });
-  }
-  /**
-   * A press on a button (callback data); `handled` is false for another
-   * engine's. The toast answers the press at once; the run goes in turn.
-   */
-  press(data, fromId) {
-    const prefix2 = `${this.#definition.name}:`;
-    if (data === void 0 || !data.startsWith(prefix2)) {
-      return { handled: false };
-    }
-    const match = /^(\d+):(\d+):(\d+)$/.exec(data.slice(prefix2.length));
-    if (match === null) {
-      return { handled: false };
-    }
-    if (fromId !== this.#port.ownerId) {
-      return { handled: true, toast: "Only the bot's owner can do this." };
-    }
-    const live = this.#live;
-    if (live === void 0 || live.id !== Number(match[1]) || live.closed) {
-      return {
-        handled: true,
-        toast: `This form is out of date: send /${this.#definition.name} for a fresh one.`
-      };
-    }
-    const button = live.renders.get(Number(match[2]))?.[Number(match[3])];
-    if (button === void 0) {
-      return { handled: true, toast: "That was an older view of the form: use it as it is now." };
-    }
-    if (button.locked !== void 0 || button.toast !== void 0) {
-      return { handled: true, toast: (button.locked ?? button.toast ?? "").slice(0, 190) };
-    }
-    if (live.busy) {
-      return { handled: true, toast: "Working on it\u2026" };
-    }
-    const run4 = button.run;
-    if (run4 !== void 0) {
-      void this.#enqueue(live, () => this.#run(live, run4));
-    }
-    return { handled: true };
-  }
-  /** The owner's typed answer, which the form's dialogue took. */
-  async answer(text8) {
-    const live = this.#live;
-    if (live === void 0 || live.awaiting === void 0) {
-      return;
-    }
-    await this.#enqueue(live, () => this.#take(live, text8.trim()));
-  }
-  /** The dialogue ended without an answer: /cancel, its timeout, or another took its place. */
-  async dialogEnded(id, reason) {
-    const live = this.#live;
-    if (live === void 0 || live.dialog !== id) {
-      return;
-    }
-    live.dialog = void 0;
-    await this.#enqueue(
-      live,
-      () => this.#reform(
-        live,
-        reason === "timeout" ? "The answer timed out; nothing changed." : reason === "replaced" ? "Another command took the chat's answers; nothing changed." : void 0
-      )
-    );
-  }
-  // ------------------------------------------------------------------ internals
-  #enqueue(live, step) {
-    const next = live.queue.then(async () => {
-      if (live.closed) {
-        return;
-      }
-      try {
-        await step();
-      } catch (error2) {
-        this.#port.log(`the /${this.#definition.name} form failed: ${error2.message}`);
-      }
-    });
-    live.queue = next;
-    this.#last = next;
-    return next;
-  }
-  #close(live) {
-    live.closed = true;
-    if (this.#live === live) {
-      this.#live = void 0;
-    }
-    if (live.dialog !== void 0) {
-      this.#port.endDialog(live.dialog);
-      live.dialog = void 0;
-    }
-  }
-  async #retire(line) {
-    const live = this.#live;
-    if (live === void 0) {
-      return;
-    }
-    this.#close(live);
-    if (live.promptId !== void 0) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {
-      });
-    }
-    if (live.messageId !== void 0) {
-      await this.#port.edit(live.chatId, live.messageId, { html: line }).catch(() => {
-      });
-    }
-  }
-  /** A context for one run: what it asked for is the effect. */
-  #context(live, effect) {
-    const top = /* @__PURE__ */ __name(() => live.stack.at(-1) ?? HOME, "top");
-    return {
-      state: live.state,
-      get view() {
-        return top();
-      },
-      open: /* @__PURE__ */ __name((view) => {
-        live.stack.push(view);
-      }, "open"),
-      replace: /* @__PURE__ */ __name((view) => {
-        if (live.stack.length > 1) {
-          live.stack[live.stack.length - 1] = view;
-        } else {
-          live.stack.push(view);
-        }
-      }, "replace"),
-      back: /* @__PURE__ */ __name(() => {
-        if (live.stack.length > 1) {
-          live.stack.pop();
-        }
-      }, "back"),
-      home: /* @__PURE__ */ __name(() => {
-        live.stack = [HOME];
-      }, "home"),
-      note: /* @__PURE__ */ __name((text8) => {
-        live.note = live.note === void 0 ? text8 : `${live.note}
-${text8}`;
-      }, "note"),
-      ask: /* @__PURE__ */ __name((field2) => {
-        effect.value = { kind: "ask", field: field2 };
-      }, "ask"),
-      act: /* @__PURE__ */ __name(() => {
-        effect.value = { kind: "act" };
-      }, "act"),
-      cancel: /* @__PURE__ */ __name(() => {
-        effect.value = { kind: "cancel" };
-      }, "cancel"),
-      finish: /* @__PURE__ */ __name((html) => {
-        effect.value = { kind: "finish", html };
-      }, "finish"),
-      later: /* @__PURE__ */ __name((step) => {
-        void this.#enqueue(live, () => this.#run(live, step, false));
-      }, "later")
-    };
-  }
-  /** Runs a button's (or a late) step, then does what it asked. */
-  async #run(live, step, fresh = true) {
-    if (fresh) {
-      live.note = void 0;
-    }
-    const effect = { value: { kind: "show" } };
-    live.busy = true;
-    try {
-      await step(this.#context(live, effect));
-    } finally {
-      live.busy = false;
-    }
-    switch (effect.value.kind) {
-      case "ask":
-        await this.#ask(live, effect.value.field);
-        return;
-      case "act":
-        await this.#act(live);
-        return;
-      case "cancel":
-        await this.#retire(this.#definition.cancelled ?? "Cancelled: nothing was done.");
-        return;
-      case "finish":
-        this.#close(live);
-        await this.#update(live, { html: effect.value.html });
-        return;
-      default:
-        if (live.awaiting === void 0) {
-          await this.#show(live);
-        }
-    }
-  }
-  async #ask(live, field2, error2) {
-    if (live.messageId !== void 0 && live.promptId === void 0) {
-      await this.#port.edit(live.chatId, live.messageId, {
-        html: "<i>The form comes back after your answer below.</i>"
-      }).catch(() => {
-      });
-    }
-    if (live.promptId !== void 0) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {
-      });
-    }
-    const text8 = `${error2 === void 0 ? "" : `\u26A0\uFE0F ${error2}
-
-`}\u270D\uFE0F ${field2.ask}
-
-Reply here, or send /cancel to go back to the form.`;
-    live.promptId = await this.#port.prompt(
-      live.chatId,
-      live.threadId,
-      text8,
-      field2.placeholder.slice(0, 64)
-    );
-    live.awaiting = field2;
-    live.dialog = this.#port.dialog(
-      this.dialogName,
-      live.chatId,
-      live.threadId,
-      live.promptId,
-      live.dialog
-    );
-  }
-  async #take(live, text8) {
-    const field2 = live.awaiting;
-    if (field2 === void 0) {
-      return;
-    }
-    live.note = void 0;
-    const effect = { value: { kind: "show" } };
-    live.busy = true;
-    let error2;
-    try {
-      error2 = await field2.take(text8, this.#context(live, effect));
-    } finally {
-      live.busy = false;
-    }
-    if (error2 !== void 0) {
-      await this.#ask(live, field2, error2);
-      return;
-    }
-    await this.#reform(live, live.note);
-  }
-  /** The form back at the bottom of the chat, after a prompt. */
-  async #reform(live, note2) {
-    if (live.dialog !== void 0) {
-      this.#port.endDialog(live.dialog);
-      live.dialog = void 0;
-    }
-    if (live.promptId !== void 0) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {
-      });
-      live.promptId = void 0;
-    }
-    if (live.messageId !== void 0) {
-      await this.#port.delete(live.chatId, live.messageId).catch(() => {
-      });
-      live.messageId = void 0;
-    }
-    live.awaiting = void 0;
-    live.note = note2;
-    live.stack = [HOME];
-    await this.#show(live);
-  }
-  async #act(live) {
-    const missing = this.#definition.missing?.(live.state);
-    if (missing !== void 0) {
-      live.note = missing;
-      live.stack = [HOME];
-      await this.#show(live);
-      return;
-    }
-    live.busy = true;
-    let outcome;
-    const handle2 = {
-      update: /* @__PURE__ */ __name((step) => {
-        if (live.closed) {
-          return false;
-        }
-        void this.#enqueue(live, () => this.#run(live, step ?? (() => {
-        }), false));
-        return true;
-      }, "update"),
-      get live() {
-        return !live.closed;
-      }
-    };
-    try {
-      outcome = await this.#definition.action.run(
-        live.state,
-        (html) => this.#update(live, { html }),
-        handle2
-      );
-    } catch (error2) {
-      outcome = { retry: error2.message };
-    } finally {
-      live.busy = false;
-    }
-    if ("done" in outcome) {
-      this.#close(live);
-      await this.#update(live, { html: outcome.done });
-      return;
-    }
-    if ("view" in outcome) {
-      live.note = void 0;
-      live.stack = [HOME, outcome.view];
-      await this.#show(live);
-      return;
-    }
-    live.note = outcome.retry;
-    live.stack = [HOME];
-    await this.#show(live);
-  }
-  async #update(live, message) {
-    if (live.messageId === void 0) {
-      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
-      return;
-    }
-    try {
-      await this.#port.edit(live.chatId, live.messageId, message);
-    } catch (error2) {
-      if (/message is not modified/i.test(error2.message)) {
-        return;
-      }
-      this.#port.log(
-        `editing the /${this.#definition.name} form failed: ${error2.message}`
-      );
-      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
-    }
-  }
-  async #show(live) {
-    const effect = { value: { kind: "show" } };
-    const ctx = this.#context(live, effect);
-    const view = ctx.view;
-    let built;
-    if (view.id === HOME.id) {
-      built = this.#form(live);
-    } else {
-      built = this.#definition.view(view, ctx);
-      if (built.back !== false) {
-        built = {
-          ...built,
-          rows: [...built.rows, [{ text: built.back ?? "\u2B05\uFE0F Back", run: /* @__PURE__ */ __name((c) => c.back(), "run") }]]
-        };
-      }
-    }
-    const buttons = [];
-    const render = ++live.render;
-    const rows = built.rows.map(
-      (row) => row.map((button) => {
-        if (button.locked === void 0) {
-          if (button.url !== void 0) {
-            return { text: button.text, url: button.url };
-          }
-          if (button.webApp !== void 0) {
-            return { text: button.text, webApp: button.webApp };
-          }
-          if (button.copy !== void 0) {
-            return { text: button.text, copy: button.copy };
-          }
-        }
-        buttons.push(button);
-        return {
-          text: button.locked === void 0 ? button.text : `\u{1F512} ${button.text.replace(/^🔒 /, "")}`,
-          data: `${this.#definition.name}:${live.id}:${render}:${buttons.length - 1}`
-        };
-      })
-    ).filter((row) => row.length > 0);
-    live.renders.set(render, buttons);
-    for (const old of [...live.renders.keys()]) {
-      if (old <= render - 4) {
-        live.renders.delete(old);
-      }
-    }
-    const note2 = live.note === void 0 ? "" : `
-
-\u26A0\uFE0F ${escapeHtml2(live.note)}`;
-    await this.#update(live, { html: `${built.html}${note2}`, rows });
-  }
-  /** The form: the title, a line per field, a button per field, the action and Cancel. */
-  #form(live) {
-    const definition = this.#definition;
-    const fields = definition.fields(live.state);
-    const fieldButtons = fields.filter((field2) => field2.noButton !== true).map((field2) => {
-      if (field2.locked !== void 0) {
-        return { text: field2.button, locked: field2.locked };
-      }
-      const open9 = field2.open;
-      const typed = field2.typed;
-      return {
-        text: field2.button,
-        run: /* @__PURE__ */ __name((ctx) => {
-          if (typed !== void 0) {
-            ctx.ask(typed);
-          } else if (typeof open9 === "function") {
-            return open9(ctx);
-          } else if (open9 !== void 0) {
-            ctx.open(open9);
-          }
-          return void 0;
-        }, "run")
-      };
-    });
-    return {
-      html: [definition.title(live.state), "", ...fields.map((field2) => field2.line)].join("\n"),
-      rows: [
-        ...pairs(fieldButtons),
-        ...definition.extraRows?.(live.state) ?? [],
-        [
-          { text: definition.action.button, run: /* @__PURE__ */ __name((ctx) => ctx.act(), "run") },
-          { text: "\u2716\uFE0F Cancel", run: /* @__PURE__ */ __name((ctx) => ctx.cancel(), "run") }
-        ]
-      ],
-      back: false
-    };
-  }
-};
-var FormRegistry = class {
-  static {
-    __name(this, "FormRegistry");
-  }
-  #engines = /* @__PURE__ */ new Map();
-  /** Adds an engine; a second one of the same name is refused. */
-  add(engine) {
-    if (this.#engines.has(engine.name)) {
-      throw new Error(`there is a form named ${engine.name} already`);
-    }
-    this.#engines.set(engine.name, engine);
-    return engine;
-  }
-  /** A press on any form's buttons; `handled` false when it is none of theirs. */
-  press(data, fromId) {
-    for (const engine of this.#engines.values()) {
-      const pressed = engine.press(data, fromId);
-      if (pressed.handled) {
-        return pressed;
-      }
-    }
-    return { handled: false };
-  }
-  /** The engine whose dialogue this is, by the dialogue's command name. */
-  forDialog(command) {
-    for (const engine of this.#engines.values()) {
-      if (engine.dialogName === command) {
-        return engine;
-      }
-    }
-    return void 0;
-  }
-};
-
 // src/extension-sdk/index.ts
+var SettingsRefusal = class extends Error {
+  static {
+    __name(this, "SettingsRefusal");
+  }
+  name = "SettingsRefusal";
+};
 var EXTENSION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 var COMMAND_NAME3 = /^[a-z][a-z0-9_]{0,31}$/;
@@ -50073,6 +50670,252 @@ function removeHandoff(storeFile, extension) {
 }
 __name(removeHandoff, "removeHandoff");
 
+// src/switchboard/settings-edit.ts
+var import_yaml4 = __toESM(require_dist(), 1);
+import { readFileSync as readFileSync4 } from "node:fs";
+
+// src/shared/config-edit.ts
+var import_yaml3 = __toESM(require_dist(), 1);
+import { randomBytes as randomBytes11 } from "node:crypto";
+import { chmod as chmod2, open as open4, readFile as readFile6, rename as rename4, rm as rm5, stat as stat5 } from "node:fs/promises";
+import path16 from "node:path";
+var ConfigEditError = class extends Error {
+  static {
+    __name(this, "ConfigEditError");
+  }
+};
+function backupStamp(ms) {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "").replaceAll("-", "").replaceAll(":", "").replace("T", "-");
+}
+__name(backupStamp, "backupStamp");
+async function replaceFile(file, text8, mode) {
+  const temp = path16.join(
+    path16.dirname(file),
+    `.${path16.basename(file)}.${randomBytes11(6).toString("hex")}.tmp`
+  );
+  const handle2 = await open4(temp, "wx", 384);
+  try {
+    await handle2.writeFile(text8, "utf8");
+    await handle2.sync();
+  } finally {
+    await handle2.close();
+  }
+  try {
+    await chmod2(temp, mode & 511);
+    await rename4(temp, file);
+  } catch (error2) {
+    await rm5(temp, { force: true });
+    throw error2;
+  }
+}
+__name(replaceFile, "replaceFile");
+async function writeExclusive(file, text8) {
+  const handle2 = await open4(file, "wx", 384);
+  try {
+    await handle2.writeFile(text8, "utf8");
+    await handle2.sync();
+  } finally {
+    await handle2.close();
+  }
+}
+__name(writeExclusive, "writeExclusive");
+async function readConfigDocument(file) {
+  const original = await readFile6(file, "utf8");
+  const info2 = await stat5(file);
+  const doc = (0, import_yaml3.parseDocument)(original, { keepSourceTokens: false });
+  if (doc.errors.length > 0) {
+    throw new ConfigEditError(`${file} has YAML errors; fix them first`);
+  }
+  return { original, mode: info2.mode, doc };
+}
+__name(readConfigDocument, "readConfigDocument");
+function documentText(doc) {
+  return doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+}
+__name(documentText, "documentText");
+async function writeConfigEdit(input) {
+  const { file, original, mode, text: text8 } = input;
+  const backup = `${file}.bak-${backupStamp((input.now ?? Date.now)())}`;
+  try {
+    await writeExclusive(backup, original);
+  } catch (error2) {
+    throw new ConfigEditError(
+      `couldn't write the backup ${backup}: ${error2.code ?? error2.message}`
+    );
+  }
+  await replaceFile(file, text8, mode);
+  try {
+    input.check(await (input.readBack ?? ((f) => readFile6(f, "utf8")))(file));
+  } catch (error2) {
+    await replaceFile(file, original, mode);
+    throw new ConfigEditError(
+      `${error2.message}; the config was put back from ${backup}`
+    );
+  }
+  return backup;
+}
+__name(writeConfigEdit, "writeConfigEdit");
+
+// src/switchboard/settings-edit.ts
+var SettingsEditor = class {
+  static {
+    __name(this, "SettingsEditor");
+  }
+  #deps;
+  #queue = Promise.resolve();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /**
+   * Writes the edits; `check` gets the bot as the new texts load (throws to
+   * refuse). Rejects with a ConfigEditError, every file as it was.
+   */
+  edit(edits, check) {
+    const run4 = this.#queue.then(() => this.#edit(edits, check));
+    this.#queue = run4.catch(() => void 0);
+    return run4;
+  }
+  async #edit(edits, check) {
+    const { configFile, section } = this.#deps;
+    const config = await readConfigDocument(configFile);
+    const entry = config.doc.getIn(section, true);
+    if (!(0, import_yaml4.isMap)(entry)) {
+      throw new ConfigEditError(
+        `${section.join(".")} isn't in ${configFile} (a bot from managed-bots.yaml has no section to edit)`
+      );
+    }
+    const settingsFile = botSettingsFile(entry.toJSON(), section.join("."), configFile);
+    const settings = settingsFile === void 0 ? void 0 : { file: settingsFile, ...await readConfigDocument(settingsFile) };
+    const files = /* @__PURE__ */ new Map();
+    const target = /* @__PURE__ */ __name((key) => {
+      const inSettings = settings !== void 0 && (0, import_yaml4.isMap)(settings.doc.contents) && settings.doc.contents.has(key);
+      const source = inSettings && settings !== void 0 ? settings : { file: configFile, ...config };
+      let edit = files.get(source.file);
+      if (edit === void 0) {
+        edit = { ...source, text: "" };
+        files.set(source.file, edit);
+      }
+      return { edit, base: inSettings ? [] : [...section] };
+    }, "target");
+    for (const change of edits) {
+      const [top] = change.path;
+      if (top === void 0) {
+        throw new ConfigEditError("an edit names no key");
+      }
+      const { edit, base } = target(top);
+      apply(edit.doc, [...base, ...change.path], change);
+    }
+    const plan = [...files.values()];
+    for (const edit of plan) {
+      edit.text = documentText(edit.doc);
+    }
+    const changed = plan.filter((edit) => edit.text !== edit.original).sort((a, b) => Number(b.file === configFile) - Number(a.file === configFile));
+    if (changed.length === 0) {
+      return { files: [], backups: [] };
+    }
+    const texts = new Map(changed.map((edit) => [edit.file, edit.text]));
+    const verify2 = /* @__PURE__ */ __name((written2) => {
+      const bot = this.#load(written2);
+      check?.(bot);
+    }, "verify");
+    try {
+      verify2(texts);
+    } catch (error2) {
+      throw error2 instanceof ConfigEditError ? error2 : new ConfigEditError(`the config wouldn't load: ${error2.message}`);
+    }
+    const written = [];
+    const backups = [];
+    try {
+      for (const edit of changed) {
+        backups.push(
+          await writeConfigEdit({
+            file: edit.file,
+            original: edit.original,
+            mode: edit.mode,
+            text: edit.text,
+            // Read back: the whole config loads, with this file as written.
+            check: /* @__PURE__ */ __name((text8) => verify2(new Map([...texts, [edit.file, text8]])), "check"),
+            ...this.#deps.now !== void 0 && { now: this.#deps.now },
+            ...this.#deps.readBack !== void 0 && { readBack: this.#deps.readBack }
+          })
+        );
+        written.push(edit);
+      }
+    } catch (error2) {
+      for (const edit of written) {
+        try {
+          await replaceFile(edit.file, edit.original, edit.mode);
+        } catch (restore) {
+          this.#deps.log?.(`putting ${edit.file} back failed: ${restore.message}`);
+        }
+      }
+      throw error2 instanceof ConfigEditError ? error2 : new ConfigEditError(error2.message);
+    }
+    this.#deps.log?.(`settings edited in ${changed.map((edit) => edit.file).join(", ")}`);
+    return { files: changed.map((edit) => edit.file), backups };
+  }
+  /** The bot as the config would load it, with these texts in place of their files. */
+  #load(texts) {
+    const { configFile, bot: name } = this.#deps;
+    const read = /* @__PURE__ */ __name((file) => texts.get(file) ?? readFileSync4(file, "utf8"), "read");
+    let bots;
+    try {
+      bots = parseConfig(read(configFile), configFile, void 0, { readFile: read });
+    } catch (error2) {
+      throw new ConfigEditError(`the config wouldn't load: ${error2.message}`);
+    }
+    const invalid = bots.invalidBots?.get(name);
+    if (invalid !== void 0) {
+      throw new ConfigEditError(`the bot's section wouldn't load: ${invalid}`);
+    }
+    const bot = bots.bots.get(name);
+    if (bot === void 0) {
+      throw new ConfigEditError(`${name} isn't in the config`);
+    }
+    return bot;
+  }
+};
+function apply(doc, keys, change) {
+  if (change.value === void 0) {
+    if (doc.hasIn(keys)) {
+      doc.deleteIn(keys);
+    }
+    return;
+  }
+  if (change.ifAbsent === true && doc.hasIn(keys)) {
+    const node2 = doc.getIn(keys, true);
+    if (!((0, import_yaml4.isScalar)(node2) && node2.value === null)) {
+      return;
+    }
+  }
+  ensureParents(doc, keys);
+  const node = doc.getIn(keys, true);
+  const scalar = change.value === null || ["string", "number", "boolean"].includes(typeof change.value);
+  if ((0, import_yaml4.isScalar)(node) && scalar) {
+    node.value = change.value;
+    return;
+  }
+  doc.setIn(keys, doc.createNode(change.value));
+}
+__name(apply, "apply");
+function ensureParents(doc, keys) {
+  for (let length = 1; length < keys.length; length++) {
+    const at = keys.slice(0, length);
+    const node = doc.getIn(at, true);
+    if (node === void 0 || (0, import_yaml4.isScalar)(node) && node.value === null) {
+      doc.setIn(at, new import_yaml4.YAMLMap());
+    } else if (!(0, import_yaml4.isMap)(node)) {
+      throw new ConfigEditError(`${at.join(".")} isn't a map; fix it first`);
+    }
+  }
+}
+__name(ensureParents, "ensureParents");
+function settingPatternCovers(pattern, keys) {
+  const parts = pattern.split(".");
+  return parts.length === keys.length && parts.every((part2, i) => part2 === "*" || part2 === keys[i]);
+}
+__name(settingPatternCovers, "settingPatternCovers");
+
 // src/switchboard/extensions.ts
 var EXTENSION_BUTTON_PREFIX = "x:";
 var MAX_CALLBACK_DATA = 64;
@@ -50081,7 +50924,7 @@ function bundledLoader(distDir) {
     if (!EXTENSION_NAME.test(name)) {
       return void 0;
     }
-    const file = path16.join(distDir, "extensions", `${name}.mjs`);
+    const file = path17.join(distDir, "extensions", `${name}.mjs`);
     let module;
     try {
       module = await import(pathToFileURL(file).href);
@@ -50100,7 +50943,7 @@ function bundledLoader(distDir) {
 }
 __name(bundledLoader, "bundledLoader");
 function bundledManifests(distDir) {
-  const dir = path16.join(distDir, "extensions");
+  const dir = path17.join(distDir, "extensions");
   const manifests = /* @__PURE__ */ new Map();
   let files;
   try {
@@ -50113,7 +50956,7 @@ function bundledManifests(distDir) {
     if (!EXTENSION_NAME.test(name)) {
       continue;
     }
-    const parsed = JSON.parse(readFileSync4(path16.join(dir, file), "utf8"));
+    const parsed = JSON.parse(readFileSync5(path17.join(dir, file), "utf8"));
     manifests.set(name, parsed);
   }
   return manifests;
@@ -50161,11 +51004,9 @@ var ExtensionHost = class {
         throw new Error(`the module for ${section.name} is named ${definition.name}`);
       }
       loaded.definition = definition;
-      const config = definition.parseConfig === void 0 ? section.value : definition.parseConfig(section.value, {
-        where: section.where,
-        ...section.baseDir !== void 0 && { baseDir: section.baseDir }
-      });
-      await definition.activate(this.#sdk(loaded, config));
+      loaded.section = section;
+      loaded.config = parseSection(definition, section);
+      await definition.activate(this.#sdk(loaded));
       log2.info("extension.started", "an extension is on", { extension: section.name });
     } catch (error2) {
       loaded.error = error2.message;
@@ -50187,6 +51028,8 @@ var ExtensionHost = class {
       loaded.listeners.clear();
       delete loaded.onPress;
       delete loaded.status;
+      delete loaded.onRestarted;
+      delete loaded.onConfigChanged;
     }
     for (const [key, endpoint] of this.#endpoints) {
       if (endpoint.extension === name) {
@@ -50220,7 +51063,96 @@ var ExtensionHost = class {
       loaded.storage?.close();
     }
   }
-  #sdk(loaded, config) {
+  /**
+   * The requester of a restart is back: its `onRestarted` runs with the
+   * notice's data. False when the extension is off now, or has no handler.
+   */
+  async restarted(name, restarted) {
+    const loaded = this.#loaded.get(name);
+    const handler = loaded?.error === void 0 ? loaded?.onRestarted : void 0;
+    if (handler === void 0) {
+      return false;
+    }
+    await handler(restarted);
+    return true;
+  }
+  /**
+   * Checks the sections of a reloaded config: each changed one goes through
+   * its extension's parser. Throws (naming the section) when one refuses it;
+   * nothing is applied then.
+   */
+  checkSections(sections) {
+    this.#changes(sections);
+  }
+  /**
+   * Hands the changed sections of a reloaded config to their extensions'
+   * `onConfigChanged`: what took effect, and what needs a restart (an
+   * extension turned on or off, one without a handler, or what its handler
+   * names).
+   */
+  async applySections(sections) {
+    const applied = [];
+    const restart = [];
+    const names = /* @__PURE__ */ new Set([...this.#loaded.keys(), ...sections.map((section) => section.name)]);
+    for (const name of names) {
+      const before = this.#loaded.get(name);
+      const after = sections.find((section) => section.name === name);
+      if (before === void 0) {
+        restart.push(`extensions.${name} (turned on)`);
+      } else if (after === void 0) {
+        restart.push(`extensions.${name} (turned off)`);
+      } else if (before.error !== void 0 && !sameSection(before.section, after)) {
+        restart.push(`extensions.${name} (it is off: ${before.error})`);
+      }
+    }
+    for (const change of this.#changes(sections)) {
+      const { loaded, section, config } = change;
+      const handler = loaded.onConfigChanged;
+      if (handler === void 0) {
+        restart.push(`extensions.${loaded.name}`);
+        continue;
+      }
+      loaded.section = section;
+      loaded.config = config;
+      try {
+        const outcome = await handler(config);
+        applied.push(`extensions.${loaded.name}`);
+        for (const part2 of outcome?.restart ?? []) {
+          restart.push(`extensions.${loaded.name}: ${part2}`);
+        }
+      } catch (error2) {
+        this.#deps.events.warn(
+          "extension.reconfigure_failed",
+          "an extension failed to take its new section",
+          {
+            extension: loaded.name,
+            error: error2.message
+          }
+        );
+        restart.push(`extensions.${loaded.name} (${error2.message})`);
+      }
+    }
+    return { applied, restart };
+  }
+  /** The running extensions whose section changed, parsed; throws when a parser refuses one. */
+  #changes(sections) {
+    const changes = [];
+    for (const section of sections) {
+      const loaded = this.#loaded.get(section.name);
+      if (loaded?.definition === void 0 || loaded.error !== void 0 || sameSection(loaded.section, section)) {
+        continue;
+      }
+      let config;
+      try {
+        config = parseSection(loaded.definition, section);
+      } catch (error2) {
+        throw new Error(`${section.where}: ${error2.message}`);
+      }
+      changes.push({ loaded, section, config });
+    }
+    return changes;
+  }
+  #sdk(loaded) {
     const name = loaded.name;
     const log2 = this.#deps.events.child("extension", { extension: name });
     const host = this;
@@ -50239,14 +51171,32 @@ var ExtensionHost = class {
         hasAccess: /* @__PURE__ */ __name((userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId, "hasAccess"),
         ...deps.bot.publicUrl !== void 0 && { publicUrl: deps.bot.publicUrl },
         ...deps.bot.config !== void 0 && { config: deps.bot.config },
-        restart: /* @__PURE__ */ __name(async (reason) => {
+        restart: /* @__PURE__ */ __name(async (reason, notice = {}) => {
           if (deps.restart === void 0) {
             throw new Error("this switchboard can't be restarted by an extension");
           }
-          await deps.restart(name, reason);
-        }, "restart")
+          await deps.restart(name, reason, notice);
+        }, "restart"),
+        onRestarted: /* @__PURE__ */ __name((handler) => {
+          loaded.onRestarted = handler;
+        }, "onRestarted"),
+        reloadConfig: /* @__PURE__ */ __name(async () => {
+          if (deps.reloadConfig === void 0) {
+            throw new Error("this switchboard can't reload its config");
+          }
+          return deps.reloadConfig();
+        }, "reloadConfig"),
+        roles: /* @__PURE__ */ __name(() => deps.roles?.() ?? [{ name: "front-desk", settings: false }], "roles")
       },
-      config,
+      settings: {
+        edit: /* @__PURE__ */ __name((by, edits) => host.#editSettings(loaded, by, edits), "edit")
+      },
+      get config() {
+        return loaded.config;
+      },
+      onConfigChanged: /* @__PURE__ */ __name((handler) => {
+        loaded.onConfigChanged = handler;
+      }, "onConfigChanged"),
       log: {
         debug: /* @__PURE__ */ __name((event, message, attributes) => log2.debug(event, message, attributes), "debug"),
         info: /* @__PURE__ */ __name((event, message, attributes) => log2.info(event, message, attributes), "info"),
@@ -50463,9 +51413,9 @@ var ExtensionHost = class {
   }
   /** An extension's file of its own, in the bot's data folder. */
   dataPath(extension, file) {
-    const dir = path16.join(this.#deps.dataDir, `${this.#deps.bot.fileKey}.ext`, extension);
+    const dir = path17.join(this.#deps.dataDir, `${this.#deps.bot.fileKey}.ext`, extension);
     mkdirSync4(dir, { recursive: true, mode: 448 });
-    return path16.join(dir, path16.basename(file));
+    return path17.join(dir, path17.basename(file));
   }
   #source(extension, definition) {
     if (!EXTENSION_NAME.test(definition.name)) {
@@ -50675,6 +51625,90 @@ var ExtensionHost = class {
   appPage(extension, pagePath) {
     return this.#pages.get(`${extension}/${pagePath}`)?.definition;
   }
+  /**
+   * An extension's settings edit (`sdk.settings.edit`): who asks may (a
+   * session holding a settings role, or the owner's own action), each path is
+   * its own section's or a core key its `coreSettings` names, and the result
+   * must load (the config's parser, and the extension's parser for its new
+   * section) before anything is written; then the config is reloaded.
+   */
+  async #editSettings(loaded, by, edits) {
+    const name = loaded.name;
+    if (by !== "owner" && by.settings !== true) {
+      throw new SettingsRefusal(
+        `${by.name ?? "this session"} may not edit the bot's settings: none of its roles has settings: true`
+      );
+    }
+    const editor = this.#deps.editSettings;
+    if (editor === void 0) {
+      throw new SettingsRefusal(
+        "this bot's settings can't be edited here (a bot from managed-bots.yaml has no section to edit)"
+      );
+    }
+    if (edits.length === 0) {
+      throw new SettingsRefusal("no edits");
+    }
+    const where = loaded.section?.where ?? "";
+    const own = where !== "" && !where.endsWith(`.extensions.${name}`) && where.endsWith(`.${name}`) ? [name] : ["extensions", name];
+    const patterns = loaded.definition?.coreSettings ?? [];
+    const resolved = edits.map((edit) => {
+      const keys = [...edit.path];
+      if (keys.length === 0 || keys.some((key) => typeof key !== "string" || key === "")) {
+        throw new SettingsRefusal("an edit's path is a list of keys");
+      }
+      if ((edit.scope ?? "own") === "core") {
+        if (!patterns.some((pattern) => settingPatternCovers(pattern, keys))) {
+          throw new SettingsRefusal(
+            `${name} may not edit ${keys.join(".")} (its core settings: ${patterns.join(", ") || "none"})`
+          );
+        }
+        return { ...edit, path: keys };
+      }
+      return { ...edit, path: [...own, ...keys] };
+    });
+    const definition = loaded.definition;
+    let written;
+    try {
+      written = await editor(resolved, (bot) => {
+        const section = bot.extensions?.find((entry) => entry.name === name);
+        if (section !== void 0 && definition !== void 0) {
+          try {
+            parseSection(definition, section);
+          } catch (error2) {
+            throw new Error(`${section.where}: ${error2.message}`);
+          }
+        }
+      });
+    } catch (error2) {
+      throw new SettingsRefusal(error2.message);
+    }
+    this.#deps.events.info("extension.settings_edited", "an extension edited the bot's settings", {
+      extension: name,
+      by: by === "owner" ? "the owner" : by.name ?? by.identity,
+      keys: resolved.map((edit) => edit.path.join(".")).join(", "),
+      files: written.files.length
+    });
+    const reload = this.#deps.reloadConfig === void 0 ? {
+      unchanged: false,
+      applied: [],
+      restart: ["the config (this switchboard can't reload it)"]
+    } : await this.#deps.reloadConfig();
+    return { files: written.files, backups: written.backups, reload };
+  }
+  /** Whether a tool (by its full name) edits settings: only for a settings role. */
+  settingsTool(fullName) {
+    return this.#toolNamed(fullName)?.tool.settings === true;
+  }
+  #toolNamed(fullName) {
+    for (const loaded of this.#loaded.values()) {
+      const prefix2 = `${loaded.name.replaceAll("-", "_")}_`;
+      const tool = fullName.startsWith(prefix2) ? loaded.tools.get(fullName.slice(prefix2.length)) : void 0;
+      if (tool !== void 0) {
+        return { loaded, tool };
+      }
+    }
+    return void 0;
+  }
   /** The tools for the sessions, by their full names. */
   tools() {
     return [...this.#loaded.values()].flatMap(
@@ -50688,11 +51722,14 @@ var ExtensionHost = class {
   }
   /** Runs a tool by its full name for a session; a throw becomes an error result. */
   async callTool(fullName, input, caller) {
-    for (const loaded of this.#loaded.values()) {
-      const prefix2 = `${loaded.name.replaceAll("-", "_")}_`;
-      const tool = fullName.startsWith(prefix2) ? loaded.tools.get(fullName.slice(prefix2.length)) : void 0;
-      if (tool === void 0) {
-        continue;
+    const found = this.#toolNamed(fullName);
+    if (found !== void 0) {
+      const { loaded, tool } = found;
+      if (tool.settings === true && caller.settings !== true) {
+        return {
+          text: `${fullName} edits the bot's settings: only for sessions holding a role with settings: true`,
+          error: true
+        };
       }
       try {
         return await tool.handle(input, caller);
@@ -50889,9 +51926,20 @@ var KvStorage = class {
     this.#db.close();
   }
 };
+function parseSection(definition, section) {
+  return definition.parseConfig === void 0 ? section.value : definition.parseConfig(section.value, {
+    where: section.where,
+    ...section.baseDir !== void 0 && { baseDir: section.baseDir }
+  });
+}
+__name(parseSection, "parseSection");
+function sameSection(a, b) {
+  return a !== void 0 && a.baseDir === b.baseDir && sameValue(a.value, b.value);
+}
+__name(sameSection, "sameSection");
 
 // src/switchboard/fan-out.ts
-import { randomBytes as randomBytes11 } from "node:crypto";
+import { randomBytes as randomBytes12 } from "node:crypto";
 function parseFanOut(text8) {
   const match = /^\s*@all(?::([^\s]*))?(?=\s|$)/i.exec(text8);
   if (match === null) {
@@ -50902,17 +51950,17 @@ function parseFanOut(text8) {
   if (list2 === void 0) {
     return { target: { kind: "all" }, label: "@all", text: rest };
   }
-  const roles = [
+  const roles2 = [
     ...new Set(
       list2.split(",").map((role) => role.trim().toLowerCase()).filter((role) => role !== "")
     )
   ];
-  if (roles.length === 0) {
+  if (roles2.length === 0) {
     return void 0;
   }
   return {
-    target: { kind: "roles", roles },
-    label: `@all:${roles.join(",")}`,
+    target: { kind: "roles", roles: roles2 },
+    label: `@all:${roles2.join(",")}`,
     text: rest
   };
 }
@@ -50967,8 +52015,8 @@ function skipText(skip) {
 __name(skipText, "skipText");
 function recipientsLine(result, definedRoles) {
   if (result.unknownRoles.length > 0) {
-    const roles = [GENERIC_ROLE, ...definedRoles.filter((role) => role !== GENERIC_ROLE)];
-    return `Sent to nobody: no role named ${result.unknownRoles.join(", ")}. Roles here: ${roles.join(", ")}.`;
+    const roles2 = [GENERIC_ROLE, ...definedRoles.filter((role) => role !== GENERIC_ROLE)];
+    return `Sent to nobody: no role named ${result.unknownRoles.join(", ")}. Roles here: ${roles2.join(", ")}.`;
   }
   const skipped2 = result.skipped.length === 0 ? "" : ` Skipped: ${result.skipped.map(skipText).join(", ")}.`;
   if (result.recipients.length === 0) {
@@ -50979,7 +52027,7 @@ function recipientsLine(result, definedRoles) {
 }
 __name(recipientsLine, "recipientsLine");
 function newFanOutId() {
-  return `fo-${randomBytes11(6).toString("hex")}`;
+  return `fo-${randomBytes12(6).toString("hex")}`;
 }
 __name(newFanOutId, "newFanOutId");
 var FanOuts = class {
@@ -52121,10 +53169,10 @@ var KeptBoard = class {
 };
 
 // src/shared/managed-config.ts
-var import_yaml3 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes12 } from "node:crypto";
-import { chmod as chmod2, mkdir as mkdir3, open as open4, readFile as readFile6, rename as rename4, rm as rm5 } from "node:fs/promises";
-import path17 from "node:path";
+var import_yaml5 = __toESM(require_dist(), 1);
+import { randomBytes as randomBytes13 } from "node:crypto";
+import { chmod as chmod3, mkdir as mkdir3, open as open5, readFile as readFile7, rename as rename5, rm as rm6 } from "node:fs/promises";
+import path18 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
 function sectionOf(environment) {
   const found = ENVIRONMENT_SECTIONS.find(([, env]) => env === environment);
@@ -52137,7 +53185,7 @@ __name(sectionOf, "sectionOf");
 async function readMaps(file) {
   let text8;
   try {
-    text8 = await readFile6(file, "utf8");
+    text8 = await readFile7(file, "utf8");
   } catch (error2) {
     if (error2.code === "ENOENT") {
       return {};
@@ -52146,7 +53194,7 @@ async function readMaps(file) {
   }
   let raw;
   try {
-    raw = (0, import_yaml3.parse)(text8);
+    raw = (0, import_yaml5.parse)(text8);
   } catch {
     throw new ConfigError(`${file}: invalid YAML; fix or remove it`);
   }
@@ -52160,10 +53208,10 @@ async function readMaps(file) {
 }
 __name(readMaps, "readMaps");
 async function writePrivate(file, text8) {
-  const dir = path17.dirname(file);
+  const dir = path18.dirname(file);
   await mkdir3(dir, { recursive: true, mode: 448 });
-  const temp = path17.join(dir, `.${path17.basename(file)}.${randomBytes12(6).toString("hex")}.tmp`);
-  const handle2 = await open4(temp, "wx", 384);
+  const temp = path18.join(dir, `.${path18.basename(file)}.${randomBytes13(6).toString("hex")}.tmp`);
+  const handle2 = await open5(temp, "wx", 384);
   try {
     await handle2.writeFile(text8, "utf8");
     await handle2.sync();
@@ -52171,10 +53219,10 @@ async function writePrivate(file, text8) {
     await handle2.close();
   }
   try {
-    await chmod2(temp, 384);
-    await rename4(temp, file);
+    await chmod3(temp, 384);
+    await rename5(temp, file);
   } catch (error2) {
-    await rm5(temp, { force: true });
+    await rm6(temp, { force: true });
     throw error2;
   }
 }
@@ -52203,7 +53251,7 @@ async function writeManagedBot(entry, file = managedBotsPath()) {
     "managed-by": entry.managedBy
   };
   root[sectionName] = section;
-  await writePrivate(file, HEADER + (0, import_yaml3.stringify)(root));
+  await writePrivate(file, HEADER + (0, import_yaml5.stringify)(root));
 }
 __name(writeManagedBot, "writeManagedBot");
 async function managedEntry(environment, name, file) {
@@ -52405,9 +53453,9 @@ async function storeToken(deps, bot, token, restart) {
       detail: `config.yaml already names a bot "${bot.username}"; teleclaude left that entry alone (update its api-key there by hand)`
     };
   }
-  const canonical = canonicalBotName(env, bot.username);
+  const canonical2 = canonicalBotName(env, bot.username);
   if (await holdsToken(env, bot.username, token, deps.managedFile)) {
-    return { configured: canonical };
+    return { configured: canonical2 };
   }
   await writeManagedBot(
     {
@@ -52421,12 +53469,12 @@ async function storeToken(deps, bot, token, restart) {
   );
   if (restart) {
     try {
-      await deps.restartBot(canonical);
+      await deps.restartBot(canonical2);
     } catch (error2) {
-      deps.log(`restarting ${canonical} after a new token failed: ${error2.message}`);
+      deps.log(`restarting ${canonical2} after a new token failed: ${error2.message}`);
     }
   }
-  return { configured: canonical };
+  return { configured: canonical2 };
 }
 __name(storeToken, "storeToken");
 async function handleManagedBotUpdate(deps, update) {
@@ -52500,8 +53548,8 @@ async function applyManagedAction(deps, action) {
 __name(applyManagedAction, "applyManagedAction");
 
 // src/switchboard/media-service.ts
-import { lstat as lstat5, stat as stat5 } from "node:fs/promises";
-import path18 from "node:path";
+import { lstat as lstat5, stat as stat6 } from "node:fs/promises";
+import path19 from "node:path";
 async function downloadMedia(store, telegram, request) {
   if (request.messageId === 0) {
     throw new Error("the media of an ephemeral message cannot be downloaded");
@@ -52519,14 +53567,14 @@ async function downloadMedia(store, telegram, request) {
     );
   }
   const dir = request.dir;
-  if (dir === void 0 || !path18.isAbsolute(dir)) {
+  if (dir === void 0 || !path19.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");
   }
-  const info2 = await stat5(dir).catch(() => void 0);
+  const info2 = await stat6(dir).catch(() => void 0);
   if (info2 === void 0 || !info2.isDirectory()) {
     throw new Error(`${dir} is not a directory`);
   }
-  const destination = path18.join(dir, downloadName(request.chatId, request.messageId, media));
+  const destination = path19.join(dir, downloadName(request.chatId, request.messageId, media));
   if ((await lstat5(destination).catch(() => void 0))?.isSymbolicLink()) {
     throw new Error(`${destination} is a symbolic link`);
   }
@@ -52546,10 +53594,10 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
     if (filePath === void 0) {
       throw new Error("an upload was not resolved to a file");
     }
-    if (!path18.isAbsolute(filePath)) {
+    if (!path19.isAbsolute(filePath)) {
       throw new Error(`${filePath}: paths must be absolute`);
     }
-    const info2 = await stat5(filePath).catch(() => void 0);
+    const info2 = await stat6(filePath).catch(() => void 0);
     if (info2 === void 0 || !info2.isFile()) {
       throw new Error(`${filePath} is not a readable file`);
     }
@@ -52693,7 +53741,8 @@ var NOTICE_POLICY = {
   "join-decided": { quiet: true },
   roles: { quiet: true },
   budget: { quiet: false },
-  "all-watch": { quiet: true }
+  "all-watch": { quiet: true },
+  "handoff-unavailable": { quiet: false }
 };
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
@@ -52701,7 +53750,7 @@ function noticeSilent(kind, quietNotices) {
 __name(noticeSilent, "noticeSilent");
 
 // src/switchboard/owner-requests.ts
-import { randomBytes as randomBytes13 } from "node:crypto";
+import { randomBytes as randomBytes14 } from "node:crypto";
 var DECIDED_KEPT_MS = 60 * 60 * 1e3;
 var MAX_PENDING2 = 200;
 var OWNER_TEXT_MAX = 3500;
@@ -52733,7 +53782,7 @@ var OwnerRequests = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes13(6).toString("base64url");
+    const nonce = randomBytes14(6).toString("base64url");
     const who2 = ask.creator === void 0 ? `sandbox ${ask.profile} (${ask.label})` : `${ask.creator.name}'s sandbox (${ask.profile}, ${ask.label})`;
     const text8 = `\u{1F64B} ${who2} asks:
 
@@ -52958,7 +54007,7 @@ function peerGuardNotice(verdict, chat) {
 __name(peerGuardNotice, "peerGuardNotice");
 
 // src/switchboard/permission-relay.ts
-import { randomBytes as randomBytes14 } from "node:crypto";
+import { randomBytes as randomBytes15 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS2 = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -53073,7 +54122,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes14(6).toString("base64url");
+    const nonce = randomBytes15(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten2(action.preview);
@@ -53654,95 +54703,188 @@ function toSender(user) {
 }
 __name(toSender, "toSender");
 
-// src/switchboard/runtime-settings.ts
-var import_yaml5 = __toESM(require_dist(), 1);
-import { createHash as createHash6 } from "node:crypto";
-import { readFileSync as readFileSync5 } from "node:fs";
-import { readFile as readFile8 } from "node:fs/promises";
-
-// src/shared/config-edit.ts
-var import_yaml4 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes15 } from "node:crypto";
-import { chmod as chmod3, open as open5, readFile as readFile7, rename as rename5, rm as rm6, stat as stat6 } from "node:fs/promises";
-import path19 from "node:path";
-var ConfigEditError = class extends Error {
+// src/switchboard/restart-notes.ts
+var RESTART_NOTES_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS restart_notes (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    requester_kind TEXT NOT NULL,     -- extension | command | owner
+    requester      TEXT NOT NULL,     -- the extension's or command's name; '' for the owner
+    chat_id        INTEGER NOT NULL,  -- where the restart was asked from
+    thread_id      INTEGER,
+    message_id     INTEGER,           -- a message to edit once the restart is done
+    html           TEXT,              -- that message's text then, before the restarted line
+    data           TEXT,              -- JSON the requester handed over, handed back to it
+    reason         TEXT NOT NULL,
+    created_at     INTEGER NOT NULL,  -- ms since epoch
+    expires_at     INTEGER NOT NULL   -- ms since epoch
+  );
+`;
+var RESTART_NOTE_MS = 15 * 6e4;
+var MAX_RESTART_DATA = 16 * 1024;
+var RestartNoticeError = class extends Error {
   static {
-    __name(this, "ConfigEditError");
+    __name(this, "RestartNoticeError");
+  }
+  name = "RestartNoticeError";
+};
+var RestartNoteStore = class {
+  static {
+    __name(this, "RestartNoteStore");
+  }
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  /** Records a note; its id. Expired notes go first. */
+  add(requester, reason, notice, now, windowMs = RESTART_NOTE_MS) {
+    let data;
+    if (notice.data !== void 0) {
+      try {
+        data = JSON.stringify(notice.data);
+      } catch (error2) {
+        throw new RestartNoticeError(`the restart's data isn't JSON: ${error2.message}`);
+      }
+      if (data === void 0 || Buffer.byteLength(data) > MAX_RESTART_DATA) {
+        throw new RestartNoticeError(
+          `the restart's data must be JSON of at most ${MAX_RESTART_DATA} bytes`
+        );
+      }
+    }
+    this.expire(now);
+    const result = this.#db.prepare(
+      `INSERT INTO restart_notes (requester_kind, requester, chat_id, thread_id, message_id,
+                                    html, data, reason, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      requester.kind,
+      requester.kind === "owner" ? "" : requester.name,
+      notice.chatId,
+      notice.threadId ?? null,
+      notice.messageId ?? null,
+      notice.html ?? null,
+      data ?? null,
+      reason,
+      now,
+      now + windowMs
+    );
+    return Number(result.lastInsertRowid);
+  }
+  /** Drops a note (its restart failed, or it was delivered). */
+  drop(id) {
+    this.#db.prepare("DELETE FROM restart_notes WHERE id = ?").run(id);
+  }
+  /** Drops the notes whose window ended; how many. */
+  expire(now) {
+    const result = this.#db.prepare("DELETE FROM restart_notes WHERE expires_at <= ?").run(now);
+    return Number(result.changes);
+  }
+  /** Every note kept, oldest first. */
+  list() {
+    const rows = this.#db.prepare("SELECT * FROM restart_notes ORDER BY id").all();
+    return rows.map(noteOf);
   }
 };
-function backupStamp(ms) {
-  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "").replaceAll("-", "").replaceAll(":", "").replace("T", "-");
-}
-__name(backupStamp, "backupStamp");
-async function replaceFile(file, text8, mode) {
-  const temp = path19.join(
-    path19.dirname(file),
-    `.${path19.basename(file)}.${randomBytes15(6).toString("hex")}.tmp`
-  );
-  const handle2 = await open5(temp, "wx", 384);
-  try {
-    await handle2.writeFile(text8, "utf8");
-    await handle2.sync();
-  } finally {
-    await handle2.close();
+function noteOf(row) {
+  let data;
+  if (row.data !== null) {
+    try {
+      data = JSON.parse(row.data);
+    } catch {
+      data = void 0;
+    }
   }
+  const requester = row.requester_kind === "extension" ? { kind: "extension", name: row.requester } : row.requester_kind === "command" ? { kind: "command", name: row.requester } : { kind: "owner" };
+  return {
+    id: row.id,
+    requester,
+    reason: row.reason,
+    chatId: row.chat_id,
+    ...row.thread_id !== null && { threadId: row.thread_id },
+    ...row.message_id !== null && { messageId: row.message_id },
+    ...row.html !== null && { html: row.html },
+    ...data !== void 0 && { data },
+    createdAt: row.created_at,
+    expiresAt: row.expires_at
+  };
+}
+__name(noteOf, "noteOf");
+function restartedLine(version) {
+  return `\u2705 Restarted \u2713 (teleclaude ${version})`;
+}
+__name(restartedLine, "restartedLine");
+async function deliverRestartNotes(deps) {
+  const expired = deps.notes.expire(deps.now());
+  if (expired > 0) {
+    deps.log("restart.notes_expired", "dropped restart notes whose window ended", { expired });
+  }
+  const notes = deps.notes.list();
+  for (const note2 of notes) {
+    deps.notes.drop(note2.id);
+    await deliverOne(deps, note2);
+  }
+  return { delivered: notes.length, expired };
+}
+__name(deliverRestartNotes, "deliverRestartNotes");
+async function deliverOne(deps, note2) {
+  const line = restartedLine(deps.version);
+  const who2 = note2.requester.kind === "owner" ? "owner" : `${note2.requester.kind} ${note2.requester.name}`;
+  let edited = false;
+  if (note2.messageId !== void 0) {
+    try {
+      await deps.edit(
+        note2.chatId,
+        note2.messageId,
+        note2.html === void 0 ? line : `${note2.html}
+
+${line}`
+      );
+      edited = true;
+    } catch (error2) {
+      deps.log("restart.edit_failed", "a restarted message couldn't be edited", {
+        requester: who2,
+        error: error2.message
+      });
+    }
+  }
+  let handled = false;
   try {
-    await chmod3(temp, mode & 511);
-    await rename5(temp, file);
+    handled = await deps.notify(note2.requester, {
+      ...note2.data !== void 0 && { data: note2.data },
+      version: deps.version,
+      reason: note2.reason,
+      chatId: note2.chatId,
+      ...note2.threadId !== void 0 && { threadId: note2.threadId },
+      ...edited && note2.messageId !== void 0 && { messageId: note2.messageId }
+    });
   } catch (error2) {
-    await rm6(temp, { force: true });
-    throw error2;
+    deps.log("restart.handler_failed", "a requester's restarted handler failed", {
+      requester: who2,
+      error: error2.message
+    });
   }
-}
-__name(replaceFile, "replaceFile");
-async function writeExclusive(file, text8) {
-  const handle2 = await open5(file, "wx", 384);
-  try {
-    await handle2.writeFile(text8, "utf8");
-    await handle2.sync();
-  } finally {
-    await handle2.close();
+  if (!edited && !handled) {
+    try {
+      await deps.send(note2.chatId, note2.threadId, `Restarted (teleclaude ${deps.version}).`);
+    } catch (error2) {
+      deps.log("restart.notice_failed", "the restarted notice couldn't be sent", {
+        requester: who2,
+        error: error2.message
+      });
+    }
   }
+  deps.log("restart.delivered", "a restart note was delivered", {
+    requester: who2,
+    edited: edited ? 1 : 0,
+    handled: handled ? 1 : 0
+  });
 }
-__name(writeExclusive, "writeExclusive");
-async function readConfigDocument(file) {
-  const original = await readFile7(file, "utf8");
-  const info2 = await stat6(file);
-  const doc = (0, import_yaml4.parseDocument)(original, { keepSourceTokens: false });
-  if (doc.errors.length > 0) {
-    throw new ConfigEditError(`${file} has YAML errors; fix them first`);
-  }
-  return { original, mode: info2.mode, doc };
-}
-__name(readConfigDocument, "readConfigDocument");
-function documentText(doc) {
-  return doc.toString({ lineWidth: 0, flowCollectionPadding: false });
-}
-__name(documentText, "documentText");
-async function writeConfigEdit(input) {
-  const { file, original, mode, text: text8 } = input;
-  const backup = `${file}.bak-${backupStamp((input.now ?? Date.now)())}`;
-  try {
-    await writeExclusive(backup, original);
-  } catch (error2) {
-    throw new ConfigEditError(
-      `couldn't write the backup ${backup}: ${error2.code ?? error2.message}`
-    );
-  }
-  await replaceFile(file, text8, mode);
-  try {
-    input.check(await (input.readBack ?? ((f) => readFile7(f, "utf8")))(file));
-  } catch (error2) {
-    await replaceFile(file, original, mode);
-    throw new ConfigEditError(
-      `${error2.message}; the config was put back from ${backup}`
-    );
-  }
-  return backup;
-}
-__name(writeConfigEdit, "writeConfigEdit");
+__name(deliverOne, "deliverOne");
 
 // src/switchboard/runtime-settings.ts
+var import_yaml6 = __toESM(require_dist(), 1);
+import { createHash as createHash7 } from "node:crypto";
+import { readFileSync as readFileSync6 } from "node:fs";
+import { readFile as readFile8 } from "node:fs/promises";
 var KEYS3 = { "all-watch": "watch", "budget-alert": "budget-alert" };
 var RuntimeSettings = class {
   static {
@@ -53912,7 +55054,7 @@ var RuntimeSettings = class {
     const configFile = this.#deps.configFile;
     const config = await readConfigDocument(configFile);
     const entry = config.doc.getIn(section, true);
-    if (!(0, import_yaml5.isMap)(entry)) {
+    if (!(0, import_yaml6.isMap)(entry)) {
       throw new ConfigEditError(`${section.join(".")} isn't in ${configFile}`);
     }
     let settings;
@@ -53922,7 +55064,7 @@ var RuntimeSettings = class {
     }
     const edits = /* @__PURE__ */ new Map();
     const target = /* @__PURE__ */ __name((key) => {
-      const inSettings = settings !== void 0 && (0, import_yaml5.isMap)(settings.doc.contents) && settings.doc.contents.has(key);
+      const inSettings = settings !== void 0 && (0, import_yaml6.isMap)(settings.doc.contents) && settings.doc.contents.has(key);
       const source = inSettings && settings !== void 0 ? settings : { file: configFile, ...config };
       let edit = edits.get(source.file);
       if (edit === void 0) {
@@ -53944,9 +55086,9 @@ var RuntimeSettings = class {
       } else {
         const all = mapAt(edit.doc, [...base, "watch", "all"]);
         const pair = all.items.find(
-          (item) => (0, import_yaml5.isScalar)(item.key) && Number(item.key.value) === override.chatId
+          (item) => (0, import_yaml6.isScalar)(item.key) && Number(item.key.value) === override.chatId
         );
-        if (pair !== void 0 && (0, import_yaml5.isScalar)(pair.value)) {
+        if (pair !== void 0 && (0, import_yaml6.isScalar)(pair.value)) {
           pair.value.value = override.watched;
         } else if (pair !== void 0) {
           pair.value = edit.doc.createNode(override.watched);
@@ -53992,7 +55134,7 @@ var RuntimeSettings = class {
   }
 };
 function fingerprint(overrides) {
-  return createHash6("sha256").update(JSON.stringify(overrides)).digest("hex").slice(0, 16);
+  return createHash7("sha256").update(JSON.stringify(overrides)).digest("hex").slice(0, 16);
 }
 __name(fingerprint, "fingerprint");
 function verify(bot, overrides) {
@@ -54008,52 +55150,52 @@ function verify(bot, overrides) {
 __name(verify, "verify");
 function setScalar(doc, keys, value) {
   const node = doc.getIn(keys, true);
-  if ((0, import_yaml5.isScalar)(node)) {
+  if ((0, import_yaml6.isScalar)(node)) {
     node.value = value;
   } else {
-    ensureParents(doc, keys.slice(0, -1));
+    ensureParents2(doc, keys.slice(0, -1));
     doc.setIn(keys, value);
   }
 }
 __name(setScalar, "setScalar");
 function mapAt(doc, keys) {
-  ensureParents(doc, keys);
+  ensureParents2(doc, keys);
   const node = doc.getIn(keys, true);
-  if ((0, import_yaml5.isMap)(node)) {
+  if ((0, import_yaml6.isMap)(node)) {
     if (node.flow === true && node.items.length === 0) {
       node.flow = false;
     }
     return node;
   }
-  if (node === void 0 || (0, import_yaml5.isScalar)(node) && node.value === null) {
-    const map2 = new import_yaml5.YAMLMap();
+  if (node === void 0 || (0, import_yaml6.isScalar)(node) && node.value === null) {
+    const map2 = new import_yaml6.YAMLMap();
     doc.setIn(keys, map2);
     return map2;
   }
   throw new ConfigEditError(`${keys.join(".")} isn't a map; fix it first`);
 }
 __name(mapAt, "mapAt");
-function ensureParents(doc, keys) {
+function ensureParents2(doc, keys) {
   for (let length = 1; length < keys.length; length++) {
     const at = keys.slice(0, length);
     const node = doc.getIn(at, true);
-    if (node === void 0 || (0, import_yaml5.isScalar)(node) && node.value === null) {
-      doc.setIn(at, new import_yaml5.YAMLMap());
-    } else if (!(0, import_yaml5.isMap)(node)) {
+    if (node === void 0 || (0, import_yaml6.isScalar)(node) && node.value === null) {
+      doc.setIn(at, new import_yaml6.YAMLMap());
+    } else if (!(0, import_yaml6.isMap)(node)) {
       throw new ConfigEditError(`${at.join(".")} isn't a map; fix it first`);
     }
   }
 }
-__name(ensureParents, "ensureParents");
+__name(ensureParents2, "ensureParents");
 function readFileSyncUtf8(file) {
-  return readFileSync5(file, "utf8");
+  return readFileSync6(file, "utf8");
 }
 __name(readFileSyncUtf8, "readFileSyncUtf8");
 
 // src/switchboard/server.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { constants as fsConstants, readFileSync as readFileSync6 } from "node:fs";
+import { constants as fsConstants, readFileSync as readFileSync7 } from "node:fs";
 import { chmod as chmod5, chown as chown2, copyFile as copyFile2, mkdir as mkdir6, mkdtemp as mkdtemp2, rm as rm9, writeFile as writeFile2 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { hostname, tmpdir as tmpdir3, userInfo } from "node:os";
@@ -55630,12 +56772,12 @@ function newMulticastId() {
   return `mc-${randomBytes17(6).toString("hex")}`;
 }
 __name(newMulticastId, "newMulticastId");
-function roleTargetLabel(roles) {
-  return `role:${roles.join(",")}`;
+function roleTargetLabel(roles2) {
+  return `role:${roles2.join(",")}`;
 }
 __name(roleTargetLabel, "roleTargetLabel");
-function namedRole(roles) {
-  return roles.length === 1 && roles[0] !== GENERIC_ROLE ? roles[0] : void 0;
+function namedRole(roles2) {
+  return roles2.length === 1 && roles2[0] !== GENERIC_ROLE ? roles2[0] : void 0;
 }
 __name(namedRole, "namedRole");
 function multicastLine(sent, held, skipped2) {
@@ -55832,6 +56974,120 @@ function cachedGroups(lookup = groupsOf, now = Date.now) {
   };
 }
 __name(cachedGroups, "cachedGroups");
+
+// src/switchboard/refusal.ts
+var REFUSAL_FIRST_BACKOFF_MS = 1e3;
+var REFUSAL_RETRY_LIMIT_MS = 5 * 6e4;
+var NETWORK_CODES = /* @__PURE__ */ new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "ENETUNREACH",
+  "EPIPE",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT"
+]);
+function classifySendFailure(error2) {
+  const record3 = error2 ?? {};
+  const text8 = String(record3.description ?? record3.message ?? "");
+  if (record3.error_code === 403 && /blocked by the user/i.test(text8)) {
+    return { kind: "blocked" };
+  }
+  if (record3.error_code === 400 && /(message to be replied|reply message) not found/i.test(text8)) {
+    return { kind: "reply-gone" };
+  }
+  if (record3.error_code === 429) {
+    const after = record3.parameters?.retry_after;
+    return typeof after === "number" && after > 0 ? { kind: "retry", afterMs: after * 1e3 } : { kind: "retry" };
+  }
+  if (typeof record3.error_code === "number" && record3.error_code >= 500 && record3.error_code < 600) {
+    return { kind: "retry" };
+  }
+  if (record3.error_code === 418) {
+    return { kind: "teapot" };
+  }
+  if (record3.error_code !== void 0) {
+    return { kind: "other" };
+  }
+  const cause = record3.error ?? record3.cause;
+  const code2 = typeof record3.code === "string" ? record3.code : cause?.code;
+  if (record3.name === "HttpError" || typeof code2 === "string" && NETWORK_CODES.has(code2) || /fetch failed|network|socket hang up/i.test(text8)) {
+    return { kind: "retry" };
+  }
+  return { kind: "other" };
+}
+__name(classifySendFailure, "classifySendFailure");
+var REFUSAL_TEAPOT = "\u{1FAD6}";
+var REFUSAL_TEAPOT_FALLBACK = "\u2615";
+var defaultSleep = /* @__PURE__ */ __name((ms) => new Promise((resolve2) => {
+  setTimeout(resolve2, ms).unref();
+}), "defaultSleep");
+async function sendRefusal(options) {
+  const sleep = options.sleep ?? defaultSleep;
+  const now = options.now ?? Date.now;
+  const deadline = now() + REFUSAL_RETRY_LIMIT_MS;
+  let replyTo = options.replyTo;
+  let mention = false;
+  let backoff = REFUSAL_FIRST_BACKOFF_MS;
+  let toldRetry = false;
+  for (; ; ) {
+    try {
+      await options.send({ ...replyTo !== void 0 && { replyTo }, mention });
+      return "sent";
+    } catch (error2) {
+      const failure2 = classifySendFailure(error2);
+      options.log(
+        `sending a hand-off refusal failed (${failure2.kind}): ${error2.message}`
+      );
+      if (failure2.kind === "blocked") {
+        return "blocked";
+      }
+      if (failure2.kind === "reply-gone" && replyTo !== void 0) {
+        replyTo = void 0;
+        mention = true;
+        continue;
+      }
+      if (failure2.kind === "teapot") {
+        return sendTeapot(options, { ...replyTo !== void 0 && { replyTo }, mention });
+      }
+      if (failure2.kind !== "retry") {
+        return "failed";
+      }
+      if (options.stopped()) {
+        return "stopped";
+      }
+      if (!toldRetry) {
+        toldRetry = true;
+        options.onRetry?.(failure2);
+      }
+      const remaining = deadline - now();
+      if (remaining <= 0 || (failure2.afterMs ?? 0) > remaining) {
+        options.log("gave up sending a hand-off refusal: the retry time is over");
+        return "failed";
+      }
+      await sleep(Math.min(Math.max(backoff, failure2.afterMs ?? 0), remaining));
+      backoff *= 2;
+      if (options.stopped()) {
+        return "stopped";
+      }
+    }
+  }
+}
+__name(sendRefusal, "sendRefusal");
+async function sendTeapot(options, attempt) {
+  for (const instead of [REFUSAL_TEAPOT, REFUSAL_TEAPOT_FALLBACK]) {
+    try {
+      await options.send({ ...attempt, instead });
+      return "sent";
+    } catch (error2) {
+      options.log(`sending a hand-off refusal's ${instead} failed: ${error2.message}`);
+    }
+  }
+  return "failed";
+}
+__name(sendTeapot, "sendTeapot");
 
 // src/switchboard/role-dispatch.ts
 function dispatchRole(dispatch, holders, state, lead, chosen) {
@@ -56084,6 +57340,10 @@ var RunnerChannel = class {
 };
 
 // src/switchboard/sandbox-policy.ts
+function heldOf(context) {
+  return sandboxRoles(context.config, context.profile, context.creator);
+}
+__name(heldOf, "heldOf");
 var GITHUB_TOKEN_TOOL = "github_token";
 var OWNER_ONLY = "is owner-level: never from a sandbox";
 var allow2 = /* @__PURE__ */ __name((request) => ({ ok: true, request }), "allow");
@@ -56159,6 +57419,7 @@ var RULES = {
   // Owner-level and admin, whatever share.trusted says.
   shutdown: refuse2(`shutdown ${OWNER_ONLY}`),
   "resume-polling": refuse2(`resume-polling ${OWNER_ONLY}`),
+  "reload-config": refuse2(`reload-config ${OWNER_ONLY}`),
   admin: refuse2(`admin ${OWNER_ONLY}`),
   access: refuse2(`access ${OWNER_ONLY}`),
   bots: refuse2(`bots ${OWNER_ONLY}`),
@@ -56194,13 +57455,20 @@ var RULES = {
   "part-call-answer": refuse2("a sandbox link carries no extension channel"),
   "part-event": refuse2("a sandbox link carries no extension channel"),
   "spawn-query-answer": refuse2("a sandbox session answers no spawn queries"),
-  // Roles: none, but the front desk on a profile that hosts it.
-  roles: /* @__PURE__ */ __name((request, context) => request.roles.every((role) => role === "front-desk") && (request.roles.length === 0 || context.profile.frontDesk) ? { ok: true, request } : no(
-    context.profile.frontDesk ? "a sandbox session may hold only the front desk" : "a sandbox session holds no roles"
-  ), "roles"),
-  lead: refuse2("a sandbox session leads no roles"),
-  "role-pick-answer": /* @__PURE__ */ __name((request, context) => context.profile.frontDesk ? { ok: true, request } : no("a sandbox session picks no roles"), "role-pick-answer"),
-  "command-answer": /* @__PURE__ */ __name((request, context) => context.profile.frontDesk ? { ok: true, request } : no("bot commands are answered by the front desk"), "command-answer"),
+  // Roles: the ones its profile and creator give it, set by the config alone.
+  roles: /* @__PURE__ */ __name((request, context) => {
+    const held = heldOf(context);
+    return request.roles.every((role) => held.includes(role)) ? { ok: true, request } : no(
+      held.length === 0 ? "a sandbox session holds the roles its profile and creator give it (roles: in the config): none here" : `a sandbox session holds the roles its profile and creator give it (roles: in the config): ${held.join(", ")}`
+    );
+  }, "roles"),
+  lead: refuse2("a sandbox session leads no roles: /role lead is the owner's"),
+  // A message routed to it, which its triage hands to a role (the switchboard checks it).
+  "handoff-message": allow2,
+  "handoff-refusal": allow2,
+  // Its roles' work: a pick or a bot command routed to a role it holds.
+  "role-pick-answer": /* @__PURE__ */ __name((request, context) => heldOf(context).length > 0 ? { ok: true, request } : no("a sandbox session picks only for roles it holds"), "role-pick-answer"),
+  "command-answer": /* @__PURE__ */ __name((request, context) => heldOf(context).length > 0 ? { ok: true, request } : no("bot commands are answered by the front desk, or the sessions holding their role"), "command-answer"),
   // Its own identity only.
   forget: /* @__PURE__ */ __name((request) => request.identity === void 0 ? { ok: true, request } : no("a sandbox session forgets only its own identity"), "forget"),
   // The sessions list is filtered by the switchboard to those it may talk to.
@@ -56283,16 +57551,15 @@ var RULES = {
     return { ok: true, request };
   }, "topic-watches"),
   tags: /* @__PURE__ */ __name((request) => (request.overrides ?? []).length === 0 ? { ok: true, request } : no("hashtag watches reach every chat: not for sandbox sessions"), "tags"),
-  // GitHub: tokens for its repositories, from its App.
-  "extension-call": /* @__PURE__ */ __name((request, context) => githubToken(request, context), "extension-call"),
+  // GitHub: tokens for its repositories, as its roles' App; settings tools through a settings role.
+  "extension-call": /* @__PURE__ */ __name((request, context) => request.tool === GITHUB_TOKEN_TOOL ? githubToken(request, context) : context.settingsTool?.(request.tool) === true ? context.settings === true ? { ok: true, request } : no(
+    `${request.tool} edits the bot's settings: only for a session holding a role with settings: true (given by its profile or creator in the config)`
+  ) : no(
+    `extension tool ${request.tool} is not for sandbox sessions; only ${GITHUB_TOKEN_TOOL}, and the settings tools for a settings role`
+  ), "extension-call"),
   apps: /* @__PURE__ */ __name((request, context) => apps(request, context), "apps")
 };
 function githubToken(request, context) {
-  if (request.tool !== GITHUB_TOKEN_TOOL) {
-    return no(
-      `extension tool ${request.tool} is not for sandbox sessions; only ${GITHUB_TOKEN_TOOL}`
-    );
-  }
   const input = typeof request.input === "object" && request.input !== null && !Array.isArray(request.input) ? request.input : {};
   const repos2 = sandboxRepos(context.config, context.profile, context.creator);
   const repo = input.repo;
@@ -56301,14 +57568,13 @@ function githubToken(request, context) {
       repos2.length === 0 ? `sandbox ${context.profile.name} has no repositories` : `a token only for the sandbox's repositories (${repos2.join(", ")}): name one`
     );
   }
-  const app = sandboxGithubApp(context.config, context.profile, context.creator);
-  if (app === void 0) {
-    return no(`sandbox ${context.profile.name} names no GitHub App (github-app)`);
+  const apps2 = context.roleApps ?? [];
+  if (input.app !== void 0 && !apps2.includes(input.app)) {
+    return no(
+      apps2.length === 0 ? "a sandbox session names no GitHub App: it acts as its roles' App (none of its roles has one), else the bot's default App" : `a sandbox session acts as its roles' GitHub App (${apps2.join(", ")}), never another`
+    );
   }
-  if (input.app !== void 0 && input.app !== app) {
-    return no(`a sandbox session acts as its own GitHub App, ${app}`);
-  }
-  return { ok: true, request: { ...request, input: { ...input, repo, app } } };
+  return { ok: true, request: { ...request, input: { ...input, repo } } };
 }
 __name(githubToken, "githubToken");
 function apps(request, context) {
@@ -56382,10 +57648,12 @@ function sandboxRunnerProfile(bot, config, profile, only) {
     frontDesk: profile.frontDesk,
     container: profile.container,
     repos: [...profile.repos],
+    roles: sandboxRoles(config, profile, void 0),
     creators: creatorsOf(config, profile.name).filter((creator) => only === void 0 || creator.id === only).map((creator) => ({
       id: creator.id,
       name: creator.name,
-      repos: [...creator.repos]
+      repos: [...creator.repos],
+      roles: sandboxRoles(config, profile, creator.id)
     })),
     ...only !== void 0 && { creator: only },
     ...profile.model !== void 0 && { model: profile.model },
@@ -57039,6 +58307,13 @@ var UnansweredPeers = class {
       this.#byRecipient.set(fromSessionId, left);
     }
   }
+  /**
+   * Whether `fromSessionId` has a message from `to` it has not answered yet
+   * (sent within the TTL): what it sends `to` now answers it.
+   */
+  waiting(fromSessionId, to) {
+    return this.#fresh(fromSessionId, Date.now()).some((message) => same2(message.sender, to));
+  }
   /** Takes the messages `recipientSessionId` has not answered (sent within the TTL). */
   take(recipientSessionId, now) {
     const list2 = this.#fresh(recipientSessionId, now);
@@ -57063,6 +58338,89 @@ var UnansweredPeers = class {
     );
   }
 };
+
+// src/switchboard/work-attribution.ts
+function workStartOf(event, people) {
+  const person2 = /* @__PURE__ */ __name((ref) => {
+    if (typeof ref?.id !== "number") {
+      return { kind: "unknown" };
+    }
+    if (ref.id === people.ownerId) {
+      return { kind: "person", id: ref.id, access: "owner" };
+    }
+    const given = people.accessOf?.(ref.id) ?? ref.access;
+    const access2 = given === "owner" || given === "dm" || given === "group" || given === "both" ? given : "stranger";
+    return {
+      kind: "person",
+      id: ref.id,
+      access: access2,
+      ...people.isCreator(ref.id) && { creator: true }
+    };
+  }, "person");
+  const sender = /* @__PURE__ */ __name((ref) => ref?.peer === true ? { kind: "trigger", trigger: "peer-bot" } : person2(ref), "sender");
+  const trigger = /* @__PURE__ */ __name((kind) => ({
+    start: { kind: "trigger", trigger: kind }
+  }), "trigger");
+  switch (event.type) {
+    case "message":
+      return { start: sender(event.from) };
+    case "held-messages": {
+      const last = event.messages?.at(-1);
+      return last === void 0 ? void 0 : { start: sender(last.from) };
+    }
+    case "session-message": {
+      if (event.collected !== void 0) {
+        return void 0;
+      }
+      const start = event.attribution ?? { kind: "unknown" };
+      if (event.answers === true || event.replyTo !== void 0) {
+        return { start, keepRequester: true };
+      }
+      return {
+        start,
+        ...event.from.identity !== void 0 && { requester: event.from.identity }
+      };
+    }
+    case "poll-vote":
+      return { start: sender(event.voter) };
+    case "reaction":
+      return event.user === void 0 ? trigger("telegram-event") : { start: sender(event.user) };
+    case "button-press":
+    case "users-shared":
+    case "widget-query":
+      return { start: sender(event.user) };
+    case "app-request":
+    case "command-request":
+      return { start: person2(event.user) };
+    case "welcome-request":
+      return { start: person2(event.joiner) };
+    case "guard-request":
+      return { start: person2(event.applicant) };
+    case "join-request":
+      return { start: sender(event.user) };
+    case "member-change":
+      return { start: sender(event.by ?? event.user) };
+    case "bot-membership":
+    case "topic-watch-event":
+      return event.by === void 0 ? trigger("telegram-event") : { start: person2(event.by) };
+    case "managed-bot":
+      return trigger("telegram-event");
+    case "watch-event": {
+      const watched = event.event;
+      if (watched !== void 0 && isGithubItemEvent(watched)) {
+        return trigger(watched.via === "webhook" ? "github-webhook" : "github-poll");
+      }
+      return trigger("event-source");
+    }
+    case "watch-backlog":
+      return trigger("watch-backlog");
+    case "poll-closed":
+      return trigger("poll-closed");
+    default:
+      return void 0;
+  }
+}
+__name(workStartOf, "workStartOf");
 
 // src/switchboard/server.ts
 var SETUP_MODE_REQUESTS = /* @__PURE__ */ new Set([
@@ -57090,6 +58448,8 @@ __name(offlineReply, "offlineReply");
 var MAX_HELD_IN_MEMORY = 100;
 var ROLE_QUEUE_MAX = 50;
 var ROLE_QUEUE_MAX_AGE_MS = 30 * 6e4;
+var MAX_HANDOFFABLE = 200;
+var HANDOFF_WINDOW_MS = 6e4;
 var LIFECYCLE_NOTICES = /* @__PURE__ */ new Set([
   "attached",
   "reattached",
@@ -57101,6 +58461,7 @@ var NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 var MAX_RUNNER_DRAFTS = 64;
 var MAX_RUNNER_BUTTONS = 256;
 var MAX_CREATED = 1024;
+var MAX_WORK = 1024;
 var BROADCAST_EVENTS = /* @__PURE__ */ new Set([
   "polling-stopped",
   "polling-resumed",
@@ -57114,6 +58475,11 @@ function usersRequestKey(chatId2, requestId) {
   return `users:${chatId2}:${requestId}`;
 }
 __name(usersRequestKey, "usersRequestKey");
+function messageLink(chatId2, messageId) {
+  const id = String(-chatId2);
+  return messageId !== void 0 && chatId2 < 0 && id.startsWith("100") && id.length > 3 ? `https://t.me/c/${id.slice(3)}/${messageId}` : void 0;
+}
+__name(messageLink, "messageLink");
 function createdKey(chatId2, messageId) {
   return `${chatId2}:${messageId}`;
 }
@@ -57147,6 +58513,7 @@ function ownUserName() {
 __name(ownUserName, "ownUserName");
 var OWNER_ONLY_REQUESTS = /* @__PURE__ */ new Set([
   "shutdown",
+  "reload-config",
   "resume-polling",
   "admin",
   "access",
@@ -57290,6 +58657,58 @@ var SwitchboardServer = class {
    * (`sandboxHeldKey`): for the owner's health view.
    */
   #sandboxActivity = /* @__PURE__ */ new Map();
+  /**
+   * The bot's creators and sandbox profiles after a config reload (the same
+   * profiles and sockets; what they allow is read per request).
+   */
+  setSandboxes(sandboxes) {
+    this.#options = { ...this.#options, sandboxes };
+    this.#armGuidanceTimer();
+    void this.#resyncRoles();
+  }
+  /**
+   * The bot's roles after a config reload that changed only what can change
+   * live (a role's `github-app` or `settings`, roles added): sessions get
+   * their guidance again, and sandbox sessions the roles the config gives them.
+   */
+  setRoles(roles2) {
+    this.#options = { ...this.#options, roles: roles2 };
+    this.#armGuidanceTimer();
+    void this.#resyncRoles();
+  }
+  /**
+   * After a reload: each attached sandbox session whose roles (by the config)
+   * changed is told its new ones, and every session with guidance sent gets it
+   * again where it changed.
+   */
+  async #resyncRoles() {
+    for (const session of this.#attachments.attachedAll()) {
+      const held = this.#sandboxHeld(session.sessionId);
+      if (held === void 0) {
+        continue;
+      }
+      const before = this.#roles.get(session.sessionId) ?? [];
+      if (JSON.stringify(before) === JSON.stringify(held)) {
+        continue;
+      }
+      this.#roles.set(session.sessionId, held);
+      this.#write(session.connection, {
+        type: "event",
+        event: {
+          type: "roles",
+          roles: held,
+          held,
+          guidance: this.#guidance(session.sessionId),
+          by: "config"
+        }
+      });
+      await this.#apply(
+        this.#attachments.setCapable(session.sessionId, held.includes(FRONT_DESK_ROLE))
+      );
+      this.#checkCommands();
+    }
+    this.refreshGuidance();
+  }
   /** The sandbox profiles' sockets, while listening. */
   #sandboxServers = /* @__PURE__ */ new Map();
   /** The shared socket, when the bot shares its switchboard. */
@@ -57348,11 +58767,40 @@ var SwitchboardServer = class {
    */
   #deliveredTo = /* @__PURE__ */ new Map();
   /**
+   * Messages routed to each session that its triage may still hand to a role
+   * (`handoff-message`, `delegation.triage.handoff`): not answered in their
+   * chat yet. By session id, then `<chat>:<message id>`; bounded, oldest first.
+   */
+  #handoffable = /* @__PURE__ */ new Map();
+  /**
+   * Hand-offs to an unavailable role whose `unavailable:` has no `answer`:
+   * the session's triage writes the refusal and sends it (`handoff-refusal`),
+   * once. By `<session id>:<chat>:<message id>`. When triage fails, or sends
+   * nothing within {@link HANDOFF_WINDOW_MS} (the timer), the message goes to
+   * the front desk.
+   */
+  #pendingRefusals = /* @__PURE__ */ new Map();
+  /**
    * The latest message handed to each session in each place (`<chat>:<thread>`),
    * for the default reply (docs/messages.md#replies): its id (none when it was
    * ephemeral), when it came, and whether the session posted there since.
    */
   #latestDelivered = /* @__PURE__ */ new Map();
+  /**
+   * What each session works on now, by harness session id
+   * (docs/design/multi-session.md#trust-between-sessions): whom its latest
+   * work was started by, and the session it came from when it was a session
+   * message (replies to its posts go there).
+   */
+  #work = /* @__PURE__ */ new Map();
+  /**
+   * Whom each spawn is for, by the spawn id this switchboard issued, while no
+   * store keeps it (the store's `spawn_work` does): `identity` is the session
+   * it started, once one presented the id.
+   */
+  #spawnWork = /* @__PURE__ */ new Map();
+  /** The session a post was made for (`<chat>:<message>` → identity), while no store keeps it. */
+  #madeFor = /* @__PURE__ */ new Map();
   /** The attribution line of each attributed post (`<chat>:<message>`), so an edit keeps it. */
   #attributed = /* @__PURE__ */ new Map();
   /**
@@ -57734,6 +59182,10 @@ var SwitchboardServer = class {
       clearTimeout(state.timer);
       state.timer = void 0;
     }
+    for (const pending3 of this.#pendingRefusals.values()) {
+      clearTimeout(pending3.timer);
+    }
+    this.#pendingRefusals.clear();
     for (const attached of this.#attachments.attachedAll()) {
       this.#recordEnd(attached.sessionId, "dropped");
     }
@@ -58145,6 +59597,12 @@ var SwitchboardServer = class {
   }
   /** A session answered in a chat: what it got there as the front desk is answered. */
   #answeredIn(sessionId, chatId2) {
+    const handoffable = this.#handoffable.get(sessionId);
+    for (const [key, record3] of handoffable ?? []) {
+      if (record3.message.chat.id === chatId2) {
+        handoffable?.delete(key);
+      }
+    }
     const queue = this.#roleQueue.get(sessionId);
     if (queue === void 0) {
       return;
@@ -58276,9 +59734,9 @@ var SwitchboardServer = class {
     }
   }
   /** Stores an identity's roles (undefined: none set); a store that fails is logged. */
-  #storeRoles(identity, roles, byCommand) {
+  #storeRoles(identity, roles2, byCommand) {
     try {
-      this.#options.sessions?.setRoles?.(identity, roles, byCommand);
+      this.#options.sessions?.setRoles?.(identity, roles2, byCommand);
     } catch (error2) {
       this.#log(`recording a session's roles failed: ${error2.message}`);
     }
@@ -58310,9 +59768,51 @@ var SwitchboardServer = class {
     }
     return { set: kept, byCommand, dropped: undefinedRoles };
   }
-  /** The roles an attached session holds (its default role included). */
+  /**
+   * The roles an attached session holds (its default role included). A sandbox
+   * session holds those its profile and creator give it, by the config alone:
+   * never the default role, never one it set itself.
+   */
   #heldBy(sessionId) {
-    return effectiveRoles(this.#roles.get(sessionId), this.#rolesConfig);
+    return this.#sandboxHeld(sessionId) ?? effectiveRoles(this.#roles.get(sessionId), this.#rolesConfig);
+  }
+  /**
+   * A sandbox session's roles (docs/design/sandboxes.md#roles-in-sandboxes):
+   * its creator's, then its profile's, as far as the bot defines them;
+   * undefined for any other session.
+   */
+  #sandboxHeld(sessionId) {
+    const sandbox = this.#sandboxOf(sessionId);
+    const config = this.#options.sandboxes;
+    if (sandbox === void 0 || config === void 0) {
+      return void 0;
+    }
+    const defined2 = this.#rolesConfig.defined;
+    return sandboxRoles(config, sandbox.profile, sandbox.creator).filter(
+      (role) => defined2.has(role)
+    );
+  }
+  /**
+   * Whether a session may edit the bot's settings (the extensions' settings
+   * API): a role it holds has `settings: true`. A sandbox session holds only
+   * the roles its profile and creator give it in the config, so it has the
+   * right only where the owner gave it such a role explicitly.
+   */
+  settingsRights(sessionId) {
+    const defined2 = this.#rolesConfig.defined;
+    return this.#heldBy(sessionId).some((role) => defined2.get(role)?.settings === true);
+  }
+  /** The GitHub Apps roles are bound to, in their order. */
+  #rolesAppsOf(roles2) {
+    const defined2 = this.#rolesConfig.defined;
+    return [
+      ...new Set(
+        roles2.flatMap((role) => {
+          const app = defined2.get(role)?.githubApp;
+          return app === void 0 ? [] : [app];
+        })
+      )
+    ];
   }
   /**
    * The conditions of an attached session's roles (`require:`, `prefer:`) its latest facts
@@ -58372,7 +59872,7 @@ var SwitchboardServer = class {
    * that can't be read is logged and left out.
    */
   #guidance(sessionId) {
-    const read = this.#options.readInstructions ?? ((file) => readFileSync6(file, "utf8"));
+    const read = this.#options.readInstructions ?? ((file) => readFileSync7(file, "utf8"));
     const guidance = this.#withSandbox(
       sessionId,
       guidanceFor(this.#heldBy(sessionId), this.#rolesConfig, read),
@@ -58419,9 +59919,15 @@ var SwitchboardServer = class {
     const instructions = text8(profile.instructions);
     const creatorInstructions = text8(creator?.instructions);
     const served = creator === void 0 ? [...config.creators.values()].filter((entry) => entry.sandbox === profile.name).map((entry) => ({ id: entry.id, name: entry.name })) : [];
-    const denied = SANDBOX_DENIED_TOOLS.filter(
-      (tool) => !(profile.frontDesk && tool === "mcp__teleclaude__command_answer")
-    );
+    const answersCommands = profile.frontDesk || this.#heldBy(sessionId).length > 0;
+    const extensions = this.#options.extensions;
+    const settingsTools = this.settingsRights(sessionId) ? [] : (extensions?.list().tools ?? []).map((tool) => tool.name).filter((tool) => extensions?.settingsTool?.(tool) === true).map((tool) => `mcp__teleclaude__${tool}`);
+    const denied = [
+      ...SANDBOX_DENIED_TOOLS.filter(
+        (tool) => !(answersCommands && tool === "mcp__teleclaude__command_answer")
+      ),
+      ...settingsTools
+    ];
     return {
       ...guidance,
       tools: {
@@ -58704,12 +60210,12 @@ var SwitchboardServer = class {
       name: this.#sessionName(holder.id, holder.session),
       roles: this.#heldBy(holder.id)
     }));
-    const pick = { role, holders, work };
+    const pick2 = { role, holders, work };
     const chooser = definition.pick;
     let answer2;
     try {
       if (chooser?.route === "triage") {
-        answer2 = await this.#triagePick(pick, chooser.instructions, chooser.model);
+        answer2 = await this.#triagePick(pick2, chooser.instructions, chooser.model);
       } else {
         const run4 = this.#options.runPick;
         if (chooser?.handler === void 0 || run4 === void 0) {
@@ -58717,7 +60223,7 @@ var SwitchboardServer = class {
         }
         answer2 = await run4(chooser.handler, {
           user: user ?? { id: 0, access: "none" },
-          pick
+          pick: pick2
         });
       }
     } catch (error2) {
@@ -58797,9 +60303,11 @@ var SwitchboardServer = class {
    * it may run while that session is mid-turn. Resolves with the holder's
    * name; rejects when no session can run it, or no answer comes in time.
    */
-  #triagePick(pick, instructions, model) {
-    const available = this.#attachments.attachedInOrder().filter((session) => this.#attachments.hasHeadroom(session.sessionId));
-    const runner = available.find((session) => this.#heldBy(session.sessionId).includes(pick.role)) ?? available[0];
+  #triagePick(pick2, instructions, model) {
+    const available = this.#attachments.attachedInOrder().filter((session) => this.#attachments.hasHeadroom(session.sessionId)).filter(
+      (session) => this.#sandboxOf(session.sessionId) === void 0 || this.#heldBy(session.sessionId).includes(pick2.role)
+    );
+    const runner = available.find((session) => this.#heldBy(session.sessionId).includes(pick2.role)) ?? available[0];
     if (runner === void 0) {
       return Promise.reject(new Error("no available session to run the triage"));
     }
@@ -58833,7 +60341,7 @@ var SwitchboardServer = class {
         event: {
           type: "role-pick",
           request,
-          ...pick,
+          ...pick2,
           instructions,
           ...model !== void 0 && { model },
           deadline: Date.now() + waitMs
@@ -58919,7 +60427,7 @@ var SwitchboardServer = class {
    * them. The owner is told once per switch.
    */
   #roleStandIn(role) {
-    const available = this.#attachments.attachedInOrder().filter((session) => this.#attachments.hasHeadroom(session.sessionId));
+    const available = this.#attachments.attachedInOrder().filter((session) => this.#attachments.hasHeadroom(session.sessionId)).filter((session) => this.#sandboxOf(session.sessionId) === void 0);
     const chosen = available.find((session) => this.#heldBy(session.sessionId).length === 0) ?? available[0];
     if (chosen === void 0) {
       this.#roleStandIns.delete(role);
@@ -59049,9 +60557,9 @@ var SwitchboardServer = class {
    * create) can't be routed to: the bot config does not define them, as a
    * config route naming them is refused. Undefined when all are defined.
    */
-  #undefinedRole(roles) {
+  #undefinedRole(roles2) {
     const defined2 = this.#rolesConfig.defined;
-    const missing = [...new Set(roles ?? [])].filter(
+    const missing = [...new Set(roles2 ?? [])].filter(
       (role) => role !== void 0 && !defined2.has(role)
     );
     if (missing.length === 0) {
@@ -59104,6 +60612,10 @@ var SwitchboardServer = class {
       return { status: "undefined", name: target.name, role, defined: [...config.defined.keys()] };
     }
     const sessionId = target.session.sessionId;
+    const sandboxHeld = this.#sandboxHeld(sessionId);
+    if (sandboxHeld !== void 0) {
+      return { status: "sandbox", name: target.name, held: sandboxHeld };
+    }
     const current = this.#heldBy(sessionId);
     if (op === "add" ? current.includes(role) : !current.includes(role)) {
       return { status: op === "add" ? "already" : "not-held", name: target.name, held: current };
@@ -59122,11 +60634,11 @@ var SwitchboardServer = class {
    * the session (by the owner) unless it set them itself, and the front desk
    * follows its eligibility.
    */
-  async #setRoles(sessionId, roles, tell = true) {
-    this.#roles.set(sessionId, roles);
+  async #setRoles(sessionId, roles2, tell = true) {
+    this.#roles.set(sessionId, roles2);
     const identity = this.#identities.get(sessionId)?.id;
     if (identity !== void 0) {
-      this.#storeRoles(identity, roles, true);
+      this.#storeRoles(identity, roles2, true);
     }
     const session = this.#attachments.attachedSession(sessionId);
     if (tell && session !== void 0) {
@@ -59134,17 +60646,19 @@ var SwitchboardServer = class {
         type: "event",
         event: {
           type: "roles",
-          roles,
-          held: effectiveRoles(roles, this.#rolesConfig),
+          roles: roles2,
+          held: effectiveRoles(roles2, this.#rolesConfig),
           guidance: this.#guidance(sessionId),
           by: "owner"
         }
       });
     }
-    await this.#apply(this.#attachments.setCapable(sessionId, this.#frontDeskCapable(roles)));
+    await this.#apply(
+      this.#attachments.setCapable(sessionId, this.#heldBy(sessionId).includes(FRONT_DESK_ROLE))
+    );
     this.#checkCommands();
     if (identity !== void 0) {
-      this.#forgetRoleLeads(identity, effectiveRoles(roles, this.#rolesConfig));
+      this.#forgetRoleLeads(identity, effectiveRoles(roles2, this.#rolesConfig));
     }
     if (session !== void 0) {
       this.#deliverRoleHeld(session);
@@ -59342,9 +60856,9 @@ var SwitchboardServer = class {
   }
   /** Tells `onKept` the kept counts that changed. */
   #tellKept() {
-    const roles = [...this.#keptDirty];
+    const roles2 = [...this.#keptDirty];
     this.#keptDirty.clear();
-    for (const role of roles) {
+    for (const role of roles2) {
       try {
         this.#options.onKept?.(role, this.#keptCount(role));
       } catch (error2) {
@@ -59366,8 +60880,8 @@ var SwitchboardServer = class {
   }
   /** The roles with kept messages and how many (#261, answer 3). */
   keptRoles() {
-    const roles = /* @__PURE__ */ new Set([FRONT_DESK_ROLE, ...this.#rolesConfig.defined.keys()]);
-    return [...roles].map((role) => ({ role, count: this.#keptCount(role) })).filter((kept) => kept.count > 0);
+    const roles2 = /* @__PURE__ */ new Set([FRONT_DESK_ROLE, ...this.#rolesConfig.defined.keys()]);
+    return [...roles2].map((role) => ({ role, count: this.#keptCount(role) })).filter((kept) => kept.count > 0);
   }
   /**
    * The owner hands what is kept for a role to an attached session (#261,
@@ -59925,6 +61439,136 @@ var SwitchboardServer = class {
       post.answersFanOut || answered
     );
   }
+  /** The session an event goes to over a connection: its bridge's or its runner's. */
+  #sessionOfConnection(connection) {
+    return this.#attachments.registration(connection)?.sessionId ?? this.#runnerSession(connection);
+  }
+  /**
+   * Notes what an event delivered to a session does to its work (see #work):
+   * the latest event that starts work says whom it works for
+   * (docs/design/multi-session.md#trust-between-sessions).
+   */
+  #noteWork(connection, event) {
+    let start;
+    try {
+      start = workStartOf(event, {
+        ownerId: this.#options.ownerChatId,
+        ...this.#options.accessOf !== void 0 && { accessOf: this.#options.accessOf },
+        isCreator: /* @__PURE__ */ __name((userId) => this.#options.sandboxes?.creators.has(userId) === true, "isCreator")
+      });
+    } catch (error2) {
+      this.#log(`attributing a ${event.type} event failed: ${error2.message}`);
+      start = { start: { kind: "unknown" } };
+    }
+    if (start === void 0) {
+      return;
+    }
+    const sessionId = this.#sessionOfConnection(connection);
+    if (sessionId === void 0) {
+      return;
+    }
+    const requester = start.keepRequester === true ? this.#work.get(sessionId)?.requester : start.requester;
+    this.#setWork(sessionId, start.start, requester);
+  }
+  /** Records whom a session's current work is for (see #work). */
+  #setWork(sessionId, attribution, requester) {
+    this.#work.delete(sessionId);
+    this.#work.set(sessionId, { attribution, ...requester !== void 0 && { requester } });
+    while (this.#work.size > MAX_WORK) {
+      const oldest = this.#work.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#work.delete(oldest);
+    }
+  }
+  /**
+   * Records whom a spawn is for (docs/design/multi-session.md#trust-between-sessions),
+   * under the id issued for it: the spawned session presents the id when it
+   * attaches, and its work starts with this.
+   */
+  #noteSpawnWork(spawnId, attribution) {
+    const store = this.#options.sessions;
+    if (store?.noteSpawn !== void 0) {
+      try {
+        store.noteSpawn(spawnId, attribution);
+        return;
+      } catch (error2) {
+        this.#log(`recording whom a spawn is for failed: ${error2.message}`);
+      }
+    }
+    this.#spawnWork.set(spawnId, { attribution });
+  }
+  /** Drops spawns' records: discarded by their runner, or never started. */
+  #forgetSpawnWork(spawnIds2) {
+    for (const spawnId of spawnIds2) {
+      this.#spawnWork.delete(spawnId);
+    }
+    try {
+      this.#options.sessions?.forgetSpawns?.(spawnIds2);
+    } catch (error2) {
+      this.#log(`dropping spawns' records failed: ${error2.message}`);
+    }
+  }
+  /**
+   * A session presenting a spawn id on attach: when the id is one this
+   * switchboard issued and nothing has started the session's work yet, its
+   * work starts with whom the spawn is for. The id is only a key: an unknown
+   * one changes nothing.
+   */
+  #takeSpawnWork(sessionId, spawnId, identity) {
+    let found;
+    try {
+      found = this.#options.sessions?.spawnWork?.(spawnId);
+      if (found !== void 0 && identity !== void 0 && found.identity === void 0) {
+        this.#options.sessions?.claimSpawn?.(spawnId, identity);
+      }
+    } catch (error2) {
+      this.#log(`reading whom a spawn is for failed: ${error2.message}`);
+    }
+    if (found === void 0) {
+      found = this.#spawnWork.get(spawnId);
+      if (found !== void 0 && identity !== void 0 && found.identity === void 0) {
+        found.identity = identity;
+      }
+    }
+    if (found === void 0 || this.#work.has(sessionId)) {
+      return;
+    }
+    this.#setWork(sessionId, found.attribution);
+  }
+  /**
+   * What a session message a session sends carries about it: whom its
+   * current work is for (unknown when nothing delivered started it) and the
+   * roles it holds now. Never the sending session's own word.
+   */
+  #senderStamp(sessionId) {
+    return {
+      attribution: this.#work.get(sessionId)?.attribution ?? { kind: "unknown" },
+      senderRoles: this.#heldBy(sessionId)
+    };
+  }
+  /**
+   * A session message as its recipient takes it: instructions or data, by
+   * the recipient's roles' `instructions-from` and the sender's roles and
+   * attribution it carries. One from before attributions (held over an
+   * upgrade) is left as it is: data.
+   */
+  #treated(connection, event) {
+    const { treatment: _treatment, trust: _trust, ...rest } = event;
+    if (event.attribution === void 0) {
+      return rest;
+    }
+    const sessionId = this.#sessionOfConnection(connection);
+    const recipientRoles = sessionId === void 0 ? [] : this.#heldBy(sessionId);
+    const treated = treatmentOf(
+      recipientRoles,
+      event.senderRoles ?? [],
+      event.attribution,
+      this.#rolesConfig
+    );
+    return treated.treatment === "instructions" ? { ...rest, treatment: "instructions", trust: treated.trust } : { ...rest, treatment: "data" };
+  }
   /** Notes where a message was handed to a session (see #deliveredTo). */
   #noteDelivered(connection, event) {
     const messages = event.type === "message" ? [event] : event.type === "held-messages" ? event.messages : [];
@@ -59947,6 +61591,7 @@ var SwitchboardServer = class {
       this.#latestDelivered.set(sessionId, latest);
     }
     for (const message of messages) {
+      this.#noteHandoffable(sessionId, message);
       const place = placeKey(message.chat.id, message.chat.threadId);
       places.add(place);
       latest.delete(place);
@@ -60017,6 +61662,246 @@ var SwitchboardServer = class {
     }
   }
   /** Whether the session was handed a message in a place since it last posted there; forgets it. */
+  /**
+   * Keeps a message routed to a session, so its triage can hand it to a role
+   * until the session answers in that chat. Not a copy of the owner's `@all`,
+   * nor a message with no id.
+   */
+  #noteHandoffable(sessionId, delivered) {
+    if (delivered.messageId === void 0 || delivered.fanOut !== void 0) {
+      return;
+    }
+    const { type: _type, ...message } = delivered;
+    let kept = this.#handoffable.get(sessionId);
+    if (kept === void 0) {
+      kept = /* @__PURE__ */ new Map();
+      this.#handoffable.set(sessionId, kept);
+    }
+    const key = createdKey(message.chat.id, delivered.messageId);
+    kept.delete(key);
+    kept.set(key, { message, at: Date.now() });
+    while (kept.size > MAX_HANDOFFABLE) {
+      const oldest = kept.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      kept.delete(oldest);
+    }
+  }
+  /**
+   * The session's triage hands a message routed to it to a role's holder
+   * (`delegation.triage.handoff`): the message goes on as the person's own,
+   * to the holder the role's dispatch picks, as if routed there from the
+   * chat, marked with who handed it on. Refused (a reason) for a role not
+   * in the bot's `handoff:` map, a message not routed to this session or
+   * answered already (or past {@link HANDOFF_WINDOW_MS}), a session that holds
+   * the role itself, or a role with no holder available: the message then
+   * stays with this session. A role with no holder available and an
+   * `unavailable:` entry takes the message instead: its answer is sent and
+   * the owner warned, as set, and it goes nowhere.
+   */
+  async #handOffMessage(sessionId, chatId2, messageId, role, holder) {
+    const allowed = this.#options.botSettings?.().delegate?.triage?.handoff ?? [];
+    const entry = allowed.find((candidate) => candidate.role === role);
+    if (entry === void 0) {
+      return `${role} is not a role the bot's delegation.triage.handoff names`;
+    }
+    const kept = this.#handoffable.get(sessionId);
+    const key = createdKey(chatId2, messageId);
+    const record3 = kept?.get(key);
+    if (record3 === void 0 || Date.now() - record3.at > HANDOFF_WINDOW_MS) {
+      kept?.delete(key);
+      return `message ${messageId} in chat ${chatId2} was not routed to this session, or it was answered already`;
+    }
+    const from = this.#sessionName(sessionId, this.#attachments.bySession(sessionId));
+    if (this.#heldBy(sessionId).includes(role)) {
+      return `${from} holds ${role} itself`;
+    }
+    const { role: _role, meantFor: _meantFor, ...message } = record3.message;
+    const taken = /* @__PURE__ */ __name(() => {
+      kept?.delete(key);
+      const queue = this.#roleQueue.get(sessionId);
+      if (queue !== void 0) {
+        this.#roleQueue.set(
+          sessionId,
+          queue.filter(
+            (queued) => queued.message.chat.id !== chatId2 || queued.message.messageId !== messageId
+          )
+        );
+      }
+    }, "taken");
+    const unavailable = /* @__PURE__ */ __name(async (why) => {
+      if (entry.unavailable === void 0) {
+        this.#log(
+          `a hand-off from ${from} to ${role} found no available holder (${why}); the message stays with ${from}`
+        );
+        return `no holder of ${role} is available`;
+      }
+      taken();
+      const outcome = await this.#handOffUnavailable(message, role, from, why, entry.unavailable);
+      this.#log(
+        `a hand-off from ${from} to ${role} found no available holder (${why}); message ${messageId} in chat ${chatId2} went nowhere${outcome.answered ? ", answered" : ""}${outcome.ownerWarned ? ", the owner warned" : ""}`
+      );
+      if (outcome.triageAnswers === true) {
+        const pendingKey = `${sessionId}:${key}`;
+        clearTimeout(this.#pendingRefusals.get(pendingKey)?.timer);
+        const timer = setTimeout(() => {
+          if (this.#pendingRefusals.get(pendingKey)?.timer === timer) {
+            this.#pendingRefusals.delete(pendingKey);
+            this.#refusalToFrontDesk(message, role, `${from}'s triage sent no refusal in time`);
+          }
+        }, HANDOFF_WINDOW_MS);
+        timer.unref?.();
+        this.#pendingRefusals.set(pendingKey, { message, role, at: Date.now(), timer });
+      }
+      return { role, to: [], unavailable: outcome };
+    }, "unavailable");
+    const holders = this.#roleHolders(role);
+    if (!holders.some((holder2) => holder2.headroom)) {
+      return unavailable(
+        holders.length === 0 ? "none is attached" : "its holders are out of usage limits"
+      );
+    }
+    const user = {
+      id: message.from.id,
+      ...message.from.name !== void 0 && { name: message.from.name },
+      ...message.from.username !== void 0 && { username: message.from.username },
+      access: message.from.access ?? "none"
+    };
+    const wanted = holder?.trim().toLowerCase();
+    const sticky = wanted === void 0 ? void 0 : holders.find(
+      (candidate) => candidate.headroom && candidate.id !== sessionId && [this.#sessionName(candidate.id, candidate.session), candidate.session.label].some(
+        (name) => name?.toLowerCase() === wanted
+      )
+    )?.session;
+    if (holder !== void 0 && sticky === void 0) {
+      this.#log(
+        `a hand-off from ${from} to ${role} named ${JSON.stringify(holder)}, which is no available holder of ${role}: its dispatch picks`
+      );
+    }
+    const decision = sticky !== void 0 ? { action: "deliver", rule: "target", session: sticky, role } : await this.#pickedRoute(
+      decideRoute({
+        target: this.#routeTarget({ role }, true),
+        offline: /* @__PURE__ */ __name((identity) => this.#offlineRule(identity), "offline"),
+        roleOffline: /* @__PURE__ */ __name((name) => this.#roleOfflineRule(name), "roleOffline")
+      }),
+      pickWorkOfMessage(message),
+      user
+    );
+    if (decision.action !== "deliver" || decision.session === void 0 || decision.meantFor !== void 0 || decision.session.sessionId === sessionId || !this.#heldBy(decision.session.sessionId).includes(role)) {
+      return unavailable("none could take it");
+    }
+    taken();
+    const also = (decision.also ?? []).filter((session) => session.sessionId !== sessionId);
+    await this.#deliverDecided(
+      { ...message, handedOffBy: { role, session: from } },
+      { ...decision, also }
+    );
+    const to = [decision.session, ...also].map(
+      (session) => this.#sessionName(session.sessionId, session)
+    );
+    this.#log(`${from} handed message ${messageId} in chat ${chatId2} to ${role}: ${to.join(", ")}`);
+    return { role, to };
+  }
+  /**
+   * A hand-off to a role with no holder available, whose `unavailable:` is
+   * set: the fixed answer in the person's chat (a reply to their message),
+   * and a warning in the owner's private chat, each as set.
+   */
+  async #handOffUnavailable(message, role, from, why, settings) {
+    const sending = settings.answer === void 0 ? void 0 : await this.#sendRefusal(message, settings.answer, role);
+    const answered = sending === "sent";
+    let ownerWarned = false;
+    if (settings.warnOwner === true) {
+      const sender = [
+        message.from.name,
+        message.from.username === void 0 ? void 0 : `@${message.from.username}`,
+        `id ${message.from.id}`
+      ].filter(Boolean).join(", ");
+      const link = messageLink(message.chat.id, message.messageId);
+      const where = message.chat.id === this.#options.ownerChatId ? "your private chat" : message.chat.type === "private" ? `their private chat (${message.chat.id})` : `${message.chat.title ?? "a group"} (${message.chat.id})`;
+      await this.#notice(
+        "handoff-unavailable",
+        this.#options.ownerChatId,
+        `\u26A0\uFE0F ${from}'s triage handed a message to ${role}, but no holder of ${role} is available: ${why}. From ${sender} in ${where}${message.messageId === void 0 ? "" : `, message ${message.messageId}`}${link === void 0 ? "" : ` (${link})`}. It went to no session${settings.answer === void 0 ? `; ${from}'s triage answers them` : answered ? "; they got the configured answer" : sending === "retrying" ? "; sending them the configured answer is being retried" : "; sending them the configured answer failed"}.`
+      );
+      ownerWarned = true;
+    }
+    return { answered, ownerWarned, ...settings.answer === void 0 && { triageAnswers: true } };
+  }
+  /**
+   * Sends a hand-off's refusal in the person's chat, as a reply to their
+   * message, under the owner's policy for failures (src/switchboard/refusal.ts):
+   * blocked, dropped; their message gone, again without the reply and naming
+   * them; rate limit or network, again with backoff, in the background.
+   * Resolves with the first outcome: `retrying` once it waits to try again.
+   */
+  #sendRefusal(message, text8, role) {
+    const messenger = this.#options.messenger;
+    const ephemeral = message.ephemeral !== void 0 && messenger.sendEphemeral !== void 0;
+    const mention = message.from.username !== void 0 ? `@${message.from.username}` : message.from.name ?? "";
+    return new Promise((resolve2) => {
+      void sendRefusal({
+        ...!ephemeral && message.messageId !== void 0 && { replyTo: message.messageId },
+        send: /* @__PURE__ */ __name(async (attempt) => {
+          const body = attempt.instead ?? text8;
+          if (ephemeral && message.ephemeral !== void 0 && messenger.sendEphemeral !== void 0) {
+            await messenger.sendEphemeral(
+              message.chat.id,
+              body,
+              message.chat.threadId,
+              { toUserId: message.from.id, replyToEphemeral: message.ephemeral.id },
+              "switchboard"
+            );
+            return;
+          }
+          await messenger.send(
+            message.chat.id,
+            attempt.mention && mention !== "" ? `${mention} ${body}` : body,
+            message.chat.threadId,
+            "switchboard",
+            attempt.replyTo === void 0 ? {} : { replyTo: attempt.replyTo, replyStrict: true }
+          );
+        }, "send"),
+        onRetry: /* @__PURE__ */ __name(() => resolve2("retrying"), "onRetry"),
+        log: /* @__PURE__ */ __name((line) => this.#log(`${line} (role ${role}, chat ${message.chat.id})`), "log"),
+        stopped: /* @__PURE__ */ __name(() => this.#closing, "stopped")
+      }).then((outcome) => {
+        if (outcome !== "sent") {
+          this.#log(`a hand-off refusal for ${role} in chat ${message.chat.id}: ${outcome}`);
+        }
+        resolve2(outcome);
+      });
+    });
+  }
+  /**
+   * A hand-off refusal triage did not write (it failed, or sent none in
+   * time): the message goes to the front desk, as a message to it; kept
+   * for it when none can take it now.
+   */
+  #refusalToFrontDesk(message, role, why) {
+    if (this.#closing) {
+      return;
+    }
+    const front = this.#attachments.attached;
+    const frontRole = front === void 0 ? void 0 : this.#frontDeskRole(front);
+    const moved = {
+      ...message,
+      ...frontRole !== void 0 && { role: frontRole }
+    };
+    this.#log(
+      `${why} for ${role} (message ${message.messageId} in chat ${message.chat.id}): it goes to the front desk`
+    );
+    if (front === void 0 || this.#attachments.frontLimited()) {
+      this.#hold(FRONT_DESK_KEPT, moved);
+      return;
+    }
+    this.#write(this.#connectionFor(front, moved), {
+      type: "event",
+      event: { type: "message", ...moved }
+    });
+    this.#queueForRole(front.sessionId, moved);
+  }
   #takeDelivered(sessionId, chatId2, threadId) {
     return this.#deliveredTo.get(sessionId)?.delete(placeKey(chatId2, threadId)) ?? false;
   }
@@ -60069,7 +61954,15 @@ var SwitchboardServer = class {
     if (message.replyTo === void 0 || message.ephemeral !== void 0) {
       return void 0;
     }
-    return this.#madeByTarget(createdKey(message.chat.id, message.replyTo));
+    const key = createdKey(message.chat.id, message.replyTo);
+    let madeFor;
+    try {
+      madeFor = this.#options.sessions?.repliesTo?.(key);
+    } catch (error2) {
+      this.#log(`reading where replies to ${key} go failed: ${error2.message}`);
+    }
+    madeFor ??= this.#madeFor.get(key);
+    return madeFor !== void 0 ? this.#identityTarget(madeFor) : this.#madeByTarget(key);
   }
   /**
    * The session that set the watch a message was delivered for (rule 4): a
@@ -60300,12 +62193,19 @@ var SwitchboardServer = class {
         return void 0;
     }
   }
-  /** Remembers which session made a message or poll, for origin and reply routing. */
+  /**
+   * Remembers which session made a message or poll, for origin and reply
+   * routing, and the session it was working for when that was a session
+   * message's sender: replies to it go there
+   * (docs/design/multi-session.md#trust-between-sessions).
+   */
   #noteCreated(sessionId, keys) {
     const identity = this.#identities.get(sessionId)?.id;
+    const requester = this.#work.get(sessionId)?.requester;
+    const madeFor = requester !== void 0 && requester !== identity ? requester : void 0;
     if (identity !== void 0 && keys.length > 0) {
       try {
-        this.#options.sessions?.noteMade?.(identity, keys);
+        this.#options.sessions?.noteMade?.(identity, keys, void 0, madeFor);
       } catch (error2) {
         this.#log(`recording what session ${sessionId} made failed: ${error2.message}`);
       }
@@ -60313,6 +62213,17 @@ var SwitchboardServer = class {
     for (const key of keys) {
       this.#created.delete(key);
       this.#created.set(key, sessionId);
+      this.#madeFor.delete(key);
+      if (madeFor !== void 0) {
+        this.#madeFor.set(key, madeFor);
+      }
+    }
+    while (this.#madeFor.size > MAX_CREATED) {
+      const oldest = this.#madeFor.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#madeFor.delete(oldest);
     }
     while (this.#created.size > MAX_CREATED) {
       const oldest = this.#created.keys().next().value;
@@ -61026,7 +62937,12 @@ var SwitchboardServer = class {
       ownerTerminal: profile.ownerTerminal || !connected,
       ownerId: this.#options.ownerChatId,
       sendTarget: /* @__PURE__ */ __name((to) => this.#sandboxSendProblem(profile, to), "sendTarget"),
-      madePoll: /* @__PURE__ */ __name((pollId) => this.#created.get(`poll:${pollId}`) === sessionId, "madePoll")
+      madePoll: /* @__PURE__ */ __name((pollId) => this.#created.get(`poll:${pollId}`) === sessionId, "madePoll"),
+      roleApps: this.#rolesAppsOf(sandboxRoles(config, profile, creator)),
+      settings: sandboxRoles(config, profile, creator).some(
+        (role) => this.#rolesConfig.defined.get(role)?.settings === true
+      ),
+      settingsTool: /* @__PURE__ */ __name((tool) => this.#options.extensions?.settingsTool?.(tool) === true, "settingsTool")
     };
     const verdict = sandboxVerdict(request, context);
     if (!verdict.ok) {
@@ -61053,11 +62969,12 @@ var SwitchboardServer = class {
       this.#log(`sandbox ${name}: session ${sessionId} claimed another's identity, not taken`);
     }
     const { id: _dropped, ...rest } = claim ?? {};
-    const roles = profile.frontDesk ? allowed.roles?.filter((role) => role === FRONT_DESK_ROLE) : allowed.roles === void 0 ? void 0 : [];
-    const { roles: _roles, ...withoutRoles } = allowed;
+    const { roles: _roles, rolesSource: _source, ...withoutRoles } = allowed;
     return {
       ...withoutRoles,
-      ...roles !== void 0 && { roles },
+      roles: sandboxRoles(config, profile, creator).filter(
+        (role) => this.#rolesConfig.defined.has(role)
+      ),
       identity: { ...rest, ...presented !== void 0 && { id: presented }, user }
     };
   }
@@ -61274,21 +63191,20 @@ var SwitchboardServer = class {
           );
           return;
         }
-        const app = sandboxGithubApp(config, profile, creator);
-        if (app === void 0) {
-          refuse3(`sandbox ${name} names no GitHub App (github-app)`);
-          return;
-        }
         const hosted = this.#options.extensions;
         const user = sandboxUser(name, creator);
+        const roles2 = sandboxRoles(config, profile, creator).filter(
+          (role) => this.#rolesConfig.defined.has(role)
+        );
         const answer2 = hosted === void 0 ? { text: "this bot has no extensions", error: true } : await hosted.call(
           GITHUB_TOKEN_TOOL,
-          { repo: action.repo, app },
+          { repo: action.repo },
           {
             identity: user,
             name: user,
-            roles: [],
+            roles: roles2,
             owner: false,
+            sandbox: true,
             maySendTo: /* @__PURE__ */ __name(() => false, "maySendTo")
           }
         );
@@ -62019,11 +63935,31 @@ var SwitchboardServer = class {
       case "extensions":
       case "extension-call":
       case "extension-command": {
+        const principal = this.#principalOf(connection);
+        const ownerLevel = principal.kind === "local" || principal.kind === "shared" && this.#isTrusted(principal);
+        const hosted = this.#options.extensions;
         if (!this.#attachments.canSend(sessionId)) {
-          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          const input = request.type === "extension-call" ? request.input : void 0;
+          const named3 = typeof input === "object" && input !== null && typeof input.app === "string";
+          if (request.type === "extension-call" && request.tool === GITHUB_TOKEN_TOOL && ownerLevel && named3 && hosted !== void 0) {
+            const extensionAnswer2 = await hosted.call(request.tool, request.input, {
+              identity: "",
+              roles: [],
+              owner: true,
+              outside: true,
+              maySendTo: /* @__PURE__ */ __name(() => false, "maySendTo")
+            });
+            this.#write(connection, { type: "response", id, ok: true, extensionAnswer: extensionAnswer2 });
+            return;
+          }
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            request.type === "extension-call" && request.tool === GITHUB_TOKEN_TOOL ? "this session is not attached to the bot: outside a session, a GitHub token names its App (--app), from the owner's own account" : "this session is not attached to the bot"
+          );
           return;
         }
-        const hosted = this.#options.extensions;
         if (request.type === "extensions") {
           this.#write(connection, {
             type: "response",
@@ -62034,17 +63970,16 @@ var SwitchboardServer = class {
           return;
         }
         const identity = this.#identityOf(sessionId);
+        const sandbox = this.#sandboxOf(sessionId) !== void 0;
         const caller = {
           identity,
           ...this.#identities.get(sessionId)?.name !== void 0 && {
             name: this.#identities.get(sessionId)?.name
           },
-          roles: this.rolesOf(identity).held,
-          // The owner's own sessions (this OS user's, or a trusted one's): owner-only tools ask.
-          owner: (() => {
-            const principal = this.#principalOf(connection);
-            return principal.kind === "local" || principal.kind === "shared" && this.#isTrusted(principal);
-          })(),
+          roles: this.#heldBy(sessionId),
+          owner: ownerLevel,
+          ...sandbox && { sandbox: true },
+          ...this.settingsRights(sessionId) && { settings: true },
           maySendTo: /* @__PURE__ */ __name((chatId2) => this.#options.canSendTo(chatId2), "maySendTo")
         };
         const extensionAnswer = hosted === void 0 ? { text: "this bot has no extensions", error: true } : request.type === "extension-call" ? await hosted.call(request.tool, request.input, caller) : { text: await hosted.command(request.extension, request.line, caller) };
@@ -62140,14 +64075,17 @@ var SwitchboardServer = class {
           this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
         }
-        const roles = this.#rolesAtAttach(request, identity?.id);
-        if (roles.set === void 0) {
+        if (request.spawn !== void 0) {
+          this.#takeSpawnWork(sessionId, request.spawn, identity?.id);
+        }
+        const roles2 = this.#rolesAtAttach(request, identity?.id);
+        if (roles2.set === void 0) {
           this.#roles.delete(sessionId);
         } else {
-          this.#roles.set(sessionId, roles.set);
+          this.#roles.set(sessionId, roles2.set);
         }
         if (identity !== void 0) {
-          this.#storeRoles(identity.id, roles.set, roles.byCommand);
+          this.#storeRoles(identity.id, roles2.set, roles2.byCommand);
         }
         this.#reportedFacts.set(sessionId, {
           ...request.identity?.facts ?? {},
@@ -62158,7 +64096,7 @@ var SwitchboardServer = class {
           this.#frontBelief.set(sessionId, request.wasFront === true);
           this.#leadBelief.set(sessionId, new Set(request.leads ?? []));
         }
-        const capable = this.#frontDeskCapable(roles.set);
+        const capable = this.#sandboxHeld(sessionId)?.includes(FRONT_DESK_ROLE) ?? this.#frontDeskCapable(roles2.set);
         const result = this.#attachments.attach(sessionId, {
           ...!deliberate && { ifUnattached: true },
           ...takeover && holder !== void 0 && { replacing: holder.sessionId },
@@ -62189,18 +64127,18 @@ var SwitchboardServer = class {
           ...settings !== void 0 && { settings },
           ...identity !== void 0 && { identity },
           roles: {
-            ...roles.set !== void 0 && { set: roles.set },
-            byCommand: roles.byCommand,
+            ...roles2.set !== void 0 && { set: roles2.set },
+            byCommand: roles2.byCommand,
             held: this.#heldBy(sessionId),
             guidance: this.#guidance(sessionId)
           }
         });
         await this.#apply(result.effects);
-        if (roles.dropped.length > 0) {
+        if (roles2.dropped.length > 0) {
           this.#log(
-            `session ${sessionId} held ${roles.dropped.join(", ")}, which the bot config does not define: dropped`
+            `session ${sessionId} held ${roles2.dropped.join(", ")}, which the bot config does not define: dropped`
           );
-          await this.#tellRolesDropped(sessionId, roles.dropped);
+          await this.#tellRolesDropped(sessionId, roles2.dropped);
         }
         if (!deliberate && identity !== void 0 && identity.id === this.#ownerFrontDesk() && this.#attachments.attached?.sessionId !== sessionId) {
           const restored = this.#attachments.makeFront(
@@ -62257,6 +64195,9 @@ var SwitchboardServer = class {
           ...request.models !== void 0 && { models: request.models }
         });
         this.#checkRunnerCommands();
+        if (request.endedSpawns !== void 0) {
+          this.#forgetSpawnWork(request.endedSpawns);
+        }
         if (threadId !== void 0) {
           this.#setTopicStatus(threadId, wrapName, "online");
         }
@@ -62472,7 +64413,8 @@ var SwitchboardServer = class {
         }
         pending3.settle({
           ...request.started !== void 0 && { started: request.started },
-          ...request.error !== void 0 && { error: request.error }
+          ...request.error !== void 0 && { error: request.error },
+          ...request.started === void 0 && { refused: true }
         });
         this.#write(connection, { type: "response", id, ok: true });
         return;
@@ -62561,6 +64503,11 @@ var SwitchboardServer = class {
         if (target !== void 0) {
           try {
             forgotten = this.#options.sessions?.forgetIdentity(target) ?? false;
+            for (const [spawnId, spawn3] of this.#spawnWork) {
+              if (spawn3.identity === target) {
+                this.#spawnWork.delete(spawnId);
+              }
+            }
           } catch (error2) {
             this.#log(`forgetting a session identity failed: ${error2.message}`);
             this.#respond(connection, id, "forget-failed", "could not forget the identity");
@@ -62816,6 +64763,58 @@ var SwitchboardServer = class {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
+      case "handoff-refusal": {
+        const key = `${sessionId}:${createdKey(request.chatId, request.messageId)}`;
+        const pending3 = this.#pendingRefusals.get(key);
+        this.#pendingRefusals.delete(key);
+        clearTimeout(pending3?.timer);
+        if (pending3 === void 0 || Date.now() - pending3.at > HANDOFF_WINDOW_MS) {
+          this.#respond(
+            connection,
+            id,
+            "handoff-failed",
+            `no refusal is due from this session for message ${request.messageId} in chat ${request.chatId}`
+          );
+          return;
+        }
+        if (request.text === void 0) {
+          const from = this.#sessionName(sessionId, this.#attachments.bySession(sessionId));
+          this.#refusalToFrontDesk(
+            pending3.message,
+            pending3.role,
+            `${from}'s triage could not write the refusal`
+          );
+          this.#write(connection, { type: "response", id, ok: true, refusal: "front-desk" });
+          return;
+        }
+        const refusal = await this.#sendRefusal(pending3.message, request.text, pending3.role);
+        this.#write(connection, { type: "response", id, ok: true, refusal });
+        return;
+      }
+      case "handoff-message": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only an attached session hands messages on"
+          );
+          return;
+        }
+        const handed = await this.#handOffMessage(
+          sessionId,
+          request.chatId,
+          request.messageId,
+          request.role,
+          request.holder
+        );
+        if (typeof handed === "string") {
+          this.#respond(connection, id, "handoff-failed", handed);
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true, handedOff: handed });
+        return;
+      }
       case "lead": {
         const identity = this.#identities.get(sessionId)?.id;
         if (!this.#attachments.canSend(sessionId) || identity === void 0) {
@@ -62873,13 +64872,14 @@ var SwitchboardServer = class {
           );
           return;
         }
-        await this.#setRoles(sessionId, kept, false);
+        const set = this.#sandboxHeld(sessionId) ?? kept;
+        await this.#setRoles(sessionId, set, false);
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
           roles: {
-            set: kept,
+            set,
             byCommand: true,
             held: this.#heldBy(sessionId),
             guidance: this.#guidance(sessionId)
@@ -62945,6 +64945,20 @@ var SwitchboardServer = class {
           reason === void 0 ? `Restarting (requested by ${by}).` : `Restarting: ${reason} (requested by ${by}).`
         );
         onShutdown(by, reason);
+        return;
+      }
+      case "reload-config": {
+        const reload = this.#options.reloadConfig;
+        if (reload === void 0) {
+          this.#respond(connection, id, "bad-request", "this switchboard can't reload its config");
+          return;
+        }
+        try {
+          const outcome = await reload();
+          this.#write(connection, { type: "response", id, ok: true, reload: outcome });
+        } catch (error2) {
+          this.#respond(connection, id, "reload-failed", error2);
+        }
         return;
       }
       case "resume-polling": {
@@ -63053,7 +65067,8 @@ var SwitchboardServer = class {
           ...request.unread === true && { unread: true },
           ...request.kept === true && { kept: true },
           ...request.pinned === true && { pinned: true },
-          ...request.tag !== void 0 && { tag: request.tag }
+          ...request.tag !== void 0 && { tag: request.tag },
+          ...request.peek === true && { peek: true }
         };
         try {
           if (request.type === "history-count") {
@@ -64330,7 +66345,12 @@ var SwitchboardServer = class {
     }
     const self = this.#identities.get(sessionId);
     const via = `${self?.name ?? this.#sessionName(sessionId, this.#attachments.attachedSession(sessionId))}, for the owner,`;
-    const result = await this.#carrySpawn(chosen, request.spec, via);
+    const result = await this.#carrySpawn(
+      chosen,
+      request.spec,
+      via,
+      this.#senderStamp(sessionId).attribution
+    );
     if (!result.ok) {
       this.#respond(connection, id, "spawn-failed", result.reason);
       return;
@@ -64346,7 +66366,7 @@ var SwitchboardServer = class {
     if (!chosen.ok) {
       return chosen;
     }
-    return this.#carrySpawn(chosen.runner, spec, "the owner");
+    return this.#carrySpawn(chosen.runner, spec, "the owner", this.#ownerWork());
   }
   #ownerSpawnRunner(here) {
     const runners = this.#spawnRunners();
@@ -64367,6 +66387,10 @@ var SwitchboardServer = class {
       ok: false,
       reason: runners.length === 0 ? "no runner runs on this bot: only a runner (teleclaude) spawns sessions" : `more than one runner runs (${runners.map((runner) => runner.name).join(", ")}); send /spawn in the topic of the session whose runner should start it`
     };
+  }
+  /** The owner's own work: /spawn and the spawn form are theirs only. */
+  #ownerWork() {
+    return { kind: "person", id: this.#options.ownerChatId, access: "owner" };
   }
   /** Who a connection is, for the channel's peers: its proven user and host, and owner or not. */
   #peerFacts(connection) {
@@ -64470,7 +66494,7 @@ var SwitchboardServer = class {
     if (chosen === void 0) {
       return { ok: false, reason: "that runner is not attached any more", gone: true };
     }
-    return this.#carrySpawn(chosen, spec, "the owner");
+    return this.#carrySpawn(chosen, spec, "the owner", this.#ownerWork());
   }
   /** This host's name: runners on it are on "this machine" in the spawn form. */
   get spawnHost() {
@@ -64496,9 +66520,9 @@ var SwitchboardServer = class {
    * Carries a spawn to the runner chosen for it and waits for its answer. A
    * spawn is the owner's act (docs/design/spawning.md), whether they asked
    * with /spawn or a session asked for them: `via` only names who carried it,
-   * for the log.
+   * for the log. `attribution` is whom the spawned session's work is for.
    */
-  async #carrySpawn(target, spec, via) {
+  async #carrySpawn(target, spec, via, attribution) {
     if (needsSpawnProtocol(spec) && (target.spawnProtocol ?? 1) < SPAWN_EXTENDED_PROTOCOL) {
       return {
         ok: false,
@@ -64520,6 +66544,8 @@ var SwitchboardServer = class {
     }
     const waitMs = this.#options.spawnAnswerMs ?? (folder.kind === "extension" ? SPAWN_EXTENSION_ANSWER_MS : SPAWN_ANSWER_MS);
     const spawnId = `s${randomUUID3().replaceAll("-", "").slice(0, 20)}`;
+    const workId = `w${randomUUID3().replaceAll("-", "")}`;
+    this.#noteSpawnWork(workId, attribution);
     const answer2 = await new Promise((resolve2) => {
       const timer = setTimeout(() => {
         if (this.#spawnRequests.delete(spawnId)) {
@@ -64539,9 +66565,18 @@ var SwitchboardServer = class {
       });
       this.#write(target.connection, {
         type: "event",
-        event: { type: "spawn", request: spawnId, spec, deadline: Date.now() + waitMs }
+        event: {
+          type: "spawn",
+          request: spawnId,
+          spec,
+          deadline: Date.now() + waitMs,
+          spawnId: workId
+        }
       });
     });
+    if (answer2.started === void 0 && answer2.refused === true) {
+      this.#forgetSpawnWork([workId]);
+    }
     if (answer2.started === void 0) {
       return { ok: false, reason: answer2.error ?? "the runner started nothing" };
     }
@@ -64612,12 +66647,15 @@ var SwitchboardServer = class {
     if (handOff === null) {
       return;
     }
+    const answers = this.#unanswered.waiting(sessionId, found.target);
     const event = {
       type: "session-message",
       from: this.#peerSender(sessionId, connection),
       text: request.text,
       sentAt: Date.now(),
-      ...handOff
+      ...handOff,
+      ...this.#senderStamp(sessionId),
+      ...answers && { answers: true }
     };
     const outcome = this.#deliverToPeer(connection, id, found.target, event, request.hold, fail);
     if (outcome === void 0) {
@@ -65027,12 +67065,14 @@ var SwitchboardServer = class {
       );
       result.line += ` The ${role} role collects its answers: you get them as one message${deadline === void 0 ? "" : ", at the deadline at the latest"}.`;
     }
+    const stamp = this.#senderStamp(sessionId);
     const eventFor = /* @__PURE__ */ __name((recipient) => ({
       type: "session-message",
       from: sender,
       text: request.text,
       sentAt,
       ...handOff,
+      ...stamp,
       multicast: {
         id: multicastId,
         target,
@@ -65144,7 +67184,9 @@ var SwitchboardServer = class {
       text: request.text,
       sentAt: Date.now(),
       ...handOff,
+      ...this.#senderStamp(sessionId),
       replyTo,
+      answers: true,
       ...late && { late: true }
     };
     this.#deliverToPeer(
@@ -65981,6 +68023,10 @@ var SwitchboardServer = class {
   }
   #write(connection, message) {
     if (message.type === "event") {
+      if (message.event.type === "session-message") {
+        message = { ...message, event: this.#treated(connection, message.event) };
+      }
+      this.#noteWork(connection, message.event);
       this.#noteDelivered(connection, message.event);
       this.#options.telemetry?.sessionEvent(message.event.type, true);
       message = { ...message, event: this.#withRoleInstructions(connection, message.event) };
@@ -65996,21 +68042,21 @@ var SwitchboardServer = class {
    * handed over. The role's tool rules stay its holders' own.
    */
   #withRoleInstructions(connection, event) {
-    const roles = /* @__PURE__ */ new Set();
+    const roles2 = /* @__PURE__ */ new Set();
     if (event.asRole !== void 0) {
-      roles.add(event.asRole);
+      roles2.add(event.asRole);
     }
     if (event.type === "message" && event.role !== void 0) {
-      roles.add(event.role);
+      roles2.add(event.role);
     }
     if (event.type === "held-messages") {
       for (const message of event.messages) {
         if (message.role !== void 0) {
-          roles.add(message.role);
+          roles2.add(message.role);
         }
       }
     }
-    if (roles.size === 0) {
+    if (roles2.size === 0) {
       return event;
     }
     const sessionId = this.#attachments.registration(connection)?.sessionId ?? [...this.#runners].find(([, runner]) => runner.connection === connection)?.[0];
@@ -66018,9 +68064,9 @@ var SwitchboardServer = class {
       return event;
     }
     const held = this.#heldBy(sessionId);
-    const read = this.#options.readInstructions ?? ((file) => readFileSync6(file, "utf8"));
+    const read = this.#options.readInstructions ?? ((file) => readFileSync7(file, "utf8"));
     const given = {};
-    for (const role of roles) {
+    for (const role of roles2) {
       if (held.includes(role)) {
         continue;
       }
@@ -67127,7 +69173,7 @@ The runner offers it no more.`, rows: [] };
     const folder = values2.folder;
     const icon = folder.kind === "root" ? "\u{1F4C1}" : folder.kind === "same" ? "\u{1F517}" : folder.kind === "path" ? "\u270D\uFE0F" : "\u{1F33F}";
     const lifetime = lifetimeOf2(state);
-    const roles = rolesOf(state);
+    const roles2 = rolesOf(state);
     const message = values2.message;
     const ownModel = options?.model.name;
     const sessionLock = protocol < SPAWN_RESUME_PROTOCOL ? "This runner is older: it starts fresh conversations only." : existingFolder(state) === void 0 ? "A new folder has no earlier conversations: it starts fresh." : void 0;
@@ -67150,7 +69196,7 @@ The runner offers it no more.`, rows: [] };
       },
       {
         button: "\u{1F3AD} Roles",
-        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles.length === 0 ? "none" : roles.map(code).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
+        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles2.length === 0 ? "none" : roles2.map(code).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
         open: { id: "roles", page: 0 }
       },
       {
@@ -67665,7 +69711,7 @@ var StatusBoard = class {
 };
 
 // src/switchboard/stickers.ts
-import { createHash as createHash7, randomBytes as randomBytes19 } from "node:crypto";
+import { createHash as createHash8, randomBytes as randomBytes19 } from "node:crypto";
 import { lstat as lstat8, mkdtemp as mkdtemp3, readFile as readFile10, rm as rm10, stat as stat11, writeFile as writeFile3 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
 import path24 from "node:path";
@@ -68714,7 +70760,7 @@ var StickerService = class {
         height = png.height;
         extension = "png";
       }
-      const name = `sticker-${createHash7("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
+      const name = `sticker-${createHash8("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
       const destination = path24.join(dir, name);
       if ((await lstat8(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
@@ -70197,16 +72243,16 @@ function upgradeToIdentities(db, makeId) {
 }
 __name(upgradeToIdentities, "upgradeToIdentities");
 function toRoles(row) {
-  let roles = [];
+  let roles2 = [];
   try {
     const parsed = JSON.parse(row.roles);
     if (Array.isArray(parsed)) {
-      roles = parsed.filter((role) => typeof role === "string");
+      roles2 = parsed.filter((role) => typeof role === "string");
     }
   } catch {
-    roles = [];
+    roles2 = [];
   }
-  return { roles, byCommand: row.roles_by_command === 1 };
+  return { roles: roles2, byCommand: row.roles_by_command === 1 };
 }
 __name(toRoles, "toRoles");
 var KEPT_SESSIONS = 50;
@@ -70290,7 +72336,14 @@ var SessionStore = class {
   #heldCount;
   #noteMade;
   #madeBy;
+  #repliesTo;
   #forgetMade;
+  #forgetRepliesTo;
+  #noteSpawn;
+  #spawnWork;
+  #claimSpawn;
+  #forgetSpawn;
+  #forgetSpawnsOf;
   #pruneMade;
   #hold;
   #trimHeld;
@@ -70389,11 +72442,27 @@ var SessionStore = class {
     );
     this.#heldCount = db.prepare("SELECT COUNT(*) AS count FROM held_messages WHERE identity = ?");
     this.#noteMade = db.prepare(`
-      INSERT INTO made_by (key, identity, made_at) VALUES (?, ?, ?)
-      ON CONFLICT (key) DO UPDATE SET identity = excluded.identity, made_at = excluded.made_at
+      INSERT INTO made_by (key, identity, made_at, replies_to) VALUES (?, ?, ?, ?)
+      ON CONFLICT (key) DO UPDATE SET identity = excluded.identity, made_at = excluded.made_at,
+        replies_to = excluded.replies_to
     `);
     this.#madeBy = db.prepare("SELECT identity FROM made_by WHERE key = ?");
+    this.#repliesTo = db.prepare(
+      "SELECT COALESCE(replies_to, identity) AS identity FROM made_by WHERE key = ?"
+    );
     this.#forgetMade = db.prepare("DELETE FROM made_by WHERE identity = ?");
+    this.#forgetRepliesTo = db.prepare("UPDATE made_by SET replies_to = NULL WHERE replies_to = ?");
+    this.#noteSpawn = db.prepare(`
+      INSERT INTO spawn_work (spawn, attribution, issued_at) VALUES (?, ?, ?)
+      ON CONFLICT (spawn) DO UPDATE SET attribution = excluded.attribution,
+        issued_at = excluded.issued_at, identity = NULL
+    `);
+    this.#spawnWork = db.prepare("SELECT attribution, identity FROM spawn_work WHERE spawn = ?");
+    this.#claimSpawn = db.prepare(
+      "UPDATE spawn_work SET identity = ? WHERE spawn = ? AND identity IS NULL"
+    );
+    this.#forgetSpawn = db.prepare("DELETE FROM spawn_work WHERE spawn = ?");
+    this.#forgetSpawnsOf = db.prepare("DELETE FROM spawn_work WHERE identity = ?");
     this.#pruneMade = db.prepare("DELETE FROM made_by WHERE made_at < ?");
     this.#hold = db.prepare(
       "INSERT INTO held_messages (identity, message, held_at) VALUES (?, ?, ?)"
@@ -70417,16 +72486,59 @@ var SessionStore = class {
     this.#forgetHeld.run(identity);
     return rows.map((row) => row.message);
   }
-  /** Records that the session under `identity` made these (`chat:message`, `poll:<id>`). */
-  noteMade(identity, keys, at = Date.now()) {
+  /**
+   * Records that the session under `identity` made these (`chat:message`,
+   * `poll:<id>`). `repliesTo`: the identity of the session it was working
+   * for (a session message's sender), where replies to them go.
+   */
+  noteMade(identity, keys, at = Date.now(), repliesTo) {
     for (const key of keys) {
-      this.#noteMade.run(key, identity, at);
+      this.#noteMade.run(key, identity, at, repliesTo ?? null);
     }
   }
   /** The identity that made a message or poll, if recorded. */
   madeBy(key) {
     const row = this.#madeBy.get(key);
     return row?.identity;
+  }
+  /**
+   * The identity a reply to a message goes to, if recorded: the session the
+   * one that made it was working for, else the one that made it.
+   */
+  repliesTo(key) {
+    const row = this.#repliesTo.get(key);
+    return row?.identity;
+  }
+  /** Records whom a spawn is for, by the id the switchboard issued it. */
+  noteSpawn(spawn3, attribution, at = Date.now()) {
+    this.#noteSpawn.run(spawn3, JSON.stringify(attribution), at);
+  }
+  /** Whom a spawn is for, and the identity of the session it started once one presented it. */
+  spawnWork(spawn3) {
+    const row = this.#spawnWork.get(spawn3);
+    if (row === void 0) {
+      return void 0;
+    }
+    let stored;
+    try {
+      stored = JSON.parse(row.attribution);
+    } catch {
+      stored = void 0;
+    }
+    return {
+      attribution: parseWorkAttribution(stored),
+      ...row.identity !== null && { identity: row.identity }
+    };
+  }
+  /** The identity of the session a spawn started, the first time one presents it. */
+  claimSpawn(spawn3, identity) {
+    this.#claimSpawn.run(identity, spawn3);
+  }
+  /** Drops spawns' records: they were discarded, or never started. */
+  forgetSpawns(spawns) {
+    for (const spawn3 of spawns) {
+      this.#forgetSpawn.run(spawn3);
+    }
   }
   /** Forgets what was made before `before` (ms since epoch), with the bot's message retention. */
   pruneMadeBefore(before) {
@@ -70532,10 +72644,10 @@ var SessionStore = class {
    * Sets an identity's roles (undefined: none set); `byCommand` when a
    * person's command set them, not the session's launch (`--role`).
    */
-  setRoles(id, roles, byCommand) {
+  setRoles(id, roles2, byCommand) {
     this.#setRoles.run(
-      roles === void 0 ? null : JSON.stringify(roles),
-      roles === void 0 ? null : byCommand ? 1 : 0,
+      roles2 === void 0 ? null : JSON.stringify(roles2),
+      roles2 === void 0 ? null : byCommand ? 1 : 0,
       id
     );
   }
@@ -70593,6 +72705,8 @@ var SessionStore = class {
   forgetIdentity(id) {
     this.#clearSettings.run(id);
     this.#forgetMade.run(id);
+    this.#forgetRepliesTo.run(id);
+    this.#forgetSpawnsOf.run(id);
     this.#forgetHeld.run(id);
     this.#forgetLeads.run(id);
     this.#forgetRoleWarnings.run(id);
@@ -71758,7 +73872,16 @@ function storePath(bot, dir = dataDir()) {
   return path25.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 58;
+var SCHEMA_VERSION = 60;
+var SPAWN_WORK_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS spawn_work (
+    spawn TEXT PRIMARY KEY,
+    attribution TEXT NOT NULL,
+    identity TEXT,
+    issued_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS spawn_work_identity ON spawn_work (identity);
+`;
 var LEGACY_GITHUB_USERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS github_users (
     user_id            INTEGER PRIMARY KEY,
@@ -72109,6 +74232,8 @@ var MessageStore = class _MessageStore {
   dialogs;
   /** The people who opened their private chat with the bot (sandboxes' creators). */
   privateChats;
+  /** The notes of restarts asked for, until the next switchboard delivers them. */
+  restartNotes;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -72138,6 +74263,7 @@ var MessageStore = class _MessageStore {
     this.budgetAlerts = new BudgetAlertStore(db);
     this.dialogs = new DialogStore(db);
     this.privateChats = new PrivateChatStore(db);
+    this.restartNotes = new RestartNoteStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -72215,6 +74341,16 @@ var MessageStore = class _MessageStore {
     if (version < 58) {
       db.exec(PRIVATE_CHATS_SCHEMA);
       db.exec(PRIVATE_CHATS_BACKFILL);
+    }
+    if (version < 59) {
+      db.exec(RESTART_NOTES_SCHEMA);
+    }
+    if (version < 60) {
+      const columns = db.prepare("PRAGMA table_info(made_by)").all();
+      if (!columns.some((column) => column.name === "replies_to")) {
+        db.exec("ALTER TABLE made_by ADD COLUMN replies_to TEXT");
+      }
+      db.exec(SPAWN_WORK_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -76420,12 +78556,12 @@ async function startSwitchboard(deps) {
     recordSent({ chatId: chatId2, threadId: thread, messageIds, text: text8, by });
     return messageIds;
   }, "sendWithKeyboard");
-  const allowPick = /* @__PURE__ */ __name(async (message, pick) => {
+  const allowPick = /* @__PURE__ */ __name(async (message, pick2) => {
     const ids = userRequests.open(
       message.chat.id,
-      pick.buttons.map((button) => ({ kind: "allow", grant: button.grant }))
+      pick2.buttons.map((button) => ({ kind: "allow", grant: button.grant }))
     );
-    const buttons = pick.buttons.map(
+    const buttons = pick2.buttons.map(
       (button, index) => requestUsersButton(ids[index], {
         button: button.text,
         bots: button.grant === "peer",
@@ -76435,7 +78571,7 @@ async function startSwitchboard(deps) {
     try {
       await sendWithKeyboard(
         message.chat.id,
-        pick.text,
+        pick2.text,
         threadOf(message),
         "switchboard",
         requestUsersKeyboard(buttons)
@@ -76569,7 +78705,8 @@ async function startSwitchboard(deps) {
         threadId,
         replyMarkup: keyboard,
         silent: extras?.silent,
-        replyTo: extras?.replyTo
+        replyTo: extras?.replyTo,
+        ...extras?.replyStrict === true && { replyStrict: true }
       })
     );
     recordSent({ chatId: chatId2, threadId, messageIds, text: text8, by });
@@ -77235,6 +79372,12 @@ async function startSwitchboard(deps) {
           `The bot config does not define ${change.role}. It defines ${change.defined.join(", ")}.`
         );
         return;
+      case "sandbox":
+        await answerIn(
+          message,
+          `${change.name} is a sandbox session: it holds the roles its profile and creator give it in the config (roles:), now ${rolesText(change.held)}. Change them there, then /teleclaude reload.`
+        );
+        return;
       case "already":
         await answerIn(message, `${change.name} holds ${name} already.`);
         return;
@@ -77605,9 +79748,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
     if (decision.command === "allow" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
-      const pick = allowPicker(decision.args, message, recent);
-      if (pick !== void 0) {
-        await allowPick(message, pick);
+      const pick2 = allowPicker(decision.args, message, recent);
+      if (pick2 !== void 0) {
+        await allowPick(message, pick2);
         return;
       }
     }
@@ -79017,7 +81160,105 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const restartOwnSwitchboard = /* @__PURE__ */ __name(async (_name, reason) => {
     await restartSwitchboard(botPaths(bot.fileKey), { sessionId: "the owner", reason });
   }, "restartOwnSwitchboard");
+  const restartWithNotice = /* @__PURE__ */ __name(async (requester, reason, notice) => {
+    const by = requester.kind === "owner" ? "the owner" : requester.kind === "command" ? `/${requester.name}` : requester.name;
+    const id = store.restartNotes.add(requester, reason, notice, now());
+    events.info("restart.noted", "a restart that reports back was asked for", {
+      requester: by
+    });
+    try {
+      await (deps.restartBot ?? restartOwnSwitchboard)(bot.name, `${by}: ${reason}`);
+    } catch (error2) {
+      store.restartNotes.drop(id);
+      throw error2;
+    }
+  }, "restartWithNotice");
+  let liveRoles = bot.roles ?? DEFAULT_ROLES;
+  const reloader = new ConfigReloader({
+    current: bot,
+    load: deps.reloadBotConfig ?? (async () => {
+      const config = await loadConfig(deps.configFile ?? defaultConfigPath());
+      const invalid = invalidBotError(config, bot.name);
+      if (invalid !== void 0) {
+        throw invalid;
+      }
+      const found = config.bots.get(bot.name);
+      if (found === void 0) {
+        throw new ConfigError(`the config has no bot ${bot.name} any more`);
+      }
+      return found;
+    }),
+    parts: [
+      {
+        keys: ["extensions"],
+        check: /* @__PURE__ */ __name((next) => extensions.checkSections(next.extensions ?? []), "check"),
+        apply: /* @__PURE__ */ __name((next) => extensions.applySections(next.extensions ?? []), "apply")
+      },
+      {
+        keys: ["roles"],
+        apply: /* @__PURE__ */ __name(async (next, current) => {
+          const before = current.roles ?? DEFAULT_ROLES;
+          const after = next.roles ?? DEFAULT_ROLES;
+          const core = /* @__PURE__ */ __name((role) => {
+            if (role === void 0) {
+              return void 0;
+            }
+            const {
+              settings: _settings,
+              githubApp: _app,
+              instructionsFrom: _instructionsFrom,
+              ...rest
+            } = role;
+            return rest;
+          }, "core");
+          const live = before.default === after.default && sameValue(before.instructions, after.instructions) && [...before.defined].every(
+            ([name, role]) => after.defined.has(name) && sameValue(core(role), core(after.defined.get(name)))
+          );
+          if (!live) {
+            return {
+              applied: [],
+              restart: [
+                "roles (a role removed, or changed beyond its settings, github-app and instructions-from, or the default role or the bot-wide instructions)"
+              ]
+            };
+          }
+          server.setRoles(after);
+          liveRoles = after;
+          return { applied: ["roles"], restart: [] };
+        }, "apply")
+      },
+      {
+        keys: ["sandboxes"],
+        apply: /* @__PURE__ */ __name(async (next, current) => {
+          const sockets = /* @__PURE__ */ __name((config) => [...config.sandboxes?.profiles.values() ?? []].map(
+            (profile) => `${profile.name} ${sandboxSocketPath(bot.fileKey, profile, path28.dirname(deps.socketPath))}`
+          ).sort().join("\n"), "sockets");
+          if (current.sandboxes === void 0 || next.sandboxes === void 0 || sockets(current) !== sockets(next)) {
+            return {
+              applied: [],
+              restart: [
+                "sandboxes (profiles added, removed or moved, or sandboxes turned on or off)"
+              ]
+            };
+          }
+          server.setSandboxes(next.sandboxes);
+          store.setConfiguredAccess(
+            [...next.sandboxes.creators.values()].map(({ id, name }) => ({ id, name })),
+            now()
+          );
+          return { applied: ["sandboxes"], restart: [] };
+        }, "apply")
+      }
+    ],
+    log: /* @__PURE__ */ __name((event, text8, attributes) => events.info(event, text8, attributes), "log")
+  });
   const configSection = ENVIRONMENT_SECTIONS.find(([, env]) => env === bot.environment)?.[0];
+  const settingsEditor = bot.managedBy === void 0 && configSection !== void 0 ? new SettingsEditor({
+    configFile: deps.configFile ?? defaultConfigPath(),
+    section: [configSection, bot.configName],
+    bot: bot.name,
+    log: /* @__PURE__ */ __name((line) => events.info("settings.edited", line, {}), "log")
+  }) : void 0;
   const extensions = new ExtensionHost({
     bot: {
       name: bot.name,
@@ -79064,16 +81305,32 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       list: /* @__PURE__ */ __name(() => (apps2?.live() ?? []).map(extensionAppInfo), "list")
     }, "apps"),
     // Extensions' forms (sdk.forms), on the same engine and wiring as /spawn.
-    forms: /* @__PURE__ */ __name((_extension, definition) => {
-      const engine = forms.add(new FormEngine(definition, formPort));
+    forms: /* @__PURE__ */ __name((extension, definition) => {
+      const engine = forms.add(
+        new FormEngine(definition, {
+          ...formPort,
+          // A form's restart reports back to its extension.
+          restart: /* @__PURE__ */ __name((reason, notice) => restartWithNotice({ kind: "extension", name: extension }, reason, notice), "restart")
+        })
+      );
       return {
         open: /* @__PURE__ */ __name((params) => engine.open({ chatId: params.chatId, threadId: params.threadId, input: params.input }), "open")
       };
     }, "forms"),
     // The owner pressed an extension's restart button (a GitHub App it created, say).
-    restart: /* @__PURE__ */ __name(async (extension, reason) => {
-      await (deps.restartBot ?? restartOwnSwitchboard)(bot.name, `${extension}: ${reason}`);
-    }, "restart"),
+    restart: /* @__PURE__ */ __name((extension, reason, notice) => restartWithNotice({ kind: "extension", name: extension }, reason, {
+      ...notice,
+      chatId: notice.chatId ?? bot.ownerId
+    }), "restart"),
+    reloadConfig: /* @__PURE__ */ __name(() => reloader.reload(), "reloadConfig"),
+    roles: /* @__PURE__ */ __name(() => [...liveRoles.defined].map(([name, role]) => ({
+      name,
+      settings: role.settings === true,
+      ...role.githubApp !== void 0 && { githubApp: role.githubApp }
+    })), "roles"),
+    ...settingsEditor !== void 0 && {
+      editSettings: /* @__PURE__ */ __name((edits, check) => settingsEditor.edit(edits, check), "editSettings")
+    },
     events: events.child("extensions"),
     // The channel to runner parts and the helpers: there once the server and the commands are.
     runners: /* @__PURE__ */ __name(() => {
@@ -79540,7 +81797,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     endDialog: /* @__PURE__ */ __name((id) => {
       dialogs.end(id);
     }, "endDialog"),
-    log: log2
+    log: log2,
+    restart: /* @__PURE__ */ __name((reason, notice) => restartWithNotice({ kind: "owner" }, reason, notice), "restart")
   };
   const forms = new FormRegistry();
   const spawnForms = new FormEngine(
@@ -79592,6 +81850,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     events: events.child("commands"),
     now,
     host: {
+      restart: /* @__PURE__ */ __name((command, reason, notice) => restartWithNotice({ kind: "command", name: command }, reason, notice), "restart"),
+      reloadConfig: /* @__PURE__ */ __name(() => reloader.reload(), "reloadConfig"),
       send: /* @__PURE__ */ __name(async (target, text8, options) => {
         if (options.ephemeral === true && target.chatId < 0) {
           const sent = await sendStyled(target.chatId, text8, target.threadId, target.by, options, {
@@ -79776,6 +82036,40 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     });
     dialogTurns.set(id, turn);
   }, "inTurn");
+  const runRestarted = /* @__PURE__ */ __name(async (command, restarted) => {
+    const spec = commands().get(command)?.code;
+    if (spec === void 0) {
+      return false;
+    }
+    const outcome = await codeCommands.run(
+      command,
+      spec,
+      {
+        kind: "restarted",
+        args: "",
+        chat: { id: restarted.chatId, type: restarted.chatId > 0 ? "private" : "supergroup" },
+        ...restarted.threadId !== void 0 && { thread: restarted.threadId },
+        user: { id: bot.ownerId, access: "owner" },
+        restarted: {
+          ...restarted.data !== void 0 && { data: restarted.data },
+          version: restarted.version,
+          reason: restarted.reason,
+          ...restarted.messageId !== void 0 && { message: restarted.messageId }
+        }
+      },
+      {
+        chatId: restarted.chatId,
+        threadId: restarted.threadId,
+        userId: bot.ownerId,
+        replyToEphemeral: void 0
+      },
+      { system: true }
+    );
+    if (!outcome.ok) {
+      throw new Error(`the restarted run of /${command} was refused: ${outcome.refused}`);
+    }
+    return true;
+  }, "runRestarted");
   const runDialogEnd = /* @__PURE__ */ __name((dialog, reason) => {
     events.info("commands.dialog_ended", `a dialogue of /${dialog.command} ended`, {
       command: dialog.command,
@@ -80152,6 +82446,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         (message) => message.fromBot !== void 0 || message.from.id === 0 ? message : { ...message, from: { ...message.from, access: accessOf(message.from.id) } }
       )
     };
+    if (query.peek === true) {
+      return page2;
+    }
     const unread = page2.messages.filter((message) => message.unread === true).map((m) => m.id);
     for (const messageId of store.markRead(query.chatId, unread)) {
       await setReaction(query.chatId, messageId, READ_REACTION, true);
@@ -80374,6 +82671,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   store.sessions.dropOpen();
   let budgetAlertConfigured = bot.budgetAlert === true;
   const server = new SwitchboardServer({
+    reloadConfig: /* @__PURE__ */ __name(() => reloader.reload(), "reloadConfig"),
     ...bot.sandboxes !== void 0 && {
       sandboxes: bot.sandboxes,
       botName: bot.name,
@@ -80454,7 +82752,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         extensions: (bot.extensions ?? []).map((section) => section.name)
       }), "list"),
       call: /* @__PURE__ */ __name((tool, input, caller) => extensions.callTool(tool, input, caller), "call"),
-      command: /* @__PURE__ */ __name((extension, line, caller) => extensions.runSessionCommand(extension, line, caller), "command")
+      command: /* @__PURE__ */ __name((extension, line, caller) => extensions.runSessionCommand(extension, line, caller), "command"),
+      settingsTool: /* @__PURE__ */ __name((tool) => extensions.settingsTool(tool), "settingsTool")
     },
     bots: /* @__PURE__ */ __name((ask) => handleBotsRequest(managed, ask), "bots"),
     inline: /* @__PURE__ */ __name(async (action, placeholder) => {
@@ -80533,6 +82832,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       unsubscribe: /* @__PURE__ */ __name((chatId2, messageId) => store.unsubscribeReactions(chatId2, messageId), "unsubscribe")
     },
     ownerChatId: bot.ownerId,
+    accessOf,
     fanOuts: store.fanOuts,
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: /* @__PURE__ */ __name((chatId2) => store.knownGroups().find((group) => group.id === chatId2)?.title, "groupTitle"),
@@ -80881,6 +83181,21 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }
   await webhooks?.start();
   statusBoard?.start(`Switchboard started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
+  deliverRestartNotes({
+    notes: store.restartNotes,
+    version: buildLabel(build),
+    now,
+    edit: /* @__PURE__ */ __name((chatId2, messageId, html) => formPort.edit(chatId2, messageId, { html }), "edit"),
+    send: /* @__PURE__ */ __name(async (chatId2, threadId, html) => {
+      await formSend(chatId2, threadId, { html });
+    }, "send"),
+    notify: /* @__PURE__ */ __name(async (requester, restarted) => requester.kind === "extension" ? extensions.restarted(requester.name, restarted) : requester.kind === "command" ? runRestarted(requester.name, restarted) : false, "notify"),
+    log: /* @__PURE__ */ __name((event, text8, attributes) => events.info(event, text8, attributes), "log")
+  }).catch((error2) => {
+    events.warn("restart.delivery_failed", "restart notes could not be delivered", {
+      error: error2.message
+    });
+  });
   membership.backfill(store.groupsWithoutMembership()).catch((error2) => {
     log2(`learning group memberships failed: ${error2.message}`);
   });
@@ -80958,7 +83273,7 @@ var log = logger.line;
 function pluginVersion() {
   try {
     const manifest = fileURLToPath4(new URL("../.claude-plugin/plugin.json", import.meta.url));
-    const version = JSON.parse(readFileSync7(manifest, "utf8")).version;
+    const version = JSON.parse(readFileSync8(manifest, "utf8")).version;
     return typeof version === "string" ? version : "unknown";
   } catch {
     return "unknown";
@@ -81101,7 +83416,7 @@ async function main() {
     });
     let scope3;
     try {
-      scope3 = ownScope(readFileSync7("/proc/self/cgroup", "utf8"));
+      scope3 = ownScope(readFileSync8("/proc/self/cgroup", "utf8"));
     } catch {
       scope3 = void 0;
     }

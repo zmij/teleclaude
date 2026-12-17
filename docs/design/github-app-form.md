@@ -35,8 +35,10 @@ Goals:
   the early check can't know.
 - **Finished setup:** the App installed on the right repositories, the config updated and the
   switchboard restarted, each a button rather than a manual step.
-- **Sandboxes:** an App for a sandbox profile or a creator, written into the profile or the
-  creator's entry, with its repositories.
+- **Roles:** an App for a role (sandboxes included, through the roles their profiles and creators
+  give them), written as the role's `github-app`, a new role added when needed. (It was first built
+  for sandbox profiles and creators; Apps moved to roles, so that the same binding serves every
+  session holding the role.)
 
 Non-goals:
 
@@ -60,34 +62,39 @@ The engine comes with `/spawn` (spawning step 3). Briefly, what this form uses:
 
 ## The fields
 
-| Field        | Default                                                          | Picker                                                                             |
-| ------------ | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Name         | a suggestion: `<bot>-sessions`, or `<bot>-<profile>[-<creator>]` | typed, with up to three suggestions as buttons; checked ([below](#the-name-check)) |
-| Owner        | the owner's account                                              | the account, or one of the organizations of the bot's configured repositories      |
-| Purpose      | `sessions`                                                       | the presets as toggles: `sessions`, `read`, `sign-in`; at least one                |
-| For          | the bot                                                          | the bot, a sandbox profile, or one of a profile's creators                         |
-| Repositories | from "For": the bot's `repos`, or the profile's (and creator's)  | toggles from the bot's and profiles' repositories, paged; or typed (`owner/name`)  |
-| Webhook      | on when the bot's listener has a public URL, else off (locked)   | on / off                                                                           |
-| Sign-in apps | none; shown only when `sign-in` is on                            | the bot's Mini Apps, as toggles                                                    |
-| Mode         | the best that can work: exposed, local or manual                 | the modes that can work here; the others locked, with why                          |
+| Field        | Default                                                        | Picker                                                                             |
+| ------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Name         | a suggestion: `<bot>-sessions`, or `<bot>-<role>`              | typed, with up to three suggestions as buttons; checked ([below](#the-name-check)) |
+| Owner        | the owner's account                                            | the account, or one of the organizations of the bot's configured repositories      |
+| Purpose      | `sessions`                                                     | the presets as toggles: `sessions`, `read`, `sign-in`; at least one                |
+| For          | the bot                                                        | the bot, a role the bot defines, or a new role's name (typed)                      |
+| Repositories | the bot's `repos`                                              | toggles from the bot's and profiles' repositories, paged; or typed (`owner/name`)  |
+| Webhook      | on when the bot's listener has a public URL, else off (locked) | on / off                                                                           |
+| Sign-in apps | none; shown only when `sign-in` is on                          | the bot's Mini Apps, as toggles                                                    |
+| Mode         | the best that can work: exposed, local or manual               | the modes that can work here; the others locked, with why                          |
 
 Sandboxes use the `sessions` preset like any other session: no preset of their own. Their limits
 come from the switchboard's sandbox rules and from the repositories the App is installed on, not
 from the App's permissions.
 
-### For: the bot, a profile or a creator
+### For: the bot or a role
 
-- **The bot:** the App goes into the bot's `extensions.github.apps`, as today.
-- **A sandbox profile:** it also becomes the profile's `github-app`.
-- **A creator:** it becomes the creator's `github-app`.
+Apps are bound to roles, never to sandbox profiles or creators: a sandbox session holds the roles
+its profile and creator give it ([Sandboxes](sandboxes.md#roles-in-sandboxes)), and acts as their
+App.
+
+- **The bot:** the App goes into the bot's `extensions.github.apps`, unbound: sessions whose roles
+  have no App get the bot's default (the first of its Apps installed on the repository).
+- **A role:** it also becomes the role's `github-app`. A role the bot doesn't define yet (typed with
+  "✍️ New role", or `for:<role>`) is added to `roles:` with `dispatch: first-available`, in the file
+  that holds `roles:` (the bot's section, or its settings file).
 
 In every case the App's entry is in `extensions.github.apps` (the switchboard mints its tokens
 there); "For" only adds the binding.
 
-**Repositories follow.** With a profile or a creator chosen, the repositories picked are written to
-the profile's `repos` (or the creator's `repos`), as well as to the bot's `extensions.github.repos`.
-Repositories already there are kept: picking adds, and unpicking one that is already configured
-asks before removing it from the config.
+**Repositories** go to the bot's `extensions.github.repos`; the sandbox profiles' and creators'
+repositories are offered as choices. Repositories already there are kept: picking adds, and
+unpicking one that is already configured asks before removing it from the config.
 
 ### The name check
 
@@ -112,7 +119,7 @@ public); a failing call shows "couldn't check" on the field, which doesn't block
 
 ### Arguments
 
-`/github_app <name> [preset ...] [org:<org>] [mode:<mode>] [apps:<id>,...] [for:<profile>[/<creator>]] [repo:<owner/name> ...]`
+`/github_app <name> [preset ...] [org:<org>] [mode:<mode>] [apps:<id>,...] [for:<role>] [repo:<owner/name> ...]`
 fills the fields. It goes straight to GitHub when every field is clear: a name that passed the
 check, and everything else at its default or given. Otherwise it opens the form pre-filled, the
 unclear field marked. A plain `/github_app` opens the form.
@@ -165,8 +172,10 @@ One progress message, edited as the flow goes:
    named.
 5. **Config written,** with a backup, comments kept, as today: the App, "For"'s binding and the
    repositories.
-6. **Restart to load it,** with a button that restarts the switchboard (the owner's `restart`). When
-   the bot's config can be reloaded without a restart, this step is dropped.
+6. **Loaded,** by the core's config reload: the new App is in use without a restart. When the
+   reload says something needs a restart, a Restart button does it and the message ends with
+   "Restarted ✓".
+7. **Checked,** read-only: the App, its installations and the repositories it reaches.
 
 Every step that fails says what failed and what is left for the owner to do by hand. The form can
 be opened again from the progress message, with the values it had.
@@ -174,7 +183,7 @@ be opened again from the progress message, with the values it had.
 ## Tools and CLI
 
 `github_app_create` and `teleclaude github-app create` keep their arguments, and take the new ones
-(`for`, `repos`). They run the same name check and the same steps after creation; the tool answers
+(`for`: a role's name; `repos`). They run the same name check and the same steps after creation; the tool answers
 with the flow's id, and `flow` reports its progress. Nothing about secrets changes: neither says
 more than the App's name, id, key path and install link.
 
@@ -188,7 +197,7 @@ more than the App's name, id, key path and install link.
    - the install button with repositories pre-selected;
    - noticing the installation;
    - the config written with "For"'s binding and the repositories;
-   - the restart button.
+   - the reload, or the restart button where a reload can't load it.
 3. **The tool and CLI:** the same, with `for` and `repos`.
 
 ## As built
@@ -205,11 +214,23 @@ more than the App's name, id, key path and install link.
 - **Owner candidates** are the organizations the owner's sign-in may read and the owners of every
   configured repository (the bot's, the profiles' and the creators'); those GitHub says are users
   are locked.
-- **Removing a repository** takes it out of the target's own list only: the bot's
-  `extensions.github.repos` for the bot, the profile's or creator's `repos` otherwise.
+- **Removing a repository** takes it out of the bot's `extensions.github.repos`.
+- **No restart, as a rule:** once the config is written, the extension asks the core to reload it
+  (`bot.reloadConfig()`, [Configuration](../configuration.md#reloading-the-config)). The GitHub
+  extension takes the new App, the repositories and the webhook secret live, and a role's
+  `github-app` (a new role too). The Restart button is shown only when the reload says the App
+  can't be loaded without one (the extension's access was off before, the roles changed beyond
+  their Apps, or the reload failed), with the reason. Pressed, it uses the
+  [restart that reports back](extensions.md#a-restart-that-reports-back): the message reads
+  "Restarting the switchboard…", then "✅ Restarted ✓ (teleclaude <version>)".
+- **Checks, read-only,** shown under "Checks" as ✅ or ❌ lines with GitHub's reason: the App as
+  GitHub knows it (`GET /app` with the App's JWT: id, slug and owner match), where it is installed
+  (`GET /app/installations`), the repositories each installation reaches (an installation token and
+  `GET /installation/repositories`) against those asked for, and, when it loaded live, that the bot
+  mints a session token with it. They run after creation, on each installation webhook event and
+  when Done is pressed. Nothing in them writes.
 - **The installation webhook** only reaches the bot when the delivery is signed with the bot's
-  webhook secret: a new App's own secret is loaded after the restart. Done (`GET /app/installations`
-  with the App's JWT) works either way.
+  webhook secret; a new App's own secret is loaded with the reload. Done works either way.
 
 ## Open questions
 

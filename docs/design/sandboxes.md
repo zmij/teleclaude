@@ -165,21 +165,49 @@ kind of message, but no new rule:
 
 The switchboard enforces every limit below on the link, per request.
 
-| Area                           | Sandbox session                                                                                                                                                  |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Send, edit, react, poll, media | only in the profile's chats, and its creator's DM                                                                                                                |
-| History, contacts, topics      | only the profile's chats; contacts lists only that chat's members                                                                                                |
-| Download, transcribe           | only messages in those chats                                                                                                                                     |
-| `session_send`                 | only to the front desk and the sandboxes its profile `talks-to` (its own profile's by default); to the owner only through escalation                             |
-| Apps                           | publish, with `sandbox` isolation forced, access no wider than the profile's chats and creators; a quota of apps and size per profile                            |
-| GitHub                         | tokens only for the profile's repositories (its shared ones and its creator's), from its App alone, never the bot's configured token                             |
-| Spawn                          | none                                                                                                                                                             |
-| Owner-only and admin           | none: access, config, roles, restart, logs, doctor, manage_group, manage_members, welcome, guard, delegate settings for other sessions, inline handlers, custody |
-| Watches                        | tag and topic watches in its chats; no GitHub or event-source watches outside its repositories                                                                   |
-| Forwarding                     | only between its chats                                                                                                                                           |
+| Area                           | Sandbox session                                                                                                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Send, edit, react, poll, media | only in the profile's chats, and its creator's DM                                                                                                                                    |
+| History, contacts, topics      | only the profile's chats; contacts lists only that chat's members                                                                                                                    |
+| Download, transcribe           | only messages in those chats                                                                                                                                                         |
+| `session_send`                 | only to the front desk and the sandboxes its profile `talks-to` (its own profile's by default); to the owner only through escalation                                                 |
+| Apps                           | publish, with `sandbox` isolation forced, access no wider than the profile's chats and creators; a quota of apps and size per profile                                                |
+| GitHub                         | tokens only for the profile's repositories (its shared ones and its creator's), as its roles' App (else the bot's default App), never another, never the bot's configured token      |
+| Spawn                          | none                                                                                                                                                                                 |
+| Roles                          | the ones its creator and profile give it ([below](#roles-in-sandboxes)): their work, instructions and tool rules; it sets none, leads none                                           |
+| Settings                       | the extensions' settings tools only through a role with `settings: true` its config gives it                                                                                         |
+| Owner-only and admin           | none: access, config, roles of its own choosing, restart, logs, doctor, manage_group, manage_members, welcome, guard, delegate settings for other sessions, inline handlers, custody |
+| Watches                        | tag and topic watches in its chats; no GitHub or event-source watches outside its repositories                                                                                       |
+| Forwarding                     | only between its chats                                                                                                                                                               |
 
 The plugin hides the tools a sandbox link can't use, so the model isn't tempted. That's only for
 convenience: the refusal is the switchboard's.
+
+### Roles in sandboxes
+
+A sandbox session holds real roles: the ones its creator's `roles:` and its profile's `roles:`
+give it in the config (the creator's first, then the profile's), and `front-desk` on a front-desk
+profile. They must be roles the bot defines; `generic` and `front-desk` can't be given there. The
+bot's default role is never a sandbox's. The switchboard imposes them when the session attaches,
+whatever the plugin says, and again when a reload changes them; the session can't change them, and
+the owner's `/role` on it says to change the config instead.
+
+- **Dispatch:** work routed to a role reaches its sandbox holders as any holder's. A sandbox never
+  stands in for a role it doesn't hold, and a pick by triage only names it for roles it holds.
+- **Instructions and tool rules:** its roles' come with the bot-wide, profile and creator
+  instructions, and its roles' `tools:` rules apply.
+- **Shown:** `sessions` and `/teleclaude status` list the roles it holds.
+- **The other limits stay:** its chats, peers, repositories, no spawn, no owner-level requests.
+  It may answer its roles' pick and command requests (`role-pick-answer`, `command-answer`), but
+  takes no lead (`lead`).
+- **GitHub:** a role's `github-app` is the App its tokens are minted with (the first of its roles'
+  Apps installed on the repository, else the bot's default App), for the sandbox's repositories
+  only. It may name no other App, and never gets the bot's configured token. The runner's `token`
+  action (cloning) mints the same way. `github-app:` on profiles and creators is refused, with a
+  message pointing to roles.
+- **Settings:** a role with `settings: true` gives it the extensions' settings tools (the GitHub
+  extension's binding tools). It has that right only through a role the owner named for it in its
+  profile's or creator's `roles:`.
 
 ### Instructions
 
@@ -219,8 +247,9 @@ The built-in part says:
   The switchboard hands a sandbox session tokens only for those. The runner clones them into the
   sandbox's volume at spawn, and the session gets full git: branches, commits, pushes and pull
   requests in those repositories.
-- **An App per creator** (`creators.<id>.github-app`), or one per profile: the owner creates them
-  with `/github_app`, as today, and installs each only on the repositories it needs. Commits and
+- **An App per role:** a creator or a profile is given a role (`roles:`), and the role is bound
+  to an App (`roles.<role>.github-app`). The owner creates them with `/github_app` ("For" a role,
+  a new one included) and installs each only on the repositories it needs. Commits and
   pull requests then show who did what, without GitHub accounts for the creators.
 - `teleclaude git-credential` in the container goes over the sandbox link, so no key or long-lived
   token is ever inside the container.
@@ -289,15 +318,18 @@ telegram:
           sandbox: playground,
           instructions-file: ~/.config/teleclaude/creators/alice.md,
         }
-      2002: { name: Bob, sandbox: playground, repos: [me/bob-stuff], github-app: bob-bot }
+      2002: { name: Bob, sandbox: playground, repos: [me/bob-stuff], roles: [bob] }
       2003: { name: Carol, sandbox: playground }
+    roles:
+      bob: { dispatch: first-available, github-app: bob-bot }
+      player: { dispatch: all, github-app: playground-bot }
     sandboxes:
       playground:
         per: creator # or profile: one shared session
         chats: [-1001234567890] # where its sessions may read, post and be reached
         instructions-file: ~/.config/teleclaude/sandboxes/playground.md
         repos: [me/shared-projects] # shared; per-creator ones are on the creator
-        github-app: playground-bot # default App for the profile's sessions
+        roles: [player] # roles its sessions hold, with their creator's
         talks-to: [playground] # default: its own profile; the front desk always
         owner-terminal: true # a topic per sandbox session in the owner's DM; default false
         plan: main # one of the owner's custody plans this profile may use
@@ -355,7 +387,7 @@ workspace: /workspace # a folder per creator under it
   init reports a model `models` refuses; creators have no `/model`. The plan's token is in the
   container, so this binds the runner, not a hostile program beside it.
 - **Repositories:** cloned with a token the switchboard mints for that repository alone (the
-  creator's App, else the profile's), then git is pointed at `teleclaude git-credential`, which asks
+  App of the session's roles, else the bot's default), then git is pointed at `teleclaude git-credential`, which asks
   as the session. Commits carry the creator's name and `<profile>-<id>@sandbox.invalid`.
 - **Over ssh,** `relay --sandbox` takes the link as the profile without `auth-remote`.
 - **A refused model** is reported by the runner (`sandbox-runner` `model-refused`); the
