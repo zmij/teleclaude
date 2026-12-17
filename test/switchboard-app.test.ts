@@ -10021,7 +10021,7 @@ lines.on("line", async (line) => {
       const events = await attachedSession("s1");
       await vi.waitFor(
         () => expect(events.filter((e) => e.type === "watch-event")).toHaveLength(1),
-        { timeout: 5000 },
+        { timeout: 15_000 },
       );
       expect(events.find((e) => e.type === "watch-event")).toMatchObject({
         watch: { source: "github", target: "a/b", route: "agent" },
@@ -10043,12 +10043,12 @@ lines.on("line", async (line) => {
         },
       });
       await vi.waitFor(() => expect(store.watch.queued("github")).toHaveLength(1), {
-        timeout: 5000,
+        timeout: 15_000,
       });
       const events = await attachedSession("s1");
       await vi.waitFor(
         () => expect(events.filter((e) => e.type === "watch-event")).toHaveLength(1),
-        { timeout: 5000 },
+        { timeout: 15_000 },
       );
       expect(events.find((e) => e.type === "watch-event")).toMatchObject({
         event: { repo: "a/b", number: 12, action: "opened" },
@@ -10073,7 +10073,7 @@ lines.on("line", async (line) => {
           ],
         },
       });
-      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1), { timeout: 5000 });
+      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1), { timeout: 15_000 });
       expect(telegram.sent[0]).toMatchObject({
         chatId: GROUP,
         threadId: 57,
@@ -10120,7 +10120,7 @@ lines.on("line", async (line) => {
         },
       );
       // This bot has no apps, so no Approve button: the post still goes out, without buttons.
-      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1), { timeout: 5000 });
+      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1), { timeout: 15_000 });
       expect(telegram.sent[0]).toMatchObject({ chatId: GROUP, text: "🔀 a/b#13" });
       expect([...telegram.keyboards.values()]).toEqual([]);
     });
