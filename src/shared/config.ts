@@ -1604,6 +1604,14 @@ function parseConfigBody(
             ),
           size: parseSize,
           socket: (value, at) => parseSocketPath(value, at),
+          roleProblem: (role) =>
+            parsedRoles?.defined.has(role) === true
+              ? undefined
+              : `${role} is not a role the bot defines (${where}.roles${
+                  parsedRoles === undefined
+                    ? " defines none"
+                    : `: ${[...parsedRoles.defined.keys()].join(", ")}`
+                })`,
         });
         checkCreatorDms(sandboxes, dms, where);
         const parsedBot: BotConfig = {
@@ -4552,6 +4560,8 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
         "require",
         "prefer",
         "response",
+        "settings",
+        "github-app",
       ],
       at,
     );
@@ -4608,6 +4618,20 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
     };
     const require = conditions("require");
     const prefer = conditions("prefer");
+    const settings = fields.settings;
+    if (settings !== undefined && settings !== null && typeof settings !== "boolean") {
+      throw new ConfigError(`${at}.settings must be true or false`);
+    }
+    const githubApp = fields["github-app"];
+    if (
+      githubApp !== undefined &&
+      githubApp !== null &&
+      (typeof githubApp !== "string" || !ROLE_GITHUB_APP.test(githubApp.trim()))
+    ) {
+      throw new ConfigError(
+        `${at}.github-app must name one of the bot's GitHub Apps (extensions.github.apps)`,
+      );
+    }
     defined.set(name, {
       dispatch: dispatch as RoleDispatch,
       ...(require !== undefined && { require }),
@@ -4617,6 +4641,8 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
       ...(pick !== undefined && { pick }),
       ...(instructions !== undefined && { instructions }),
       ...(tools !== undefined && { tools }),
+      ...(settings === true && { settings: true }),
+      ...(typeof githubApp === "string" && { githubApp: githubApp.trim() }),
     });
   }
   const fallback = map.default ?? GENERIC_ROLE;
@@ -4685,6 +4711,9 @@ function parseRoleTools(value: unknown, where: string): RoleTools {
   };
   return { allow: rules("allow"), deny: rules("deny") };
 }
+
+/** A role's `github-app`: an App's name as `extensions.github.apps` writes it. */
+const ROLE_GITHUB_APP = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /** A permission rule: a tool name (letters, digits, _, -, ., and * as a wildcard), with an optional `(specifier)`. */
 const TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;

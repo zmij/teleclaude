@@ -11,10 +11,9 @@
  *   is read and checked again: if it doesn't load, the backup goes back.
  *
  * With the App go what the `/github_app` form chose (docs/design/github-app-form.md):
- * "For"'s binding (a sandbox profile's or a creator's `github-app`) and the
- * repositories, added to `extensions.github.repos` and to the profile's or
- * creator's `repos`. `creators:` and `sandboxes:` may be in the bot's
- * settings file: they are edited in the file that holds them.
+ * "For"'s binding (a role's `github-app`, the role added to `roles:` when it
+ * is new) and the repositories, added to `extensions.github.repos`. `roles:`
+ * may be in the bot's settings file: it is edited in the file that holds it.
  *
  * The entry names files, never secrets; nothing here logs or returns one.
  */
@@ -65,24 +64,27 @@ export interface AddAppInput {
   now?: () => number;
   /** Reads the file back after writing it (tests make it fail). */
   readBack?: (file: string) => Promise<string>;
-  /** Whom the App is for: the bot (nothing more), a sandbox profile or a creator. */
+  /** Whom the App is for: the bot (nothing more), or a role, whose `github-app` it becomes. */
   binding?: AppBinding;
-  /** Repositories (owner/name) added to `extensions.github.repos` and the binding's `repos`. */
+  /** Repositories (owner/name) added to `extensions.github.repos`. */
   repos?: readonly string[];
-  /** Configured repositories the owner chose to remove from both. */
+  /** Configured repositories the owner chose to remove from it. */
   removeRepos?: readonly string[];
 }
 
-/** Whom an App is made for (the form's "For"). */
-export type AppBinding =
-  | { kind: "bot" }
-  | { kind: "profile"; profile: string }
-  | { kind: "creator"; creator: number };
+/**
+ * Whom an App is made for (the form's "For"): the bot, or a role (one the bot
+ * defines, or a new one, added to `roles:` with `dispatch: first-available`).
+ */
+export type AppBinding = { kind: "bot" } | { kind: "role"; role: string; create?: boolean };
+
+/** The dispatch a role the form (or a settings tool) adds gets. */
+export const NEW_ROLE_DISPATCH = "first-available";
 
 export interface AddAppResult {
   /** The copy of the file as it was. */
   backup: string;
-  /** The settings file's backup, when it was edited too (creators: or sandboxes: there). */
+  /** The settings file's backup, when it was edited too (roles: there). */
   settingsBackup?: string;
   /** Whether `webhooks.github.secret-file` was set to the App's secret. */
   webhookSecret: "set" | "kept" | "none";
@@ -133,8 +135,10 @@ export interface BotSetup {
   apps: string[];
   /** `extensions.github.repos`, lower-case. */
   repos: string[];
-  profiles: { name: string; repos: string[]; githubApp?: string }[];
-  creators: { id: number; name: string; sandbox: string; repos: string[]; githubApp?: string }[];
+  /** The roles `roles:` defines (not `default`), with the App each is bound to. */
+  roles: { name: string; githubApp?: string }[];
+  /** The sandbox profiles' and creators' repositories, lower-case: offered as choices. */
+  sandboxRepos: string[];
 }
 
 /** Reads what the form needs from the bot's section and its settings file. */
@@ -157,9 +161,11 @@ export async function readBotSetup(
   }
   const strings = (value: unknown): string[] =>
     Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-  const app = (value: unknown) => (typeof value === "string" ? { githubApp: value } : {});
+  const roles = isPlain(holder.roles) ? holder.roles : {};
   const profiles = isPlain(holder.sandboxes) ? holder.sandboxes : {};
   const creators = isPlain(holder.creators) ? holder.creators : {};
+  const reposOf = (value: unknown): string[] =>
+    strings(isPlain(value) ? value.repos : undefined).map((repo) => repo.toLowerCase());
   return {
     apps: Array.isArray(github.apps)
       ? github.apps.flatMap((entry) =>
@@ -167,30 +173,15 @@ export async function readBotSetup(
         )
       : [],
     repos: strings(github.repos).map((repo) => repo.toLowerCase()),
-    profiles: Object.entries(profiles).map(([name, value]) => {
-      const profile = isPlain(value) ? value : {};
-      return {
-        name,
-        repos: strings(profile.repos).map((repo) => repo.toLowerCase()),
-        ...app(profile["github-app"]),
-      };
-    }),
-    creators: Object.entries(creators).flatMap(([key, value]) => {
-      const creator = isPlain(value) ? value : {};
-      const id = Number(key);
-      if (!Number.isSafeInteger(id) || typeof creator.sandbox !== "string") {
-        return [];
-      }
-      return [
-        {
-          id,
-          name: typeof creator.name === "string" ? creator.name : key,
-          sandbox: creator.sandbox,
-          repos: strings(creator.repos).map((repo) => repo.toLowerCase()),
-          ...app(creator["github-app"]),
-        },
-      ];
-    }),
+    roles: Object.entries(roles)
+      .filter(([name]) => name !== "default")
+      .map(([name, value]) => {
+        const app = isPlain(value) ? value["github-app"] : undefined;
+        return { name, ...(typeof app === "string" && { githubApp: app }) };
+      }),
+    sandboxRepos: [
+      ...new Set([...Object.values(profiles), ...Object.values(creators)].flatMap(reposOf)),
+    ],
   };
 }
 
@@ -296,20 +287,6 @@ function isNullScalar(node: unknown): boolean {
   return isScalar(node) && node.value === null;
 }
 
-/** The key a creator is written under (a number, or a quoted id). */
-function creatorKey(creators: unknown, id: number): unknown {
-  if (!isMap(creators)) {
-    return undefined;
-  }
-  for (const pair of (creators as YAMLMap).items) {
-    const key = isScalar(pair.key) ? pair.key.value : pair.key;
-    if (Number(key) === id) {
-      return key;
-    }
-  }
-  return undefined;
-}
-
 /**
  * Adds the App's entry, with "For"'s binding and the repositories; throws a
  * ConfigEditError when it can't (every file as it was).
@@ -354,72 +331,39 @@ export async function addGithubApp(input: AddAppInput): Promise<AddAppResult> {
   }
   const add = input.repos ?? [];
   const remove = input.removeRepos ?? [];
-  // Removing takes a repository out of the target's own list: the bot's, or the binding's.
-  const binding = input.binding ?? { kind: "bot" };
-  if (add.length > 0 || (remove.length > 0 && binding.kind === "bot")) {
-    editRepos(doc, [...access, "repos"], add, binding.kind === "bot" ? remove : []);
+  if (add.length > 0 || remove.length > 0) {
+    editRepos(doc, [...access, "repos"], add, remove);
   }
   const edits: FileEdit[] = [{ file, ...config, text: "" }];
-  if (binding.kind !== "bot") {
-    const key = binding.kind === "profile" ? "sandboxes" : "creators";
-    // The key's file: the bot's section, or its settings file when that holds it.
+  const binding = input.binding ?? { kind: "bot" };
+  if (binding.kind === "role") {
+    // roles: is in the bot's section, or its settings file when that holds it (else made here).
     const bot = doc.getIn(section, true);
     let target: { edit: FileEdit; base: unknown[] } = {
       edit: edits[0] as FileEdit,
       base: [...section],
     };
-    if (!isMap(bot) || !(bot as YAMLMap).has(key)) {
-      const settings = isMap(bot)
-        ? botSettingsFile((bot as YAMLMap).toJSON(), section.join("."), file)
-        : undefined;
-      if (settings === undefined) {
-        throw new ConfigEditError(`${section.join(".")} has no ${key}:`);
+    if (isMap(bot) && !(bot as YAMLMap).has("roles")) {
+      const settings = botSettingsFile((bot as YAMLMap).toJSON(), section.join("."), file);
+      if (settings !== undefined) {
+        const read = await readConfigDocument(settings);
+        if (isMap(read.doc.contents) && (read.doc.contents as YAMLMap).has("roles")) {
+          const edit: FileEdit = { file: settings, ...read, text: "" };
+          edits.push(edit);
+          target = { edit, base: [] };
+        }
       }
-      const read = await readConfigDocument(settings);
-      if (!isMap(read.doc.contents) || !(read.doc.contents as YAMLMap).has(key)) {
-        throw new ConfigEditError(`${section.join(".")} has no ${key}: (nor ${settings})`);
-      }
-      const edit: FileEdit = { file: settings, ...read, text: "" };
-      edits.push(edit);
-      target = { edit, base: [] };
     }
     const holder = target.edit.doc;
-    let at: unknown[];
-    if (binding.kind === "profile") {
-      if (
-        !isMap(holder.getIn([...target.base, "sandboxes"], true)) ||
-        !(holder.getIn([...target.base, "sandboxes"], true) as YAMLMap).has(binding.profile)
-      ) {
-        throw new ConfigEditError(`there is no sandbox profile ${binding.profile}`);
+    const at = [...target.base, "roles", binding.role];
+    const existing = holder.getIn(at, true);
+    if (existing === undefined || existing === null || isNullScalar(existing)) {
+      if (binding.create !== true) {
+        throw new ConfigEditError(`the bot defines no role ${binding.role}`);
       }
-      at = [...target.base, "sandboxes", binding.profile];
-    } else {
-      const creatorAt = creatorKey(
-        holder.getIn([...target.base, "creators"], true),
-        binding.creator,
-      );
-      if (creatorAt === undefined) {
-        throw new ConfigEditError(`there is no creator ${binding.creator}`);
-      }
-      at = [...target.base, "creators", creatorAt];
+      holder.setIn(at, holder.createNode({ dispatch: NEW_ROLE_DISPATCH }));
     }
-    const node = mapAt(holder, at);
-    node.set("github-app", entry.name);
-    // A creator's own list leaves out what their profile has already.
-    const sandbox = binding.kind === "creator" ? node.get("sandbox") : undefined;
-    const shared = holder.getIn([...target.base, "sandboxes", sandbox, "repos"]) as unknown;
-    const fromProfile = new Set(
-      typeof sandbox === "string" && isSeq(shared)
-        ? shared.items.flatMap((item) => {
-            const value = isScalar(item) ? item.value : item;
-            return typeof value === "string" ? [value.toLowerCase()] : [];
-          })
-        : [],
-    );
-    const own = add.filter((repo) => !fromProfile.has(repo.toLowerCase()));
-    if (own.length > 0 || remove.length > 0) {
-      editRepos(holder, [...at, "repos"], own, remove);
-    }
+    mapAt(holder, at).set("github-app", entry.name);
   }
   for (const edit of edits) {
     edit.text = documentText(edit.doc);

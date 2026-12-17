@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shared/client.js";
 import { remoteBot, Secret } from "../src/shared/config.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
+import { DEFAULT_ROLES, type RolesConfig } from "../src/shared/roles.js";
 import type { SandboxesConfig, SandboxProfile } from "../src/shared/sandboxes.js";
 import { connectToBot } from "../src/shared/switchboard.js";
 import {
@@ -33,6 +34,16 @@ const DAVE = 3001;
 const GROUP = -100500;
 const OTHER_GROUP = -100900;
 
+/** The bot's roles: Bob's own, bound to his App with settings rights, and the team's dev. */
+const ROLES: RolesConfig = {
+  default: "generic",
+  defined: new Map([
+    ...DEFAULT_ROLES.defined,
+    ["dev", { dispatch: "first-available" }],
+    ["bob", { dispatch: "first-available", githubApp: "bob-bot", settings: true }],
+  ]),
+};
+
 class Recorder implements Messenger {
   readonly sent: { chatId: number; text: string; threadId?: number }[] = [];
   #next = 100;
@@ -49,7 +60,6 @@ function playground(extra: Partial<SandboxProfile> = {}): SandboxProfile {
     chats: [GROUP],
     instructions: { text: "Make games." },
     repos: ["me/shared"],
-    githubApp: "playground-bot",
     talksTo: ["playground"],
     ownerTerminal: false,
     frontDesk: false,
@@ -99,7 +109,14 @@ describe("sandbox links", () => {
   const open: SwitchboardConnection[] = [];
   /** The plans the fake custodian was asked for, and the GitHub extension's calls. */
   let plansAsked: string[];
-  let tokenCalls: { tool: string; input: unknown; identity: string; owner?: boolean }[];
+  let tokenCalls: {
+    tool: string;
+    input: unknown;
+    identity: string;
+    owner?: boolean;
+    roles?: readonly string[];
+    sandbox?: boolean;
+  }[];
 
   async function start(
     config: SandboxesConfig = sandboxes(),
@@ -123,6 +140,8 @@ describe("sandbox links", () => {
             input,
             identity: caller.identity,
             ...(caller.owner !== undefined && { owner: caller.owner }),
+            roles: caller.roles,
+            ...(caller.sandbox !== undefined && { sandbox: caller.sandbox }),
           });
           return { text: "a token", data: { token: "ghs_fake" } };
         },
@@ -417,18 +436,18 @@ describe("sandbox links", () => {
       expect(plansAsked).toEqual(["main"]);
     });
 
-    it("gives the runner tokens for the profile's and the creator's repositories, from their App", async () => {
+    it("gives the runner tokens for the profile's and the creator's repositories, as their roles", async () => {
       await server.close();
-      const config = sandboxes();
+      const config = sandboxes({ roles: ["dev"] });
       const creators = new Map(config.creators);
       creators.set(BOB, {
         id: BOB,
         name: "Bob",
         sandbox: "playground",
         repos: ["me/bob"],
-        githubApp: "bob-bot",
+        roles: ["bob"],
       });
-      await start({ ...config, creators });
+      await start({ ...config, creators }, { roles: ROLES });
       const runner = await runnerOf(sandboxSocket);
       const token = (action: Record<string, unknown>) =>
         runner.request({
@@ -442,18 +461,23 @@ describe("sandbox links", () => {
         token: "ghs_fake",
       });
       await token({ repo: "me/bob", creator: BOB });
+      // The extension picks the App from the roles (the creator's first); none is named here.
       expect(tokenCalls).toEqual([
         {
           tool: "github_token",
-          input: { repo: "me/shared", app: "playground-bot" },
+          input: { repo: "me/shared" },
           identity: "sandbox:playground:2001",
           owner: false,
+          roles: ["dev"],
+          sandbox: true,
         },
         {
           tool: "github_token",
-          input: { repo: "me/bob", app: "bob-bot" },
+          input: { repo: "me/bob" },
           identity: "sandbox:playground:2002",
           owner: false,
+          roles: ["bob", "dev"],
+          sandbox: true,
         },
       ]);
       // Bob's repository is not Alice's; nobody's is outside the profile; a creator is named.
@@ -466,7 +490,9 @@ describe("sandbox links", () => {
       expect(tokenCalls).toHaveLength(2);
     });
 
-    it("takes a reloaded profile's App and repositories at once (setSandboxes)", async () => {
+    it("takes a reloaded profile's roles and repositories at once (setSandboxes)", async () => {
+      await server.close();
+      await start(sandboxes(), { roles: ROLES });
       const runner = await runnerOf(sandboxSocket);
       const token = (action: Record<string, unknown>) =>
         runner.request({
@@ -475,12 +501,13 @@ describe("sandbox links", () => {
           action: { kind: "token", ...action } as never,
         });
       expect(await refusal(token({ repo: "me/new", creator: ALICE }))).toBe("sandbox-refused");
-      // A config reload: the profile names a new App and one more repository.
-      server.setSandboxes(sandboxes({ githubApp: "new-bot", repos: ["me/shared", "me/new"] }));
+      // A config reload: the profile gives a role and one more repository.
+      server.setSandboxes(sandboxes({ roles: ["dev"], repos: ["me/shared", "me/new"] }));
       await token({ repo: "me/new", creator: ALICE });
       expect(tokenCalls.at(-1)).toMatchObject({
         tool: "github_token",
-        input: { repo: "me/new", app: "new-bot" },
+        input: { repo: "me/new" },
+        roles: ["dev"],
       });
     });
 
@@ -672,6 +699,116 @@ describe("sandbox links", () => {
       const carol = await attach(soloSocket, "c1");
       await server.deliverMessage(dm(CAROL, "hi"));
       await vi.waitFor(() => expect(messages(carol.events)).toHaveLength(1));
+    });
+  });
+
+  describe("roles", () => {
+    async function withRoles(): Promise<void> {
+      await server.close();
+      const config = sandboxes({ roles: ["dev"] });
+      const creators = new Map(config.creators);
+      creators.set(BOB, { id: BOB, name: "Bob", sandbox: "playground", repos: [], roles: ["bob"] });
+      await start({ ...config, creators }, { roles: ROLES });
+    }
+
+    it("holds its creator's and its profile's roles, whatever the plugin says", async () => {
+      await withRoles();
+      await attach(ownerSocket, "front");
+      const bob = await attach(sandboxSocket, "b1", { creator: BOB, roles: ["front-desk"] });
+      expect(bob.reply.roles?.held).toEqual(["bob", "dev"]);
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      expect(alice.reply.roles?.held).toEqual(["dev"]);
+      // Asking for its held ones changes nothing; another is refused, and the owner's
+      // /role too: a sandbox's roles are the config's.
+      await bob.connection.request({ type: "roles", sessionId: "b1", roles: ["bob"] });
+      expect(
+        await refusal(
+          bob.connection.request({ type: "roles", sessionId: "b1", roles: ["front-desk"] }),
+        ),
+      ).toBe("sandbox-refused");
+      expect(await server.changeRoles(bob.reply.identity?.id ?? "", "remove", "dev")).toMatchObject(
+        { status: "sandbox", held: ["bob", "dev"] },
+      );
+      const owner = await connect(ownerSocket);
+      const listed = (await owner.request({ type: "sessions", sessionId: "front" })).sessions;
+      expect(listed?.find((s) => s.name === "b1")?.roles).toEqual(["bob", "dev"]);
+    });
+
+    it("takes its roles' work", async () => {
+      await withRoles();
+      await attach(ownerSocket, "front");
+      const bob = await attach(sandboxSocket, "b1", { creator: BOB });
+      await server.deliverMessage(
+        {
+          text: "fix the build",
+          chat: { id: GROUP, type: "supergroup" },
+          from: { id: DAVE, access: "group" },
+        },
+        { role: "bob" },
+      );
+      await vi.waitFor(() => expect(messages(bob.events)).toHaveLength(1));
+    });
+
+    it("never stands in for a role it does not hold", async () => {
+      await withRoles();
+      const front = await attach(ownerSocket, "front");
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      await server.deliverMessage(
+        {
+          text: "for bob",
+          chat: { id: GROUP, type: "supergroup" },
+          from: { id: DAVE, access: "group" },
+        },
+        { role: "bob" },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(messages(alice.events)).toHaveLength(0);
+      expect(messages(front.events).length).toBeLessThanOrEqual(1);
+    });
+
+    it("names a session's roles to the extension; outside a session, a token names its App", async () => {
+      await withRoles();
+      const bob = await attach(sandboxSocket, "b1", { creator: BOB });
+      await bob.connection.request({
+        type: "extension-call",
+        sessionId: "b1",
+        tool: "github_token",
+        input: { repo: "me/shared" },
+      });
+      expect(tokenCalls.at(-1)).toMatchObject({
+        input: { repo: "me/shared" },
+        roles: ["bob", "dev"],
+        sandbox: true,
+        owner: false,
+      });
+      // A shell on the owner's account (git-credential --app): no session, the App named.
+      const shell = await connect(ownerSocket);
+      await shell.request({
+        type: "extension-call",
+        sessionId: "ctl",
+        tool: "github_token",
+        input: { repo: "me/shared", app: "bob-bot" },
+      });
+      expect(tokenCalls.at(-1)).toMatchObject({ identity: "", owner: true, roles: [] });
+      expect(
+        await refusal(
+          shell.request({
+            type: "extension-call",
+            sessionId: "ctl",
+            tool: "github_token",
+            input: { repo: "me/shared" },
+          }),
+        ),
+      ).toBe("not-attached");
+      expect(tokenCalls).toHaveLength(2);
+    });
+
+    it("has settings rights only through a role with settings: true", async () => {
+      await withRoles();
+      await attach(sandboxSocket, "a1", { creator: ALICE });
+      await attach(sandboxSocket, "b1", { creator: BOB });
+      expect(server.settingsRights("a1")).toBe(false);
+      expect(server.settingsRights("b1")).toBe(true);
     });
   });
 

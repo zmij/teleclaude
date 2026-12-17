@@ -347,6 +347,21 @@ ${extra}`);
     expect([...(plain?.defined.keys() ?? [])]).toEqual(["front-desk", "coder"]);
   });
 
+  it("reads a role's settings rights and GitHub App", () => {
+    const roles = bot(
+      "    roles:\n      admin: { dispatch: all, settings: true }\n      dev: { dispatch: all, github-app: slave-bot, settings: false }",
+    )?.roles;
+    expect(roles?.defined.get("admin")).toEqual({ dispatch: "all", settings: true });
+    // settings: false is the default, kept as unset.
+    expect(roles?.defined.get("dev")).toEqual({ dispatch: "all", githubApp: "slave-bot" });
+    expect(() => bot("    roles:\n      dev: { dispatch: all, settings: yes-please }")).toThrow(
+      /roles\.dev\.settings must be true or false/,
+    );
+    expect(() => bot("    roles:\n      dev: { dispatch: all, github-app: 'no spaces' }")).toThrow(
+      /must name one of the bot's GitHub Apps/,
+    );
+  });
+
   it("reads a role's response policy: each (the default) or collect; one is not built", () => {
     const roles = bot(
       "    roles:\n      reviewer: { dispatch: all, response: collect }\n      coder: { dispatch: all, response: each }",

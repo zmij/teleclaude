@@ -2,9 +2,12 @@
  * `teleclaude git-credential` and `teleclaude github-token`: GitHub tokens for
  * git and gh, from the bot's GitHub extension (its `github_token` tool), so a
  * session pushes and opens pull requests without keys of its own. They ask as
- * the session they run in (`CLAUDE_CODE_SESSION_ID`, or `--session`), which
- * must be attached to the bot; the bot's switchboard is reached as ctl reaches it:
- * locally, through another OS user's shared socket, or over SSH.
+ * the session they run in (`CLAUDE_CODE_SESSION_ID`, which Claude Code sets in
+ * every session's shell and so in the git it runs, or `--session`), which must
+ * be attached to the bot: the switchboard picks the App from that session's
+ * roles. Outside any session (a shell), only with `--app`, and only the
+ * owner's own account gets one. The bot's switchboard is reached as ctl
+ * reaches it: locally, through another OS user's shared socket, or over SSH.
  *
  * git runs the helper as `teleclaude git-credential --bot=<bot> get` with
  * `protocol=`, `host=` and (with `credential.useHttpPath`) `path=` on stdin.
@@ -37,6 +40,9 @@ export interface CredentialDeps {
 /** The tool the GitHub extension adds for sessions. */
 export const TOKEN_TOOL = "github_token";
 
+/** The session id a request from outside any session carries (as ctl's health does). */
+export const NO_SESSION = "ctl";
+
 /** git's credential description: `key=value` lines. */
 export function parseCredentialInput(text: string): Map<string, string> {
   const attributes = new Map<string, string>();
@@ -66,13 +72,15 @@ async function tokenOf(
   repo: string | undefined,
   deps: CredentialDeps,
 ): Promise<{ token: string; note?: string } | { problem: string }> {
-  const sessionId = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
-  if (sessionId === undefined || sessionId === "") {
+  const own = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
+  const inSession = own !== undefined && own !== "";
+  if (!inSession && args.app === undefined) {
     return {
       problem:
-        "no session: run it in a Claude Code session attached to the bot (or name one with --session)",
+        "no session: run it in a Claude Code session attached to the bot (or name one with --session), or name the App with --app from your own account",
     };
   }
+  const sessionId = inSession ? own : NO_SESSION;
   let answer: ExtensionAnswer;
   try {
     answer = await deps.ask(args.bot, sessionId, {

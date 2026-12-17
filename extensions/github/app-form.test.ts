@@ -25,8 +25,8 @@ import type { BotSetup } from "./config-edit.js";
 const SETUP: BotSetup = {
   apps: ["first"],
   repos: ["zmij/one", "zmij/two"],
-  profiles: [{ name: "playground", repos: ["zmij/play"] }],
-  creators: [{ id: 2001, name: "Alice", sandbox: "playground", repos: ["alice/stuff"] }],
+  roles: [{ name: "playground", githubApp: "first" }, { name: "dev" }],
+  sandboxRepos: ["zmij/play", "alice/stuff"],
 };
 
 const CREATED: CreatedSummary = {
@@ -287,36 +287,41 @@ describe("the /github_app form", () => {
     expect(t.started).toHaveLength(2);
   });
 
-  it("follows 'For': a profile's and a creator's repositories and names, and asks before removing", async () => {
+  it("follows 'For': a role, existing or new, its name, and asks before removing", async () => {
     const t = setup();
     await t.open();
     await t.press("📦 For");
-    await t.press("🧪 playground");
-    expect(t.last().html).toContain("📦 <b>For</b>: the sandbox profile playground");
+    await t.press("🎭 playground (now first)");
+    expect(t.last().html).toContain("📦 <b>For</b>: the role playground");
     expect(t.last().html).toContain("<code>alpha-bot-playground</code>");
-    expect(t.last().html).toContain("📚 <b>Repositories</b>: <code>zmij/play</code>");
+    expect(t.last().html).toContain(
+      "📚 <b>Repositories</b>: <code>zmij/one</code>, <code>zmij/two</code>",
+    );
+    // A new role, typed: added to roles: when the App is written.
     await t.press("📦 For");
-    await t.press("👤 Alice (playground)");
-    expect(t.last().html).toContain("📦 <b>For</b>: Alice (playground)");
-    expect(t.last().html).toContain("<code>alpha-bot-playground-alice</code>");
-    expect(t.last().html).toContain("<code>zmij/play</code>, <code>alice/stuff</code>");
-    // Unticking the creator's own configured repository asks first.
+    await t.press("✍️ New role");
+    await t.answer("Not A Role");
+    expect(t.prompts.at(-1) ?? t.last().html).toMatch(/isn't a role's name/);
+    await t.answer("alice");
+    expect(t.last().html).toContain("📦 <b>For</b>: the role alice (new)");
+    expect(t.last().html).toContain("<code>alpha-bot-alice</code>");
+    // Unticking a configured repository asks first; the sandboxes' are offered.
     await t.press("📚 Repositories");
-    await t.press("☑️ alice/stuff");
-    expect(t.last().html).toContain("is in Alice (playground)'s repos");
+    await t.press("☑️ zmij/two");
+    expect(t.last().html).toContain("is in the bot's extensions.github.repos");
     await t.press("🗑 Also from the config");
-    await t.press("⬜️ zmij/one");
+    await t.press("⬜️ alice/stuff");
     await t.press("✍️ Type one");
     await t.answer("Some/Repo");
     expect(t.last().html).toContain(
-      "<code>zmij/play</code>, <code>zmij/one</code>, <code>some/repo</code> (removing from the config: <code>alice/stuff</code>)",
+      "<code>zmij/one</code>, <code>alice/stuff</code>, <code>some/repo</code> (removing from the config: <code>zmij/two</code>)",
     );
     await t.press("🐙 Create on GitHub");
     expect(t.started[0]).toMatchObject({
-      name: "alpha-bot-playground-alice",
-      binding: { kind: "creator", creator: 2001 },
-      repos: ["zmij/play", "zmij/one", "some/repo"],
-      removeRepos: ["alice/stuff"],
+      name: "alpha-bot-alice",
+      binding: { kind: "role", role: "alice", create: true },
+      repos: ["zmij/one", "alice/stuff", "some/repo"],
+      removeRepos: ["zmij/two"],
       webhook: true,
     });
   });
@@ -421,7 +426,7 @@ describe("the /github_app form", () => {
       expect.objectContaining({
         name: "team-bot",
         presets: ["read"],
-        binding: { kind: "profile", profile: "playground" },
+        binding: { kind: "role", role: "playground" },
         repos: ["o/r"],
       }),
     ]);
@@ -429,11 +434,9 @@ describe("the /github_app form", () => {
     const unclear = setup({
       names: { "on-github": { status: "taken", reason: "Taken on GitHub." } },
     });
-    await unclear.open(prefilled("on-github for:nowhere"));
+    await unclear.open(prefilled("on-github for:generic"));
     expect(unclear.started).toEqual([]);
-    expect(unclear.last().html).toContain(
-      "⚠️ For: there is no sandbox profile nowhere (playground).",
-    );
+    expect(unclear.last().html).toContain("for:generic: for:&lt;role&gt;");
     expect(unclear.last().html).toContain("Taken on GitHub.");
     const unsure = setup({
       names: { maybe: { status: "unknown", reason: "GitHub answered 500" } },
@@ -448,23 +451,21 @@ describe("parseAppCommand", () => {
   it("fills what it can and notes the rest", () => {
     expect(parseAppCommand("")).toBeUndefined();
     expect(
-      parseAppCommand(
-        "my-app sessions sign-in org:acme mode:local apps:a,b for:play/Alice repo:O/R",
-      ),
+      parseAppCommand("my-app sessions sign-in org:acme mode:local apps:a,b for:reviewer repo:O/R"),
     ).toEqual({
       name: "my-app",
       presets: ["sessions", "sign-in"],
       org: "acme",
       mode: "local",
       signInApps: ["a", "b"],
-      for: { profile: "play", creator: "Alice" },
+      for: { role: "reviewer" },
       repos: ["o/r"],
       notes: [],
     });
     expect(parseAppCommand("x admin mode:cloud for:a/b/c repo:nope what:1")?.notes).toEqual([
       "admin isn't a purpose (sessions, read, sign-in).",
       "mode is one of exposed, local, manual.",
-      "for:a/b/c: for:<profile> or for:<profile>/<creator>.",
+      "for:a/b/c: for:<role>, a role's name (an existing one or a new one).",
       "repo:nope: a repository is owner/name.",
       "Unknown what: (org:, mode:, apps:, for:, repo:).",
     ]);

@@ -5077,7 +5077,7 @@ export function parseLogsQuery(value: unknown): LogsQuery {
  * - `credentials`: the token of the custody plan the profile names (`plan:`), for claude's
  *   environment; never another plan.
  * - `token`: a GitHub token for one of the profile's repositories (its shared ones and the
- *   creator's), from the profile's or the creator's App, to clone and fetch it.
+ *   creator's), as the session's roles' App (else the bot's default App), to clone and fetch it.
  * - `report`: what the runner saw of a session it named, for the owner's health view: the
  *   model its harness reported, a turn that ended, how often the runner restarted it.
  * - `model-refused`: the runner stopped a session whose harness reported a model the
@@ -5101,8 +5101,13 @@ export interface SandboxRunnerProfile {
   container: boolean;
   /** The shared repositories (`owner/name`). */
   repos: string[];
-  /** The creators it serves, with their own repositories (the claimed one alone, with `creator`). */
-  creators: { id: number; name: string; repos: string[] }[];
+  /** The roles a session of the profile holds (a `per: profile` session's, without a creator's). */
+  roles?: string[];
+  /**
+   * The creators it serves, with their own repositories and the roles their
+   * session holds (theirs, then the profile's); the claimed one alone, with `creator`.
+   */
+  creators: { id: number; name: string; repos: string[]; roles?: string[] }[];
   /** The runner claimed this creator's sessions alone. */
   creator?: number;
   /** The model its sessions start on. */

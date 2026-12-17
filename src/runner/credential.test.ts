@@ -6,6 +6,7 @@ import {
   type CredentialDeps,
   gitCredential,
   githubToken,
+  NO_SESSION,
   parseCredentialInput,
   repoOfPath,
 } from "./credential.js";
@@ -104,6 +105,15 @@ describe("teleclaude git-credential", () => {
     expect(outside.asked).toEqual([]);
   });
 
+  it("asks from outside a session only with --app, as no session (the bot allows it the owner alone)", async () => {
+    const outside = deps(GET, undefined, {});
+    expect(await gitCredential({ operation: "get", app: "slave" }, outside.value)).toBe(0);
+    expect(outside.asked).toEqual([
+      { sessionId: NO_SESSION, input: { repo: "zmij/teleclaude", app: "slave" } },
+    ]);
+    expect(outside.err.join("\n")).not.toMatch(/no session/);
+  });
+
   it("refuses an answer without a usable token", async () => {
     const io = deps(GET, { text: "ok" });
     expect(await gitCredential({ operation: "get" }, io.value)).toBe(1);
@@ -116,7 +126,11 @@ describe("teleclaude github-token", () => {
     const io = deps("");
     expect(await githubToken({ repo: "zmij/teleclaude" }, io.value)).toBe(0);
     expect(io.out.join("")).toBe(`${FAKE}\n`);
-    expect(io.asked[0]?.input).toEqual({ repo: "zmij/teleclaude" });
+    expect(io.asked[0]).toEqual({ sessionId: "session-1", input: { repo: "zmij/teleclaude" } });
+    // Outside a session it needs --app too.
+    const outside = deps("", undefined, {});
+    expect(await githubToken({ repo: "zmij/teleclaude" }, outside.value)).toBe(1);
+    expect(outside.err.join("\n")).toMatch(/--app/);
   });
 });
 

@@ -54,6 +54,12 @@ export interface ExtensionDefinition<C = unknown> {
    * leaves the extension off. Without it the section is passed as is.
    */
   parseConfig?: (section: unknown, at: ConfigPlace) => C;
+  /**
+   * The bot's core settings it may edit through `sdk.settings.edit` (besides
+   * its own section): dotted key paths under the bot's section, `*` standing
+   * for one key, e.g. `roles.*.github-app`. Nothing else outside its section.
+   */
+  coreSettings?: readonly string[];
   /** Registers what the extension offers; a throw leaves it off (reported). */
   activate: (sdk: ExtensionSdk<C>) => void | Promise<void>;
   /** Stops timers and listeners when the switchboard stops. */
@@ -117,6 +123,31 @@ export interface ExtensionSdk<C = unknown> {
      * doesn't load or an extension's `parseConfig` refuses its section.
      */
     reloadConfig: () => Promise<ReloadOutcome>;
+    /**
+     * The bot's roles (`roles:`) as the running config defines them: what an
+     * extension may bind to a role (its GitHub App) and which roles may edit
+     * settings. The front desk is always there.
+     */
+    roles: () => RoleView[];
+  };
+  /**
+   * Editing the bot's settings (docs/design/extensions.md#editing-settings):
+   * the extension's own section, and the core keys its `coreSettings` names.
+   */
+  readonly settings: {
+    /**
+     * Writes the edits, carefully: the files are edited as YAML documents (comments and
+     * layout stay), each key in the file that holds it (`config.yaml`'s bot section, or
+     * the bot's settings file), the result checked by the config's own parser and the
+     * extension's `parseConfig` before anything is written, a backup of each file
+     * first, and the config reloaded after (its outcome is returned).
+     *
+     * `by` is whom it is for: a session calling one of the extension's tools (it must
+     * hold a role with `settings: true`), or `"owner"` for the owner's own action in
+     * Telegram (a form's button). Rejects with a {@link SettingsRefusal} saying why,
+     * every file as it was.
+     */
+    edit: (by: Caller | "owner", edits: readonly SettingEdit[]) => Promise<SettingsEditOutcome>;
   };
   /** Its config section, as `parseConfig` returned it (the latest, after a reload). */
   readonly config: C;
@@ -308,6 +339,46 @@ export interface ReloadOutcome {
   applied: string[];
   /** What changed and takes a restart (still pending from earlier reloads too). */
   restart: string[];
+}
+
+/** A role of the bot, as an extension sees it. */
+export interface RoleView {
+  name: string;
+  /** Its holders may edit settings (`settings: true`). */
+  settings: boolean;
+  /** The GitHub App its holders act as (`github-app`). */
+  githubApp?: string;
+}
+
+/** One change to the bot's settings (`sdk.settings.edit`). */
+export interface SettingEdit {
+  /**
+   * Where `path` starts: the extension's own section (`own`, the default:
+   * `extensions.<name>`, wherever the bot has it) or the bot's section
+   * (`core`, only the paths the extension's `coreSettings` names).
+   */
+  scope?: "own" | "core";
+  /** The keys, e.g. `["repos"]` in its own section or `["roles", "dev", "github-app"]`. */
+  path: readonly string[];
+  /** The new value (anything YAML writes); undefined removes the key. */
+  value?: unknown;
+  /** Set it only where the key is absent (a new role's `dispatch`, say). */
+  ifAbsent?: boolean;
+}
+
+/** What a settings edit wrote, and the reload after it. */
+export interface SettingsEditOutcome {
+  /** The files written (none when nothing changed). */
+  files: string[];
+  /** Their backups, in the same order. */
+  backups: string[];
+  /** The config reload after writing. */
+  reload: ReloadOutcome;
+}
+
+/** A settings edit refused: nothing was written; the message says why. */
+export class SettingsRefusal extends Error {
+  override name = "SettingsRefusal";
 }
 
 /** What an extension's `onConfigChanged` couldn't apply live. */
@@ -581,6 +652,12 @@ export interface ToolDefinition {
   description: string;
   /** A JSON schema of the input (an object). */
   inputSchema?: Record<string, unknown>;
+  /**
+   * It edits the bot's settings: only sessions holding a role with
+   * `settings: true` may call it (the switchboard refuses the others, and
+   * shows it to sandbox sessions only through such a role).
+   */
+  settings?: boolean;
   handle: (input: unknown, caller: Caller) => Promise<ToolResult>;
 }
 
@@ -596,6 +673,19 @@ export interface Caller {
    * for the owner refuses other sessions.
    */
   owner?: boolean;
+  /**
+   * A sandbox session (docs/design/sandboxes.md): its roles are the ones its
+   * profile and creator give it, and it never acts as anyone but them.
+   */
+  sandbox?: boolean;
+  /** It may edit the bot's settings: a role it holds has `settings: true`. */
+  settings?: boolean;
+  /**
+   * No session: a shell's request on an owner-level connection (`teleclaude
+   * github-token --app=<name>` outside a session). Its identity is empty and
+   * it holds no roles.
+   */
+  outside?: boolean;
   /**
    * Whether the bot may post in a chat for this session, as the core's `send`
    * checks it: a tool posting for its caller asks first.

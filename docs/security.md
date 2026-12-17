@@ -29,7 +29,13 @@ spend your Claude usage. Protect it in layers:
    session to harden for untrusted input: its instructions, its helpers and its permissions. See
    [Routing](routing.md#other-peoples-private-chats).
 
-7. **Give creators sandboxes, not access to your sessions.** A
+7. **Give `settings: true` to a role only on purpose.** Sessions holding a
+   [role](configuration.md#roles) with `settings: true` may edit the bot's settings through the
+   extensions' settings tools (the GitHub extension's App bindings and repositories), with no
+   confirmation from you for now. Each edit is checked before it is written and leaves a backup,
+   but the role's holders act on it on their own, and through them whoever can message them.
+
+8. **Give creators sandboxes, not access to your sessions.** A
    [creator](configuration.md#creators-and-sandboxes) works through a sandbox: a session that
    reaches the switchboard over its profile's own socket, so it is that profile and nothing more,
    whatever it claims. Listing someone under `creators:` gives them DM and group access as well,
@@ -60,10 +66,14 @@ which picks that socket): never from what it says. The switchboard checks every 
 - **Whom it talks to:** `session_send` to its profile's sessions, the profiles in `talks-to:`
   and the front desk; it sees only those in `sessions`, and only its chats' people in `contacts`.
 - **What it can't do:** shut down or restart the switchboard, logs, access and bot management,
-  groups' administration, spawning, a terminal runner's requests, roles (except a front-desk profile's
-  front desk), widgets, hashtag watches, inline mode, usage and the bot's info. `github_token`
-  mints only for its repositories, with its App, never the bot's own token; the same holds for
-  the runner's clones and `git push`. Its plan comes from your custodian, only the one its profile
+  groups' administration, spawning, a terminal runner's requests, roles of its own choosing,
+  leading a role, widgets, hashtag watches, inline mode, usage and the bot's info. `github_token`
+  mints only for its repositories, as its roles' App (else the bot's default App), never another
+  it names, never the bot's own token; the same holds for the runner's clones and `git push`.
+- **Its roles:** only the ones its creator's and profile's `roles:` give it in your config (and
+  the front desk on a front-desk profile); it can't take others, and the switchboard imposes them
+  whatever its plugin says. It gets their work, instructions and tool rules. A role with
+  `settings: true` gives it the settings tools: only through a role you named for it. Its plan comes from your custodian, only the one its profile
   names. Apps it publishes go as contents, unpacked by the switchboard into a private temporary
   folder (each file only from that connection's own uploads, paths only inside the app's folder),
   always with `sandbox` isolation and access no wider than its chats and creators.

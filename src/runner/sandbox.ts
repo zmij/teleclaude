@@ -623,7 +623,13 @@ export class SandboxRunner {
       cwd: at.work,
       bot: profile.bot,
       name: sandboxSessionName(profile.profile, creator),
-      ...(profile.frontDesk && { roles: new Map([[profile.bot, ["front-desk"]]]) }),
+      // The roles the config gives the session (the switchboard holds it to them either way).
+      ...((): Partial<SupervisorOptions> => {
+        const roles = (creator === undefined ? profile.roles : creator.roles) ?? [];
+        const all =
+          profile.frontDesk && !roles.includes("front-desk") ? ["front-desk", ...roles] : roles;
+        return all.length === 0 ? {} : { roles: new Map([[profile.bot, all]]) };
+      })(),
       ...(options.shell !== undefined && { shell: options.shell }),
       env: {
         ...options.clientEnv,

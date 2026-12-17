@@ -20,10 +20,8 @@ const CONFIG = `telegram:
       github:
         repos: [zmij/one]
         token-env: GH
-    sandboxes:
-      playground: {}
-    creators:
-      2001: { name: Alice, sandbox: playground }
+    roles:
+      dev: { dispatch: first-available }
 `;
 
 describe("github_app_create, through the extension host", () => {
@@ -109,15 +107,13 @@ describe("github_app_create, through the extension host", () => {
       error: true,
       text: expect.stringContaining("exists on GitHub"),
     });
-    const nowhere = await host.callTool(
-      "github_app_create",
-      { name: "free-name", for: "nowhere" },
-      OWNER,
-    );
-    expect(nowhere).toMatchObject({
-      error: true,
-      text: expect.stringContaining("no sandbox profile nowhere"),
-    });
+    for (const role of ["generic", "Not A Role", "a/b"]) {
+      const bad = await host.callTool("github_app_create", { name: "free-name", for: role }, OWNER);
+      expect(bad).toMatchObject({
+        error: true,
+        text: expect.stringContaining("for must be a role's name"),
+      });
+    }
     const badRepo = await host.callTool(
       "github_app_create",
       { name: "free-name", repos: ["not a repo"] },
@@ -135,7 +131,7 @@ describe("github_app_create, through the extension host", () => {
     expect(notOwner).toMatchObject({ error: true });
     const started = await host.callTool(
       "github_app_create",
-      { name: "free-name", for: "playground/alice", repos: ["Zmij/Two"] },
+      { name: "free-name", for: "reviewer", repos: ["Zmij/Two"] },
       OWNER,
     );
     expect(started.error).toBeUndefined();

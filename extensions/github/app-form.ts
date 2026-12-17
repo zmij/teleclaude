@@ -5,7 +5,7 @@
  * arguments, and the progress after the action (waiting for GitHub, created,
  * installed, restart). The manifest flow itself is AppCreator's (app-create.ts),
  * whose secret handling this never sees: the form shows names, ids, paths and
- * links only. Names people wrote (creators, Mini Apps) are escaped when shown.
+ * links only. Names people wrote (roles, Mini Apps) are escaped when shown.
  */
 
 import {
@@ -79,11 +79,13 @@ export interface AppFormDeps {
   miniApps: () => { id: string; title: string }[];
 }
 
-/** "For" as `for:<profile>[/<creator>]` or the tool's `for` names it. */
+/** "For" as `for:<role>` or the tool's `for` names it: a role, defined or new. */
 export interface ForSpec {
-  profile: string;
-  creator?: string;
+  role: string;
 }
+
+/** A role's name, as `roles:` writes it. */
+export const ROLE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** What `/github_app <args>` gives the form. */
 export interface AppPrefill {
@@ -143,53 +145,25 @@ function targetLabel(state: AppFormState, target: AppBinding = state.target): st
   if (target.kind === "bot") {
     return "the bot";
   }
-  if (target.kind === "profile") {
-    return `the sandbox profile ${esc(target.profile)}`;
-  }
-  const creator = state.setup.creators.find((entry) => entry.id === target.creator);
-  return `${esc(creator?.name ?? String(target.creator))}${creator === undefined ? "" : ` (${esc(creator.sandbox)})`}`;
+  return `the role ${esc(target.role)}${target.create === true ? " (new)" : ""}`;
 }
 
-/** The repositories "For" starts with: the bot's, the profile's, or the profile's and the creator's. */
-export function defaultRepos(setup: BotSetup, target: AppBinding): string[] {
-  if (target.kind === "bot") {
-    return [...setup.repos];
-  }
-  if (target.kind === "profile") {
-    return [...(setup.profiles.find((entry) => entry.name === target.profile)?.repos ?? [])];
-  }
-  const creator = setup.creators.find((entry) => entry.id === target.creator);
-  const profile = setup.profiles.find((entry) => entry.name === creator?.sandbox);
-  return [...new Set([...(profile?.repos ?? []), ...(creator?.repos ?? [])])];
+/** The repositories "For" starts with: the bot's (a role's sessions get tokens for the bot's). */
+export function defaultRepos(setup: BotSetup, _target: AppBinding): string[] {
+  return [...setup.repos];
 }
 
-/** The repositories configured for "For": unticking one asks before it leaves the config. */
-function configuredRepos(setup: BotSetup, target: AppBinding): string[] {
-  if (target.kind === "creator") {
-    return [...(setup.creators.find((entry) => entry.id === target.creator)?.repos ?? [])];
-  }
-  return defaultRepos(setup, target);
+/** The repositories configured: unticking one asks before it leaves the config. */
+function configuredRepos(setup: BotSetup): string[] {
+  return [...setup.repos];
 }
 
 /** The default name for "For". */
 function suggestionsFor(deps: AppFormDeps, state: AppFormState): string[] {
   const target = state.target;
-  const creator =
-    target.kind === "creator"
-      ? state.setup.creators.find((entry) => entry.id === target.creator)
-      : undefined;
-  const profile =
-    target.kind === "profile"
-      ? target.profile
-      : target.kind === "creator"
-        ? creator?.sandbox
-        : undefined;
   return suggestNames(
     deps.bot,
-    {
-      ...(profile !== undefined && { profile }),
-      ...(creator !== undefined && { creator: creator.name }),
-    },
+    target.kind === "role" ? { role: target.role } : {},
     state.setup.apps,
   );
 }
@@ -209,31 +183,22 @@ function signedInAs(state: AppFormState): string {
     : `GitHub will ask you to be signed in as ${code(state.login)}.`;
 }
 
-/** "For" from its spec (`profile[/creator]`): the binding, or why not. */
+/** "For" from its spec (a role's name): the binding (a new role when the bot has none so named), or why not. */
 export function resolveFor(setup: BotSetup, spec: ForSpec): AppBinding | string {
-  const profile = setup.profiles.find((entry) => entry.name === spec.profile);
-  if (profile === undefined) {
-    return setup.profiles.length === 0
-      ? `there is no sandbox profile ${spec.profile} (the bot has none)`
-      : `there is no sandbox profile ${spec.profile} (${setup.profiles.map((entry) => entry.name).join(", ")})`;
+  const role = spec.role.trim();
+  if (role === "generic") {
+    return "generic means no role: pick a role, or the bot";
   }
-  if (spec.creator === undefined) {
-    return { kind: "profile", profile: profile.name };
+  if (!ROLE_NAME.test(role)) {
+    return `${role.slice(0, 40)} isn't a role's name (lower-case letters, digits and dashes, from a letter, up to 32)`;
   }
-  const wanted = spec.creator.toLowerCase();
-  const creator = setup.creators.find(
-    (entry) =>
-      entry.sandbox === profile.name &&
-      (String(entry.id) === spec.creator || entry.name.toLowerCase() === wanted),
-  );
-  return creator === undefined
-    ? `${profile.name} serves no creator ${spec.creator}`
-    : { kind: "creator", creator: creator.id };
+  const defined = role === "front-desk" || setup.roles.some((entry) => entry.name === role);
+  return { kind: "role", role, ...(!defined && { create: true }) };
 }
 
 /**
  * `/github_app <name> [preset ...] [org:<org>] [mode:<mode>] [apps:<id>,...]
- * [for:<profile>[/<creator>]] [repo:<owner/name> ...]` (untrusted text): what
+ * [for:<role>] [repo:<owner/name> ...]` (untrusted text): what
  * each word fills in, with a note for each the owner must look at.
  */
 export function parseAppCommand(args: string): AppPrefill | undefined {
@@ -278,11 +243,10 @@ export function parseAppCommand(args: string): AppPrefill | undefined {
     } else if (key === "apps") {
       prefill.signInApps = value.split(",").filter((id) => id !== "");
     } else if (key === "for") {
-      const [profile, creator, extra] = value.split("/");
-      if (profile === undefined || profile === "" || extra !== undefined || creator === "") {
-        prefill.notes.push(`${shown}: for:<profile> or for:<profile>/<creator>.`);
+      if (!ROLE_NAME.test(value) || value === "generic") {
+        prefill.notes.push(`${shown}: for:<role>, a role's name (an existing one or a new one).`);
       } else {
-        prefill.for = { profile, ...(creator !== undefined && { creator }) };
+        prefill.for = { role: value };
       }
     } else if (key === "repo") {
       if (GITHUB_REPO.test(value)) {
@@ -395,6 +359,20 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
     },
   };
 
+  const typedRole: TypedField<AppFormState> = {
+    ask: "A role's name: lower-case letters, digits and dashes, from a letter (up to 32). A role the bot doesn't define yet is added to roles: with dispatch: first-available.",
+    placeholder: "role",
+    take: async (text, ctx) => {
+      const resolved = resolveFor(ctx.state.setup, { role: text.trim() });
+      if (typeof resolved === "string") {
+        return resolved;
+      }
+      await retarget(ctx.state, resolved);
+      ctx.home();
+      return undefined;
+    },
+  };
+
   const nameLine = (state: AppFormState): string => {
     const name = state.name === undefined ? "<i>not set</i>" : code(state.name);
     const status = state.nameState;
@@ -473,11 +451,9 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
   /** The owner picker: the account, the organizations it can see, and typed ones. */
   const openOwner = async (ctx: FormContext<AppFormState>): Promise<void> => {
     const state = ctx.state;
-    const fromRepos = [
-      ...state.setup.repos,
-      ...state.setup.profiles.flatMap((profile) => profile.repos),
-      ...state.setup.creators.flatMap((creator) => creator.repos),
-    ].map((repo) => repo.split("/")[0] as string);
+    const fromRepos = [...state.setup.repos, ...state.setup.sandboxRepos].map(
+      (repo) => repo.split("/")[0] as string,
+    );
     let signedIn: string[] = [];
     try {
       signedIn = await deps.ownerOrgs();
@@ -609,44 +585,47 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
     for: (ctx) => {
       const state = ctx.state;
       type Choice = { label: string; target: AppBinding };
+      const defined = [
+        ...new Map(
+          [{ name: "front-desk" }, ...state.setup.roles].map((role) => [role.name, role]),
+        ).values(),
+      ] as { name: string; githubApp?: string }[];
       const choices: Choice[] = [
-        { label: "🤖 The bot", target: { kind: "bot" } },
-        ...state.setup.profiles.flatMap((profile): Choice[] => [
-          { label: `🧪 ${profile.name}`, target: { kind: "profile", profile: profile.name } },
-          ...state.setup.creators
-            .filter((creator) => creator.sandbox === profile.name)
-            .map(
-              (creator): Choice => ({
-                label: `👤 ${creator.name} (${profile.name})`,
-                target: { kind: "creator", creator: creator.id },
-              }),
-            ),
-        ]),
+        { label: "🤖 The bot (no role)", target: { kind: "bot" } },
+        ...defined.map(
+          (role): Choice => ({
+            label: `🎭 ${role.name}${role.githubApp === undefined ? "" : ` (now ${role.githubApp})`}`,
+            target: { kind: "role", role: role.name },
+          }),
+        ),
+        ...(state.target.kind === "role" && state.target.create === true
+          ? [{ label: `🆕 ${state.target.role}`, target: state.target }]
+          : []),
       ];
       const page = pageOf(choices, ctx.view.page ?? 0);
       const same = (a: AppBinding, b: AppBinding): boolean =>
-        JSON.stringify(a) === JSON.stringify(b);
+        a.kind === b.kind && (a.kind === "bot" || (b.kind === "role" && a.role === b.role));
       return {
         html: [
           head("Whom the App is for"),
           "",
-          "The bot's sessions, a sandbox profile's sessions, or one creator's. A profile or a creator gets it as its github-app, and the repositories picked go to its repos as well as the bot's.",
-          ...(state.setup.profiles.length === 0
-            ? ["", "<i>The bot has no sandbox profiles.</i>"]
-            : []),
+          "The bot's sessions (no binding: the bot's default App where it is installed first), or a role: its github-app becomes this App, so every session holding the role acts as it on GitHub (sandbox sessions included, through the roles their profile and creator give them). A new role is added to roles: with dispatch: first-available.",
         ].join("\n"),
-        rows: pagedRows(
-          page.items.map((choice) => ({
-            text: `${same(choice.target, state.target) ? "✅ " : ""}${choice.label}`,
-            run: async (c: FormContext<AppFormState>) => {
-              await retarget(c.state, choice.target);
-              c.home();
-            },
-          })),
-          pager(page.page, page.pages, page.page + 1 < page.pages, (to, c) =>
-            c.replace({ id: "for", page: to }),
+        rows: [
+          ...pagedRows(
+            page.items.map((choice) => ({
+              text: `${same(choice.target, state.target) ? "✅ " : ""}${esc(choice.label)}`,
+              run: async (c: FormContext<AppFormState>) => {
+                await retarget(c.state, choice.target);
+                c.home();
+              },
+            })),
+            pager(page.page, page.pages, page.page + 1 < page.pages, (to, c) =>
+              c.replace({ id: "for", page: to }),
+            ),
           ),
-        ),
+          [{ text: "✍️ New role", run: (c) => c.ask(typedRole) }],
+        ],
       };
     },
     repos: (ctx) => {
@@ -655,18 +634,17 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
         ...new Set([
           ...state.repos,
           ...state.setup.repos,
-          ...state.setup.profiles.flatMap((profile) => profile.repos),
-          ...state.setup.creators.flatMap((creator) => creator.repos),
+          ...state.setup.sandboxRepos,
           ...state.typedRepos,
         ]),
       ].sort();
       const page = pageOf(all, ctx.view.page ?? 0);
-      const configured = configuredRepos(state.setup, state.target);
+      const configured = configuredRepos(state.setup);
       return {
         html: [
           head("Repositories"),
           "",
-          `Where ${targetLabel(state)}'s sessions work: the App's install page has them ticked, and they're added to the config.`,
+          "Where the sessions work: the App's install page has them ticked, and they're added to the bot's extensions.github.repos.",
           ...(all.length === 0 ? ["", "<i>None configured: type one.</i>"] : []),
         ].join("\n"),
         rows: [
@@ -697,10 +675,7 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
     },
     remove: (ctx) => {
       const repo = String(ctx.view.data ?? "");
-      const where =
-        ctx.state.target.kind === "bot"
-          ? "the bot's extensions.github.repos"
-          : `${targetLabel(ctx.state)}'s repos`;
+      const where = "the bot's extensions.github.repos";
       const untick = (removing: boolean) => (c: FormContext<AppFormState>) => {
         c.state.repos = c.state.repos.filter((entry) => entry !== repo);
         if (removing) {

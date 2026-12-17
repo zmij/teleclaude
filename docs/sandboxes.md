@@ -19,11 +19,18 @@ what a sandbox may and may not do is in [Security](security.md#creators-and-sand
    whatever login the container has.
 3. **Give it repositories,** if it should have any: `repos:` on the profile (shared by its
    sessions) and on each creator (theirs only), each a repository the bot's GitHub extension is
-   configured for, with the App the profile or the creator names (`github-app:`) installed on it.
-4. **Restart the switchboard.** It makes the profile's socket (`socket:` on the profile, or a
+   configured for, with the App of the sandbox's roles installed on it (below), or the bot's
+   default App.
+4. **Give it roles,** if it should act as an App of its own or take a role's work: `roles:` on
+   the profile (its sessions) and on each creator (theirs), naming roles the bot's `roles:`
+   defines. A role's `github-app:` is the App the sandbox acts as on GitHub; `/github_app` with
+   "For" a role (a new one included) creates and binds one. A role with `settings: true` lets the
+   sandbox edit the bot's settings through the settings tools: give one only on purpose.
+   (`github-app:` on a profile or creator is refused: bind the App to a role instead.)
+5. **Restart the switchboard.** It makes the profile's socket (`socket:` on the profile, or a
    default in its runtime folder) and listens on it.
-5. **Start the runner** with that socket, as below: one for the profile, or one per creator.
-6. **Ask the creators to open their private chat with the bot** (send it anything, or press
+6. **Start the runner** with that socket, as below: one for the profile, or one per creator.
+7. **Ask the creators to open their private chat with the bot** (send it anything, or press
    Start). Until a creator does, the bot can't message them, and their session's terminal is
    yours (see [Before a creator connects](#before-a-creator-connects)).
 
@@ -58,7 +65,8 @@ ssh-command: teleclaude relay my_bot --sandbox playground # optional
 workspace: /workspace
 ```
 
-The profile says the rest: the runner takes no claude arguments, roles or `--codex`. What it does:
+The profile says the rest: the runner takes no claude arguments, roles or `--codex` (its sessions'
+roles are the profile's and the creator's `roles:`). What it does:
 
 - **Workspaces:** `<workspace>/<creator id>/` for each creator (`<workspace>/profile/` for a
   `per: profile` profile), with `work/` (the session's working folder and its repositories),
@@ -68,7 +76,8 @@ The profile says the rest: the runner takes no claude arguments, roles or `--cod
 - **Repositories:** the profile's and the creator's repositories are cloned into `work/<name>` at
   the first start and fetched at every later one. Git asks `teleclaude git-credential` for tokens,
   over the profile's socket: the switchboard mints them only for those repositories, with the
-  creator's or the profile's App. Commits are made as the creator's name.
+  App of the session's roles (the creator's first, then the profile's), else the bot's default App.
+  Commits are made as the creator's name.
 - **Models:** sessions start on the profile's `model`. With `models:`, a session that reports
   another model is stopped, and not started again until its runner restarts. The creator is told
   in their chat which model it was and that you set the list; you're told too, with the list.
@@ -187,7 +196,7 @@ volumes:
 and give the runner `contents: /srv/settings/.teleclaude/contents` (only its `.git` is there; the
 runner needs it only to add a missing worktree). The git folder holds every branch and object of
 the contents, so the session can read the other creators' branches and move their refs; what
-reaches GitHub is still up to each creator's App. Keep the own-clone mode (no `contents:`) where
+reaches GitHub is still up to each creator's role's App. Keep the own-clone mode (no `contents:`) where
 creators must not see each other's work.
 
 ## Other clients on the socket

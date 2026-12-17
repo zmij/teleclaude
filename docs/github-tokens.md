@@ -15,13 +15,33 @@ extension hands them out in one of two ways:
   belongs to. Status, doctor and the answers name it by its source, e.g. "the bot's configured
   GitHub token (token-command)".
 
-**Which App is the caller's choice.** A session names the App it acts as: `app` in `github_token`,
-`--app` on `teleclaude git-credential` and `teleclaude github-token`. Only when it names none does a
-default apply: the first of the bot's Apps (in the order of `apps`) installed on the repository.
+## Which App
+
+**Apps are bound to roles.** A role's `github-app:` (in [`roles:`](configuration.md#roles)) names
+one of the bot's Apps; every session holding the role acts as that App. The switchboard knows which
+session asks (`github_token` is called by a session; `teleclaude git-credential` and
+`teleclaude github-token` pass the session they run in, `CLAUDE_CODE_SESSION_ID`, which Claude Code
+sets in every session's shell), and the extension picks the App in this order:
+
+1. **The session's roles' Apps**, in the order it holds the roles: the first one installed on the
+   repository.
+2. **The bot's default App** for the repository: the first of the bot's Apps (in the order of
+   `apps`) installed there. A session whose role's App isn't installed there is told so.
+3. **The bot's configured token**, on a configured repository no App is installed on (below).
+
+The answer says which App it is and why ("the App of your role reviewer", "the bot's default App
+for owner/name"). The owner's own sessions may still name an App (`app` in `github_token`, `--app`
+on the commands); so may other sessions that aren't sandboxes. A sandbox session never names
+another App than its roles', never gets the configured token, and, when its roles' App isn't
+installed on the repository, is refused rather than given another App.
+
+**Outside any session** (a shell of your own): `teleclaude git-credential` and
+`teleclaude github-token` are refused unless they name the App (`--app`), and only on the owner's
+own connection to the switchboard (your OS user, or a trusted one's).
 
 Only the repositories the bot is configured for (`extensions.github.repos`) get a token; any other
 is refused, whatever is installed. On a configured repository none of the bot's Apps is installed
-on, a session that named no App gets the bot's configured token instead, if it has one, and is told
+on, a session that named no App (not a sandbox's) gets the bot's configured token instead, if it has one, and is told
 so: the tool's answer and `teleclaude git-credential` (on stderr) say no App is installed there and
 which configured token this is, and status names those repositories. Without a configured token,
 the session is refused and told to install the App there. A session that names an App gets that App
@@ -43,12 +63,12 @@ as the owner:
   filled in (the name, the owner, the purpose, whom it is for, the repositories, the webhook, the
   sign-in apps, how to create it), a button per field to change it, and **Create on GitHub**.
   `/github_app my-app` fills the name (and more: `org:<org>`, presets,
-  `for:<profile>[/<creator>]`, `repo:<owner/name>`, and `mode:exposed|local|manual`: through the
+  `for:<role>`, `repo:<owner/name>`, and `mode:exposed|local|manual`: through the
   bot, in a browser on its machine, or by hand), and goes straight to GitHub when everything is
   clear;
 - in a session of yours: ask it to create the App (the `github_app_create` tool);
 - in a shell, in a session attached to the bot: `teleclaude github-app create --name=my-app
-  --bot=my_bot` (with `--for=<profile>[/<creator>]` and `--repos=<owner/name,...>`).
+  --bot=my_bot` (with `--for=<role>` and `--repos=<owner/name,...>`).
 
 The name is checked before you leave Telegram: GitHub's limits, the bot's config, and GitHub
 itself (another account's public App, or an account of that name). Another account's private App
@@ -65,11 +85,19 @@ sign in and came back without the form, **Open GitHub again**: the flow still wa
 made for another account anyway, the bot says so and keeps it: use it, or delete it on GitHub and
 create it again.
 
-**For a sandbox.** "For" picks the bot, a sandbox profile or one of its creators
-([Creators and sandboxes](configuration.md#creators-and-sandboxes)). A profile or a creator gets
-the App as its `github-app`, and the repositories picked go to its `repos` as well as to the bot's
-`extensions.github.repos` (in the bot's settings file when `creators:` and `sandboxes:` are there).
-Unticking a repository that is already configured asks whether to remove it from the config too.
+**For a role.** "For" picks the bot (no binding: sessions get the bot's default App) or a role:
+one the bot defines, or a new name, which is added to `roles:` with `dispatch: first-available`.
+The App becomes the role's `github-app` (written in the file that holds `roles:`, `config.yaml` or
+the bot's settings file), so every session holding the role acts as it, sandbox sessions included
+through the roles their profile and creator give them
+([Creators and sandboxes](configuration.md#creators-and-sandboxes)). The repositories picked go to
+the bot's `extensions.github.repos`; the sandboxes' repositories are offered as choices. Unticking a
+repository that is already configured asks whether to remove it from the config too.
+
+**From a session.** A session holding a role with `settings: true` can change the bindings itself
+with the GitHub extension's settings tools: `github_app_bind` (an App to a role, `create: true` for
+a new role), `github_app_unbind`, `github_repos` and `github_app_bindings`
+([the extension's README](../extensions/github/README.md#settings-tools)).
 
 **After it is created**, the bot reads its config again: the new App mints tokens for sessions,
 and its webhook deliveries verify, without a restart. The progress message then shows read-only
@@ -78,7 +106,7 @@ slug and owner as created), where it is installed, which repositories it reaches
 picked, and that the bot itself mints its tokens. It offers **Install on GitHub** (GitHub's install
 page, with your account and the repositories picked ticked where GitHub can tell them) and **Done**
 (the checks again; with the App's webhook the bot hears the installation by itself and checks
-again). Only when the reload couldn't load the App (a sandbox profile that didn't exist before, say)
+again). Only when the reload couldn't load the App (a role changed beyond its App, say)
 does it say why and offer **Restart**; the message then reads "Restarted ✓" with the new version
 once the switchboard is back.
 
@@ -121,21 +149,21 @@ last resort, sending the bot the key), the permission presets and how the config
 ## Using it in a session
 
 - **The `github_token` tool** answers with the token, what it is (which App, or the bot's configured
-  token and its source) and when it expires. With Apps, name the repository (`repo: owner/name`)
-  and the App (`app: my-app`); without `app`, the first of the bot's Apps installed there.
+  token and its source), why it is that one, and when it expires. With Apps, name the repository
+  (`repo: owner/name`); the App is your roles', else the bot's default ([Which App](#which-app)).
 - **git:** let git ask teleclaude itself. Once per clone (or `--global`):
 
   ```sh
-  git config credential.https://github.com.helper '!teleclaude git-credential --bot=my_bot --app=my-app'
+  git config credential.https://github.com.helper '!teleclaude git-credential --bot=my_bot'
   git config credential.https://github.com.useHttpPath true
   ```
 
   `useHttpPath` lets git tell the helper which repository it is pushing to. git runs the helper in
   the session's shell, so it asks as that session (`CLAUDE_CODE_SESSION_ID`); the session must be
-  attached to the bot.
-- **gh:** `GH_TOKEN="$(teleclaude github-token --bot=my_bot --repo=owner/name --app=my-app)" gh pr create ...`.
+  attached to the bot, and the App is its roles'.
+- **gh:** `GH_TOKEN="$(teleclaude github-token --bot=my_bot --repo=owner/name)" gh pr create ...`.
 
-Leave `--app` out to get the default (the first of the bot's Apps installed on the repository).
+`--app=<name>` names an App instead (the owner's sessions, and from a shell outside any session).
 
 `teleclaude` is on `PATH` in Claude Code sessions with the plugin (its `bin/teleclaude`);
 `/teleclaude install-cli` puts a launcher in `~/.local/bin` for other shells. ctl serves the same

@@ -378,7 +378,7 @@ describe("AppCreator", () => {
   });
 
   it("tells a watcher instead of the owner, notices another account, and writes the binding", async () => {
-    await writeFile(configFile, `${CONFIG}    sandboxes:\n      playground: {}\n`);
+    await writeFile(configFile, CONFIG);
     const github = fakeGithub({
       "POST /app-manifests/c/conversions": () =>
         Response.json(
@@ -403,7 +403,7 @@ describe("AppCreator", () => {
         name: "slave",
         presets: ["sessions"],
         expectedOwner: "zmij",
-        binding: { kind: "profile", profile: "playground" },
+        binding: { kind: "role", role: "playground", create: true },
         repos: ["zmij/one", "zmij/two"],
       },
       (state) => {
@@ -438,13 +438,11 @@ describe("AppCreator", () => {
     const lines = created?.status === "created" ? created.app.lines.join("\n") : "";
     expect(lines).toContain("GitHub made it for someone-else, not zmij");
     expect(lines).toContain("It is kept");
-    expect(lines).toContain("as the sandbox profile playground's github-app");
+    expect(lines).toContain("as the github-app of the role playground");
     expect(lines).toContain("Tick these on GitHub's install page yourself: zmij/two");
     const bot = parse(await readFile(configFile, "utf8")).telegram.alpha_bot;
-    expect(bot.sandboxes.playground).toEqual({
-      "github-app": "slave",
-      repos: ["zmij/one", "zmij/two"],
-    });
+    // A new role, bound to the App; the repositories are the bot's.
+    expect(bot.roles.playground).toEqual({ dispatch: "first-available", "github-app": "slave" });
     expect(bot.extensions.github.repos).toEqual(["zmij/one", "other/two", "zmij/two"]);
   });
 
@@ -659,19 +657,17 @@ describe("AppCreator", () => {
           reload: async () => ({
             unchanged: false,
             applied: [],
-            restart: [
-              "sandboxes (profiles added, removed or moved, or sandboxes turned on or off)",
-            ],
+            restart: ["roles (a role changed in more than its settings or github-app)"],
           }),
         },
       );
       const state = app.state(flow);
       expect(state).toMatchObject({
         status: "created",
-        app: { loaded: { live: false, restart: [expect.stringContaining("sandboxes")] } },
+        app: { loaded: { live: false, restart: [expect.stringContaining("roles")] } },
       });
       expect(state?.status === "created" && state.app.lines.join("\n")).toContain(
-        "Restart the bot's switchboard to load it (sandboxes",
+        "Restart the bot's switchboard to load it (roles",
       );
     });
   });
