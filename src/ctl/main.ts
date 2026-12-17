@@ -62,8 +62,9 @@
 //   node ctl.mjs button-presses --session <id> [--bot <name>] [--chat <id>] --message <id>
 //   node ctl.mjs handoff-message --session <id> [--bot <name>] --chat=<id> --message=<id> --role=<role> [--holder=<session name>]
 //       (triage hands a message routed to this session to a role's holder: delegation.triage.handoff)
-//   node ctl.mjs handoff-refusal --session <id> [--bot <name>] --chat=<id> --message=<id>  < text
-//       (the refusal triage wrote for a hand-off to an unavailable role, with no answer: configured)
+//   node ctl.mjs handoff-refusal --session <id> [--bot <name>] --chat=<id> --message=<id>  < text | --failed
+//       (the refusal triage wrote for a hand-off to an unavailable role, with no answer: configured;
+//       --failed: triage wrote none, the message goes to the front desk)
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
 //   node ctl.mjs chat-action --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
@@ -268,6 +269,7 @@ const options = {
   unread: { type: "boolean" },
   // history: marks nothing read (triage's look at the conversation).
   peek: { type: "boolean" },
+  failed: { type: "boolean" },
   kept: { type: "boolean" },
   pinned: { type: "boolean" },
   tag: { type: "string" },
@@ -1208,7 +1210,9 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       if (chatId === undefined || messageId === undefined) {
         throw new Error("--chat and --message are required: the message's chat and id");
       }
-      return { type: "handoff-refusal", sessionId, chatId, messageId, text: await readStdin() };
+      return values.failed === true
+        ? { type: "handoff-refusal", sessionId, chatId, messageId, failed: true }
+        : { type: "handoff-refusal", sessionId, chatId, messageId, text: await readStdin() };
     }
     case "handoff-message": {
       // The session's triage hands a message routed to it to a role (delegation.triage.handoff).

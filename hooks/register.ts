@@ -13005,23 +13005,36 @@ async function refuseUnavailable(
   role: string,
 ): Promise<boolean> {
   const takes = delegation.triage.handoff.find((entry) => entry.role === role)?.description ?? "";
-  const result = await $.model.complete({
-    model: delegation.triage.model,
-    system:
-      "You answer a Telegram message for a developer's bot. What it asks for is handled by " +
-      `others (${takes}), and none of them is available right now. Write a short, polite ` +
-      "plain-text answer in the sender's language saying so; promise nothing and name no one. " +
-      "Answer with the text only.",
-    prompt: presentMessage(message, "triage", `Message from ${message.who}:\n${message.text}`),
-    maxTokens: 200,
-  });
-  if (!result.isAnswered || result.text.trim() === "") {
-    return false;
-  }
-  triageMeter(message.bot).add({ ...result.usage, model: delegation.triage.model });
   if (message.messageId === undefined) {
     return false;
   }
+  const result = await $.model
+    .complete({
+      model: delegation.triage.model,
+      system:
+        "You answer a Telegram message for a developer's bot. What it asks for is handled by " +
+        `others (${takes}), and none of them is available right now. Write a short, polite ` +
+        "plain-text answer in the sender's language saying so; promise nothing and name no one. " +
+        "Answer with the text only.",
+      prompt: presentMessage(message, "triage", `Message from ${message.who}:\n${message.text}`),
+      maxTokens: 200,
+    })
+    .catch(() => undefined);
+  if (result === undefined || !result.isAnswered || result.text.trim() === "") {
+    // Triage could not write it: the switchboard gives the message to the front desk.
+    await ctl(
+      $,
+      [
+        "handoff-refusal",
+        `--chat=${message.chat.id}`,
+        `--message=${message.messageId}`,
+        "--failed",
+      ],
+      message.bot,
+    );
+    return false;
+  }
+  triageMeter(message.bot).add({ ...result.usage, model: delegation.triage.model });
   // The switchboard sends it: a reply to their message, under the refusal's failure policy.
   const sent = await meteredCtl(
     $,

@@ -3564,6 +3564,55 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
         await expect(refusal("a")).rejects.toThrow(/no refusal is due from this session/);
       });
 
+      it("gives the message to the front desk when triage writes no refusal, or none in time", async () => {
+        const timers = vi.spyOn(globalThis, "setTimeout");
+        await start(undefined, settings({}));
+        const { a, b } = await two();
+        await server.deliverMessage(numbered("draw", 516));
+        await server.deliverMessage(numbered("paint", 517));
+        await vi.waitFor(() => expect(texts(a.events)).toEqual(["draw", "paint"]));
+        const handOff = (messageId: number) =>
+          ctl({
+            type: "handoff-message",
+            sessionId: "a",
+            chatId: OWNER_CHAT,
+            messageId,
+            role: "artist",
+          });
+        await handOff(516);
+        // Triage failed: the front desk (alpha) gets it as a message, at once.
+        const reply = await ctl({
+          type: "handoff-refusal",
+          sessionId: "a",
+          chatId: OWNER_CHAT,
+          messageId: 516,
+          failed: true,
+        });
+        expect(reply.refusal).toBe("front-desk");
+        await vi.waitFor(() => expect(texts(a.events)).toEqual(["draw", "paint", "draw"]));
+        // Nothing within the wait: the same, when it runs out.
+        timers.mockClear();
+        await handOff(517);
+        const wait = timers.mock.calls.find(([, ms]) => ms === HANDOFF_WINDOW_MS);
+        timers.mockRestore();
+        const fire = wait?.[0];
+        if (typeof fire !== "function") {
+          throw new Error("no wait for triage's refusal was set");
+        }
+        fire();
+        await vi.waitFor(() => expect(texts(a.events)).toEqual(["draw", "paint", "draw", "paint"]));
+        await expect(
+          ctl({
+            type: "handoff-refusal",
+            sessionId: "a",
+            chatId: OWNER_CHAT,
+            messageId: 517,
+            text: "Too late.",
+          }),
+        ).rejects.toThrow(/no refusal is due from this session/);
+        expect(texts(b.events)).toEqual([]);
+      });
+
       it("drops the answer when the person blocked the bot, and resends it naming them when their message is gone", async () => {
         await start(undefined, settings({ answer: "Not now." }));
         const { a } = await two();

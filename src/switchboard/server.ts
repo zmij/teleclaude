@@ -1533,11 +1533,13 @@ export class SwitchboardServer {
   /**
    * Hand-offs to an unavailable role whose `unavailable:` has no `answer`:
    * the session's triage writes the refusal and sends it (`handoff-refusal`),
-   * once. By `<session id>:<chat>:<message id>`.
+   * once. By `<session id>:<chat>:<message id>`. When triage fails, or sends
+   * nothing within {@link HANDOFF_WINDOW_MS} (the timer), the message goes to
+   * the front desk.
    */
   readonly #pendingRefusals = new Map<
     string,
-    { message: IncomingMessage; role: string; at: number }
+    { message: IncomingMessage; role: string; at: number; timer: ReturnType<typeof setTimeout> }
   >();
   /**
    * The latest message handed to each session in each place (`<chat>:<thread>`),
@@ -1986,6 +1988,10 @@ export class SwitchboardServer {
       clearTimeout(state.timer);
       state.timer = undefined;
     }
+    for (const pending of this.#pendingRefusals.values()) {
+      clearTimeout(pending.timer);
+    }
+    this.#pendingRefusals.clear();
     // The switchboard stops under the attached sessions: their attachments dropped,
     // so they may resume. Recorded now, while the store is still open.
     for (const attached of this.#attachments.attachedAll()) {
@@ -4860,7 +4866,16 @@ export class SwitchboardServer {
       );
       if (outcome.triageAnswers === true) {
         // Its triage writes the refusal: it sends it with handoff-refusal.
-        this.#pendingRefusals.set(`${sessionId}:${key}`, { message, role, at: Date.now() });
+        const pendingKey = `${sessionId}:${key}`;
+        clearTimeout(this.#pendingRefusals.get(pendingKey)?.timer);
+        const timer = setTimeout(() => {
+          if (this.#pendingRefusals.get(pendingKey)?.timer === timer) {
+            this.#pendingRefusals.delete(pendingKey);
+            this.#refusalToFrontDesk(message, role, `${from}'s triage sent no refusal in time`);
+          }
+        }, HANDOFF_WINDOW_MS);
+        timer.unref?.();
+        this.#pendingRefusals.set(pendingKey, { message, role, at: Date.now(), timer });
       }
       return { role, to: [], unavailable: outcome };
     };
@@ -5005,6 +5020,7 @@ export class SwitchboardServer {
       void sendRefusal({
         ...(!ephemeral && message.messageId !== undefined && { replyTo: message.messageId }),
         send: async (attempt) => {
+          const body = attempt.instead ?? text;
           if (
             ephemeral &&
             message.ephemeral !== undefined &&
@@ -5012,7 +5028,7 @@ export class SwitchboardServer {
           ) {
             await messenger.sendEphemeral(
               message.chat.id,
-              text,
+              body,
               message.chat.threadId,
               { toUserId: message.from.id, replyToEphemeral: message.ephemeral.id },
               "switchboard",
@@ -5021,7 +5037,7 @@ export class SwitchboardServer {
           }
           await messenger.send(
             message.chat.id,
-            attempt.mention && mention !== "" ? `${mention} ${text}` : text,
+            attempt.mention && mention !== "" ? `${mention} ${body}` : body,
             message.chat.threadId,
             "switchboard",
             attempt.replyTo === undefined ? {} : { replyTo: attempt.replyTo, replyStrict: true },
@@ -5037,6 +5053,35 @@ export class SwitchboardServer {
         resolve(outcome);
       });
     });
+  }
+
+  /**
+   * A hand-off refusal triage did not write (it failed, or sent none in
+   * time): the message goes to the front desk, as a message to it; kept
+   * for it when none can take it now.
+   */
+  #refusalToFrontDesk(message: IncomingMessage, role: string, why: string): void {
+    if (this.#closing) {
+      return;
+    }
+    const front = this.#attachments.attached;
+    const frontRole = front === undefined ? undefined : this.#frontDeskRole(front);
+    const moved: IncomingMessage = {
+      ...message,
+      ...(frontRole !== undefined && { role: frontRole }),
+    };
+    this.#log(
+      `${why} for ${role} (message ${message.messageId} in chat ${message.chat.id}): it goes to the front desk`,
+    );
+    if (front === undefined || this.#attachments.frontLimited()) {
+      this.#hold(FRONT_DESK_KEPT, moved);
+      return;
+    }
+    this.#write(this.#connectionFor(front, moved), {
+      type: "event",
+      event: { type: "message", ...moved },
+    });
+    this.#queueForRole(front.sessionId, moved);
   }
 
   #takeDelivered(sessionId: string, chatId: number, threadId: number | undefined): boolean {
@@ -8261,6 +8306,7 @@ export class SwitchboardServer {
         const key = `${sessionId}:${createdKey(request.chatId, request.messageId)}`;
         const pending = this.#pendingRefusals.get(key);
         this.#pendingRefusals.delete(key);
+        clearTimeout(pending?.timer);
         if (pending === undefined || Date.now() - pending.at > HANDOFF_WINDOW_MS) {
           this.#respond(
             connection,
@@ -8268,6 +8314,16 @@ export class SwitchboardServer {
             "handoff-failed",
             `no refusal is due from this session for message ${request.messageId} in chat ${request.chatId}`,
           );
+          return;
+        }
+        if (request.text === undefined) {
+          const from = this.#sessionName(sessionId, this.#attachments.bySession(sessionId));
+          this.#refusalToFrontDesk(
+            pending.message,
+            pending.role,
+            `${from}'s triage could not write the refusal`,
+          );
+          this.#write(connection, { type: "response", id, ok: true, refusal: "front-desk" });
           return;
         }
         const refusal = await this.#sendRefusal(pending.message, request.text, pending.role);

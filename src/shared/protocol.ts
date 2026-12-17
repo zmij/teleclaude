@@ -1271,7 +1271,10 @@ type RequestKind =
       sessionId: string;
       chatId: number;
       messageId: number;
-      text: string;
+      /** The refusal triage wrote; without it, `failed`. */
+      text?: string;
+      /** Triage could not write it: the message goes to the front desk. */
+      failed?: true;
     }
   | {
       id: number;
@@ -2830,7 +2833,8 @@ export type Response =
       /** On a `handoff-message`: the role and the sessions that got the message. */
       handedOff?: HandedOff;
       /** On a `handoff-refusal`: sent, being retried, or why not. */
-      refusal?: "sent" | "retrying" | "blocked" | "failed" | "stopped";
+      /** `front-desk`: triage wrote none, and the message went to the front desk. */
+      refusal?: "sent" | "retrying" | "blocked" | "failed" | "stopped" | "front-desk";
       /** On a spawn: what the runner started. */
       spawn?: SpawnResult;
       info?: InfoResult;
@@ -3819,6 +3823,12 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       const messageId = optionalInteger(record, "messageId");
       if (chatId === undefined || messageId === undefined) {
         throw new ProtocolError("chatId and messageId are required");
+      }
+      if (record.failed !== undefined) {
+        if (record.failed !== true || record.text !== undefined) {
+          throw new ProtocolError("failed must be true, and comes without text");
+        }
+        return { id, type, sessionId, chatId, messageId, failed: true };
       }
       const text = record.text;
       if (typeof text !== "string" || text.trim() === "" || text.length > 4096) {

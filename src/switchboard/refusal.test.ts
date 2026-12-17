@@ -3,6 +3,8 @@ import {
   classifySendFailure,
   REFUSAL_FIRST_BACKOFF_MS,
   REFUSAL_RETRY_LIMIT_MS,
+  REFUSAL_TEAPOT,
+  REFUSAL_TEAPOT_FALLBACK,
   sendRefusal,
 } from "./refusal.js";
 
@@ -35,6 +37,8 @@ describe("classifySendFailure", () => {
     expect(classifySendFailure(Object.assign(new Error("read"), { code: "ECONNRESET" }))).toEqual({
       kind: "retry",
     });
+    expect(classifySendFailure(apiError(502, "Bad Gateway"))).toEqual({ kind: "retry" });
+    expect(classifySendFailure(apiError(418, "I'm a teapot"))).toEqual({ kind: "teapot" });
     expect(classifySendFailure(apiError(400, "Bad Request: chat not found"))).toEqual({
       kind: "other",
     });
@@ -46,7 +50,7 @@ describe("classifySendFailure", () => {
 
 describe("sendRefusal", () => {
   const run = (failures: unknown[], stopped = () => false) => {
-    const attempts: { replyTo?: number; mention: boolean }[] = [];
+    const attempts: { replyTo?: number; mention: boolean; instead?: string }[] = [];
     const waits: number[] = [];
     const retried: unknown[] = [];
     const outcome = sendRefusal({
@@ -109,6 +113,32 @@ describe("sendRefusal", () => {
     ]);
     // Told once, before the first wait.
     expect(retried).toHaveLength(1);
+  });
+
+  it("retries a server error like a rate limit", async () => {
+    const { outcome, attempts } = run([apiError(500, "Internal Server Error")]);
+    expect(await outcome).toBe("sent");
+    expect(attempts).toHaveLength(2);
+  });
+
+  it("sends a teapot instead on a 418, and a teacup if that fails", async () => {
+    const teapot = apiError(418, "I'm a teapot");
+    const first = run([teapot]);
+    expect(await first.outcome).toBe("sent");
+    expect(first.attempts).toEqual([
+      { replyTo: 42, mention: false },
+      { replyTo: 42, mention: false, instead: REFUSAL_TEAPOT },
+    ]);
+    const second = run([teapot, apiError(400, "Bad Request"), apiError(400, "Bad Request")]);
+    expect(await second.outcome).toBe("failed");
+    expect(second.attempts.map((attempt) => attempt.instead)).toEqual([
+      undefined,
+      REFUSAL_TEAPOT,
+      REFUSAL_TEAPOT_FALLBACK,
+    ]);
+    const third = run([teapot, teapot]);
+    expect(await third.outcome).toBe("sent");
+    expect(third.attempts.at(-1)?.instead).toBe(REFUSAL_TEAPOT_FALLBACK);
   });
 
   it("gives up when the retry time is over, the last wait ending at the limit", async () => {

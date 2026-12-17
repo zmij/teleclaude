@@ -5,9 +5,12 @@
  * - the person blocked the bot (403): dropped, nothing more;
  * - their message is gone (the reply target is not found): sent again
  *   without the reply, mentioning them;
- * - Telegram's rate limit (429) or a network error: tried again with
+ * - Telegram's rate limit (429), a server error (5xx) or a network error: tried again with
  *   exponential backoff, waiting at least Telegram's `retry_after`, and
  *   giving up `REFUSAL_RETRY_LIMIT_MS` after the first attempt.
+ *
+ * - a 418 (I'm a teapot): a 🫖 goes instead, as the refusal would; if that
+ *   fails, a ☕.
  *
  * Anything else fails at once. Pure but for the `send` and `sleep` it is given.
  */
@@ -17,6 +20,7 @@ export type SendFailure =
   | { kind: "blocked" }
   | { kind: "reply-gone" }
   | { kind: "retry"; afterMs?: number }
+  | { kind: "teapot" }
   | { kind: "other" };
 
 /** The first wait before trying again; each later one doubles. */
@@ -66,6 +70,16 @@ export function classifySendFailure(error: unknown): SendFailure {
       ? { kind: "retry", afterMs: after * 1000 }
       : { kind: "retry" };
   }
+  if (
+    typeof record.error_code === "number" &&
+    record.error_code >= 500 &&
+    record.error_code < 600
+  ) {
+    return { kind: "retry" };
+  }
+  if (record.error_code === 418) {
+    return { kind: "teapot" };
+  }
   if (record.error_code !== undefined) {
     return { kind: "other" };
   }
@@ -82,12 +96,19 @@ export function classifySendFailure(error: unknown): SendFailure {
   return { kind: "other" };
 }
 
+/** What goes instead of a refusal Telegram answered with a 418, and its fallback. */
+export const REFUSAL_TEAPOT = "🫖";
+export const REFUSAL_TEAPOT_FALLBACK = "☕";
+
 /** What became of a refusal: sent, dropped (blocked), failed, or stopped (the switchboard closed). */
 export type RefusalOutcome = "sent" | "blocked" | "failed" | "stopped";
 
 export interface RefusalSend {
-  /** Sends the refusal: as a reply to `replyTo`, or, without one, with `mention` before it. */
-  send: (attempt: { replyTo?: number; mention: boolean }) => Promise<void>;
+  /**
+   * Sends the refusal: as a reply to `replyTo`, or, without one, with
+   * `mention` before it; `instead`, when given, in place of its text.
+   */
+  send: (attempt: { replyTo?: number; mention: boolean; instead?: string }) => Promise<void>;
   /** The person's message it answers, if any. */
   replyTo?: number;
   /** Told once, before the first wait to try again. */
@@ -137,6 +158,9 @@ export async function sendRefusal(options: RefusalSend): Promise<RefusalOutcome>
         mention = true;
         continue;
       }
+      if (failure.kind === "teapot") {
+        return sendTeapot(options, { ...(replyTo !== undefined && { replyTo }), mention });
+      }
       if (failure.kind !== "retry") {
         return "failed";
       }
@@ -159,4 +183,20 @@ export async function sendRefusal(options: RefusalSend): Promise<RefusalOutcome>
       }
     }
   }
+}
+
+/** A 🫖 in place of the refusal, as it would go; a ☕ if that fails. */
+async function sendTeapot(
+  options: RefusalSend,
+  attempt: { replyTo?: number; mention: boolean },
+): Promise<RefusalOutcome> {
+  for (const instead of [REFUSAL_TEAPOT, REFUSAL_TEAPOT_FALLBACK]) {
+    try {
+      await options.send({ ...attempt, instead });
+      return "sent";
+    } catch (error) {
+      options.log(`sending a hand-off refusal's ${instead} failed: ${(error as Error).message}`);
+    }
+  }
+  return "failed";
 }

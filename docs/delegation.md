@@ -75,14 +75,17 @@ telegram:
   - with `unavailable:`: the message goes to no session and nothing is kept for the role. The
     person gets a refusal in their chat, as a reply to their message: the `answer`, if set (a
     fixed text, no model), otherwise one triage writes in its own words (`unavailable: {}`, or a
-    bare `unavailable:`). With `warn-owner: true` you get a warning in your private chat naming
-    the role, why it was unavailable, and whose message it was (the chat, the message id, and a
-    link in a supergroup).
+    bare `unavailable:`). If triage can't write it (an error, or nothing within a minute), the
+    message goes to the front desk as an ordinary message instead. With `warn-owner: true` you
+    get a warning in your private chat naming the role, why it was unavailable, and whose
+    message it was (the chat, the message id, and a link in a supergroup).
   - when the refusal can't be sent: if the person blocked the bot, it is dropped, nothing more; if
     their message is gone, it is sent again without the reply, starting with their @username (or
-    name); on Telegram's rate limit or a network error it is tried again with exponential
-    backoff (from a second, doubling, and never sooner than Telegram's `retry_after`), until it
-    is sent, the switchboard stops, or 5 minutes have passed since the first attempt. Any other error is logged and the refusal dropped.
+    name); on Telegram's rate limit, a server error (5xx) or a network error it is tried again
+    with exponential backoff (from a second, doubling, and never sooner than Telegram's `retry_after`), until it
+    is sent, the switchboard stops, or 5 minutes have passed since the first attempt. If Telegram
+    answers 418 (I'm a teapot), a 🫖 goes instead, the same way, and a ☕ if that fails. Any other
+    error is logged and the refusal dropped.
 - **The session holds the role itself:** it keeps the message, whatever `unavailable:` says.
 - **Decided on arrival:** triage decides as the message arrives; the switchboard takes a hand-off
   only within a minute of the message reaching the session. Nothing waits for a holder.

@@ -84,7 +84,7 @@ export interface Reply {
   /** What a handoff-message did: the role and who got the message. */
   handedOff?: HandedOff;
   /** What a handoff-refusal did. */
-  refusal?: "sent" | "retrying" | "blocked" | "failed" | "stopped";
+  refusal?: "sent" | "retrying" | "blocked" | "failed" | "stopped" | "front-desk";
   /** What a spawn started (docs/design/spawning.md). */
   spawn?: SpawnResult;
   health?: HealthReport;

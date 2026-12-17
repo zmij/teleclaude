@@ -386,7 +386,10 @@ A sketch, not a plan:
   `handoff-message`), used when it holds the role and is available. Without an `answer`, the
   session's triage writes the refusal and sends it with `handoff-refusal`; both refusals go
   through `src/switchboard/refusal.ts` (blocked: dropped; reply target gone: resent naming the
-  person, via a strict reply; rate limit or network: backoff).
+  person, via a strict reply; rate limit, 5xx or network: backoff for up to
+  `REFUSAL_RETRY_LIMIT_MS`; 418: a 🫖, then a ☕). When triage fails (`handoff-refusal` with
+  `failed`) or sends nothing within `HANDOFF_WINDOW_MS` (a timer), the message goes to the front
+  desk.
 - **Stand-ins and the role queue** (answer 3): `roles_held` in the store (schema 49) is the evidence
   a role had holders; `Attachments` takes a stand-in policy (allowed while the front desk was
   never held; generic sessions first); the server keeps work under the role's held key and tells

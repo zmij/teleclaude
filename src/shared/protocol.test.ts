@@ -1780,6 +1780,17 @@ describe("parseRequest: handoff-message", () => {
   });
 });
 
+describe("parseRequest: handoff-refusal", () => {
+  it("takes triage's text, or failed without text", () => {
+    const base = { id: 1, type: "handoff-refusal", sessionId: "s", chatId: -100, messageId: 7 };
+    expect(parseRequest({ ...base, text: " No. " })).toEqual({ ...base, text: "No." });
+    expect(parseRequest({ ...base, failed: true })).toEqual({ ...base, failed: true });
+    expect(() => parseRequest({ ...base, failed: true, text: "No." })).toThrow(/failed must be/);
+    expect(() => parseRequest({ ...base, failed: false })).toThrow(/failed must be/);
+    expect(() => parseRequest(base)).toThrow(/text must be/);
+  });
+});
+
 describe("parseRequest: history peek", () => {
   it("takes peek as a flag, and refuses anything else", () => {
     const base = { id: 1, type: "history", sessionId: "s", range: { kind: "last", count: 5 } };
