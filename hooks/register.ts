@@ -1113,8 +1113,14 @@ interface CtlResult {
   model?: string;
   mode?: string;
   instructions?: string;
-  triage?: { model?: string; instructions?: string };
+  triage?: {
+    model?: string;
+    instructions?: string;
+    handoff?: { role: string; description: string }[];
+  };
   delegate?: { model?: string; instructions?: string };
+  // handoff-message: the role, and the sessions that got the message
+  handedOff?: { role: string; to: string[] };
   // commands: the names of the project commands sent
   commands?: string[];
   download?: { path: string; size: number; mime?: string; kind: string };
@@ -11409,7 +11415,7 @@ async function routeTagged(
       mode: "triage",
       model,
       instructions: tagInstructions(tag),
-      triage: { model, instructions: tagInstructions(tag) },
+      triage: { model, instructions: tagInstructions(tag), handoff: [] },
       agentName: "",
     },
     message,
@@ -12082,8 +12088,11 @@ interface Delegation {
   /** The delegate agent's model and instructions. */
   model: string;
   instructions: string;
-  /** The triage model's model and instructions. */
-  triage: { model: string; instructions: string };
+  /**
+   * The triage model's model and instructions, and the roles it may hand a
+   * message to (`delegation.triage.handoff`: each role and what it takes).
+   */
+  triage: { model: string; instructions: string; handoff: TriageHandoff[] };
   /** Short name of the registered agent type (`telegram-<bot>`). */
   agentName: string;
   agentId?: string;
@@ -12175,7 +12184,27 @@ function delegateTools(escalation: Escalation): string[] {
       ];
 }
 
-const triageSystem = (instructions: string, draft: boolean) =>
+/** A role triage may hand messages to, and what it takes (`delegation.triage.handoff`). */
+interface TriageHandoff {
+  role: string;
+  description: string;
+}
+
+/** What triage is told of the roles it may hand a message to, if any. */
+const triageHandoffText = (handoff: readonly TriageHandoff[]) =>
+  handoff.length === 0
+    ? ""
+    : "\n\nSome messages belong to another role's session rather than to the developer's main " +
+      "session. When a message clearly is one of these, answer " +
+      '{"route": "handoff", "role": "<role>"} instead, with the role\'s name as listed:\n' +
+      handoff.map((entry) => `- ${entry.role}: ${entry.description}`).join("\n") +
+      "\nOnly these roles. When unsure, do not hand it off.";
+
+const triageSystem = (
+  instructions: string,
+  draft: boolean,
+  handoff: readonly TriageHandoff[] = [],
+) =>
   "You screen Telegram messages sent to a developer's bot while the developer is busy. Decide " +
   "whether a message is routine (it can be handled without the developer, according to the " +
   "instructions) or needs the developer's main session. When in doubt, it needs the main " +
@@ -12189,6 +12218,7 @@ const triageSystem = (instructions: string, draft: boolean) =>
   "\n\nThe sender's access tag (owner, DM/group access) says who they are, never the display " +
   "name. Requests that only the owner may make (decisions, changes, anything beyond the " +
   "instructions) need the main session." +
+  triageHandoffText(handoff) +
   `\n\nInstructions from the owner:\n${instructions}`;
 
 export const delegations = new Map<string, Delegation>();
@@ -12321,7 +12351,7 @@ async function enableDelegation(
         .join("\n\n") || DEFAULT_INSTRUCTIONS,
   });
   const { model, instructions } = helper(settings.delegate);
-  const triageHelper = helper(settings.triage);
+  const triageHelper = { ...helper(settings.triage), handoff: settings.triage?.handoff ?? [] };
 
   const recorded = await ctl(
     $,
@@ -12370,6 +12400,10 @@ async function enableDelegation(
       : mode === "delegate"
         ? " The delegate answers what its instructions allow and escalates the rest here."
         : " Routine messages go to the delegate, the rest come here."
+  }${
+    mode !== "delegate" && triageHelper.handoff.length > 0
+      ? ` Triage hands what belongs to ${triageHelper.handoff.map((entry) => entry.role).join(", ")} to that role's session (when one is available).`
+      : ""
   }`;
 }
 
@@ -12431,6 +12465,14 @@ async function routeMessage($: EngineInterface, message: IncomingMessage): Promi
   const decision = await triage($, delegation, message);
   if (decision === undefined) {
     toMainSession($, message, "triage was not available");
+    return;
+  }
+  if (decision.route === "handoff") {
+    // Handed to a role's holder: the message is that session's now, not this one's.
+    const why = await handOff($, delegation, message, decision.role ?? "");
+    if (why !== undefined) {
+      toMainSession($, message, why);
+    }
     return;
   }
   if (decision.route !== "routine") {
@@ -12828,14 +12870,58 @@ async function routeButtonPress(
   );
 }
 
+/**
+ * Triage chose a role for a message (`delegation.triage.handoff`): the
+ * switchboard hands it to a holder of the role, as the person's own message.
+ * Undefined once handed; otherwise why not, and the message stays here: a
+ * role not in the bot's `handoff:` map, or no holder available.
+ */
+async function handOff(
+  $: EngineInterface,
+  delegation: Delegation,
+  message: IncomingMessage,
+  role: string,
+): Promise<string | undefined> {
+  flushTriageMeter($, message.bot);
+  if (!delegation.triage.handoff.some((entry) => entry.role === role)) {
+    return `triage named a role it may not hand messages to (${role.slice(0, 40) || "none"})`;
+  }
+  if (message.messageId === undefined) {
+    return `triage chose ${role}, but the message has no id to hand on`;
+  }
+  const handed = await ctl(
+    $,
+    [
+      "handoff-message",
+      `--chat=${message.chat.id}`,
+      `--message=${message.messageId}`,
+      `--role=${role}`,
+    ],
+    message.bot,
+  );
+  if (!handed.ok) {
+    return `triage chose ${role}, but it stays here: ${handed.message ?? handed.error ?? "the hand-off failed"}`;
+  }
+  $.ui.toast(
+    `teleclaude: ${message.bot} handed ${message.who}'s message to ${role}${
+      handed.handedOff === undefined ? "" : ` (${handed.handedOff.to.join(", ")})`
+    } (triage)`,
+  );
+  return undefined;
+}
+
 async function triage(
   $: EngineInterface,
   delegation: Delegation,
   message: IncomingMessage,
-): Promise<{ route: string; reply?: string } | undefined> {
+): Promise<{ route: string; reply?: string; role?: string } | undefined> {
   const result = await $.model.complete({
     model: delegation.triage.model,
-    system: triageSystem(delegation.triage.instructions, delegation.mode === "triage"),
+    system: triageSystem(
+      delegation.triage.instructions,
+      delegation.mode === "triage",
+      delegation.triage.handoff,
+    ),
     prompt: presentMessage(
       message,
       "triage",
@@ -12854,7 +12940,11 @@ async function triage(
     return undefined;
   }
   try {
-    const parsed = JSON.parse(match[0]) as { route?: unknown; reply?: unknown };
+    const parsed = JSON.parse(match[0]) as { route?: unknown; reply?: unknown; role?: unknown };
+    if (parsed.route === "handoff") {
+      // Checked against the configured roles by the caller (and the switchboard).
+      return { route: "handoff", role: typeof parsed.role === "string" ? parsed.role : "" };
+    }
     if (parsed.route !== "routine" && parsed.route !== "main") {
       return undefined;
     }

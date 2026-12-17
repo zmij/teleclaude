@@ -106,6 +106,25 @@ default-bot: alpha
     ).toEqual(["the bot's config (delegation.triage)"]);
   });
 
+  it("passes the triage helper's hand-offs to the plugin", async () => {
+    await writeConfig(`telegram:
+  alpha:
+    api-key: "${TOKEN(1)}"
+    owner-id: 1
+    roles:
+      artist: { dispatch: first-available }
+    delegation:
+      mode: triage
+      triage:
+        handoff:
+          artist: Requests to draw a picture.
+`);
+    expect((await delegateSettings(undefined)).triage).toEqual({
+      model: "haiku",
+      handoff: [{ role: "artist", description: "Requests to draw a picture." }],
+    });
+  });
+
   it("reports an unreadable instructions file", async () => {
     await writeConfig(`telegram:
   alpha:
