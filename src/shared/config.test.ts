@@ -470,6 +470,43 @@ ${extra}`);
     }
   });
 
+  it("reads scheduled jobs, and refuses broken ones (docs/jobs.md)", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-jobs-"));
+    try {
+      await writeFile(path.join(dir, "job.mjs"), "");
+      const handler = `handler: { type: code, dir: "${dir}", run: job.mjs }`;
+      const job = (name: string, fields: string) =>
+        bot(`    jobs:\n      ${name}: { ${fields} }`)?.jobs?.get(name);
+      expect(
+        job(
+          "hourly-cats",
+          `schedule: "7 * * * *", timezone: Europe/Paris, chat: -1001, thread: 5, ${handler}, limits: { timeout: 30s }`,
+        ),
+      ).toMatchObject({
+        schedule: { text: "7 * * * *", timezone: "Europe/Paris" },
+        chatId: -1001,
+        threadId: 5,
+        code: { handler: { dir, run: "job.mjs" }, access: "owner", limits: { timeoutMs: 30_000 } },
+      });
+      expect(job("mine", `schedule: "0 9 * * *", ${handler}`)).not.toHaveProperty("chatId");
+      expect(bot("")?.jobs).toBeUndefined();
+      const refused: [string, string, RegExp][] = [
+        ["a", handler, /jobs\.a\.schedule is required/],
+        ["a", `schedule: "7 * * *", ${handler}`, /jobs\.a\.schedule: .*five fields/],
+        ["a", `schedule: "7 * * * *", timezone: Nowhere, ${handler}`, /not a time zone/],
+        ["a", `schedule: "7 * * * *"`, /jobs\.a\.handler/],
+        ["a", `schedule: "7 * * * *", thread: 5, ${handler}`, /thread needs chat/],
+        ["a", `schedule: "7 * * * *", limits: { rate: 1/s }, ${handler}`, /no rate/],
+        ["Cats!", `schedule: "7 * * * *", ${handler}`, /a job's name is/],
+      ];
+      for (const [name, fields, message] of refused) {
+        expect(() => job(name, fields)).toThrow(message);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("reads a deterministic pick's handler, with a short default timeout (roles)", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-pick-"));
     try {

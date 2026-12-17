@@ -27,6 +27,7 @@ import {
   ENVIRONMENT_SECTIONS,
   invalidBotError,
   isReservedCommand,
+  type JobConfig,
   loadConfig,
   managedBotsPath,
   type Secret,
@@ -143,6 +144,7 @@ import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { type InlineApp, InlineService } from "./inline.js";
+import { JobClock } from "./jobs.js";
 import { KeptBoard } from "./kept-board.js";
 import {
   applyManagedAction,
@@ -5834,6 +5836,29 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
   pruneTimer.unref();
 
+  // Scheduled jobs (docs/jobs.md): programs of the owner's, run by the clock. None in setup mode.
+  const jobs = new Map(bot.setupMode ? [] : (bot.jobs ?? []));
+  const jobClock = new JobClock({
+    jobs,
+    now,
+    log,
+    tellOwner: (text) => {
+      sendText(bot.ownerId, text, undefined, "switchboard").catch((error: unknown) => {
+        log(`telling the owner about a job failed: ${(error as Error).message}`);
+      });
+    },
+    run: (name, scheduled) => {
+      const job = jobs.get(name) as JobConfig;
+      const chatId = job.chatId ?? bot.ownerId;
+      return codeCommands.job(name, job.code, scheduled, {
+        user: { id: bot.ownerId, access: "owner" },
+        chat: { id: chatId, type: chatTypeOf(chatId) },
+        ...(job.threadId !== undefined && { thread: job.threadId }),
+      });
+    },
+  });
+  jobClock.start();
+
   const burst: ForwardBurst = { ...FORWARD_BURST, ...deps.forwardBurst };
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -6698,6 +6723,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     transcription,
     async stop() {
       clearInterval(pruneTimer);
+      jobClock.stop();
       clearInterval(alertTimer);
       loopDelay.disable();
       for (const span of adminSpans.values()) {
@@ -6728,6 +6754,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await server.close();
     },
   };
+}
+
+/** A chat's type by its id alone, for a job's run: no message says it. */
+function chatTypeOf(chatId: number): string {
+  return chatId > 0 ? "private" : String(chatId).startsWith("-100") ? "supergroup" : "group";
 }
 
 /** How often a person in setup mode gets their id again. */

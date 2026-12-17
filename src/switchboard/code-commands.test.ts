@@ -750,6 +750,68 @@ describe("CodeCommands", () => {
     });
   });
 
+  describe("job runs (a scheduled job)", () => {
+    const due = Date.parse("2026-12-17T17:07:00Z");
+    const jobCall = {
+      user: { id: OWNER, access: "owner" },
+      chat: { id: CHAT, type: "supergroup" },
+      thread: 9,
+    };
+
+    it("posts in the job's chat and topic, with its own storage, and knows its minute", async () => {
+      const job = await spec(`
+        await call("storage", { op: "incr", key: "runs" });
+        const runs = await call("storage", { op: "incr", key: "runs" });
+        await call("send", { text: [inv.kind, inv.command, inv.job.name, inv.job.scheduled, runs.result.value].join(" ") });
+        const sticker = await call("stickers", { kind: "pack", op: "send", name: "cats", position: 0, reply: 55 });
+        await call("send", { text: sticker.ok ? "sent" : sticker.error, to: "owner" });
+      `);
+      expect(await commands.job("cats", job, due, jobCall)).toMatchObject({ ok: true, calls: 5 });
+      expect(sent.map((one) => [one.target.chatId, one.target.threadId, one.text])).toEqual([
+        [CHAT, 9, "job job-cats cats 2026-12-17T17:07:00.000Z 2"],
+        [OWNER, undefined, "sent"],
+      ]);
+      expect(sent[0]?.target.by).toBe("job cats");
+      expect(stickerCalls).toEqual([
+        {
+          action: {
+            kind: "pack",
+            op: "send",
+            name: "cats",
+            position: 0,
+            chatId: CHAT,
+            threadId: 9,
+            replyTo: 55,
+          },
+          actor: { userId: OWNER, owner: true },
+        },
+      ]);
+    });
+
+    it("refuses what needs a person, and what acts for the owner", async () => {
+      const job = await spec(`
+        const tries = [
+          await call("send", { text: "x", buttons: [[{ text: "Go" }]] }),
+          await call("send", { text: "x", forceReply: true }),
+          await call("push", { to: "triage", task: "x" }),
+          await call("dialog", { op: "start" }),
+          await call("restart", {}),
+          await call("reloadConfig", {}),
+        ];
+        await call("send", { text: tries.map((one) => one.ok || !one.error.includes("not for jobs")).join(" ") });
+      `);
+      await commands.job("cats", job, due, jobCall);
+      expect(sent.map((one) => one.text)).toEqual(["false false false false false false"]);
+    });
+
+    it("has no rate of its own: the schedule is the rate", async () => {
+      const job = await spec("");
+      job.limits.rate = { count: 1, windowMs: 60_000 };
+      expect((await commands.job("cats", job, due, jobCall)).ok).toBe(true);
+      expect((await commands.job("cats", job, due, jobCall)).ok).toBe(true);
+    });
+  });
+
   describe("dialogs and prompts", () => {
     let dialogs: Dialogs;
     let endings: string[];

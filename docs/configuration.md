@@ -19,6 +19,7 @@ guides in this folder explain each feature in depth. Commands are listed in the
 - [Inline mode](#inline-mode)
 - [Peer bots, tags and widgets](#peer-bots-tags-and-widgets)
 - [Telegram commands](#telegram-commands)
+- [Scheduled jobs](#scheduled-jobs): programs run by the clock
 - [Delegation](#delegation)
 - [Voice transcription](#voice-transcription)
 - [Plugin options](#plugin-options)
@@ -809,6 +810,21 @@ telegram:
 - `ephemeral: true` marks a command ephemeral in group menus: Telegram then sends it so only its
   sender and the bot see it, and the answer goes back the same way (see
   [ephemeral messages](messages.md#ephemeral-messages)).
+
+## Scheduled jobs
+
+```yaml
+telegram:
+  my_bot:
+    jobs: # optional: programs run on a schedule, with no session and no model; see docs/jobs.md
+      morning: # lowercase letters, digits and dashes
+        schedule: "0 9 * * mon-fri" # cron: minute, hour, day of the month, month, day of the week
+        timezone: Europe/Paris # optional; default the machine's
+        chat: -1001234567890 # optional: where it posts; default your private chat
+        thread: 12 # optional: the forum topic in that chat
+        handler: { type: code, dir: ~/bots/morning, run: main.mjs } # as a command handled by code
+        limits: { timeout: 60s, storage-bytes: 5MiB } # optional; no rate: the schedule is the rate
+```
 
 ## Delegation
 

@@ -107,6 +107,28 @@ const INLINE_RUN_CALLS: readonly string[] = ["storage", "log", "stickers", "send
 /** The calls a pick run may make: its answer, its storage, logs, and the owner's chat. */
 const PICK_RUN_CALLS: readonly string[] = ["storage", "log", "send", "pick"];
 
+/**
+ * The calls a job run (kind job, docs/jobs.md) may make: no person started it,
+ * so nothing that needs one (buttons, prompts, dialogues, a push's answer).
+ */
+const JOB_RUN_CALLS: readonly string[] = [
+  "send",
+  "edit",
+  "react",
+  "media",
+  "delete",
+  "storage",
+  "history",
+  "stickers",
+  "chatAction",
+  "log",
+];
+
+/** The name a job's program runs under: its folder, storage and logs (never a command's: those have no dash). */
+export function jobRunName(job: string): string {
+  return `job-${job}`;
+}
+
 /** Where a pick run's one answer (a holder's name) goes. */
 interface PickSlot {
   settled: boolean;
@@ -301,7 +323,7 @@ export class CodeCommands {
     spec: CodeCommandSpec,
     call: Omit<Invocation, "v" | "command" | "stateDir">,
     target: Omit<RunTarget, "by">,
-    options: { system?: boolean } = {},
+    options: { system?: boolean; by?: string } = {},
   ): Promise<RunOutcome> {
     if (options.system !== true && !this.allows(spec, call.user.id)) {
       return { ok: false, refused: `/${name} is not for you.` };
@@ -327,7 +349,10 @@ export class CodeCommands {
     const invocation: Invocation = { v: 1, command: name, stateDir, ...call };
     this.#running += 1;
     try {
-      return await this.#runProcess(name, spec, invocation, { ...target, by: `command /${name}` });
+      return await this.#runProcess(name, spec, invocation, {
+        ...target,
+        by: options.by ?? `command /${name}`,
+      });
     } finally {
       this.#running -= 1;
     }
@@ -501,6 +526,35 @@ export class CodeCommands {
           this.#running -= 1;
         });
     });
+  }
+
+  /**
+   * Runs a scheduled job's program (kind job): for the owner, whose config
+   * names it, in the job's chat. Resolves when the process ended.
+   */
+  job(
+    job: string,
+    spec: CodeCommandSpec,
+    scheduled: number,
+    call: Pick<Invocation, "user"> & { chat: NonNullable<Invocation["chat"]>; thread?: number },
+  ): Promise<RunOutcome> {
+    return this.run(
+      jobRunName(job),
+      spec,
+      {
+        kind: "job",
+        args: "",
+        ...call,
+        job: { name: job, scheduled: new Date(scheduled).toISOString() },
+      },
+      {
+        chatId: call.chat.id,
+        threadId: call.thread,
+        userId: call.user.id,
+        replyToEphemeral: undefined,
+      },
+      { system: true, by: `job ${job}` },
+    );
   }
 
   /** Records a model's answer to a push. Throws with why it can't be. */
@@ -849,6 +903,16 @@ export class CodeCommands {
       }
     } else if (call === "pick") {
       throw new CallError("pick is for pick runs (kind pick)");
+    }
+    if (invocation.kind === "job") {
+      if (!JOB_RUN_CALLS.includes(call)) {
+        throw new CallError(`${call} is not for jobs: no person started the run`);
+      }
+      for (const key of ["buttons", "forceReply", "ephemeral"]) {
+        if (args[key] !== undefined && args[key] !== false) {
+          throw new CallError(`${key} is not for jobs: no person started the run`);
+        }
+      }
     }
     if (
       (call === "restart" || call === "reloadConfig") &&

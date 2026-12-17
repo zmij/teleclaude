@@ -121,7 +121,8 @@ export interface DialogInvocation {
  * person's plain text taken by the command's open dialog (`dialog-message`),
  * or the end of a dialog the command did not ask for
  * (`dialog-end`), or the switchboard back after a restart the command asked
- * for (`restarted`, with the data it handed over).
+ * for (`restarted`, with the data it handed over), or the clock, for a
+ * scheduled job (`job`, docs/jobs.md).
  */
 export type InvocationKind =
   | "command"
@@ -131,7 +132,8 @@ export type InvocationKind =
   | "pick"
   | "dialog-message"
   | "dialog-end"
-  | "restarted";
+  | "restarted"
+  | "job";
 
 /**
  * The work a `pick` role's chooser routes: a message (its text and sender are
@@ -211,6 +213,8 @@ export interface Invocation {
   dialog?: DialogInvocation;
   /** kind restarted: the restart the command asked for is done. */
   restarted?: RestartedInvocation;
+  /** kind job: the scheduled job, and the minute it was due (ISO time). */
+  job?: { name: string; scheduled: string };
   /** A folder the command may keep files in (created for it, kept across runs). */
   stateDir: string;
 }
