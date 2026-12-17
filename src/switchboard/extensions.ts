@@ -11,12 +11,14 @@ import {
   type ButtonPress,
   type Caller,
   COMMAND_NAME,
+  type ConfigChangeResult,
   type DocumentClaim,
   type EndpointDefinition,
   type EventSourceDefinition,
   EXTENSION_NAME,
   type ExtensionButton,
   type ExtensionDefinition,
+  type ExtensionRestartNotice,
   type ExtensionSdk,
   type ExtensionStatus,
   type ExtensionStorage,
@@ -24,6 +26,8 @@ import {
   type FormHandle,
   type HelperAnswer,
   type HelperAsk,
+  type ReloadOutcome,
+  type Restarted,
   type SendOptions,
   type SessionCommandDefinition,
   type SourceEvent,
@@ -44,6 +48,7 @@ import {
 } from "../shared/extension-channel.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { SourceItemEvent } from "../shared/watch.js";
+import { sameValue } from "./config-reload.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
 import type { HeadSide } from "./runner-channel.js";
@@ -182,8 +187,13 @@ export interface ExtensionHostDeps {
   ask?: (extension: string, request: HelperAsk) => Promise<HelperAnswer>;
   /** Registers an extension's form with the switchboard's forms (none: refused). */
   forms?: <S, I>(extension: string, definition: FormDefinition<S, I>) => FormHandle<I>;
-  /** Restarts the switchboard for the owner (none: refused). */
-  restart?: (extension: string, reason: string) => Promise<void>;
+  /**
+   * Restarts the switchboard for the owner, keeping the notice for the next
+   * one to deliver (none: refused).
+   */
+  restart?: (extension: string, reason: string, notice: ExtensionRestartNotice) => Promise<void>;
+  /** Reads the bot's config again and applies what can change live (none: refused). */
+  reloadConfig?: () => Promise<ReloadOutcome>;
 }
 
 /** The channel to runner parts, as the host uses it (RunnerChannel). */
@@ -239,6 +249,20 @@ interface Loaded {
   /** What its runner parts may call, and the events it listens to from them. */
   methods: Map<string, (input: unknown, from: RunnerPeer) => Promise<unknown>>;
   listeners: Map<string, ((data: unknown, from: RunnerPeer) => void)[]>;
+  /** Its section as written, and as its parser returned it (both the latest after a reload). */
+  section?: ExtensionSection;
+  config?: unknown;
+  onRestarted?: (restarted: Restarted) => void | Promise<void>;
+  onConfigChanged?: (
+    config: unknown,
+  ) => ConfigChangeResult | undefined | Promise<ConfigChangeResult | undefined>;
+}
+
+/** A changed section, parsed, waiting for its extension's `onConfigChanged`. */
+interface SectionChange {
+  loaded: Loaded;
+  section: ExtensionSection;
+  config: unknown;
 }
 
 export class ExtensionHost {
@@ -286,14 +310,9 @@ export class ExtensionHost {
         throw new Error(`the module for ${section.name} is named ${definition.name}`);
       }
       loaded.definition = definition;
-      const config =
-        definition.parseConfig === undefined
-          ? section.value
-          : definition.parseConfig(section.value, {
-              where: section.where,
-              ...(section.baseDir !== undefined && { baseDir: section.baseDir }),
-            });
-      await definition.activate(this.#sdk(loaded, config));
+      loaded.section = section;
+      loaded.config = parseSection(definition, section);
+      await definition.activate(this.#sdk(loaded));
       log.info("extension.started", "an extension is on", { extension: section.name });
     } catch (error) {
       loaded.error = (error as Error).message;
@@ -317,6 +336,8 @@ export class ExtensionHost {
       loaded.listeners.clear();
       delete loaded.onPress;
       delete loaded.status;
+      delete loaded.onRestarted;
+      delete loaded.onConfigChanged;
     }
     for (const [key, endpoint] of this.#endpoints) {
       if (endpoint.extension === name) {
@@ -352,7 +373,106 @@ export class ExtensionHost {
     }
   }
 
-  #sdk(loaded: Loaded, config: unknown): ExtensionSdk {
+  /**
+   * The requester of a restart is back: its `onRestarted` runs with the
+   * notice's data. False when the extension is off now, or has no handler.
+   */
+  async restarted(name: string, restarted: Restarted): Promise<boolean> {
+    const loaded = this.#loaded.get(name);
+    const handler = loaded?.error === undefined ? loaded?.onRestarted : undefined;
+    if (handler === undefined) {
+      return false;
+    }
+    await handler(restarted);
+    return true;
+  }
+
+  /**
+   * Checks the sections of a reloaded config: each changed one goes through
+   * its extension's parser. Throws (naming the section) when one refuses it;
+   * nothing is applied then.
+   */
+  checkSections(sections: readonly ExtensionSection[]): void {
+    this.#changes(sections);
+  }
+
+  /**
+   * Hands the changed sections of a reloaded config to their extensions'
+   * `onConfigChanged`: what took effect, and what needs a restart (an
+   * extension turned on or off, one without a handler, or what its handler
+   * names).
+   */
+  async applySections(
+    sections: readonly ExtensionSection[],
+  ): Promise<{ applied: string[]; restart: string[] }> {
+    const applied: string[] = [];
+    const restart: string[] = [];
+    const names = new Set([...this.#loaded.keys(), ...sections.map((section) => section.name)]);
+    for (const name of names) {
+      const before = this.#loaded.get(name);
+      const after = sections.find((section) => section.name === name);
+      if (before === undefined) {
+        restart.push(`extensions.${name} (turned on)`);
+      } else if (after === undefined) {
+        restart.push(`extensions.${name} (turned off)`);
+      } else if (before.error !== undefined && !sameSection(before.section, after)) {
+        restart.push(`extensions.${name} (it is off: ${before.error})`);
+      }
+    }
+    for (const change of this.#changes(sections)) {
+      const { loaded, section, config } = change;
+      const handler = loaded.onConfigChanged;
+      if (handler === undefined) {
+        restart.push(`extensions.${loaded.name}`);
+        continue;
+      }
+      loaded.section = section;
+      loaded.config = config;
+      try {
+        const outcome = await handler(config);
+        applied.push(`extensions.${loaded.name}`);
+        for (const part of outcome?.restart ?? []) {
+          restart.push(`extensions.${loaded.name}: ${part}`);
+        }
+      } catch (error) {
+        this.#deps.events.warn(
+          "extension.reconfigure_failed",
+          "an extension failed to take its new section",
+          {
+            extension: loaded.name,
+            error: (error as Error).message,
+          },
+        );
+        restart.push(`extensions.${loaded.name} (${(error as Error).message})`);
+      }
+    }
+    return { applied, restart };
+  }
+
+  /** The running extensions whose section changed, parsed; throws when a parser refuses one. */
+  #changes(sections: readonly ExtensionSection[]): SectionChange[] {
+    const changes: SectionChange[] = [];
+    for (const section of sections) {
+      const loaded = this.#loaded.get(section.name);
+      if (
+        loaded?.definition === undefined ||
+        loaded.error !== undefined ||
+        sameSection(loaded.section, section)
+      ) {
+        continue;
+      }
+      let config: unknown;
+      try {
+        config = parseSection(loaded.definition, section);
+      } catch (error) {
+        throw new Error(`${section.where}: ${(error as Error).message}`);
+      }
+      changes.push({ loaded, section, config });
+    }
+    return changes;
+  }
+
+  #sdk(loaded: Loaded): ExtensionSdk {
     const name = loaded.name;
     const log = this.#deps.events.child("extension", { extension: name });
     const host = this;
@@ -371,14 +491,28 @@ export class ExtensionHost {
         hasAccess: (userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId,
         ...(deps.bot.publicUrl !== undefined && { publicUrl: deps.bot.publicUrl }),
         ...(deps.bot.config !== undefined && { config: deps.bot.config }),
-        restart: async (reason) => {
+        restart: async (reason, notice = {}) => {
           if (deps.restart === undefined) {
             throw new Error("this switchboard can't be restarted by an extension");
           }
-          await deps.restart(name, reason);
+          await deps.restart(name, reason, notice);
+        },
+        onRestarted: (handler) => {
+          loaded.onRestarted = handler;
+        },
+        reloadConfig: async () => {
+          if (deps.reloadConfig === undefined) {
+            throw new Error("this switchboard can't reload its config");
+          }
+          return deps.reloadConfig();
         },
       },
-      config,
+      get config() {
+        return loaded.config;
+      },
+      onConfigChanged: (handler) => {
+        loaded.onConfigChanged = handler;
+      },
       log: {
         debug: (event, message, attributes) => log.debug(event, message, attributes),
         info: (event, message, attributes) => log.info(event, message, attributes),
@@ -1117,4 +1251,19 @@ class KvStorage implements ExtensionStorage {
   close(): void {
     this.#db.close();
   }
+}
+
+/** A section through its extension's parser (as written, without one). */
+function parseSection(definition: ExtensionDefinition, section: ExtensionSection): unknown {
+  return definition.parseConfig === undefined
+    ? section.value
+    : definition.parseConfig(section.value, {
+        where: section.where,
+        ...(section.baseDir !== undefined && { baseDir: section.baseDir }),
+      });
+}
+
+/** Whether a section is written the same (its value and where relative paths resolve). */
+function sameSection(a: ExtensionSection | undefined, b: ExtensionSection): boolean {
+  return a !== undefined && a.baseDir === b.baseDir && sameValue(a.value, b.value);
 }

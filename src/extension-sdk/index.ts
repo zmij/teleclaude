@@ -36,6 +36,7 @@ export {
   pageOf,
   pager,
   pairs,
+  RESTARTING_LINE,
   type TypedField,
   type ViewRef,
 } from "../switchboard/form-engine.js";
@@ -95,11 +96,41 @@ export interface ExtensionSdk<C = unknown> {
      * Restarts the bot's switchboard, as the owner's `/teleclaude restart`
      * does: sessions are told, and it starts again (the service, or the
      * sessions' bridges). For a button the owner pressed; never a session's.
+     *
+     * It reports back (docs/design/extensions.md#a-restart-that-reports-back):
+     * the notice is kept in the bot's store before the switchboard stops, and
+     * once the new one has started its extensions, the message it names is
+     * edited to "Restarted ✓" with the new version, and `onRestarted` gets
+     * its data. Without a message, or when the extension is gone by then, a
+     * plain "Restarted" message goes to the notice's chat (default: the
+     * owner's). A notice not delivered within 15 minutes is dropped.
+     * Resolves only when the restart failed to start (it rejects then).
      */
-    restart: (reason: string) => Promise<void>;
+    restart: (reason: string, notice?: ExtensionRestartNotice) => Promise<void>;
+    /** Called once the switchboard is back after this extension's restart, with its notice's data. */
+    onRestarted: (handler: (restarted: Restarted) => void | Promise<void>) => void;
+    /**
+     * Reads the bot's config again (docs/configuration.md#reloading-the-config):
+     * what changed is applied where it can be while the switchboard runs (an
+     * extension's section goes to its `onConfigChanged`), the rest is named as
+     * needing a restart. Rejects, keeping the running config, when the new one
+     * doesn't load or an extension's `parseConfig` refuses its section.
+     */
+    reloadConfig: () => Promise<ReloadOutcome>;
   };
-  /** Its config section, as `parseConfig` returned it. */
+  /** Its config section, as `parseConfig` returned it (the latest, after a reload). */
   readonly config: C;
+  /**
+   * Called when a config reload changed this extension's section, with the
+   * section as `parseConfig` returned it. It applies what it can; what it
+   * can't apply live it names in `restart` (the reload reports those as
+   * needing a restart). Without a handler, a changed section needs a restart.
+   */
+  readonly onConfigChanged: (
+    handler: (
+      config: C,
+    ) => ConfigChangeResult | undefined | Promise<ConfigChangeResult | undefined>,
+  ) => void;
   readonly log: ExtensionLog;
   /** Key/value storage of its own, outside the bot's store. */
   readonly storage: ExtensionStorage;
@@ -241,6 +272,48 @@ export interface ExtensionSdk<C = unknown> {
      */
     ask: (request: HelperAsk) => Promise<HelperAnswer>;
   };
+}
+
+/** What an extension hands over with its restart (`sdk.bot.restart`). */
+export interface ExtensionRestartNotice {
+  /** Where the restart was asked from (default: the owner's private chat). */
+  chatId?: number;
+  threadId?: number;
+  /** A message of that chat to edit to "Restarted ✓" once the switchboard is back. */
+  messageId?: number;
+  /** That message's text (HTML) then, above the restarted line. */
+  html?: string;
+  /** JSON (up to 16 KB) handed back to `onRestarted`. */
+  data?: unknown;
+}
+
+/** What `onRestarted` (and a code command's `restarted` run) gets. */
+export interface Restarted {
+  /** The data the restart's notice handed over. */
+  data?: unknown;
+  /** The new switchboard's build, e.g. `0.1.70 (abc123)`. */
+  version: string;
+  reason: string;
+  chatId: number;
+  threadId?: number;
+  /** The message the switchboard edited to "Restarted ✓", when the notice named one. */
+  messageId?: number;
+}
+
+/** What a config reload came to. */
+export interface ReloadOutcome {
+  /** Nothing in the bot's config changed. */
+  unchanged: boolean;
+  /** What changed and took effect now (`extensions.github`, `sandboxes`). */
+  applied: string[];
+  /** What changed and takes a restart (still pending from earlier reloads too). */
+  restart: string[];
+}
+
+/** What an extension's `onConfigChanged` couldn't apply live. */
+export interface ConfigChangeResult {
+  /** What of its section takes a restart, in a few words each. */
+  restart?: string[];
 }
 
 /** A registered form: opens it in a chat (the owner's), retiring the one open before. */

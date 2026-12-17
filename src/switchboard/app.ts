@@ -17,6 +17,7 @@ import {
   type BotConfig,
   botFileKey,
   type CommandConfig,
+  ConfigError,
   configuredTargets,
   DEFAULT_PEER_LIMITS,
   DEFAULT_STRANGERS,
@@ -24,7 +25,9 @@ import {
   dmRoute,
   dmSession,
   ENVIRONMENT_SECTIONS,
+  invalidBotError,
   isReservedCommand,
+  loadConfig,
   managedBotsPath,
   type Secret,
   type StrangersConfig,
@@ -113,6 +116,7 @@ import {
   RECENT_FORWARD_MS,
   ROLE_USAGE,
 } from "./commands.js";
+import { ConfigReloader } from "./config-reload.js";
 import { type Dialog, type DialogKey, Dialogs, dialogView } from "./dialogs.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { EventRouter } from "./event-router.js";
@@ -155,6 +159,7 @@ import { OwnerTopic } from "./owner-topic.js";
 import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
+import { deliverRestartNotes, type RestartNotice, type RestartRequester } from "./restart-notes.js";
 import {
   addressedCommand,
   BOT_COMMANDS,
@@ -597,6 +602,11 @@ export interface SwitchboardDeps {
   callAs?: (token: Secret, method: string, params: Record<string, unknown>) => Promise<unknown>;
   /** Stops a bot's switchboard so it starts again with a new token (tests fake it). */
   restartBot?: (canonicalName: string) => Promise<void>;
+  /**
+   * Reads the bot's config again for a reload (default: the config file and
+   * its settings files, through the config parser; tests give their own).
+   */
+  reloadBotConfig?: () => Promise<BotConfig>;
   /** Loads extensions by name (tests load their own; default the bundled dist/extensions). */
   loadExtension?: ExtensionLoader;
   /** The bundled extensions' manifests (default: read from dist/extensions). */
@@ -4310,6 +4320,91 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const restartOwnSwitchboard = async (_name: string, reason: string): Promise<void> => {
     await restartSwitchboard(botPaths(bot.fileKey), { sessionId: "the owner", reason });
   };
+  /**
+   * A restart that reports back (restart-notes.ts): the notice goes into the
+   * store, then the switchboard stops as `/teleclaude restart` stops it; the
+   * next one delivers the notice. A restart that can't start drops it.
+   */
+  const restartWithNotice = async (
+    requester: RestartRequester,
+    reason: string,
+    notice: RestartNotice,
+  ): Promise<void> => {
+    const by =
+      requester.kind === "owner"
+        ? "the owner"
+        : requester.kind === "command"
+          ? `/${requester.name}`
+          : requester.name;
+    const id = store.restartNotes.add(requester, reason, notice, now());
+    events.info("restart.noted", "a restart that reports back was asked for", {
+      requester: by,
+    });
+    try {
+      await (deps.restartBot ?? restartOwnSwitchboard)(bot.name, `${by}: ${reason}`);
+    } catch (error) {
+      store.restartNotes.drop(id);
+      throw error;
+    }
+  };
+  // Reloading the config (config-reload.ts): extensions' sections and the sandboxes go live.
+  const reloader = new ConfigReloader({
+    current: bot,
+    load:
+      deps.reloadBotConfig ??
+      (async () => {
+        const config = await loadConfig(deps.configFile ?? defaultConfigPath());
+        const invalid = invalidBotError(config, bot.name);
+        if (invalid !== undefined) {
+          throw invalid;
+        }
+        const found = config.bots.get(bot.name);
+        if (found === undefined) {
+          throw new ConfigError(`the config has no bot ${bot.name} any more`);
+        }
+        return found;
+      }),
+    parts: [
+      {
+        keys: ["extensions"],
+        check: (next) => extensions.checkSections(next.extensions ?? []),
+        apply: (next) => extensions.applySections(next.extensions ?? []),
+      },
+      {
+        keys: ["sandboxes"],
+        apply: async (next, current) => {
+          // Live while the profiles (and their sockets) stay: what they allow is read per request.
+          const sockets = (config: BotConfig) =>
+            [...(config.sandboxes?.profiles.values() ?? [])]
+              .map(
+                (profile) =>
+                  `${profile.name} ${sandboxSocketPath(bot.fileKey, profile, path.dirname(deps.socketPath))}`,
+              )
+              .sort()
+              .join("\n");
+          if (
+            current.sandboxes === undefined ||
+            next.sandboxes === undefined ||
+            sockets(current) !== sockets(next)
+          ) {
+            return {
+              applied: [],
+              restart: [
+                "sandboxes (profiles added, removed or moved, or sandboxes turned on or off)",
+              ],
+            };
+          }
+          server.setSandboxes(next.sandboxes);
+          store.setConfiguredAccess(
+            [...next.sandboxes.creators.values()].map(({ id, name }) => ({ id, name })),
+            now(),
+          );
+          return { applied: ["sandboxes"], restart: [] };
+        },
+      },
+    ],
+    log: (event, text, attributes) => events.info(event, text, attributes),
+  });
   // Extensions (extensions:): loaded into this switchboard when the bot's config turns them on.
   const configSection = ENVIRONMENT_SECTIONS.find(([, env]) => env === bot.environment)?.[0];
   const extensions = new ExtensionHost({
@@ -4367,17 +4462,27 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             list: () => (apps?.live() ?? []).map(extensionAppInfo),
           },
     // Extensions' forms (sdk.forms), on the same engine and wiring as /spawn.
-    forms: (_extension, definition) => {
-      const engine = forms.add(new FormEngine(definition, formPort));
+    forms: (extension, definition) => {
+      const engine = forms.add(
+        new FormEngine(definition, {
+          ...formPort,
+          // A form's restart reports back to its extension.
+          restart: (reason, notice) =>
+            restartWithNotice({ kind: "extension", name: extension }, reason, notice),
+        }),
+      );
       return {
         open: (params) =>
           engine.open({ chatId: params.chatId, threadId: params.threadId, input: params.input }),
       };
     },
     // The owner pressed an extension's restart button (a GitHub App it created, say).
-    restart: async (extension, reason) => {
-      await (deps.restartBot ?? restartOwnSwitchboard)(bot.name, `${extension}: ${reason}`);
-    },
+    restart: (extension, reason, notice) =>
+      restartWithNotice({ kind: "extension", name: extension }, reason, {
+        ...notice,
+        chatId: notice.chatId ?? bot.ownerId,
+      }),
+    reloadConfig: () => reloader.reload(),
     events: events.child("extensions"),
     // The channel to runner parts and the helpers: there once the server and the commands are.
     runners: () => {
@@ -4930,6 +5035,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       dialogs.end(id);
     },
     log,
+    restart: (reason, notice) => restartWithNotice({ kind: "owner" }, reason, notice),
   };
   // Every form's presses and dialogues go through here: /spawn's, and extensions' (sdk.forms).
   const forms = new FormRegistry();
@@ -4990,6 +5096,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     events: events.child("commands"),
     now,
     host: {
+      restart: (command, reason, notice) =>
+        restartWithNotice({ kind: "command", name: command }, reason, notice),
+      reloadConfig: () => reloader.reload(),
       send: async (target, text, options) => {
         if (options.ephemeral === true && target.chatId < 0) {
           const sent = await sendStyled(target.chatId, text, target.threadId, target.by, options, {
@@ -5183,6 +5292,56 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         }
       });
     dialogTurns.set(id, turn);
+  };
+
+  /**
+   * The switchboard is back after a restart a code command asked for: the
+   * command runs again (kind restarted) with its data. False when it is no
+   * longer a code command.
+   */
+  const runRestarted = async (
+    command: string,
+    restarted: {
+      data?: unknown;
+      version: string;
+      reason: string;
+      chatId: number;
+      threadId?: number;
+      messageId?: number;
+    },
+  ): Promise<boolean> => {
+    const spec = commands().get(command)?.code;
+    if (spec === undefined) {
+      return false;
+    }
+    const outcome = await codeCommands.run(
+      command,
+      spec,
+      {
+        kind: "restarted",
+        args: "",
+        chat: { id: restarted.chatId, type: restarted.chatId > 0 ? "private" : "supergroup" },
+        ...(restarted.threadId !== undefined && { thread: restarted.threadId }),
+        user: { id: bot.ownerId, access: "owner" },
+        restarted: {
+          ...(restarted.data !== undefined && { data: restarted.data }),
+          version: restarted.version,
+          reason: restarted.reason,
+          ...(restarted.messageId !== undefined && { message: restarted.messageId }),
+        },
+      },
+      {
+        chatId: restarted.chatId,
+        threadId: restarted.threadId,
+        userId: bot.ownerId,
+        replyToEphemeral: undefined,
+      },
+      { system: true },
+    );
+    if (!outcome.ok) {
+      throw new Error(`the restarted run of /${command} was refused: ${outcome.refused}`);
+    }
+    return true;
   };
 
   /** A dialog ended without the command asking: its end run, to tidy up. */
@@ -5889,6 +6048,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   // /budget_alert into the config, and it becomes this.
   let budgetAlertConfigured = bot.budgetAlert === true;
   const server = new SwitchboardServer({
+    reloadConfig: () => reloader.reload(),
     ...(bot.sandboxes !== undefined && {
       sandboxes: bot.sandboxes,
       botName: bot.name,
@@ -6429,6 +6589,27 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   }
   await webhooks?.start();
   statusBoard?.start(`Switchboard started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
+  // Restarts asked for with a notice (restart-notes.ts): reported back now that extensions run.
+  deliverRestartNotes({
+    notes: store.restartNotes,
+    version: buildLabel(build),
+    now,
+    edit: (chatId, messageId, html) => formPort.edit(chatId, messageId, { html }),
+    send: async (chatId, threadId, html) => {
+      await formSend(chatId, threadId, { html });
+    },
+    notify: async (requester, restarted) =>
+      requester.kind === "extension"
+        ? extensions.restarted(requester.name, restarted)
+        : requester.kind === "command"
+          ? runRestarted(requester.name, restarted)
+          : false,
+    log: (event, text, attributes) => events.info(event, text, attributes),
+  }).catch((error: unknown) => {
+    events.warn("restart.delivery_failed", "restart notes could not be delivered", {
+      error: (error as Error).message,
+    });
+  });
   // Groups heard from before but never recorded: asked about one at a time, in the background.
   membership.backfill(store.groupsWithoutMembership()).catch((error: unknown) => {
     log(`learning group memberships failed: ${(error as Error).message}`);

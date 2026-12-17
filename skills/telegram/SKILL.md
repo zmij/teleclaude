@@ -718,7 +718,7 @@ Telegram reports reactions only when the bot is an administrator.
   start it (`name`, `presets`, `org`, `mode`; `for`, a sandbox profile or `<profile>/<creator>`
   whose `github-app` it becomes; `repos` to install it on) and pass on the link or file it gives,
   then ask with `flow` how it ended. It refuses a name that is taken (the bot's config, or GitHub).
-  No secret reaches you. The switchboard must restart to load the new App. The owner's own way is
+  No secret reaches you. The bot loads the new App without a restart, where it can, and checks it. The owner's own way is
   `/github_app` in Telegram, a pre-filled form.
 - `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
   session, route or day), when someone asks what the conversations cost. teleclaude measures this
@@ -795,6 +795,8 @@ the file in parts, then delete it.
   `connect` tool when the person asked for this bot (or the project is set up for it), or ask
   them to run `/teleclaude connect`. `restart` (the tool or `/teleclaude restart`) is for a
   switchboard that misbehaves or after teleclaude was updated; only when the person asks.
+  `/teleclaude reload` (the owner's) reads the config again and says what applied and what still
+  needs a restart; suggest it after the owner edited the config.
 - The person may ask in plain words ("connect to the bot", "disconnect", "restart it", "status"):
   the `connect`, `disconnect`, `restart` and `status` tools do what the `/teleclaude` subcommands
   do. In remote-control sessions the app may not list `/teleclaude` at all, so the tools are the

@@ -32,6 +32,7 @@ import {
   type OwnMessageOutcome,
   type PinsResult,
   parseServerMessage,
+  type ReloadResult,
   type RequestBody,
   type RolesResult,
   type RunnerResult,
@@ -111,6 +112,8 @@ export interface Reply {
   usage?: UsageReport;
   extensions?: ExtensionsResult;
   extensionAnswer?: ExtensionAnswer;
+  /** A `reload-config`'s outcome. */
+  reload?: ReloadResult;
   /** A `part-call`'s outcome: its result, or why it failed. */
   partCall?: ChannelAnswer;
   admin?: AdminOutcome;
@@ -286,6 +289,7 @@ export class SwitchboardConnection {
         ...(message.usage !== undefined && { usage: message.usage }),
         ...(message.extensions !== undefined && { extensions: message.extensions }),
         ...(message.partCall !== undefined && { partCall: message.partCall }),
+        ...(message.reload !== undefined && { reload: message.reload }),
         ...(message.extensionAnswer !== undefined && {
           extensionAnswer: message.extensionAnswer,
         }),

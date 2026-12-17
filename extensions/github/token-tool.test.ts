@@ -163,6 +163,53 @@ describe("github_token, through the extension host", () => {
     expect(refused.text).toMatch(/zmij\/secret isn't configured for this bot/);
   });
 
+  it("takes a new App from a reloaded config and mints its tokens, without a restart", async () => {
+    const { host } = await start({ apps: [SLAVE], repos: ["zmij/teleclaude"] });
+    const before = await host.callTool(
+      "github_token",
+      { repo: "zmij/teleclaude", app: "newbie" },
+      CALLER,
+    );
+    expect(before).toMatchObject({ error: true });
+    expect(before.text).toMatch(/no GitHub App newbie/);
+    const NEWBIE = { name: "newbie", "app-id": 2, key: "/k/newbie.pem" };
+    const sections = [
+      {
+        name: "github",
+        value: { access: { apps: [SLAVE, NEWBIE], repos: ["zmij/teleclaude"] } },
+        where: "config: test",
+      },
+    ];
+    // A section the extension's parser refuses is refused before anything changes.
+    expect(() =>
+      host.checkSections([
+        { ...sections[0], value: { access: { apps: [{ name: "Bad Name!" }] } } } as never,
+      ]),
+    ).toThrow(/config: test/);
+    host.checkSections(sections);
+    expect(await host.applySections(sections)).toEqual({
+      applied: ["extensions.github"],
+      restart: [],
+    });
+    const after = await host.callTool(
+      "github_token",
+      { repo: "zmij/teleclaude", app: "newbie" },
+      CALLER,
+    );
+    expect(after.error).toBeUndefined();
+    expect(after.data).toMatchObject({ token: FAKE_APP_TOKEN, as: { app: "newbie" } });
+    expect(host.describe().join("\n")).toMatch(/newbie/);
+    // The same section again changes nothing.
+    expect(await host.applySections(sections)).toEqual({ applied: [], restart: [] });
+    // Turning the access off (or on) takes a restart.
+    expect(
+      await host.applySections([{ name: "github", value: {}, where: "config: test" }]),
+    ).toEqual({
+      applied: ["extensions.github"],
+      restart: ["extensions.github: its access (repos, apps, a token source) turned on or off"],
+    });
+  });
+
   it("reads for app routes with the App's token when the bot has no token source", async () => {
     const { handle, requests } = await start({ apps: [SLAVE], repos: ["zmij/teleclaude"] });
     const answer = await handle.proxy?.get("zmij/teleclaude", [], new URLSearchParams());

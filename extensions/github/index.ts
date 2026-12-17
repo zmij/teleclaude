@@ -91,7 +91,8 @@ export function githubExtension(
     activate: async (sdk) => {
       // The name on the extension's web pages: the bot's Telegram name, else its config name.
       const botName = sdk.bot.displayName ?? sdk.bot.name;
-      const config = sdk.config;
+      // The section as it runs: replaced by a config reload (onConfigChanged below).
+      let config = sdk.config;
       const openUsers = (): DatabaseSync => {
         if (usersDb === undefined) {
           usersDb = new DatabaseSync(sdk.dataPath("users.sqlite"));
@@ -119,7 +120,7 @@ export function githubExtension(
         }
       }
       let source: EventSource | undefined;
-      const access = config.access;
+      let access = config.access;
       const logAt = (event: string, text: string, attributes: Record<string, string | number>) => {
         if (event.endsWith(".failed")) {
           sdk.log.warn(event, text, attributes);
@@ -157,8 +158,12 @@ export function githubExtension(
         void tokens.checkCoverage();
       }
       if (access !== undefined) {
-        registerSpawnMethods(sdk, access.repos, access.slug ?? {}, options, (repo) =>
-          tokens === undefined ? Promise.resolve(undefined) : tokenFor(tokens, repo),
+        registerSpawnMethods(
+          sdk,
+          () => access?.repos ?? [],
+          () => access?.slug ?? {},
+          options,
+          (repo) => (tokens === undefined ? Promise.resolve(undefined) : tokenFor(tokens, repo)),
         );
       }
       // People's own sign-ins (user-auth), in a database of the extension's own.
@@ -375,6 +380,17 @@ export function githubExtension(
           const id = (answer as { id?: unknown } | undefined)?.id;
           return typeof id === "number" && Number.isSafeInteger(id) ? id : undefined;
         },
+        // A new App goes live by reloading the config, and is checked through the bot's own tokens.
+        reload: () => sdk.bot.reloadConfig(),
+        sessionToken: async (app, repo) => {
+          if (tokens === undefined) {
+            throw new Error("the bot has no GitHub access loaded");
+          }
+          const token = await tokens.token(repo, app);
+          if (token.as.kind !== "app") {
+            throw new Error(token.note ?? "it gave the bot's own token, not the App's");
+          }
+        },
         ...(options.fetch !== undefined && { fetch: options.fetch }),
         ...(options.now !== undefined && { now: options.now }),
         ...(options.hasBrowser !== undefined && { hasBrowser: options.hasBrowser }),
@@ -429,7 +445,13 @@ export function githubExtension(
             .list()
             .filter((app) => !app.discarded)
             .map((app) => ({ id: app.id, title: app.title })),
-        restart: (reason) => sdk.bot.restart(reason),
+      });
+      // Back after the form's restart (an App the reload couldn't load): the form's message says so.
+      sdk.bot.onRestarted((restarted) => {
+        const app = (restarted.data as { app?: unknown } | undefined)?.app;
+        sdk.log.info("github.app_create.restarted", "the switchboard is back after a new App", {
+          ...(typeof app === "string" && { app }),
+        });
       });
       // The endpoint is there whenever the extension is on: without a secret it refuses (403).
       const webhook = new GithubWebhook({
@@ -441,6 +463,47 @@ export function githubExtension(
       });
       handle.webhook = webhook;
       await webhook.loadSecret();
+      // A config reload (an App the form just created, say): the new section goes live here.
+      sdk.onConfigChanged(async (next) => {
+        const restart: string[] = [];
+        const accessToggled = (access === undefined) !== (next.access === undefined);
+        if (accessToggled) {
+          // The proxy, tokens, sign-ins and spawn methods are made at start, with the access.
+          restart.push("its access (repos, apps, a token source) turned on or off");
+        } else if (access !== undefined && next.access !== undefined) {
+          const before = access.userAuth;
+          const after = next.access.userAuth;
+          if ((before === undefined) !== (after === undefined)) {
+            restart.push("user-auth turned on or off");
+          } else if (after !== undefined && users?.update(after) === false) {
+            restart.push("user-auth's key file");
+          }
+          proxy?.update(next.access);
+          tokens?.update({
+            apps: next.apps,
+            repos: next.access.repos,
+            ...(next.access.token !== undefined && {
+              ownSource: configuredSource(next.access.token),
+            }),
+          });
+          access = next.access;
+        }
+        config = accessToggled
+          ? {
+              ...(next.watch !== undefined && { watch: next.watch }),
+              ...(next.webhook !== undefined && { webhook: next.webhook }),
+              ...(config.access !== undefined && { access: config.access }),
+              apps: config.apps,
+            }
+          : next;
+        await webhook.update(config.webhook);
+        void tokens?.checkCoverage();
+        sdk.log.info("github.reconfigured", "took the reloaded config", {
+          apps: config.apps.length,
+          restart: restart.length,
+        });
+        return { restart };
+      });
       sdk.endpoints.register(webhook.endpoint());
       for (const endpoint of creator.endpoints()) {
         sdk.endpoints.register(endpoint);
@@ -482,8 +545,8 @@ async function tokenFor(tokens: SessionTokens, repo: string): Promise<string | u
  */
 function registerSpawnMethods(
   sdk: ExtensionSdk<GithubConfig>,
-  repos: readonly string[],
-  slug: { off: true } | { model?: string },
+  repos: () => readonly string[],
+  slug: () => { off: true } | { model?: string },
   options: GithubExtensionOptions,
   token: (repo: string) => Promise<string | undefined>,
 ): OpenItems {
@@ -495,7 +558,7 @@ function registerSpawnMethods(
     ...(options.api !== undefined && { api: options.api }),
   });
   const allowed = (repo: string): void => {
-    if (!repos.includes(repo)) {
+    if (!repos().includes(repo)) {
       throw new Error(`${repo} is not in the bot's extensions.github.repos`);
     }
   };
@@ -511,7 +574,7 @@ function registerSpawnMethods(
       {
         items,
         storage: sdk.storage,
-        slug,
+        slug: slug(),
         ask: (request) => sdk.helpers.ask(request),
         log: sdk.log,
       },

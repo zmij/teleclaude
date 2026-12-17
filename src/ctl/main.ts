@@ -109,6 +109,7 @@
 //   node ctl.mjs transcription status|install|uninstall|models [--bot <name>]   (no switchboard needed)
 //   node ctl.mjs transcription download|remove-model --model=<name> [--bot <name>]
 //   node ctl.mjs restart [--session <id>] [--bot <name>]   (stops the switchboard; the bridge starts a new one)
+//   node ctl.mjs reload --session <id> [--bot <name>]   (reads the bot's config again; what took effect, what needs a restart)
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 //   node ctl.mjs access --session <id> [--bot <name>] [--action=list|allow|revoke]
@@ -646,6 +647,8 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { type: verb, sessionId };
     case "resume":
       return { type: "resume-polling", sessionId };
+    case "reload":
+      return { type: "reload-config", sessionId };
     case "delegation": {
       const mode = values.mode as DelegateMode | undefined;
       if (mode === undefined || !DELEGATE_MODES.includes(mode)) {

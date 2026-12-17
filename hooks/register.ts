@@ -857,6 +857,8 @@ interface CtlResult {
   };
   /** `ctl extension-call` and `ctl extension-command`: the extension's answer. */
   extensionAnswer?: { text: string; error?: boolean };
+  /** `ctl reload`: what took effect, and what needs a restart. */
+  reload?: { unchanged: boolean; applied: string[]; restart: string[] };
   /** `ctl status`: unknown keys the config files had, ignored (paths only). */
   configWarnings?: string[];
   /** `ctl install-cli`: the launcher's path, whether it changed, and whether its folder is on PATH. */
@@ -1328,7 +1330,7 @@ const DEFAULT_PROJECT_FILE = ".claude/teleclaude.md";
 const MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 const USAGE =
-  "Usage: /teleclaude connect [bot] [takeover], /teleclaude disconnect|forget|status|resume|restart|info|logs|doctor [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude name [name] [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall|models [bot], /teleclaude transcription download|remove-model <model> [bot], /teleclaude bots, /teleclaude install-cli [remove], or /teleclaude help";
+  "Usage: /teleclaude connect [bot] [takeover], /teleclaude disconnect|forget|status|resume|restart|reload|info|logs|doctor [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude name [name] [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall|models [bot], /teleclaude transcription download|remove-model <model> [bot], /teleclaude bots, /teleclaude install-cli [remove], or /teleclaude help";
 
 const TRANSCRIPTION_USAGE =
   "Usage: /teleclaude transcription status|install|uninstall|models [bot], or /teleclaude transcription download|remove-model <model> [bot]";
@@ -1344,6 +1346,7 @@ const HELP = [
   "  /teleclaude status [bot]        the bot, its polling, the attached sessions, transcription",
   "  /teleclaude resume [bot]        resume polling after another program took the bot",
   "  /teleclaude restart [bot]       restart the bot's switchboard (after updating teleclaude, or when it misbehaves) and attach again",
+  "  /teleclaude reload [bot]        read the bot's config again: extensions' sections and sandboxes change at once; it says what needs a restart",
   "  /teleclaude delegate [bot] [off|triage|delegate|delegate+triage]   let helpers answer routine messages",
   "  /teleclaude undelegate [bot]    take the messages back",
   "  /teleclaude offline [bot] [hold|front-desk|default]   while this session is away: hold its messages, or give them to the front desk",
@@ -1394,9 +1397,9 @@ async function registerCommand($: EngineInterface): Promise<void> {
   await $.command.register({
     name: COMMAND,
     description:
-      "Telegram bridge: connect [takeover], disconnect, forget, status, resume, restart, info, logs, doctor [bot]; group <id|title>; transcription status|install|uninstall|models|download|remove-model; bots; install-cli [remove]; help",
+      "Telegram bridge: connect [takeover], disconnect, forget, status, resume, restart, reload, info, logs, doctor [bot]; group <id|title>; transcription status|install|uninstall|models|download|remove-model; bots; install-cli [remove]; help",
     argumentHint:
-      "[connect|disconnect|forget|status|resume|restart|info|logs|doctor|group|transcription|bots|install-cli|help] [bot]",
+      "[connect|disconnect|forget|status|resume|restart|reload|info|logs|doctor|group|transcription|bots|install-cli|help] [bot]",
   });
 }
 
@@ -4853,7 +4856,9 @@ export const register: Register = (on, options) => {
             text: verb === "connect" ? await connectBot($, bot, takeover) : await forgetBot($, bot),
           };
         }
-        if (!["disconnect", "status", "resume", "restart", "info", "logs"].includes(verb)) {
+        if (
+          !["disconnect", "status", "resume", "restart", "reload", "info", "logs"].includes(verb)
+        ) {
           const withIt = [...botExtensions]
             .filter(([, offered]) => offered.names.includes(verb))
             .map(([name]) => name);
@@ -4885,6 +4890,24 @@ export const register: Register = (on, options) => {
         switch (verb) {
           case "restart":
             return { text: await restartBot($, bot) };
+          case "reload": {
+            const result = await ctl($, ["reload"], bot);
+            if (!result.ok || result.reload === undefined) {
+              return { text: failure(result) };
+            }
+            const { applied, restart, unchanged } = result.reload;
+            const lines = [
+              unchanged
+                ? `${bot}'s config is as the switchboard runs it.`
+                : applied.length === 0
+                  ? `Read ${bot}'s config again: nothing took effect without a restart.`
+                  : `Read ${bot}'s config again: ${applied.join(", ")} took effect.`,
+              ...(restart.length === 0
+                ? []
+                : [`Needs a restart (/teleclaude restart ${bot}): ${restart.join("; ")}.`]),
+            ];
+            return { text: lines.join("\n") };
+          }
           case "disconnect":
             return { text: await disconnectBot($, bot) };
           case "resume": {

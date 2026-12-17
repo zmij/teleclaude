@@ -77,8 +77,6 @@ export interface AppFormDeps {
   isOrganization: (login: string) => Promise<boolean | undefined>;
   /** The bot's Mini Apps, for sign-in callbacks. */
   miniApps: () => { id: string; title: string }[];
-  /** Restarts the switchboard, to load the App. */
-  restart: (reason: string) => Promise<void>;
 }
 
 /** "For" as `for:<profile>[/<creator>]` or the tool's `for` names it. */
@@ -871,26 +869,34 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
       case "created": {
         const app = status.app;
         const install = app.install;
+        // A restart only when the config was written and a reload didn't load it.
+        const needsRestart = app.configWritten && app.loaded?.live !== true;
+        // The read-only checks, once they ran; else what is known of the installation.
         const installLines =
-          install === undefined
+          install?.checks !== undefined
             ? [
-                app.repos.length === 0
-                  ? "📦 Install it on the repositories its sessions work on, then press Done."
-                  : `📦 Install it: GitHub's page has ${app.unselected.length === app.repos.length ? "the account" : "the repositories"} picked${app.unselected.length > 0 && app.unselected.length < app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")} yourself` : app.unselected.length === app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")}` : ""}. Then press Done.`,
+                "<b>Checks</b>",
+                ...install.checks.map((check) => `${check.ok ? "✅" : "❌"} ${esc(check.line)}`),
               ]
-            : [
-                install.installations.length === 0
-                  ? "📦 Not installed yet."
-                  : `✅ Installed on ${install.installations
-                      .map(
-                        (seen) =>
-                          `${code(seen.account)} (${seen.repos === "all" ? "all its repositories" : seen.repos.map((repo) => code(repo)).join(", ") || "no repositories"})`,
-                      )
-                      .join(", ")}.`,
-                ...(install.missing.length === 0
-                  ? []
-                  : [`Not on: ${install.missing.map((repo) => code(repo)).join(", ")}.`]),
-              ];
+            : install === undefined
+              ? [
+                  app.repos.length === 0
+                    ? "📦 Install it on the repositories its sessions work on, then press Done."
+                    : `📦 Install it: GitHub's page has ${app.unselected.length === app.repos.length ? "the account" : "the repositories"} picked${app.unselected.length > 0 && app.unselected.length < app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")} yourself` : app.unselected.length === app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")}` : ""}. Then press Done.`,
+                ]
+              : [
+                  install.installations.length === 0
+                    ? "📦 Not installed yet."
+                    : `✅ Installed on ${install.installations
+                        .map(
+                          (seen) =>
+                            `${code(seen.account)} (${seen.repos === "all" ? "all its repositories" : seen.repos.map((repo) => code(repo)).join(", ") || "no repositories"})`,
+                        )
+                        .join(", ")}.`,
+                  ...(install.missing.length === 0
+                    ? []
+                    : [`Not on: ${install.missing.map((repo) => code(repo)).join(", ")}.`]),
+                ];
         return {
           html: [
             head(`Created ${name}`),
@@ -901,7 +907,12 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
             ...(state.installError === undefined
               ? []
               : [`⚠️ Couldn't check the installation: ${esc(state.installError)}`]),
-            ...(app.configWritten ? ["", "🔄 Restart the switchboard to load it."] : []),
+            ...(needsRestart
+              ? [
+                  "",
+                  `🔄 Restart the switchboard to load it${app.loaded?.error !== undefined ? ` (the config couldn't be reloaded: ${esc(app.loaded.error)})` : app.loaded !== undefined && app.loaded.restart.length > 0 ? ` (${esc(app.loaded.restart.join("; "))})` : ""}.`,
+                ]
+              : []),
           ].join("\n"),
           rows: [
             [
@@ -919,19 +930,19 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
               },
             ],
             [
-              ...(app.configWritten
+              ...(needsRestart
                 ? [
                     {
                       text: "🔄 Restart",
-                      run: (c: FormContext<AppFormState>) => {
-                        c.finish(
-                          `${head(`Created ${name}`)}\n\n🔄 Restarting the switchboard to load it…`,
-                        );
-                        const timer = setTimeout(() => {
-                          void deps.restart(`load the GitHub App ${state.name ?? ""}`);
-                        }, 500);
-                        timer.unref?.();
-                      },
+                      // The message says "Restarted ✓" once the switchboard is back (core's notice).
+                      run: (c: FormContext<AppFormState>) =>
+                        c.restart(
+                          `load the GitHub App ${state.name ?? ""}`,
+                          [head(`Created ${name}`), "", ...app.lines.map((line) => esc(line))].join(
+                            "\n",
+                          ),
+                          { app: state.name ?? "" },
+                        ),
                     },
                   ]
                 : []),

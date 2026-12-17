@@ -1,5 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
-import { FormEngine, type FormMessage, type FormPort } from "../../src/switchboard/form-engine.js";
+import { describe, expect, it } from "vitest";
+import {
+  FormEngine,
+  type FormMessage,
+  type FormPort,
+  type FormRestartNotice,
+} from "../../src/switchboard/form-engine.js";
 import type {
   AppCreator,
   CreatedSummary,
@@ -47,6 +52,7 @@ function setup(
   const messages = new Map<number, FormMessage>();
   let next = 1;
   const prompts: string[] = [];
+  const restarts: { reason: string; notice: FormRestartNotice }[] = [];
   const port: FormPort = {
     ownerId: 1,
     send: async (_c, _t, message) => {
@@ -66,10 +72,12 @@ function setup(
     dialog: () => 9,
     endDialog: () => {},
     log: () => {},
+    restart: async (reason, notice) => {
+      restarts.push({ reason, notice });
+    },
   };
   const started: CreateRequest[] = [];
   const cancelled: string[] = [];
-  const restarts: string[] = [];
   const checked: string[] = [];
   let watch: ((state: FlowState) => boolean) | undefined;
   const publicUrl = options.publicUrl ?? true;
@@ -115,9 +123,6 @@ function setup(
     ownerOrgs: async () => ["zmij-org"],
     isOrganization: async (login) => login.endsWith("-org"),
     miniApps: () => [{ id: "board", title: "Board" }],
-    restart: async (reason) => {
-      restarts.push(reason);
-    },
   };
   const engine = new FormEngine<AppFormState, AppFormInput>(appForm(deps), port);
   const last = (): FormMessage => [...messages.values()].at(-1) as FormMessage;
@@ -329,8 +334,7 @@ describe("the /github_app form", () => {
   });
 
   it("shows the App created (for another account), checks the install on Done, and restarts", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
-    try {
+    {
       const t = setup({ login: "zmij" });
       await t.open();
       await t.press("🐙 Create on GitHub");
@@ -348,13 +352,66 @@ describe("the /github_app form", () => {
       expect(t.checked).toEqual(["f1"]);
       expect(t.last().html).toContain("✅ Installed on <code>zmij</code> (<code>zmij/one</code>)");
       expect(t.last().html).toContain("Not on: <code>zmij/two</code>");
+      expect(t.last().html).toContain("🔄 Restart the switchboard to load it.");
       await t.press("🔄 Restart");
       expect(t.last()).toEqual({ html: expect.stringContaining("Restarting the switchboard") });
-      vi.runAllTimers();
-      expect(t.restarts).toEqual(["load the GitHub App alpha-bot-sessions"]);
-    } finally {
-      vi.useRealTimers();
+      // The notice core keeps: this message, as it reads once the switchboard is back.
+      expect(t.restarts).toEqual([
+        {
+          reason: "load the GitHub App alpha-bot-sessions",
+          notice: {
+            chatId: 1,
+            messageId: expect.any(Number),
+            html: expect.stringContaining("Created the GitHub App alpha-bot-sessions"),
+            data: { app: "alpha-bot-sessions" },
+          },
+        },
+      ]);
+      expect(t.restarts[0]?.notice.html).not.toContain("Restarting");
     }
+  });
+
+  it("drops the Restart button when a reload loaded the App, and shows the checks", async () => {
+    const t = setup({ login: "zmij" });
+    await t.open();
+    await t.press("🐙 Create on GitHub");
+    const loaded: CreatedSummary = { ...CREATED, loaded: { live: true, restart: [] } };
+    t.watch({ status: "created", app: loaded });
+    await t.engine.idle();
+    expect(t.buttons().map((button) => button.text)).not.toContain("🔄 Restart");
+    expect(t.last().html).not.toContain("Restart the switchboard");
+    t.watch({
+      status: "created",
+      app: {
+        ...loaded,
+        install: {
+          installations: [{ id: 7, account: "zmij", repos: ["zmij/one"] }],
+          missing: ["zmij/two"],
+          checks: [
+            { ok: true, line: "GitHub knows the App: alpha-bot-sessions (id 42)." },
+            { ok: false, line: "It doesn't reach zmij/two (it reaches zmij/one)." },
+          ],
+        },
+      },
+    });
+    await t.engine.idle();
+    expect(t.last().html).toContain("✅ GitHub knows the App: alpha-bot-sessions (id 42).");
+    expect(t.last().html).toContain("❌ It doesn't reach zmij/two (it reaches zmij/one).");
+  });
+
+  it("keeps the Restart button, with the reason, when the reload couldn't load it", async () => {
+    const t = setup({ login: "zmij" });
+    await t.open();
+    await t.press("🐙 Create on GitHub");
+    t.watch({
+      status: "created",
+      app: { ...CREATED, loaded: { live: false, restart: ["sandboxes (profiles added)"] } },
+    });
+    await t.engine.idle();
+    expect(t.last().html).toContain(
+      "🔄 Restart the switchboard to load it (sandboxes (profiles added)).",
+    );
+    expect(t.buttons().map((button) => button.text)).toContain("🔄 Restart");
   });
 
   it("acts at once on clear arguments, and opens the form on unclear ones", async () => {

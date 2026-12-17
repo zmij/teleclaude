@@ -49,6 +49,7 @@ import { runStorage } from "./app-storage.js";
 import type { AppStore } from "./app-store.js";
 import type { TopicChoice } from "./command-topics.js";
 import type { Dialog, DialogKey, Dialogs } from "./dialogs.js";
+import { escapeHtml } from "./form-engine.js";
 
 /**
  * Runs bot commands handled by code (#165): one process per call (a
@@ -117,8 +118,25 @@ export function pickRunName(role: string): string {
   return `pick-${role}`;
 }
 
+/** A command's restart: where it was asked, a message to edit after it, and data for its `restarted` run. */
+export interface CommandRestartNotice {
+  chatId: number;
+  threadId?: number;
+  messageId?: number;
+  /** The message's text then (HTML), above the restarted line. */
+  html?: string;
+  data?: unknown;
+}
+
 /** What the switchboard does for a run; app.ts wires these to its Telegram and store code. */
 export interface CodeCommandsHost {
+  /**
+   * Restarts the switchboard for the owner, keeping the notice for the next
+   * one (docs/commands.md#restarting-and-reloading); none: refused.
+   */
+  restart?: (command: string, reason: string, notice: CommandRestartNotice) => Promise<void>;
+  /** Reads the bot's config again (docs/configuration.md#reloading-the-config); none: refused. */
+  reloadConfig?: () => Promise<unknown>;
   send(
     target: RunTarget,
     text: string,
@@ -832,7 +850,25 @@ export class CodeCommands {
     } else if (call === "pick") {
       throw new CallError("pick is for pick runs (kind pick)");
     }
+    if (
+      (call === "restart" || call === "reloadConfig") &&
+      invocation.user.id !== this.#deps.ownerId
+    ) {
+      throw new CallError(`${call} is only for runs by the bot's owner`);
+    }
     switch (call) {
+      case "restart":
+        return this.#restart(name, target, args);
+      case "reloadConfig": {
+        if (this.#deps.host.reloadConfig === undefined) {
+          throw new CallError("this switchboard can't reload its config");
+        }
+        try {
+          return await this.#deps.host.reloadConfig();
+        } catch (error) {
+          throw new CallError((error as Error).message);
+        }
+      }
       case "pick": {
         if (target.pick === undefined || target.pick.settled) {
           throw new CallError("the holder was already named, or the run took too long");
@@ -935,6 +971,39 @@ export class CodeCommands {
         return {};
       }
     }
+  }
+
+  /**
+   * `restart` (the owner's runs only): the switchboard restarts and reports
+   * back, editing `message` (of the run's chat) to `text` and "Restarted ✓",
+   * and running the command again as kind `restarted` with `data`. On success
+   * the run ends with the switchboard and gets no answer.
+   */
+  async #restart(name: string, target: RunTarget, args: Record<string, unknown>): Promise<unknown> {
+    const restart = this.#deps.host.restart;
+    if (restart === undefined) {
+      throw new CallError("this switchboard can't be restarted by a command");
+    }
+    const reason =
+      args.reason === undefined ? `/${name} asked` : requireText(args.reason, "reason", 200);
+    const format = formatOf(args).format ?? "plain";
+    if (format !== "plain" && format !== "html") {
+      throw new CallError("format must be plain or html for a restart's text");
+    }
+    const text = args.text === undefined ? undefined : requireText(args.text, "text", 4096);
+    const notice: CommandRestartNotice = {
+      chatId: target.chatId,
+      ...(target.threadId !== undefined && { threadId: target.threadId }),
+      ...(args.message !== undefined && { messageId: requireId(args.message, "message") }),
+      ...(text !== undefined && { html: format === "html" ? text : escapeHtml(text) }),
+      ...(args.data !== undefined && { data: args.data }),
+    };
+    try {
+      await restart(name, reason, notice);
+    } catch (error) {
+      throw new CallError(`the restart failed: ${(error as Error).message}`);
+    }
+    return {};
   }
 
   /**

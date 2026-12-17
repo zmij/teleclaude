@@ -35,8 +35,9 @@ Any session attached to the bot may get one; the only gates are who may attach a
 **The quick way: let the bot create it.** The bot's GitHub extension runs GitHub's manifest flow
 itself: it builds the App's manifest, you create the App on GitHub with one click, and the bot
 saves the App's key (mode 600), adds the App to the bot's `extensions.github.apps` in `config.yaml`
-(after a backup, keeping your comments), with the repositories you picked, and offers to install
-it and to restart the switchboard. Start it as the owner:
+(after a backup, keeping your comments), with the repositories you picked, reads its config again so
+it uses the App at once (no restart), checks the App on GitHub, and offers to install it. Start it
+as the owner:
 
 - in Telegram, in your private chat with the bot: `/github_app`. It opens a form with every field
   filled in (the name, the owner, the purpose, whom it is for, the repositories, the webhook, the
@@ -70,11 +71,16 @@ the App as its `github-app`, and the repositories picked go to its `repos` as we
 `extensions.github.repos` (in the bot's settings file when `creators:` and `sandboxes:` are there).
 Unticking a repository that is already configured asks whether to remove it from the config too.
 
-**After it is created**, the progress message offers **Install on GitHub** (GitHub's install page,
-with your account and the repositories picked ticked where GitHub can tell them), **Done** (the bot
-asks GitHub where the App is installed, and names the repositories it isn't on; with the App's
-webhook it hears the installation by itself), and **Restart**, which restarts the switchboard so it
-loads the App.
+**After it is created**, the bot reads its config again: the new App mints tokens for sessions,
+and its webhook deliveries verify, without a restart. The progress message then shows read-only
+checks of the App, a ✅ or ❌ each, with GitHub's reason on a failure: GitHub knows the App (its id,
+slug and owner as created), where it is installed, which repositories it reaches against those you
+picked, and that the bot itself mints its tokens. It offers **Install on GitHub** (GitHub's install
+page, with your account and the repositories picked ticked where GitHub can tell them) and **Done**
+(the checks again; with the App's webhook the bot hears the installation by itself and checks
+again). Only when the reload couldn't load the App (a sandbox profile that didn't exist before, say)
+does it say why and offer **Restart**; the message then reads "Restarted ✓" with the new version
+once the switchboard is back.
 
 The bot needs the GitHub extension on (`extensions: { github: {} }` is enough to start). The modes
 (a page the bot serves when it has a public URL, a local file and a 127.0.0.1 listener, or, as a

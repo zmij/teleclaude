@@ -466,6 +466,24 @@ describe("sandbox links", () => {
       expect(tokenCalls).toHaveLength(2);
     });
 
+    it("takes a reloaded profile's App and repositories at once (setSandboxes)", async () => {
+      const runner = await runnerOf(sandboxSocket);
+      const token = (action: Record<string, unknown>) =>
+        runner.request({
+          type: "sandbox-runner",
+          sessionId: "runner",
+          action: { kind: "token", ...action } as never,
+        });
+      expect(await refusal(token({ repo: "me/new", creator: ALICE }))).toBe("sandbox-refused");
+      // A config reload: the profile names a new App and one more repository.
+      server.setSandboxes(sandboxes({ githubApp: "new-bot", repos: ["me/shared", "me/new"] }));
+      await token({ repo: "me/new", creator: ALICE });
+      expect(tokenCalls.at(-1)).toMatchObject({
+        tool: "github_token",
+        input: { repo: "me/new", app: "new-bot" },
+      });
+    });
+
     it("holds one live session in a per-creator profile", async () => {
       await attach(sandboxSocket, "a1", { creator: ALICE });
       const second = await connect(sandboxSocket);

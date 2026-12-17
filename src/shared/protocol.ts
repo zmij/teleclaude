@@ -1501,6 +1501,11 @@ type RequestKind =
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
   /**
+   * Reads the bot's config again and applies what can change while the
+   * switchboard runs (`/teleclaude reload`, docs/configuration.md#reloading-the-config).
+   */
+  | { id: number; type: "reload-config"; sessionId: string }
+  /**
    * Stops the switchboard cleanly so a fresh one can start (`/teleclaude restart`).
    * Any connection of this OS user may ask: the socket is private to the user.
    */
@@ -2290,6 +2295,8 @@ export type ErrorCode =
   | "disabled"
   /** Polling could not be resumed. */
   | "polling-failed"
+  /** The config could not be reloaded (it doesn't load): the running one stays. */
+  | "reload-failed"
   /** Telegram could not be asked for the information. */
   | "info-failed"
   /** This switchboard keeps no history. */
@@ -2721,6 +2728,16 @@ export interface ExtensionAnswer {
   data?: Record<string, unknown>;
 }
 
+/** What a config reload came to (`reload-config`). */
+export interface ReloadResult {
+  /** Nothing in the bot's config changed. */
+  unchanged: boolean;
+  /** What changed and took effect now. */
+  applied: string[];
+  /** What changed and takes a restart. */
+  restart: string[];
+}
+
 export type Response =
   | {
       type: "response";
@@ -2731,6 +2748,8 @@ export type Response =
       extensions?: ExtensionsResult;
       /** On an extension-call or extension-command. */
       extensionAnswer?: ExtensionAnswer;
+      /** On a reload-config: what took effect, and what needs a restart. */
+      reload?: ReloadResult;
       /** A `part-call`'s outcome. */
       partCall?: ChannelAnswer;
       health?: HealthReport;
@@ -3737,6 +3756,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "health":
     case "metrics":
     case "resume-polling":
+    case "reload-config":
       return { id, type, sessionId };
     case "shutdown": {
       const reason = record.reason;

@@ -165,8 +165,10 @@ One progress message, edited as the flow goes:
    named.
 5. **Config written,** with a backup, comments kept, as today: the App, "For"'s binding and the
    repositories.
-6. **Restart to load it,** with a button that restarts the switchboard (the owner's `restart`). When
-   the bot's config can be reloaded without a restart, this step is dropped.
+6. **Loaded,** by the core's config reload: the new App is in use without a restart. When the
+   reload says something needs a restart, a Restart button does it and the message ends with
+   "Restarted ✓".
+7. **Checked,** read-only: the App, its installations and the repositories it reaches.
 
 Every step that fails says what failed and what is left for the owner to do by hand. The form can
 be opened again from the progress message, with the values it had.
@@ -188,7 +190,7 @@ more than the App's name, id, key path and install link.
    - the install button with repositories pre-selected;
    - noticing the installation;
    - the config written with "For"'s binding and the repositories;
-   - the restart button.
+   - the reload, or the restart button where a reload can't load it.
 3. **The tool and CLI:** the same, with `for` and `repos`.
 
 ## As built
@@ -207,9 +209,22 @@ more than the App's name, id, key path and install link.
   are locked.
 - **Removing a repository** takes it out of the target's own list only: the bot's
   `extensions.github.repos` for the bot, the profile's or creator's `repos` otherwise.
+- **No restart, as a rule:** once the config is written, the extension asks the core to reload it
+  (`bot.reloadConfig()`, [Configuration](../configuration.md#reloading-the-config)). The GitHub
+  extension takes the new App, the repositories and the webhook secret live, for the bot and for
+  sandbox profiles and creators (`github-app`, `repos`). The Restart button is shown only when the
+  reload says the App can't be loaded without one (the extension's access was off before, the
+  sandboxes changed shape, or the reload failed), with the reason. Pressed, it uses the
+  [restart that reports back](extensions.md#a-restart-that-reports-back): the message reads
+  "Restarting the switchboard…", then "✅ Restarted ✓ (teleclaude <version>)".
+- **Checks, read-only,** shown under "Checks" as ✅ or ❌ lines with GitHub's reason: the App as
+  GitHub knows it (`GET /app` with the App's JWT: id, slug and owner match), where it is installed
+  (`GET /app/installations`), the repositories each installation reaches (an installation token and
+  `GET /installation/repositories`) against those asked for, and, when it loaded live, that the bot
+  mints a session token with it. They run after creation, on each installation webhook event and
+  when Done is pressed. Nothing in them writes.
 - **The installation webhook** only reaches the bot when the delivery is signed with the bot's
-  webhook secret: a new App's own secret is loaded after the restart. Done (`GET /app/installations`
-  with the App's JWT) works either way.
+  webhook secret; a new App's own secret is loaded with the reload. Done works either way.
 
 ## Open questions
 

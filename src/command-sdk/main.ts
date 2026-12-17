@@ -43,6 +43,19 @@
  *     dialogEnd: async (tc) => { ... },      // cancelled, timed out, replaced, refused
  *   });
  *
+ * The owner's runs may restart the switchboard, which reports back: the
+ * command runs again as kind `restarted`, with the data it handed over
+ * (`tc.invocation.restarted.data`), and a message it names is edited to
+ * "Restarted ✓". Or they read the bot's config again, without a restart:
+ *
+ *   await run({
+ *     command: async (tc) => {
+ *       const sent = await tc.reply("Restarting…");
+ *       await tc.restart({ reason: "new settings", message: sent.messages[0], text: "Settings" });
+ *     },
+ *     restarted: async (tc) => { ... },  // tc.invocation.restarted: { data, version, reason }
+ *   });
+ *
  * It speaks the wire protocol in docs/commands.md over the process's own
  * standard input and output, so a handler must not print anything else to
  * standard output: log with `tc.log` or to standard error.
@@ -60,6 +73,7 @@ import type {
   PickInvocation,
   PickWork,
   PushTarget,
+  RestartedInvocation,
 } from "../shared/code-commands.js";
 
 export type {
@@ -74,6 +88,7 @@ export type {
   PickInvocation,
   PickWork,
   PushTarget,
+  RestartedInvocation,
 };
 
 /**
@@ -286,6 +301,26 @@ export interface Client {
     set(state: unknown): Promise<void>;
     end(): Promise<{ ended: boolean }>;
   };
+  /**
+   * The bot owner's runs only: restarts the switchboard, reporting back
+   * (docs/commands.md#restarting-and-reloading). `message` (of this chat) is
+   * edited to `text` and "Restarted ✓" once it is back, and the command runs
+   * again as kind `restarted` with `data` (JSON, up to 16 KB). On success the
+   * switchboard stops, and this run with it: the promise does not resolve.
+   */
+  restart(options?: {
+    reason?: string;
+    message?: number;
+    text?: string;
+    format?: "plain" | "html";
+    data?: unknown;
+  }): Promise<void>;
+  /**
+   * The bot owner's runs only: reads the bot's config again and applies what
+   * can change without a restart (docs/configuration.md#reloading-the-config).
+   * Fails, keeping the running config, when the new one doesn't load.
+   */
+  reloadConfig(): Promise<ReloadOutcome>;
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
   /** Stops listening to the switchboard, so the process can end. */
@@ -418,6 +453,10 @@ export function connect(
         },
         end: () => call("dialog", { op: "end" }) as Promise<{ ended: boolean }>,
       },
+      restart: async (options = {}) => {
+        await call("restart", options);
+      },
+      reloadConfig: () => call("reloadConfig") as Promise<ReloadOutcome>,
       call,
       close: () => {
         closed = true;
@@ -428,6 +467,16 @@ export function connect(
       },
     };
   }
+}
+
+/** What `reloadConfig` came to. */
+export interface ReloadOutcome {
+  /** Nothing in the bot's config changed. */
+  unchanged: boolean;
+  /** What changed and took effect now. */
+  applied: string[];
+  /** What changed and takes a restart. */
+  restart: string[];
 }
 
 export type Handler = (client: Client) => Promise<void> | void;
@@ -448,6 +497,8 @@ export interface Handlers {
   dialogMessage?: Handler;
   /** A dialog ended without the command asking (`invocation.dialog.reason`). */
   dialogEnd?: Handler;
+  /** The switchboard is back after a restart this command asked for (`invocation.restarted`). */
+  restarted?: Handler;
 }
 
 const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
@@ -458,6 +509,7 @@ const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
   pick: "pick",
   "dialog-message": "dialogMessage",
   "dialog-end": "dialogEnd",
+  restarted: "restarted",
 };
 
 /**

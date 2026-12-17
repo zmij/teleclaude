@@ -138,7 +138,7 @@ interface Cached {
 }
 
 export class GithubProxy {
-  readonly #deps: GithubProxyDeps;
+  #deps: GithubProxyDeps;
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
   readonly #cache = new Map<string, Cached>();
@@ -306,6 +306,13 @@ export class GithubProxy {
       }
       this.#cache.delete(oldest);
     }
+  }
+
+  /** Takes a reloaded access (its repositories and token source); what it read before is forgotten. */
+  update(config: GithubAccessConfig): void {
+    this.#deps = { ...this.#deps, config };
+    this.#token = undefined;
+    this.#cache.clear();
   }
 
   /** The bot's own token, from its token source (none without one). */

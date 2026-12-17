@@ -76,6 +76,7 @@ import {
   type PinInfo,
   type PinsAction,
   parseRequest,
+  type ReloadResult,
   type ReplyChoice,
   type ReplyToOption,
   type Request,
@@ -446,6 +447,11 @@ const SETUP_MODE_REQUESTS: ReadonlySet<string> = new Set([
 ]);
 
 export interface SwitchboardServerOptions {
+  /**
+   * Reads the bot's config again and applies what can change live
+   * (`/teleclaude reload`, config-reload.ts); none: refused.
+   */
+  reloadConfig?: () => Promise<ReloadResult>;
   /**
    * The bot's creators and sandbox profiles (docs/design/sandboxes.md): what
    * sandbox links may do, and where creators' DMs go.
@@ -1132,6 +1138,7 @@ function ownUserName(): string | undefined {
  */
 const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "shutdown",
+  "reload-config",
   "resume-polling",
   "admin",
   "access",
@@ -1373,6 +1380,15 @@ export class SwitchboardServer {
    * (`sandboxHeldKey`): for the owner's health view.
    */
   readonly #sandboxActivity = new Map<string, SandboxActivity>();
+  /**
+   * The bot's creators and sandbox profiles after a config reload (the same
+   * profiles and sockets; what they allow is read per request).
+   */
+  setSandboxes(sandboxes: SandboxesConfig): void {
+    this.#options = { ...this.#options, sandboxes };
+    this.#armGuidanceTimer();
+  }
+
   /** The sandbox profiles' sockets, while listening. */
   readonly #sandboxServers = new Map<string, { server: Server; socket: string }>();
   /** The shared socket, when the bot shares its switchboard. */
@@ -1587,7 +1603,7 @@ export class SwitchboardServer {
   #reportedAttachedName: string | undefined;
   /** The attached sessions {@link SwitchboardServerOptions.onSessionsChange} last reported. */
   #reportedSessions = "";
-  readonly #options: SwitchboardServerOptions;
+  #options: SwitchboardServerOptions;
   readonly #server: Server;
   #nextConnection = 1;
   #idleTimer: NodeJS.Timeout | undefined;
@@ -7899,6 +7915,20 @@ export class SwitchboardServer {
             : `Restarting: ${reason} (requested by ${by}).`,
         );
         onShutdown(by, reason);
+        return;
+      }
+      case "reload-config": {
+        const reload = this.#options.reloadConfig;
+        if (reload === undefined) {
+          this.#respond(connection, id, "bad-request", "this switchboard can't reload its config");
+          return;
+        }
+        try {
+          const outcome = await reload();
+          this.#write(connection, { type: "response", id, ok: true, reload: outcome });
+        } catch (error) {
+          this.#respond(connection, id, "reload-failed", error as Error);
+        }
         return;
       }
       case "resume-polling": {

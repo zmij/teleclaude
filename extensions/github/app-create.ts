@@ -33,8 +33,10 @@ import type {
   EndpointDefinition,
   ExtensionButton,
   ExtensionLog,
+  ReloadOutcome,
 } from "../../src/extension-sdk/index.js";
 import {
+  type AppCheck,
   type InstallationSeen,
   type InstallState,
   installationOf,
@@ -137,8 +139,13 @@ export interface CreatedSummary {
   unselected: string[];
   /** What was written, or why not: lines for the owner (never a secret). */
   lines: string[];
-  /** Whether the config was written (the restart then loads it). */
+  /** Whether the config was written (a reload, else a restart, then loads it). */
   configWritten: boolean;
+  /**
+   * Whether the bot loaded it without a restart (a config reload), or what
+   * still needs one; absent when the config wasn't written or can't be reloaded.
+   */
+  loaded?: { live: boolean; restart: string[]; error?: string };
   /** The installations seen, once the owner installed it. */
   install?: InstallState;
 }
@@ -192,6 +199,16 @@ export interface AppCreatorDeps {
   keyDir?: string;
   /** A repository's numeric id, for the install link (undefined: not known). */
   repoId?: (repo: string) => Promise<number | undefined>;
+  /**
+   * Reads the bot's config again once the App is written to it (`sdk.bot.reloadConfig`),
+   * so the bot uses the App without a restart.
+   */
+  reload?: () => Promise<ReloadOutcome>;
+  /**
+   * Mints a session token of the loaded App for a repository, as sessions get
+   * one; throws why not. A check that the bot itself took the App.
+   */
+  sessionToken?: (app: string, repo: string) => Promise<void>;
   fetch?: typeof fetch;
   now?: () => number;
   flowMs?: number;
@@ -440,15 +457,21 @@ export class AppCreator {
   }
 
   /**
-   * Asks GitHub where the created App is installed (`GET /app/installations`
-   * with its JWT, and each selected installation's repositories), and names
-   * the picked repositories it isn't on. Throws when GitHub can't say.
+   * The read-only checks of the created App (docs/design/github-app-form.md#checking-the-new-app),
+   * with its JWT: `GET /app` (its id, slug and owner as created), `GET
+   * /app/installations` (where it is installed), and on each installation an
+   * installation token and `GET /installation/repositories` (which repositories
+   * it reaches, against those picked); then, when the bot loaded the App, a
+   * session token for a picked repository it reaches. Nothing that writes. A
+   * failed check is a ✕ line with GitHub's reason; this throws only when the
+   * App's key can't be read.
    */
   async checkInstallation(id: string): Promise<InstallState> {
     const flow = this.#flows.get(id);
     if (flow?.created === undefined || flow.status.status !== "created") {
       throw new Error("no App of this flow to check");
     }
+    const created = flow.status.app;
     const { keyFile, appId } = flow.created;
     let key: KeyObject;
     try {
@@ -459,15 +482,61 @@ export class AppCreator {
       );
     }
     const jwt = appJwt(String(appId), key, this.#now());
-    const listed = await this.#api("/app/installations?per_page=100", "GET", jwt);
-    const seen: InstallationSeen[] = [];
-    for (const raw of Array.isArray(listed) ? listed : []) {
+    const checks: AppCheck[] = [];
+    // The App itself, as GitHub has it.
+    try {
+      const app = (await this.#api("/app", "GET", jwt)) as {
+        id?: unknown;
+        slug?: unknown;
+        owner?: { login?: unknown } | null;
+      };
+      const owner = typeof app.owner?.login === "string" ? app.owner.login : undefined;
+      const problems = [
+        ...(app.id === appId ? [] : [`its id is ${String(app.id)}, not ${appId}`]),
+        ...(app.slug === created.slug
+          ? []
+          : [`its slug is ${String(app.slug)}, not ${created.slug}`]),
+        ...(created.owner === undefined || owner?.toLowerCase() === created.owner.toLowerCase()
+          ? []
+          : [`it is owned by ${owner ?? "nobody GitHub names"}, not ${created.owner}`]),
+      ];
+      checks.push(
+        problems.length === 0
+          ? {
+              ok: true,
+              line: `GitHub knows the App: ${created.slug} (id ${appId})${owner === undefined ? "" : `, owned by ${owner}`}.`,
+            }
+          : { ok: false, line: `GitHub's App doesn't match: ${problems.join("; ")}.` },
+      );
+    } catch (error) {
+      checks.push({ ok: false, line: `The App (GET /app): ${(error as Error).message}.` });
+    }
+    // Where it is installed.
+    let listed: unknown;
+    try {
+      listed = await this.#api("/app/installations?per_page=100", "GET", jwt);
+    } catch (error) {
+      checks.push({
+        ok: false,
+        line: `Its installations (GET /app/installations): ${(error as Error).message}.`,
+      });
+      return this.#installed(flow, created.install?.installations ?? [], checks, false);
+    }
+    const installations = (Array.isArray(listed) ? listed : []).flatMap((raw) => {
       const installation = installationOf(raw);
-      if (installation === undefined) {
-        continue;
-      }
-      let repos: InstallationSeen["repos"] = "all";
-      if (installation.selection === "selected") {
+      return installation === undefined ? [] : [installation];
+    });
+    if (installations.length === 0) {
+      checks.push({ ok: false, line: "Not installed yet: install it, then press Done." });
+      return this.#installed(flow, [], checks, true);
+    }
+    // What each installation reaches, with an installation token (read only).
+    const seen: InstallationSeen[] = [];
+    const reached: string[] = [];
+    let unknown = false;
+    for (const installation of installations) {
+      let repos: string[] | undefined;
+      try {
         const minted = (await this.#api(
           `/app/installations/${installation.id}/access_tokens`,
           "POST",
@@ -480,14 +549,68 @@ export class AppCreator {
           "/installation/repositories?per_page=100",
           "GET",
           minted.token,
-        )) as {
-          repositories?: unknown;
-        };
+        )) as { repositories?: unknown };
         repos = repoNames(page.repositories);
+      } catch (error) {
+        unknown = true;
+        checks.push({
+          ok: false,
+          line: `Its repositories on ${installation.account}: ${(error as Error).message}.`,
+        });
       }
-      seen.push({ id: installation.id, account: installation.account, repos });
+      reached.push(...(repos ?? []));
+      seen.push({
+        id: installation.id,
+        account: installation.account,
+        repos: installation.selection === "all" ? "all" : (repos ?? []),
+      });
     }
-    return this.#installed(flow, seen);
+    checks.push({
+      ok: true,
+      line: `Installed on ${seen
+        .map(
+          (installation) =>
+            `${installation.account} (${installation.repos === "all" ? "all its repositories" : `${installation.repos.length} ${installation.repos.length === 1 ? "repository" : "repositories"}`})`,
+        )
+        .join(", ")}.`,
+    });
+    const missing = missingFrom(created.repos, seen);
+    if (!unknown) {
+      if (created.repos.length === 0) {
+        checks.push({
+          ok: true,
+          line: `It reaches ${reached.length === 0 ? "no repositories" : reached.slice(0, 10).join(", ")}${reached.length > 10 ? ` and ${reached.length - 10} more` : ""}; none were asked for.`,
+        });
+      } else if (missing.length === 0) {
+        checks.push({
+          ok: true,
+          line: `It reaches the repositories asked for: ${created.repos.join(", ")}.`,
+        });
+      } else {
+        checks.push({
+          ok: false,
+          line: `It doesn't reach ${missing.join(", ")}${reached.length === 0 ? "" : ` (it reaches ${reached.slice(0, 10).join(", ")}${reached.length > 10 ? ", …" : ""})`}: add them to the installation on GitHub.`,
+        });
+      }
+    }
+    // The bot's own use of it: a session token, minted as sessions get one.
+    const repo = created.repos.find((picked) => !missing.includes(picked));
+    if (
+      this.#deps.sessionToken !== undefined &&
+      created.loaded?.live === true &&
+      repo !== undefined
+    ) {
+      try {
+        await this.#deps.sessionToken(created.name, repo);
+        checks.push({ ok: true, line: `The bot mints its tokens for sessions (on ${repo}).` });
+      } catch (error) {
+        checks.push({
+          ok: false,
+          line: `The bot can't mint its tokens for sessions on ${repo}: ${(error as Error).message}.`,
+        });
+      }
+    }
+    return this.#installed(flow, seen, checks, true);
   }
 
   /**
@@ -528,15 +651,24 @@ export class AppCreator {
       ...others,
       { id: installation.id, account: installation.account, repos },
     ]);
+    // What GitHub now says of it, checked again.
+    this.#check(flow);
   }
 
-  #installed(flow: Flow, installations: InstallationSeen[]): InstallState {
+  #installed(
+    flow: Flow,
+    installations: InstallationSeen[],
+    checks?: AppCheck[],
+    listed?: boolean,
+  ): InstallState {
     if (flow.status.status !== "created") {
       throw new Error("no App of this flow");
     }
     const install: InstallState = {
       installations,
       missing: missingFrom(flow.status.app.repos, installations),
+      ...(checks !== undefined && { checks }),
+      ...(listed === false && { listed }),
     };
     flow.status = { status: "created", app: { ...flow.status.app, install } };
     this.#deps.log.info("github.app_create.installed", "a created GitHub App's installations", {
@@ -872,7 +1004,7 @@ export class AppCreator {
           ? "GitHub didn't take the code (used already, or over an hour old)"
           : response.status === 401 && apiPath === "/app"
             ? "GitHub refused the key for that App ID (401): check the ID and the key"
-            : `GitHub answered ${response.status}`,
+            : `GitHub answered ${response.status}${await githubReason(response)}`,
       );
     }
     try {
@@ -948,6 +1080,24 @@ export class AppCreator {
           ? error.message
           : `the config couldn't be written: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`;
     }
+    // The bot takes the App at once when its config can be reloaded; else after a restart.
+    let loaded: CreatedSummary["loaded"];
+    if (edit !== undefined && this.#deps.reload !== undefined) {
+      try {
+        const outcome = await this.#deps.reload();
+        // What the App touched: the extension's section, and a profile's or creator's binding.
+        const restart = outcome.restart.filter(
+          (item) => item.startsWith("extensions.github") || item.startsWith("sandboxes"),
+        );
+        loaded = { live: restart.length === 0, restart };
+      } catch (error) {
+        loaded = { live: false, restart: [], error: (error as Error).message };
+      }
+      this.#deps.log.info("github.app_create.reloaded", "read the config again for a new App", {
+        flow: flow.id,
+        live: loaded.live,
+      });
+    }
     // The repositories to install it on: those picked, else the bot's.
     const repos = flow.request.repos ?? this.#deps.repos();
     const install = await this.#installLink(app, repos);
@@ -968,6 +1118,7 @@ export class AppCreator {
       unselected: install.unselected,
       lines: [],
       configWritten: edit !== undefined,
+      ...(loaded !== undefined && { loaded }),
     };
     summary.lines = this.#createdLines(flow, app, summary, entry, {
       ...(clientSecretFile !== undefined && { clientSecretFile }),
@@ -992,7 +1143,19 @@ export class AppCreator {
     if (!this.#changed(flow)) {
       await this.#tellCreated(flow, summary);
     }
+    // The read-only checks, right away (in the background): the form shows them when they come.
+    this.#check(flow);
     return flow.status;
+  }
+
+  /** Runs the checks in the background; a failure to run them at all is logged. */
+  #check(flow: Flow): void {
+    this.checkInstallation(flow.id).catch((error: unknown) => {
+      this.#deps.log.warn("github.app_create.check_failed", "a new App couldn't be checked", {
+        flow: flow.id,
+        error: (error as Error).message,
+      });
+    });
   }
 
   /**
@@ -1083,7 +1246,7 @@ export class AppCreator {
                 : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`,
           ]),
       files.edit !== undefined
-        ? `Added it to the bot's extensions.github.apps in the config${bound}${flow.request.repos === undefined || flow.request.repos.length === 0 ? "" : ", with its repositories"} (backup: ${files.edit.backup}${files.edit.settingsBackup === undefined ? "" : `, and ${files.edit.settingsBackup}`}). Restart the bot's switchboard to load it.`
+        ? `Added it to the bot's extensions.github.apps in the config${bound}${flow.request.repos === undefined || flow.request.repos.length === 0 ? "" : ", with its repositories"} (backup: ${files.edit.backup}${files.edit.settingsBackup === undefined ? "" : `, and ${files.edit.settingsBackup}`}).${summary.loaded === undefined ? " Restart the bot's switchboard to load it." : summary.loaded.live ? " The bot loaded it without a restart." : ` Restart the bot's switchboard to load it${summary.loaded.error !== undefined ? ` (the config couldn't be reloaded: ${summary.loaded.error})` : summary.loaded.restart.length === 0 ? "" : ` (${summary.loaded.restart.join("; ")})`}.`}`
         : `The config wasn't changed: ${files.editError}. Add it to the bot's extensions.github.apps yourself: ${JSON.stringify(entry)}`,
       repos.length === 0
         ? "The bot lists no repositories (extensions.github.repos): add the ones sessions work on."
@@ -1311,4 +1474,16 @@ export function presetHelp(): string {
   return Object.entries(PERMISSION_PRESETS)
     .map(([name, preset]) => `${name} (${preset.description})`)
     .join("; ");
+}
+
+/** GitHub's own reason for a refusal (its JSON `message`), short, for the owner to read. */
+async function githubReason(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { message?: unknown };
+    return typeof body.message === "string" && body.message.trim() !== ""
+      ? `: ${body.message.trim().slice(0, 200)}`
+      : "";
+  } catch {
+    return "";
+  }
 }
