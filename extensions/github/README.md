@@ -1,8 +1,8 @@
 # The GitHub extension
 
 teleclaude's GitHub support, as an extension of the switchboard ([the design of
-extensions](../../docs/design/extensions.md)): repository watches, the webhook endpoint
-`<base-path>/webhooks/github`, the `github` and `github-user` app route types, the Approve button,
+extensions](../../docs/design/extensions.md)): repository watches, the webhook endpoints
+`<base-path>/webhooks/github` and each App's `<base-path>/webhooks/github/<app>`, the `github` and `github-user` app route types, the Approve button,
 and GitHub access for sessions.
 
 ## Config
@@ -10,7 +10,7 @@ and GitHub access for sessions.
 Everything is per bot:
 
 - `extensions.github`, in the private config file only: the bot's GitHub Apps (`apps`, a list of
-  `{name, app-id, key, client-id?, client-secret-file?}`, the one place an App is described), a
+  `{name, app-id, key, client-id?, client-secret-file?, webhook-secret-file?}`, the one place an App is described), a
   token of the owner's choosing for a bot without Apps (`token-env`, `token-file` or
   `token-command`), `repos`, `user-auth` (`key-file` and `actions`), and `slug` (the triage
   helper's `model` for an issue branch's slug, or `false`). It was the bot's `github:`,
@@ -22,7 +22,9 @@ Everything is per bot:
   issues and pull requests (`poll.ts`, one request per poll) and, when a watch names
   `release-published`, releases (a second request, its own cursor under `releases:<repo>`);
   webhooks take `issues`, `pull_request` and `release` deliveries;
-- `webhooks.github`, with its secret;
+- `webhooks.github`, with its secret: the shared path's. An App's own path is verified with its
+  `webhook-secret-file`, else `<key without .pem>.webhook-secret` beside its key (see
+  [Webhook paths](#webhook-paths));
 - the apps' `github` and `github-user` route types.
 
 The extension is on for a bot when one of these is present in that bot's config:
@@ -133,7 +135,8 @@ The extension creates an App through GitHub's
 The whole flow runs in the extension, in the switchboard, with no session and no model in the loop:
 
 1. The extension builds the App's manifest: its name, the permissions of the presets asked for,
-   the webhook (URL and events) when the bot's listener has a public URL, the redirect back to
+   the webhook (events, and the App's own path, `<public-url>/webhooks/github/<name>`, as its URL)
+   when the bot's listener has a public URL, the redirect back to
    teleclaude, and the sign-in callbacks of the Mini Apps named for the `sign-in` preset.
 2. The owner opens the form and creates the App on GitHub, for their account or an organization
    (`org`). They can still change any of it on GitHub first.
@@ -145,9 +148,11 @@ The whole flow runs in the extension, in the switchboard, with no session and no
    to `<slug>.webhook-secret`, each mode 600 and created new (a name that is taken gets the App's
    id added; an existing file is never replaced).
 5. It adds `{name, app-id, key}` (with `client-id` and `client-secret-file` for the `sign-in`
-   preset) to the bot's `extensions.github.apps` in `config.yaml`: see
-   [Editing config.yaml](#editing-configyaml). When the bot has `webhooks:` without a GitHub secret,
-   the App's webhook secret becomes `webhooks.github.secret-file`. With "For" a role, the App
+   preset, and `webhook-secret-file` when GitHub handed over a webhook secret) to the bot's
+   `extensions.github.apps` in `config.yaml`: see [Editing config.yaml](#editing-configyaml).
+   When the bot has `webhooks:` without a GitHub secret, the App's webhook secret also becomes
+   `webhooks.github.secret-file`. When the manifest asked for a webhook but GitHub's answer has no
+   webhook secret, GitHub made the App without one: the owner is told, with the URL to set. With "For" a role, the App
    becomes the role's `github-app` (a new role is added with `dispatch: first-available`); the
    repositories picked are added to the bot's `extensions.github.repos`.
 6. It tells the owner: the App's name, id, owner and key path; that GitHub made it for another
@@ -171,10 +176,29 @@ The whole flow runs in the extension, in the switchboard, with no session and no
    picked), and, once the bot loaded the App, a session token for a picked repository, as sessions
    get one. Each check is a ✓ or ✕ line, with GitHub's reason on a failure. Where it was installed
    also comes from the App's `installation` and `installation_repositories` webhook deliveries,
-   when they reach the bot (a delivery signed with the bot's webhook secret).
+   when they reach the bot (a delivery on the App's own path, signed with its own webhook secret).
 
 The secrets never reach a log, a reply, the store or a session: the tool, the command and the CLI
 say only the App's name, id, key path and install link.
+
+### Webhook paths
+
+GitHub's deliveries come to two kinds of path on the bot's listener (`webhook.ts`):
+
+- `<base-path>/webhooks/github`, the shared path: repository and organisation webhooks, and Apps
+  made before Apps had paths of their own. It takes the bot-wide `webhooks.github` secret only.
+- `<base-path>/webhooks/github/<name>`, an App's own path, `<name>` its name in `apps`: the hook
+  URL the creation flow gives a new App. A delivery there is verified with that App's secret only
+  (`webhook-secret-file`, else `<key without .pem>.webhook-secret` beside its key), whatever the
+  bot-wide one is. A path naming no App of the bot's is refused (404), and so is a delivery whose
+  `X-GitHub-Hook-Installation-Target-ID` names another App (403): a consistency check only, the
+  path alone picks the secret.
+
+An App made before keeps its hook on the shared path, verified with the bot-wide secret: its
+deliveries pass only if its webhook secret on GitHub is that one. To move it to its own path,
+change its webhook URL in its settings on GitHub to `<public-url>/webhooks/github/<name>`. The
+creation flow left its secret beside its key, so nothing else changes; an App whose secret is
+elsewhere names it with `webhook-secret-file`.
 
 **Modes.** The best that can work is picked by itself; the owner can name one (`mode`):
 

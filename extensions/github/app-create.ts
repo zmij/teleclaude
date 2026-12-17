@@ -1060,6 +1060,10 @@ export class AppCreator {
           "client-id": app.clientId,
           "client-secret-file": tildePath(clientSecretFile),
         }),
+      // Its deliveries are verified with its own secret, whatever the bot-wide one is.
+      ...(webhookSecretFile !== undefined && {
+        "webhook-secret-file": tildePath(webhookSecretFile),
+      }),
     };
     let edit: AddAppResult | undefined;
     let editError: string | undefined;
@@ -1235,12 +1239,17 @@ export class AppCreator {
         ? []
         : [`Its client secret: ${files.clientSecretFile}.`]),
       ...(files.webhookSecretFile === undefined
-        ? []
+        ? // The manual mode never sees the secret: GitHub hands it over only to the code's exchange.
+          flow.manifest.hook_attributes === undefined || flow.mode === "manual"
+          ? []
+          : [
+              `GitHub made it without a webhook (it handed over no webhook secret): its events don't reach the bot. To have them, turn its webhook on in the App's settings on GitHub with the URL ${flow.manifest.hook_attributes.url} and a secret, and save that secret in a file only you can read, named in its entry as webhook-secret-file.`,
+            ]
         : [
             files.edit?.webhookSecret === "set"
-              ? `Its webhook secret: ${files.webhookSecretFile}, set as the bot's webhooks.github.secret-file.`
+              ? `Its webhook secret: ${files.webhookSecretFile}, its webhook-secret-file (its deliveries come to its own path), and set as the bot's webhooks.github.secret-file.`
               : files.edit?.webhookSecret === "kept"
-                ? `Its webhook secret: ${files.webhookSecretFile}. The bot's webhooks.github already has a secret: set the App's webhook secret on GitHub to that one, or point secret-file at this file, or its deliveries are refused.`
+                ? `Its webhook secret: ${files.webhookSecretFile}, its webhook-secret-file: its deliveries come to its own path, and the bot verifies them with it.`
                 : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`,
           ]),
       files.edit !== undefined

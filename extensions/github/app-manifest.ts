@@ -6,9 +6,9 @@
  * the App.
  */
 
-import { GITHUB_WEBHOOK_PATH } from "../../src/shared/webhooks.js";
 import { escapeHtml, layoutPage, STYLE_SRC } from "./page.js";
 import { GITHUB_WEBHOOK_EVENTS } from "./poll.js";
+import { appWebhookPath } from "./webhook.js";
 
 /** A permission level GitHub takes in a manifest. */
 export type PermissionLevel = "read" | "write";
@@ -139,7 +139,8 @@ export function buildManifest(input: ManifestInput): AppManifest {
     default_permissions: permissions,
     ...(input.publicUrl !== undefined &&
       events.length > 0 && {
-        hook_attributes: { url: `${input.publicUrl}${GITHUB_WEBHOOK_PATH}`, active: true },
+        // Its own path: the listener verifies its deliveries with its own secret.
+        hook_attributes: { url: `${input.publicUrl}${appWebhookPath(input.name)}`, active: true },
         default_events: events,
       }),
     ...(callbacks.length > 0 && {

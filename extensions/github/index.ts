@@ -460,6 +460,7 @@ export function githubExtension(
       // The endpoint is there whenever the extension is on: without a secret it refuses (403).
       const webhook = new GithubWebhook({
         config: config.webhook,
+        apps: config.apps,
         log: sdk.log,
         onDelivery: (event, payload) => github.handleWebhook(event, payload),
         onInstallation: (event, payload) => made.installationEvent(event, payload),
@@ -500,7 +501,8 @@ export function githubExtension(
               apps: config.apps,
             }
           : next;
-        await webhook.update(config.webhook);
+        // A new App's own webhook secret is taken here too.
+        await webhook.update(config.webhook, next.apps);
         void tokens?.checkCoverage();
         sdk.log.info("github.reconfigured", "took the reloaded config", {
           apps: config.apps.length,

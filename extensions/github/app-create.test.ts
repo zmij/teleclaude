@@ -149,7 +149,7 @@ describe("AppCreator", () => {
     expect(form.status).toBe(200);
     expect(form.body).toContain(`action="https://github.com/settings/apps/new?state=${state}"`);
     expect(form.body).toContain(`https://example.com/tlc${CREATED_APP_PATH}`);
-    expect(form.body).toContain("https://example.com/tlc/webhooks/github");
+    expect(form.body).toContain("https://example.com/tlc/webhooks/github/slave");
     expect(form.body).toContain("<title>Family &lt;Bot&gt; - GitHub</title>");
 
     const back = endpoint(app, CREATED_APP_PATH);
@@ -176,7 +176,13 @@ describe("AppCreator", () => {
     expect(await readFile(path.join(keys, "slave.client-secret"), "utf8")).toBe(CLIENT_SECRET);
     const config = parse(await readFile(configFile, "utf8"));
     expect(config.telegram.alpha_bot.extensions.github.apps).toEqual([
-      { name: "slave", "app-id": 42, key },
+      {
+        name: "slave",
+        "app-id": 42,
+        key,
+        // Its own secret: its deliveries are verified with it, whatever the bot-wide one is.
+        "webhook-secret-file": path.join(keys, "slave.webhook-secret"),
+      },
     ]);
     expect(await readFile(configFile, "utf8")).toContain("# hand-written");
 
@@ -224,6 +230,48 @@ describe("AppCreator", () => {
       .apps[0];
     expect(entry["client-id"]).toBe("Iv23liFAKEFAKE");
     expect(entry["client-secret-file"]).toBe(path.join(dir, "keys", "slave.client-secret"));
+  });
+
+  it("gives a second App its own webhook secret's file, keeping the bot-wide one", async () => {
+    await writeFile(
+      configFile,
+      `${CONFIG}    webhooks:\n      github:\n        secret-file: /first.webhook-secret\n`,
+      { mode: 0o600 },
+    );
+    const github = fakeGithub({ "POST /app-manifests/c/conversions": conversion });
+    const app = make(github, { publicUrl: "https://example.com/tlc" });
+    const started = await app.start({ name: "second", presets: ["sessions"] });
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    // Its hook is its own path, not the shared one the first App's has.
+    const form = await endpoint(app, NEW_APP_PATH)({ state });
+    expect(form.body).toContain("https://example.com/tlc/webhooks/github/second");
+    expect((await endpoint(app, CREATED_APP_PATH)({ state, code: "c" })).status).toBe(200);
+    const bot = parse(await readFile(configFile, "utf8")).telegram.alpha_bot;
+    expect(bot.webhooks.github["secret-file"]).toBe("/first.webhook-secret");
+    expect(bot.extensions.github.apps[0]["webhook-secret-file"]).toBe(
+      path.join(dir, "keys", "slave.webhook-secret"),
+    );
+    expect(told.at(-1)?.text).toContain("its deliveries come to its own path");
+    expect(everythingSaid()).not.toContain(WEBHOOK_SECRET);
+  });
+
+  it("says so when GitHub made the App without the webhook it was asked for", async () => {
+    const { webhook_secret: _none, ...rest } = (await conversion().json()) as Record<
+      string,
+      unknown
+    >;
+    const github = fakeGithub({
+      "POST /app-manifests/c/conversions": () => Response.json(rest, { status: 201 }),
+    });
+    const app = make(github, { publicUrl: "https://example.com/tlc" });
+    const started = await app.start({ name: "slave", presets: ["sessions"] });
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
+    expect(existsSync(path.join(dir, "keys", "slave.webhook-secret"))).toBe(false);
+    const entry = parse(await readFile(configFile, "utf8")).telegram.alpha_bot.extensions.github
+      .apps[0];
+    expect(entry["webhook-secret-file"]).toBeUndefined();
+    expect(told.at(-1)?.text).toContain("GitHub made it without a webhook");
   });
 
   it("never overwrites a key file: a taken name gets the App's id", async () => {
