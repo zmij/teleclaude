@@ -411,6 +411,27 @@ Runners of the same OS user on the same machine see each other's busy folders th
 switchboard: a spawn into a folder a session of another such runner runs in is refused, naming that
 session. Other users' and other machines' folders are never shared.
 
+#### Managing the sessions
+
+`/sessions` in your private chat with the bot opens a dialogue with every runner's own session and
+its spawns, each with its state (idle, busy, stopped, not running), lifetime, model and folder.
+Pick one for its panel:
+
+- **Model:** the models the runner offers; the switch happens at the end of the session's turn and
+  is kept (a spawn's in its record, the runner's own session's in the runner config), as `/model`
+  in its topic does.
+- **Restart:** its claude starts again, resumed, at the end of the turn (`/restart_session`).
+- **Clear:** a new conversation at the end of the turn (`/clear`); it asks first.
+- **Stop** or **Start:** a stopped session is kept, not running, and stays stopped when the runner
+  restarts, until you start it; its topic stays open. The runner's own session can be stopped too:
+  the runner keeps running its spawns.
+- **End** (spawns only, after asking): the spawn's claude stops, its record goes, persistent or
+  transient, and its topic is closed. Its folder stays.
+- **Topic:** a link to its topic.
+
+A runner older than the dialogue is listed as too old: update it. `/spawn end <name>` and the like
+point here.
+
 #### Models for spawned sessions
 
 A spawned session may ask for its own model. The runner offers what its providers list now, never

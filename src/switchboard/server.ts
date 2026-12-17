@@ -10474,6 +10474,33 @@ export class SwitchboardServer {
     return answer;
   }
 
+  /**
+   * The owner's-chat topic of one of a runner's sessions (by its name), for the `/sessions`
+   * dialogue's link to it: a link of the same runner process (`runner`: linkKey) under that name.
+   */
+  sessionTopicOn(runner: string, name: string): number | undefined {
+    const links = this.#channelLinks();
+    const chosen = links.find((link) => (link.identity ?? link.hosted) === runner);
+    if (chosen === undefined) {
+      return undefined;
+    }
+    const match = links.find(
+      (link) =>
+        link.name === name &&
+        (link.hosted === chosen.hosted ||
+          (chosen.instance !== undefined && link.instance === chosen.instance)),
+    );
+    if (match === undefined) {
+      return undefined;
+    }
+    return (
+      this.#runners.get(match.hosted)?.threadId ??
+      (match.identity === undefined
+        ? undefined
+        : this.#options.sessionTopics?.known(match.identity))
+    );
+  }
+
   /** The owner's-chat topic of the session a spawn id started, if it attached and has one. */
   #spawnTopic(spawnId: string): number | undefined {
     let identity: string | undefined;
