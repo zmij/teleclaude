@@ -40,28 +40,51 @@ telegram:
   my_bot:
     roles:
       artist: { dispatch: first-available }
+      reviewer: { dispatch: first-available }
     delegation:
       mode: triage
       triage:
         instructions: Answer greetings and pings.
         handoff:
-          artist: Requests to draw, generate or change a picture. # role name: what it takes
+          reviewer: Requests to review a change. # short form: role name: what it takes
+          artist: # long form
+            takes: Requests to draw, generate or change a picture. # required
+            unavailable: # optional: what happens when no holder is available
+              answer: "Sorry, nobody can draw right now; please ask again later." # optional: sent in the person's chat, as a reply to their message
+              warn-owner: true # optional: a warning in your private chat; default false
 ```
 
 - **Who gets it:** a holder of the role, as the role's own `dispatch` picks (every holder for
   `all`). It arrives there as the person's own Telegram message, as if routed there from the chat:
-  same sender, access, chat and topic, marked as the role's work (`as_role`). The holder answers in
-  that chat, and replies to its answers go to it, as any reply does
-  ([routing](routing.md#how-an-update-is-routed)). The session that handed it on does not process it.
-- **No holder available:** when no session holding the role is attached with usage left, the
-  message is not lost and not kept for the role: it goes on to the session that triaged it, as it
-  would without the hand-off, and the switchboard notes it in its log. The same happens when the
-  session itself holds the role.
-- **What triage sees:** only the text, as always: a message with media, or one that may refer to
-  forwarded or earlier messages, skips triage and so is never handed off.
+  same sender, access, chat and topic, marked as the role's work (`as_role`) and with who handed
+  it on (`handed_off_by_role`, and the session in the `handed_off_by` payload). The holder
+  answers in that chat, and replies to its answers go to it, as any reply does
+  ([routing](routing.md#how-an-update-is-routed)). The session that handed it on does not
+  process it. The holder's own triage sees who handed it on too, and may hand it on again: there
+  is no limit.
+- **No holder available** (none attached, or all out of usage limits):
+  - short form, or no `unavailable:`: the message is not lost and not kept for the role: it goes
+    on to the session that triaged it, as it would without the hand-off, and the switchboard
+    notes it in its log;
+  - with `unavailable:`: the message goes to no session and nothing is kept for the role. The
+    `answer`, if set, is sent in the person's chat as a reply to their message (a fixed text, no
+    model), and with `warn-owner: true` you get a warning in your private chat naming the role,
+    why it was unavailable, and whose message it was (the chat, the message id, and a link in a
+    supergroup). An empty `unavailable: {}` drops the message silently.
+- **The session holds the role itself:** it keeps the message, whatever `unavailable:` says.
+- **Decided on arrival:** triage decides as the message arrives; the switchboard takes a hand-off
+  only within a minute of the message reaching the session. Nothing waits for a holder.
+- **What triage reads:** for a plain text message, the text, and, with `handoff:` set, the recent
+  conversation in that chat (read without marking forwards read). Media, forwarded messages and
+  replies that need history are never answered by triage, but go through it for the hand-off
+  alone: it judges from the text or caption, the media's description and the recent
+  conversation, and a message that is part of ongoing work there (a picture sent while working on
+  something with the session, say) is not handed off. If triage does not hand it off, it goes on
+  exactly as without triage: to the delegate under `delegate+triage`, else to the session.
 - **Checks:** the switchboard takes a hand-off only from the session the message was routed to,
   only for a role in the bot's `handoff:`, and only while that session has not answered in the
-  chat. Each role must be one the bot's `roles:` defines; otherwise the config does not load.
+  chat. Each role must be one the bot's `roles:` defines; otherwise the config does not load, as
+  for an unknown key in the long form or a long form without `takes`.
 
 ## Configuration
 

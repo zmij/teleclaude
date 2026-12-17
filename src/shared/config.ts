@@ -1010,6 +1010,19 @@ const OLD_DELEGATE_MODES: Record<string, DelegateMode> = {
 export interface TriageHandoff {
   role: string;
   description: string;
+  /**
+   * What happens when no holder is available (the long form's
+   * `unavailable:`). Unset: the message goes on to the session that triaged
+   * it. Set: it goes nowhere; `answer` is sent in the person's chat and the
+   * owner warned, each if set.
+   */
+  unavailable?: HandoffUnavailable;
+}
+
+/** A hand-off entry's `unavailable:`: a fixed answer to the person, and a warning to the owner. */
+export interface HandoffUnavailable {
+  answer?: string;
+  warnOwner?: boolean;
 }
 
 /** The triage helper's definition: instructions and model, and the roles it may hand messages to. */
@@ -2228,25 +2241,67 @@ function parseDelegate(value: unknown, where: string, baseDir: string | undefine
 
 /**
  * The triage helper's `handoff:`: role name to what the role takes (a
- * description the triage model reads). Whether each names a role the bot
+ * description the triage model reads), or the long form `{ takes,
+ * unavailable: { answer, warn-owner } }`. Whether each names a role the bot
  * defines is checked once the bot's `roles:` are read ({@link checkTriageHandoff}).
  */
 function parseTriageHandoff(value: unknown, where: string): TriageHandoff[] {
   const map = expectMap(value, where);
   const handoffs: TriageHandoff[] = [];
-  for (const [role, description] of Object.entries(map)) {
+  const text = (given: unknown, at: string, what: string): string => {
+    if (typeof given !== "string" || given.trim() === "") {
+      throw new ConfigError(`${at} must say ${what}`);
+    }
+    if (given.length > 1000) {
+      throw new ConfigError(`${at} is longer than 1000 characters`);
+    }
+    return given.trim();
+  };
+  for (const [role, entry] of Object.entries(map)) {
     if (!ROLE_NAME.test(role)) {
       throw new ConfigError(`${where}: ${role} is not a role name`);
     }
-    if (typeof description !== "string" || description.trim() === "") {
-      throw new ConfigError(
-        `${where}.${role} must say what the role takes, such as "Requests to draw a picture."`,
-      );
+    const at = `${where}.${role}`;
+    const takes = 'what the role takes, such as "Requests to draw a picture."';
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      handoffs.push({ role, description: text(entry, at, takes) });
+      continue;
     }
-    if (description.length > 1000) {
-      throw new ConfigError(`${where}.${role} is longer than 1000 characters`);
+    const long = expectMap(entry, at);
+    const unknown = Object.keys(long).filter((key) => key !== "takes" && key !== "unavailable");
+    if (unknown.length > 0) {
+      throw new ConfigError(`${at}: unknown key ${unknown[0]} (takes, unavailable)`);
     }
-    handoffs.push({ role, description: description.trim() });
+    if (long.takes === undefined) {
+      throw new ConfigError(`${at}.takes is required: ${takes}`);
+    }
+    const description = text(long.takes, `${at}.takes`, takes);
+    if (long.unavailable === undefined || long.unavailable === null) {
+      handoffs.push({ role, description });
+      continue;
+    }
+    const unavailableAt = `${at}.unavailable`;
+    const given = expectMap(long.unavailable, unavailableAt);
+    const extra = Object.keys(given).filter((key) => key !== "answer" && key !== "warn-owner");
+    if (extra.length > 0) {
+      throw new ConfigError(`${unavailableAt}: unknown key ${extra[0]} (answer, warn-owner)`);
+    }
+    const warnOwner = given["warn-owner"];
+    if (warnOwner !== undefined && typeof warnOwner !== "boolean") {
+      throw new ConfigError(`${unavailableAt}.warn-owner must be true or false`);
+    }
+    const answer =
+      given.answer === undefined
+        ? undefined
+        : text(given.answer, `${unavailableAt}.answer`, "what the person is told");
+    handoffs.push({
+      role,
+      description,
+      unavailable: {
+        ...(answer !== undefined && { answer }),
+        ...(warnOwner === true && { warnOwner: true }),
+      },
+    });
   }
   if (handoffs.length === 0) {
     throw new ConfigError(`${where} must name at least one role`);

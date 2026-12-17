@@ -1276,6 +1276,62 @@ describe("delegation", () => {
       expect(() => parseConfig(withRoles(body))).toThrow(message);
     });
 
+    it("reads the long form: takes, and what happens when the role is unavailable", () => {
+      const bot = parseConfig(
+        withRoles(
+          "      triage:\n" +
+            "        handoff:\n" +
+            "          artist:\n" +
+            "            takes: Requests to draw a picture.\n" +
+            '            unavailable: { answer: "Sorry, no artist today.", warn-owner: true }\n' +
+            "          critic: { takes: Reviews. }\n" +
+            "          turns: { takes: Turns., unavailable: {} }\n",
+        ).replace(
+          "critic: { dispatch: all }",
+          "critic: { dispatch: all }\n      turns: { dispatch: round-robin }",
+        ),
+      ).bots.get("a");
+      expect(bot?.delegate?.triage?.handoff).toEqual([
+        {
+          role: "artist",
+          description: "Requests to draw a picture.",
+          unavailable: { answer: "Sorry, no artist today.", warnOwner: true },
+        },
+        { role: "critic", description: "Reviews." },
+        { role: "turns", description: "Turns.", unavailable: {} },
+      ]);
+    });
+
+    it.each([
+      [
+        "a long form without takes",
+        "      triage: { handoff: { artist: { unavailable: { warn-owner: true } } } }\n",
+        /handoff\.artist\.takes is required/,
+      ],
+      [
+        "an unknown key in the long form",
+        "      triage: { handoff: { artist: { takes: Pictures., to: x } } }\n",
+        /handoff\.artist: unknown key to \(takes, unavailable\)/,
+      ],
+      [
+        "an unknown key in unavailable",
+        "      triage: { handoff: { artist: { takes: Pictures., unavailable: { queue: true } } } }\n",
+        /handoff\.artist\.unavailable: unknown key queue \(answer, warn-owner\)/,
+      ],
+      [
+        "a warn-owner that is not true or false",
+        "      triage: { handoff: { artist: { takes: Pictures., unavailable: { warn-owner: yes please } } } }\n",
+        /warn-owner must be true or false/,
+      ],
+      [
+        "an empty answer",
+        '      triage: { handoff: { artist: { takes: Pictures., unavailable: { answer: "" } } } }\n',
+        /unavailable\.answer must say what the person is told/,
+      ],
+    ])("rejects %s", (_name, body, message) => {
+      expect(() => parseConfig(withRoles(body))).toThrow(message);
+    });
+
     it("rejects a role when the bot defines none", () => {
       expect(() =>
         parseConfig(withDelegation("      triage: { handoff: { artist: Pictures. } }\n")),

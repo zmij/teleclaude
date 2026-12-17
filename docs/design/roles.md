@@ -376,8 +376,12 @@ A sketch, not a plan:
   routed to that session and not answered there yet (`#handoffable`, noted as messages are
   written to sessions and dropped by `#answeredIn`), and only for a role in the bot's
   `handoff:`. It routes the message as a `role:` target (dispatch and `pick` included) and
-  delivers it as the person's own, or, with no holder available, refuses: the message stays
-  with the session.
+  delivers it as the person's own, marked `handedOffBy` (role and session), or, with no holder
+  available, refuses: the message stays with the session. An entry with `unavailable:` takes it
+  instead (`#handOffUnavailable`: the fixed answer, the owner's `handoff-unavailable` notice).
+  Messages triage doesn't answer (media, forwards, replies) get a hand-off-only triage
+  (`triageHandoff`); both read the recent conversation with a `history` peek, which marks
+  nothing read. The window is `HANDOFF_WINDOW_MS` (a minute): hand-offs are decided on arrival.
 - **Stand-ins and the role queue** (answer 3): `roles_held` in the store (schema 49) is the evidence
   a role had holders; `Attachments` takes a stand-in policy (allowed while the front desk was
   never held; generic sessions first); the server keeps work under the role's held key and tells

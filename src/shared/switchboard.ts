@@ -262,6 +262,7 @@ export async function delegateSettings(
     ...helper("triage"),
     ...(handoff !== undefined &&
       handoff.length > 0 && {
+        // What the plugin needs: the roles and what each takes (the switchboard keeps the rest).
         handoff: handoff.map(({ role, description }) => ({ role, description })),
       }),
   };

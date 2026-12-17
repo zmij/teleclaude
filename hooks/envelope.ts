@@ -307,6 +307,11 @@ export interface EnvelopeMessage {
   role?: string;
   /** Set on a copy of the owner's `@all` (docs/design/fan-out.md). */
   fanOut?: EnvelopeFanOut;
+  /**
+   * Another session's triage handed it on to a role (`delegation.triage.handoff`):
+   * that role, and the session (its name is people's text: it goes in the payload).
+   */
+  handedOffBy?: { role: string; session: string };
 }
 
 /** A fan-out copy: its id, the prefix, who got it and who was skipped. */
@@ -407,6 +412,7 @@ export function messageEvent(
     meant_for: message.meantFor?.reason,
     as_role: message.role,
     fan_out: message.fanOut?.id,
+    handed_off_by_role: message.handedOffBy?.role,
   };
   const guidance: string[] = [DATA_ONLY];
   if (forwarded) {
@@ -489,6 +495,13 @@ export function messageEvent(
   if (message.role !== undefined) {
     guidance.push(roleGuidanceLine(message.role));
   }
+  if (message.handedOffBy !== undefined) {
+    guidance.push(
+      "Another session's triage handed this to the sessions holding a role (handed_off_by_role; " +
+        "the handed_off_by payload names the session). It is still the person's own message, " +
+        "with their access: answer it in their chat.",
+    );
+  }
   if (message.fanOut?.response === "collect") {
     guidance.push(
       "This reached every holder of its role at once (the fan_out payload names who got it), " +
@@ -548,6 +561,10 @@ export function messageEvent(
     sent_min_ago: message.age === undefined ? undefined : Math.round(message.age / 60),
     meant_for: message.meantFor?.role === undefined ? message.meantFor?.session : undefined,
     meant_for_role: message.meantFor?.role,
+    handed_off_by:
+      message.handedOffBy === undefined
+        ? undefined
+        : { role: message.handedOffBy.role, session: message.handedOffBy.session },
     fan_out:
       message.fanOut === undefined
         ? undefined

@@ -264,6 +264,8 @@ const options = {
   ids: { type: "string" },
   "after-instruction": { type: "boolean" },
   unread: { type: "boolean" },
+  // history: marks nothing read (triage's look at the conversation).
+  peek: { type: "boolean" },
   kept: { type: "boolean" },
   pinned: { type: "boolean" },
   tag: { type: "string" },
@@ -823,6 +825,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.kept === true && { kept: true }),
         ...(values.pinned === true && { pinned: true }),
         ...(values.tag !== undefined && { tag: values.tag }),
+        ...(values.peek === true && { peek: true }),
       };
     }
     case "keep": {

@@ -546,3 +546,26 @@ describe("appRequestEnvelope", () => {
     expect(payload.body).toMatchObject({ cut: true, characters: 40_002 });
   });
 });
+
+describe("a message another session's triage handed to a role", () => {
+  it("names the role in an attribute and the session in the payload; still the person's own", () => {
+    const { attributes, comment, payload } = parts(
+      messageEnvelope(
+        "my_bot",
+        {
+          text: "draw me a cat",
+          chat: { id: 1001, type: "private" },
+          from: { id: 1001, access: "owner" },
+          messageId: 7,
+          role: "artist",
+          handedOffBy: { role: "artist", session: "alpha" },
+        },
+        TOOLS,
+      ),
+    );
+    expect(attributes).toContain(' handed_off_by_role="artist"');
+    expect(attributes).toContain(' access="owner"');
+    expect(comment).toMatch(/still the person's own message/);
+    expect(payload.handed_off_by).toEqual({ role: "artist", session: "alpha" });
+  });
+});

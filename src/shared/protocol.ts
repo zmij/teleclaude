@@ -469,6 +469,18 @@ export interface MessagePayload {
   role?: string;
   /** Set when it is a copy of the owner's `@all` (docs/design/fan-out.md). */
   fanOut?: FanOutDelivery;
+  /**
+   * Set when another session's triage handed it on to a role
+   * (`delegation.triage.handoff`): that role and session. Still the person's
+   * own message.
+   */
+  handedOffBy?: HandedOffBy;
+}
+
+/** Who handed a message on to a role: the role and the session (by name) whose triage did. */
+export interface HandedOffBy {
+  role: string;
+  session: string;
 }
 
 /**
@@ -1581,6 +1593,8 @@ type RequestKind =
       pinned?: boolean;
       /** Only messages with this hashtag (lowercase, without `#`). */
       tag?: string;
+      /** Marks nothing read: a look at the conversation (a triage model's), not a reading. */
+      peek?: boolean;
     }
   /** Like history, but only counts: no text, marks nothing read, never waits. */
   | {
@@ -1594,6 +1608,7 @@ type RequestKind =
       kept?: boolean;
       pinned?: boolean;
       tag?: string;
+      peek?: boolean;
     }
   /**
    * Keeps stored messages past (or back to) the bot's default retention: a
@@ -2867,7 +2882,14 @@ export const REMOTE_HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 /** What a `handoff-message` did: the role, and the sessions (by name) that got the message. */
 export interface HandedOff {
   role: string;
+  /** The sessions that got it; none when the role was unavailable. */
   to: string[];
+  /**
+   * The role had no holder available and its `unavailable:` was set: the
+   * message was answered (`answer`) and the owner warned, as set, and it goes
+   * nowhere else.
+   */
+  unavailable?: { answered: boolean; ownerWarned: boolean };
 }
 
 export interface BotDefaults {
@@ -4111,7 +4133,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "history-count": {
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
-      for (const flag of ["unread", "kept", "pinned"] as const) {
+      for (const flag of ["unread", "kept", "pinned", "peek"] as const) {
         if (record[flag] !== undefined && typeof record[flag] !== "boolean") {
           throw new ProtocolError(`${flag} must be true or false`);
         }
@@ -4134,6 +4156,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(record.kept === true && { kept: true }),
         ...(record.pinned === true && { pinned: true }),
         ...(tag !== undefined && { tag }),
+        ...(record.peek === true && { peek: true }),
       };
     }
     case "keep": {

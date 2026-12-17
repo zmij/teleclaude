@@ -5862,6 +5862,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           : { ...message, from: { ...message.from, access: accessOf(message.from.id) } },
       ),
     };
+    if (query.peek === true) {
+      // A look (triage's), not a reading: forwards stay unread for whoever reads them.
+      return page;
+    }
     const unread = page.messages.filter((message) => message.unread === true).map((m) => m.id);
     for (const messageId of store.markRead(query.chatId, unread)) {
       await setReaction(query.chatId, messageId, READ_REACTION, true);

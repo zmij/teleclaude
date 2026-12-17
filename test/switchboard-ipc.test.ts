@@ -11,6 +11,7 @@ import type { RoleDefinition } from "../src/shared/roles.js";
 import {
   type DraftRequest,
   frontDeskLimitWarning,
+  HANDOFF_WINDOW_MS,
   type IncomingMessage,
   type Messenger,
   NO_SESSION_REPLY,
@@ -41,15 +42,26 @@ class FakeOwner implements Messenger {
   /** Texts sent to the owner's private chat. */
   readonly sent: string[] = [];
   /** Everything sent, to any chat. */
-  readonly all: { chatId: number; text: string; threadId?: number }[] = [];
+  readonly all: { chatId: number; text: string; threadId?: number; replyTo?: number }[] = [];
   failNext = false;
 
-  async send(chatId: number, text: string, threadId?: number): Promise<number[]> {
+  async send(
+    chatId: number,
+    text: string,
+    threadId?: number,
+    _from?: "session" | "switchboard",
+    extras?: { replyTo?: number },
+  ): Promise<number[]> {
     if (this.failNext) {
       this.failNext = false;
       throw new Error("telegram is down");
     }
-    this.all.push({ chatId, text, ...(threadId !== undefined && { threadId }) });
+    this.all.push({
+      chatId,
+      text,
+      ...(threadId !== undefined && { threadId }),
+      ...(extras?.replyTo !== undefined && { replyTo: extras.replyTo }),
+    });
     if (chatId === OWNER_CHAT) {
       this.sent.push(text);
     }
@@ -3290,6 +3302,8 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
         from: { id: OWNER_CHAT, name: "Owner" },
         messageId: 501,
         role: "artist",
+        // Who handed it on travels with it.
+        handedOffBy: { role: "artist", session: "alpha" },
       });
       expect(messages(b.events)[0]?.meantFor).toBeUndefined();
       // Handed once: it is beta's now, and beta holds the role.
@@ -3356,6 +3370,123 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
       await sent("a", OWNER_CHAT, "on it");
       await expect(handOff("a", 503, "artist")).rejects.toThrow(/answered already/);
       expect(texts(b.events)).toEqual([]);
+    });
+
+    it("refuses a hand-off once the short window after arrival has passed", async () => {
+      await start(undefined, withHandoff);
+      const { b } = await two();
+      await ctl({ type: "roles", sessionId: "b", roles: ["artist"] });
+      await server.deliverMessage(numbered("draw later", 505));
+      const arrived = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(arrived + HANDOFF_WINDOW_MS + 5_000);
+      try {
+        await expect(
+          ctl({
+            type: "handoff-message",
+            sessionId: "a",
+            chatId: OWNER_CHAT,
+            messageId: 505,
+            role: "artist",
+          }),
+        ).rejects.toThrow(/was not routed to this session, or it was answered already/);
+      } finally {
+        clock.mockRestore();
+      }
+      expect(texts(b.events)).toEqual([]);
+    });
+
+    describe("a role with unavailable: set", () => {
+      const settings = (unavailable: { answer?: string; warnOwner?: boolean }) => ({
+        roles: HANDOFF_ROLES,
+        botSettings: () => ({
+          delegate: {
+            mode: "triage",
+            triage: {
+              handoff: [{ role: "artist", description: "Pictures.", unavailable }],
+            },
+          },
+        }),
+      });
+
+      it("answers the person and warns the owner; the message goes nowhere", async () => {
+        await start(undefined, settings({ answer: "No artist right now.", warnOwner: true }));
+        const { a, b } = await two();
+        const group: IncomingMessage = {
+          ...numbered("draw a boat", 506),
+          chat: { id: GROUP_CHAT, type: "supergroup", title: "Crew" },
+        };
+        await server.deliverMessage(group);
+        await vi.waitFor(() => expect(texts(a.events)).toEqual(["draw a boat"]));
+        const reply = await ctl({
+          type: "handoff-message",
+          sessionId: "a",
+          chatId: GROUP_CHAT,
+          messageId: 506,
+          role: "artist",
+        });
+        expect(reply.handedOff).toEqual({
+          role: "artist",
+          to: [],
+          unavailable: { answered: true, ownerWarned: true },
+        });
+        expect(owner.all).toContainEqual({
+          chatId: GROUP_CHAT,
+          text: "No artist right now.",
+          replyTo: 506,
+        });
+        await vi.waitFor(() =>
+          expect(owner.sent.find((text) => text.includes("no holder of artist"))).toMatch(
+            /alpha's triage handed a message to artist, but no holder of artist is available: none is attached\. From Owner, id \d+ in Crew \(-\d+\), message 506/,
+          ),
+        );
+        // Nothing was given to a session or kept for the role; the message is no longer alpha's.
+        await ctl({ type: "roles", sessionId: "b", roles: ["artist"] });
+        await expect(
+          ctl({
+            type: "handoff-message",
+            sessionId: "a",
+            chatId: GROUP_CHAT,
+            messageId: 506,
+            role: "artist",
+          }),
+        ).rejects.toThrow(/was not routed to this session/);
+        expect(texts(b.events)).toEqual([]);
+      });
+
+      it("only answers, or only warns, as set", async () => {
+        await start(undefined, settings({ answer: "Not now." }));
+        const { a } = await two();
+        await server.deliverMessage(numbered("draw", 507));
+        await vi.waitFor(() => expect(texts(a.events)).toEqual(["draw"]));
+        const before = owner.sent.length;
+        const reply = await ctl({
+          type: "handoff-message",
+          sessionId: "a",
+          chatId: OWNER_CHAT,
+          messageId: 507,
+          role: "artist",
+        });
+        expect(reply.handedOff?.unavailable).toEqual({ answered: true, ownerWarned: false });
+        expect(owner.sent.slice(before)).toEqual(["Not now."]);
+      });
+
+      it("still lets the session keep a message for a role it holds", async () => {
+        await start(undefined, settings({ answer: "Not now.", warnOwner: true }));
+        const { a } = await two();
+        await ctl({ type: "roles", sessionId: "a", roles: ["front-desk", "artist"] });
+        await server.deliverMessage(numbered("draw", 508));
+        await vi.waitFor(() => expect(texts(a.events)).toEqual(["draw"]));
+        await expect(
+          ctl({
+            type: "handoff-message",
+            sessionId: "a",
+            chatId: OWNER_CHAT,
+            messageId: 508,
+            role: "artist",
+          }),
+        ).rejects.toThrow(/alpha holds artist itself/);
+        expect(owner.all.map((sent) => sent.text)).not.toContain("Not now.");
+      });
     });
 
     it("leaves the message with the session when no holder is available", async () => {

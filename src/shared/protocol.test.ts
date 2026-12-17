@@ -1774,6 +1774,15 @@ describe("parseRequest: handoff-message", () => {
   });
 });
 
+describe("parseRequest: history peek", () => {
+  it("takes peek as a flag, and refuses anything else", () => {
+    const base = { id: 1, type: "history", sessionId: "s", range: { kind: "last", count: 5 } };
+    expect(parseRequest({ ...base, peek: true })).toMatchObject({ peek: true });
+    expect(parseRequest(base)).not.toHaveProperty("peek");
+    expect(() => parseRequest({ ...base, peek: "yes" })).toThrow(/peek must be true or false/);
+  });
+});
+
 describe("parseRequest: role-pick-answer", () => {
   it("takes a holder or an error, never both or neither", () => {
     const base = { id: 1, type: "role-pick-answer", sessionId: "s", request: "p123" };

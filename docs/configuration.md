@@ -794,12 +794,17 @@ telegram:
         model: haiku
         instructions: "Answer greetings and pings."
         handoff: # optional: roles triage may hand a message to, each with what it takes; each must be a role roles: defines
-          artist: Requests to draw, generate or change a picture.
+          reviewer: Requests to review a change. # short form: with no holder available, the message stays with the session
+          artist: # long form
+            takes: Requests to draw, generate or change a picture. # required
+            unavailable: # optional: with no holder available, the message goes to no session
+              answer: "Sorry, nobody can draw right now." # optional: a fixed answer in the person's chat, replying to their message
+              warn-owner: true # optional: a warning in your private chat (role, why, whose message); default false
       delegate: { model: haiku, instructions-file: ~/.config/teleclaude/agents/my_bot.md } # optional: the delegate's
 ```
 
 A handed-off message goes to a holder of the role as the person's own message; with no holder
-available it stays with the session that triaged it. See
+available it stays with the session that triaged it, unless the entry's `unavailable:` is set. See
 [Delegation: handing messages to roles](delegation.md#handing-messages-to-roles).
 
 ## Voice transcription

@@ -780,7 +780,8 @@ has its own model and instructions in the bot's config; instructions combine tho
 messages from the delegate, quoting the original. When the bot's config gives triage a `handoff:`,
 triage may hand a message to another role's session instead, and you never get it.
 A message handed to a role you hold comes to you as the person's own, with
-`as_role`; answer it in their chat as usual.
+`as_role` and `handed_off_by_role` (the `handed_off_by` payload names the session that handed it
+on); answer it in their chat as usual.
 
 ## Permission prompts from Telegram
 
