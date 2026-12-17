@@ -42,8 +42,8 @@ const ROLES: RolesConfig = {
       {
         dispatch: "first-available",
         instructionsFrom: [
-          { role: "dev", people: ["owner", "creator"] },
-          { role: "dev", triggeredBy: ["github-webhook"] },
+          // People and triggers in one entry: triggered-by adds the triggers.
+          { role: "dev", people: ["owner", "creator"], triggeredBy: ["github-webhook"] },
         ],
       },
     ],
@@ -296,5 +296,99 @@ describe("switchboard IPC: trust between sessions", () => {
       expect(texts()).toEqual(["@bot draw a cat", "make it orange", "thanks", "great"]),
     );
     expect(artist.events.some((e) => e.type === "message")).toBe(false);
+  });
+
+  describe("spawned sessions", () => {
+    async function runnerOf(sessionId: string) {
+      const connection = await SwitchboardConnection.connect(socketPath);
+      open.push(connection);
+      const events: SessionEvent[] = [];
+      connection.onEvent((event) => events.push(event));
+      await connection.request({ type: "runner", sessionId, name: "project" });
+      return { connection, events };
+    }
+
+    async function answerSpawn(
+      hosted: Awaited<ReturnType<typeof runnerOf>>,
+      sessionId: string,
+      name: string,
+    ): Promise<void> {
+      const event = await vi.waitFor(() => {
+        const found = hosted.events.find((e) => e.type === "spawn");
+        expect(found).toBeDefined();
+        return found as Extract<SessionEvent, { type: "spawn" }>;
+      });
+      await hosted.connection.request({
+        type: "spawn-answer",
+        sessionId,
+        request: event.request,
+        started: { name, folder: `/work/spawns/${name}`, lifetime: "transient" },
+      });
+    }
+
+    it("work for whom the spawning session works for", async () => {
+      const dev = await attach("dev", ["front-desk", "dev"]);
+      const artist = await attach("artist", ["artist"]);
+      const hosted = await runnerOf("dev");
+      await server.deliverMessage(groupMessage("@bot get a helper on it", OWNER_CHAT));
+      await vi.waitFor(() => expect(dev.events.some((e) => e.type === "message")).toBe(true));
+      const asked = ctl({
+        type: "spawn",
+        sessionId: "dev",
+        spec: { folder: { kind: "root" }, name: "helper", message: "help" },
+      });
+      await answerSpawn(hosted, "dev", "helper");
+      await asked;
+      // The spawned session attaches after the runner answered; nothing delivered to it yet.
+      await attach("helper", ["dev"]);
+      await ctl({ type: "session-send", sessionId: "helper", to: "artist", text: "draw it" });
+      await vi.waitFor(() => expect(peerMessages(artist)).toHaveLength(1));
+      expect(peerMessages(artist)[0]).toMatchObject({
+        attribution: { kind: "person", id: OWNER_CHAT, access: "owner" },
+        senderRoles: ["dev"],
+        treatment: "instructions",
+      });
+    });
+
+    it("work for the owner when the owner spawned them, attached before the answer or not", async () => {
+      await attach("dev", ["front-desk", "dev"]);
+      const artist = await attach("artist", ["artist"]);
+      const hosted = await runnerOf("dev");
+      const asked = server.spawnForOwner(undefined, {
+        folder: { kind: "root" },
+        name: "quick",
+        message: "be quick",
+      });
+      // This one attaches before its runner answers.
+      await attach("quick", ["dev"]);
+      await answerSpawn(hosted, "dev", "quick");
+      expect(await asked).toMatchObject({ ok: true });
+      await ctl({ type: "session-send", sessionId: "quick", to: "artist", text: "draw it" });
+      await vi.waitFor(() => expect(peerMessages(artist)).toHaveLength(1));
+      expect(peerMessages(artist)[0]).toMatchObject({
+        attribution: { kind: "person", id: OWNER_CHAT, access: "owner" },
+        treatment: "instructions",
+      });
+    });
+
+    it("work for nobody known when the spawning session worked for nobody known", async () => {
+      await attach("dev", ["front-desk", "dev"]);
+      const artist = await attach("artist", ["artist"]);
+      const hosted = await runnerOf("dev");
+      const asked = ctl({
+        type: "spawn",
+        sessionId: "dev",
+        spec: { folder: { kind: "root" }, name: "stray", message: "go" },
+      });
+      await answerSpawn(hosted, "dev", "stray");
+      await asked;
+      await attach("stray", ["dev"]);
+      await ctl({ type: "session-send", sessionId: "stray", to: "artist", text: "draw" });
+      await vi.waitFor(() => expect(peerMessages(artist)).toHaveLength(1));
+      expect(peerMessages(artist)[0]).toMatchObject({
+        attribution: { kind: "unknown" },
+        treatment: "data",
+      });
+    });
   });
 });

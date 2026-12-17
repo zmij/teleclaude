@@ -54,8 +54,9 @@ describe("trust between sessions", () => {
     const hooks: InstructionsFromEntry = { role: "dev", triggeredBy: ["github-webhook"] };
     expect(attributionMatches(hooks, webhook)).toBe(true);
     expect(attributionMatches(hooks, poll)).toBe(false);
-    // An entry for triggers trusts no person unless it names people too.
-    expect(attributionMatches(hooks, owner)).toBe(false);
+    // Without people, any person too: triggered-by adds the triggers.
+    expect(attributionMatches(hooks, owner)).toBe(true);
+    expect(attributionMatches(hooks, stranger)).toBe(true);
     expect(
       attributionMatches({ role: "dev", triggeredBy: ["github-poll"], people: ["dm"] }, both),
     ).toBe(true);
@@ -68,7 +69,7 @@ describe("trust between sessions", () => {
         instructionsFrom: [
           { role: "dev", people: ["owner", "creator"] },
           { role: "front-desk" },
-          { role: "dev", triggeredBy: ["github-webhook"] },
+          { role: "dev", people: ["owner"], triggeredBy: ["github-webhook"] },
         ],
       },
       dev: { dispatch: "all" },

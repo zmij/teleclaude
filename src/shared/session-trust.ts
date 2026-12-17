@@ -66,9 +66,9 @@ export type WorkAttribution =
 export interface InstructionsFromEntry {
   /** The role the sender must hold (`generic`: a sender holding none). */
   role: string;
-  /** The people whose work is trusted, by access; unset: any person (unless `triggeredBy` is set). */
+  /** The people whose work is trusted, by access; unset: any person. */
   people?: PeopleAccess[];
-  /** The non-human triggers whose work is trusted; unset: none. */
+  /** The non-human triggers whose work is trusted as well; unset: none. */
   triggeredBy?: TriggerKind[];
 }
 
@@ -108,9 +108,9 @@ export function peopleAccessOf(
 
 /**
  * Whether an entry trusts work so attributed. A person matches an entry
- * whose `people` lists one of their access levels, or one with neither
- * `people` nor `triggered-by` (any person). A trigger matches only an entry
- * whose `triggered-by` lists its kind. Unknown work matches nothing.
+ * whose `people` lists one of their access levels, or one without `people`
+ * (any person, `triggered-by` or not). A trigger matches only an entry whose
+ * `triggered-by` lists its kind. Unknown work matches nothing.
  */
 export function attributionMatches(
   entry: InstructionsFromEntry,
@@ -119,7 +119,7 @@ export function attributionMatches(
   switch (attribution.kind) {
     case "person": {
       if (entry.people === undefined) {
-        return entry.triggeredBy === undefined;
+        return true;
       }
       const levels = peopleAccessOf(attribution);
       return entry.people.some((level) => levels.includes(level));

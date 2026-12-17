@@ -1019,6 +1019,10 @@ const MAX_RUNNER_BUTTONS = 256;
 const MAX_CREATED = 1024;
 /** The sessions whose current work is remembered (see #work); the oldest go first. */
 const MAX_WORK = 1024;
+/** How long a spawn's attribution waits for its session to attach. */
+const SPAWNED_WORK_MS = 10 * 60_000;
+/** The spawns whose sessions have not attached yet, at most. */
+const MAX_SPAWNED_WORK = 64;
 /** Events every attached session hears of, not only the front desk. */
 const BROADCAST_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "polling-stopped",
@@ -1538,6 +1542,12 @@ export class SwitchboardServer {
    * message (replies to its posts go there).
    */
   readonly #work = new Map<string, { attribution: WorkAttribution; requester?: string }>();
+  /**
+   * Whom each spawn was for, by the spawned session's name, until that
+   * session attaches: its work starts with it (its first message goes to it
+   * from the runner, not through the switchboard).
+   */
+  readonly #spawnedWork = new Map<string, { attribution: WorkAttribution; at: number }>();
   /** The session a post was made for (`<chat>:<message>` → identity), while no store keeps it. */
   readonly #madeFor = new Map<string, string>();
   /** The attribution line of each attributed post (`<chat>:<message>`), so an edit keeps it. */
@@ -4681,17 +4691,64 @@ export class SwitchboardServer {
     // An answer to the session's own message leaves where replies to its posts go.
     const requester =
       start.keepRequester === true ? this.#work.get(sessionId)?.requester : start.requester;
+    this.#setWork(sessionId, start.start, requester);
+  }
+
+  /** Records whom a session's current work is for (see #work). */
+  #setWork(sessionId: string, attribution: WorkAttribution, requester?: string): void {
     this.#work.delete(sessionId);
-    this.#work.set(sessionId, {
-      attribution: start.start,
-      ...(requester !== undefined && { requester }),
-    });
+    this.#work.set(sessionId, { attribution, ...(requester !== undefined && { requester }) });
     while (this.#work.size > MAX_WORK) {
       const oldest = this.#work.keys().next().value;
       if (oldest === undefined) {
         break;
       }
       this.#work.delete(oldest);
+    }
+  }
+
+  /**
+   * A spawn the runner started: its session's work starts with whom the
+   * spawn was for (docs/design/multi-session.md#trust-between-sessions),
+   * once it attaches under its name; now, if it already has.
+   */
+  #noteSpawnedWork(name: string, attribution: WorkAttribution): void {
+    const attached = [...this.#identities].find(
+      ([sessionId, identity]) => identity.name === name && this.#attachments.canSend(sessionId),
+    );
+    if (attached !== undefined && !this.#work.has(attached[0])) {
+      this.#setWork(attached[0], attribution);
+      return;
+    }
+    const now = Date.now();
+    for (const [key, pending] of this.#spawnedWork) {
+      if (now - pending.at > SPAWNED_WORK_MS) {
+        this.#spawnedWork.delete(key);
+      }
+    }
+    this.#spawnedWork.delete(name);
+    this.#spawnedWork.set(name, { attribution, at: now });
+    while (this.#spawnedWork.size > MAX_SPAWNED_WORK) {
+      const oldest = this.#spawnedWork.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#spawnedWork.delete(oldest);
+    }
+  }
+
+  /** A session attaching under a spawn's name: its work starts with whom the spawn was for. */
+  #takeSpawnedWork(sessionId: string, names: (string | undefined)[]): void {
+    for (const name of names) {
+      const pending = name === undefined ? undefined : this.#spawnedWork.get(name);
+      if (name === undefined || pending === undefined) {
+        continue;
+      }
+      this.#spawnedWork.delete(name);
+      if (Date.now() - pending.at <= SPAWNED_WORK_MS && !this.#work.has(sessionId)) {
+        this.#setWork(sessionId, pending.attribution);
+      }
+      return;
     }
   }
 
@@ -7465,6 +7522,10 @@ export class SwitchboardServer {
           this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
         }
+        if (!already) {
+          // A session a spawn started: its work is for whom the spawn was.
+          this.#takeSpawnedWork(sessionId, [request.identity?.name, identity?.name]);
+        }
         // Its roles (docs/design/roles.md): the plugin's copy wins over the stored one.
         const roles = this.#rolesAtAttach(request, identity?.id);
         if (roles.set === undefined) {
@@ -9863,7 +9924,13 @@ export class SwitchboardServer {
     }
     const self = this.#identities.get(sessionId);
     const via = `${self?.name ?? this.#sessionName(sessionId, this.#attachments.attachedSession(sessionId))}, for the owner,`;
-    const result = await this.#carrySpawn(chosen, request.spec, via);
+    // The spawned session works for whom the asking session works for now.
+    const result = await this.#carrySpawn(
+      chosen,
+      request.spec,
+      via,
+      this.#senderStamp(sessionId).attribution,
+    );
     if (!result.ok) {
       this.#respond(connection, id, "spawn-failed", result.reason);
       return;
@@ -9883,7 +9950,7 @@ export class SwitchboardServer {
     if (!chosen.ok) {
       return chosen;
     }
-    return this.#carrySpawn(chosen.runner, spec, "the owner");
+    return this.#carrySpawn(chosen.runner, spec, "the owner", this.#ownerWork());
   }
 
   #ownerSpawnRunner(
@@ -9912,6 +9979,11 @@ export class SwitchboardServer {
           ? "no runner runs on this bot: only a runner (teleclaude) spawns sessions"
           : `more than one runner runs (${runners.map((runner) => runner.name).join(", ")}); send /spawn in the topic of the session whose runner should start it`,
     };
+  }
+
+  /** The owner's own work: /spawn and the spawn form are theirs only. */
+  #ownerWork(): WorkAttribution {
+    return { kind: "person", id: this.#options.ownerChatId, access: "owner" };
   }
 
   /** Who a connection is, for the channel's peers: its proven user and host, and owner or not. */
@@ -10036,7 +10108,7 @@ export class SwitchboardServer {
     if (chosen === undefined) {
       return { ok: false, reason: "that runner is not attached any more", gone: true };
     }
-    return this.#carrySpawn(chosen, spec, "the owner");
+    return this.#carrySpawn(chosen, spec, "the owner", this.#ownerWork());
   }
 
   /** This host's name: runners on it are on "this machine" in the spawn form. */
@@ -10066,7 +10138,7 @@ export class SwitchboardServer {
    * Carries a spawn to the runner chosen for it and waits for its answer. A
    * spawn is the owner's act (docs/design/spawning.md), whether they asked
    * with /spawn or a session asked for them: `via` only names who carried it,
-   * for the log.
+   * for the log. `attribution` is whom the spawned session's work is for.
    */
   async #carrySpawn(
     target: {
@@ -10077,6 +10149,7 @@ export class SwitchboardServer {
     },
     spec: SpawnSpec,
     via: string,
+    attribution: WorkAttribution,
   ): Promise<{ ok: true; spawn: SpawnResult } | { ok: false; reason: string }> {
     // An older runner's parser drops a model and refuses an extension's folder: neither goes to it.
     if (needsSpawnProtocol(spec) && (target.spawnProtocol ?? 1) < SPAWN_EXTENDED_PROTOCOL) {
@@ -10139,6 +10212,7 @@ export class SwitchboardServer {
       return { ok: false, reason: answer.error ?? "the runner started nothing" };
     }
     this.#log(`${via} spawned ${answer.started.name} through ${target.name}'s runner`);
+    this.#noteSpawnedWork(answer.started.name, attribution);
     return { ok: true, spawn: { ...answer.started, runner: target.name } };
   }
 

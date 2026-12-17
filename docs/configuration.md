@@ -220,7 +220,7 @@ telegram:
         instructions-from: # optional: whose session messages its holders take as instructions (all others are data)
           - { role: designer, people: [owner, creator] } # holders of designer, working for the owner or a creator
           - { role: front-desk } # holders of the front desk, working for any person
-          - { role: designer, triggered-by: [github-webhook] } # non-human triggers only when listed
+          - { role: designer, people: [owner], triggered-by: [github-webhook] } # the owner, and GitHub webhook deliveries (triggers only when listed)
       critic:
         dispatch: all
         response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers) or collect (one combined reply); default each
@@ -283,11 +283,12 @@ press or request started it, with their access to the bot, or the non-human trig
 the roles the sender holds, from what it delivered, never from what the sender says. An entry
 matches when the sender holds `role` (`generic`: a sender with no role) and the attribution
 matches: a person whose access is in `people` (`owner`, `creator`, `dm`, `group`, `stranger`;
-someone with DM and group access matches `dm` and `group`), any person when the entry has neither
-`people` nor `triggered-by`, or a trigger whose kind is in `triggered-by`: `github-webhook`,
+someone with DM and group access matches `dm` and `group`), any person when the entry has no
+`people` (with `triggered-by` or not), or a trigger whose kind is in `triggered-by`: `github-webhook`,
 `github-poll`, `event-source`, `watch-backlog`, `poll-closed`, `peer-bot` or `telegram-event`. A
 non-human trigger matches only an entry that lists it, and work nothing delivered started
-(`unknown`) matches nothing. The recipient is told the attribution, the sender's roles and how it
+(`unknown`) matches nothing. A spawned session works for whom its spawn was for: the asking
+session's current work, or the owner for `/spawn`. The recipient is told the attribution, the sender's roles and how it
 takes the message; as instructions, it follows the message as that person's request, within its
 role's instructions. Roles, access levels and trigger kinds are checked when the config loads, and
 an unknown key in an entry is always an error. This is the only gate between sessions: nothing

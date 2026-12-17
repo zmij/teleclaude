@@ -222,7 +222,9 @@ runner's core stays free of Git and GitHub. See [Runner extensions](runner-exten
   `spawn-answer` back, or fails after 30 s. The event names no asking session: either way it is the
   user's spawn. The runner runs as its own user and makes folders under its own root; the switchboard
   writes into no one's folders. The handler marks where trust gating goes
-  ([#258](https://github.com/zmij/teleclaude/issues/258)).
+  ([#258](https://github.com/zmij/teleclaude/issues/258)). The spawned session's work is
+  attributed to whom the spawn was for: the asking session's current work, or the owner for
+  `/spawn` and the form ([trust between sessions](multi-session.md#trust-between-sessions)).
 - **The folder:** `root` (the default: `<spawn.root>/<name>`, made by the runner, refused when it
   is there already), `same` (the runner's own; `.` in `/spawn`) or an absolute path, which must
   exist. `/spawn` answers with a keyboard of the lifetimes, the runner's `spawn.default` marked

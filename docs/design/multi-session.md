@@ -699,8 +699,15 @@ session), what started its current work, from what it delivered to it:
   limits, polling, a restart), the plugin's own requests (a pick, a spawn, a runner part's call),
   an admin action's result, the owner's answer to the session's permission request and the
   collected answers to its own multicast start no work: they leave it as it was. A session that
-  was delivered nothing that starts work since the switchboard started (its own terminal, a
-  spawn's first message) works for **unknown**.
+  was delivered nothing that starts work since the switchboard started (its own terminal, say)
+  works for **unknown**.
+- **Spawns:** a [spawned](spawning.md) session's first message goes to it from its runner, not
+  through the switchboard, so the switchboard notes whom the spawn was for when the runner
+  answers, by the spawned session's name, and the session's work starts with it when it attaches
+  under that name (at once if it already has; the note lapses after ten minutes). A spawn a
+  session asked for is for whom that session works for then (unknown if it works for nobody
+  known); `/spawn` and the spawn form are the owner's. It lasts until something delivered to the
+  spawned session starts other work.
 - **A person:** a message is its sender's work: in a chat with several people, the message that
   reached the session (the one that addressed the bot, carried a watched tag or was in a watched
   topic), not the others it refers to; so the owner's "@bot let's do what we discussed" is the
@@ -746,14 +753,15 @@ roles:
     instructions-from:
       - { role: dev, people: [owner, creator] } # holders of dev, working for the owner or a creator
       - { role: front-desk } # holders of the front desk, working for any person
-      - { role: dev, triggered-by: [github-webhook] } # non-human triggers only when listed
+      - { role: dev, people: [owner], triggered-by: [github-webhook] } # the owner, and webhook deliveries
 ```
 
 An entry matches when the sender holds `role` (`generic`: it holds none) and the attribution
 matches: a person whose access is in `people` (`both` matches `dm` and `group`; a creator matches
-`creator` and their own access), or, with neither `people` nor `triggered-by`, any person; a
-trigger whose kind is in `triggered-by`. An entry with `triggered-by` and no `people` trusts no
-person. Unknown work matches nothing. The config is checked when it loads: a role no `roles:`
+`creator` and their own access), or, without `people`, any person (with `triggered-by` or
+not); a trigger whose kind is in `triggered-by`. So one entry can trust both people and triggers:
+`triggered-by` adds the triggers it lists, and a non-human trigger never matches an entry that
+doesn't list it. Unknown work matches nothing. The config is checked when it loads: a role no `roles:`
 defines, an access level or trigger kind that doesn't exist, an unknown key (even where unknown
 keys are otherwise only warned of: a misspelt `people` left out would trust anyone) or an empty
 list is an error. A config reload takes changes to `instructions-from` at once.
