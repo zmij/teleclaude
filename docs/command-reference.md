@@ -129,6 +129,10 @@ are ordinary commands):
 | Command                                                       | What it does                                                                                                                                                     |
 | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/stop`                                                       | Interrupt the current turn                                                                                                                                       |
+| `/model`                                                      | The session's model and the others the runner offers, grouped by provider, a button each (sent silently)                                                         |
+| `/model <name>`                                               | Switch the session to that model at the end of the turn, kept for its next starts (see below)                                                                    |
+| `/restart_session`                                            | Start the session's claude again at the end of the turn, resumed: the conversation goes on                                                                       |
+| `/clear`                                                      | Start a new conversation at the end of the turn; the session keeps its name, topic, roles and folder                                                             |
 | `/reload_plugins`                                             | Reload the session's plugins: Claude Code's own command, after the current turn                                                                                  |
 | `/reload_skills`                                              | Reload its skills, the same way                                                                                                                                  |
 | `/plugin` (or `/plugins`)                                     | The plugins as a menu: each one's page has Update, Enable or Disable, Uninstall, Reload and Back; Marketplaces browses each marketplace's plugins to install one |
@@ -142,10 +146,21 @@ are ordinary commands):
 | `/plugin marketplace remove <name>`                           | Remove a marketplace (its plugins lose their source); then offer to reload                                                                                       |
 | `/plugin marketplace update [name\|all]`                      | Update one marketplace, or all of them                                                                                                                           |
 
-While a runner runs, the bot's `/` menu in your private chat lists `/plugin`, `/reload_plugins`
-and `/reload_skills` (after the other commands, and never in place of one of the same name); they
-leave the menu when no runner runs. The menu is the chat's, so they show in every topic of it, but
+While a runner runs, the bot's `/` menu in your private chat lists `/plugin`, `/reload_plugins`,
+`/reload_skills`, `/model`, `/restart_session` and `/clear` (after the other commands, and never in
+place of one of the same name); they leave the menu when no runner runs. The menu is the chat's, so they show in every topic of it, but
 only the runner session's topic takes them.
+
+**Switching models.** `/model <name>` takes a model the runner offers (its list after
+`spawn.models`; the session's own provider first when two offer it), and the switch happens at the
+end of the current turn; your messages meanwhile wait for it. A model of the same provider is
+switched in place (Claude Code's `set_model`), the conversation going on; one of the other provider
+(Anthropic or Codex) starts the session's claude again on it, resumed. The choice is kept: a
+spawned session's in its record, the runner's own session's in the runner config (`model.name`,
+and `model.provider` when it changes, comments and layout kept, a backup first). The config stays
+the one source: a `--model` or `--codex` on `teleclaude run`'s command line still wins when the
+runner starts again, and without a runner config the switch holds until then; the runner says so.
+Claude Code's own `/model` and `/clear` are `/h_model` and `/h_clear`.
 
 #### Claude Code's commands and skills (`/h_`)
 

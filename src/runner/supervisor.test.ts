@@ -14,6 +14,7 @@ import {
   type RunnerState,
   rolesEnv,
   type SpawnRequest,
+  StopSwitch,
   type SupervisorDeps,
   supervise,
   userMessage,
@@ -736,6 +737,66 @@ describe("relaunching", () => {
     expect(third.request.argv.slice(-2)).toEqual(["--resume", "new"]);
     controller.abort();
     third.exit(0);
+    await done;
+  });
+});
+
+describe("stopping and starting a session's claude", () => {
+  it("ends claude on a stop, starts none while stopped, and resumes on a start", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    const stopSwitch = new StopSwitch();
+    const done = supervise({ ...base, stopSwitch, signal: controller.signal }, h.deps);
+    const first = await h.childAt(0);
+    first.emit({ type: "system", subtype: "init", session_id: "s" });
+    await h.settle();
+    stopSwitch.stop();
+    expect(first.inputEnded).toBe(true);
+    first.exit(0);
+    await h.settle();
+    // No back-off and no new claude: it waits to be started.
+    await h.advance(MAX_BACKOFF_MS * 2);
+    expect(h.children).toHaveLength(1);
+    expect(h.logs.some((line) => line.includes("starting it again in"))).toBe(false);
+    stopSwitch.start();
+    const second = await h.childAt(1);
+    expect(second.request.argv.slice(-2)).toEqual(["--resume", "s"]);
+    controller.abort();
+    second.exit(0);
+    await done;
+  });
+
+  it("starts stopped, and the runner's stop ends it while stopped", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    const done = supervise(
+      { ...base, stopSwitch: new StopSwitch(true), signal: controller.signal },
+      h.deps,
+    );
+    await h.settle();
+    expect(h.children).toHaveLength(0);
+    controller.abort();
+    await done;
+    expect(h.children).toHaveLength(0);
+  });
+
+  it("cuts a back-off short on a stop, and keeps claude stopped", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    const stopSwitch = new StopSwitch();
+    const done = supervise({ ...base, stopSwitch, signal: controller.signal }, h.deps);
+    const first = await h.childAt(0);
+    first.exit(1);
+    await h.settle();
+    expect(h.sleeps).toHaveLength(1);
+    stopSwitch.stop();
+    await h.settle();
+    await h.advance(MAX_BACKOFF_MS);
+    expect(h.children).toHaveLength(1);
+    stopSwitch.start();
+    const second = await h.childAt(1);
+    controller.abort();
+    second.exit(0);
     await done;
   });
 });

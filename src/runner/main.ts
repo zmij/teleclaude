@@ -71,6 +71,7 @@ import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { BusyFolders } from "./busy.js";
 import { CodexSignIn } from "./codex-signin.js";
+import { saveModel } from "./config-model.js";
 import { listConversations, resumeProblem } from "./conversations.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
@@ -88,7 +89,7 @@ import {
 } from "./custody.js";
 import { RunnerExtensions } from "./extensions.js";
 import { githubApp } from "./github-app.js";
-import { type LaunchPlan, launchSettings } from "./launch.js";
+import { type LaunchPlan, launchSettings, modelOf } from "./launch.js";
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
 import { migrate, migrateDeps } from "./migrate.js";
 import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
@@ -136,6 +137,7 @@ import {
   Relaunch,
   type RunnerState,
   type SpawnRequest,
+  StopSwitch,
   type SupervisorDeps,
   supervise,
 } from "./supervisor.js";
@@ -741,6 +743,17 @@ async function runRunner(run: RunArgs): Promise<number> {
       ...(env !== undefined && { env }),
       ...(ownEnv !== undefined && { ownEnv }),
       ...(record.model !== undefined && { model: record.model }),
+      // Its record is its config: the model the owner picks is kept there.
+      keepModel: async (model, provider) => {
+        record.model = model;
+        if (provider === (effective.provider ?? "anthropic")) {
+          delete record.provider;
+        } else {
+          record.provider = provider;
+        }
+        await keepRecords();
+        return undefined;
+      },
       ...(plans !== undefined && { plans }),
       state: spawnState,
       saved: await spawnState.load(),
@@ -819,6 +832,8 @@ async function runRunner(run: RunArgs): Promise<number> {
       return next;
     };
 
+  // The model the config or the command line gives claude: the own session's, until switched.
+  const defaultModel = modelOf([...effective.configArgs, ...run.extraArgs]);
   const common: SessionCommon = {
     claude,
     ...(bot !== undefined && { bot }),
@@ -847,6 +862,13 @@ async function runRunner(run: RunArgs): Promise<number> {
         )
         .map(([session]) => session),
     providerEnv: spawnEnv,
+    chooseModel: async (model, preferred) => {
+      if (!catalog.checked) {
+        await catalog.refresh();
+      }
+      return catalog.choose(model, preferred);
+    },
+    ...(defaultModel !== undefined && { defaultModel }),
     spawnDefault: effective.spawn.lifetime,
     menu: (session) => menuFor(effective.menu, session),
     onPress: (label) => codex?.onPress(label) ?? false,
@@ -870,10 +892,15 @@ async function runRunner(run: RunArgs): Promise<number> {
           root: effective.spawn.root,
           lifetime: effective.spawn.lifetime,
           roles,
-          model: {
-            ...(effective.model !== undefined && { name: effective.model }),
-            provider: effective.provider ?? "anthropic",
-          },
+          // The own session's model now: the owner may have switched it.
+          model: (() => {
+            const launch = sessions.get(name)?.launch;
+            const model = launch?.model ?? effective.model;
+            return {
+              ...(model !== undefined && { name: model }),
+              provider: launch?.provider ?? effective.provider ?? "anthropic",
+            };
+          })(),
           models: () => catalog.list(),
           conversations: (folder, page) =>
             listConversations(folder, page, { inUse: conversationInUse }),
@@ -900,6 +927,32 @@ async function runRunner(run: RunArgs): Promise<number> {
     provider: effective.provider ?? "anthropic",
     ...(ownEnv !== undefined && { env: ownEnv }),
     ...(ownPlans !== undefined && { plans: ownPlans }),
+    // Custody plans are Claude plans, and the config refuses Codex beside them.
+    ...(custody !== undefined && {
+      modelProblem: (provider: ModelProvider) =>
+        provider === "codex"
+          ? "custody plans are Claude plans: this session stays on Anthropic's models (custody: in the runner config)"
+          : undefined,
+    }),
+    // The runner config is its config: the model the owner picks is written there.
+    keepModel: async (model, provider) => {
+      if (configFile === undefined) {
+        return "there is no runner config to keep it in: it holds until the runner restarts";
+      }
+      try {
+        await saveModel({ file: configFile, home: homedir(), model, provider });
+      } catch (error) {
+        return `not kept in ${configFile}: ${(error as Error).message}`;
+      }
+      log(`model ${model} (${provider}) written into ${configFile}`);
+      if (modelOf(run.extraArgs) !== undefined) {
+        return "kept in the runner config, but the command line's --model wins when the runner starts again";
+      }
+      if (run.codex && provider !== "codex") {
+        return "kept in the runner config, but the command line's --codex wins when the runner starts again";
+      }
+      return undefined;
+    },
     state,
     saved,
     log,
@@ -1223,6 +1276,10 @@ interface SessionCommon {
     provider: ModelProvider,
     model: string | undefined,
   ): Promise<Record<string, string | undefined> | undefined>;
+  /** The provider that offers a model here (`preferred` first), else why none does. */
+  chooseModel(model: string, preferred: string): Promise<{ provider: string } | { error: string }>;
+  /** The model the config or the command line gives claude (`--model`), if any. */
+  defaultModel?: string;
   /** A custody plan's credentials for claude's environment, from the custodian. */
   credentials?: (plan: string) => Promise<Readonly<Record<string, Secret>>>;
   /** Why a custody plan can't be switched to now, from the custodian. */
@@ -1275,13 +1332,20 @@ interface SessionSpec {
   env?: Record<string, string | undefined>;
   /** Its own variables, over the provider's at each launch (a spawn's id). */
   ownEnv?: Record<string, string | undefined>;
+  /**
+   * Keeps the model the owner picked (a spawn's record; the runner's config for its own
+   * session); resolves with a note for the owner when it isn't kept, or won't last.
+   */
+  keepModel?(model: string, provider: ModelProvider): Promise<string | undefined>;
+  /** Why the session can't run on a provider, if it can't. */
+  modelProblem?(provider: ModelProvider): string | undefined;
   /** The custody plans it may run on; it runs on the first. Absent: no custody. */
   plans?: string[];
 }
 
 interface RunningSession {
-  /** Who answers it. */
-  provider: ModelProvider;
+  /** Who answers it now (the owner may switch it). */
+  readonly provider: ModelProvider;
   /** Its custody plans, which the sessions it spawns inherit. */
   plans?: string[];
   /** Follows another session's switch off a plan that ran out (see Conversation.followSwitch). */
@@ -1292,6 +1356,8 @@ interface RunningSession {
   launch: LaunchPlan;
   /** Starts its claude again now, on {@link launch} (the caller picks a turn boundary). */
   relaunch: Relaunch;
+  /** Stops its claude (kept stopped, a restart of the runner too), or starts it again. */
+  stopSwitch: StopSwitch;
   /** Resolves once it stopped and what its last turn left went out. */
   done: Promise<void>;
 }
@@ -1341,6 +1407,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     provider: spec.provider,
     ...(spec.model !== undefined && { model: spec.model }),
   };
+  // Stopped by the owner: kept stopped across the runner's restarts until started.
+  const stopSwitch = new StopSwitch(spec.saved.stopped === true);
   // claude's environment, which its bridges read the budget with. On a plan there is none to
   // read: `/usage` would read the account-wide login's, so the pause trusts the turns' readings.
   const readBudget = budgetReader(
@@ -1380,6 +1448,41 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
             ranOut: (from: string, to: string) => common.ranOut(spec.name, from, to),
           },
         }),
+      // The owner's /model, /restart_session, /clear, and stopping and starting it.
+      control: {
+        model: () => {
+          const name = launch.model ?? common.defaultModel;
+          return { provider: launch.provider, ...(name !== undefined && { name }) };
+        },
+        models: () => common.models(),
+        choose: async (model) => {
+          const chosen = await common.chooseModel(model, launch.provider);
+          const problem =
+            "provider" in chosen
+              ? spec.modelProblem?.(chosen.provider as ModelProvider)
+              : undefined;
+          return problem === undefined ? chosen : { error: problem };
+        },
+        setModel: async (model, provider) => {
+          launch.model = model;
+          launch.provider = provider as ModelProvider;
+          return spec.keepModel?.(model, provider as ModelProvider);
+        },
+        relaunch: (fresh) => {
+          if (fresh) {
+            launch.fresh = true;
+          }
+          relaunch.request();
+        },
+        stop: () => {
+          void state.update({ stopped: true });
+          stopSwitch.stop();
+        },
+        start: () => {
+          void state.update({ stopped: undefined });
+          stopSwitch.start();
+        },
+      },
     },
     {
       progress: common.progress,
@@ -1389,11 +1492,19 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onLimits: (reading) => link.reportLimits(reading),
       onMenu: (menu) => link.reportMenu(menu),
       // Claude's models, from a session on Anthropic only: one on Codex lists Claude's too.
-      ...(spec.provider === "anthropic" && { onModels: common.onClaudeModels }),
+      onModels: (models) => {
+        if (launch.provider === "anthropic") {
+          common.onClaudeModels(models);
+        }
+      },
       menu: common.menu(spec.name),
     },
   );
   conversation = talk;
+  if (stopSwitch.stopped) {
+    talk.markStopped();
+    log("stopped by the owner: its claude starts when it is started");
+  }
   // What the previous run left: messages for claude, a turn it was cut off in; a new
   // spawn's first message after them.
   const restored = conversationStateOf(spec.saved.conversation);
@@ -1402,6 +1513,11 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     queue: [...(restored.queue ?? []), ...(spec.first === undefined ? [] : [spec.first])],
   });
   const linking = link.run(linkController.signal);
+  const storedSession = state.data.sessionId;
+  if (stopSwitch.stopped && typeof storedSession === "string") {
+    // No claude runs to report it: its topic stays linked meanwhile, the owner's messages wait.
+    link.setSession(storedSession);
+  }
 
   const deps: SupervisorDeps = {
     spawn: spawnClaude,
@@ -1424,11 +1540,14 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     },
   };
   const running: RunningSession = {
-    provider: spec.provider,
+    get provider() {
+      return launch.provider;
+    },
     link,
     conversation: talk,
     launch,
     relaunch,
+    stopSwitch,
     done: Promise.resolve(),
     ...(spec.plans !== undefined && { plans: spec.plans }),
     ...(onPlans && { followSwitch: (from: string, to: string) => talk.followSwitch(from, to) }),
@@ -1491,6 +1610,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
             return settings;
           },
           relaunch,
+          stopSwitch,
           configArgs: common.configArgs,
           extraArgs: common.extraArgs,
           ...(common.stopTimeoutMs !== undefined && { stopTimeoutMs: common.stopTimeoutMs }),

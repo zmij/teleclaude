@@ -39,6 +39,20 @@ export function launchArgs(
   };
 }
 
+/** The model claude's arguments give it (`--model x`, `--model=x`; the last one wins), if any. */
+export function modelOf(args: readonly string[]): string | undefined {
+  let model: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === "--model") {
+      model = args[i + 1] ?? model;
+    } else if (arg.startsWith("--model=")) {
+      model = arg.slice("--model=".length);
+    }
+  }
+  return model;
+}
+
 export interface LaunchInput {
   plan: LaunchPlan;
   configArgs: readonly string[];

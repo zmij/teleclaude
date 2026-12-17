@@ -45,6 +45,17 @@ import {
   resolveCommand,
   unresolvedText,
 } from "./session-commands.js";
+import {
+  initModelOf,
+  type ModelChoice,
+  modelButtons,
+  modelOfLabel,
+  modelPickerText,
+  providerName,
+  SET_MODEL_REQUEST,
+  type SessionControl,
+  setModelLine,
+} from "./session-control.js";
 import { STALL_CHECK_MS, type Stall, type StallSettings, StallTracker } from "./stall.js";
 
 /** Where the runner's output goes: the owner's chat (or the session's topic in it). */
@@ -114,6 +125,22 @@ export interface ConversionDeps {
   readBudget?(): Promise<BudgetFact | undefined>;
   /** The session's custody plans, when it runs on them (docs/design/credential-custody.md). */
   plans?: PlanControl;
+  /**
+   * The owner's control of the session (session-control.ts): `/model`, `/restart_session`,
+   * `/clear`, and stopping and starting it. Without it those go to claude as they are.
+   */
+  control?: SessionControl;
+}
+
+/**
+ * What the owner asked of the session's claude, done at the end of the turn: another model, a
+ * restart (`--resume`d), a new conversation, a stop.
+ */
+interface ControlChange {
+  model?: ModelChoice;
+  restart?: boolean;
+  fresh?: boolean;
+  stop?: boolean;
 }
 
 /**
@@ -856,6 +883,16 @@ export class Conversation {
   #switching: string | undefined;
   /** claude was asked to start again for the switch; nothing goes in meanwhile. */
   #relaunching = false;
+  /** What the owner asked of claude (session-control.ts), waiting for the end of the turn. */
+  #change: ControlChange | undefined;
+  /** What was done of it, waiting for the new process or for claude's answer to set_model. */
+  #applying: ControlChange | undefined;
+  /** The set_model request out, by its id. */
+  #modelRequest: string | undefined;
+  /** The owner stopped the session's claude: it stays stopped until started. */
+  #stopped = false;
+  /** The model claude's latest `system`/`init` reported. */
+  #initModel: string | undefined;
 
   constructor(
     deps: ConversionDeps,
@@ -956,6 +993,10 @@ export class Conversation {
    * cutting anything off.
    */
   get idle(): boolean {
+    if (this.#stopped && !this.busy && !this.#asks.waiting) {
+      // Stopped by the owner: what waits is kept in the state file for its start.
+      return true;
+    }
     return (
       !this.busy &&
       this.#queue.length === 0 &&
@@ -1022,6 +1063,8 @@ export class Conversation {
     } else {
       this.#offerRecovery();
     }
+    // What the owner asked of the session is done with this process.
+    this.#started();
     this.#pump();
   }
 
@@ -1054,6 +1097,16 @@ export class Conversation {
     this.#pid = undefined;
     this.#onPlan = undefined;
     this.#relaunching = false;
+    this.#initModel = undefined;
+    if (this.#modelRequest !== undefined) {
+      // claude went before it answered the switch of models: its next launch takes the model.
+      this.#modelRequest = undefined;
+      const model = this.#applying?.model;
+      if (model !== undefined) {
+        this.#applying = { ...this.#applying, restart: true };
+        void this.#keepModel(model);
+      }
+    }
     this.#continueAfterStop = false;
     // What ran went with claude.
     this.#stall?.reset();
@@ -1085,6 +1138,7 @@ export class Conversation {
       return;
     }
     if (type === "system" && record.subtype === "init") {
+      this.#initModel = initModelOf(record) ?? this.#initModel;
       // Each turn's init lists the commands by name: a change (a plugin
       // installed from the session, say) asks for the list again.
       const names = initCommandsOf(record);
@@ -1215,6 +1269,12 @@ export class Conversation {
       void this.#requestSwitch(name, pause.plan);
       return;
     }
+    const model = modelOfLabel(event.label);
+    if (model !== undefined && this.#deps.control !== undefined) {
+      // One of /model's buttons.
+      void this.switchModel(model.model, model.provider);
+      return;
+    }
     const limit = /^limit:(\d+):(resume|cancel)$/.exec(event.label);
     if (limit !== null) {
       const pause = this.#pause;
@@ -1273,6 +1333,9 @@ export class Conversation {
   async onOwnerMessage(message: OwnerMessage): Promise<void> {
     if (message.command?.name === "stop") {
       this.#stop();
+      return;
+    }
+    if (this.#deps.control !== undefined && this.#controlCommand(message.command)) {
       return;
     }
     if (message.command?.name === "plans" && this.#deps.plans !== undefined) {
@@ -1364,6 +1427,13 @@ export class Conversation {
     }
     this.#queue.push(prompt);
     this.#save();
+    if (this.#stopped) {
+      const waiting = this.#queue.length;
+      this.#notify(
+        `⏹ The session is stopped: your message waits (${waiting} waiting) until it starts again.`,
+      );
+      return;
+    }
     const pause = this.#pause;
     if (pause !== undefined) {
       // Out of usage limits: it waits for the reset (or the owner's Resume).
@@ -1519,6 +1589,10 @@ export class Conversation {
   #onControlResponse(record: Record<string, unknown>): void {
     const response = record.response as { request_id?: unknown; error?: unknown } | undefined;
     const requestId = response?.request_id;
+    if (typeof requestId === "string" && requestId === this.#modelRequest) {
+      this.#onModelSet(response as Record<string, unknown>);
+      return;
+    }
     if (typeof requestId !== "string" || requestId !== this.#commandsRequest) {
       return;
     }
@@ -1595,7 +1669,11 @@ export class Conversation {
       this.#holding ||
       this.#cut !== undefined ||
       // Waiting to start again on another plan: the next turn runs there.
-      this.#switching !== undefined
+      this.#switching !== undefined ||
+      // The owner's change of the session goes first; a stopped session takes nothing.
+      this.#change !== undefined ||
+      this.#applying !== undefined ||
+      this.#stopped
     ) {
       return;
     }
@@ -1887,8 +1965,9 @@ export class Conversation {
       // A turn went through: the usage the reading showed was real.
       this.#liftedEarly = false;
     }
-    // A turn boundary: a switch of plans waiting for it goes now.
+    // A turn boundary: a switch of plans waiting for it goes now, and the owner's change.
     this.#relaunchForSwitch();
+    this.#applyChange();
     // The runner's own turn (the connect) is done: claude is up.
     this.#offerRecovery();
     this.#pump();
@@ -2222,6 +2301,330 @@ export class Conversation {
     this.#relaunching = true;
     this.#deps.log(`starting claude again on custody plan ${this.#switching}`);
     plans.relaunch();
+  }
+
+  /** Whether the owner stopped the session's claude (it stays stopped until started). */
+  get stopped(): boolean {
+    return this.#stopped;
+  }
+
+  /** The session starts stopped: the owner stopped it before the runner's restart. */
+  markStopped(): void {
+    this.#stopped = true;
+  }
+
+  /**
+   * The runner's command in the session's topic (session-control.ts), if `command` is one:
+   * `/model`, `/restart_session`, `/clear`. Whether it was.
+   */
+  #controlCommand(command: OwnerMessage["command"]): boolean {
+    if (command === undefined) {
+      return false;
+    }
+    const args = command.args.trim().split(/\s+/).filter(Boolean);
+    switch (command.name) {
+      case "model":
+        if (args.length === 0) {
+          this.#showModels();
+        } else if (args.length === 1 && args[0] !== undefined) {
+          void this.switchModel(args[0]);
+        } else {
+          this.#notify("/model shows the session's model and the others; /model <name> switches.");
+        }
+        return true;
+      case "restart_session":
+        if (args.length > 0) {
+          this.#notify("/restart_session takes no arguments: it starts claude again, resumed.");
+        } else {
+          this.restart();
+        }
+        return true;
+      case "clear":
+        if (args.length > 0) {
+          this.#notify("/clear takes no arguments: it starts a new conversation.");
+        } else {
+          this.clear();
+        }
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /** `/model`: the model the session is on, and a button per model it may switch to. */
+  #showModels(): void {
+    const control = this.#deps.control;
+    if (control === undefined) {
+      return;
+    }
+    const current = this.#currentModel();
+    const list = control.models();
+    const buttons = modelButtons(list, current);
+    const text = modelPickerText(current, list, this.#change?.model ?? this.#applying?.model);
+    this.#enqueue(async () => {
+      await this.#deps.out.send(text, {
+        silent: true,
+        ...(buttons.length > 0 && { buttons }),
+      });
+    });
+  }
+
+  /** The model the session is on: its launch's, else what claude reported. */
+  #currentModel(): { name?: string; provider: string } {
+    const own = this.#deps.control?.model() ?? { provider: "anthropic" };
+    const name = own.name ?? this.#initModel;
+    return { provider: own.provider, ...(name !== undefined && { name }) };
+  }
+
+  /** The model claude's latest `system`/`init` reported, while it runs. */
+  get reportedModel(): string | undefined {
+    return this.#initModel;
+  }
+
+  /**
+   * Switches the session to `model` at the end of the turn (`/model <name>`, a button): one a
+   * provider offers here, the session's own first (`provider`: the button's). The same
+   * provider's goes in with set_model; another provider's starts claude again, resumed.
+   * Resolves with why it was refused, if it was.
+   */
+  async switchModel(model: string, provider?: string): Promise<string | undefined> {
+    const control = this.#deps.control;
+    if (control === undefined) {
+      return "the session has no controls";
+    }
+    let chosen: { provider: string } | { error: string };
+    try {
+      chosen = await control.choose(model);
+    } catch (error) {
+      chosen = { error: (error as Error).message };
+    }
+    if (
+      "provider" in chosen &&
+      provider !== undefined &&
+      chosen.provider !== provider &&
+      control
+        .models()
+        .some(
+          (entry) => entry.provider === provider && entry.available && entry.models.includes(model),
+        )
+    ) {
+      // The button's provider, when it offers the model too.
+      chosen = { provider };
+    }
+    if ("error" in chosen) {
+      this.#notify(`⚠️ Can't switch to ${model}: ${chosen.error}.`);
+      return chosen.error;
+    }
+    const choice: ModelChoice = { model, provider: chosen.provider };
+    const current = this.#currentModel();
+    if (
+      current.name === model &&
+      current.provider === choice.provider &&
+      this.#change?.model === undefined
+    ) {
+      this.#notify(`Already on ${model}.`);
+      return undefined;
+    }
+    if (this.#stopped) {
+      // Its next start takes it.
+      this.#deps.log(`model: ${model} (${choice.provider}) once the session starts`);
+      await this.#keepModel(choice);
+      this.#notify(`🔀 The session is stopped: it starts on ${model}.`);
+      return undefined;
+    }
+    this.#request({ model: choice });
+    const when = this.#whenText();
+    this.#deps.log(`switching to model ${model} (${choice.provider})${when}`);
+    this.#notify(`🔀 Switching to ${model} (${providerName(choice.provider)})${when}.`);
+    this.#applyChange();
+    return undefined;
+  }
+
+  /** `/restart_session`: claude starts again, resumed, at the end of the turn. */
+  restart(): void {
+    if (this.#stopped) {
+      this.start();
+      return;
+    }
+    this.#request({ restart: true });
+    const when = this.#whenText();
+    this.#deps.log(`restarting the session${when}`);
+    this.#notify(`↻ Restarting the session${when}.`);
+    this.#applyChange();
+  }
+
+  /**
+   * `/clear`: a new conversation at the end of the turn (claude starts again without
+   * `--resume`); the session keeps its name, topic, roles and folder.
+   */
+  clear(): void {
+    if (this.#stopped) {
+      // Its next start: no claude runs, so nothing starts now.
+      this.#deps.control?.relaunch(true);
+      this.#notify("🧹 The session is stopped: it starts a new conversation when it starts again.");
+      return;
+    }
+    this.#request({ fresh: true });
+    const when = this.#whenText();
+    this.#deps.log(`starting a new conversation${when}`);
+    this.#notify(`🧹 Starting a new conversation${when}.`);
+    this.#applyChange();
+  }
+
+  /** Stops the session's claude at the end of the turn; it stays stopped until {@link start}. */
+  stop(): void {
+    if (this.#stopped || this.#change?.stop === true) {
+      return;
+    }
+    this.#request({ stop: true });
+    const when = this.#whenText();
+    this.#deps.log(`stopping the session${when}`);
+    this.#notify(`⏹ Stopping the session${when}.`);
+    this.#applyChange();
+  }
+
+  /** Starts the session's claude again, resumed, after a stop. */
+  start(): void {
+    if (!this.#stopped) {
+      const change = this.#change;
+      if (change?.stop === true) {
+        // A stop that waits for the end of the turn is called off.
+        const { stop: _stop, ...rest } = change;
+        this.#change = Object.keys(rest).length === 0 ? undefined : rest;
+        this.#notify("▶️ Not stopping the session after all.");
+      }
+      return;
+    }
+    this.#stopped = false;
+    this.#applying = { ...this.#applying, restart: true };
+    this.#deps.log("starting the session again");
+    this.#notify("▶️ Starting the session.");
+    this.#deps.control?.start();
+  }
+
+  /** Adds to what the owner asked of claude for the end of the turn. */
+  #request(change: ControlChange): void {
+    this.#change = { ...this.#change, ...change };
+  }
+
+  /** " at the end of the turn" while a turn runs or a question waits; nothing otherwise. */
+  #whenText(): string {
+    return this.busy || this.#asks.waiting ? " at the end of the turn" : "";
+  }
+
+  /**
+   * Does what the owner asked of claude, at a turn boundary: nothing runs or waits for the owner.
+   * Another model of the same provider goes in with set_model; anything else starts claude again
+   * (resumed, or on a new conversation), or stops it.
+   */
+  #applyChange(): void {
+    const control = this.#deps.control;
+    const change = this.#change;
+    if (control === undefined || change === undefined || this.#applying !== undefined) {
+      return;
+    }
+    const write = this.#write;
+    if (write !== undefined && (this.busy || this.#asks.waiting || this.#holding)) {
+      return;
+    }
+    this.#change = undefined;
+    this.#applying = change;
+    const model = change.model;
+    const relaunch = change.restart === true || change.fresh === true || change.stop === true;
+    if (
+      model !== undefined &&
+      write !== undefined &&
+      !relaunch &&
+      model.provider === control.model().provider
+    ) {
+      // The same provider's: claude switches in place, the conversation going on.
+      const requestId = `${SET_MODEL_REQUEST}${this.#nextRequest++}`;
+      this.#modelRequest = requestId;
+      write(setModelLine(requestId, model.model));
+      return;
+    }
+    void (async () => {
+      if (model !== undefined) {
+        await this.#keepModel(model);
+      }
+      if (change.stop === true) {
+        this.#stopped = true;
+        this.#applying = undefined;
+        if (change.fresh === true) {
+          // Its next start: a new conversation.
+          control.relaunch(true);
+        }
+        control.stop();
+        this.#notify("⏹ The session is stopped.");
+        return;
+      }
+      control.relaunch(change.fresh === true);
+      if (write === undefined) {
+        // No claude to end: its next launch takes the change.
+        this.#started();
+      }
+    })();
+  }
+
+  /** The model is the session's from now on: kept for its next launches (a note when not). */
+  async #keepModel(model: ModelChoice): Promise<void> {
+    let note: string | undefined;
+    try {
+      note = await this.#deps.control?.setModel(model.model, model.provider);
+    } catch (error) {
+      note = `not kept: ${(error as Error).message}`;
+    }
+    if (note !== undefined) {
+      this.#deps.log(`model ${model.model}: ${note}`);
+      this.#notify(`⚠️ ${model.model}: ${note}.`);
+    }
+  }
+
+  /** claude answered the set_model request: switched, or a relaunch on the model instead. */
+  #onModelSet(response: Record<string, unknown>): void {
+    this.#modelRequest = undefined;
+    const applying = this.#applying;
+    const model = applying?.model;
+    if (applying === undefined || model === undefined) {
+      return;
+    }
+    if (response.subtype === "success") {
+      this.#applying = undefined;
+      this.#deps.log(`on model ${model.model} now`);
+      this.#notify(`🔀 On ${model.model} now.`);
+      void this.#keepModel(model);
+      this.#applyChange();
+      this.#pump();
+      return;
+    }
+    // Refused in place: claude starts again on it, resumed.
+    const why = typeof response.error === "string" ? response.error.slice(0, 200) : "refused";
+    this.#deps.log(`set_model refused (${why}): starting claude again on ${model.model}`);
+    this.#applying = { ...applying, restart: true };
+    void (async () => {
+      await this.#keepModel(model);
+      this.#deps.control?.relaunch(false);
+    })();
+  }
+
+  /** A new claude process (or the change done with none running): what was asked is done. */
+  #started(): void {
+    const done = this.#applying;
+    if (done === undefined || this.#modelRequest !== undefined) {
+      return;
+    }
+    this.#applying = undefined;
+    const model = done.model === undefined ? "" : ` on ${done.model.model}`;
+    if (done.fresh === true) {
+      this.#background = [];
+      this.#notify(`🧹 New conversation${model}.`);
+    } else if (done.model !== undefined) {
+      this.#notify(`🔀 On ${done.model.model} now.`);
+    } else if (done.restart === true) {
+      this.#notify("↻ The session started again.");
+    }
+    // What the owner asked meanwhile goes at the next boundary.
+    this.#applyChange();
   }
 
   /** A short silent note for the owner. */

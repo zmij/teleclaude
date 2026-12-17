@@ -106,6 +106,12 @@ export interface SupervisorOptions {
    * a back-off is cut short. The next launch asks {@link launch} again.
    */
   relaunch?: Relaunch;
+  /**
+   * The owner's stop of this session's claude (docs/design/headless-runner.md#session-control):
+   * while stopped, claude is ended (its input closed) and not started again; a start runs it
+   * again, `--resume`d. The supervisor itself keeps running.
+   */
+  stopSwitch?: StopSwitch;
   /** Added to claude's system prompt (`--append-system-prompt`). */
   appendSystemPrompt?: string;
   /** Stream the text as it is written (`--include-partial-messages`): stream_event records. */
@@ -188,6 +194,51 @@ export class Relaunch {
         this.#listener = undefined;
       }
     };
+  }
+}
+
+/**
+ * Stops and starts a session's claude (see {@link SupervisorOptions.stopSwitch}): whoever holds
+ * it calls {@link stop} and {@link start}; the supervisor listens.
+ */
+export class StopSwitch {
+  #stopped: boolean;
+  readonly #listeners = new Set<() => void>();
+
+  constructor(stopped = false) {
+    this.#stopped = stopped;
+  }
+
+  get stopped(): boolean {
+    return this.#stopped;
+  }
+
+  /** Ends claude and keeps it stopped; nothing when it is already. */
+  stop(): void {
+    if (!this.#stopped) {
+      this.#stopped = true;
+      this.#tell();
+    }
+  }
+
+  /** Starts claude again; nothing when it isn't stopped. */
+  start(): void {
+    if (this.#stopped) {
+      this.#stopped = false;
+      this.#tell();
+    }
+  }
+
+  /** The supervisor's side: `run` is called on each change, until the returned function. */
+  listen(run: () => void): () => void {
+    this.#listeners.add(run);
+    return () => this.#listeners.delete(run);
+  }
+
+  #tell(): void {
+    for (const listener of [...this.#listeners]) {
+      listener();
+    }
   }
 }
 
@@ -303,6 +354,13 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
   let backoff: number | undefined;
   let failedResumes = 0;
   while (!options.signal.aborted) {
+    if (options.stopSwitch !== undefined && stopped(options)) {
+      deps.log("claude is stopped; it starts again when the session is started");
+      await untilStarted(options.stopSwitch, options.signal);
+      backoff = undefined;
+      failedResumes = 0;
+      continue;
+    }
     let launch: LaunchSettings = {};
     if (options.launch !== undefined) {
       try {
@@ -327,6 +385,11 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
     const run = await runOnce(options, deps, resume, launch);
     if (options.signal.aborted) {
       return;
+    }
+    if (stopped(options)) {
+      // The owner's stop: not a failure, no back-off.
+      deps.log("claude stopped (the session was stopped)");
+      continue;
     }
     if (run.relaunched) {
       // Asked for (a switch of plans, another model, a restart): at once, and not a failure.
@@ -353,15 +416,46 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
   }
 }
 
-/** The back-off: until it is over, the supervisor stops, or a relaunch is asked for. */
+/** Whether the owner stopped the session's claude (a function: it changes while we wait). */
+function stopped(options: SupervisorOptions): boolean {
+  return options.stopSwitch?.stopped === true;
+}
+
+/**
+ * The back-off: until it is over, the supervisor stops, a relaunch is asked for, or the session
+ * is stopped.
+ */
 async function wait(ms: number, options: SupervisorOptions, deps: SupervisorDeps): Promise<void> {
   const cut = new AbortController();
   const unlisten = options.relaunch?.listen(() => cut.abort());
+  const unlistenStop = options.stopSwitch?.listen(() => cut.abort());
   try {
     await deps.sleep(ms, AbortSignal.any([options.signal, cut.signal]));
   } finally {
     unlisten?.();
+    unlistenStop?.();
   }
+}
+
+/** Waits until the session is started again, or the supervisor stops. */
+function untilStarted(stopSwitch: StopSwitch, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (!stopSwitch.stopped || signal.aborted) {
+      resolve();
+      return;
+    }
+    const done = (): void => {
+      unlisten();
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const unlisten = stopSwitch.listen(() => {
+      if (!stopSwitch.stopped) {
+        done();
+      }
+    });
+    signal.addEventListener("abort", done, { once: true });
+  });
 }
 
 interface RunOutcome {
@@ -472,6 +566,17 @@ async function runOnce(
     child.endInput();
     void stopAfterTimeout(child, options, deps);
   });
+  // The owner's stop of the session: claude's input ends the same way, and it stays stopped.
+  let ended = false as boolean;
+  const unlistenStop = options.stopSwitch?.listen(() => {
+    if (stopping || ended || options.stopSwitch?.stopped !== true) {
+      return;
+    }
+    ended = true;
+    deps.log("ending claude's input: the session is stopped");
+    child.endInput();
+    void stopAfterTimeout(child, options, deps);
+  });
 
   let sessionId: string | undefined;
   const reading = (async () => {
@@ -508,6 +613,7 @@ async function runOnce(
   });
   options.signal.removeEventListener("abort", stop);
   unlisten?.();
+  unlistenStop?.();
   deps.hooks?.exited?.();
   return {
     code,

@@ -252,7 +252,10 @@ terminal: as the front desk (the session that gets what no rule routes elsewhere
 General and the owner's messages outside any topic arrive as teleclaude events too. The owner's `/stop` interrupts your current turn.
 The owner's `/plugin` (installed plugins, marketplaces, installing one), `/reload_plugins` and
 `/reload_skills` are the runner's and never reach you; when the owner asks to install or manage
-plugins from the chat, point them there. The owner's `/h_<name>` is Claude Code's command or your
+plugins from the chat, point them there. So are `/model` (show or switch your model),
+`/restart_session` (your claude again, resumed) and `/clear` (a new conversation): they take
+effect at the end of your turn; when the owner asks you to switch models, restart or start
+afresh, point them there. The owner's `/h_<name>` is Claude Code's command or your
 skill `<name>`: it reaches you as `/<name>`, as if typed in a terminal.
 
 ## On another OS user's switchboard
