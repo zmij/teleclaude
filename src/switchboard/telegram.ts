@@ -1460,6 +1460,18 @@ export function isMissingThread(error: unknown): boolean {
   );
 }
 
+/**
+ * Whether Telegram refused a topic's change (editForumTopic) because the topic
+ * is gone: deleted, or never there. A closed topic is not gone.
+ */
+export function isGoneTopic(error: unknown): boolean {
+  return (
+    error instanceof GrammyError &&
+    error.error_code === 400 &&
+    /thread not found|TOPIC_ID_INVALID|topic.*(deleted|not found)/i.test(error.description)
+  );
+}
+
 export function classifyPollingError(error: unknown): PollingEnd {
   if (error instanceof GrammyError) {
     if (error.error_code === 409) {
