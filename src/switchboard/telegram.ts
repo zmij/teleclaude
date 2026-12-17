@@ -79,6 +79,11 @@ export interface SendOptions extends SendFormatting {
    */
   replyTo?: number | undefined;
   /**
+   * With `replyTo`: fail (Telegram's "message to be replied not found") when
+   * that message is gone, instead of sending it as a plain message.
+   */
+  replyStrict?: boolean | undefined;
+  /**
    * A part of the replied message's text to quote (with `replyTo`); the reply
    * goes without it when Telegram refuses it.
    */
@@ -977,7 +982,7 @@ export class Telegram implements TelegramPort {
         ? {
             reply_parameters: {
               message_id: options.replyTo,
-              allow_sending_without_reply: true,
+              allow_sending_without_reply: options.replyStrict !== true,
               ...(options.quote !== undefined && { quote: options.quote }),
             },
           }

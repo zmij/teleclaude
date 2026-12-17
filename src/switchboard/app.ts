@@ -1158,6 +1158,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         replyMarkup: keyboard,
         silent: extras?.silent,
         replyTo: extras?.replyTo,
+        ...(extras?.replyStrict === true && { replyStrict: true }),
       }),
     );
     recordSent({ chatId, threadId, messageIds, text, by });

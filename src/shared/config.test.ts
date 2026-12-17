@@ -1332,6 +1332,51 @@ describe("delegation", () => {
       expect(() => parseConfig(withRoles(body))).toThrow(message);
     });
 
+    it("reads how much of the conversation triage reads, with defaults", () => {
+      const triage = (body: string) =>
+        parseConfig(withRoles(body)).bots.get("a")?.delegate?.triage?.history;
+      expect(
+        triage(
+          "      triage: { handoff: { artist: Pictures. }, history: { within: 2m, max: 4 } }\n",
+        ),
+      ).toEqual({ withinMs: 120_000, max: 4 });
+      expect(
+        triage("      triage: { handoff: { artist: Pictures. }, history: { max: 3 } }\n"),
+      ).toEqual({ withinMs: 300_000, max: 3 });
+      expect(triage("      triage: { handoff: { artist: Pictures. } }\n")).toBeUndefined();
+    });
+
+    it.each([
+      [
+        "a window that is no duration",
+        "history: { within: soon }",
+        /history\.within must be a duration/,
+      ],
+      ["a max of none", "history: { max: 0 }", /history\.max must be a whole number from 1 to 100/],
+      ["an unknown key", "history: { last: 5 }", /history: unknown key last \(within, max\)/],
+    ])("rejects %s in history", (_name, history, message) => {
+      expect(() =>
+        parseConfig(withRoles(`      triage: { handoff: { artist: Pictures. }, ${history} }\n`)),
+      ).toThrow(message);
+    });
+
+    it("takes a bare unavailable: as {} (triage writes the refusal)", () => {
+      const bot = parseConfig(
+        withRoles(
+          "      triage:\n        handoff:\n          artist:\n            takes: Pictures.\n            unavailable:\n",
+        ),
+      ).bots.get("a");
+      expect(bot?.delegate?.triage?.handoff).toEqual([
+        { role: "artist", description: "Pictures.", unavailable: {} },
+      ]);
+    });
+
+    it("rejects history: on the delegate", () => {
+      expect(() => parseConfig(withRoles("      delegate: { history: { max: 3 } }\n"))).toThrow(
+        /delegate\.history: only the triage helper reads the conversation/,
+      );
+    });
+
     it("rejects a role when the bot defines none", () => {
       expect(() =>
         parseConfig(withDelegation("      triage: { handoff: { artist: Pictures. } }\n")),

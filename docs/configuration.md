@@ -798,8 +798,9 @@ telegram:
           artist: # long form
             takes: Requests to draw, generate or change a picture. # required
             unavailable: # optional: with no holder available, the message goes to no session
-              answer: "Sorry, nobody can draw right now." # optional: a fixed answer in the person's chat, replying to their message
+              answer: "Sorry, nobody can draw right now." # optional: a fixed answer in the person's chat, replying to their message; without it (unavailable: {}), triage writes the refusal
               warn-owner: true # optional: a warning in your private chat (role, why, whose message); default false
+        history: { within: 5m, max: 10 } # optional: the recent conversation triage reads to judge a hand-off: within this window, at most this many (the latest); these are the defaults
       delegate: { model: haiku, instructions-file: ~/.config/teleclaude/agents/my_bot.md } # optional: the delegate's
 ```
 

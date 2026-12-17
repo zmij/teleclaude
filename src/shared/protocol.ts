@@ -1259,6 +1259,20 @@ type RequestKind =
    * message routed to this session and not answered yet, and a role in the
    * bot's `handoff:` map.
    */
+  /**
+   * The refusal a session's triage wrote for a hand-off to an unavailable
+   * role whose `unavailable:` has no `answer`: sent in the person's chat as a
+   * reply to their message, under the refusal's failure policy. Once, from
+   * the session whose hand-off it was.
+   */
+  | {
+      id: number;
+      type: "handoff-refusal";
+      sessionId: string;
+      chatId: number;
+      messageId: number;
+      text: string;
+    }
   | {
       id: number;
       type: "handoff-message";
@@ -1266,6 +1280,12 @@ type RequestKind =
       chatId: number;
       messageId: number;
       role: string;
+      /**
+       * A holder of the role triage named (by name), such as the one whose
+       * work the message follows up: it gets the message when it holds the
+       * role and is available; otherwise the role's dispatch picks.
+       */
+      holder?: string;
     }
   /**
    * Drops a session identity and what it holds (#225): the given one, else the
@@ -2809,6 +2829,8 @@ export type Response =
       handoff?: HandoffResult;
       /** On a `handoff-message`: the role and the sessions that got the message. */
       handedOff?: HandedOff;
+      /** On a `handoff-refusal`: sent, being retried, or why not. */
+      refusal?: "sent" | "retrying" | "blocked" | "failed" | "stopped";
       /** On a spawn: what the runner started. */
       spawn?: SpawnResult;
       info?: InfoResult;
@@ -2889,7 +2911,16 @@ export interface HandedOff {
    * message was answered (`answer`) and the owner warned, as set, and it goes
    * nowhere else.
    */
-  unavailable?: { answered: boolean; ownerWarned: boolean };
+  unavailable?: HandOffUnavailableOutcome;
+}
+
+/** What became of a hand-off to an unavailable role whose `unavailable:` is set. */
+export interface HandOffUnavailableOutcome {
+  /** The configured `answer` was sent. */
+  answered: boolean;
+  ownerWarned: boolean;
+  /** No `answer` is configured: the session's triage writes the refusal and sends it. */
+  triageAnswers?: boolean;
 }
 
 export interface BotDefaults {
@@ -3783,6 +3814,18 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       const [role] = parseRoleNames([record.role]);
       return { id, type, sessionId, role: role ?? "" };
     }
+    case "handoff-refusal": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      if (chatId === undefined || messageId === undefined) {
+        throw new ProtocolError("chatId and messageId are required");
+      }
+      const text = record.text;
+      if (typeof text !== "string" || text.trim() === "" || text.length > 4096) {
+        throw new ProtocolError("text must be the refusal (up to 4096 characters)");
+      }
+      return { id, type, sessionId, chatId, messageId, text: text.trim() };
+    }
     case "handoff-message": {
       const chatId = optionalInteger(record, "chatId");
       const messageId = optionalInteger(record, "messageId");
@@ -3793,7 +3836,22 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (typeof role !== "string" || !ROLE_NAME.test(role)) {
         throw new ProtocolError("role must be a role's name");
       }
-      return { id, type, sessionId, chatId, messageId, role };
+      const holder = record.holder;
+      if (
+        holder !== undefined &&
+        (typeof holder !== "string" || holder.trim() === "" || holder.length > MAX_IDENTITY_NAME)
+      ) {
+        throw new ProtocolError("holder must be a session's name");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        chatId,
+        messageId,
+        role,
+        ...(typeof holder === "string" && { holder: holder.trim() }),
+      };
     }
     case "roles": {
       const roles = parseRoleNames(record.roles);

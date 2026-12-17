@@ -6,12 +6,14 @@ import {
   type Config,
   ConfigError,
   DEFAULT_DELEGATE_MODEL,
+  DEFAULT_TRIAGE_HISTORY,
   type DelegateConfig,
   type DelegateMode,
   invalidBotError,
   loadClientConfig,
   resolveBot,
   type TriageHandoff,
+  type TriageHistory,
   warningsFor,
 } from "./config.js";
 import { connectOrStart } from "./launcher.js";
@@ -198,6 +200,8 @@ export interface HelperSettings {
 export interface TriageSettings extends HelperSettings {
   /** `delegation.triage.handoff`: each role, and what it takes. */
   handoff?: TriageHandoff[];
+  /** With `handoff`: how much of the recent conversation triage reads (`delegation.triage.history`). */
+  history?: TriageHistory;
 }
 
 /** A bot's delegation defaults for the plugin: mode, and each helper's model and instructions; nothing secret. */
@@ -264,6 +268,7 @@ export async function delegateSettings(
       handoff.length > 0 && {
         // What the plugin needs: the roles and what each takes (the switchboard keeps the rest).
         handoff: handoff.map(({ role, description }) => ({ role, description })),
+        history: delegation?.triage?.history ?? DEFAULT_TRIAGE_HISTORY,
       }),
   };
   const delegate = helper("delegate");

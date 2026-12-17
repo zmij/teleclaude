@@ -61,6 +61,7 @@ import {
   type HandedOff,
   type HandedOffBy,
   type HandOffFile,
+  type HandOffUnavailableOutcome,
   type HealthReport,
   type HistoryMessage,
   type HistoryRange,
@@ -236,6 +237,7 @@ import {
 } from "./multicast.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
+import { type RefusalOutcome, sendRefusal } from "./refusal.js";
 import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
 import { type ChannelLink, type HeadSide, peerLinks, RunnerChannel } from "./runner-channel.js";
 import {
@@ -302,6 +304,11 @@ export interface RetentionHandlers {
 /** The message a send replies to (the switchboard's own replies, such as a fan-out's recipients line). */
 export interface ReplyOption {
   replyTo?: number;
+  /**
+   * Fail when the replied message is gone, instead of sending without the
+   * reply link (a hand-off's refusal resends it naming the person).
+   */
+  replyStrict?: boolean;
   /** A part of the replied message's text to quote (Telegram's partial quote). */
   quote?: string;
 }
@@ -1523,6 +1530,15 @@ export class SwitchboardServer {
    * chat yet. By session id, then `<chat>:<message id>`; bounded, oldest first.
    */
   readonly #handoffable = new Map<string, Map<string, { message: IncomingMessage; at: number }>>();
+  /**
+   * Hand-offs to an unavailable role whose `unavailable:` has no `answer`:
+   * the session's triage writes the refusal and sends it (`handoff-refusal`),
+   * once. By `<session id>:<chat>:<message id>`.
+   */
+  readonly #pendingRefusals = new Map<
+    string,
+    { message: IncomingMessage; role: string; at: number }
+  >();
   /**
    * The latest message handed to each session in each place (`<chat>:<thread>`),
    * for the default reply (docs/messages.md#replies): its id (none when it was
@@ -4797,6 +4813,7 @@ export class SwitchboardServer {
     chatId: number,
     messageId: number,
     role: string,
+    holder?: string,
   ): Promise<HandedOff | string> {
     const allowed = this.#options.botSettings?.().delegate?.triage?.handoff ?? [];
     const entry = allowed.find((candidate) => candidate.role === role);
@@ -4841,6 +4858,10 @@ export class SwitchboardServer {
         `a hand-off from ${from} to ${role} found no available holder (${why}); message ${messageId} in chat ${chatId} went nowhere` +
           `${outcome.answered ? ", answered" : ""}${outcome.ownerWarned ? ", the owner warned" : ""}`,
       );
+      if (outcome.triageAnswers === true) {
+        // Its triage writes the refusal: it sends it with handoff-refusal.
+        this.#pendingRefusals.set(`${sessionId}:${key}`, { message, role, at: Date.now() });
+      }
       return { role, to: [], unavailable: outcome };
     };
     const holders = this.#roleHolders(role);
@@ -4855,15 +4876,38 @@ export class SwitchboardServer {
       ...(message.from.username !== undefined && { username: message.from.username }),
       access: message.from.access ?? "none",
     };
-    const decision = await this.#pickedRoute(
-      decideRoute({
-        target: this.#routeTarget({ role }, true),
-        offline: (identity: string): OfflineRule => this.#offlineRule(identity),
-        roleOffline: (name: string): OfflineRule => this.#roleOfflineRule(name),
-      }),
-      pickWorkOfMessage(message),
-      user,
-    );
+    // The holder triage named (a follow-up to its work), when it holds the
+    // role and is available; otherwise the role's dispatch picks.
+    // By its name, or the label its posts carry in history.
+    const wanted = holder?.trim().toLowerCase();
+    const sticky =
+      wanted === undefined
+        ? undefined
+        : holders.find(
+            (candidate) =>
+              candidate.headroom &&
+              candidate.id !== sessionId &&
+              [this.#sessionName(candidate.id, candidate.session), candidate.session.label].some(
+                (name) => name?.toLowerCase() === wanted,
+              ),
+          )?.session;
+    if (holder !== undefined && sticky === undefined) {
+      this.#log(
+        `a hand-off from ${from} to ${role} named ${JSON.stringify(holder)}, which is no available holder of ${role}: its dispatch picks`,
+      );
+    }
+    const decision: RouteDecision<Registration> =
+      sticky !== undefined
+        ? { action: "deliver", rule: "target", session: sticky, role }
+        : await this.#pickedRoute(
+            decideRoute({
+              target: this.#routeTarget({ role }, true),
+              offline: (identity: string): OfflineRule => this.#offlineRule(identity),
+              roleOffline: (name: string): OfflineRule => this.#roleOfflineRule(name),
+            }),
+            pickWorkOfMessage(message),
+            user,
+          );
     if (
       decision.action !== "deliver" ||
       decision.session === undefined ||
@@ -4898,35 +4942,12 @@ export class SwitchboardServer {
     from: string,
     why: string,
     settings: HandoffUnavailable,
-  ): Promise<{ answered: boolean; ownerWarned: boolean }> {
-    let answered = false;
-    if (settings.answer !== undefined) {
-      const messenger = this.#options.messenger;
-      try {
-        if (message.ephemeral !== undefined && messenger.sendEphemeral !== undefined) {
-          await messenger.sendEphemeral(
-            message.chat.id,
-            settings.answer,
-            message.chat.threadId,
-            { toUserId: message.from.id, replyToEphemeral: message.ephemeral.id },
-            "switchboard",
-          );
-        } else {
-          await messenger.send(
-            message.chat.id,
-            settings.answer,
-            message.chat.threadId,
-            "switchboard",
-            message.messageId === undefined ? {} : { replyTo: message.messageId },
-          );
-        }
-        answered = true;
-      } catch (error) {
-        this.#log(
-          `answering a hand-off to ${role} in chat ${message.chat.id} failed: ${(error as Error).message}`,
-        );
-      }
-    }
+  ): Promise<HandOffUnavailableOutcome> {
+    const sending =
+      settings.answer === undefined
+        ? undefined
+        : await this.#sendRefusal(message, settings.answer, role);
+    const answered = sending === "sent";
     let ownerWarned = false;
     if (settings.warnOwner === true) {
       const sender = [
@@ -4949,11 +4970,73 @@ export class SwitchboardServer {
         `⚠️ ${from}'s triage handed a message to ${role}, but no holder of ${role} is available: ${why}. ` +
           `From ${sender} in ${where}${message.messageId === undefined ? "" : `, message ${message.messageId}`}` +
           `${link === undefined ? "" : ` (${link})`}. ` +
-          `It went to no session${settings.answer === undefined ? "" : answered ? "; they got the configured answer" : "; sending them the configured answer failed"}.`,
+          `It went to no session${
+            settings.answer === undefined
+              ? `; ${from}'s triage answers them`
+              : answered
+                ? "; they got the configured answer"
+                : sending === "retrying"
+                  ? "; sending them the configured answer is being retried"
+                  : "; sending them the configured answer failed"
+          }.`,
       );
       ownerWarned = true;
     }
-    return { answered, ownerWarned };
+    return { answered, ownerWarned, ...(settings.answer === undefined && { triageAnswers: true }) };
+  }
+
+  /**
+   * Sends a hand-off's refusal in the person's chat, as a reply to their
+   * message, under the owner's policy for failures (src/switchboard/refusal.ts):
+   * blocked, dropped; their message gone, again without the reply and naming
+   * them; rate limit or network, again with backoff, in the background.
+   * Resolves with the first outcome: `retrying` once it waits to try again.
+   */
+  #sendRefusal(
+    message: IncomingMessage,
+    text: string,
+    role: string,
+  ): Promise<RefusalOutcome | "retrying"> {
+    const messenger = this.#options.messenger;
+    const ephemeral = message.ephemeral !== undefined && messenger.sendEphemeral !== undefined;
+    const mention =
+      message.from.username !== undefined ? `@${message.from.username}` : (message.from.name ?? "");
+    return new Promise((resolve) => {
+      void sendRefusal({
+        ...(!ephemeral && message.messageId !== undefined && { replyTo: message.messageId }),
+        send: async (attempt) => {
+          if (
+            ephemeral &&
+            message.ephemeral !== undefined &&
+            messenger.sendEphemeral !== undefined
+          ) {
+            await messenger.sendEphemeral(
+              message.chat.id,
+              text,
+              message.chat.threadId,
+              { toUserId: message.from.id, replyToEphemeral: message.ephemeral.id },
+              "switchboard",
+            );
+            return;
+          }
+          await messenger.send(
+            message.chat.id,
+            attempt.mention && mention !== "" ? `${mention} ${text}` : text,
+            message.chat.threadId,
+            "switchboard",
+            attempt.replyTo === undefined ? {} : { replyTo: attempt.replyTo, replyStrict: true },
+          );
+        },
+        onRetry: () => resolve("retrying"),
+        log: (line) => this.#log(`${line} (role ${role}, chat ${message.chat.id})`),
+        stopped: () => this.#closing,
+      }).then((outcome) => {
+        if (outcome !== "sent") {
+          this.#log(`a hand-off refusal for ${role} in chat ${message.chat.id}: ${outcome}`);
+        }
+        resolve(outcome);
+      });
+    });
   }
 
   #takeDelivered(sessionId: string, chatId: number, threadId: number | undefined): boolean {
@@ -8173,6 +8256,24 @@ export class SwitchboardServer {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
+      case "handoff-refusal": {
+        // The refusal its triage wrote for a hand-off to an unavailable role.
+        const key = `${sessionId}:${createdKey(request.chatId, request.messageId)}`;
+        const pending = this.#pendingRefusals.get(key);
+        this.#pendingRefusals.delete(key);
+        if (pending === undefined || Date.now() - pending.at > HANDOFF_WINDOW_MS) {
+          this.#respond(
+            connection,
+            id,
+            "handoff-failed",
+            `no refusal is due from this session for message ${request.messageId} in chat ${request.chatId}`,
+          );
+          return;
+        }
+        const refusal = await this.#sendRefusal(pending.message, request.text, pending.role);
+        this.#write(connection, { type: "response", id, ok: true, refusal });
+        return;
+      }
       case "handoff-message": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(
@@ -8188,6 +8289,7 @@ export class SwitchboardServer {
           request.chatId,
           request.messageId,
           request.role,
+          request.holder,
         );
         if (typeof handed === "string") {
           this.#respond(connection, id, "handoff-failed", handed);

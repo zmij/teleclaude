@@ -122,6 +122,8 @@ default-bot: alpha
     expect((await delegateSettings(undefined)).triage).toEqual({
       model: "haiku",
       handoff: [{ role: "artist", description: "Requests to draw a picture." }],
+      // The default look at the conversation: the last 5 minutes, at most 10 messages.
+      history: { withinMs: 300_000, max: 10 },
     });
   });
 

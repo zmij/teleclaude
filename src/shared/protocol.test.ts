@@ -1766,6 +1766,12 @@ describe("parseRequest: handoff-message", () => {
   it("takes the message's chat and id, and a role's name", () => {
     const base = { id: 1, type: "handoff-message", sessionId: "s", chatId: -100, messageId: 7 };
     expect(parseRequest({ ...base, role: "artist" })).toEqual({ ...base, role: "artist" });
+    expect(parseRequest({ ...base, role: "artist", holder: " gamma " })).toEqual({
+      ...base,
+      role: "artist",
+      holder: "gamma",
+    });
+    expect(() => parseRequest({ ...base, role: "artist", holder: "" })).toThrow(/holder must be/);
     expect(() => parseRequest({ ...base, role: "Artist!" })).toThrow(/role must be/);
     expect(() => parseRequest(base)).toThrow(/role must be/);
     expect(() => parseRequest({ ...base, messageId: undefined, role: "artist" })).toThrow(

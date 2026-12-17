@@ -302,8 +302,10 @@ From an update arriving to a session or helper getting it:
    ([handing messages to roles](delegation.md#handing-messages-to-roles)): the message then goes
    to that role's holder, as its dispatch picks, as the person's own, and the rules above apply to
    what follows (a reply to the holder's answer goes to the holder), marked with who handed it
-   on. With no holder available, it stays with the session that triaged it, or, when the role's
-   entry sets `unavailable:`, goes to no session (a fixed answer and a warning to you, as set).
+   on. Triage may name the holder whose work the message follows up; it gets it when it holds the
+   role and is available. With no holder available, it stays with the session that triaged it, or, when the role's
+   entry sets `unavailable:`, goes to no session (a refusal, fixed or written by triage, and a
+   warning to you, as set).
 
 When no session is attached at all, the bot says so in the chat (but not for a message that only
 carries a watched tag, nor to a peer bot). Watches' messages wait for the next session

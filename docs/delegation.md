@@ -50,8 +50,9 @@ telegram:
           artist: # long form
             takes: Requests to draw, generate or change a picture. # required
             unavailable: # optional: what happens when no holder is available
-              answer: "Sorry, nobody can draw right now; please ask again later." # optional: sent in the person's chat, as a reply to their message
+              answer: "Sorry, nobody can draw right now; please ask again later." # optional: sent in the person's chat, as a reply to their message; without it, triage writes the refusal
               warn-owner: true # optional: a warning in your private chat; default false
+        history: { within: 5m, max: 10 } # optional: the recent conversation triage reads to judge a hand-off; these are the defaults
 ```
 
 - **Who gets it:** a holder of the role, as the role's own `dispatch` picks (every holder for
@@ -62,20 +63,33 @@ telegram:
   ([routing](routing.md#how-an-update-is-routed)). The session that handed it on does not
   process it. The holder's own triage sees who handed it on too, and may hand it on again: there
   is no limit.
+- **Follow-ups go back to the holder that did the work:** with several holders, triage may name
+  one along with the role, when the message follows up work that session posted in the
+  conversation (an edit to a picture it drew, say). The switchboard checks that the named session
+  holds the role and is available; then it gets the message, otherwise the role's `dispatch`
+  picks as usual. A reply to a holder's message goes to it anyway, by the reply rule.
 - **No holder available** (none attached, or all out of usage limits):
   - short form, or no `unavailable:`: the message is not lost and not kept for the role: it goes
     on to the session that triaged it, as it would without the hand-off, and the switchboard
     notes it in its log;
   - with `unavailable:`: the message goes to no session and nothing is kept for the role. The
-    `answer`, if set, is sent in the person's chat as a reply to their message (a fixed text, no
-    model), and with `warn-owner: true` you get a warning in your private chat naming the role,
-    why it was unavailable, and whose message it was (the chat, the message id, and a link in a
-    supergroup). An empty `unavailable: {}` drops the message silently.
+    person gets a refusal in their chat, as a reply to their message: the `answer`, if set (a
+    fixed text, no model), otherwise one triage writes in its own words (`unavailable: {}`, or a
+    bare `unavailable:`). With `warn-owner: true` you get a warning in your private chat naming
+    the role, why it was unavailable, and whose message it was (the chat, the message id, and a
+    link in a supergroup).
+  - when the refusal can't be sent: if the person blocked the bot, it is dropped, nothing more; if
+    their message is gone, it is sent again without the reply, starting with their @username (or
+    name); on Telegram's rate limit or a network error it is tried again with exponential
+    backoff (from a second, doubling, and never sooner than Telegram's `retry_after`), until it
+    is sent or the switchboard stops. Any other error is logged and the refusal dropped.
 - **The session holds the role itself:** it keeps the message, whatever `unavailable:` says.
 - **Decided on arrival:** triage decides as the message arrives; the switchboard takes a hand-off
   only within a minute of the message reaching the session. Nothing waits for a holder.
 - **What triage reads:** for a plain text message, the text, and, with `handoff:` set, the recent
-  conversation in that chat (read without marking forwards read). Media, forwarded messages and
+  conversation in that chat or topic: the messages of the last `history.within` (default 5
+  minutes), no more than `history.max` of them (default 10, the latest), read without marking
+  forwards read. It shows which session posted what. Media, forwarded messages and
   replies that need history are never answered by triage, but go through it for the hand-off
   alone: it judges from the text or caption, the media's description and the recent
   conversation, and a message that is part of ongoing work there (a picture sent while working on
@@ -84,7 +98,8 @@ telegram:
 - **Checks:** the switchboard takes a hand-off only from the session the message was routed to,
   only for a role in the bot's `handoff:`, and only while that session has not answered in the
   chat. Each role must be one the bot's `roles:` defines; otherwise the config does not load, as
-  for an unknown key in the long form or a long form without `takes`.
+  for an unknown key in the long form or in `history:`, a long form without `takes`, or a
+  `history.within` (a duration such as `90s`, `5m`, `1h`) or `history.max` (1 to 100) out of shape.
 
 ## Configuration
 
