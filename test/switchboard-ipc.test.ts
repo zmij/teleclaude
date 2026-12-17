@@ -11,6 +11,7 @@ import type { RoleDefinition } from "../src/shared/roles.js";
 import {
   type DraftRequest,
   frontDeskLimitWarning,
+  GoneTopicError,
   HANDOFF_WINDOW_MS,
   type IncomingMessage,
   type Messenger,
@@ -2319,6 +2320,13 @@ class FakeTopics implements SessionTopics {
   adopt(identity: string, threadId: number): void {
     this.topics.set(identity, threadId);
   }
+
+  async recreate(identity: string): Promise<number | undefined> {
+    const threadId = this.#next++;
+    this.topics.set(identity, threadId);
+    this.names.set(threadId, `remade ${identity}`);
+    return threadId;
+  }
 }
 
 /** The owner's own message in a thread of the owner's chat. */
@@ -2337,6 +2345,8 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
   let owner: FakeOwner;
   let topics: FakeTopics;
   let renames: [number | undefined, string][];
+  /** What renaming each topic fails with. */
+  let renameFails: Map<number, Error>;
   let server: SwitchboardServer;
   const open: SwitchboardConnection[] = [];
 
@@ -2378,12 +2388,17 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
     owner = new FakeOwner();
     topics = new FakeTopics();
     renames = [];
+    renameFails = new Map();
     server = new SwitchboardServer({
       messenger: owner,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === STRANGER || chatId === GROUP_CHAT,
       sessionTopics: topics,
       renameRunnerTopic: async (threadId, name) => {
+        const failure = renameFails.get(threadId);
+        if (failure !== undefined) {
+          throw failure;
+        }
         renames.push([threadId, name]);
       },
       topicStatusDelayMs: 10,
@@ -2511,6 +2526,44 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
     await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "beta 🔴"]));
     await server.deliverMessage(inThread("third", thread));
     expect(owner.all.filter((sent) => sent.text === offlineReply("beta"))).toHaveLength(2);
+  });
+
+  it("makes a session's topic the owner deleted again when it comes back", async () => {
+    await session("a");
+    const b = await session("b");
+    await attach("a", "alpha");
+    const beta = await attach("b", "beta");
+    await vi.waitFor(() => expect(topics.topics.size).toBe(2));
+    const thread = topics.known(beta) as number;
+    await ctl({ type: "detach", sessionId: "b" });
+    await vi.waitFor(() => expect(renames).toContainEqual([thread, "beta 🔴"]));
+    // The owner deletes the topic in Telegram.
+    renameFails.set(thread, new GoneTopicError(thread));
+    await attach("b", "beta", beta);
+    await vi.waitFor(() => expect(topics.known(beta)).not.toBe(thread));
+    const remade = topics.known(beta) as number;
+    await vi.waitFor(() => expect(renames.at(-1)).toEqual([remade, "beta 🟢"]));
+    await server.deliverMessage(inThread("in the new topic", remade));
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["in the new topic"]));
+    await ctl({ type: "send", sessionId: "b", text: "from beta" });
+    expect(owner.all.at(-1)).toEqual({ chatId: OWNER_CHAT, text: "from beta", threadId: remade });
+  });
+
+  it("makes no topic again when renaming fails for another reason", async () => {
+    await session("a");
+    await session("b");
+    await attach("a", "alpha");
+    const beta = await attach("b", "beta");
+    await vi.waitFor(() => expect(topics.topics.size).toBe(2));
+    const thread = topics.known(beta) as number;
+    await vi.waitFor(() => expect(renames).toContainEqual([thread, "beta 🟢"]));
+    renameFails.set(thread, new Error("Bad Request: not enough rights to manage topics"));
+    await ctl({ type: "detach", sessionId: "b" });
+    await attach("b", "beta", beta);
+    await ctl({ type: "detach", sessionId: "b" });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(topics.known(beta)).toBe(thread);
+    expect(topics.topics.size).toBe(2);
   });
 
   it("gives a second session with a taken name a free one (#231)", async () => {

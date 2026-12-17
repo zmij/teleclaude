@@ -664,7 +664,10 @@ export interface SwitchboardServerOptions {
    * Without it, the owner's chat is not split by session.
    */
   sessionTopics?: SessionTopics;
-  /** Renames a runner session's topic in the owner's chat (its coarse status). */
+  /**
+   * Renames a runner session's topic in the owner's chat (its coarse status);
+   * rejects with a {@link GoneTopicError} when Telegram says the topic is gone.
+   */
   renameRunnerTopic?: (threadId: number, name: string) => Promise<void>;
   /** Closes a runner session's topic in the owner's chat (a spawn the owner ended). */
   closeRunnerTopic?: (threadId: number) => Promise<void>;
@@ -953,6 +956,11 @@ export interface SessionTopics {
   /** Makes a thread (a runner session's) an identity's own topic. */
   adopt(identity: string, threadId: number): void;
   /**
+   * An identity's own topic that Telegram says is gone (the owner deleted it):
+   * made again, named after the session; undefined when it could not be.
+   */
+  recreate?(identity: string): Promise<number | undefined>;
+  /**
    * Whether a session other than this identity has its own topic in the
    * owner's chat: several sessions were attached at some time.
    */
@@ -1088,6 +1096,14 @@ export const TOPIC_STATUS_MARKS: Readonly<Record<TopicStatus, string>> = {
   offline: "🔴",
 };
 export const TOPIC_STATUS_DELAY_MS = 5_000;
+
+/** Telegram refused to rename a topic of the owner's chat because the topic is gone (deleted). */
+export class GoneTopicError extends Error {
+  constructor(readonly threadId: number) {
+    super(`topic ${threadId} of the owner's chat is gone`);
+    this.name = "GoneTopicError";
+  }
+}
 /** The longest topic name Telegram takes. */
 const TOPIC_NAME_LIMIT = 128;
 
@@ -1649,6 +1665,8 @@ export class SwitchboardServer {
   readonly #topicStatus = new Map<number, TopicStatusState>();
   /** Sessions' own topics in the owner's chat (#225), by identity, and whether each is online. */
   readonly #ownTopics = new Map<string, { threadId: number; name: string; online: boolean }>();
+  /** Sessions' own topics just made again after the owner deleted them, until a rename there works. */
+  readonly #remadeTopics = new Set<number>();
   /** Session names routes named that no session went by, each logged once: by lower case. */
   readonly #unknownTargets = new Map<string, string>();
   /** Identities whose topic got the "offline, held" reply since they went away. */
@@ -5504,12 +5522,67 @@ export class SwitchboardServer {
       rename(threadId, title).then(
         () => {
           current.shown = title;
+          this.#remadeTopics.delete(threadId);
         },
-        (error: unknown) =>
-          this.#log(`renaming the runner session's topic failed: ${(error as Error).message}`),
+        (error: unknown) => {
+          if (error instanceof GoneTopicError) {
+            void this.#remakeTopic(threadId);
+            return;
+          }
+          this.#log(`renaming the runner session's topic failed: ${(error as Error).message}`);
+        },
       );
     }, this.#options.topicStatusDelayMs ?? TOPIC_STATUS_DELAY_MS);
     current.timer.unref?.();
+  }
+
+  /**
+   * A session's own topic the owner deleted, found gone by a rename: made again
+   * and its state moved there, while the session is online and the topic is
+   * still its own (a sandbox's topic that moved to its creator is not). A
+   * remade topic found gone before any rename there worked is only logged.
+   */
+  async #remakeTopic(threadId: number): Promise<void> {
+    const topics = this.#options.sessionTopics;
+    const identity = topics?.identityOf(threadId);
+    const own = identity === undefined ? undefined : this.#ownTopics.get(identity);
+    if (
+      topics?.recreate === undefined ||
+      identity === undefined ||
+      own === undefined ||
+      !own.online ||
+      own.threadId !== threadId ||
+      topics.known(identity) !== threadId ||
+      this.#remadeTopics.has(threadId) ||
+      this.#closing
+    ) {
+      this.#log(`the topic ${threadId} of the owner's chat is gone; not made again`);
+      return;
+    }
+    let next: number | undefined;
+    try {
+      next = await topics.recreate(identity);
+    } catch (error) {
+      this.#log(`making the gone topic of ${identity} again failed: ${(error as Error).message}`);
+      return;
+    }
+    if (next === undefined || next === threadId || this.#ownTopics.get(identity) !== own) {
+      return;
+    }
+    this.#remadeTopics.add(next);
+    own.threadId = next;
+    const previous = this.#topicStatus.get(threadId);
+    if (previous?.timer !== undefined) {
+      clearTimeout(previous.timer);
+    }
+    this.#topicStatus.delete(threadId);
+    for (const [sessionId, runner] of this.#runners) {
+      if (runner.threadId === threadId && this.#identities.get(sessionId)?.id === identity) {
+        runner.threadId = next;
+      }
+    }
+    this.#log(`the topic of ${identity} in the owner's chat was gone; made again as ${next}`);
+    this.#setTopicStatus(next, own.name, previous?.wanted ?? "online");
   }
 
   #noteRunnerDraft(draftId: number, connection: ConnectionId): void {

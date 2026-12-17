@@ -184,6 +184,7 @@ import {
   type DraftRequest,
   type ForwardRequest,
   frontDeskLimitWarning,
+  GoneTopicError,
   type HistoryLookup,
   type IncomingMessage,
   NO_SESSION_REPLY,
@@ -213,6 +214,7 @@ import {
   type EphemeralSend,
   type InlineKeyboard,
   type InlineSender,
+  isGoneTopic,
   type MenuCommand,
   type PollingEnd,
   type ReactionUpdate,
@@ -733,6 +735,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     identityOf: (threadId) => dmTopics.sessionOf(threadId),
     status: () => dmTopics.thread(bot.ownerId, "status"),
     adopt: (identity, threadId) => dmTopics.adopt(identity, threadId),
+    recreate: (identity) => dmTopics.recreate(bot.ownerId, sessionRole(identity)),
     othersKnown: (identity) => dmTopics.hasOtherSession(identity),
   };
   const telegram = dmTopicPort(deps.telegram, dmThreads);
@@ -6398,11 +6401,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     runnerTopic: (name) => dmTopics.named(name),
     sessionTopics,
     renameRunnerTopic: async (threadId, name) => {
-      await telegram.callApi("editForumTopic", {
-        chat_id: bot.ownerId,
-        message_thread_id: threadId,
-        name,
-      });
+      try {
+        await telegram.callApi("editForumTopic", {
+          chat_id: bot.ownerId,
+          message_thread_id: threadId,
+          name,
+        });
+      } catch (error) {
+        throw isGoneTopic(error) ? new GoneTopicError(threadId) : error;
+      }
     },
     closeRunnerTopic: async (threadId) => {
       await telegram.callApi("closeForumTopic", {

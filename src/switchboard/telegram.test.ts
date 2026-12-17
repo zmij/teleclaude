@@ -10,6 +10,7 @@ import {
   clientOptions,
   customEmojiInfo,
   fileDownloadUrl,
+  isGoneTopic,
   isMissingThread,
   MAX_MESSAGE_LENGTH,
   PAYLOADLESS_METHODS,
@@ -67,6 +68,30 @@ describe("isMissingThread", () => {
   it("does not treat other failures as a missing thread", () => {
     expect(isMissingThread(badRequest("Bad Request: chat not found"))).toBe(false);
     expect(isMissingThread(new Error("message thread not found"))).toBe(false);
+  });
+});
+
+describe("isGoneTopic", () => {
+  const badRequest = (description: string, code = 400) =>
+    new GrammyError(
+      "Call to 'editForumTopic' failed!",
+      { ok: false, error_code: code, description },
+      "editForumTopic",
+      {},
+    );
+
+  it("recognises a rename of a topic that was deleted", () => {
+    expect(isGoneTopic(badRequest("Bad Request: TOPIC_ID_INVALID"))).toBe(true);
+    expect(isGoneTopic(badRequest("Bad Request: message thread not found"))).toBe(true);
+    expect(isGoneTopic(badRequest("Bad Request: TOPIC_DELETED"))).toBe(true);
+  });
+
+  it("does not take other refusals for a gone topic", () => {
+    expect(isGoneTopic(badRequest("Bad Request: TOPIC_NOT_MODIFIED"))).toBe(false);
+    expect(isGoneTopic(badRequest("Bad Request: TOPIC_CLOSED"))).toBe(false);
+    expect(isGoneTopic(badRequest("Bad Request: not enough rights to manage topics"))).toBe(false);
+    expect(isGoneTopic(badRequest("Too Many Requests: retry after 5", 429))).toBe(false);
+    expect(isGoneTopic(new Error("TOPIC_ID_INVALID"))).toBe(false);
   });
 });
 

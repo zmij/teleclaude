@@ -496,7 +496,9 @@ notices go there, never to General. A session's messages to the owner that name 
 its own topic. A detached session's topic gets 🔴, and 🟢 again on reattach; the owner's messages
 there are held (`held_messages`, schema 44, at most 100 per identity, pruned with the message
 retention and with the identity), the first of them gets one short reply saying so, and they are
-delivered when the session attaches again under that identity. A single session makes no topics
+delivered when the session attaches again under that identity. A session's topic the owner
+deleted is made again, under its name, the next time its mark changes while it is attached (a
+rename Telegram refuses as `TOPIC_ID_INVALID` or thread not found). A single session makes no topics
 of its own.
 
 **Every topic the switchboard makes gets a first message.** Telegram clients do not show a topic with
