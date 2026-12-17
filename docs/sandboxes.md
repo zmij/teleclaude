@@ -208,7 +208,9 @@ over ssh, `TELECLAUDE_SSH` (and `TELECLAUDE_SSH_COMMAND`) instead of the socket.
 client config the same is `remote: { socket: <path>, sandbox: <profile> }` or
 `remote: { ssh: <destination>, sandbox: <profile> }`. Such a client never starts or restarts the
 switchboard, names no paths (files go as contents), and attaches no session the runner didn't
-name.
+name. When the switchboard restarts, the sessions and the runner link again in either order; a
+session that comes back before its runner has named it again is told to attach once the runner
+has, so it needs no restart.
 
 ## Not yet
 

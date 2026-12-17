@@ -371,7 +371,9 @@ workspace: /workspace # a folder per creator under it
 - **The runner names the creator.** The profile's runner claims the profile on its link (the
   `sandbox-runner` request) and names each session and its creator before the harness starts,
   with a session id it chose (`--session-id`). A sandbox session attaches only under a name its
-  runner gave; the `TELECLAUDE_CREATOR` stopgap is gone.
+  runner gave; the `TELECLAUDE_CREATOR` stopgap is gone. After a switchboard restart the runner
+  names its sessions again as soon as it links; a session whose attach came first is refused,
+  remembered, and sent `attach-again` once its runner names it, and its plugin attaches again.
 - **A runner per creator.** A claim may name one creator of a `per: creator` profile
   (`teleclaude run --sandbox <profile> --creator <id>`, or `creator:` in the runner config): that
   runner is told of its creator alone, and names sessions and gets tokens for them alone. One

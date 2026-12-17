@@ -287,6 +287,8 @@ interface FanOutDelivery {
 
 type SessionEvent =
   | { type: "attached" }
+  /** A sandbox session whose attach was refused before its runner named it: it is named now. */
+  | { type: "attach-again" }
   /** A message from another of the bot's sessions (#225, step 11): a peer's data. */
   | ({
       type: "session-message";
@@ -7560,6 +7562,13 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
         // The bot gets the session's usage reading (#225, step 6).
         lastLimitsReport = "";
         void reportLimits($);
+      }
+      return;
+    case "attach-again":
+      // The attach after a switchboard restart came before this sandbox session's
+      // runner named it again, and was refused; the runner has named it now.
+      if (!state.attached && state.restarting !== true) {
+        void reattach($, bot);
       }
       return;
     case "detached":
