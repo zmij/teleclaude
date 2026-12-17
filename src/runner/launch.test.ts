@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Secret } from "../shared/config.js";
-import { type LaunchInput, launchArgs, launchSettings } from "./launch.js";
+import { type LaunchInput, launchArgs, launchSettings, modelOf } from "./launch.js";
 
 describe("launchArgs", () => {
   it("keeps the config's and the command line's arguments without a model of its own", () => {
@@ -17,6 +17,14 @@ describe("launchArgs", () => {
       configArgs: ["--add-dir", "/x", "--model", "sonnet"],
       extraArgs: ["--debug"],
     });
+  });
+});
+
+describe("modelOf", () => {
+  it("reads claude's --model, the last one winning", () => {
+    expect(modelOf(["--add-dir", "/x"])).toBeUndefined();
+    expect(modelOf(["--model", "opus", "--add-dir", "/x"])).toBe("opus");
+    expect(modelOf(["--model", "opus", "--model=haiku"])).toBe("haiku");
   });
 });
 

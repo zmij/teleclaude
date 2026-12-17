@@ -2208,6 +2208,12 @@ export const RUNNER_COMMANDS: readonly { command: string; description: string }[
   { command: "plugin", description: "Plugins and marketplaces (runner session)" },
   { command: "reload_plugins", description: "Reload the session's plugins (runner session)" },
   { command: "reload_skills", description: "Reload the session's skills (runner session)" },
+  { command: "model", description: "Show or switch the session's model (runner session)" },
+  {
+    command: "restart_session",
+    description: "Start the session's claude again, resumed (runner session)",
+  },
+  { command: "clear", description: "Start a new conversation in the session (runner session)" },
 ];
 
 /** A runner session's own command for the owner's menu (`runner-commands`). */

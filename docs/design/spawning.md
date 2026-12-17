@@ -5,7 +5,9 @@ the runner SDK and the GitHub runner part ([Runner extensions](runner-extensions
 the channel between extension parts, the choices exchange and the GitHub lists
 ([step 2](runner-extensions.md#step-2-as-built)), and `/spawn` as the pre-filled form, with
 continuing a folder's earlier conversation ([step 3](runner-extensions.md#step-3-as-built)).
-The cleanup commands (`/spawns`, `/spawn end`, `/spawn clean`, `/clear`) and the fair share of
+In a session's own topic, `/clear`, `/restart_session` and `/model` are built, with stopping
+and starting a session's claude inside the runner ([session control](headless-runner.md#session-control));
+the other cleanup commands (`/spawns`, `/spawn end`, `/spawn clean`) and the fair share of
 the streaming budget are designed, not built
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 here are the owner's, from the comments on #266. Builds on [the runner](headless-runner.md),
@@ -152,6 +154,15 @@ The owner can clear any runner session, spawned or not, from Telegram: `/clear` 
 topic. The session starts a fresh conversation and keeps its binding: the same identity, name,
 topic, roles and folder. The earlier conversation stays in the folder's history, so it can still be
 continued later ([Continuing a session](#continuing-a-session)).
+
+**As built:** `/clear` is the runner's command in the session's topic, at the end of the current
+turn: claude starts again without `--resume` (the state's session id dropped), what the owner sent
+meanwhile going to the new conversation. Beside it, `/restart_session` starts claude again
+`--resume`d, and `/model` switches the session's model, kept in its spawn record (`model`,
+`provider`), which is its config ([session control](headless-runner.md#session-control)). The runner
+can also stop a session's claude and start it again, `--resume`d: a stopped spawn is kept
+(`stopped` in its state file) and not started when the runner starts again, until it is started;
+its topic stays. Nothing in Telegram stops or starts one yet: the session dialogue will.
 
 ## Streaming
 

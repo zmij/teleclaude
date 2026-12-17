@@ -503,6 +503,48 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   doesn't fit is cut from the end, so the last `h_` commands go first, a backstop now that the list is curated (`runnerMenu` in
   `src/switchboard/app.ts`). They leave the menu with their runner.
 
+## Session control
+
+The owner controls a runner session's claude from its own topic, with the runner's commands
+(`src/runner/session-control.ts`; in `RUNNER_COMMANDS`, so the owner's menu lists them while a
+runner runs). Each waits for the end of the current turn (nothing runs and no question waits),
+says so when a turn runs ("at the end of the turn", as a switch of plans does), and holds the
+owner's messages meanwhile, so the next turn runs after the change.
+
+- **`/model`** without an argument shows the session's model (its launch's, else the one claude's
+  `system`/`init` reports) and the runner's models by provider (`catalog.list()`, after
+  `spawn.models`), a button per other model, sent silently as `/plans` is. `/model <name>`, or a
+  button, checks the choice with `catalog.choose` (the session's own provider first). A model of
+  the same provider goes in with the `set_model` control request
+  (`{"type":"control_request","request_id":…,"request":{"subtype":"set_model","model":…}}`):
+  Claude Code 2.1.341 answers it with a `control_response` (`success` with the model, or `error`
+  with the reason, `not_found` for a model it doesn't know) and its next `system`/`init` reports the
+  new model, the conversation going on (checked live). A change of provider (Anthropic and Codex),
+  or a `set_model` claude refuses, starts claude again on it, `--resume`d, with the provider's
+  environment ([launches](#launches)); the Codex proxy is never restarted for it, since the model
+  travels in each request. A session on custody plans that the config holds to Anthropic (its own
+  session, with `custody:`) is refused a Codex model.
+- **The model is kept** (the owner's decision: the config wins, and a change from Telegram is
+  written into it): a spawn's record (`model`, `provider`) is its config; the runner's own session's
+  is the runner config, where `model.name` (and `model.provider`, when it isn't the default or the
+  config names one) is written as `settings save` writes, comments and layout kept, a backup first,
+  read back and put back when it doesn't load (src/shared/config-edit.ts). The owner is told when it
+  can't be kept (no runner config: it holds until the runner restarts) or won't win at the next
+  start (a `--model` or `--codex` on the command line).
+- **`/restart_session`** starts claude again, `--resume`d: the same conversation in a new process.
+- **`/clear`** starts claude again without `--resume`: the state's session id is dropped and claude
+  starts a new conversation. The session keeps its name, identity, topic, roles and folder; what
+  the owner sent meanwhile goes to the new conversation.
+- **Stop and start** (internal for now; the switchboard's session dialogue drives them): a stop ends
+  the session's claude at the end of the turn and keeps it stopped (`stopped` in its state file),
+  across the runner's restarts too, for a spawn as for the runner's own session; the runner itself
+  stays up (it serves the spawns and the link), and the topic stays linked. The owner's messages
+  meanwhile wait, and the owner is told so. A start runs claude again, `--resume`d.
+  `/restart_session` on a stopped session starts it; `/clear` on one makes its start a new
+  conversation.
+
+Claude Code's own `/model` and `/clear` stay reachable as `/h_model` and `/h_clear`.
+
 ## Phases
 
 | Phase         | Contents                                                                                                                                                                                   |
