@@ -96,7 +96,7 @@ import {
   type SpawnResult,
   type SpawnSpec,
 } from "./spawn.js";
-import { SPAWN_QUERY_ID, type SpawnQueryEvent } from "./spawn-query.js";
+import { SPAWN_QUERY_ID, type SpawnControlEvent, type SpawnQueryEvent } from "./spawn-query.js";
 import { parseStickersAction, type StickersAction, type StickersOutcome } from "./stickers.js";
 import {
   MAX_TAG_OVERRIDES,
@@ -831,6 +831,11 @@ export type SessionEvent =
    * only to a runner's link, which answers with `spawn-query-answer` before the deadline.
    */
   | SpawnQueryEvent
+  /**
+   * The owner's control of one of a runner's sessions from `/sessions` (protocol 5): only to a
+   * runner's link, which answers with `spawn-query-answer` before the deadline.
+   */
+  | SpawnControlEvent
   /** On attach: the widgets in flight the session owns or takes over. */
   | WidgetsReportEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
@@ -1188,7 +1193,7 @@ type RequestKind =
       event: string;
       data: unknown;
     }
-  /** A runner's answer to a `spawn-query` event: only on the link it went to. */
+  /** A runner's answer to a `spawn-query` or `spawn-control` event: only on the link it went to. */
   | {
       id: number;
       type: "spawn-query-answer";

@@ -164,6 +164,32 @@ can also stop a session's claude and start it again, `--resume`d: a stopped spaw
 (`stopped` in its state file) and not started when the runner starts again, until it is started;
 its topic stays. Nothing in Telegram stops or starts one yet: the session dialogue will.
 
+## The owner's control
+
+The owner manages a runner's sessions, its own and its spawns, from one dialogue rather than typed
+subcommands: Model, Restart, Clear, Stop or Start, and End for a spawn.
+
+**As built (the runner's side):** the switchboard asks a runner over its link, in the choices
+exchange, behind spawn protocol 5 (a runner that declares less is told to be too old):
+
+- `spawn-query` with `{what: "spawns"}` lists the runner's sessions, its own first:
+  `{name, own?, lifetime, running, stopped?, busy?, model, provider, folder, label}` (`lifetime`
+  only for spawns; `running`: its claude runs now; `busy`: a turn runs). A recorded spawn that
+  couldn't start (a Codex one without the proxy) is listed as not running.
+- `spawn-control` `{name, action, model?}` (`action`: `end`, `stop`, `start`, `restart`, `clear`
+  or `model`) is answered on `spawn-query-answer` with `{ok, reason?, ended?}`.
+  - Stop, Start, Restart, Clear and Model go to the session's conversation, as `/restart_session`,
+    `/clear` and `/model` in its topic do ([Clearing a session](#clearing-a-session)): at the end
+    of the turn, said in its topic. A stopped session, the runner's own too, is kept but not
+    running (`stopped` in its state file), not started when the runner starts again until it is
+    started, and its topic stays open; the runner process stays up for the others and the link.
+    Start on a recorded spawn that couldn't start tries to start it again. A spawn's model is kept
+    in its record.
+  - End is for spawns only: the runner drops the spawn's record (persistent or transient), ends its
+    claude at once, removes its state file once it stopped, and keeps its folder (cleaning folders
+    up is a separate step). It answers with the spawn's id (`ended`), and the switchboard drops
+    whom the spawn was for (`spawn_work`) and closes the spawn's topic.
+
 ## Streaming
 
 Every spawned session gets its own topic in the owner's private chat, like any session, and every

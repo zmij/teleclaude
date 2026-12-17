@@ -481,6 +481,7 @@ describe("SwitchboardLink", () => {
           }
           return { kinds: [] };
         },
+        onSpawnControl: async (event) => ({ ok: true, did: event.control.action }),
       },
     );
     // Not linked yet: a call is no-head at once.
@@ -508,6 +509,12 @@ describe("SwitchboardLink", () => {
       query: { what: "resolve", extension: "github", kind: "worktree", option: "x" },
       deadline: 0,
     });
+    connection?.emit({
+      type: "spawn-control",
+      request: "q3",
+      control: { name: "fix", action: "stop" },
+      deadline: 0,
+    });
     await vi.waitFor(() =>
       expect(
         connection?.requests.filter(
@@ -524,6 +531,12 @@ describe("SwitchboardLink", () => {
         },
         { type: "spawn-query-answer", sessionId: "s1", request: "q1", answer: { kinds: [] } },
         { type: "spawn-query-answer", sessionId: "s1", request: "q2", error: "only options here" },
+        {
+          type: "spawn-query-answer",
+          sessionId: "s1",
+          request: "q3",
+          answer: { ok: true, did: "stop" },
+        },
       ]),
     );
     expect(heard).toEqual(["hi"]);

@@ -22,7 +22,7 @@ import type {
   SpawnLifetime,
   SpawnResult,
 } from "../shared/spawn.js";
-import type { SpawnQueryEvent } from "../shared/spawn-query.js";
+import type { SpawnControlEvent, SpawnQueryEvent } from "../shared/spawn-query.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import type { LimitsReading, OwnerMessage, TelegramOut } from "./conversion.js";
 import type { MenuEntry } from "./session-commands.js";
@@ -74,6 +74,9 @@ export const ATTACH_GRACE_MS = 60_000;
 /** Answers the spawn form's query: the answer, or rejects with why there is none. */
 export type SpawnQueryHandler = (event: SpawnQueryEvent) => Promise<unknown>;
 
+/** Does the owner's control of one of the runner's sessions: the answer, or rejects with why not. */
+export type SpawnControlHandler = (event: SpawnControlEvent) => Promise<unknown>;
+
 /** Starts a spawned session; resolves with what started, rejects with why nothing did. */
 export type SpawnHandler = (event: SpawnEvent) => Promise<Omit<SpawnResult, "runner">>;
 
@@ -100,6 +103,7 @@ export class SwitchboardLink implements TelegramOut {
   readonly #onPartCall: ((event: PartCallEvent) => Promise<ChannelAnswer>) | undefined;
   readonly #onPartEvent: ((event: PartEventEvent) => void) | undefined;
   readonly #onSpawnQuery: SpawnQueryHandler | undefined;
+  readonly #onSpawnControl: SpawnControlHandler | undefined;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits: LimitsReading | undefined;
@@ -148,6 +152,8 @@ export class SwitchboardLink implements TelegramOut {
       onPartEvent?: (event: PartEventEvent) => void;
       /** The spawn form asks (the choices exchange). */
       onSpawnQuery?: SpawnQueryHandler;
+      /** The owner's `/sessions` dialogue controls one of the runner's sessions. */
+      onSpawnControl?: SpawnControlHandler;
     },
   ) {
     this.#deps = deps;
@@ -167,6 +173,7 @@ export class SwitchboardLink implements TelegramOut {
     this.#onPartCall = options.onPartCall;
     this.#onPartEvent = options.onPartEvent;
     this.#onSpawnQuery = options.onSpawnQuery;
+    this.#onSpawnControl = options.onSpawnControl;
   }
 
   /**
@@ -239,18 +246,31 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
-  /** Answers the spawn form's query on the connection it came on. */
+  /** Answers the spawn form's query (or the owner's control) on the connection it came on. */
   async #spawnQuery(
     connection: LinkConnection,
     sessionId: string,
-    event: SpawnQueryEvent,
+    event: SpawnQueryEvent | SpawnControlEvent,
   ): Promise<void> {
     let answer: { answer: unknown } | { error: string };
-    if (this.#onSpawnQuery === undefined) {
-      answer = { error: "this runner answers no spawn queries" };
+    const handle =
+      event.type === "spawn-query"
+        ? this.#onSpawnQuery === undefined
+          ? undefined
+          : () => (this.#onSpawnQuery as SpawnQueryHandler)(event)
+        : this.#onSpawnControl === undefined
+          ? undefined
+          : () => (this.#onSpawnControl as SpawnControlHandler)(event);
+    if (handle === undefined) {
+      answer = {
+        error:
+          event.type === "spawn-query"
+            ? "this runner answers no spawn queries"
+            : "this runner takes no control of its sessions",
+      };
     } else {
       try {
-        answer = { answer: await this.#onSpawnQuery(event) };
+        answer = { answer: await handle() };
       } catch (error) {
         answer = { error: (error as Error).message.slice(0, 1000) || "the query failed" };
       }
@@ -396,7 +416,10 @@ export class SwitchboardLink implements TelegramOut {
             void this.#partCall(connection, sessionId, event);
           } else if (event.type === "part-event") {
             this.#onPartEvent?.(event);
-          } else if (event.type === "spawn-query" && connection !== undefined) {
+          } else if (
+            (event.type === "spawn-query" || event.type === "spawn-control") &&
+            connection !== undefined
+          ) {
             void this.#spawnQuery(connection, sessionId, event);
           }
         });

@@ -224,3 +224,65 @@ describe("SpawnQueries", () => {
     ]);
   });
 });
+
+describe("SpawnQueries for the /sessions dialogue", () => {
+  it("tells a runner older than protocol 5 that it is too old, without asking it", async () => {
+    const written: unknown[] = [];
+    const queries = new SpawnQueries({ write: (_connection, event) => written.push(event) });
+    const old = link(1, "old", { spawnProtocol: 4 });
+    await expect(queries.spawns(old)).rejects.toThrow(/too old/);
+    await expect(queries.control(old, { name: "x", action: "stop" })).rejects.toThrow(/too old/);
+    expect(written).toEqual([]);
+  });
+
+  it("lists a runner's sessions and carries a control as a spawn-control event", async () => {
+    const written: { connection: number; event: unknown }[] = [];
+    const queries: SpawnQueries = new SpawnQueries({
+      write: (connection, event) => {
+        written.push({ connection, event });
+        const answer =
+          event.type === "spawn-query"
+            ? {
+                sessions: [
+                  { name: "main", own: true, running: true, provider: "anthropic", folder: "/w" },
+                  {
+                    name: "fix",
+                    lifetime: "transient",
+                    running: false,
+                    stopped: true,
+                    model: "sonnet",
+                    provider: "anthropic",
+                    folder: "/w/spawns/fix",
+                  },
+                ],
+              }
+            : { ok: true, ended: "abcdefgh12" };
+        queries.answer(connection, event.request, { answer });
+      },
+    });
+    const runner = link(2, "front", { spawnProtocol: 5 });
+    const sessions = await queries.spawns(runner);
+    expect(sessions.map((entry) => [entry.name, entry.own, entry.stopped])).toEqual([
+      ["main", true, undefined],
+      ["fix", undefined, true],
+    ]);
+    expect(await queries.control(runner, { name: "fix", action: "end" })).toEqual({
+      ok: true,
+      ended: "abcdefgh12",
+    });
+    expect(written[1]).toMatchObject({
+      connection: 2,
+      event: { type: "spawn-control", control: { name: "fix", action: "end" } },
+    });
+  });
+
+  it("refuses an answer that is not a control's", async () => {
+    const queries: SpawnQueries = new SpawnQueries({
+      write: (connection, event) =>
+        queries.answer(connection, event.request, { answer: { ok: "yes" } }),
+    });
+    await expect(
+      queries.control(link(1, "front", { spawnProtocol: 5 }), { name: "x", action: "stop" }),
+    ).rejects.toThrow(/ok must be a boolean/);
+  });
+});

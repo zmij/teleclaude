@@ -17,7 +17,9 @@ import {
   type ProviderModels,
   parseProviderModels,
   SPAWN_EXTENSION,
+  SPAWN_ID,
   SPAWN_LIFETIMES,
+  SPAWN_MODEL,
   type SpawnLifetime,
 } from "./spawn.js";
 
@@ -37,6 +39,8 @@ export const MAX_FOLDER_OPTIONS = 12;
 /** What the form asks. */
 export type SpawnQuery =
   | { what: "options" }
+  /** The runner's sessions: its own and its spawns (protocol 5; the `/sessions` dialogue). */
+  | { what: "spawns" }
   /** A folder's earlier conversations, the most recent first (protocol 4). */
   | { what: "sessions"; folder: string; offset: number; limit: number }
   | {
@@ -148,12 +152,15 @@ export function parseSpawnQuery(value: unknown): SpawnQuery {
   if (query.what === "options") {
     return { what: "options" };
   }
+  if (query.what === "spawns") {
+    return { what: "spawns" };
+  }
   if (query.what === "sessions") {
     const { offset, limit } = pageBounds(query);
     return { what: "sessions", folder: absolute(query.folder, "query.folder"), offset, limit };
   }
   if (query.what !== "list" && query.what !== "resolve") {
-    throw new Error("query.what must be options, sessions, list or resolve");
+    throw new Error("query.what must be options, spawns, sessions, list or resolve");
   }
   const { extension, kind, option } = query;
   if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -343,4 +350,135 @@ export function parseResolved(value: unknown): Resolved | { error: string } {
 /** Text clipped to a bound, for a runner making its answer fit. */
 export function clip(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+}
+
+/** The longest session name a `spawns` answer or a control names (a runner's own may be any). */
+export const MAX_SESSION_NAME = 128;
+
+/**
+ * One of a runner's sessions, as a `spawns` answer lists it (docs/design/spawning.md#the-owners-control):
+ * its own session (`own`) or a spawn.
+ */
+export interface SpawnEntry {
+  name: string;
+  /** The runner's own session. */
+  own?: true;
+  /** A spawn's lifetime; absent for the runner's own session. */
+  lifetime?: SpawnLifetime;
+  /** Its claude runs now. */
+  running: boolean;
+  /** The owner stopped it: kept, not running, until started. */
+  stopped?: true;
+  /** A turn runs. */
+  busy?: true;
+  /** The model it runs (or its next launch takes), when known. */
+  model?: string;
+  /** Who answers it: anthropic, or codex through the proxy. */
+  provider: string;
+  /** Its folder: absolute, on the runner's host; shown, never used here. */
+  folder: string;
+  /** What its folder provider calls the folder ("worktree on feat/292"). */
+  label?: string;
+}
+
+/** A `spawns` answer, checked. */
+export function parseSpawnEntries(value: unknown): SpawnEntry[] {
+  const answer = record(value, "the sessions");
+  if (!Array.isArray(answer.sessions)) {
+    throw new Error("sessions must be a list");
+  }
+  return answer.sessions.map((item): SpawnEntry => {
+    const entry = record(item, "sessions[]");
+    const lifetime = entry.lifetime;
+    if (lifetime !== undefined && !(SPAWN_LIFETIMES as readonly unknown[]).includes(lifetime)) {
+      throw new Error(`sessions[].lifetime must be one of ${SPAWN_LIFETIMES.join(", ")}`);
+    }
+    if (typeof entry.running !== "boolean") {
+      throw new Error("sessions[].running must be a boolean");
+    }
+    const model = text(entry.model, "sessions[].model", 100, true);
+    const label = text(entry.label, "sessions[].label", MAX_CHOICE_TEXT, true);
+    return {
+      name: required(entry.name, "sessions[].name", MAX_SESSION_NAME),
+      ...(entry.own === true && { own: true as const }),
+      ...(lifetime !== undefined && { lifetime: lifetime as SpawnLifetime }),
+      running: entry.running,
+      ...(entry.stopped === true && { stopped: true as const }),
+      ...(entry.busy === true && { busy: true as const }),
+      ...(model !== undefined && { model }),
+      provider: required(entry.provider, "sessions[].provider", 32),
+      folder: absolute(entry.folder, "sessions[].folder"),
+      ...(label !== undefined && { label }),
+    };
+  });
+}
+
+/** What the owner can do to a runner's session from the `/sessions` dialogue. */
+export const SPAWN_CONTROL_ACTIONS = ["end", "stop", "start", "restart", "clear", "model"] as const;
+export type SpawnControlAction = (typeof SPAWN_CONTROL_ACTIONS)[number];
+
+/** The owner's control of one of a runner's sessions (protocol 5). */
+export interface SpawnControl {
+  /** The session's name: the runner's own, or a spawn's. */
+  name: string;
+  action: SpawnControlAction;
+  /** The model to switch to (`model` only). */
+  model?: string;
+}
+
+/** The switchboard → runner event; answered with `spawn-query-answer`, as the queries are. */
+export interface SpawnControlEvent {
+  type: "spawn-control";
+  request: string;
+  control: SpawnControl;
+  /** When an answer is refused (ms since epoch). */
+  deadline: number;
+}
+
+/** What the runner did: `ended` is the id of the spawn an `end` ended, when it had one. */
+export interface SpawnControlAnswer {
+  ok: boolean;
+  reason?: string;
+  ended?: string;
+}
+
+/** A control off the wire (the runner checks what the switchboard sends). */
+export function parseSpawnControl(value: unknown): SpawnControl {
+  const control = record(value, "control");
+  const name = required(control.name, "control.name", MAX_SESSION_NAME);
+  if (name.trim() === "") {
+    throw new Error("control.name must name a session");
+  }
+  const action = control.action;
+  if (!(SPAWN_CONTROL_ACTIONS as readonly unknown[]).includes(action)) {
+    throw new Error(`control.action must be one of ${SPAWN_CONTROL_ACTIONS.join(", ")}`);
+  }
+  if (action === "model") {
+    if (typeof control.model !== "string" || !SPAWN_MODEL.test(control.model)) {
+      throw new Error("control.model must be a model's name");
+    }
+    return { name, action, model: control.model };
+  }
+  if (control.model !== undefined) {
+    throw new Error("control.model goes only with the model action");
+  }
+  return { name, action: action as SpawnControlAction };
+}
+
+/** A control's answer, checked. */
+export function parseSpawnControlAnswer(value: unknown): SpawnControlAnswer {
+  const answer = record(value, "the answer");
+  if (typeof answer.ok !== "boolean") {
+    throw new Error("ok must be a boolean");
+  }
+  const reason = text(answer.reason, "reason", MAX_CHOICE_TEXT, true);
+  const ended = answer.ended;
+  if (ended !== undefined && (typeof ended !== "string" || !SPAWN_ID.test(ended))) {
+    throw new Error("ended must be a spawn's id");
+  }
+  return {
+    ok: answer.ok,
+    ...(reason !== undefined && { reason }),
+    ...(ended !== undefined && { ended: ended as string }),
+  };
 }
