@@ -250,6 +250,11 @@ export const BOT_COMMANDS = {
       "Runtime settings over the config: /settings, /settings save to write them into it",
     ownerOnly: true,
   },
+  // Not /reload: Telegram reads `/reload-plugins` (a runner's) as /reload.
+  reload_config: {
+    description: "Read the bot's config again: what took effect, what needs a restart",
+    ownerOnly: true,
+  },
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 } as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 

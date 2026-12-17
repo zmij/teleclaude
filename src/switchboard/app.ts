@@ -2577,6 +2577,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       build: { label: buildLabel(build), uptimeMs: now() - startedAt },
       botId: identity.id,
       budgetAlertConfigured: () => budgetAlertConfigured,
+      reloadConfig: () => reloader.reload(),
       settings: {
         describe: () => deps.telegram.describeBot(),
         set: (settings) => deps.telegram.setMySettings(settings),
