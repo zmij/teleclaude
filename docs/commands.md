@@ -367,6 +367,35 @@ fails. People's words in such a notice are still people's words.
 await tc.owner.send(`/mycommand failed: ${error.message}`, { topic: "Errors" });
 ```
 
+### Restarting and reloading
+
+Two calls are for runs by the bot's owner only (a run for anyone else fails):
+
+- `reloadConfig()`: reads the bot's config again, as `/teleclaude reload` does
+  ([Configuration](configuration.md#reloading-the-config)). It answers `{unchanged, applied,
+  restart}`: the config keys applied live, and what still needs a restart. An invalid config is
+  refused (the call fails with the parser's reason) and the old one stays.
+- `restart({reason, text, format, message, data})`: restarts the switchboard and reports back after
+  it. `message` (one the bot sent in this chat) is edited to `text` followed by "✅ Restarted ✓
+  (teleclaude <version>)"; `data` (JSON, up to 16 KiB) comes back to the command in a run of kind
+  `restarted` (`tc.invocation.restarted`: `{data, version, reason, message}`), handled by the
+  `restarted` handler. When neither happens, a plain "Restarted" message goes to the chat. A
+  restart that doesn't come back within 15 minutes leaves nothing behind. The call itself gets no
+  answer when it works: the run is stopped with the switchboard.
+
+```js
+const { applied, restart } = await tc.reloadConfig();
+if (restart.length > 0) {
+  const [sent] = (await tc.send("Restarting to load the new settings…")).messages;
+  await tc.restart({
+    reason: restart.join("; "),
+    text: "Settings",
+    message: sent,
+    data: { step: 2 },
+  });
+}
+```
+
 ## Choosing a role's holder
 
 A [role](configuration.md#roles) with `dispatch: pick` and `pick: { route: deterministic }` names
@@ -584,7 +613,8 @@ can be written in any language:
    Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `storage`, `history`, `stickers`,
    `chatAction` (`{action, durationMs}` or `{stop: true}`), `log`, `inline`
    (`{op: "answer", results, cacheTime, nextOffset}`), `pick` (`{holder}`, pick runs only) and
-   `dialog` (`{op: "start", state, timeout}`, `{op: "set", state}` or `{op: "end"}`);
+   `dialog` (`{op: "start", state, timeout}`, `{op: "set", state}` or `{op: "end"}`), `restart`
+   and `reloadConfig` (owner's runs only);
    `owner.send` is `send` with
    `to: "owner"`. Their arguments are the SDK's, with the message id as `message` (`messages` for
    several) and the storage operation as `op`.

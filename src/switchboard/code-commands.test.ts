@@ -338,6 +338,48 @@ describe("CodeCommands", () => {
     expect(sent[0]?.text).toContain("no Claude session");
   });
 
+  it("restarts and reloads for the owner's runs only, keeping the restart's notice", async () => {
+    const restarts: { command: string; reason: string; notice: unknown }[] = [];
+    commands = new CodeCommands({
+      host: {
+        ...host(),
+        restart: async (command, reason, notice) => {
+          restarts.push({ command, reason, notice });
+        },
+        reloadConfig: async () => ({ unchanged: true, applied: [], restart: [] }),
+      },
+      storage: store.apps,
+      ownerId: OWNER,
+      stateRoot: path.join(dir, "state"),
+      events: new Logger({ level: "error", sinks: [] }),
+      now: () => now,
+    });
+    const command = await spec(`
+      const reloaded = await call("reloadConfig");
+      const restarted = await call("restart", { reason: "new settings", message: 55, text: "<b>Set</b>", data: { step: 2 } });
+      await call("send", { text: JSON.stringify([reloaded.ok ? reloaded.result : reloaded.error, restarted.ok ? "ok" : restarted.error]) });
+    `);
+    await commands.run("settings", command, call(), target());
+    expect(JSON.parse(sent[0]?.text ?? "")).toEqual([
+      "reloadConfig is only for runs by the bot's owner",
+      "restart is only for runs by the bot's owner",
+    ]);
+    expect(restarts).toEqual([]);
+    await commands.run("settings", command, call(OWNER), target(OWNER));
+    expect(JSON.parse(sent[1]?.text ?? "")).toEqual([
+      { unchanged: true, applied: [], restart: [] },
+      "ok",
+    ]);
+    expect(restarts).toEqual([
+      {
+        command: "settings",
+        reason: "new settings",
+        // Plain text by default: escaped for the HTML edit.
+        notice: { chatId: CHAT, messageId: 55, html: "&lt;b&gt;Set&lt;/b&gt;", data: { step: 2 } },
+      },
+    ]);
+  });
+
   it("keeps sticker calls to the run's chat", async () => {
     const command = await spec(`
       const elsewhere = await call("stickers", { kind: "pack", op: "send", name: "cats", position: 0, chatId: 1 });

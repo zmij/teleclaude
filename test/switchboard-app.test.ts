@@ -9731,6 +9731,148 @@ lines.on("line", async (line) => {
     });
   });
 
+  describe("a restart that reports back, and a config reload", () => {
+    /** A switchboard with the extension `notes`, which hands its sdk out; restarts are fakes. */
+    async function withNotes(
+      section: unknown = {},
+      more: Partial<Parameters<typeof startSwitchboard>[0]> = {},
+    ) {
+      await switchboard.stop();
+      const seen: { sdk?: ExtensionSdk; restarted: unknown[]; changed: unknown[] } = {
+        restarted: [],
+        changed: [],
+      };
+      const restarts: string[] = [];
+      switchboard = await startSwitchboard({
+        bot: { ...bot, extensions: [{ name: "notes", value: section, where: "test" }] },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        extensionDataDir: path.join(dir, "ext-notes"),
+        // A restart stops nothing here: the test stops and starts the switchboard itself.
+        restartBot: async () => {
+          restarts.push("restart");
+        },
+        loadExtension: async (name) =>
+          name === "notes"
+            ? {
+                name: "notes",
+                activate: (sdk) => {
+                  seen.sdk = sdk;
+                  sdk.bot.onRestarted((restarted) => {
+                    seen.restarted.push(restarted);
+                  });
+                  sdk.onConfigChanged((config) => {
+                    seen.changed.push(config);
+                    return undefined;
+                  });
+                },
+              }
+            : undefined,
+        ...more,
+      });
+      return { seen, restarts };
+    }
+
+    it("records the notice, then edits the message and tells the extension once it is back", async () => {
+      const first = await withNotes();
+      await first.seen.sdk?.bot.restart("load something", {
+        messageId: 4242,
+        html: "<b>Settings</b>",
+        data: { step: 2 },
+      });
+      expect(first.restarts).toEqual(["restart"]);
+      expect(store.restartNotes.list()).toMatchObject([
+        { requester: { kind: "extension", name: "notes" }, chatId: OWNER, messageId: 4242 },
+      ]);
+      // The simulated restart: a new switchboard on the same store.
+      const second = await withNotes();
+      await vi.waitFor(() =>
+        expect(second.seen.restarted).toEqual([
+          {
+            data: { step: 2 },
+            version: expect.any(String),
+            reason: "load something",
+            chatId: OWNER,
+            messageId: 4242,
+          },
+        ]),
+      );
+      const edit = telegram.apiCalls.find(
+        (call) => call.method === "editMessageText" && call.params.message_id === 4242,
+      );
+      expect(String(edit?.params.text)).toMatch(/^Settings\n\n✅ Restarted ✓ \(teleclaude .+\)$/);
+      expect(store.restartNotes.list()).toEqual([]);
+    });
+
+    it("says Restarted where it was asked when the extension is gone after the restart", async () => {
+      const first = await withNotes();
+      await first.seen.sdk?.bot.restart("bye", { data: { x: 1 } });
+      await switchboard.stop();
+      switchboard = await startSwitchboard({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+      await vi.waitFor(() =>
+        expect(
+          telegram.sent.find((sent) => sent.chatId === OWNER && sent.text.startsWith("Restarted")),
+        ).toBeDefined(),
+      );
+    });
+
+    it("reloads the config on the owner's request: the extension takes its new section", async () => {
+      const { seen } = await withNotes(
+        { level: 1 },
+        {
+          reloadBotConfig: async () => ({
+            ...bot,
+            quietNotices: !bot.quietNotices,
+            extensions: [{ name: "notes", value: { level: 2 }, where: "test" }],
+          }),
+        },
+      );
+      await attachedSession("s1");
+      const answer = await request({ type: "reload-config", sessionId: "s1" });
+      expect(answer.reload).toEqual({
+        unchanged: false,
+        applied: ["extensions.notes"],
+        restart: ["quiet-notices"],
+      });
+      expect(seen.changed).toEqual([{ level: 2 }]);
+      expect(seen.sdk?.config).toEqual({ level: 2 });
+      // From the extension too, with the same answer (nothing new applied).
+      expect(await seen.sdk?.bot.reloadConfig()).toEqual({
+        unchanged: false,
+        applied: [],
+        restart: ["quiet-notices"],
+      });
+    });
+
+    it("refuses a config that doesn't load, keeping the running one", async () => {
+      const { seen } = await withNotes(
+        { level: 1 },
+        {
+          reloadBotConfig: async () => {
+            throw new Error("config.yaml: telegram.test_bot.owner-id must be a number");
+          },
+        },
+      );
+      await attachedSession("s1");
+      await expect(request({ type: "reload-config", sessionId: "s1" })).rejects.toThrow(
+        /owner-id must be a number/,
+      );
+      expect(seen.sdk?.config).toEqual({ level: 1 });
+    });
+  });
+
   describe("a document an extension takes from the owner (a GitHub App's key)", () => {
     it("is deleted from Telegram, never stored and never reaches a session", async () => {
       await switchboard.stop();

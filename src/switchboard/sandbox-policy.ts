@@ -141,6 +141,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   // Owner-level and admin, whatever share.trusted says.
   shutdown: refuse(`shutdown ${OWNER_ONLY}`),
   "resume-polling": refuse(`resume-polling ${OWNER_ONLY}`),
+  "reload-config": refuse(`reload-config ${OWNER_ONLY}`),
   admin: refuse(`admin ${OWNER_ONLY}`),
   access: refuse(`access ${OWNER_ONLY}`),
   bots: refuse(`bots ${OWNER_ONLY}`),

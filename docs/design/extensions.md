@@ -200,6 +200,35 @@ An extension reads its own section of the bot config through the SDK, and it val
 itself. The switchboard hands over the section and reports the extension's errors, so a bad section
 shows up the way a bad bot config does ([Configuration](../configuration.md#the-config-file)).
 
+When the bot's config is reloaded while the switchboard runs
+([Configuration](../configuration.md#reloading-the-config)), an extension whose section changed
+is told through `onConfigChanged(handler)`: the handler gets the newly parsed section and applies
+what it can. It answers with `{restart: [...]}` for what it can only take at a restart (each a
+short reason), or nothing when all of it applied. Before any part applies anything, each changed
+section is parsed again: one that doesn't parse refuses the whole reload, and the old config stays.
+An extension without a handler, or one turned on or off, needs a restart. `sdk.config` is always
+the latest section. An extension asks for a reload itself with `bot.reloadConfig()`, for example
+after writing its own section; it answers what was applied (`applied`, the config keys) and what
+still needs a restart (`restart`), and the extension can then offer the restart below.
+
+### A restart that reports back
+
+`bot.restart(reason, notice)` restarts the switchboard, as `/teleclaude restart` does, and reports
+back after it. The core records the notice in the bot's store before it stops the switchboard; the
+new switchboard, once it has started and loaded its extensions, delivers it:
+
+- `notice.messageId` (with `chatId` and `threadId`): that message, which the bot sent, is edited to
+  `notice.html` followed by "✅ Restarted ✓ (teleclaude <version>)".
+- `bot.onRestarted(handler)`: the extension that asked is called with `{data, version, reason,
+  chatId, threadId, messageId}`, `data` being the JSON it passed in `notice.data` (up to 16 KiB).
+- When the message couldn't be edited and no handler ran (the extension is gone, say), a plain
+  "Restarted (teleclaude <version>)." goes to `chatId` (the owner's chat by default).
+
+A note is delivered once, and expires 15 minutes after it was made: a restart that failed or never
+came back leaves nothing behind for a later one. A form's action asks for the same with
+`c.restart(reason, html, data)`: its message shows "Restarting the switchboard…" and then the
+restarted line. Command programs have it as `tc.restart` ([Commands](../commands.md#restarting-and-reloading)).
+
 ### Health and status
 
 An extension reports its **health** (whether it works) and its **status** (lines worth showing). The
@@ -254,8 +283,10 @@ How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as 
    (`telegram.ownerFile`), and a document taken from the owner (`telegram.takeOwnerDocument`: the
    switchboard deletes the owner's message at once, never stores it and never routes it to a session).
    The [`/github_app` form](github-app-form.md) added forms on the switchboard's form engine
-   (`forms.register`, as `/spawn` is), the bot's live apps (`apps.list`) and the owner's restart
-   (`bot.restart`, for a button the owner pressed).
+   (`forms.register`, as `/spawn` is), the bot's live apps (`apps.list`), the owner's restart
+   (`bot.restart`, for a button the owner pressed, which [reports back](#a-restart-that-reports-back))
+   and the core's config reload (`bot.reloadConfig`, `onConfigChanged`), so a new App is loaded
+   without a restart.
 3. **Tokens for sessions.** An extension tool mints a short-lived installation token for the session
    that calls it, so a session can push and call the API without keys of its own, for example a
    session on another host over the SSH relay. The token covers the bot's repositories and

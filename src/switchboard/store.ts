@@ -45,6 +45,7 @@ import { handoffPath, writeHandoff } from "./handoff.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { PRIVATE_CHATS_BACKFILL, PRIVATE_CHATS_SCHEMA, PrivateChatStore } from "./private-chats.js";
+import { RESTART_NOTES_SCHEMA, RestartNoteStore } from "./restart-notes.js";
 import {
   type Access,
   isEphemeral,
@@ -112,7 +113,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 58;
+const SCHEMA_VERSION = 59;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -753,6 +754,8 @@ export class MessageStore {
   readonly dialogs: DialogStore;
   /** The people who opened their private chat with the bot (sandboxes' creators). */
   readonly privateChats: PrivateChatStore;
+  /** The notes of restarts asked for, until the next switchboard delivers them. */
+  readonly restartNotes: RestartNoteStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -783,6 +786,7 @@ export class MessageStore {
     this.budgetAlerts = new BudgetAlertStore(db);
     this.dialogs = new DialogStore(db);
     this.privateChats = new PrivateChatStore(db);
+    this.restartNotes = new RestartNoteStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -878,6 +882,11 @@ export class MessageStore {
       // messages kept so far.
       db.exec(PRIVATE_CHATS_SCHEMA);
       db.exec(PRIVATE_CHATS_BACKFILL);
+    }
+    if (version < 59) {
+      // 58 → 59: the notes of restarts asked for, delivered by the next switchboard
+      // (restart-notes.ts).
+      db.exec(RESTART_NOTES_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

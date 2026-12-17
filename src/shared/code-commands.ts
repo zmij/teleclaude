@@ -120,7 +120,8 @@ export interface DialogInvocation {
  * `pick` role's work to route (`pick`, answered with the `pick` call), a
  * person's plain text taken by the command's open dialog (`dialog-message`),
  * or the end of a dialog the command did not ask for
- * (`dialog-end`).
+ * (`dialog-end`), or the switchboard back after a restart the command asked
+ * for (`restarted`, with the data it handed over).
  */
 export type InvocationKind =
   | "command"
@@ -129,7 +130,8 @@ export type InvocationKind =
   | "inline-chosen"
   | "pick"
   | "dialog-message"
-  | "dialog-end";
+  | "dialog-end"
+  | "restarted";
 
 /**
  * The work a `pick` role's chooser routes: a message (its text and sender are
@@ -207,8 +209,20 @@ export interface Invocation {
   edited?: true;
   /** The command's open dialog in this chat, topic and person's (docs/design/dialogs.md). */
   dialog?: DialogInvocation;
+  /** kind restarted: the restart the command asked for is done. */
+  restarted?: RestartedInvocation;
   /** A folder the command may keep files in (created for it, kept across runs). */
   stateDir: string;
+}
+
+/** A `restarted` run's restart: the data the command handed over, and the new build. */
+export interface RestartedInvocation {
+  data?: unknown;
+  /** The new switchboard's build, e.g. `0.1.70 (abc123)`. */
+  version: string;
+  reason: string;
+  /** The message the switchboard edited to "Restarted ✓", when the restart named one. */
+  message?: number;
 }
 
 /** The calls a handler may make, by name. */
@@ -227,6 +241,8 @@ export const WIRE_CALLS = [
   "inline",
   "pick",
   "dialog",
+  "restart",
+  "reloadConfig",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];
 

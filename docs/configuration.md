@@ -346,6 +346,29 @@ telemetry: # optional: the switchboard's OpenTelemetry files (never sent anywher
   traces: false # write spans to <bot>.traces.jsonl
 ```
 
+### Reloading the config
+
+`/teleclaude reload` (the owner's sessions only) reads `config.yaml` and the bot's settings file
+again, through the same parser and checks as at startup. A config that doesn't parse is refused
+with the reason, and the switchboard keeps the one it has. Otherwise what can change live is
+applied, and the answer says which keys were applied and which still need a restart
+(`/teleclaude restart`). Extensions and command programs ask for the same through their SDKs
+(`bot.reloadConfig()`, `tc.reloadConfig()`).
+
+A reload picks up:
+
+- **Extensions' sections** (`extensions.<name>`), when the extension takes changes live: the GitHub
+  extension takes new Apps, repositories, token settings and the webhook secret, but turning its
+  access on or off, or its user sign-in, needs a restart. An extension turned on or off needs a
+  restart.
+- **Creators and sandboxes**, when the profiles stay the same ones with the same sockets: a
+  profile's or creator's `github-app`, `repos` and other settings apply to the next request.
+  Profiles added, removed or moved, or sandboxes turned on or off, need a restart.
+
+Everything else (the token, roles, commands, groups, watches, the switchboard's own settings and
+so on) is reported as needing a restart. A change that needs one stays reported by later reloads
+until the switchboard restarts.
+
 ## People without access
 
 ```yaml

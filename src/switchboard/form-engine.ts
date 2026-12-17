@@ -175,6 +175,14 @@ export interface FormContext<S> {
   cancel(): void;
   /** Ends the form: its message becomes this (HTML), without buttons. */
   finish(html: string): void;
+  /**
+   * Ends the form and restarts the switchboard, reporting back
+   * (docs/design/extensions.md#a-restart-that-reports-back): the message
+   * becomes `html` with a "Restarting…" line, and once the switchboard is back,
+   * `html` with "Restarted ✓" and the new version. `data` goes to the form's
+   * extension's `onRestarted`. A restart that can't start says why in the message.
+   */
+  restart(reason: string, html: string, data?: unknown): void;
   /** Runs a step later, in turn with the presses (a late answer): the view is shown again after it. */
   later(step: (ctx: FormContext<S>) => void | Promise<void>): void;
 }
@@ -205,7 +213,25 @@ export interface FormPort {
   ): number;
   endDialog(id: number): void;
   log(line: string): void;
+  /**
+   * Restarts the switchboard, keeping the notice for the next one (the form's
+   * message to edit, and data for its extension); none: forms can't restart it.
+   * Rejects when the restart can't start.
+   */
+  restart?(reason: string, notice: FormRestartNotice): Promise<void>;
 }
+
+/** What a form's restart hands over: its message, as it reads after the restart. */
+export interface FormRestartNotice {
+  chatId: number;
+  threadId?: number;
+  messageId?: number;
+  html: string;
+  data?: unknown;
+}
+
+/** The line a form's message shows while the switchboard restarts. */
+export const RESTARTING_LINE = "🔄 Restarting the switchboard…";
 
 /** The dialogue's command name for a form: no code command can have it (names take no colon). */
 export function formDialogName(name: string): string {
@@ -300,7 +326,8 @@ type Effect<S> =
   | { kind: "ask"; field: TypedField<S> }
   | { kind: "act" }
   | { kind: "cancel" }
-  | { kind: "finish"; html: string };
+  | { kind: "finish"; html: string }
+  | { kind: "restart"; reason: string; html: string; data?: unknown };
 
 const HOME: ViewRef = { id: "form" };
 
@@ -539,6 +566,9 @@ export class FormEngine<S, I> {
       finish: (html) => {
         effect.value = { kind: "finish", html };
       },
+      restart: (reason, html, data) => {
+        effect.value = { kind: "restart", reason, html, ...(data !== undefined && { data }) };
+      },
       later: (step) => {
         void this.#enqueue(live, () => this.#run(live, step, false));
       },
@@ -575,11 +605,46 @@ export class FormEngine<S, I> {
         this.#close(live);
         await this.#update(live, { html: effect.value.html });
         return;
+      case "restart":
+        await this.#restart(live, effect.value);
+        return;
       default:
         if (live.awaiting === undefined) {
           await this.#show(live);
         }
     }
+  }
+
+  /** Ends the form with "Restarting…", then restarts with a notice to edit it once back. */
+  async #restart(
+    live: Live<S>,
+    asked: { reason: string; html: string; data?: unknown },
+  ): Promise<void> {
+    this.#close(live);
+    const restart = this.#port.restart;
+    if (restart === undefined) {
+      await this.#update(live, {
+        html: `${asked.html}\n\n⚠️ This switchboard can't be restarted from a form: restart it with /teleclaude restart.`,
+      });
+      return;
+    }
+    await this.#update(live, { html: `${asked.html}\n\n${RESTARTING_LINE}` });
+    const notice: FormRestartNotice = {
+      chatId: live.chatId,
+      ...(live.threadId !== undefined && { threadId: live.threadId }),
+      ...(live.messageId !== undefined && { messageId: live.messageId }),
+      html: asked.html,
+      ...(asked.data !== undefined && { data: asked.data }),
+    };
+    // Not awaited in turn: on success the switchboard stops; a failure says so in the message.
+    void restart.call(this.#port, asked.reason, notice).catch(async (error: unknown) => {
+      this.#port.log(
+        `the /${this.#definition.name} form's restart failed: ${(error as Error).message}`,
+      );
+      await this.#update(live, {
+        html: `${asked.html}\n\n❌ The restart failed: ${escapeHtml((error as Error).message)}`,
+      }).catch(() => {});
+    });
   }
 
   async #ask(live: Live<S>, field: TypedField<S>, error?: string): Promise<void> {
