@@ -6,7 +6,12 @@ import { JobClock } from "./jobs.js";
 const OK: RunOutcome = { ok: true, exitCode: 0, timedOut: false, calls: 1 };
 
 /** A clock whose time the test moves: `to` fires what is due on the way. */
-function harness(start: string, outcome: (run: number) => RunOutcome | Promise<RunOutcome>) {
+function harness(
+  start: string,
+  outcome: (run: number) => RunOutcome | Promise<RunOutcome>,
+  /** What the store kept from before a restart. */
+  last = new Map<string, number>(),
+) {
   let now = Date.parse(start);
   let timer: { at: number; wake: () => void } | undefined;
   const runs: string[] = [];
@@ -18,6 +23,7 @@ function harness(start: string, outcome: (run: number) => RunOutcome | Promise<R
       runs.push(`${name} ${new Date(scheduled).toISOString().slice(11, 16)}`);
       return outcome(runs.length);
     },
+    runs: { lastRun: (name) => last.get(name), started: (name, due) => last.set(name, due) },
     tellOwner: (text) => told.push(text),
     log: (line) => logged.push(line),
     now: () => now,
@@ -72,8 +78,23 @@ describe("the job clock", () => {
     expect(h.runs).toHaveLength(3);
   });
 
-  it("doesn't run again when it restarts within the job's minute", async () => {
-    const h = harness("2026-12-17T16:07:20Z", () => OK);
+  it("runs a job it starts within the minute of, unless that run had started before", async () => {
+    const ran = new Map([["cats", Date.parse("2026-12-17T15:07:00Z")]]);
+    const missed = harness("2026-12-17T16:07:20Z", () => OK, ran);
+    missed.clock.start();
+    expect(missed.runs).toEqual(["cats 16:07"]);
+    missed.clock.stop();
+    // Restarted again in the same minute, with what the store kept.
+    const again = harness("2026-12-17T16:07:40Z", () => OK, ran);
+    again.clock.start();
+    await again.to("2026-12-17T17:06:00Z");
+    expect(again.runs).toEqual([]);
+    await again.to("2026-12-17T17:08:00Z");
+    expect(again.runs).toEqual(["cats 17:07"]);
+  });
+
+  it("leaves a run alone whose minute was over when it started", async () => {
+    const h = harness("2026-12-17T16:08:00Z", () => OK);
     h.clock.start();
     await h.to("2026-12-17T16:59:00Z");
     expect(h.runs).toEqual([]);

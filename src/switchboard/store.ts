@@ -42,6 +42,7 @@ import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { handoffPath, writeHandoff } from "./handoff.js";
+import { JOB_RUNS_SCHEMA, JobStore } from "./job-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { PRIVATE_CHATS_BACKFILL, PRIVATE_CHATS_SCHEMA, PrivateChatStore } from "./private-chats.js";
@@ -113,7 +114,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 60;
+const SCHEMA_VERSION = 61;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -756,6 +757,8 @@ export class MessageStore {
   readonly apps: AppStore;
   /** The sticker sets the bot created. */
   readonly stickers: StickerSetStore;
+  /** When each scheduled job last ran (docs/jobs.md). */
+  readonly jobs: JobStore;
   readonly stickerStash: StickerStashStore;
   /** The owner's fan-outs (`@all`): where their answers go. */
   readonly fanOuts: FanOutStore;
@@ -794,6 +797,7 @@ export class MessageStore {
     this.dmTopics = new DmTopicStore(db);
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
+    this.jobs = new JobStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
     this.settings = new BotSettingsStore(db);
@@ -912,6 +916,10 @@ export class MessageStore {
       }
       // And whom each spawn is for, by its id, with the identity of the session it started.
       db.exec(SPAWN_WORK_SCHEMA);
+    }
+    if (version < 61) {
+      // 60 → 61: when each scheduled job last ran (job-store.ts).
+      db.exec(JOB_RUNS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

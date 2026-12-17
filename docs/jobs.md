@@ -47,10 +47,20 @@ and the weekday given, either one matching is enough, as in cron.
 | `0 9 1 * *`         | at 9:00 on the first of the month            |
 
 - **On time or not at all.** A job starts at the beginning of its minute. One that was due while
-  the switchboard was down, or the machine asleep, is skipped, never made up for later.
+  the switchboard was down, or the machine asleep, is skipped, never made up for later. A restart
+  within the job's own minute loses nothing: the job runs as soon as the switchboard is back, once.
 - **One at a time.** When a job's last run still goes, its turn is skipped.
 - **Summer time.** The schedule follows the time zone's clock: a time the clock skips has no run
   that day, and one it repeats has two.
+
+## Keeping the switchboard up
+
+The switchboard usually exits once no session has been connected for a while (15 minutes). With
+jobs configured it stays up, so they run with no session attached.
+
+It doesn't start by itself after a reboot, though: the first session that connects starts it. To
+have jobs back after one, run a session [as a service](running-as-a-service.md), which starts at
+login (on Linux also at boot, with lingering on).
 
 ## What a job may do
 

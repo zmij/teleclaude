@@ -5840,6 +5840,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const jobs = new Map(bot.setupMode ? [] : (bot.jobs ?? []));
   const jobClock = new JobClock({
     jobs,
+    runs: store.jobs,
     now,
     log,
     tellOwner: (text) => {
@@ -6572,7 +6573,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     transcription: () => transcription.state(),
     idleTimeoutMs: deps.idleTimeoutMs,
-    onIdle: deps.onIdle,
+    onIdle: () => {
+      // Scheduled jobs need no session: a switchboard that has some stays up (docs/jobs.md).
+      if (bot.setupMode || (bot.jobs?.size ?? 0) === 0) {
+        deps.onIdle();
+      }
+    },
     ...(deps.onShutdown !== undefined && { onShutdown: deps.onShutdown }),
     log,
   });

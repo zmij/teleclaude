@@ -22,6 +22,7 @@ import type { GuardConfig, GuardRules } from "../src/shared/guard.js";
 import { parseInlineConfig } from "../src/shared/inline.js";
 import type { MySettings, SessionEvent } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
+import { parseSchedule } from "../src/shared/schedule.js";
 import type { TagWatch } from "../src/shared/tags.js";
 import { logFilePath, otlpFileSink, RotatingFile } from "../src/shared/telemetry/files.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
@@ -5452,6 +5453,81 @@ lines.on("line", async (line) => {
           new: ["custom:42"],
         }),
       );
+    });
+  });
+
+  describe("scheduled jobs (docs/jobs.md)", () => {
+    const at = Date.parse("2026-12-17T16:07:20Z");
+    let idle: number;
+
+    async function restartWithJob(now: number, jobs = true): Promise<void> {
+      const jobDir = path.join(dir, "job");
+      await mkdir(jobDir, { recursive: true });
+      await writeFile(
+        path.join(jobDir, "job.mjs"),
+        `process.stdin.once("data", (line) => {
+          const inv = JSON.parse(String(line));
+          console.log(JSON.stringify({ id: 1, call: "send", args: { text: "due " + inv.job.scheduled } }));
+          process.stdin.once("data", () => process.exit(0));
+        });`,
+      );
+      await switchboard.stop();
+      idle = 0;
+      switchboard = await startSwitchboard({
+        bot: {
+          ...bot,
+          ...(jobs && {
+            jobs: new Map([
+              [
+                "hourly",
+                {
+                  schedule: parseSchedule("7 * * * *", "UTC"),
+                  chatId: GROUP,
+                  threadId: 9,
+                  code: {
+                    handler: { type: "code" as const, dir: jobDir, run: "job.mjs", args: [] },
+                    access: "owner" as const,
+                    limits: {
+                      rate: { count: 10, windowMs: 60_000 },
+                      timeoutMs: 20_000,
+                      storageBytes: 1024 * 1024,
+                    },
+                  },
+                },
+              ],
+            ]),
+          }),
+        },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 20,
+        commandsDir: path.join(dir, "commands"),
+        now: () => now,
+        onIdle: () => {
+          idle += 1;
+        },
+        log: () => {},
+      });
+    }
+    const posts = () => telegram.sent.filter((one) => one.text.startsWith("due "));
+
+    it("posts with no session attached, once for a minute it restarts in, and stays up", async () => {
+      await restartWithJob(at);
+      await vi.waitFor(() => expect(posts()).toHaveLength(1), { timeout: 10_000 });
+      expect(posts()[0]).toMatchObject({
+        chatId: GROUP,
+        text: "due 2026-12-17T16:07:00.000Z",
+      });
+      await restartWithJob(at + 20_000);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(posts()).toHaveLength(1);
+      expect(idle).toBe(0);
+    });
+
+    it("exits on idle as before when there are no jobs", async () => {
+      await restartWithJob(at, false);
+      await vi.waitFor(() => expect(idle).toBeGreaterThan(0), { timeout: 10_000 });
     });
   });
 
