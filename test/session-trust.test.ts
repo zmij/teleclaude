@@ -119,6 +119,13 @@ describe("switchboard IPC: trust between sessions", () => {
       sessions: store.sessions,
       roles: ROLES,
       accessOf: (userId) => (userId === OWNER_CHAT ? "owner" : userId === DM_USER ? "dm" : "none"),
+      // Triage may hand messages to artist (delegation.triage.handoff).
+      botSettings: () => ({
+        delegate: {
+          mode: "triage",
+          triage: { handoff: [{ role: "artist", description: "Pictures." }] },
+        },
+      }),
     });
     await server.listen(socketPath);
   });
@@ -226,6 +233,42 @@ describe("switchboard IPC: trust between sessions", () => {
     expect(peerMessages(artist)[1]).toMatchObject({
       attribution: { kind: "person", id: OWNER_CHAT, access: "owner" },
       treatment: "instructions",
+    });
+  });
+
+  it("makes a handed-off message the holder's work for its person, not the handing session's", async () => {
+    const dev = await attach("dev", ["front-desk", "dev"]);
+    const artist = await attach("artist", ["artist"]);
+    const critic = await attach("critic", ["critic"]);
+    // artist works for the owner, through dev.
+    await server.deliverMessage(groupMessage("@bot draw a cat", OWNER_CHAT));
+    await vi.waitFor(() => expect(dev.events.some((e) => e.type === "message")).toBe(true));
+    await ctl({ type: "session-send", sessionId: "dev", to: "artist", text: "draw a cat" });
+    await vi.waitFor(() => expect(peerMessages(artist)).toHaveLength(1));
+
+    // Someone with DM access asks dev; dev's triage hands it to artist.
+    await server.deliverMessage({ ...groupMessage("@bot draw a dog", DM_USER), messageId: 77 });
+    await vi.waitFor(() => expect(dev.events.filter((e) => e.type === "message")).toHaveLength(2));
+    const handed = await ctl({
+      type: "handoff-message",
+      sessionId: "dev",
+      chatId: GROUP_CHAT,
+      messageId: 77,
+      role: "artist",
+    });
+    expect(handed.handedOff?.to).toEqual(["artist"]);
+    await vi.waitFor(() => expect(artist.events.some((e) => e.type === "message")).toBe(true));
+    expect(artist.events.find((e) => e.type === "message")).toMatchObject({
+      from: { id: DM_USER },
+      handedOffBy: { role: "artist", session: "dev" },
+    });
+
+    // artist now works for that person: what it asks critic carries them, not the owner or dev.
+    await ctl({ type: "session-send", sessionId: "artist", to: "critic", text: "is it good?" });
+    await vi.waitFor(() => expect(peerMessages(critic)).toHaveLength(1));
+    expect(peerMessages(critic)[0]).toMatchObject({
+      attribution: { kind: "person", id: DM_USER, access: "dm" },
+      senderRoles: ["artist"],
     });
   });
 
