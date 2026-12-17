@@ -89,6 +89,8 @@ export function githubExtension(
       "GitHub repository watches and webhooks, Mini App routes, sign-ins and Approve buttons.",
     parseConfig: parseGithubSection,
     activate: async (sdk) => {
+      // The name on the extension's web pages: the bot's Telegram name, else its config name.
+      const botName = sdk.bot.displayName ?? sdk.bot.name;
       const config = sdk.config;
       const openUsers = (): DatabaseSync => {
         if (usersDb === undefined) {
@@ -194,7 +196,7 @@ export function githubExtension(
       };
       sdk.appRoutes.register(githubReadRoute(routeDeps));
       sdk.appRoutes.register(githubUserRoute(routeDeps));
-      sdk.apps.pages.register(callbackPage());
+      sdk.apps.pages.register(callbackPage(botName));
       sdk.apps.pages.register(finishPage(routeDeps));
       /** The Approve button (and the app's link) for a target, its head read now. */
       const approveRows = async (target: Omit<ApproveTarget, "sha">, link: boolean) => {
@@ -351,6 +353,7 @@ export function githubExtension(
       // Creating Apps (manifest flow), run here in the switchboard; the owner hears how it went.
       creator = new AppCreator({
         log: sdk.log,
+        botName,
         ...(sdk.bot.config !== undefined && { config: sdk.bot.config }),
         ...(sdk.bot.publicUrl !== undefined && { publicUrl: sdk.bot.publicUrl }),
         repos: () => access?.repos ?? [],

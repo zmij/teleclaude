@@ -22,6 +22,7 @@ import type {
 } from "../../src/extension-sdk/index.js";
 import { GITHUB_REPO } from "./access.js";
 import type { ApproveButtons } from "./approve.js";
+import { escapeHtml, layoutPage } from "./page.js";
 import type { GithubProxy } from "./proxy.js";
 import type { ApproveFailure, GithubUsers } from "./users.js";
 
@@ -253,7 +254,7 @@ async function userRoute(
  * wouldn't carry) goes along, and the sign-in is checked against the session
  * that started it. The code is taken out of the address first.
  */
-export function callbackPage(): AppPageDefinition {
+export function callbackPage(botName: string): AppPageDefinition {
   return {
     path: "callback",
     session: false,
@@ -277,10 +278,14 @@ export function callbackPage(): AppPageDefinition {
         `else if(r.status===401){p.textContent="The app's session ended. Open the app again from Telegram and sign in to GitHub once more.";}` +
         `else{back(b&&b.return,(b&&b.reason)||"github");}});})` +
         `.catch(function(){p.textContent="Signing in failed; go back to the app and try again.";});})();</script>`;
-      const body =
-        `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
-        `<meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title>` +
-        `<p id="m" style="font:16px system-ui;margin:2em">Signing in to GitHub…</p>${script}`;
+      const body = layoutPage({
+        botName,
+        body:
+          `<h1>Signing in to GitHub</h1>` +
+          `<p id="m">Signing in to GitHub…</p>` +
+          `<p class="muted">The bot takes you back to ${escapeHtml(app.title)} in a moment.</p>`,
+        scripts: script,
+      });
       return {
         status: 200,
         body,
@@ -387,12 +392,4 @@ function returnPathOf(value: unknown, mountPath: string): string | undefined {
     return undefined;
   }
   return value;
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(
-    /[&<>"']/g,
-    (char) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char,
-  );
 }

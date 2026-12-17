@@ -62,6 +62,7 @@ import {
   configuredAppNames,
   writeExclusive,
 } from "./config-edit.js";
+import { escapeHtml, layoutPage } from "./page.js";
 import { GITHUB_API } from "./proxy.js";
 import { appJwt } from "./session-tokens.js";
 
@@ -158,6 +159,8 @@ export interface Started {
 
 export interface AppCreatorDeps {
   log: ExtensionLog;
+  /** The bot's name on its pages (its Telegram name, else its username). */
+  botName?: string;
   /** The bot's config file and section; without them nothing can be written. */
   config?: { file: string; section: readonly [string, string] };
   /** The listener's public URL (the exposed mode). */
@@ -238,6 +241,11 @@ export class AppCreator {
     this.#deps = deps;
     this.#fetch = deps.fetch ?? fetch;
     this.#now = deps.now ?? Date.now;
+  }
+
+  /** The bot's name on its pages. */
+  get #botName(): string {
+    return this.#deps.botName ?? "teleclaude";
   }
 
   /** The mode a flow would take: the one named, else the best that can work. */
@@ -569,7 +577,18 @@ export class AppCreator {
         handle: async (request) => {
           const flow = this.#waiting(request.query.get("state"), "exposed");
           if (flow === undefined || flow.status.status !== "waiting") {
-            return page(404, resultPage("Link expired", ["Start creating the App again."]));
+            return page(
+              404,
+              resultPage(
+                this.#botName,
+                "Link expired",
+                [
+                  "This link has expired or was already used. Start creating the App again from Telegram.",
+                ],
+                undefined,
+                "error",
+              ),
+            );
           }
           if (flow.status.opened !== true) {
             flow.status = { ...flow.status, opened: true };
@@ -577,7 +596,10 @@ export class AppCreator {
           }
           const base = this.#deps.publicUrl as string;
           const link = `${base}${NEW_APP_PATH}?state=${encodeURIComponent(flow.state)}`;
-          return page(200, openerPage(flow.request.name, link, randomBytes(16).toString("base64")));
+          return page(
+            200,
+            openerPage(flow.request.name, link, randomBytes(16).toString("base64"), this.#botName),
+          );
         },
       },
       {
@@ -586,12 +608,28 @@ export class AppCreator {
         handle: async (request) => {
           const flow = this.#waiting(request.query.get("state"), "exposed");
           if (flow === undefined) {
-            return page(404, resultPage("Link expired", ["Start creating the App again."]));
+            return page(
+              404,
+              resultPage(
+                this.#botName,
+                "Link expired",
+                [
+                  "This link has expired or was already used. Start creating the App again from Telegram.",
+                ],
+                undefined,
+                "error",
+              ),
+            );
           }
           const nonce = randomBytes(16).toString("base64");
           return page(
             200,
-            manifestPage(flow.manifest, manifestFormAction(flow.request.org, flow.state), nonce),
+            manifestPage(
+              flow.manifest,
+              manifestFormAction(flow.request.org, flow.state),
+              nonce,
+              this.#botName,
+            ),
           );
         },
       },
@@ -633,11 +671,29 @@ export class AppCreator {
       this.#deps.log.warn("github.app_create.bad_state", "a redirect came with an unknown state", {
         mode,
       });
-      return [400, resultPage("Not recognised", ["This link isn't one the bot is waiting for."])];
+      return [
+        400,
+        resultPage(
+          this.#botName,
+          "Link not recognised",
+          ["The bot isn't waiting for this link: it has expired, or was already used."],
+          undefined,
+          "error",
+        ),
+      ];
     }
     const code = query.get("code");
     if (code === null || !CODE.test(code)) {
-      return [400, resultPage("No code", ["GitHub sent no code back."])];
+      return [
+        400,
+        resultPage(
+          this.#botName,
+          "Nothing from GitHub",
+          ["GitHub sent no code back, so the App couldn't be set up. Start again from Telegram."],
+          undefined,
+          "error",
+        ),
+      ];
     }
     flow.status = { status: "working" };
     this.#byState.delete(flow.state);
@@ -647,19 +703,26 @@ export class AppCreator {
       return [
         200,
         resultPage(
+          this.#botName,
           `Created ${done.app.name}`,
           [
-            `The GitHub App ${done.app.name} (id ${done.app.id}) is created and its key saved. The bot told its owner the rest in Telegram.`,
+            `The GitHub App ${done.app.name} (ID ${done.app.id}) is created and its key is saved.`,
+            "Install it next; the bot has sent the rest to its owner in Telegram.",
           ],
           { text: `Install ${done.app.name}`, url: done.app.installLink },
+          "ok",
         ),
       ];
     }
     return [
       500,
-      resultPage("Not finished", [
-        done.status === "failed" ? done.error : "The App couldn't be set up.",
-      ]),
+      resultPage(
+        this.#botName,
+        "Not finished",
+        [done.status === "failed" ? done.error : "The App couldn't be set up."],
+        undefined,
+        "error",
+      ),
     ];
   }
 
@@ -1088,6 +1151,7 @@ export class AppCreator {
       flow.manifest,
       manifestFormAction(flow.request.org, flow.state),
       nonce,
+      this.#botName,
     );
     await writeExclusive(file, body);
     flow.file = file;
@@ -1109,7 +1173,10 @@ export class AppCreator {
         response.end(content.body);
       };
       if (request.method !== "GET" || url.pathname !== "/created") {
-        answer(404, resultPage("Not found", []));
+        answer(
+          404,
+          resultPage(this.#botName, "Not found", ["There is nothing here."], undefined, "error"),
+        );
         return;
       }
       // No new connection reaches the listener while the code is exchanged; this
@@ -1173,30 +1240,30 @@ export function openerPage(
   name: string,
   link: string,
   nonce: string,
+  botName: string,
 ): { body: string; headers: Record<string, string> } {
   const csp = `default-src 'none'; script-src 'nonce-${nonce}' https://telegram.org; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`;
-  const html = (text: string) =>
-    text
-      .replaceAll("&", "&amp;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
-  const body =
-    `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
-    `<meta name="referrer" content="no-referrer"><title>Open GitHub</title>` +
-    `<script src="https://telegram.org/js/telegram-web-app.js" nonce="${nonce}"></script></head>` +
-    `<body style="font-family:sans-serif;padding:1em">` +
-    `<p>Creating the GitHub App <b>${html(name)}</b>: GitHub opens in your browser, where you're signed in.</p>` +
-    `<p><a id="go" href="${html(link)}" target="_blank" rel="noreferrer">Open GitHub</a></p>` +
-    `<p><button id="copy" type="button">Copy the link</button> <span id="note"></span></p>` +
-    `<script nonce="${nonce}">` +
-    `const link=${JSON.stringify(link).replaceAll("<", "\\u003c")};` +
-    `const tg=window.Telegram&&window.Telegram.WebApp;` +
-    `const open=()=>{if(tg&&tg.openLink){tg.openLink(link)}else{window.open(link,"_blank","noreferrer")}};` +
-    `if(tg){tg.ready();open()}` +
-    `document.getElementById("go").addEventListener("click",(e)=>{e.preventDefault();open()});` +
-    `document.getElementById("copy").addEventListener("click",()=>{navigator.clipboard.writeText(link).then(()=>{document.getElementById("note").textContent="Copied."},()=>{document.getElementById("note").textContent=link})});` +
-    `</script></body></html>`;
+  const body = layoutPage({
+    botName,
+    head: `<script src="https://telegram.org/js/telegram-web-app.js" nonce="${nonce}"></script>`,
+    body:
+      `<h1>Create a GitHub App</h1>` +
+      `<p>The bot is creating the GitHub App <b class="name">${escapeHtml(name)}</b>.</p>` +
+      `<p class="muted">GitHub opens in your browser, where you're signed in. If it doesn't, open it or copy the link.</p>` +
+      `<div class="actions">` +
+      `<a class="btn btn-primary" id="go" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">Open GitHub</a>` +
+      `<button class="btn" id="copy" type="button">Copy the link</button>` +
+      `</div><p class="muted note" id="note"></p>`,
+    scripts:
+      `<script nonce="${nonce}">` +
+      `const link=${JSON.stringify(link).replaceAll("<", "\\u003c")};` +
+      `const tg=window.Telegram&&window.Telegram.WebApp;` +
+      `const open=()=>{if(tg&&tg.openLink){tg.openLink(link)}else{window.open(link,"_blank","noreferrer")}};` +
+      `if(tg){tg.ready();open()}` +
+      `document.getElementById("go").addEventListener("click",(e)=>{e.preventDefault();open()});` +
+      `document.getElementById("copy").addEventListener("click",()=>{navigator.clipboard.writeText(link).then(()=>{document.getElementById("note").textContent="Copied."},()=>{document.getElementById("note").textContent=link})});` +
+      `</script>`,
+  });
   return {
     body,
     headers: {
