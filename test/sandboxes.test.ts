@@ -353,6 +353,50 @@ describe("sandbox links", () => {
       expect(reply.roles?.guidance?.tools.deny).toContain("mcp__teleclaude__spawn");
     });
 
+    it("attaches a session whose attach came before its runner linked again and named it", async () => {
+      // After a switchboard restart the session's bridge registers and its plugin
+      // attaches (over a one-shot connection, as ctl does) before the runner has
+      // linked again: the attach is refused, as it has not been named yet.
+      const bridge = await connect(sandboxSocket);
+      const events: SessionEvent[] = [];
+      bridge.onEvent((event) => events.push(event));
+      await bridge.request({ type: "register", sessionId: "a1", label: "a1" });
+      const early = await connect(sandboxSocket);
+      expect(
+        await refusal(
+          early.request({ type: "attach", sessionId: "a1", identity: { name: "a1" } } as never),
+        ),
+      ).toBe("sandbox-refused");
+      // Bob's session attaches only after its runner names it: nothing to tell it.
+      const bob = await connect(sandboxSocket);
+      const bobEvents: SessionEvent[] = [];
+      bob.onEvent((event) => bobEvents.push(event));
+      await bob.request({ type: "register", sessionId: "b1", label: "b1" });
+      // The runner links again and names its sessions: the refused one is told to attach.
+      await name(sandboxSocket, "a1", ALICE);
+      await name(sandboxSocket, "b1", BOB);
+      await vi.waitFor(() => expect(events.map((event) => event.type)).toContain("attach-again"), {
+        timeout: 5_000,
+      });
+      const again = await connect(sandboxSocket);
+      const reply = await again.request({
+        type: "attach",
+        sessionId: "a1",
+        identity: { name: "a1" },
+      } as never);
+      expect(reply.roles?.guidance?.sandbox?.creator).toMatchObject({ id: ALICE });
+      await vi.waitFor(() => expect(events.map((event) => event.type)).toContain("attached"), {
+        timeout: 5_000,
+      });
+      // Told once: naming it again (the runner's next reconnect) tells it nothing more.
+      await name(sandboxSocket, "a1", ALICE);
+      // A round trip on each bridge: an event written before its answer has arrived.
+      await bridge.request({ type: "status", sessionId: "a1" });
+      await bob.request({ type: "status", sessionId: "b1" });
+      expect(bobEvents.map((event) => event.type)).not.toContain("attach-again");
+      expect(events.filter((event) => event.type === "attach-again")).toHaveLength(1);
+    });
+
     it("is named by the runner alone: one claim at a time, and only the claimer names", async () => {
       await runnerOf(sandboxSocket);
       const other = await connect(sandboxSocket);
