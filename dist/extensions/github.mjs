@@ -10286,6 +10286,7 @@ function parseSchedule(text4, timezone) {
   };
 }
 __name(parseSchedule, "parseSchedule");
+var DAY_MINUTES = 24 * 60;
 
 // src/shared/session-filter.ts
 var FILTER_KEYS = [

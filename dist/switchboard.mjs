@@ -28429,7 +28429,7 @@ function formatOf(timezone) {
   return format;
 }
 __name(formatOf, "formatOf");
-function matches(schedule, at) {
+function wallClock(schedule, at) {
   const parts = new Map(
     formatOf(schedule.timezone).formatToParts(at).map((part2) => [part2.type, part2.value])
   );
@@ -28437,9 +28437,39 @@ function matches(schedule, at) {
   const weekday = schedule.weekdays.has(
     WEEKDAYS.indexOf((parts.get("weekday") ?? "").toLowerCase())
   );
-  return schedule.minutes.has(Number(parts.get("minute"))) && schedule.hours.has(Number(parts.get("hour"))) && schedule.months.has(Number(parts.get("month"))) && (schedule.eitherDay ? day || weekday : day && weekday);
+  return {
+    minute: Number(parts.get("minute")),
+    hour: Number(parts.get("hour")),
+    dateMatches: schedule.months.has(Number(parts.get("month"))) && (schedule.eitherDay ? day || weekday : day && weekday)
+  };
+}
+__name(wallClock, "wallClock");
+function matches(schedule, at) {
+  const clock = wallClock(schedule, at);
+  return clock.dateMatches && schedule.hours.has(clock.hour) && schedule.minutes.has(clock.minute);
 }
 __name(matches, "matches");
+var MINUTE_MS = 6e4;
+var DAY_MINUTES = 24 * 60;
+function nextDue(schedule, from, withinMs = 10 * 366 * DAY_MINUTES * MINUTE_MS) {
+  let at = Math.ceil(from / MINUTE_MS) * MINUTE_MS;
+  const end = from + withinMs;
+  while (at <= end) {
+    const clock = wallClock(schedule, at);
+    const toMidnight = DAY_MINUTES - (clock.hour * 60 + clock.minute);
+    if (!clock.dateMatches && toMidnight > 60) {
+      at += (toMidnight - 60) * MINUTE_MS;
+    } else if (!clock.dateMatches || !schedule.hours.has(clock.hour)) {
+      at += (60 - clock.minute) * MINUTE_MS;
+    } else if (!schedule.minutes.has(clock.minute)) {
+      at += MINUTE_MS;
+    } else {
+      return at;
+    }
+  }
+  return void 0;
+}
+__name(nextDue, "nextDue");
 
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
@@ -46906,7 +46936,8 @@ var CodeCommands = class {
     delete action.reply;
     const actor = {
       userId: invocation.user.id,
-      owner: invocation.user.id === this.#deps.ownerId
+      owner: invocation.user.id === this.#deps.ownerId,
+      by: target.by
     };
     const sent = await this.#replying(
       { ...where, threadId: thread },
@@ -53204,13 +53235,14 @@ function handlerOf(id) {
 __name(handlerOf, "handlerOf");
 
 // src/switchboard/jobs.ts
-var MINUTE_MS = 6e4;
+var MINUTE_MS2 = 6e4;
 function systemTimer(ms, wake) {
   const timer = setTimeout(wake, ms);
   timer.unref();
   return () => clearTimeout(timer);
 }
 __name(systemTimer, "systemTimer");
+var iso = /* @__PURE__ */ __name((time) => new Date(time).toISOString(), "iso");
 var JobClock = class {
   static {
     __name(this, "JobClock");
@@ -53230,6 +53262,7 @@ var JobClock = class {
   }
   /** Runs what is due in this minute and hasn't run yet, then keeps time. */
   start() {
+    this.#logLoaded();
     if (this.#deps.jobs.size > 0) {
       this.#wake();
     }
@@ -53238,36 +53271,75 @@ var JobClock = class {
     this.#stopped = true;
     this.#cancel?.();
   }
+  #logLoaded() {
+    const minute = Math.floor(this.#now() / MINUTE_MS2) * MINUTE_MS2;
+    const names = [...this.#deps.jobs.keys()];
+    this.#deps.events.info(
+      "jobs.loaded",
+      names.length === 0 ? "no scheduled jobs" : `scheduled jobs: ${names.join(", ")}`,
+      { jobs: names.length }
+    );
+    for (const [name, job] of this.#deps.jobs) {
+      const due = nextDue(job.schedule, minute);
+      const next = due === minute && this.#deps.runs.lastRun(name) === due ? nextDue(job.schedule, due + MINUTE_MS2) : due;
+      this.#deps.events.info("job.scheduled", `job ${name} is scheduled`, {
+        job: name,
+        schedule: job.schedule.text,
+        timezone: job.schedule.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+        chat_id: job.chatId,
+        thread_id: job.threadId,
+        next_due: next === void 0 ? void 0 : iso(next)
+      });
+    }
+  }
   #sleep() {
     if (this.#stopped) {
       return;
     }
     const now = this.#now();
-    const next = (Math.floor(now / MINUTE_MS) + 1) * MINUTE_MS;
+    const next = (Math.floor(now / MINUTE_MS2) + 1) * MINUTE_MS2;
     this.#cancel = (this.#deps.setTimer ?? systemTimer)(next - now, () => this.#wake());
   }
   #wake() {
     if (this.#stopped) {
       return;
     }
-    const minute = Math.floor(this.#now() / MINUTE_MS);
+    const minute = Math.floor(this.#now() / MINUTE_MS2);
     if (minute > this.#seen) {
       this.#seen = minute;
       for (const [name, job] of this.#deps.jobs) {
-        const due = minute * MINUTE_MS;
-        if (matches(job.schedule, due) && this.#deps.runs.lastRun(name) !== due) {
-          void this.#run(name, due);
+        const due = minute * MINUTE_MS2;
+        if (!matches(job.schedule, due)) {
+          continue;
         }
+        if (this.#deps.runs.lastRun(name) === due) {
+          this.#deps.events.info(
+            "job.skipped",
+            `job ${name}: its run for this minute had started before; not again`,
+            { job: name, scheduled: iso(due), reason: "already_started" }
+          );
+          continue;
+        }
+        void this.#run(name, due);
       }
     }
     this.#sleep();
   }
   async #run(name, scheduled) {
     if (this.#running.has(name)) {
-      this.#deps.log(`job ${name}: its last run still goes; this turn is skipped`);
+      this.#deps.events.warn(
+        "job.skipped",
+        `job ${name}: its last run still goes; this turn is skipped`,
+        { job: name, scheduled: iso(scheduled), reason: "still_running" }
+      );
       return;
     }
     this.#running.add(name);
+    const startedAt = this.#now();
+    this.#deps.events.info("job.started", `job ${name} started`, {
+      job: name,
+      scheduled: iso(scheduled)
+    });
     let problem;
     try {
       this.#deps.runs.started(name, scheduled);
@@ -53278,11 +53350,20 @@ var JobClock = class {
     } finally {
       this.#running.delete(name);
     }
+    const attributes = {
+      job: name,
+      scheduled: iso(scheduled),
+      duration_ms: this.#now() - startedAt
+    };
     if (problem === void 0) {
       this.#failing.delete(name);
+      this.#deps.events.info("job.finished", `job ${name} finished`, attributes);
       return;
     }
-    this.#deps.log(`job ${name} failed: ${problem}`);
+    this.#deps.events.warn("job.failed", `job ${name} failed: ${problem}`, {
+      ...attributes,
+      error: problem
+    });
     if (!this.#failing.has(name) && !this.#stopped) {
       this.#failing.add(name);
       this.#deps.tellOwner(
@@ -54281,7 +54362,7 @@ var OwnerTopic = class {
 };
 
 // src/switchboard/peers.ts
-var MINUTE_MS2 = 6e4;
+var MINUTE_MS3 = 6e4;
 var PeerGuard = class {
   static {
     __name(this, "PeerGuard");
@@ -54308,7 +54389,7 @@ var PeerGuard = class {
     const now = this.#now();
     const state = this.#chats.get(chatId2) ?? { recent: [], chain: 0, holding: false };
     this.#chats.set(chatId2, state);
-    state.recent = state.recent.filter((at) => now - at < MINUTE_MS2);
+    state.recent = state.recent.filter((at) => now - at < MINUTE_MS3);
     const verdict = state.chain >= this.#limits.maxChain ? "peer-loop" : state.recent.length >= this.#limits.ratePerMinute ? "peer-rate-limited" : "deliver";
     if (verdict === "deliver") {
       state.recent.push(now);
@@ -70969,6 +71050,18 @@ var StickerService = class {
             replyFallback = reason;
           });
         }
+        if (messageId !== void 0) {
+          const media = sent === void 0 ? void 0 : mediaOf(sent);
+          this.#o.recordSent?.({
+            chatId: chatId2,
+            threadId: action.threadId,
+            messageIds: [messageId],
+            text: "[file]",
+            by: actor.by ?? "switchboard",
+            ...action.replyTo !== void 0 && replyFallback === void 0 && { replyTo: action.replyTo },
+            ...media !== void 0 && { media }
+          });
+        }
         return {
           summary: `sent sticker ${action.position} of ${name} to chat ${chatId2}` + (messageId !== void 0 ? ` (message #${messageId})` : "") + (action.replyTo !== void 0 && replyFallback === void 0 ? `, a reply to message #${action.replyTo}` : ""),
           ...messageId !== void 0 && { messageId },
@@ -74784,21 +74877,24 @@ var MessageStore = class _MessageStore {
     this.#noteTopic(message, receivedAt);
     const media = mediaOf(message);
     if (media !== void 0) {
-      this.#insertMedia.run(
-        row,
-        media.kind,
-        media.fileId,
-        media.fileUniqueId,
-        media.mime ?? null,
-        media.size ?? null,
-        media.fileName ?? null,
-        media.width ?? null,
-        media.height ?? null,
-        media.duration ?? null,
-        media.emoji ?? null
-      );
+      this.#saveMedia(row, media);
     }
     return row;
+  }
+  #saveMedia(row, media) {
+    this.#insertMedia.run(
+      row,
+      media.kind,
+      media.fileId,
+      media.fileUniqueId,
+      media.mime ?? null,
+      media.size ?? null,
+      media.fileName ?? null,
+      media.width ?? null,
+      media.height ?? null,
+      media.duration ?? null,
+      media.emoji ?? null
+    );
   }
   /**
    * Keeps the topics table up to date from a received message: its thread's
@@ -74974,7 +75070,7 @@ var MessageStore = class _MessageStore {
   recordSent(sent, at = Date.now()) {
     const ephemeral = sent.ephemeralTo !== void 0;
     for (const messageId of sent.messageIds) {
-      this.#insert.run(
+      const result = this.#insert.run(
         at,
         at,
         sent.chatId,
@@ -74989,12 +75085,15 @@ var MessageStore = class _MessageStore {
         null,
         sent.threadId ?? null,
         null,
-        null,
+        sent.replyTo ?? null,
         null,
         ephemeral ? messageId : null,
         sent.ephemeralTo ?? null
       );
       this.#db.prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()").run(sent.by);
+      if (sent.media !== void 0) {
+        this.#saveMedia(Number(result.lastInsertRowid), sent.media);
+      }
     }
   }
   /**
@@ -78847,6 +78946,7 @@ async function startSwitchboard(deps) {
     ownerId: bot.ownerId,
     mediaFor: /* @__PURE__ */ __name((chatId2, messageId) => store.mediaFor(chatId2, messageId), "mediaFor"),
     defaultChat: /* @__PURE__ */ __name(() => bot.ownerId, "defaultChat"),
+    recordSent,
     // Code commands' stickers and photos for inline answers (inline.sticker-stash: where they go).
     stash: { store: store.stickerStash, via: /* @__PURE__ */ __name(() => bot.inline?.stickerStash ?? "owner", "via") }
   });
@@ -82833,7 +82933,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     jobs,
     runs: store.jobs,
     now,
-    log: log2,
+    events: events.child("jobs"),
     tellOwner: /* @__PURE__ */ __name((text8) => {
       sendText(bot.ownerId, text8, void 0, "switchboard").catch((error2) => {
         log2(`telling the owner about a job failed: ${error2.message}`);
@@ -83211,7 +83311,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       apps: /* @__PURE__ */ __name((action) => apps2.run(action, sessionBy()), "apps")
     },
     // The attached session acts for the owner; the server checked the chats it reaches.
-    stickers: /* @__PURE__ */ __name((action) => stickers.run(action, { userId: bot.ownerId, owner: true }), "stickers"),
+    stickers: /* @__PURE__ */ __name((action) => stickers.run(action, { userId: bot.ownerId, owner: true, by: sessionBy() }), "stickers"),
     access: /* @__PURE__ */ __name((ask) => handleAccessRequest(
       {
         store,
