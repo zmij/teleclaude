@@ -88,7 +88,7 @@ import {
 } from "./custody.js";
 import { RunnerExtensions } from "./extensions.js";
 import { githubApp } from "./github-app.js";
-import { withoutFlags } from "./harness-args.js";
+import { type LaunchPlan, launchSettings } from "./launch.js";
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
 import { migrate, migrateDeps } from "./migrate.js";
 import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
@@ -727,12 +727,11 @@ async function runRunner(run: RunArgs): Promise<number> {
     const provider = record.provider ?? effective.provider ?? "anthropic";
     // Custody plans are Claude plans: a session on Codex models runs without them.
     const plans = provider === "codex" ? undefined : plansFor(custody, record.name, record.plans);
+    // Asked here too, so a spawn that can't start now (a Codex one without the proxy) says so.
     const providerEnv = await spawnEnv(provider, record.model);
     // Its spawn's id, presented when it attaches: the switchboard knows whom the spawn is for.
-    const env =
-      record.spawnId === undefined
-        ? providerEnv
-        : { ...providerEnv, [SPAWN_ID_ENV]: record.spawnId };
+    const ownEnv = record.spawnId === undefined ? undefined : { [SPAWN_ID_ENV]: record.spawnId };
+    const env = ownEnv === undefined ? providerEnv : { ...providerEnv, ...ownEnv };
     await markBusy(record.name, record.cwd);
     const running = startSession(common, {
       name: record.name,
@@ -740,6 +739,7 @@ async function runRunner(run: RunArgs): Promise<number> {
       roles: record.roles ?? roles,
       provider,
       ...(env !== undefined && { env }),
+      ...(ownEnv !== undefined && { ownEnv }),
       ...(record.model !== undefined && { model: record.model }),
       ...(plans !== undefined && { plans }),
       state: spawnState,
@@ -846,6 +846,7 @@ async function runRunner(run: RunArgs): Promise<number> {
           ([session, running]) => session !== origin && running.followSwitch?.(from, to) === true,
         )
         .map(([session]) => session),
+    providerEnv: spawnEnv,
     spawnDefault: effective.spawn.lifetime,
     menu: (session) => menuFor(effective.menu, session),
     onPress: (label) => codex?.onPress(label) ?? false,
@@ -1214,6 +1215,14 @@ interface SessionCommon {
   onSpawn(from: string): SpawnHandler;
   /** The ids of the spawns discarded when the runner started, told on each link. */
   endedSpawns: readonly string[];
+  /**
+   * claude's environment for a provider and model (Codex's through the proxy, the capabilities),
+   * asked at each launch; rejects when the provider can't be used here now.
+   */
+  providerEnv(
+    provider: ModelProvider,
+    model: string | undefined,
+  ): Promise<Record<string, string | undefined> | undefined>;
   /** A custody plan's credentials for claude's environment, from the custodian. */
   credentials?: (plan: string) => Promise<Readonly<Record<string, Secret>>>;
   /** Why a custody plan can't be switched to now, from the custodian. */
@@ -1262,8 +1271,10 @@ interface SessionSpec {
   model?: string;
   /** Who answers it: Anthropic, or Codex through the proxy. */
   provider: ModelProvider;
-  /** More of claude's environment: Codex's, the capabilities. */
+  /** More of claude's environment as it starts: Codex's, the capabilities, `ownEnv`. */
   env?: Record<string, string | undefined>;
+  /** Its own variables, over the provider's at each launch (a spawn's id). */
+  ownEnv?: Record<string, string | undefined>;
   /** The custody plans it may run on; it runs on the first. Absent: no custody. */
   plans?: string[];
 }
@@ -1277,6 +1288,10 @@ interface RunningSession {
   followSwitch?: (from: string, to: string) => boolean;
   link: SwitchboardLink;
   conversation: Conversation;
+  /** What its next launch takes: its model, provider, and whether it starts a new conversation. */
+  launch: LaunchPlan;
+  /** Starts its claude again now, on {@link launch} (the caller picks a turn boundary). */
+  relaunch: Relaunch;
   /** Resolves once it stopped and what its last turn left went out. */
   done: Promise<void>;
 }
@@ -1320,7 +1335,12 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   const credentials = common.credentials;
   const onPlans = spec.plans !== undefined && spec.plans.length > 0 && credentials !== undefined;
   let plan = currentPlan(spec.plans, spec.saved.plan);
+  // Every session can start again at once (a switch of plans, another model, a restart).
   const relaunch = new Relaunch();
+  const launch: LaunchPlan = {
+    provider: spec.provider,
+    ...(spec.model !== undefined && { model: spec.model }),
+  };
   // claude's environment, which its bridges read the budget with. On a plan there is none to
   // read: `/usage` would read the account-wide login's, so the pause trusts the turns' readings.
   const readBudget = budgetReader(
@@ -1407,6 +1427,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     provider: spec.provider,
     link,
     conversation: talk,
+    launch,
+    relaunch,
     done: Promise.resolve(),
     ...(spec.plans !== undefined && { plans: spec.plans }),
     ...(onPlans && { followSwitch: (from: string, to: string) => talk.followSwitch(from, to) }),
@@ -1448,23 +1470,29 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           ]),
           ...(common.shell !== undefined && { shell: common.shell }),
           ...(spec.env !== undefined && { env: spec.env }),
-          ...(onPlans && {
-            // Asked at each launch: the plan chosen by then, its token as it is now.
-            credentials: async () => {
-              const launchPlan = plan ?? "";
-              return { plan: launchPlan, secretEnv: await credentials(launchPlan) };
-            },
-            relaunch,
-          }),
-          // A spawn's own model replaces the config's and the command line's.
-          configArgs:
-            spec.model === undefined
-              ? common.configArgs
-              : [...withoutFlags(common.configArgs, MODEL_FLAG), "--model", spec.model],
-          extraArgs:
-            spec.model === undefined
-              ? common.extraArgs
-              : withoutFlags(common.extraArgs, MODEL_FLAG),
+          // Asked at each launch: its model and provider by then, the provider's environment,
+          // the plan chosen by then with its token as it is now.
+          launch: async () => {
+            const settings = await launchSettings({
+              plan: launch,
+              configArgs: common.configArgs,
+              extraArgs: common.extraArgs,
+              providerEnv: common.providerEnv,
+              ...(spec.ownEnv !== undefined && { own: spec.ownEnv }),
+              ...(onPlans && {
+                credentials: async () => {
+                  const launchPlan = plan ?? "";
+                  return { plan: launchPlan, secretEnv: await credentials(launchPlan) };
+                },
+              }),
+            });
+            // A new conversation once: the launches after it go on with it.
+            delete launch.fresh;
+            return settings;
+          },
+          relaunch,
+          configArgs: common.configArgs,
+          extraArgs: common.extraArgs,
           ...(common.stopTimeoutMs !== undefined && { stopTimeoutMs: common.stopTimeoutMs }),
           appendSystemPrompt: RUNNER_PROMPT,
           // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
@@ -1487,9 +1515,6 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   })();
   return running;
 }
-
-/** claude's model flag, which a spawn's own model replaces. */
-const MODEL_FLAG: ReadonlySet<string> = new Set(["--model"]);
 
 /** On the way out, how long what the last turn left may take to reach Telegram. */
 const SETTLE_MS = 15_000;

@@ -24,7 +24,7 @@ import { OAUTH_TOKEN_ENV } from "./custody.js";
 import { allowed } from "./models.js";
 import {
   connectCommand,
-  type LaunchCredentials,
+  type LaunchSettings,
   type SupervisorDeps,
   type SupervisorOptions,
   userMessage,
@@ -644,15 +644,21 @@ export class SandboxRunner {
           )),
       },
       ...(plan !== undefined && {
-        credentials: async (): Promise<LaunchCredentials> => {
-          const reply = await this.#link.ask({ kind: "credentials" }, signal);
+        launch: async (): Promise<LaunchSettings> => {
+          const reply = await this.#link
+            .ask({ kind: "credentials" }, signal)
+            .catch((error: unknown) => {
+              throw new Error(`no credentials: ${(error as Error).message}`);
+            });
           const credentials = reply.sandboxRunner?.credentials;
           if (credentials === undefined || credentials.plan !== plan) {
-            throw new Error(`the switchboard gave no credentials for plan ${plan}`);
+            throw new Error(`no credentials: the switchboard gave none for plan ${plan}`);
           }
           return {
-            plan,
-            secretEnv: { [OAUTH_TOKEN_ENV]: new Secret(credentials.token) },
+            credentials: {
+              plan,
+              secretEnv: { [OAUTH_TOKEN_ENV]: new Secret(credentials.token) },
+            },
           };
         },
       }),
