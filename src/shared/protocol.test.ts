@@ -1103,6 +1103,44 @@ describe("history ranges", () => {
   });
 });
 
+describe("request-users", () => {
+  it("accepts a private chat, a thread and a checked request", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "request-users",
+        sessionId: "s",
+        chatId: 5,
+        threadId: 3,
+        request: { text: "Who?", quantity: 3, bots: false, username: false },
+      }),
+    ).toEqual({
+      id: 1,
+      type: "request-users",
+      sessionId: "s",
+      chatId: 5,
+      threadId: 3,
+      request: { text: "Who?", quantity: 3, bots: false, username: false },
+    });
+    expect(parseRequest({ id: 2, type: "request-users", sessionId: "s" })).toEqual({
+      id: 2,
+      type: "request-users",
+      sessionId: "s",
+      request: {},
+    });
+  });
+
+  it("refuses groups, quantities out of range and unknown fields", () => {
+    const base = { id: 1, type: "request-users", sessionId: "s" };
+    expect(() => parseRequest({ ...base, chatId: -100, request: {} })).toThrow(/private chats/);
+    expect(() => parseRequest({ ...base, request: { quantity: 11 } })).toThrow(/quantity/);
+    expect(() => parseRequest({ ...base, request: { quantity: 0 } })).toThrow(/quantity/);
+    expect(() => parseRequest({ ...base, request: { photo: true } })).toThrow(/unknown field/);
+    expect(() => parseRequest({ ...base, request: { bots: "yes" } })).toThrow(ProtocolError);
+    expect(() => parseRequest({ ...base, request: { text: "" } })).toThrow(ProtocolError);
+  });
+});
+
 describe("chat actions", () => {
   it("accepts one of Telegram's chat actions, with a duration, or stop", () => {
     expect(

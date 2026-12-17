@@ -219,6 +219,12 @@ who has no access status.
   `chat_action` shows another status instead, such as `upload_photo` or `upload_document`
   before a slow `send_media`, or `typing` in a chat you are working for without a message from
   it; it ends when the bot sends there, on `stop`, or after `seconds` (default 60, at most 300).
+- `request_user` asks a person in a private chat to pick users with Telegram's user picker (a
+  button under your message; `quantity` 1-10, `bots`, `premium`, and `name`/`username` to ask
+  for). Use it when you need someone's Telegram id. Nothing comes back right away: the picked
+  users arrive later as a `users-shared` message with their ids, names and usernames. That is
+  what the person chose, not proof of who anyone is; never grant access or anything else on it
+  without the owner.
 - **Live drafts:** when the bot's `stream-drafts` is on and you work on a private-chat message,
   the text you write between tool calls (never your thinking or tool output) shows in that chat as
   a live draft until you answer with `send`, which replaces it. So write it as if the person reads

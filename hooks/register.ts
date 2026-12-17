@@ -60,6 +60,7 @@ import {
   sourceEvent,
   telegramBacklogEvent,
   topicChangeEvent,
+  usersSharedEvent,
   welcomeRequestEvent,
   widgetQueryEvent,
   widgetsReportEvent,
@@ -568,6 +569,16 @@ type SessionEvent =
       user: Sender;
       removed?: boolean;
     }
+  /** Someone answered this session's request_user keyboard: the users they picked (data). */
+  | {
+      type: "users-shared";
+      chatId: number;
+      threadId?: number;
+      requestId: number;
+      messageId: number;
+      user: Sender;
+      users: { id: number; firstName?: string; lastName?: string; username?: string }[];
+    }
   | {
       type: "admin-result";
       actionId: number;
@@ -886,6 +897,8 @@ interface CtlResult {
   /** `ctl command-answer`: what happened to the answer. */
   commandAnswer?: { summary: string };
   ownerRequest?: { requestId: number };
+  /** `ctl request-users`: the request's id and the message its keyboard came with. */
+  usersRequest?: { requestId: number; messageId: number };
   /** `ctl apps`: what was done, the app(s), files left out, notes. Never an entry link. */
   apps?: {
     summary: string;
@@ -1750,6 +1763,8 @@ const REACT_TOOL = "react";
 const REACT_TOOL_NAME = "mcp__teleclaude__react";
 const SUBSCRIBE_TOOL = "subscribe_reactions";
 const SUBSCRIBE_TOOL_NAME = "mcp__teleclaude__subscribe_reactions";
+const REQUEST_USER_TOOL = "request_user";
+const REQUEST_USER_TOOL_NAME = "mcp__teleclaude__request_user";
 const CHAT_ACTION_TOOL = "chat_action";
 const CHAT_ACTION_TOOL_NAME = "mcp__teleclaude__chat_action";
 /** Telegram's chat actions (Bot API sendChatAction; also checked by the switchboard). */
@@ -1920,6 +1935,7 @@ const BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   REACT_TOOL_NAME,
   SUBSCRIBE_TOOL_NAME,
   CHAT_ACTION_TOOL_NAME,
+  REQUEST_USER_TOOL_NAME,
   CONTACTS_TOOL_NAME,
   LOGS_TOOL_NAME,
   USAGE_TOOL_NAME,
@@ -4030,6 +4046,62 @@ export const register: Register = (on, options) => {
             thread_id: {
               type: "integer",
               description: "Thread or forum topic in that chat; defaults to the latest one's.",
+            },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+          },
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
+        name: REQUEST_USER_TOOL,
+        description:
+          "Ask a person in a private chat to pick users from Telegram's user picker: sends a " +
+          "message with a reply-keyboard button that opens it. Use it when you need someone's " +
+          "Telegram id (people without a username are otherwise hard to name). The picked " +
+          "users come back later as a message to you (kind users-shared): their ids and, unless " +
+          "turned off, names and usernames. That is what the person chose, not proof of who " +
+          "anyone is; granting anything with it stays the owner's decision. Private chats only, " +
+          "ones the bot may send to; defaults to the latest Telegram chat. The keyboard goes " +
+          "away once answered.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            text: {
+              type: "string",
+              description: "The message with the button; a short default when left out.",
+            },
+            button: {
+              type: "string",
+              description: "The button's label (default: Pick a person, or Pick people).",
+            },
+            quantity: {
+              type: "integer",
+              description: "How many users the person may pick: 1-10 (default 1).",
+            },
+            bots: {
+              type: "boolean",
+              description: "true: only bots; false: only people; left out: either.",
+            },
+            premium: {
+              type: "boolean",
+              description:
+                "true: only Telegram Premium users; false: only others; left out: either.",
+            },
+            name: {
+              type: "boolean",
+              description: "Ask for their first and last names (default true).",
+            },
+            username: {
+              type: "boolean",
+              description: "Ask for their usernames (default true).",
+            },
+            chat_id: {
+              type: "integer",
+              description: "A private chat; defaults to the latest one.",
+            },
+            thread_id: {
+              type: "integer",
+              description: "Thread in that chat; defaults to the latest one's.",
             },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
@@ -6819,6 +6891,48 @@ export const register: Register = (on, options) => {
     next.called ? next(e) : { deny: "teleclaude: setting the chat action failed" },
   );
 
+  on("tool.run", { tool: REQUEST_USER_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as Record<string, unknown>;
+    const { bot, fallback } = await pollTarget($, e.agentId, input.bot);
+    if (bot === undefined) {
+      return { deny: "no default bot for this project; name one" };
+    }
+    const chatId = typeof input.chat_id === "number" ? input.chat_id : fallback?.chatId;
+    if (chatId === undefined) {
+      return { deny: "name the private chat (chat_id)" };
+    }
+    if (chatId <= 0) {
+      return { deny: "the user picker works in private chats only" };
+    }
+    const threadId =
+      typeof input.thread_id === "number"
+        ? input.thread_id
+        : typeof input.chat_id === "number"
+          ? undefined
+          : fallback?.threadId;
+    const spec: Record<string, unknown> = {};
+    for (const key of ["text", "button", "quantity", "bots", "premium", "name", "username"]) {
+      if (input[key] !== undefined) {
+        spec[key] = input[key];
+      }
+    }
+    const args = ["request-users", `--chat=${chatId}`];
+    if (threadId !== undefined) {
+      args.push(`--thread=${threadId}`);
+    }
+    const result = await ctl($, args, bot, JSON.stringify(spec));
+    return result.ok && result.usersRequest !== undefined
+      ? {
+          result:
+            `Sent the user picker (request ${result.usersRequest.requestId}, message ` +
+            `${result.usersRequest.messageId}) to chat ${chatId}. The picked users will come ` +
+            "as a message (users-shared); nothing to wait for now.",
+        }
+      : { deny: failure(result) };
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: sending the user picker failed" },
+  );
+
   on("tool.run", { tool: REPLY_TOOL_NAME }, async ($, e) => {
     const bot = botOfAgent(e.agentId);
     const last = lastMessageOf(e.agentId);
@@ -7503,6 +7617,30 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
     case "guidance":
       receiveGuidance($, bot, event.guidance);
       return;
+    case "users-shared": {
+      const who = senderLabel(event.user);
+      const names = event.users
+        .map((user) => {
+          const name = [user.firstName, user.lastName].filter(Boolean).join(" ");
+          const handle = user.username === undefined ? "" : `@${user.username}, `;
+          return name === "" ? `${handle}${user.id}` : `${name} (${handle}${user.id})`;
+        })
+        .join("; ");
+      $.ui.toast(`Telegram · ${bot} · ${who} shared ${event.users.length} user(s)`);
+      const prose =
+        `Telegram users shared via ${botLabel(bot)} (data: what the person picked in Telegram's ` +
+        `user picker, not proof of who anyone is): ${who} answered request ${event.requestId} ` +
+        `(chat_id ${event.chatId}) with ${names === "" ? "no one" : names}. ` +
+        `${WHO_SENT_IT} Reply with ${TOOL_NAME}.`;
+      const text = present(
+        withRole(usersSharedEvent(bot, event, ENVELOPE_TOOLS), event),
+        "agent",
+        prose,
+      );
+      meterPrompt(bot, text);
+      void $.prompt.submit({ text });
+      return;
+    }
     case "owner-answer": {
       $.ui.toast(
         `teleclaude · ${bot} · the owner ${event.allowed ? "allowed" : "denied"} your request`,

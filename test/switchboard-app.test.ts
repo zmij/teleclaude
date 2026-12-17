@@ -122,6 +122,8 @@ class FakeTelegram implements TelegramPort {
 
   /** Keyboards sent, by the message id they went out under. */
   readonly keyboards = new Map<number, InlineKeyboard>();
+  /** Reply keyboards (request-users) and their removals, in order. */
+  readonly replyKeyboards: { chatId: number; messageId: number; keyboard: unknown }[] = [];
   readonly answered: { id: string; text?: string }[] = [];
   readonly removedButtons: { chatId: number; messageId: number }[] = [];
   #onCallback: ((press: CallbackPress) => Promise<void>) | undefined;
@@ -185,6 +187,9 @@ class FakeTelegram implements TelegramPort {
     const id = ephemeral === undefined ? this.#nextSent++ : this.#nextEphemeral++;
     if (replyMarkup !== undefined) {
       this.keyboards.set(id, replyMarkup);
+    }
+    if (options.replyKeyboard !== undefined) {
+      this.replyKeyboards.push({ chatId, messageId: id, keyboard: options.replyKeyboard });
     }
     return [id];
   }
@@ -2599,6 +2604,165 @@ describe("switchboard with Telegram, store and sessions", () => {
     await vi.waitFor(() =>
       expect(events.at(-1)).toMatchObject({ type: "message", text: "hi, I'm in" }),
     );
+  });
+
+  describe("request-users keyboards", () => {
+    /** A users_shared answer, as Telegram sends it in the person's private chat. */
+    function shared(from: number, requestId: number, users: Record<string, unknown>[]): TgMessage {
+      return {
+        message_id: nextId++,
+        date: 1_700_000_000,
+        chat: { id: from, type: "private" },
+        from: { id: from, first_name: `user${from}` },
+        users_shared: { request_id: requestId, users },
+      };
+    }
+
+    type Button = { text: string; request_users: { request_id: number; user_is_bot?: boolean } };
+    const buttonsOf = (keyboard: unknown): Button[] =>
+      (keyboard as { keyboard: Button[][] }).keyboard.flat();
+
+    it("lets the owner pick the person for /allow, with the scope's button", async () => {
+      await telegram.receive({
+        ...dm(OWNER, "/allow"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      const offered = telegram.replyKeyboards.at(-1);
+      expect(offered?.chatId).toBe(OWNER);
+      const buttons = buttonsOf(offered?.keyboard);
+      expect(buttons.map((button) => button.text)).toEqual([
+        "Pick: private chat access",
+        "Pick: group access",
+        "Pick: both",
+        "Pick a peer bot",
+      ]);
+      expect(buttons.map((button) => button.request_users.user_is_bot)).toEqual([
+        false,
+        false,
+        false,
+        true,
+      ]);
+      const both = buttons[2]?.request_users.request_id as number;
+      await telegram.receive(
+        shared(OWNER, both, [{ user_id: 2001, first_name: "New", username: "newbie" }]),
+      );
+      expect(telegram.sent.at(-1)).toEqual({
+        chatId: OWNER,
+        text: "New (@newbie, 2001) now has private-chat and group access.",
+      });
+      expect(telegram.replyKeyboards.at(-1)?.keyboard).toEqual({ remove_keyboard: true });
+      expect(store.access(OWNER).dmUsers.has(2001)).toBe(true);
+      expect(store.access(OWNER).groupUsers.has(2001)).toBe(true);
+
+      // The keyboard's other buttons closed with the answer.
+      const dmOnly = buttons[0]?.request_users.request_id as number;
+      await telegram.receive(shared(OWNER, dmOnly, [{ user_id: 2002 }]));
+      expect(telegram.sent.at(-1)?.text).toMatch(/no longer open/);
+      expect(store.access(OWNER).dmUsers.has(2002)).toBe(false);
+    });
+
+    it("keeps /allow with a forwarded message or an id as it was", async () => {
+      await telegram.receive({
+        ...dm(OWNER, "/allow dm 2003"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      expect(telegram.replyKeyboards).toEqual([]);
+      expect(telegram.sent.at(-1)?.text).toBe("2003 now has private-chat access.");
+      await telegram.receive({
+        ...dm(OWNER, "/allow group"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      expect(buttonsOf(telegram.replyKeyboards.at(-1)?.keyboard)).toHaveLength(1);
+    });
+
+    it("tells whoever answers an unknown request that it is not open, granting nothing", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(shared(OWNER, 12345, [{ user_id: 2001 }]));
+      expect(telegram.sent.at(-1)?.text).toMatch(/no longer open/);
+      expect(telegram.replyKeyboards.at(-1)?.keyboard).toEqual({ remove_keyboard: true });
+      expect(store.access(OWNER).dmUsers.has(2001)).toBe(false);
+      expect(events.filter((event) => event.type === "users-shared")).toEqual([]);
+    });
+
+    it("sends a session's request to a private chat and passes the answer to it", async () => {
+      const events = await attachedSession("a");
+      // The bot may write in the chat of an allowed user who addressed it.
+      await telegram.receive(dm(PEN_PAL, "hi"));
+      await vi.waitFor(() => expect(events.some((event) => event.type === "message")).toBe(true));
+      const reply = await request({
+        type: "request-users",
+        sessionId: "a",
+        chatId: PEN_PAL,
+        request: { text: "Who is your teammate?", quantity: 2, username: false },
+      });
+      const asked = reply.usersRequest;
+      expect(asked).toEqual({ requestId: expect.any(Number), messageId: expect.any(Number) });
+      expect(telegram.sent.at(-1)).toEqual({ chatId: PEN_PAL, text: "Who is your teammate?" });
+      expect(telegram.replyKeyboards.at(-1)).toMatchObject({
+        chatId: PEN_PAL,
+        messageId: asked?.messageId,
+        keyboard: {
+          keyboard: [
+            [
+              {
+                text: "Pick people",
+                request_users: {
+                  request_id: asked?.requestId,
+                  max_quantity: 2,
+                  request_name: true,
+                },
+              },
+            ],
+          ],
+          one_time_keyboard: true,
+        },
+      });
+      // Another chat's answer to the same id is not this request's.
+      await telegram.receive(shared(FRIEND, asked?.requestId as number, [{ user_id: 7 }]));
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: FRIEND, text: /no longer open/ });
+
+      await telegram.receive(
+        shared(PEN_PAL, asked?.requestId as number, [
+          { user_id: 3001, first_name: "Kim" },
+          { user_id: 3002 },
+        ]),
+      );
+      await vi.waitFor(() =>
+        expect(events.filter((event) => event.type === "users-shared")).toEqual([
+          {
+            type: "users-shared",
+            chatId: PEN_PAL,
+            requestId: asked?.requestId,
+            messageId: asked?.messageId,
+            user: { id: PEN_PAL, name: `user${PEN_PAL}`, access: "dm" },
+            users: [{ id: 3001, firstName: "Kim" }, { id: 3002 }],
+          },
+        ]),
+      );
+      expect(telegram.sent.at(-1)).toEqual({
+        chatId: PEN_PAL,
+        text: "Passed on: Kim (3001), 3002.",
+      });
+      expect(telegram.replyKeyboards.at(-1)?.keyboard).toEqual({ remove_keyboard: true });
+      // Answered once: a second answer finds nothing.
+      await telegram.receive(shared(PEN_PAL, asked?.requestId as number, [{ user_id: 3003 }]));
+      expect(telegram.sent.at(-1)?.text).toMatch(/no longer open/);
+      expect(events.filter((event) => event.type === "users-shared")).toHaveLength(1);
+    });
+
+    it("refuses a session's request for a group, a chat it may not reach, or unattached", async () => {
+      await attachedSession("a");
+      await expect(
+        request({ type: "request-users", sessionId: "a", chatId: 424242, request: {} }),
+      ).rejects.toMatchObject({ code: "chat-not-allowed" });
+      await expect(
+        request({ type: "request-users", sessionId: "b", chatId: OWNER, request: {} }),
+      ).rejects.toMatchObject({ code: "not-attached" });
+      await expect(
+        request({ type: "request-users", sessionId: "a", chatId: GROUP, request: {} }),
+      ).rejects.toThrow(/private chats/);
+      expect(telegram.replyKeyboards).toEqual([]);
+    });
   });
 
   describe("info", () => {

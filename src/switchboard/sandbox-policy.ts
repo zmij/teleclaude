@@ -223,6 +223,20 @@ const RULES: { [K in Request["type"]]: Rule } = {
   react: inChat("post"),
   "chat-action": inChat("post"),
   "button-presses": inChat("post"),
+  // The user picker: in its creator's DM, at most (never the owner's, even as its terminal).
+  "request-users": (request: Request & { type: "request-users" }, context) => {
+    if (context.creator === undefined) {
+      return no("a sandbox session with no creator asks no one to share users");
+    }
+    const chatId = request.chatId ?? context.creator;
+    if (chatId !== context.creator) {
+      return no("a sandbox session asks for users only in its creator's DM");
+    }
+    if (!context.creatorConnected) {
+      return no("its creator has not opened their private chat with the bot yet");
+    }
+    return { ok: true, request: { ...request, chatId } };
+  },
   "poll-create": (request: Request & { type: "poll-create" }, context) => {
     const chatId = request.poll.chatId ?? defaultChat(context);
     if (chatId === undefined) {

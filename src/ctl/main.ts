@@ -64,6 +64,9 @@
 //       (no --emoji clears the bot's reaction)
 //   node ctl.mjs chat-action --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       (--action typing|upload_photo|… [--seconds 60] | --stop)   (ends on the bot's next message there)
+//   node ctl.mjs request-users --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
+//       (the request as JSON on stdin: {"text","button","quantity","bots","premium","name","username"};
+//       a private chat only; the picked users come back as a users-shared event)
 //   node ctl.mjs reactions-subscribe|reactions-unsubscribe --session <id> [--bot <name>] [--chat <id>]
 //       [--message <id>]   (no --message: every message in the chat)
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
@@ -234,6 +237,7 @@ import {
   uninstallEnv,
 } from "../shared/transcription-env.js";
 import { formatUsage } from "../shared/usage.js";
+import { parseUsersRequestSpec } from "../shared/user-requests.js";
 import { pluginRoot, readBuild } from "../shared/version.js";
 import { parseWidgetAction } from "../shared/widgets.js";
 import { healthExitCode } from "../switchboard/health.js";
@@ -1047,6 +1051,26 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(seconds !== undefined && !stop && { durationMs: seconds * 1000 }),
       };
     }
+    case "request-users": {
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      const input = (await readStdin()).trim();
+      let spec: unknown;
+      try {
+        spec = input === "" ? {} : JSON.parse(input);
+      } catch {
+        throw new Error(
+          'request-users reads the request as JSON on stdin, such as {"text":"Who should I add?","quantity":1}',
+        );
+      }
+      return {
+        type: "request-users",
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+        request: parseUsersRequestSpec(spec),
+      };
+    }
     case "reactions-subscribe":
     case "reactions-unsubscribe": {
       const chatId = integer("chat", values.chat);
@@ -1407,7 +1431,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
+        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
       );
   }
 }

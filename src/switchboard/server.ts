@@ -182,6 +182,7 @@ import {
   type TopicWatch,
   topicKey,
 } from "../shared/topic-watch.js";
+import type { UsersRequestSpec } from "../shared/user-requests.js";
 import { isGithubItemEvent } from "../shared/watch.js";
 import type { WelcomeOutcome } from "../shared/welcome.js";
 import type { WidgetAction, WidgetOutcome, WidgetsConfig } from "../shared/widgets.js";
@@ -766,6 +767,16 @@ export interface SwitchboardServerOptions {
     start(chatId: number, threadId: number | undefined, action: ChatAction, ms: number): void;
     stop(chatId: number, threadId: number | undefined): void;
   };
+  /**
+   * Sends a request-users keyboard (Telegram's user picker) to a private chat
+   * for a session; the answer comes back through {@link SwitchboardServer.usersShared}.
+   */
+  requestUsers?: (request: {
+    sessionId: string;
+    chatId: number;
+    threadId: number | undefined;
+    spec: UsersRequestSpec;
+  }) => Promise<{ requestId: number; messageId: number }>;
   /** Called when the attached session's project commands change (on attach, detach, update). */
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
   /**
@@ -988,6 +999,11 @@ const BROADCAST_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
 /** The origin-routing key of an app a session published. */
 function appKey(appId: string): string {
   return `app:${appId}`;
+}
+
+/** The origin-routing key of a session's request-users keyboard. */
+export function usersRequestKey(chatId: number, requestId: number): string {
+  return `users:${chatId}:${requestId}`;
 }
 
 /** The origin-routing key of a message the bot sent. */
@@ -4723,6 +4739,14 @@ export class SwitchboardServer {
     this.#write(connection, { type: "event", event });
   }
 
+  /**
+   * Someone answered a session's request-users keyboard: to the session that
+   * asked (by the request's origin key), else where its events go.
+   */
+  usersShared(event: Extract<SessionEvent, { type: "users-shared" }>): void {
+    this.notifyAttached(event);
+  }
+
   #noteRunnerButtons(chatId: number, messageIds: number[], connection: ConnectionId): void {
     for (const messageId of messageIds) {
       const key = `${chatId}:${messageId}`;
@@ -4897,6 +4921,8 @@ export class SwitchboardServer {
         return createdKey(event.chatId, event.messageId);
       case "app-request":
         return appKey(event.app.id);
+      case "users-shared":
+        return usersRequestKey(event.chatId, event.requestId);
       default:
         return undefined;
     }
@@ -9205,6 +9231,52 @@ export class SwitchboardServer {
           );
         }
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "request-users": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (chatId <= 0) {
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            "a request-users keyboard works in private chats only",
+          );
+          return;
+        }
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot",
+          );
+          return;
+        }
+        const requestUsers = this.#options.requestUsers;
+        if (requestUsers === undefined) {
+          this.#respond(connection, id, "send-failed", "this switchboard cannot ask for users");
+          return;
+        }
+        try {
+          const asked = await requestUsers({
+            sessionId,
+            chatId,
+            threadId: this.#ownThread(sessionId, chatId, request),
+            spec: request.request,
+          });
+          this.#noteCreated(sessionId, [
+            usersRequestKey(chatId, asked.requestId),
+            createdKey(chatId, asked.messageId),
+          ]);
+          this.#write(connection, { type: "response", id, ok: true, usersRequest: asked });
+        } catch (error) {
+          this.#respond(connection, id, "send-failed", error as Error);
+        }
         return;
       }
       case "react":

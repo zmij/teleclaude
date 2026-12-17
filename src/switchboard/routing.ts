@@ -125,6 +125,11 @@ export interface TgMessage extends TgMedia {
   /** The General topic, which has no thread id of its own in messages. */
   general_forum_topic_hidden?: object | undefined;
   general_forum_topic_unhidden?: object | undefined;
+  /**
+   * Service message: the sender picked users with a request-users button
+   * (Telegram's UsersShared; read by user-requests.ts).
+   */
+  users_shared?: unknown;
   /** Service message: the sender boosted the group (`boost_count` boosts at once). */
   boost_added?: { boost_count: number } | undefined;
   date: number;
