@@ -1787,11 +1787,37 @@ describe("parseRequest: handoff-message", () => {
   it("takes the message's chat and id, and a role's name", () => {
     const base = { id: 1, type: "handoff-message", sessionId: "s", chatId: -100, messageId: 7 };
     expect(parseRequest({ ...base, role: "artist" })).toEqual({ ...base, role: "artist" });
+    expect(parseRequest({ ...base, role: "artist", holder: " gamma " })).toEqual({
+      ...base,
+      role: "artist",
+      holder: "gamma",
+    });
+    expect(() => parseRequest({ ...base, role: "artist", holder: "" })).toThrow(/holder must be/);
     expect(() => parseRequest({ ...base, role: "Artist!" })).toThrow(/role must be/);
     expect(() => parseRequest(base)).toThrow(/role must be/);
     expect(() => parseRequest({ ...base, messageId: undefined, role: "artist" })).toThrow(
       /chatId and messageId are required/,
     );
+  });
+});
+
+describe("parseRequest: handoff-refusal", () => {
+  it("takes triage's text, or failed without text", () => {
+    const base = { id: 1, type: "handoff-refusal", sessionId: "s", chatId: -100, messageId: 7 };
+    expect(parseRequest({ ...base, text: " No. " })).toEqual({ ...base, text: "No." });
+    expect(parseRequest({ ...base, failed: true })).toEqual({ ...base, failed: true });
+    expect(() => parseRequest({ ...base, failed: true, text: "No." })).toThrow(/failed must be/);
+    expect(() => parseRequest({ ...base, failed: false })).toThrow(/failed must be/);
+    expect(() => parseRequest(base)).toThrow(/text must be/);
+  });
+});
+
+describe("parseRequest: history peek", () => {
+  it("takes peek as a flag, and refuses anything else", () => {
+    const base = { id: 1, type: "history", sessionId: "s", range: { kind: "last", count: 5 } };
+    expect(parseRequest({ ...base, peek: true })).toMatchObject({ peek: true });
+    expect(parseRequest(base)).not.toHaveProperty("peek");
+    expect(() => parseRequest({ ...base, peek: "yes" })).toThrow(/peek must be true or false/);
   });
 });
 

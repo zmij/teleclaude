@@ -83,6 +83,8 @@ export interface Reply {
   handoff?: HandoffResult;
   /** What a handoff-message did: the role and who got the message. */
   handedOff?: HandedOff;
+  /** What a handoff-refusal did. */
+  refusal?: "sent" | "retrying" | "blocked" | "failed" | "stopped" | "front-desk";
   /** What a spawn started (docs/design/spawning.md). */
   spawn?: SpawnResult;
   health?: HealthReport;
@@ -265,6 +267,7 @@ export class SwitchboardConnection {
         ...(message.handOff !== undefined && { handOff: message.handOff }),
         ...(message.handoff !== undefined && { handoff: message.handoff }),
         ...(message.handedOff !== undefined && { handedOff: message.handedOff }),
+        ...(message.refusal !== undefined && { refusal: message.refusal }),
         ...(message.spawn !== undefined && { spawn: message.spawn }),
         ...(message.health !== undefined && { health: message.health }),
         ...(message.metrics !== undefined && { metrics: message.metrics }),

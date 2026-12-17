@@ -210,6 +210,17 @@ describe("Telegram.send", () => {
     expect(notes).toEqual([]);
   });
 
+  it("asks Telegram to refuse a strict reply to a gone message", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const telegram = new Telegram(new Secret("1:fake"), () => {}, {
+      fetch: replyingApi(bodies),
+    });
+    await telegram.send(-1, "sorry", { replyTo: 5, replyStrict: true });
+    expect(bodies[0]).toMatchObject({
+      reply_parameters: { message_id: 5, allow_sending_without_reply: false },
+    });
+  });
+
   it("sends a reply to a gone message without the link, and says so", async () => {
     const bodies: Record<string, unknown>[] = [];
     const telegram = new Telegram(new Secret("1:fake"), () => {}, {

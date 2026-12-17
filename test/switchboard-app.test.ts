@@ -1882,6 +1882,16 @@ describe("switchboard with Telegram, store and sessions", () => {
       }),
     );
 
+    // A peek (triage's look at the conversation) marks nothing read.
+    const peek = await request({
+      type: "history",
+      sessionId: "a",
+      range: { kind: "last", count: 10 },
+      peek: true,
+    });
+    expect(peek.history?.messages.filter((message) => message.unread === true)).toHaveLength(2);
+    expect(telegram.reactions.map((reaction) => reaction.emoji)).not.toContain("👌");
+
     const reply = await request({
       type: "history",
       sessionId: "a",

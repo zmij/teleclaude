@@ -1011,13 +1011,39 @@ const OLD_DELEGATE_MODES: Record<string, DelegateMode> = {
 export interface TriageHandoff {
   role: string;
   description: string;
+  /**
+   * What happens when no holder is available (the long form's
+   * `unavailable:`). Unset: the message goes on to the session that triaged
+   * it. Set: it goes nowhere; the person gets `answer`, or, without one, a
+   * refusal triage writes, and the owner is warned if set.
+   */
+  unavailable?: HandoffUnavailable;
+}
+
+/** A hand-off entry's `unavailable:`: a fixed answer to the person, and a warning to the owner. */
+export interface HandoffUnavailable {
+  answer?: string;
+  warnOwner?: boolean;
 }
 
 /** The triage helper's definition: instructions and model, and the roles it may hand messages to. */
 export interface TriageDefinition extends PartialRouteDefinition {
   /** The roles it may hand a message to, each with what it takes, in the config's order. */
   handoff?: readonly TriageHandoff[];
+  /** How much of the recent conversation triage reads to judge a hand-off (`history:`). */
+  history?: TriageHistory;
 }
+
+/**
+ * The recent conversation triage reads to judge a hand-off: messages within
+ * `withinMs`, and no more than `max` of them (the latest).
+ */
+export interface TriageHistory {
+  withinMs: number;
+  max: number;
+}
+
+export const DEFAULT_TRIAGE_HISTORY: TriageHistory = { withinMs: 5 * 60_000, max: 10 };
 
 export interface DelegateConfig {
   /** Mode used when delegation is switched on without naming one. */
@@ -2205,9 +2231,12 @@ function parseDelegate(value: unknown, where: string, baseDir: string | undefine
       continue;
     }
     const at = `${where}.${helper}`;
-    const { handoff, ...definition } = expectMap(given, at);
+    const { handoff, history, ...definition } = expectMap(given, at);
     if (helper === "delegate" && handoff !== undefined) {
       throw new ConfigError(`${at}.handoff: only the triage helper hands messages to roles`);
+    }
+    if (helper === "delegate" && history !== undefined) {
+      throw new ConfigError(`${at}.history: only the triage helper reads the conversation`);
     }
     rejectUnknownKeys(definition, ["instructions", "instructions-file", "model"], at);
     const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
@@ -2220,34 +2249,103 @@ function parseDelegate(value: unknown, where: string, baseDir: string | undefine
       helper === "triage" && handoff !== undefined && handoff !== null
         ? parseTriageHandoff(handoff, `${at}.handoff`)
         : undefined;
-    if (parsed !== undefined || handoffs !== undefined) {
-      definitions[helper] = { ...parsed, ...(handoffs !== undefined && { handoff: handoffs }) };
+    const reads =
+      helper === "triage" && history !== undefined && history !== null
+        ? parseTriageHistory(history, `${at}.history`)
+        : undefined;
+    if (parsed !== undefined || handoffs !== undefined || reads !== undefined) {
+      definitions[helper] = {
+        ...parsed,
+        ...(handoffs !== undefined && { handoff: handoffs }),
+        ...(reads !== undefined && { history: reads }),
+      };
     }
   }
   return { mode: mode as DelegateMode, ...definitions };
 }
 
+/** The triage helper's `history: { within, max }`; each defaults as {@link DEFAULT_TRIAGE_HISTORY}. */
+function parseTriageHistory(value: unknown, where: string): TriageHistory {
+  const map = expectMap(value, where);
+  const unknown = Object.keys(map).filter((key) => key !== "within" && key !== "max");
+  if (unknown.length > 0) {
+    throw new ConfigError(`${where}: unknown key ${unknown[0]} (within, max)`);
+  }
+  const withinMs =
+    map.within === undefined
+      ? DEFAULT_TRIAGE_HISTORY.withinMs
+      : parseShortDuration(map.within, `${where}.within`);
+  const max = map.max ?? DEFAULT_TRIAGE_HISTORY.max;
+  if (typeof max !== "number" || !Number.isSafeInteger(max) || max < 1 || max > 100) {
+    throw new ConfigError(`${where}.max must be a whole number from 1 to 100`);
+  }
+  return { withinMs, max };
+}
+
 /**
  * The triage helper's `handoff:`: role name to what the role takes (a
- * description the triage model reads). Whether each names a role the bot
+ * description the triage model reads), or the long form `{ takes,
+ * unavailable: { answer, warn-owner } }`. Whether each names a role the bot
  * defines is checked once the bot's `roles:` are read ({@link checkTriageHandoff}).
  */
 function parseTriageHandoff(value: unknown, where: string): TriageHandoff[] {
   const map = expectMap(value, where);
   const handoffs: TriageHandoff[] = [];
-  for (const [role, description] of Object.entries(map)) {
+  const text = (given: unknown, at: string, what: string): string => {
+    if (typeof given !== "string" || given.trim() === "") {
+      throw new ConfigError(`${at} must say ${what}`);
+    }
+    if (given.length > 1000) {
+      throw new ConfigError(`${at} is longer than 1000 characters`);
+    }
+    return given.trim();
+  };
+  for (const [role, entry] of Object.entries(map)) {
     if (!ROLE_NAME.test(role)) {
       throw new ConfigError(`${where}: ${role} is not a role name`);
     }
-    if (typeof description !== "string" || description.trim() === "") {
-      throw new ConfigError(
-        `${where}.${role} must say what the role takes, such as "Requests to draw a picture."`,
-      );
+    const at = `${where}.${role}`;
+    const takes = 'what the role takes, such as "Requests to draw a picture."';
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      handoffs.push({ role, description: text(entry, at, takes) });
+      continue;
     }
-    if (description.length > 1000) {
-      throw new ConfigError(`${where}.${role} is longer than 1000 characters`);
+    const long = expectMap(entry, at);
+    const unknown = Object.keys(long).filter((key) => key !== "takes" && key !== "unavailable");
+    if (unknown.length > 0) {
+      throw new ConfigError(`${at}: unknown key ${unknown[0]} (takes, unavailable)`);
     }
-    handoffs.push({ role, description: description.trim() });
+    if (long.takes === undefined) {
+      throw new ConfigError(`${at}.takes is required: ${takes}`);
+    }
+    const description = text(long.takes, `${at}.takes`, takes);
+    if (long.unavailable === undefined) {
+      handoffs.push({ role, description });
+      continue;
+    }
+    const unavailableAt = `${at}.unavailable`;
+    // A bare `unavailable:` is `{}`: triage writes the refusal.
+    const given = long.unavailable === null ? {} : expectMap(long.unavailable, unavailableAt);
+    const extra = Object.keys(given).filter((key) => key !== "answer" && key !== "warn-owner");
+    if (extra.length > 0) {
+      throw new ConfigError(`${unavailableAt}: unknown key ${extra[0]} (answer, warn-owner)`);
+    }
+    const warnOwner = given["warn-owner"];
+    if (warnOwner !== undefined && typeof warnOwner !== "boolean") {
+      throw new ConfigError(`${unavailableAt}.warn-owner must be true or false`);
+    }
+    const answer =
+      given.answer === undefined
+        ? undefined
+        : text(given.answer, `${unavailableAt}.answer`, "what the person is told");
+    handoffs.push({
+      role,
+      description,
+      unavailable: {
+        ...(answer !== undefined && { answer }),
+        ...(warnOwner === true && { warnOwner: true }),
+      },
+    });
   }
   if (handoffs.length === 0) {
     throw new ConfigError(`${where} must name at least one role`);

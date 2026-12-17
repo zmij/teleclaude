@@ -210,6 +210,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   lead: refuse("a sandbox session leads no roles: /role lead is the owner's"),
   // A message routed to it, which its triage hands to a role (the switchboard checks it).
   "handoff-message": allow,
+  "handoff-refusal": allow,
   // Its roles' work: a pick or a bot command routed to a role it holds.
   "role-pick-answer": (request: Request, context) =>
     heldOf(context).length > 0

@@ -471,6 +471,18 @@ export interface MessagePayload {
   role?: string;
   /** Set when it is a copy of the owner's `@all` (docs/design/fan-out.md). */
   fanOut?: FanOutDelivery;
+  /**
+   * Set when another session's triage handed it on to a role
+   * (`delegation.triage.handoff`): that role and session. Still the person's
+   * own message.
+   */
+  handedOffBy?: HandedOffBy;
+}
+
+/** Who handed a message on to a role: the role and the session (by name) whose triage did. */
+export interface HandedOffBy {
+  role: string;
+  session: string;
 }
 
 /**
@@ -1280,6 +1292,23 @@ type RequestKind =
    * message routed to this session and not answered yet, and a role in the
    * bot's `handoff:` map.
    */
+  /**
+   * The refusal a session's triage wrote for a hand-off to an unavailable
+   * role whose `unavailable:` has no `answer`: sent in the person's chat as a
+   * reply to their message, under the refusal's failure policy. Once, from
+   * the session whose hand-off it was.
+   */
+  | {
+      id: number;
+      type: "handoff-refusal";
+      sessionId: string;
+      chatId: number;
+      messageId: number;
+      /** The refusal triage wrote; without it, `failed`. */
+      text?: string;
+      /** Triage could not write it: the message goes to the front desk. */
+      failed?: true;
+    }
   | {
       id: number;
       type: "handoff-message";
@@ -1287,6 +1316,12 @@ type RequestKind =
       chatId: number;
       messageId: number;
       role: string;
+      /**
+       * A holder of the role triage named (by name), such as the one whose
+       * work the message follows up: it gets the message when it holds the
+       * role and is available; otherwise the role's dispatch picks.
+       */
+      holder?: string;
     }
   /**
    * Drops a session identity and what it holds (#225): the given one, else the
@@ -1614,6 +1649,8 @@ type RequestKind =
       pinned?: boolean;
       /** Only messages with this hashtag (lowercase, without `#`). */
       tag?: string;
+      /** Marks nothing read: a look at the conversation (a triage model's), not a reading. */
+      peek?: boolean;
     }
   /** Like history, but only counts: no text, marks nothing read, never waits. */
   | {
@@ -1627,6 +1664,7 @@ type RequestKind =
       kept?: boolean;
       pinned?: boolean;
       tag?: string;
+      peek?: boolean;
     }
   /**
    * Keeps stored messages past (or back to) the bot's default retention: a
@@ -2827,6 +2865,9 @@ export type Response =
       handoff?: HandoffResult;
       /** On a `handoff-message`: the role and the sessions that got the message. */
       handedOff?: HandedOff;
+      /** On a `handoff-refusal`: sent, being retried, or why not. */
+      /** `front-desk`: triage wrote none, and the message went to the front desk. */
+      refusal?: "sent" | "retrying" | "blocked" | "failed" | "stopped" | "front-desk";
       /** On a spawn: what the runner started. */
       spawn?: SpawnResult;
       info?: InfoResult;
@@ -2900,7 +2941,23 @@ export const REMOTE_HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 /** What a `handoff-message` did: the role, and the sessions (by name) that got the message. */
 export interface HandedOff {
   role: string;
+  /** The sessions that got it; none when the role was unavailable. */
   to: string[];
+  /**
+   * The role had no holder available and its `unavailable:` was set: the
+   * message was answered (`answer`) and the owner warned, as set, and it goes
+   * nowhere else.
+   */
+  unavailable?: HandOffUnavailableOutcome;
+}
+
+/** What became of a hand-off to an unavailable role whose `unavailable:` is set. */
+export interface HandOffUnavailableOutcome {
+  /** The configured `answer` was sent. */
+  answered: boolean;
+  ownerWarned: boolean;
+  /** No `answer` is configured: the session's triage writes the refusal and sends it. */
+  triageAnswers?: boolean;
 }
 
 export interface BotDefaults {
@@ -3798,6 +3855,24 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       const [role] = parseRoleNames([record.role]);
       return { id, type, sessionId, role: role ?? "" };
     }
+    case "handoff-refusal": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      if (chatId === undefined || messageId === undefined) {
+        throw new ProtocolError("chatId and messageId are required");
+      }
+      if (record.failed !== undefined) {
+        if (record.failed !== true || record.text !== undefined) {
+          throw new ProtocolError("failed must be true, and comes without text");
+        }
+        return { id, type, sessionId, chatId, messageId, failed: true };
+      }
+      const text = record.text;
+      if (typeof text !== "string" || text.trim() === "" || text.length > 4096) {
+        throw new ProtocolError("text must be the refusal (up to 4096 characters)");
+      }
+      return { id, type, sessionId, chatId, messageId, text: text.trim() };
+    }
     case "handoff-message": {
       const chatId = optionalInteger(record, "chatId");
       const messageId = optionalInteger(record, "messageId");
@@ -3808,7 +3883,22 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (typeof role !== "string" || !ROLE_NAME.test(role)) {
         throw new ProtocolError("role must be a role's name");
       }
-      return { id, type, sessionId, chatId, messageId, role };
+      const holder = record.holder;
+      if (
+        holder !== undefined &&
+        (typeof holder !== "string" || holder.trim() === "" || holder.length > MAX_IDENTITY_NAME)
+      ) {
+        throw new ProtocolError("holder must be a session's name");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        chatId,
+        messageId,
+        role,
+        ...(typeof holder === "string" && { holder: holder.trim() }),
+      };
     }
     case "roles": {
       const roles = parseRoleNames(record.roles);
@@ -4148,7 +4238,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "history-count": {
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
-      for (const flag of ["unread", "kept", "pinned"] as const) {
+      for (const flag of ["unread", "kept", "pinned", "peek"] as const) {
         if (record[flag] !== undefined && typeof record[flag] !== "boolean") {
           throw new ProtocolError(`${flag} must be true or false`);
         }
@@ -4171,6 +4261,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(record.kept === true && { kept: true }),
         ...(record.pinned === true && { pinned: true }),
         ...(tag !== undefined && { tag }),
+        ...(record.peek === true && { peek: true }),
       };
     }
     case "keep": {

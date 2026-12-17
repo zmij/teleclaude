@@ -60,8 +60,11 @@
 //   node ctl.mjs meter --session <id> --bot <name> --meter <json>
 //       (what a turn spent since its last metered request; any verb also takes --meter)
 //   node ctl.mjs button-presses --session <id> [--bot <name>] [--chat <id>] --message <id>
-//   node ctl.mjs handoff-message --session <id> [--bot <name>] --chat=<id> --message=<id> --role=<role>
+//   node ctl.mjs handoff-message --session <id> [--bot <name>] --chat=<id> --message=<id> --role=<role> [--holder=<session name>]
 //       (triage hands a message routed to this session to a role's holder: delegation.triage.handoff)
+//   node ctl.mjs handoff-refusal --session <id> [--bot <name>] --chat=<id> --message=<id>  < text | --failed
+//       (the refusal triage wrote for a hand-off to an unavailable role, with no answer: configured;
+//       --failed: triage wrote none, the message goes to the front desk)
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
 //   node ctl.mjs chat-action --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
@@ -264,6 +267,9 @@ const options = {
   ids: { type: "string" },
   "after-instruction": { type: "boolean" },
   unread: { type: "boolean" },
+  // history: marks nothing read (triage's look at the conversation).
+  peek: { type: "boolean" },
+  failed: { type: "boolean" },
   kept: { type: "boolean" },
   pinned: { type: "boolean" },
   tag: { type: "string" },
@@ -274,6 +280,8 @@ const options = {
   "from-id": { type: "string" },
   "to-id": { type: "string" },
   since: { type: "string" },
+  // handoff-message: a holder of the role triage named.
+  holder: { type: "string" },
   until: { type: "string" },
   poll: { type: "string" },
   open: { type: "boolean" },
@@ -831,6 +839,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.kept === true && { kept: true }),
         ...(values.pinned === true && { pinned: true }),
         ...(values.tag !== undefined && { tag: values.tag }),
+        ...(values.peek === true && { peek: true }),
       };
     }
     case "keep": {
@@ -1202,6 +1211,17 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       }
       return { type: "handoff", sessionId, from: values["from-session"], to: values.target };
     }
+    case "handoff-refusal": {
+      // The refusal triage wrote for a hand-off to an unavailable role; the text on stdin.
+      const chatId = integer("chat", values.chat);
+      const messageId = integer("message", values.message);
+      if (chatId === undefined || messageId === undefined) {
+        throw new Error("--chat and --message are required: the message's chat and id");
+      }
+      return values.failed === true
+        ? { type: "handoff-refusal", sessionId, chatId, messageId, failed: true }
+        : { type: "handoff-refusal", sessionId, chatId, messageId, text: await readStdin() };
+    }
     case "handoff-message": {
       // The session's triage hands a message routed to it to a role (delegation.triage.handoff).
       const chatId = integer("chat", values.chat);
@@ -1213,7 +1233,15 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       if (role === undefined || more.length > 0) {
         throw new Error("--role is required: one role's name");
       }
-      return { type: "handoff-message", sessionId, chatId, messageId, role };
+      const holder = values.holder;
+      return {
+        type: "handoff-message",
+        sessionId,
+        chatId,
+        messageId,
+        role,
+        ...(holder !== undefined && holder !== "" && { holder }),
+      };
     }
     case "welcome-post": {
       // A helper's welcome for a join the switchboard handed over; the text on stdin.
