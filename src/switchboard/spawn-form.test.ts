@@ -211,6 +211,12 @@ function setup(
     endDialog: (id) => {
       dialogs.delete(id);
     },
+    removeButtons: async (_c, id) => {
+      const message = messages.get(id);
+      if (message !== undefined) {
+        messages.set(id, { html: message.html });
+      }
+    },
     log: () => {},
   };
   const engine = new FormEngine<SpawnState, SpawnInput>(

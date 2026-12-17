@@ -18,6 +18,12 @@ function setup(definition: Partial<FormDefinition<Toy, { name?: string }>> = {})
   let next = 1;
   const done: Toy[] = [];
   const prompts: string[] = [];
+  /** Messages whose buttons were taken off alone. */
+  const stripped: number[] = [];
+  /** Telegram refuses edits and deletes of these messages (too old, say). */
+  const refused = new Set<number>();
+  const logs: string[] = [];
+  const deleted: number[] = [];
   const port: FormPort = {
     ownerId: 1,
     send: async (_c, _t, message) => {
@@ -25,18 +31,34 @@ function setup(definition: Partial<FormDefinition<Toy, { name?: string }>> = {})
       return next++;
     },
     edit: async (_c, id, message) => {
+      if (refused.has(id)) {
+        throw new Error("Bad Request: message can't be edited");
+      }
       messages.set(id, message);
+    },
+    removeButtons: async (_c, id) => {
+      stripped.push(id);
+      const message = messages.get(id);
+      if (message !== undefined) {
+        messages.set(id, { html: message.html });
+      }
     },
     prompt: async (_c, _t, text) => {
       prompts.push(text);
       return next++;
     },
     delete: async (_c, id) => {
+      if (refused.has(id)) {
+        throw new Error("Bad Request: message can't be deleted");
+      }
+      deleted.push(id);
       messages.delete(id);
     },
     dialog: () => 9,
     endDialog: () => {},
-    log: () => {},
+    log: (line) => {
+      logs.push(line);
+    },
   };
   const engine = new FormEngine<Toy, { name?: string }>(
     {
@@ -99,7 +121,7 @@ function setup(definition: Partial<FormDefinition<Toy, { name?: string }>> = {})
     await engine.idle();
     return result.toast;
   };
-  return { engine, last, press, done, prompts };
+  return { engine, last, press, done, prompts, messages, stripped, refused, logs, deleted };
 }
 
 describe("FormEngine", () => {
@@ -210,5 +232,100 @@ describe("FormRegistry", () => {
       handled: true,
       toast: "This form is out of date: send /toy for a fresh one.",
     });
+  });
+});
+
+describe("FormEngine: a form that ends loses its buttons", () => {
+  const rowsOf = (message: FormMessage | undefined) => (message?.rows ?? []).flat();
+
+  it("takes the buttons off when the edit of a finished form fails, and sends the outcome", async () => {
+    const t = setup();
+    await t.engine.open({ chatId: 1, threadId: undefined, input: {} });
+    await t.engine.idle();
+    await t.press("Name");
+    await t.engine.answer("pip");
+    await t.engine.idle();
+    const form = [...t.messages.keys()].at(-1) as number;
+    expect(rowsOf(t.messages.get(form)).length).toBeGreaterThan(0);
+    t.refused.add(form);
+    await t.press("Go");
+    expect(t.stripped).toEqual([form]);
+    expect(rowsOf(t.messages.get(form))).toEqual([]);
+    expect(t.last()).toEqual({ html: "done: pip" });
+    expect(t.logs.some((line) => line.includes("can't be edited"))).toBe(true);
+  });
+
+  it("takes the buttons off a cancelled form whose edit fails", async () => {
+    const t = setup();
+    await t.engine.open({ chatId: 1, threadId: undefined, input: {} });
+    await t.engine.idle();
+    const form = [...t.messages.keys()].at(-1) as number;
+    t.refused.add(form);
+    await t.press("✖️ Cancel");
+    expect(t.stripped).toEqual([form]);
+    expect(rowsOf(t.messages.get(form))).toEqual([]);
+  });
+
+  it("takes the buttons off a form replaced by a newer one whose edit fails", async () => {
+    const t = setup();
+    await t.engine.open({ chatId: 1, threadId: undefined, input: {} });
+    await t.engine.idle();
+    const first = [...t.messages.keys()].at(-1) as number;
+    t.refused.add(first);
+    await t.engine.open({ chatId: 1, threadId: undefined, input: {} });
+    await t.engine.idle();
+    expect(t.stripped).toEqual([first]);
+    expect(rowsOf(t.messages.get(first))).toEqual([]);
+    expect(rowsOf(t.last()).length).toBeGreaterThan(0);
+  });
+
+  it("takes the buttons off the old message when it can't be deleted as the form comes back", async () => {
+    const t = setup();
+    await t.engine.open({ chatId: 1, threadId: undefined, input: {} });
+    await t.engine.idle();
+    const first = [...t.messages.keys()].at(-1) as number;
+    await t.press("Name");
+    t.refused.add(first);
+    // The answer timed out: the form comes back at the bottom, the old message can't go.
+    await t.engine.dialogEnded(9, "timeout");
+    await t.engine.idle();
+    expect(t.stripped).toEqual([first]);
+    expect(rowsOf(t.messages.get(first))).toEqual([]);
+    expect(t.last().html).toContain("The answer timed out");
+    expect(rowsOf(t.last()).length).toBeGreaterThan(0);
+  });
+
+  it("ends the live form when the switchboard stops: its text stays, its buttons and prompt go", async () => {
+    const t = setup();
+    const registry = new FormRegistry();
+    registry.add(t.engine);
+    await t.engine.open({ chatId: 1, threadId: undefined, input: {} });
+    await t.engine.idle();
+    const form = [...t.messages.keys()].at(-1) as number;
+    await t.press("Color");
+    const shown = t.messages.get(form)?.html;
+    expect(rowsOf(t.messages.get(form)).length).toBeGreaterThan(0);
+    await registry.stop();
+    const after = t.messages.get(form);
+    expect(rowsOf(after)).toEqual([]);
+    expect(after?.html).toContain(shown as string);
+    expect(after?.html).toContain("The switchboard stopped");
+    expect(t.engine.press(`toy:1:1:0`, 1).toast).toMatch(/out of date/);
+    // A typed field's prompt goes too.
+    const u = setup();
+    await u.engine.open({ chatId: 1, threadId: undefined, input: {} });
+    await u.engine.idle();
+    await u.press("Name");
+    expect(u.prompts).toHaveLength(1);
+    await u.engine.stop();
+    // The form's message is 1; its prompt, the next one, is deleted.
+    expect(u.deleted).toEqual([2]);
+    expect(rowsOf(u.messages.get(1))).toEqual([]);
+  });
+
+  it("does nothing on stop without a live form", async () => {
+    const t = setup();
+    await t.engine.stop();
+    expect(t.messages.size).toBe(0);
   });
 });

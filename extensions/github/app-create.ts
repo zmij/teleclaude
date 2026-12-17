@@ -800,6 +800,12 @@ export class AppCreator {
   ): Promise<[number, { body: string; headers: Record<string, string> }]> {
     const flow = this.#waiting(query.get("state"), mode);
     if (flow === undefined) {
+      // The same redirect again (the browser retried it, or the page was reloaded) while the
+      // first is being set up or after it: told where it is, not that the link is unknown.
+      const repeat = this.#redirectedBefore(query.get("state"), mode);
+      if (repeat !== undefined) {
+        return repeat;
+      }
       this.#deps.log.warn("github.app_create.bad_state", "a redirect came with an unknown state", {
         mode,
       });
@@ -854,6 +860,57 @@ export class AppCreator {
         [done.status === "failed" ? done.error : "The App couldn't be set up."],
         undefined,
         "error",
+      ),
+    ];
+  }
+
+  /**
+   * A redirect whose flow already took its code (its state is a secret only
+   * GitHub's redirect carries): the page says where that flow is. Undefined
+   * for a state no flow had.
+   */
+  #redirectedBefore(
+    state: string | null,
+    mode: AppMode,
+  ): [number, { body: string; headers: Record<string, string> }] | undefined {
+    if (state === null) {
+      return undefined;
+    }
+    const flow = [...this.#flows.values()].find(
+      (candidate) => candidate.state === state && candidate.mode === mode,
+    );
+    const status = flow?.status.status;
+    if (flow === undefined || (status !== "working" && status !== "created")) {
+      return undefined;
+    }
+    this.#deps.log.info("github.app_create.repeated_redirect", "GitHub's redirect came again", {
+      flow: flow.id,
+      status,
+    });
+    if (flow.status.status === "created") {
+      const app = flow.status.app;
+      return [
+        200,
+        resultPage(
+          this.#botName,
+          `Created ${app.name}`,
+          [
+            `The GitHub App ${app.name} (ID ${app.id}) is created and its key is saved.`,
+            "Install it next; the bot has sent the rest to its owner in Telegram.",
+          ],
+          { text: `Install ${app.name}`, url: app.installLink },
+          "ok",
+        ),
+      ];
+    }
+    return [
+      200,
+      resultPage(
+        this.#botName,
+        "Setting it up",
+        ["The bot got the App from GitHub and is setting it up: the rest comes in Telegram."],
+        undefined,
+        "ok",
       ),
     ];
   }
