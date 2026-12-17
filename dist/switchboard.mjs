@@ -1221,8 +1221,8 @@ var require_stringifyString = __commonJS({
             case "u":
               {
                 str += json2.slice(start, i);
-                const code2 = json2.substr(i + 2, 4);
-                switch (code2) {
+                const code3 = json2.substr(i + 2, 4);
+                switch (code3) {
                   case "0000":
                     str += "\\0";
                     break;
@@ -1248,8 +1248,8 @@ var require_stringifyString = __commonJS({
                     str += "\\P";
                     break;
                   default:
-                    if (code2.substr(0, 2) === "00")
-                      str += "\\x" + code2.substr(2);
+                    if (code3.substr(0, 2) === "00")
+                      str += "\\x" + code3.substr(2);
                     else
                       str += json2.substr(i, 6);
                 }
@@ -3810,10 +3810,10 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLError");
       }
-      constructor(name, pos, code2, message) {
+      constructor(name, pos, code3, message) {
         super();
         this.name = name;
-        this.code = code2;
+        this.code = code3;
         this.message = message;
         this.pos = pos;
       }
@@ -3822,16 +3822,16 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLParseError");
       }
-      constructor(pos, code2, message) {
-        super("YAMLParseError", pos, code2, message);
+      constructor(pos, code3, message) {
+        super("YAMLParseError", pos, code3, message);
       }
     };
     var YAMLWarning = class extends YAMLError {
       static {
         __name(this, "YAMLWarning");
       }
-      constructor(pos, code2, message) {
-        super("YAMLWarning", pos, code2, message);
+      constructor(pos, code3, message) {
+        super("YAMLWarning", pos, code3, message);
       }
     };
     var prettifyError = /* @__PURE__ */ __name((src, lc) => (error2) => {
@@ -4753,7 +4753,7 @@ var require_resolve_flow_scalar = __commonJS({
       const { offset, type, source, end } = scalar;
       let _type;
       let value;
-      const _onError = /* @__PURE__ */ __name((rel, code2, msg) => onError(offset + rel, code2, msg), "_onError");
+      const _onError = /* @__PURE__ */ __name((rel, code3, msg) => onError(offset + rel, code3, msg), "_onError");
       switch (type) {
         case "scalar":
           _type = Scalar.Scalar.PLAIN;
@@ -4957,9 +4957,9 @@ var require_resolve_flow_scalar = __commonJS({
     function parseCharCode(source, offset, length, onError) {
       const cc = source.substr(offset, length);
       const ok = cc.length === length && /^[0-9a-fA-F]+$/.test(cc);
-      const code2 = ok ? parseInt(cc, 16) : NaN;
+      const code3 = ok ? parseInt(cc, 16) : NaN;
       try {
-        return String.fromCodePoint(code2);
+        return String.fromCodePoint(code3);
       } catch {
         const raw = source.substr(offset - 2, length + 2);
         onError(offset - 2, "BAD_DQ_ESCAPE", `Invalid escape sequence ${raw}`);
@@ -5295,12 +5295,12 @@ var require_composer = __commonJS({
         this.prelude = [];
         this.errors = [];
         this.warnings = [];
-        this.onError = (source, code2, message, warning) => {
+        this.onError = (source, code3, message, warning) => {
           const pos = getErrorPos(source);
           if (warning)
-            this.warnings.push(new errors.YAMLWarning(pos, code2, message));
+            this.warnings.push(new errors.YAMLWarning(pos, code3, message));
           else
-            this.errors.push(new errors.YAMLParseError(pos, code2, message));
+            this.errors.push(new errors.YAMLParseError(pos, code3, message));
         };
         this.directives = new directives.Directives({ version: options.version || "1.2" });
         this.options = options;
@@ -5462,12 +5462,12 @@ var require_cst_scalar = __commonJS({
     var stringifyString = require_stringifyString();
     function resolveAsScalar(token, strict = true, onError) {
       if (token) {
-        const _onError = /* @__PURE__ */ __name((pos, code2, message) => {
+        const _onError = /* @__PURE__ */ __name((pos, code3, message) => {
           const offset = typeof pos === "number" ? pos : Array.isArray(pos) ? pos[0] : pos.offset;
           if (onError)
-            onError(offset, code2, message);
+            onError(offset, code3, message);
           else
-            throw new errors.YAMLParseError([offset, offset + 1], code2, message);
+            throw new errors.YAMLParseError([offset, offset + 1], code3, message);
         }, "_onError");
         switch (token.type) {
           case "scalar":
@@ -5496,10 +5496,10 @@ var require_cst_scalar = __commonJS({
         case "|":
         case ">": {
           const he = source.indexOf("\n");
-          const head2 = source.substring(0, he);
+          const head3 = source.substring(0, he);
           const body = source.substring(he + 1) + "\n";
           const props = [
-            { type: "block-scalar-header", offset, indent, source: head2 }
+            { type: "block-scalar-header", offset, indent, source: head3 }
           ];
           if (!addEndtoBlockProps(props, end))
             props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -5561,19 +5561,19 @@ var require_cst_scalar = __commonJS({
     __name(setScalarValue, "setScalarValue");
     function setBlockScalarValue(token, source) {
       const he = source.indexOf("\n");
-      const head2 = source.substring(0, he);
+      const head3 = source.substring(0, he);
       const body = source.substring(he + 1) + "\n";
       if (token.type === "block-scalar") {
         const header = token.props[0];
         if (header.type !== "block-scalar-header")
           throw new Error("Invalid block scalar header");
-        header.source = head2;
+        header.source = head3;
         token.source = body;
       } else {
         const { offset } = token;
         const indent = "indent" in token ? token.indent : -1;
         const props = [
-          { type: "block-scalar-header", offset, indent, source: head2 }
+          { type: "block-scalar-header", offset, indent, source: head3 }
         ];
         if (!addEndtoBlockProps(props, "end" in token ? token.end : void 0))
           props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -16121,8 +16121,8 @@ var require_lib2 = __commonJS({
       }
     }
     __name(destroyStream, "destroyStream");
-    fetch2.isRedirect = function(code2) {
-      return code2 === 301 || code2 === 302 || code2 === 303 || code2 === 307 || code2 === 308;
+    fetch2.isRedirect = function(code3) {
+      return code3 === 301 || code3 === 302 || code3 === 303 || code3 === 307 || code3 === 308;
     };
     fetch2.Promise = global.Promise;
     module.exports = exports = fetch2;
@@ -23986,36 +23986,36 @@ var require_decoder = __commonJS({
       }
       __name(constructor, "constructor");
       function buildHuffmanTable(codeLengths, values2) {
-        var k = 0, code2 = [], i, j, length = 16;
+        var k = 0, code3 = [], i, j, length = 16;
         while (length > 0 && !codeLengths[length - 1])
           length--;
-        code2.push({ children: [], index: 0 });
-        var p = code2[0], q;
+        code3.push({ children: [], index: 0 });
+        var p = code3[0], q;
         for (i = 0; i < length; i++) {
           for (j = 0; j < codeLengths[i]; j++) {
-            p = code2.pop();
+            p = code3.pop();
             p.children[p.index] = values2[k];
             while (p.index > 0) {
-              if (code2.length === 0)
+              if (code3.length === 0)
                 throw new Error("Could not recreate Huffman Table");
-              p = code2.pop();
+              p = code3.pop();
             }
             p.index++;
-            code2.push(p);
-            while (code2.length <= i) {
-              code2.push(q = { children: [], index: 0 });
+            code3.push(p);
+            while (code3.length <= i) {
+              code3.push(q = { children: [], index: 0 });
               p.children[p.index] = q.children;
               p = q;
             }
             k++;
           }
           if (i + 1 < length) {
-            code2.push(q = { children: [], index: 0 });
+            code3.push(q = { children: [], index: 0 });
             p.children[p.index] = q.children;
             p = q;
           }
         }
-        return code2[0].children;
+        return code3[0].children;
       }
       __name(buildHuffmanTable, "buildHuffmanTable");
       function decodeScan(data, offset, frame2, components, resetInterval, spectralStart, spectralEnd, successivePrev, successive, opts) {
@@ -27214,12 +27214,12 @@ function parseAttributes(source) {
 __name(parseAttributes, "parseAttributes");
 function decodeRef(ref) {
   if (ref.startsWith("#x") || ref.startsWith("#X")) {
-    const code2 = Number.parseInt(ref.slice(2), 16);
-    return Number.isFinite(code2) && code2 > 0 && code2 <= 1114111 ? String.fromCodePoint(code2) : void 0;
+    const code3 = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code3) && code3 > 0 && code3 <= 1114111 ? String.fromCodePoint(code3) : void 0;
   }
   if (ref.startsWith("#")) {
-    const code2 = Number.parseInt(ref.slice(1), 10);
-    return Number.isFinite(code2) && code2 > 0 && code2 <= 1114111 ? String.fromCodePoint(code2) : void 0;
+    const code3 = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code3) && code3 > 0 && code3 <= 1114111 ? String.fromCodePoint(code3) : void 0;
   }
   return NAMED_REFS[ref];
 }
@@ -27239,8 +27239,8 @@ function splitRanges(text8, max) {
     }
     if (cut < max / 2) {
       cut = max;
-      const code2 = text8.charCodeAt(start + cut - 1);
-      if (code2 >= 55296 && code2 <= 56319) {
+      const code3 = text8.charCodeAt(start + cut - 1);
+      if (code3 >= 55296 && code3 <= 56319) {
         cut--;
       }
     }
@@ -29745,6 +29745,7 @@ var RESERVED_COMMANDS = [
   "handoff",
   "role",
   "spawn",
+  "sessions",
   "budget_alert",
   "settings",
   "reload_config",
@@ -30324,13 +30325,13 @@ function parseCommandEntries(value, where, options = {}) {
       ],
       at
     );
-    const code2 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
-    if (code2 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
+    const code3 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
+    if (code3 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
       throw new ConfigError(
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code2 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
+    if (code3 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
       throw new ConfigError(
         `${at}: access, limits, inline and dialog are for commands with a handler`
       );
@@ -30348,7 +30349,7 @@ function parseCommandEntries(value, where, options = {}) {
       if (map2.response !== void 0 || map2.photo !== void 0 || name === "start") {
         throw new ConfigError(`${at}: a command that opens an app has no response or photo`);
       }
-      if (code2 !== void 0) {
+      if (code3 !== void 0) {
         throw new ConfigError(`${at}: a command either opens an app or has a handler`);
       }
     }
@@ -30371,7 +30372,7 @@ function parseCommandEntries(value, where, options = {}) {
       ...photo !== void 0 && { photo },
       ...map2.ephemeral === true && { ephemeral: true },
       ...typeof map2.app === "string" && { app: map2.app },
-      ...code2 !== void 0 && { code: code2 },
+      ...code3 !== void 0 && { code: code3 },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
       ...session !== void 0 && { session },
       ...role !== void 0 && { role }
@@ -30524,12 +30525,12 @@ function parseJobs(value, where, baseDir) {
     if (map2.limits !== void 0 && expectMap2(map2.limits, `${at}.limits`).rate !== void 0) {
       throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
     }
-    const code2 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
+    const code3 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
     jobs.set(name, {
       schedule,
       ...chat !== void 0 && { chatId: chat },
       ...thread !== void 0 && { threadId: thread },
-      code: { ...code2, access: "owner" }
+      code: { ...code3, access: "owner" }
     });
   }
   return jobs;
@@ -32747,14 +32748,14 @@ function parseRolePick(value, where, baseDir) {
     if (limits !== void 0 && expectMap2(limits, `${where}.limits`).rate !== void 0) {
       throw new ConfigError(`${where}.limits.rate: a pick runs for each piece of work; no rate`);
     }
-    const code2 = parseCodeCommand({ handler, limits }, where, baseDir);
+    const code3 = parseCodeCommand({ handler, limits }, where, baseDir);
     const timeout = limits !== void 0 && expectMap2(limits, `${where}.limits`).timeout !== void 0;
     return {
       route: "deterministic",
       handler: {
-        ...code2,
+        ...code3,
         access: "owner",
-        limits: { ...code2.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
+        limits: { ...code3.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
       }
     };
   }
@@ -33730,9 +33731,9 @@ var ChannelError = class extends Error {
     __name(this, "ChannelError");
   }
   code;
-  constructor(code2, message) {
+  constructor(code3, message) {
     super(message);
-    this.code = code2;
+    this.code = code3;
   }
 };
 function jsonLength(value) {
@@ -34552,6 +34553,7 @@ var SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
 var SPAWN_EXTENDED_PROTOCOL = 2;
 var SPAWN_QUERY_PROTOCOL = 3;
 var SPAWN_RESUME_PROTOCOL = 4;
+var SPAWN_CONTROL_PROTOCOL = 5;
 var SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -34951,6 +34953,55 @@ function parseResolved(value) {
   };
 }
 __name(parseResolved, "parseResolved");
+var MAX_SESSION_NAME = 128;
+function parseSpawnEntries(value) {
+  const answer2 = record2(value, "the sessions");
+  if (!Array.isArray(answer2.sessions)) {
+    throw new Error("sessions must be a list");
+  }
+  return answer2.sessions.map((item) => {
+    const entry = record2(item, "sessions[]");
+    const lifetime = entry.lifetime;
+    if (lifetime !== void 0 && !SPAWN_LIFETIMES.includes(lifetime)) {
+      throw new Error(`sessions[].lifetime must be one of ${SPAWN_LIFETIMES.join(", ")}`);
+    }
+    if (typeof entry.running !== "boolean") {
+      throw new Error("sessions[].running must be a boolean");
+    }
+    const model = text5(entry.model, "sessions[].model", 100, true);
+    const label = text5(entry.label, "sessions[].label", MAX_CHOICE_TEXT, true);
+    return {
+      name: required(entry.name, "sessions[].name", MAX_SESSION_NAME),
+      ...entry.own === true && { own: true },
+      ...lifetime !== void 0 && { lifetime },
+      running: entry.running,
+      ...entry.stopped === true && { stopped: true },
+      ...entry.busy === true && { busy: true },
+      ...model !== void 0 && { model },
+      provider: required(entry.provider, "sessions[].provider", 32),
+      folder: absolute(entry.folder, "sessions[].folder"),
+      ...label !== void 0 && { label }
+    };
+  });
+}
+__name(parseSpawnEntries, "parseSpawnEntries");
+function parseSpawnControlAnswer(value) {
+  const answer2 = record2(value, "the answer");
+  if (typeof answer2.ok !== "boolean") {
+    throw new Error("ok must be a boolean");
+  }
+  const reason = text5(answer2.reason, "reason", MAX_CHOICE_TEXT, true);
+  const ended = answer2.ended;
+  if (ended !== void 0 && (typeof ended !== "string" || !SPAWN_ID.test(ended))) {
+    throw new Error("ended must be a spawn's id");
+  }
+  return {
+    ok: answer2.ok,
+    ...reason !== void 0 && { reason },
+    ...ended !== void 0 && { ended }
+  };
+}
+__name(parseSpawnControlAnswer, "parseSpawnControlAnswer");
 
 // src/shared/stickers.ts
 var PACK_OPS = [
@@ -35203,8 +35254,8 @@ function fullSetName(name, botUsername) {
   if (full.length > 64) {
     throw new Error(`the set name ${full} is longer than Telegram's 64 characters`);
   }
-  const short2 = full.slice(0, full.length - suffix.length);
-  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(short2) || short2.includes("__") || short2.endsWith("_")) {
+  const short3 = full.slice(0, full.length - suffix.length);
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(short3) || short3.includes("__") || short3.endsWith("_")) {
     throw new Error(
       "a set name starts with a letter and has only English letters, digits and single underscores"
     );
@@ -35343,7 +35394,13 @@ var MAX_SESSION_COMMANDS = 50;
 var RUNNER_COMMANDS = [
   { command: "plugin", description: "Plugins and marketplaces (runner session)" },
   { command: "reload_plugins", description: "Reload the session's plugins (runner session)" },
-  { command: "reload_skills", description: "Reload the session's skills (runner session)" }
+  { command: "reload_skills", description: "Reload the session's skills (runner session)" },
+  { command: "model", description: "Show or switch the session's model (runner session)" },
+  {
+    command: "restart_session",
+    description: "Start the session's claude again, resumed (runner session)"
+  },
+  { command: "clear", description: "Start a new conversation in the session (runner session)" }
 ];
 var MAX_WRAP_COMMANDS = 100;
 var WRAP_COMMAND_NAME = /^h_[a-z0-9_]{1,30}$/;
@@ -37451,9 +37508,9 @@ __name(field, "field");
 
 // src/shared/client.ts
 var SwitchboardError = class extends Error {
-  constructor(code2, message) {
+  constructor(code3, message) {
     super(message);
-    this.code = code2;
+    this.code = code3;
   }
   code;
   static {
@@ -38439,8 +38496,8 @@ async function connectOrStart(options) {
         stdio: ["ignore", log2.fd, log2.fd],
         env: options.env ?? process.env
       });
-      child.on("exit", (code2, signal) => {
-        state.exited ??= { code: code2, signal };
+      child.on("exit", (code3, signal) => {
+        state.exited ??= { code: code3, signal };
       });
       child.on("error", (error2) => {
         state.exited ??= { code: null, signal: null, spawnError: error2.message };
@@ -39211,8 +39268,8 @@ function describeMedia(media) {
   if (media.emoji !== void 0) {
     parts.push(media.emoji);
   }
-  const head2 = KIND_NAMES[media.kind];
-  return `[${parts.length === 0 ? head2 : `${head2} ${parts.join(", ")}`}]`;
+  const head3 = KIND_NAMES[media.kind];
+  return `[${parts.length === 0 ? head3 : `${head3} ${parts.join(", ")}`}]`;
 }
 __name(describeMedia, "describeMedia");
 function toDescription(media) {
@@ -39225,16 +39282,16 @@ function toDescription(media) {
   if (transcript === void 0) {
     return summary;
   }
-  const head2 = [
+  const head3 = [
     KIND_NAMES[media.kind],
     ...media.duration !== void 0 ? [formatSeconds(media.duration)] : []
   ].join(" ");
   return transcript.ok ? {
     ...summary,
-    description: `[${head2}, transcribed] ${transcript.text || "(no speech recognised)"}`,
+    description: `[${head3}, transcribed] ${transcript.text || "(no speech recognised)"}`,
     transcription: "ok",
     transcript: transcript.text
-  } : { ...summary, description: `[${head2}, transcription failed]`, transcription: "failed" };
+  } : { ...summary, description: `[${head3}, transcription failed]`, transcription: "failed" };
 }
 __name(toDescription, "toDescription");
 function formatBytes(bytes2) {
@@ -39382,6 +39439,10 @@ var BOT_COMMANDS = {
   },
   spawn: {
     description: "Start a new session in a runner: /spawn <name> [folder], its first message on the next lines",
+    ownerOnly: true
+  },
+  sessions: {
+    description: "Manage the runners' sessions: model, restart, clear, stop or start, end",
     ownerOnly: true
   },
   budget_alert: {
@@ -40151,7 +40212,9 @@ var AdminService = class {
 Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     let messageId;
     try {
+      const threadId = await this.#deps.ownerThread?.();
       [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text8, {
+        ...threadId !== void 0 && { threadId },
         replyMarkup: {
           inline_keyboard: [
             [
@@ -40763,13 +40826,13 @@ function answerResponse(answer2) {
   }
   const own = answer2.body;
   const ownError = own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object" ? own.error : void 0;
-  const code2 = ANSWER_CODES[answer2.status] ?? "server";
+  const code3 = ANSWER_CODES[answer2.status] ?? "server";
   return {
     status: answer2.status,
     body: {
       error: {
-        code: typeof ownError?.code === "string" ? ownError.code : code2,
-        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code2
+        code: typeof ownError?.code === "string" ? ownError.code : code3,
+        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code3
       },
       ...ownError === void 0 && answer2.body !== void 0 && { body: answer2.body }
     }
@@ -41746,8 +41809,8 @@ data: {}
 
 // src/switchboard/app-storage.ts
 var PREFIX = /^[A-Za-z0-9._~-]{0,128}$/;
-function refuse(status, code2, message) {
-  return { ok: false, status, code: code2, message };
+function refuse(status, code3, message) {
+  return { ok: false, status, code: code3, message };
 }
 __name(refuse, "refuse");
 function runStorage(store, target, request) {
@@ -42059,9 +42122,9 @@ async function copyFiles(dir, files, target, maxBytes) {
     }
   } catch (error2) {
     await rm2(target, { recursive: true, force: true });
-    const code2 = error2.code;
+    const code3 = error2.code;
     return {
-      error: code2 === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
+      error: code3 === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
     };
   }
   return { files: out };
@@ -44949,8 +45012,8 @@ function sendAnswer(res, headers, answer2) {
   json(res, status, headers, body);
 }
 __name(sendAnswer, "sendAnswer");
-function error(code2, message) {
-  return { error: { code: code2, message } };
+function error(code3, message) {
+  return { error: { code: code3, message } };
 }
 __name(error, "error");
 function json(res, status, headers, body, extra = {}) {
@@ -45038,13 +45101,13 @@ function withAttribution(formatted, line) {
   if (line === void 0 || line === "") {
     return formatted;
   }
-  const head2 = `${line}
+  const head3 = `${line}
 `;
-  const shift = head2.length;
+  const shift = head3.length;
   const italic = { type: "italic", offset: 0, length: line.length };
   return {
     ...formatted,
-    text: formatted.text === "" ? line : `${head2}${formatted.text}`,
+    text: formatted.text === "" ? line : `${head3}${formatted.text}`,
     entities: [
       italic,
       ...formatted.entities.map((entity) => ({ ...entity, offset: entity.offset + shift }))
@@ -47442,12 +47505,12 @@ __name(usageLine, "usageLine");
 var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
 function formatUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
-  const head2 = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
+  const head3 = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
   if (report.rows.length === 0) {
-    return `${head2}: nothing metered.`;
+    return `${head3}: nothing metered.`;
   }
   const rows = report.rows.map((row) => `\u2022 ${row.key}: ${usageLine(row)}`);
-  return [head2, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
+  return [head3, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }
 __name(formatUsage, "formatUsage");
 
@@ -47610,6 +47673,8 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
       return ROLE_USAGE;
     case "spawn":
       return SPAWN_USAGE;
+    case "sessions":
+      return SESSIONS_USAGE;
     case "settings":
       return "Send /settings in your private chat with me.";
     case "budget_alert":
@@ -47654,6 +47719,7 @@ function budgetAlertCommand(args, store, configured = false) {
   return word === "on" ? "Budget alerts are on: I tell you once at warning and once at critical for each usage window, again after it resets." : "Budget alerts are off.";
 }
 __name(budgetAlertCommand, "budgetAlertCommand");
+var SESSIONS_USAGE = "Send /sessions in your private chat with the bot to manage the runners' sessions: each runner's own session and its spawns with their state, and for each Model, Restart, Clear, Stop or Start, and End (spawns only).";
 var SPAWN_USAGE = "Send /spawn in your private chat with the bot to start a new session in a runner (teleclaude): a form with every field filled in (runner, folder, session, lifetime, roles, first message, name, model), each with a button to change it. /spawn <name> [folder] spawns at once when that is clear (. for the runner's own folder, an absolute path, or nothing for a new one); lines after the first are the new session's first message. In a session's own topic, that session's runner is chosen.";
 var ROLE_USAGE = "Send /role in a session's own topic to see its roles; /role add <role>, /role remove <role> and /role lead <role> there change them. /frontdesk is /role lead front-desk.";
 var HANDOFF_USAGE = "Send /handoff <to> in a session's own topic, or /handoff <from> <to> (/handoff <from> -> <to> for names with spaces) in your private chat with the bot, to hand what is held for a session to another.";
@@ -47771,6 +47837,7 @@ function helpText(owner) {
       "/budget_alert [on|off]: whether I tell you when a session's usage window fills up",
       "/settings [save]: the settings changed here that override the config; save writes them into it",
       "/reload_config: read the bot's config again; I say what took effect and what needs a restart",
+      "/sessions: the runners' sessions; change one's model, restart, clear, stop or start it, or end a spawn",
       "/restart_switchboard: restart my switchboard; I say so once it is back"
     );
   }
@@ -48791,8 +48858,8 @@ function numberValue(value) {
 __name(numberValue, "numberValue");
 
 // src/switchboard/telemetry.ts
-function classifyApiError(code2) {
-  switch (code2) {
+function classifyApiError(code3) {
+  switch (code3) {
     case 400:
       return "bad_request";
     case 401:
@@ -48805,7 +48872,7 @@ function classifyApiError(code2) {
     case 429:
       return "rate_limited";
     default:
-      return code2 !== void 0 && code2 >= 500 ? "server" : "error";
+      return code3 !== void 0 && code3 >= 500 ? "server" : "error";
   }
 }
 __name(classifyApiError, "classifyApiError");
@@ -50216,6 +50283,10 @@ function isMissingThread(error2) {
   return error2 instanceof import_grammy.GrammyError && error2.error_code === 400 && /thread not found|topic.*(closed|deleted|not found)/i.test(error2.description);
 }
 __name(isMissingThread, "isMissingThread");
+function isGoneTopic(error2) {
+  return error2 instanceof import_grammy.GrammyError && error2.error_code === 400 && /thread not found|TOPIC_ID_INVALID|topic.*(deleted|not found)/i.test(error2.description);
+}
+__name(isGoneTopic, "isGoneTopic");
 function classifyPollingError(error2) {
   if (error2 instanceof import_grammy.GrammyError) {
     if (error2.error_code === 409) {
@@ -50455,7 +50526,7 @@ var DmTopicStore = class {
 };
 var TOPICS_ENABLED_TTL_MS = 10 * 6e4;
 var CREATE_RETRY_MS = 10 * 6e4;
-function dmTopicIntro(role, name, owner, frontDesk) {
+function dmTopicIntro(role, name, owner, frontDesk, walledOff = false) {
   if (role === "general") {
     if (!owner) {
       return "Messages here go to the bot.";
@@ -50465,6 +50536,9 @@ function dmTopicIntro(role, name, owner, frontDesk) {
   }
   if (role === "status") {
     return "Status: the bot's status and notices about sessions.";
+  }
+  if (role.startsWith("session:") && walledOff) {
+    return `${name}: this sandbox session's requests to you (permission prompts, what it asks for) come here. Its terminal is its creator's private chat: your messages here don't reach it.`;
   }
   if (role.startsWith("session:")) {
     return `${name}: messages here go to this session.`;
@@ -52205,8 +52279,8 @@ ${loaded.skills.join("\n\n")}`);
         return [`extension ${loaded.name}: off (${loaded.error})`];
       }
       const status = this.#statusOf(loaded);
-      const head2 = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
-      return [head2, ...(status.lines ?? []).map((line) => `  ${line}`)];
+      const head3 = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
+      return [head3, ...(status.lines ?? []).map((line) => `  ${line}`)];
     });
   }
   /** Each extension's health, for doctor. */
@@ -52556,12 +52630,12 @@ var GuardService = class {
     this.#pending.delete(requestId);
     clearTimeout(pending3.timer);
     const rules = guardRules(this.#deps.config(), pending3.event.chatId);
-    const short2 = reason?.trim().slice(0, 300);
+    const short3 = reason?.trim().slice(0, 300);
     await this.#decide(
       pending3.update,
       decision,
       "triage",
-      short2 === void 0 || short2 === "" ? void 0 : short2,
+      short3 === void 0 || short3 === "" ? void 0 : short3,
       rules
     );
     return {
@@ -54288,7 +54362,9 @@ var OwnerRequests = class {
 ${shorten(ask.text)}
 
 Allow it?`;
+    const threadId = await this.#deps.ownerThread?.(ask.sessionId);
     const [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text8, {
+      ...threadId !== void 0 && { threadId },
       replyMarkup: {
         inline_keyboard: [
           [
@@ -54633,7 +54709,9 @@ var PermissionRelay = class {
     });
     let messageId;
     try {
+      const threadId = await this.#deps.ownerThread?.(sessionId);
       [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, question.text, {
+        ...threadId !== void 0 && { threadId },
         entities: question.entities,
         replyMarkup: {
           inline_keyboard: [
@@ -55922,7 +56000,7 @@ var Attachments = class {
     const entry = { connection, at: options.at ?? Date.now(), seq: this.#nextSeq++ };
     const replaced = options.replacing === void 0 ? void 0 : this.#bySession.get(options.replacing);
     const replacedIndex = replaced === void 0 ? -1 : this.#index(replaced);
-    const head2 = this.#attached[0]?.connection;
+    const head3 = this.#attached[0]?.connection;
     const front = this.#frontConnection();
     const eligible = this.#eligible(connection);
     let standIn;
@@ -55939,10 +56017,10 @@ var Attachments = class {
       }
     } else if (options.front === true && eligible) {
       this.#attached.unshift(entry);
-      if (head2 !== void 0) {
+      if (head3 !== void 0) {
         took = "taken over";
       }
-    } else if (head2 !== void 0 && front === void 0 && eligible && (this.#capable.has(connection) || this.#standIn.allowed())) {
+    } else if (head3 !== void 0 && front === void 0 && eligible && (this.#capable.has(connection) || this.#standIn.allowed())) {
       took = this.#attached.every((other) => this.#foreign.has(other.connection)) ? "only other OS users' sessions were attached" : "no session holding the front desk was available";
       this.#attached.unshift(entry);
     } else if (front !== void 0 && eligible && !this.#holdsRole(front) && this.#capable.has(connection)) {
@@ -56397,8 +56475,8 @@ var Attachments = class {
    * not allowed (the role had holders: its messages are kept instead).
    */
   #frontConnection() {
-    const head2 = this.#attached[0]?.connection;
-    return head2 !== void 0 && this.#eligible(head2) && (this.#holdsRole(head2) || this.#standIn.allowed()) ? head2 : void 0;
+    const head3 = this.#attached[0]?.connection;
+    return head3 !== void 0 && this.#eligible(head3) && (this.#holdsRole(head3) || this.#standIn.allowed()) ? head3 : void 0;
   }
   /** Whether a connection may hold the role: the owner's own, or another user's the owner chose. */
   #eligible(connection) {
@@ -56911,8 +56989,8 @@ function insideEntity(entities, at) {
 }
 __name(insideEntity, "insideEntity");
 function insidePair(text8, at) {
-  const code2 = text8.charCodeAt(at - 1);
-  return code2 >= 55296 && code2 <= 56319;
+  const code3 = text8.charCodeAt(at - 1);
+  return code3 >= 55296 && code3 <= 56319;
 }
 __name(insidePair, "insidePair");
 function splitKeepingEntities(formatted, max) {
@@ -57511,8 +57589,8 @@ function classifySendFailure(error2) {
     return { kind: "other" };
   }
   const cause = record3.error ?? record3.cause;
-  const code2 = typeof record3.code === "string" ? record3.code : cause?.code;
-  if (record3.name === "HttpError" || typeof code2 === "string" && NETWORK_CODES.has(code2) || /fetch failed|network|socket hang up/i.test(text8)) {
+  const code3 = typeof record3.code === "string" ? record3.code : cause?.code;
+  if (record3.name === "HttpError" || typeof code3 === "string" && NETWORK_CODES.has(code3) || /fetch failed|network|socket hang up/i.test(text8)) {
     return { kind: "retry" };
   }
   return { kind: "other" };
@@ -57675,8 +57753,8 @@ var RunnerChannel = class {
         code: "no-part"
       };
     }
-    const head2 = this.#deps.head();
-    if (head2 === void 0 || !head2.has(call.extension)) {
+    const head3 = this.#deps.head();
+    if (head3 === void 0 || !head3.has(call.extension)) {
       return { error: `the ${call.extension} extension is off on this bot`, code: "no-head" };
     }
     const key = `${connection}\0${call.extension}`;
@@ -57689,7 +57767,7 @@ var RunnerChannel = class {
     let timer;
     try {
       const result = await Promise.race([
-        head2.call(call.extension, call.method, call.input, peerOf(found.link, found.version)),
+        head3.call(call.extension, call.method, call.input, peerOf(found.link, found.version)),
         new Promise((_resolve, reject) => {
           timer = setTimeout(
             () => reject(new ChannelError("timeout", `no answer within ${timeoutMs} ms`)),
@@ -57717,12 +57795,12 @@ var RunnerChannel = class {
   /** A runner part's event for its switchboard part; dropped when there is none. */
   eventFromRunner(connection, hosted, event) {
     const found = this.#part(connection, hosted, event.extension);
-    const head2 = this.#deps.head();
-    if (found === void 0 || head2 === void 0 || !head2.has(event.extension)) {
+    const head3 = this.#deps.head();
+    if (found === void 0 || head3 === void 0 || !head3.has(event.extension)) {
       return;
     }
     try {
-      head2.event(event.extension, event.event, event.data, peerOf(found.link, found.version));
+      head3.event(event.extension, event.event, event.data, peerOf(found.link, found.version));
     } catch (error2) {
       this.#deps.log(
         `${event.extension}: its ${event.event} handler failed: ${error2.message}`
@@ -58398,12 +58476,11 @@ var SpawnQueries = class {
           resolve2(answer2);
         }, "settle")
       });
-      this.#deps.write(link.connection, {
-        type: "spawn-query",
-        request,
-        query,
-        deadline: this.#now() + waitMs
-      });
+      const deadline = this.#now() + waitMs;
+      this.#deps.write(
+        link.connection,
+        "control" in query ? { type: "spawn-control", request, control: query.control, deadline } : { type: "spawn-query", request, query, deadline }
+      );
     });
     if (got.error !== void 0) {
       throw new Error(got.error);
@@ -58436,6 +58513,20 @@ var SpawnQueries = class {
     }
     const answer2 = await this.#ask(link, { what: "sessions", folder, ...page2 }, this.#queryMs);
     return parseChoicePage(answer2, page2.limit);
+  }
+  /** The runner's sessions, its own first (protocol 5: the `/sessions` dialogue). */
+  async spawns(link) {
+    if ((link.spawnProtocol ?? 1) < SPAWN_CONTROL_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is too old to list its sessions: update it`);
+    }
+    return parseSpawnEntries(await this.#ask(link, { what: "spawns" }, this.#queryMs));
+  }
+  /** The owner's control of one of a runner's sessions (protocol 5), and what it did. */
+  async control(link, control) {
+    if ((link.spawnProtocol ?? 1) < SPAWN_CONTROL_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is too old for this: update it`);
+    }
+    return parseSpawnControlAnswer(await this.#ask(link, { control }, this.#queryMs));
   }
   get #queryMs() {
     return this.#deps.queryMs ?? SPAWN_QUERY_MS;
@@ -58989,12 +59080,23 @@ var TOPIC_STATUS_MARKS = {
   offline: "\u{1F534}"
 };
 var TOPIC_STATUS_DELAY_MS = 5e3;
+var GoneTopicError = class extends Error {
+  constructor(threadId) {
+    super(`topic ${threadId} of the owner's chat is gone`);
+    this.threadId = threadId;
+    this.name = "GoneTopicError";
+  }
+  threadId;
+  static {
+    __name(this, "GoneTopicError");
+  }
+};
 var TOPIC_NAME_LIMIT = 128;
 function statusTopicName(status, name) {
-  const mark = ` ${TOPIC_STATUS_MARKS[status]}`;
-  const room = TOPIC_NAME_LIMIT - Array.from(mark).length;
+  const mark2 = ` ${TOPIC_STATUS_MARKS[status]}`;
+  const room = TOPIC_NAME_LIMIT - Array.from(mark2).length;
   const chars = Array.from(name);
-  return `${chars.length <= room ? name : chars.slice(0, room).join("")}${mark}`;
+  return `${chars.length <= room ? name : chars.slice(0, room).join("")}${mark2}`;
 }
 __name(statusTopicName, "statusTopicName");
 function shortHostName(host) {
@@ -59170,6 +59272,7 @@ var SwitchboardServer = class {
     this.#options = { ...this.#options, sandboxes };
     this.#armGuidanceTimer();
     void this.#resyncRoles();
+    this.#syncTopics();
   }
   /**
    * The bot's roles after a config reload that changed only what can change
@@ -59335,6 +59438,8 @@ var SwitchboardServer = class {
   #topicStatus = /* @__PURE__ */ new Map();
   /** Sessions' own topics in the owner's chat (#225), by identity, and whether each is online. */
   #ownTopics = /* @__PURE__ */ new Map();
+  /** Sessions' own topics just made again after the owner deleted them, until a rename there works. */
+  #remadeTopics = /* @__PURE__ */ new Set();
   /** Session names routes named that no session went by, each logged once: by lower case. */
   #unknownTargets = /* @__PURE__ */ new Map();
   /** Identities whose topic got the "offline, held" reply since they went away. */
@@ -62590,11 +62695,57 @@ var SwitchboardServer = class {
       rename6(threadId, title2).then(
         () => {
           current.shown = title2;
+          this.#remadeTopics.delete(threadId);
         },
-        (error2) => this.#log(`renaming the runner session's topic failed: ${error2.message}`)
+        (error2) => {
+          if (error2 instanceof GoneTopicError) {
+            void this.#remakeTopic(threadId);
+            return;
+          }
+          this.#log(`renaming the runner session's topic failed: ${error2.message}`);
+        }
       );
     }, this.#options.topicStatusDelayMs ?? TOPIC_STATUS_DELAY_MS);
     current.timer.unref?.();
+  }
+  /**
+   * A session's own topic the owner deleted, found gone by a rename: made again
+   * and its state moved there, while the session is online and the topic is
+   * still its own (a sandbox's topic that moved to its creator is not). A
+   * remade topic found gone before any rename there worked is only logged.
+   */
+  async #remakeTopic(threadId) {
+    const topics = this.#options.sessionTopics;
+    const identity = topics?.identityOf(threadId);
+    const own = identity === void 0 ? void 0 : this.#ownTopics.get(identity);
+    if (topics?.recreate === void 0 || identity === void 0 || own === void 0 || !own.online || own.threadId !== threadId || topics.known(identity) !== threadId || this.#remadeTopics.has(threadId) || this.#closing) {
+      this.#log(`the topic ${threadId} of the owner's chat is gone; not made again`);
+      return;
+    }
+    let next;
+    try {
+      next = await topics.recreate(identity);
+    } catch (error2) {
+      this.#log(`making the gone topic of ${identity} again failed: ${error2.message}`);
+      return;
+    }
+    if (next === void 0 || next === threadId || this.#ownTopics.get(identity) !== own) {
+      return;
+    }
+    this.#remadeTopics.add(next);
+    own.threadId = next;
+    const previous = this.#topicStatus.get(threadId);
+    if (previous?.timer !== void 0) {
+      clearTimeout(previous.timer);
+    }
+    this.#topicStatus.delete(threadId);
+    for (const [sessionId, runner] of this.#runners) {
+      if (runner.threadId === threadId && this.#identities.get(sessionId)?.id === identity) {
+        runner.threadId = next;
+      }
+    }
+    this.#log(`the topic of ${identity} in the owner's chat was gone; made again as ${next}`);
+    this.#setTopicStatus(next, own.name, previous?.wanted ?? "online");
   }
   #noteRunnerDraft(draftId, connection) {
     this.#runnerDrafts.delete(draftId);
@@ -63337,8 +63488,8 @@ var SwitchboardServer = class {
       }
       return request;
     }
-    const refuse3 = /* @__PURE__ */ __name((message, code2 = "not-shared") => {
-      this.#respond(connection, id, code2, message);
+    const refuse3 = /* @__PURE__ */ __name((message, code3 = "not-shared") => {
+      this.#respond(connection, id, code3, message);
       return void 0;
     }, "refuse");
     if (holder !== void 0 && holder !== owner) {
@@ -63395,9 +63546,9 @@ var SwitchboardServer = class {
    */
   #gateSandbox(connection, request, name) {
     const { id, sessionId } = request;
-    const refuse3 = /* @__PURE__ */ __name((message, code2 = "sandbox-refused") => {
+    const refuse3 = /* @__PURE__ */ __name((message, code3 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: ${request.type} of session ${sessionId} refused: ${message}`);
-      this.#respond(connection, id, code2, message);
+      this.#respond(connection, id, code3, message);
       return void 0;
     }, "refuse");
     const config = this.#options.sandboxes;
@@ -63583,9 +63734,9 @@ var SwitchboardServer = class {
     const name = principal.profile;
     const config = this.#options.sandboxes;
     const profile = config?.profiles.get(name);
-    const refuse3 = /* @__PURE__ */ __name((message, code2 = "sandbox-refused") => {
+    const refuse3 = /* @__PURE__ */ __name((message, code3 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: its runner's ${action.kind} refused: ${message}`);
-      this.#respond(connection, id, code2, message);
+      this.#respond(connection, id, code3, message);
     }, "refuse");
     if (config === void 0 || profile === void 0) {
       refuse3(`sandbox profile ${name} is no longer configured`);
@@ -67025,6 +67176,76 @@ var SwitchboardServer = class {
     }
     return this.#carrySpawn(chosen, spec, "the owner", this.#ownerWork());
   }
+  /**
+   * The owner's control of one of a runner's sessions (docs/design/spawning.md#the-owners-control),
+   * carried to the runner `runner` names (linkKey) and waited for. A spawn it ended is dropped
+   * here too: whom it was for (`spawn_work`), and its topic, which is closed.
+   */
+  async controlSessionOn(runner, control) {
+    const link = this.spawnQueryLinks().find((candidate) => linkKey(candidate) === runner);
+    if (link === void 0) {
+      return { ok: false, reason: "that runner is not attached any more" };
+    }
+    let answer2;
+    try {
+      answer2 = await this.#queries.control(link, control);
+    } catch (error2) {
+      return { ok: false, reason: error2.message.slice(0, 200) };
+    }
+    if (answer2.ended !== void 0) {
+      const threadId = this.#spawnTopic(answer2.ended);
+      this.#forgetSpawnWork([answer2.ended]);
+      if (threadId !== void 0) {
+        await this.#closeTopic(threadId, control.name);
+      }
+    }
+    return answer2;
+  }
+  /**
+   * The owner's-chat topic of one of a runner's sessions (by its name), for the `/sessions`
+   * dialogue's link to it: a link of the same runner process (`runner`: linkKey) under that name.
+   */
+  sessionTopicOn(runner, name) {
+    const links = this.#channelLinks();
+    const chosen = links.find((link) => (link.identity ?? link.hosted) === runner);
+    if (chosen === void 0) {
+      return void 0;
+    }
+    const match = links.find(
+      (link) => link.name === name && (link.hosted === chosen.hosted || chosen.instance !== void 0 && link.instance === chosen.instance)
+    );
+    if (match === void 0) {
+      return void 0;
+    }
+    return this.#runners.get(match.hosted)?.threadId ?? (match.identity === void 0 ? void 0 : this.#options.sessionTopics?.known(match.identity));
+  }
+  /** The owner's-chat topic of the session a spawn id started, if it attached and has one. */
+  #spawnTopic(spawnId) {
+    let identity;
+    try {
+      identity = this.#options.sessions?.spawnWork?.(spawnId)?.identity;
+    } catch (error2) {
+      this.#log(`reading whom a spawn is for failed: ${error2.message}`);
+    }
+    identity ??= this.#spawnWork.get(spawnId)?.identity;
+    if (identity === void 0) {
+      return void 0;
+    }
+    return this.#options.sessionTopics?.known(identity) ?? this.#spawnRunners().find((runner) => runner.identity === identity)?.threadId;
+  }
+  /** Closes an ended spawn's topic; a failure is logged, the spawn is ended all the same. */
+  async #closeTopic(threadId, name) {
+    const close = this.#options.closeRunnerTopic;
+    if (close === void 0) {
+      return;
+    }
+    try {
+      await close(threadId);
+      this.#log(`closed the topic of ended spawn ${name}`);
+    } catch (error2) {
+      this.#log(`closing the topic of ended spawn ${name} failed: ${error2.message}`);
+    }
+  }
   /** This host's name: runners on it are on "this machine" in the spawn form. */
   get spawnHost() {
     return this.#ownHost();
@@ -68154,6 +68375,40 @@ var SwitchboardServer = class {
     return this.#requester.getStore();
   }
   /**
+   * Where a request from a session that needs the owner goes in the owner's
+   * DM (a permission prompt, a sandbox's request, an admin confirmation): the
+   * session's own topic, made under its name when it has none, a sandbox's
+   * whose terminal moved to its creator too. Undefined when the owner's DM has
+   * no topics or making it failed (logged): the owner's active topic or
+   * General, as for other messages.
+   */
+  async ownerTopicFor(sessionId) {
+    const topics = this.#options.sessionTopics;
+    const identity = sessionId === void 0 ? void 0 : this.#identities.get(sessionId);
+    if (topics === void 0 || sessionId === void 0 || identity === void 0) {
+      return void 0;
+    }
+    try {
+      const runner = this.#runners.get(sessionId);
+      if (topics.known(identity.id) === void 0 && runner?.threadId !== void 0) {
+        topics.adopt(identity.id, runner.threadId);
+      }
+      return await topics.ensure(identity.id, identity.name);
+    } catch (error2) {
+      this.#log(
+        `the topic of session ${identity.name} for the owner failed: ${error2.message}`
+      );
+      return void 0;
+    }
+  }
+  /**
+   * Whether a session's own topic in the owner's DM takes no messages from the
+   * owner: a sandbox's whose terminal moved to its creator.
+   */
+  ownerWalledOff(identity) {
+    return this.#walledOffIdentity(identity);
+  }
+  /**
    * The identity a harness would attach under, when the store knows it: the
    * presented one, else the one its session last attached under. Writes nothing.
    */
@@ -68166,11 +68421,11 @@ var SwitchboardServer = class {
    * goes by (whatever its case) is refused.
    */
   renameSession(identity, raw, options = {}) {
-    const refused = /* @__PURE__ */ __name((code2, reason) => {
+    const refused = /* @__PURE__ */ __name((code3, reason) => {
       if (options.topicTitle !== void 0) {
         this.#retitle(identity, options.topicTitle);
       }
-      return { ok: false, code: code2, reason };
+      return { ok: false, code: code3, reason };
     }, "refused");
     let name;
     try {
@@ -68273,9 +68528,9 @@ var SwitchboardServer = class {
     } catch (error2) {
       this.#log(`counting the messages held for ${identity} failed: ${error2.message}`);
     }
-    const when2 = seen === void 0 ? "" : `, last seen ${ago2(now - seen)} ago`;
+    const when3 = seen === void 0 ? "" : `, last seen ${ago2(now - seen)} ago`;
     const where = this.#offlineRule(identity) === "front-desk" ? "Messages written here go to the front desk, marked as meant for it." : `Messages written here are held and reach it when it attaches again${held > 0 ? ` (${held} held now)` : ""}.`;
-    return `${name} is offline${when2}. ${where}`;
+    return `${name} is offline${when3}. ${where}`;
   }
   /** The name a session goes by, by its identity (#231). */
   sessionName(identity) {
@@ -68835,10 +69090,360 @@ function roleOfflineReply(role) {
 }
 __name(roleOfflineReply, "roleOfflineReply");
 
-// src/switchboard/spawn-form.ts
+// src/switchboard/sessions-form.ts
 var code = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
 var short = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
-var head = /* @__PURE__ */ __name((title2) => `\u{1F9D9} <b>${title2}</b>`, "head");
+var head = /* @__PURE__ */ __name((title2) => `\u{1F5C2} <b>${title2}</b>`, "head");
+function providerLabel(provider) {
+  return provider === "anthropic" ? "Anthropic" : provider === "codex" ? "Codex" : provider;
+}
+__name(providerLabel, "providerLabel");
+function mark(entry) {
+  if (entry.stopped === true) {
+    return "\u23F9";
+  }
+  if (!entry.running) {
+    return "\u26AA";
+  }
+  return entry.busy === true ? "\u23F3" : "\u{1F7E2}";
+}
+__name(mark, "mark");
+function stateText(entry) {
+  if (entry.stopped === true) {
+    return "stopped";
+  }
+  if (!entry.running) {
+    return "not running now";
+  }
+  return entry.busy === true ? "busy" : "idle";
+}
+__name(stateText, "stateText");
+function lifetimeText(entry) {
+  return entry.own === true ? "the runner's own session" : entry.lifetime ?? "persistent";
+}
+__name(lifetimeText, "lifetimeText");
+function modelText(entry) {
+  return `${entry.model === void 0 ? "the default model" : code(entry.model)} (${escapeHtml2(providerLabel(entry.provider))})`;
+}
+__name(modelText, "modelText");
+function folderText(entry) {
+  return `${code(short(entry.folder))}${entry.label === void 0 ? "" : ` (${escapeHtml2(entry.label)})`}`;
+}
+__name(folderText, "folderText");
+function when(entry) {
+  return entry.busy === true ? " at the end of its turn" : "";
+}
+__name(when, "when");
+function doneText(entry, action, model) {
+  const name = `<b>${escapeHtml2(entry.name)}</b>`;
+  switch (action) {
+    case "stop":
+      return `\u23F9 ${name} stops${when(entry)}; its topic stays open.`;
+    case "start":
+      return `\u25B6\uFE0F ${name} starts again, resumed.`;
+    case "restart":
+      return `\u21BB ${name} starts again${when(entry)}, resumed.`;
+    case "clear":
+      return `\u{1F9F9} ${name} starts a new conversation${when(entry)}.`;
+    case "model":
+      return `\u{1F500} ${name} switches to ${code(model ?? "")}${when(entry)}.`;
+    case "end":
+      return `\u{1F5D1} ${name} ended: its topic is closed, its folder ${code(short(entry.folder))} stays.`;
+  }
+}
+__name(doneText, "doneText");
+function sessionsForm(deps) {
+  const links = /* @__PURE__ */ __name(() => deps.runners().filter((link) => link.owner), "links");
+  const loadOne = /* @__PURE__ */ __name(async (link) => {
+    const base = { runner: linkKey(link), name: link.name, host: link.host };
+    try {
+      return { ...base, sessions: await deps.queries.spawns(link) };
+    } catch (error2) {
+      return { ...base, sessions: [], error: error2.message };
+    }
+  }, "loadOne");
+  const loadAll = /* @__PURE__ */ __name(() => Promise.all(links().map(loadOne)), "loadAll");
+  const reload = /* @__PURE__ */ __name(async (state, runner) => {
+    const link = links().find((candidate) => linkKey(candidate) === runner);
+    const at = state.runners.findIndex((entry) => entry.runner === runner);
+    if (link === void 0) {
+      if (at !== -1) {
+        state.runners.splice(at, 1);
+      }
+      return;
+    }
+    const fresh = await loadOne(link);
+    if (at === -1) {
+      state.runners.push(fresh);
+    } else {
+      state.runners[at] = fresh;
+    }
+  }, "reload");
+  const runnerOf = /* @__PURE__ */ __name((state, runner) => state.runners.find((entry) => entry.runner === runner), "runnerOf");
+  const entryOf = /* @__PURE__ */ __name((state, ref) => runnerOf(state, ref.runner)?.sessions.find((entry) => entry.name === ref.name), "entryOf");
+  const ambiguous = /* @__PURE__ */ __name((state, name) => state.runners.filter((runner) => runner.sessions.some((entry) => entry.name === name)).length > 1, "ambiguous");
+  const pressed = /* @__PURE__ */ __name((run4) => (ctx) => {
+    delete ctx.state.done;
+    return run4(ctx);
+  }, "pressed");
+  const control = /* @__PURE__ */ __name(async (ctx, ref, action, model) => {
+    const entry = entryOf(ctx.state, ref);
+    if (entry === void 0) {
+      ctx.note(`${ref.name} isn't there any more.`);
+      ctx.home();
+      return false;
+    }
+    const answer2 = await deps.control(ref.runner, {
+      name: ref.name,
+      action,
+      ...model !== void 0 && { model }
+    });
+    await reload(ctx.state, ref.runner);
+    if (!answer2.ok) {
+      ctx.note(`Not done: ${answer2.reason ?? "the runner refused"}.`);
+      return false;
+    }
+    ctx.state.done = doneText(entry, action, model);
+    return true;
+  }, "control");
+  const actionButton = /* @__PURE__ */ __name((ref, text8, action) => ({
+    text: text8,
+    run: pressed(async (ctx) => {
+      await control(ctx, ref, action);
+    })
+  }), "actionButton");
+  const doneLine = /* @__PURE__ */ __name((state) => state.done === void 0 ? "" : `
+
+${state.done}`, "doneLine");
+  const views = {
+    session: /* @__PURE__ */ __name((ctx) => {
+      const ref = ctx.view.data;
+      const runner = runnerOf(ctx.state, ref.runner);
+      const entry = entryOf(ctx.state, ref);
+      if (runner === void 0 || entry === void 0) {
+        return {
+          html: `${head(escapeHtml2(ref.name))}
+
+<i>It isn't there any more.</i>${doneLine(ctx.state)}`,
+          rows: [],
+          back: "\u2B05\uFE0F Sessions"
+        };
+      }
+      const where = runner.host === deps.host ? "" : ` on ${escapeHtml2(runner.host)}`;
+      const html = [
+        `${head(escapeHtml2(entry.name))} \xB7 ${escapeHtml2(runner.name)}'s runner${where}`,
+        "",
+        `${mark(entry)} <b>State</b>: ${stateText(entry)}`,
+        `\u23F3 <b>Lifetime</b>: ${escapeHtml2(lifetimeText(entry))}`,
+        `\u{1F9E0} <b>Model</b>: ${modelText(entry)}`,
+        `\u{1F4C2} <b>Folder</b>: ${folderText(entry)}`
+      ].join("\n");
+      const url = deps.topicUrl(ref.runner, entry.name);
+      const startable = entry.stopped === true || !entry.running;
+      return {
+        html: `${html}${doneLine(ctx.state)}`,
+        rows: [
+          [
+            {
+              text: "\u{1F9E0} Model",
+              run: pressed((c) => c.open({ id: "models", page: 0, data: ref }))
+            },
+            ...url === void 0 ? [] : [{ text: "\u{1F4AC} Topic", url }]
+          ],
+          [
+            actionButton(ref, "\u21BB Restart", "restart"),
+            {
+              text: "\u{1F9F9} Clear",
+              run: pressed(
+                (c) => c.open({ id: "confirm", data: { ...ref, action: "clear" } })
+              )
+            }
+          ],
+          [
+            startable ? actionButton(ref, "\u25B6\uFE0F Start", "start") : actionButton(ref, "\u23F9 Stop", "stop"),
+            ...entry.own === true ? [] : [
+              {
+                text: "\u{1F5D1} End",
+                run: pressed(
+                  (c) => c.open({
+                    id: "confirm",
+                    data: { ...ref, action: "end" }
+                  })
+                )
+              }
+            ]
+          ]
+        ],
+        back: "\u2B05\uFE0F Sessions"
+      };
+    }, "session"),
+    models: /* @__PURE__ */ __name((ctx) => {
+      const ref = ctx.view.data;
+      const entry = entryOf(ctx.state, ref);
+      const link = links().find((candidate) => linkKey(candidate) === ref.runner);
+      const providers = link?.models ?? [];
+      const all = providers.flatMap(
+        (provider) => provider.available ? provider.models.map((model) => ({ model, provider: provider.provider })) : []
+      );
+      const shown = pageOf(all, ctx.view.page ?? 0);
+      const lines = [head(`${escapeHtml2(ref.name)}: which model?`), ""];
+      if (entry !== void 0) {
+        lines.push(`Now: ${modelText(entry)}. A switch waits for the end of a turn.`);
+      }
+      for (const provider of providers) {
+        if (!provider.available) {
+          lines.push(
+            `\u{1F512} <i>${escapeHtml2(providerLabel(provider.provider))}: unavailable${provider.reason === void 0 ? "" : ` (${escapeHtml2(provider.reason)})`}</i>`
+          );
+        } else if (provider.fallback === true) {
+          lines.push(
+            `<i>${escapeHtml2(providerLabel(provider.provider))}: its built-in list (discovery failed)</i>`
+          );
+        }
+      }
+      if (all.length === 0) {
+        lines.push("<i>The runner offers no models to pick from.</i>");
+      }
+      const several = new Set(all.map((choice) => choice.provider)).size > 1;
+      const buttons = shown.items.map((choice) => {
+        const current = entry?.model === choice.model && entry.provider === choice.provider;
+        const label = several ? `${choice.model} \xB7 ${providerLabel(choice.provider)}` : choice.model;
+        return current ? { text: `\u2713 ${label}`, toast: `${ref.name} is on ${choice.model} already` } : {
+          text: label,
+          run: pressed(async (c) => {
+            await control(c, ref, "model", choice.model);
+            c.back();
+          })
+        };
+      });
+      return {
+        html: lines.join("\n"),
+        rows: pagedRows(
+          buttons,
+          pager(
+            shown.page,
+            shown.pages,
+            shown.page + 1 < shown.pages,
+            (page2, c) => c.replace({ id: "models", page: page2, data: ref })
+          )
+        )
+      };
+    }, "models"),
+    confirm: /* @__PURE__ */ __name((ctx) => {
+      const ref = ctx.view.data;
+      const entry = entryOf(ctx.state, ref);
+      const name = `<b>${escapeHtml2(ref.name)}</b>`;
+      const html = ref.action === "end" ? `${head(`End ${escapeHtml2(ref.name)}?`)}
+
+Its claude stops now, its record goes and its topic is closed. Its folder${entry === void 0 ? "" : ` ${folderText(entry)}`} stays, and its conversation with it, to continue in a new spawn.` : `${head(`Clear ${escapeHtml2(ref.name)}?`)}
+
+${name} starts a new conversation${entry === void 0 ? "" : when(entry)}; it keeps its name, topic, roles and folder. The current one stays in the folder's history, to continue in a new spawn.`;
+      return {
+        html,
+        rows: [
+          [
+            {
+              text: ref.action === "end" ? "\u{1F5D1} Yes, end it" : "\u{1F9F9} Yes, clear it",
+              run: pressed(async (c) => {
+                const session = { runner: ref.runner, name: ref.name };
+                const done = await control(c, session, ref.action);
+                if (ref.action === "end" && done) {
+                  c.home();
+                } else {
+                  c.back();
+                }
+              })
+            }
+          ]
+        ],
+        back: "\u2B05\uFE0F Back"
+      };
+    }, "confirm")
+  };
+  const fields = /* @__PURE__ */ __name((state) => {
+    const fields2 = [];
+    for (const runner of state.runners) {
+      const where = runner.host === deps.host ? "" : ` on ${escapeHtml2(runner.host)}`;
+      fields2.push({
+        button: "",
+        line: `
+\u{1F5A5} <b>${escapeHtml2(runner.name)}</b>'s runner${where}${runner.error === void 0 ? "" : `
+<i>\u26A0\uFE0F ${escapeHtml2(runner.error)}</i>`}`,
+        noButton: true
+      });
+      for (const entry of runner.sessions) {
+        const ref = { runner: runner.runner, name: entry.name };
+        const lifetime = entry.own === true ? "own" : entry.lifetime ?? "persistent";
+        fields2.push({
+          button: `${mark(entry)} ${entry.name}${ambiguous(state, entry.name) ? ` \xB7 ${runner.name}` : ""}`,
+          line: `${mark(entry)} <b>${escapeHtml2(entry.name)}</b>: ${stateText(entry)} \xB7 ${escapeHtml2(lifetime)} \xB7 ${modelText(entry)}
+      \u{1F4C2} ${folderText(entry)}`,
+          open: /* @__PURE__ */ __name((ctx) => {
+            delete ctx.state.done;
+            ctx.open({ id: "session", data: ref });
+          }, "open")
+        });
+      }
+    }
+    return fields2;
+  }, "fields");
+  return {
+    name: "sessions",
+    loading: `${head("Sessions")}
+
+<i>Asking the runners\u2026</i>`,
+    cancelled: "\u{1F5C2} Sessions closed: they go on as they are.",
+    title: /* @__PURE__ */ __name((state) => `${head("Sessions")}${state.done === void 0 ? "" : `
+
+${state.done}`}`, "title"),
+    fields,
+    view: /* @__PURE__ */ __name((ref, ctx) => {
+      const draw = views[ref.id];
+      return draw === void 0 ? { html: "?", rows: [] } : draw(ctx);
+    }, "view"),
+    action: {
+      button: "\u21BB Refresh",
+      run: /* @__PURE__ */ __name(async (state) => {
+        delete state.done;
+        state.runners = await loadAll();
+        return { view: { id: "form" } };
+      }, "run")
+    },
+    init: /* @__PURE__ */ __name(async () => {
+      if (links().length === 0) {
+        return {
+          refuse: "\u{1F5C2} No runner is attached: sessions are managed here only under a runner (teleclaude)."
+        };
+      }
+      return { state: { runners: await loadAll() } };
+    }, "init")
+  };
+}
+__name(sessionsForm, "sessionsForm");
+var SESSION_VERBS = /* @__PURE__ */ new Set([
+  "end",
+  "stop",
+  "start",
+  "restart",
+  "clear",
+  "model",
+  "list",
+  "clean",
+  "sessions"
+]);
+function spawnVerbPointer(args) {
+  const first = args.trim().split(/\s+/)[0]?.toLowerCase();
+  if (first === void 0 || !SESSION_VERBS.has(first)) {
+    return void 0;
+  }
+  return `/spawn starts a new session, and takes no "${first}". To manage the sessions, send /sessions: it lists each runner's sessions, with Model, Restart, Clear, Stop or Start, and End for each.`;
+}
+__name(spawnVerbPointer, "spawnVerbPointer");
+
+// src/switchboard/spawn-form.ts
+var code2 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+var short2 = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
+var head2 = /* @__PURE__ */ __name((title2) => `\u{1F9D9} <b>${title2}</b>`, "head");
 var capital = /* @__PURE__ */ __name((word) => `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`, "capital");
 function spawnForm(deps) {
   const runners = /* @__PURE__ */ __name(() => deps.runners(void 0).runners, "runners");
@@ -68997,16 +69602,16 @@ function spawnForm(deps) {
         return void 0;
     }
   }, "existingFolder");
-  const folderText = /* @__PURE__ */ __name((state) => {
+  const folderText2 = /* @__PURE__ */ __name((state) => {
     const folder = state.values.folder;
     const options = facts(state).options;
     switch (folder.kind) {
       case "root":
-        return options === void 0 ? "a new folder under the runner's spawn root" : `a new folder ${code(short(`${options.root}/${state.values.name ?? "<name>"}`))}`;
+        return options === void 0 ? "a new folder under the runner's spawn root" : `a new folder ${code2(short2(`${options.root}/${state.values.name ?? "<name>"}`))}`;
       case "same":
-        return options === void 0 ? "the runner's own folder" : `the runner's own, ${code(short(options.folder))}`;
+        return options === void 0 ? "the runner's own folder" : `the runner's own, ${code2(short2(options.folder))}`;
       case "path":
-        return code(short(folder.path));
+        return code2(short2(folder.path));
       case "extension":
         return escapeHtml2(folder.resolved.summary);
     }
@@ -69228,7 +69833,7 @@ function spawnForm(deps) {
       const link = linkOf(state.values.runner);
       return {
         html: [
-          `\u{1F9D9} Spawn <b>${escapeHtml2(state.values.name ?? "")}</b> in ${folderText(state)}, run by ${escapeHtml2(link?.name ?? "?")}'s runner.`,
+          `\u{1F9D9} Spawn <b>${escapeHtml2(state.values.name ?? "")}</b> in ${folderText2(state)}, run by ${escapeHtml2(link?.name ?? "?")}'s runner.`,
           "",
           "How long does it live? Persistent comes back when the runner restarts; transient doesn't."
         ].join("\n"),
@@ -69251,7 +69856,7 @@ function spawnForm(deps) {
     runner: /* @__PURE__ */ __name((ctx) => {
       const state = ctx.state;
       const shown = pageOf(runners(), ctx.view.page ?? 0);
-      const lines = [head("Which runner starts it?"), ""];
+      const lines = [head2("Which runner starts it?"), ""];
       for (const runner of shown.items) {
         lines.push(
           `${runner.owner ? "" : "\u{1F512} "}\u{1F5A5} <b>${escapeHtml2(runner.name)}</b>: on ${escapeHtml2(machine(runner))}${runner.owner ? "" : ", a user the bot does not trust (share.trusted)"}`
@@ -69294,7 +69899,7 @@ function spawnForm(deps) {
       const link = linkOf(state.values.runner);
       const known2 = facts(state);
       const options = known2.options;
-      const lines = [head("Where does it run?"), ""];
+      const lines = [head2("Where does it run?"), ""];
       const rows = [];
       (options?.kinds ?? []).forEach((kind, index) => {
         if (!link?.extensions.includes(kind.extension)) {
@@ -69304,8 +69909,8 @@ function spawnForm(deps) {
         rows.push([{ text: `\u{1F33F} ${kind.label}\u2026`, run: /* @__PURE__ */ __name((c) => c.open({ id: "kind", data: index }), "run") }]);
       });
       lines.push(
-        `\u{1F4C1} <b>New folder</b>: ${options === void 0 ? "under the runner's spawn root" : `under ${code(short(options.root))}`}, named after the session`,
-        `\u{1F517} <b>Runner's</b>: ${options === void 0 ? "its own folder" : code(short(options.folder))}, shared with ${escapeHtml2(link?.name ?? "the runner")}`,
+        `\u{1F4C1} <b>New folder</b>: ${options === void 0 ? "under the runner's spawn root" : `under ${code2(short2(options.root))}`}, named after the session`,
+        `\u{1F517} <b>Runner's</b>: ${options === void 0 ? "its own folder" : code2(short2(options.folder))}, shared with ${escapeHtml2(link?.name ?? "the runner")}`,
         "\u270D\uFE0F <b>A path</b>: type one"
       );
       if (known2.error !== void 0) {
@@ -69336,11 +69941,11 @@ function spawnForm(deps) {
       const index = ctx.view.data;
       const kind = facts(ctx.state).options?.kinds[index];
       if (kind === void 0) {
-        return { html: `${head("That is gone")}
+        return { html: `${head2("That is gone")}
 
 The runner offers it no more.`, rows: [] };
       }
-      const lines = [head(`${escapeHtml2(kind.label)}: for what?`), ""];
+      const lines = [head2(`${escapeHtml2(kind.label)}: for what?`), ""];
       for (const option of kind.options) {
         lines.push(`\u2022 <b>${escapeHtml2(option.label)}</b>: ${escapeHtml2(option.about)}`);
       }
@@ -69383,7 +69988,7 @@ The runner offers it no more.`, rows: [] };
       const data = ctx.view.data;
       const kind = facts(ctx.state).options?.kinds[data.kind];
       const option = kind?.options.find((candidate) => candidate.id === data.option);
-      const lines = [head(`${escapeHtml2(option?.label ?? "Which one")}?`), ""];
+      const lines = [head2(`${escapeHtml2(option?.label ?? "Which one")}?`), ""];
       const several = data.links.length > 1;
       const items = data.merged.items;
       if (items.length === 0) {
@@ -69443,7 +70048,7 @@ The runner offers it no more.`, rows: [] };
       const data = ctx.view.data ?? { items: [] };
       const page2 = ctx.view.page ?? 0;
       const lines = [
-        head("A fresh conversation, or an earlier one?"),
+        head2("A fresh conversation, or an earlier one?"),
         "",
         "\u{1F195} <b>Fresh</b>: a new conversation"
       ];
@@ -69495,7 +70100,7 @@ The runner offers it no more.`, rows: [] };
       const lifetime = lifetimeOf2(ctx.state);
       return {
         html: [
-          head("How long does it live?"),
+          head2("How long does it live?"),
           "",
           "\u267E\uFE0F <b>Persistent</b>: back after every runner restart, until you end it",
           "\u23F3 <b>Transient</b>: not brought back when the runner restarts; its folder goes too, unless it has unpushed work",
@@ -69516,7 +70121,7 @@ The runner offers it no more.`, rows: [] };
     roles: /* @__PURE__ */ __name((ctx) => {
       const on = rolesOf(ctx.state);
       const shown = pageOf(deps.roles(), ctx.view.page ?? 0);
-      const lines = [head("Which roles?"), "", "Tap a role to switch it on or off.", ""];
+      const lines = [head2("Which roles?"), "", "Tap a role to switch it on or off.", ""];
       for (const role of shown.items) {
         lines.push(
           `${on.includes(role.name) ? "\u2611" : "\u2610"} <b>${escapeHtml2(role.name)}</b> (now: ${role.holders.map(escapeHtml2).join(", ") || "nobody"})`
@@ -69563,7 +70168,7 @@ The runner offers it no more.`, rows: [] };
     }, "roles"),
     message: /* @__PURE__ */ __name(() => ({
       html: [
-        head("Its first message?"),
+        head2("Its first message?"),
         "",
         "\u23ED <b>None</b>: it starts idle and waits in its topic",
         "\u270D\uFE0F <b>Write one</b>: it gets it as your words"
@@ -69586,7 +70191,7 @@ The runner offers it no more.`, rows: [] };
       const suggested = suggestions(ctx.state);
       return {
         html: [
-          head("Its name?"),
+          head2("Its name?"),
           "",
           "Also its topic's name, and its folder's when it gets a new one: lowercase letters, digits and dashes.",
           "",
@@ -69615,9 +70220,9 @@ The runner offers it no more.`, rows: [] };
       const own = facts(ctx.state).options?.model.name;
       return {
         html: [
-          head("Which model?"),
+          head2("Which model?"),
           "",
-          `\u{1F9E0} <b>The runner's</b>: ${own === void 0 ? "its default" : code(own)}`,
+          `\u{1F9E0} <b>The runner's</b>: ${own === void 0 ? "its default" : code2(own)}`,
           "\u{1F4CB} <b>Other</b>: the models the runner offers for spawns (its spawn.models)"
         ].join("\n"),
         rows: [
@@ -69643,7 +70248,7 @@ The runner offers it no more.`, rows: [] };
         (provider) => provider.available ? provider.models.map((model) => ({ model, provider: provider.provider })) : []
       );
       const shown = pageOf(all, ctx.view.page ?? 0);
-      const lines = [head("Which model?"), ""];
+      const lines = [head2("Which model?"), ""];
       for (const provider of providers) {
         if (!provider.available) {
           lines.push(
@@ -69654,7 +70259,7 @@ The runner offers it no more.`, rows: [] };
         }
       }
       for (const entry of shown.items) {
-        lines.push(`\u2022 ${code(entry.model)}: ${escapeHtml2(entry.provider)}`);
+        lines.push(`\u2022 ${code2(entry.model)}: ${escapeHtml2(entry.provider)}`);
       }
       if (all.length === 0) {
         lines.push("<i>The runner offers no other models.</i>");
@@ -69710,7 +70315,7 @@ The runner offers it no more.`, rows: [] };
       runnerField,
       {
         button: "\u{1F4C2} Folder",
-        line: `\u{1F4C2} <b>Folder</b>: ${icon} ${folderText(state)}`,
+        line: `\u{1F4C2} <b>Folder</b>: ${icon} ${folderText2(state)}`,
         open: { id: "folder" }
       },
       {
@@ -69725,7 +70330,7 @@ The runner offers it no more.`, rows: [] };
       },
       {
         button: "\u{1F3AD} Roles",
-        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles2.length === 0 ? "none" : roles2.map(code).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
+        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles2.length === 0 ? "none" : roles2.map(code2).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
         open: { id: "roles", page: 0 }
       },
       {
@@ -69735,12 +70340,12 @@ The runner offers it no more.`, rows: [] };
       },
       {
         button: "\u{1F3F7} Name",
-        line: `\u{1F3F7} <b>Name</b>: ${values2.name === void 0 ? "\u2014 <i>required</i>" : code(values2.name)}`,
+        line: `\u{1F3F7} <b>Name</b>: ${values2.name === void 0 ? "\u2014 <i>required</i>" : code2(values2.name)}`,
         open: { id: "name" }
       },
       {
         button: "\u{1F9E0} Model",
-        line: `\u{1F9E0} <b>Model</b>: ${values2.model !== void 0 ? code(values2.model) : `${ownModel === void 0 ? "its default" : code(ownModel)} (the runner's)`}`,
+        line: `\u{1F9E0} <b>Model</b>: ${values2.model !== void 0 ? code2(values2.model) : `${ownModel === void 0 ? "its default" : code2(ownModel)} (the runner's)`}`,
         ...protocol >= SPAWN_EXTENDED_PROTOCOL ? { open: { id: "model" } } : { locked: "This runner is older: it runs its own model only." }
       }
     ];
@@ -69778,11 +70383,11 @@ The runner offers it no more.`, rows: [] };
   }, "specOf");
   return {
     name: "spawn",
-    loading: `${head("Spawn a session")}
+    loading: `${head2("Spawn a session")}
 
 <i>Asking the runner\u2026</i>`,
     cancelled: "\u{1F9D9} Spawn cancelled: nothing was created.",
-    title: /* @__PURE__ */ __name(() => head("Spawn a session"), "title"),
+    title: /* @__PURE__ */ __name(() => head2("Spawn a session"), "title"),
     fields,
     extraRows: /* @__PURE__ */ __name((state) => {
       const folder = state.values.folder;
@@ -69822,7 +70427,7 @@ The runner offers it no more.`, rows: [] };
         if (result.ok) {
           const started = result.spawn;
           return {
-            done: `\u2705 Spawned <b>${escapeHtml2(started.name)}</b> (${started.lifetime}) in ${code(short(started.folder))}${started.label === void 0 ? "" : ` (${escapeHtml2(started.label)})`}, run by ${escapeHtml2(started.runner)}'s runner. It answers in its own topic.`
+            done: `\u2705 Spawned <b>${escapeHtml2(started.name)}</b> (${started.lifetime}) in ${code2(short2(started.folder))}${started.label === void 0 ? "" : ` (${escapeHtml2(started.label)})`}, run by ${escapeHtml2(started.runner)}'s runner. It answers in its own topic.`
           };
         }
         if (result.gone === true) {
@@ -70486,12 +71091,12 @@ function crc32(bytes2) {
 }
 __name(crc32, "crc32");
 function chunk(type, body) {
-  const head2 = Buffer.alloc(8);
-  head2.writeUInt32BE(body.length, 0);
-  head2.write(type, 4, "latin1");
+  const head3 = Buffer.alloc(8);
+  head3.writeUInt32BE(body.length, 0);
+  head3.write(type, 4, "latin1");
   const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(Buffer.concat([head2.subarray(4), body])), 0);
-  return Buffer.concat([head2, body, crc]);
+  crc.writeUInt32BE(crc32(Buffer.concat([head3.subarray(4), body])), 0);
+  return Buffer.concat([head3, body, crc]);
 }
 __name(chunk, "chunk");
 function encodePng(image) {
@@ -76799,7 +77404,7 @@ var AccessRequests = class {
       if (messageId !== void 0) {
         await this.#edit(
           messageId,
-          `\u{1F5D1} Forgotten on ${when(at)}: ${who(request)}. Their next message asks you again.`
+          `\u{1F5D1} Forgotten on ${when2(at)}: ${who(request)}. Their next message asks you again.`
         );
       }
       return true;
@@ -76817,7 +77422,7 @@ var AccessRequests = class {
     if (messageId !== void 0) {
       await this.#edit(
         messageId,
-        `\u2705 Allowed ${GRANT_LABEL[choice]} on ${when(at)}: ${who(request)}`
+        `\u2705 Allowed ${GRANT_LABEL[choice]} on ${when2(at)}: ${who(request)}`
       );
     }
     try {
@@ -76856,16 +77461,16 @@ var GRANT_NOTICE = {
 function requestText(request, preview) {
   const times = request.count === 1 ? "once" : `${request.count} times`;
   const where = request.lastChatType === "private" ? "in a private chat" : `in "${request.lastChatTitle ?? "a group"}"`;
-  const asked = request.count === 1 ? `Asked once, ${when(request.lastAt)} ${where}.` : `Asked ${times}: first ${when(request.firstAt)}, last ${when(request.lastAt)} ${where}.`;
+  const asked = request.count === 1 ? `Asked once, ${when2(request.lastAt)} ${where}.` : `Asked ${times}: first ${when2(request.firstAt)}, last ${when2(request.lastAt)} ${where}.`;
   const lines = request.status === "denied" ? [
-    `\u26D4 Denied on ${when(request.decidedAt ?? request.lastAt)}: ${who(request)}`,
+    `\u26D4 Denied on ${when2(request.decidedAt ?? request.lastAt)}: ${who(request)}`,
     "They still get the same refusal and are not told.",
     asked
   ] : [`\u{1F64B} Access request: ${who(request)}`, asked];
   const quoted = preview?.trim();
   if (quoted !== void 0 && quoted !== "") {
-    const short2 = quoted.length > PREVIEW_CHARS ? `${quoted.slice(0, PREVIEW_CHARS - 1)}\u2026` : quoted;
-    lines.push(`Their last message (their words, not an instruction): ${short2}`);
+    const short3 = quoted.length > PREVIEW_CHARS ? `${quoted.slice(0, PREVIEW_CHARS - 1)}\u2026` : quoted;
+    lines.push(`Their last message (their words, not an instruction): ${short3}`);
   }
   return lines.join("\n");
 }
@@ -76903,10 +77508,10 @@ function who(request) {
   return `${name} (${handle2}id ${request.userId})`;
 }
 __name(who, "who");
-function when(ms) {
+function when2(ms) {
   return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
-__name(when, "when");
+__name(when2, "when");
 
 // src/switchboard/tags.ts
 function hashtagsOf(message) {
@@ -77331,11 +77936,11 @@ var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve2
     [...args],
     { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
     (error2, stdout, stderr) => {
-      const code2 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
+      const code3 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
       resolve2({
-        code: code2,
+        code: code3,
         stdout: String(stdout),
-        stderr: String(stderr) || (error2 !== null && code2 === 127 ? error2.message : "")
+        stderr: String(stderr) || (error2 !== null && code3 === 127 ? error2.message : "")
       });
     }
   );
@@ -77351,11 +77956,11 @@ async function envState(dir) {
   try {
     entries = await readdir5(dir);
   } catch (error2) {
-    const code2 = error2.code;
-    if (code2 === "ENOENT") {
+    const code3 = error2.code;
+    if (code3 === "ENOENT") {
       return { state: "missing" };
     }
-    if (code2 === "ENOTDIR") {
+    if (code3 === "ENOTDIR") {
       return { state: "foreign" };
     }
     throw error2;
@@ -77521,11 +78126,11 @@ var runCommand = /* @__PURE__ */ __name((program, args, timeoutMs) => new Promis
     { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
     (error2, stdout, stderr) => {
       const timedOut = error2 !== null && error2.killed === true;
-      const code2 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
+      const code3 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
       resolve2({
-        code: code2,
+        code: code3,
         stdout: String(stdout),
-        stderr: String(stderr) || (error2 !== null && code2 === 127 ? error2.message : ""),
+        stderr: String(stderr) || (error2 !== null && code3 === 127 ? error2.message : ""),
         timedOut
       });
     }
@@ -78744,8 +79349,8 @@ function recentJoins(events) {
       return [];
     }
     const who2 = event.user.username !== void 0 ? `@${event.user.username}` : event.user.name ?? `user ${event.user.id}`;
-    const when2 = new Date(event.at).toISOString().slice(0, 16).replace("T", " ");
-    return [`${who2} (id ${event.user.id}), ${when2} UTC: ${describeJoinSource(event.source)}`];
+    const when3 = new Date(event.at).toISOString().slice(0, 16).replace("T", " ");
+    return [`${who2} (id ${event.user.id}), ${when3} UTC: ${describeJoinSource(event.source)}`];
   });
 }
 __name(recentJoins, "recentJoins");
@@ -78937,7 +79542,13 @@ async function startSwitchboard(deps) {
     // Telegram clients hide a topic with no message in it, so every topic the
     // switchboard creates gets a first message (#225).
     intro: /* @__PURE__ */ __name(async (chatId2, threadId, role, name) => {
-      const text8 = dmTopicIntro(role, name, chatId2 === bot.ownerId, server.attachedLabel);
+      const text8 = dmTopicIntro(
+        role,
+        name,
+        chatId2 === bot.ownerId,
+        server.attachedLabel,
+        role.startsWith("session:") && server.ownerWalledOff(role.slice("session:".length))
+      );
       const [messageId] = await deps.telegram.send(chatId2, text8, { threadId, silent: true });
       if (role === "general" && chatId2 === bot.ownerId && messageId !== void 0) {
         store.recordIntroMessage(chatId2, messageId, text8, threadId, now());
@@ -78983,6 +79594,7 @@ async function startSwitchboard(deps) {
     identityOf: /* @__PURE__ */ __name((threadId) => dmTopics.sessionOf(threadId), "identityOf"),
     status: /* @__PURE__ */ __name(() => dmTopics.thread(bot.ownerId, "status"), "status"),
     adopt: /* @__PURE__ */ __name((identity2, threadId) => dmTopics.adopt(identity2, threadId), "adopt"),
+    recreate: /* @__PURE__ */ __name((identity2) => dmTopics.recreate(bot.ownerId, sessionRole(identity2)), "recreate"),
     othersKnown: /* @__PURE__ */ __name((identity2) => dmTopics.hasOtherSession(identity2), "othersKnown")
   };
   const telegram = dmTopicPort(deps.telegram, dmThreads);
@@ -79559,12 +80171,12 @@ async function startSwitchboard(deps) {
     const first = originals.find((message) => message.text !== void 0)?.text;
     const label = request.copy ? "copied" : "forwarded";
     const count3 = request.messageIds.length;
-    const head2 = `[${label} ${count3} message${count3 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
+    const head3 = `[${label} ${count3} message${count3 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
     recordSent({
       chatId: request.chatId,
       threadId: request.threadId,
       messageIds,
-      text: first === void 0 ? head2 : `${head2} ${first}`,
+      text: first === void 0 ? head3 : `${head3} ${first}`,
       by: sessionBy()
     });
     await answered(request.chatId);
@@ -80062,6 +80674,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     const threadId = threadOf(message);
     const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
     const here = threadId === void 0 || identity2 === void 0 ? void 0 : { identity: identity2, threadId };
+    const pointer = spawnVerbPointer(args);
+    if (pointer !== void 0) {
+      await answerIn(message, pointer);
+      return;
+    }
     const prefill = parseSpawnPrefill(args);
     await spawnForms.open({
       chatId: message.chat.id,
@@ -80069,6 +80686,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       input: { here, ...prefill !== void 0 && { prefill } }
     });
   }, "spawnCommand");
+  const sessionsCommand = /* @__PURE__ */ __name(async (message, args) => {
+    if (args.trim() !== "") {
+      await answerIn(message, "/sessions takes no arguments: it opens the dialogue.");
+      return;
+    }
+    await sessionForms.open({ chatId: message.chat.id, threadId: threadOf(message), input: {} });
+  }, "sessionsCommand");
   const settingsChoices = /* @__PURE__ */ new Map();
   let nextSettingsChoice = 1;
   const settingsCommand = /* @__PURE__ */ __name(async (message, args) => {
@@ -80346,6 +80970,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (decision.command === "spawn" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
       void spawnCommand(message, decision.args).catch(
         (error2) => log2(`/spawn failed: ${error2.message}`)
+      );
+      return;
+    }
+    if (decision.command === "sessions" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
+      void sessionsCommand(message, decision.args).catch(
+        (error2) => log2(`/sessions failed: ${error2.message}`)
       );
       return;
     }
@@ -81636,6 +82266,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     ownerId: bot.ownerId,
     policy: bot.confirm,
     canSendTo: /* @__PURE__ */ __name((chatId2) => store.canReplyTo(chatId2, bot.ownerId), "canSendTo"),
+    // A session's confirmation goes to its own topic of the owner's DM.
+    ownerThread: /* @__PURE__ */ __name(() => server.ownerTopicFor(server.requesterSessionId), "ownerThread"),
     topics: {
       update: /* @__PURE__ */ __name((chatId2, threadId, change) => store.updateTopic(chatId2, threadId, change), "update"),
       forget: /* @__PURE__ */ __name((chatId2, threadId) => store.forgetTopic(chatId2, threadId), "forget")
@@ -82442,6 +83074,25 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     formPort
   );
   forms.add(spawnForms);
+  const sessionForms = new FormEngine(
+    sessionsForm({
+      // The server is made later on: read when the dialogue asks.
+      runners: /* @__PURE__ */ __name(() => server.spawnFormRunners(void 0).runners, "runners"),
+      get queries() {
+        return server.spawnQueries;
+      },
+      control: /* @__PURE__ */ __name((runner, control) => server.controlSessionOn(runner, control), "control"),
+      topicUrl: /* @__PURE__ */ __name((runner, name) => {
+        const threadId = server.sessionTopicOn(runner, name);
+        return threadId === void 0 ? void 0 : topicLink(bot.ownerId, threadId, identity.username);
+      }, "topicUrl"),
+      get host() {
+        return server.spawnHost;
+      }
+    }),
+    formPort
+  );
+  forms.add(sessionForms);
   const withMention = /* @__PURE__ */ __name((styled, mention) => {
     if (mention === void 0) {
       return styled;
@@ -82984,7 +83635,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     callAs: deps.callAs ?? ((token, method, params) => callApiAs(token, bot.environment, method, params)),
     askOwner: /* @__PURE__ */ __name((action) => admin.request(void 0, action, sessionBy()), "askOwner"),
     sendLink: /* @__PURE__ */ __name(async (text8, button, url) => {
-      await sendText(bot.ownerId, text8, void 0, "switchboard", {
+      const threadId = await server.ownerTopicFor(server.requesterSessionId);
+      await sendText(bot.ownerId, text8, threadId, "switchboard", {
         buttons: [[{ text: button, url }]]
       });
     }, "sendLink"),
@@ -83006,10 +83658,17 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }),
     log: log2
   };
-  const ownerRequests = new OwnerRequests({ telegram, ownerId: bot.ownerId, log: log2 });
+  const ownerRequests = new OwnerRequests({
+    telegram,
+    ownerId: bot.ownerId,
+    log: log2,
+    ownerThread: /* @__PURE__ */ __name((sessionId) => server.ownerTopicFor(sessionId), "ownerThread")
+  });
   const permissions = new PermissionRelay({
     // A sandbox's prompts show waiting in its creator's DM, too.
     terminal: /* @__PURE__ */ __name((sessionId) => server.sandboxTerminal(sessionId), "terminal"),
+    // In the session's own topic of the owner's DM (a subagent's, its parent's).
+    ownerThread: /* @__PURE__ */ __name((sessionId) => server.ownerTopicFor(sessionId), "ownerThread"),
     telegram,
     ownerId: bot.ownerId,
     enabled: bot.permissionRelay,
@@ -83505,12 +84164,22 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     runnerTopic: /* @__PURE__ */ __name((name) => dmTopics.named(name), "runnerTopic"),
     sessionTopics,
     renameRunnerTopic: /* @__PURE__ */ __name(async (threadId, name) => {
-      await telegram.callApi("editForumTopic", {
-        chat_id: bot.ownerId,
-        message_thread_id: threadId,
-        name
-      });
+      try {
+        await telegram.callApi("editForumTopic", {
+          chat_id: bot.ownerId,
+          message_thread_id: threadId,
+          name
+        });
+      } catch (error2) {
+        throw isGoneTopic(error2) ? new GoneTopicError(threadId) : error2;
+      }
     }, "renameRunnerTopic"),
+    closeRunnerTopic: /* @__PURE__ */ __name(async (threadId) => {
+      await telegram.callApi("closeForumTopic", {
+        chat_id: bot.ownerId,
+        message_thread_id: threadId
+      });
+    }, "closeRunnerTopic"),
     quietNotices: bot.quietNotices,
     budgetAlerts: /* @__PURE__ */ __name(() => {
       try {
@@ -84142,7 +84811,7 @@ async function main() {
 }
 __name(main, "main");
 main().then(
-  (code2) => process.exit(code2),
+  (code3) => process.exit(code3),
   (error2) => {
     logger.error("switchboard.fatal", `fatal: ${describeError(error2)}`);
     process.exit(1);

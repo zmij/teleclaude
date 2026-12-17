@@ -110,6 +110,18 @@ once a day) while the proxy is installed, answering and signed in, filtered by `
 one of them runs on Codex through the proxy even when its runner runs on Anthropic, without
 custody plans.
 
+## Switching models
+
+`/model` in a runner session's topic lists the runner's models by provider, Codex's among them
+while the proxy is available, and `/model <name>` switches at the end of the turn
+([command reference](command-reference.md#in-telegram-the-bots-own-commands)). Another Codex model, from a session
+on Codex, is switched in place; the proxy isn't restarted, since the model travels in each
+request. A switch between Anthropic and Codex starts the session's claude again, `--resume`d, with
+the proxy's environment or without it: the conversation goes on with the other provider. The
+runner's own session keeps the choice in the runner config (`model.name`, `model.provider`); a
+session on custody plans there stays on Anthropic's models, and a `model.tiers` left for Codex
+stops a switch back to Anthropic from being written (the runner says so).
+
 ## What to expect
 
 - claude prints `[claude-code:unrecognized_model]` for each Codex model name: it doesn't know

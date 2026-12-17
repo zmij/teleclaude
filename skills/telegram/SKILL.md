@@ -252,7 +252,10 @@ terminal: as the front desk (the session that gets what no rule routes elsewhere
 General and the owner's messages outside any topic arrive as teleclaude events too. The owner's `/stop` interrupts your current turn.
 The owner's `/plugin` (installed plugins, marketplaces, installing one), `/reload_plugins` and
 `/reload_skills` are the runner's and never reach you; when the owner asks to install or manage
-plugins from the chat, point them there. The owner's `/h_<name>` is Claude Code's command or your
+plugins from the chat, point them there. So are `/model` (show or switch your model),
+`/restart_session` (your claude again, resumed) and `/clear` (a new conversation): they take
+effect at the end of your turn; when the owner asks you to switch models, restart or start
+afresh, point them there. The owner's `/h_<name>` is Claude Code's command or your
 skill `<name>`: it reaches you as `/<name>`, as if typed in a terminal.
 
 ## On another OS user's switchboard
@@ -273,7 +276,7 @@ may act only within its profile. Its creator's DM is its terminal (posting witho
 there; until the creator has opened their chat with the bot, the terminal is a topic in the
 owner's DM, where the owner's messages are instructions); it may post only to its chats,
 `session_send` only to the sessions it lists, and owner-level tools answer `sandbox-refused`. For anything beyond that (another repository, a chat, more apps),
-call `escalate` with what is needed and why: it goes to the owner's DM with Allow and Deny, the
+call `escalate` with what is needed and why: it goes to the owner's DM (your own topic there) with Allow and Deny, the
 creator sees it waiting, and the owner's answer arrives later as a message. Don't ask the creator
 to approve it: only the owner can. `app_publish` works with a folder as usual: it travels as
 contents, and the app always gets sandbox isolation and access within the sandbox's chats.
@@ -409,7 +412,8 @@ contents, and the app always gets sandbox isolation and access within the sandbo
   ("a session for issue 292"), `{"option": "pr", "number": 301}`, `{"option": "branch", "branch":
   "feat/x"}`, `{"option": "ongoing"}` or `{"option": "existing", "path": "/abs/worktree"}`; a
   runner without it refuses, and says so. The owner can also spawn directly with `/spawn` in
-  Telegram, a pre-filled form.
+  Telegram, a pre-filled form, and manages the runners' sessions (model, restart, clear, stop or
+  start, end a spawn) with `/sessions`; no tool does that.
 - As the front desk you may get what was meant for another session: `meant_for` (the attribute
   says why: `not-owner`, someone else's private chat, which only the front desk answers; `offline`,
   that session is away and the bot passes its messages on). `meant_for_role` instead names a role

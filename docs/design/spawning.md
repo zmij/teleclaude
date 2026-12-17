@@ -5,8 +5,11 @@ the runner SDK and the GitHub runner part ([Runner extensions](runner-extensions
 the channel between extension parts, the choices exchange and the GitHub lists
 ([step 2](runner-extensions.md#step-2-as-built)), and `/spawn` as the pre-filled form, with
 continuing a folder's earlier conversation ([step 3](runner-extensions.md#step-3-as-built)).
-The cleanup commands (`/spawns`, `/spawn end`, `/spawn clean`, `/clear`) and the fair share of
-the streaming budget are designed, not built
+In a session's own topic, `/clear`, `/restart_session` and `/model` are built, with stopping
+and starting a session's claude inside the runner ([session control](headless-runner.md#session-control));
+the owner's `/sessions` dialogue ([The owner's control](#the-owners-control)) is built in place
+of `/spawns` and `/spawn end`; `/spawn clean` and the fair share of the streaming budget are
+designed, not built
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 here are the owner's, from the comments on #266. Builds on [the runner](headless-runner.md),
 [Roles](roles.md) and [Extensions](extensions.md). The **runner**, **runner config**, **bot
@@ -146,12 +149,63 @@ core keeps no Git: without a provider that claims it, a folder is removed only w
 
 Each offers a reply keyboard, so nothing needs typing.
 
+**As built:** the list and End are the owner's `/sessions` dialogue instead
+([The owner's control](#the-owners-control)); `/spawn end` points there. Removing folders
+(`/spawn clean`) is a later step: an ended spawn's folder stays.
+
 ## Clearing a session
 
 The owner can clear any runner session, spawned or not, from Telegram: `/clear` in the session's
 topic. The session starts a fresh conversation and keeps its binding: the same identity, name,
 topic, roles and folder. The earlier conversation stays in the folder's history, so it can still be
 continued later ([Continuing a session](#continuing-a-session)).
+
+**As built:** `/clear` is the runner's command in the session's topic, at the end of the current
+turn: claude starts again without `--resume` (the state's session id dropped), what the owner sent
+meanwhile going to the new conversation. Beside it, `/restart_session` starts claude again
+`--resume`d, and `/model` switches the session's model, kept in its spawn record (`model`,
+`provider`), which is its config ([session control](headless-runner.md#session-control)). The runner
+can also stop a session's claude and start it again, `--resume`d: a stopped spawn is kept
+(`stopped` in its state file) and not started when the runner starts again, until it is started;
+its topic stays. `/sessions` stops and starts one ([The owner's control](#the-owners-control)).
+
+## The owner's control
+
+The owner manages a runner's sessions, its own and its spawns, from one dialogue rather than typed
+subcommands: Model, Restart, Clear, Stop or Start, and End for a spawn.
+
+**As built:** `/sessions`, the owner's, in their private chat, is a form on the switchboard's form
+engine (`src/switchboard/sessions-form.ts`, in the style of `/spawn`'s): a line per session under
+its runner (the owner's runners and trusted users' only), its state, lifetime, model and folder; a
+session's panel has Model (a picker of the models the runner reported), Restart, Clear, Stop or
+Start, End (spawns only) and a link to its topic. Clear and End ask first, because the runner's
+`/plugin` menu asks before its destructive actions (Uninstall, removing a marketplace); the other
+actions don't, as the owner's commands don't. Each action asks the runner again for its sessions,
+so the panel shows what it did. `/spawn` followed by a management word (`end`, `stop`, `start`,
+`restart`, `clear`, `model`, `list`, `clean`, `sessions`) points to `/sessions` instead of opening
+the creation form; such a word can't be a spawn's name typed after `/spawn` (the form's Name
+still takes it).
+
+The protocol: the switchboard asks a runner over its link, in the choices
+exchange, behind spawn protocol 5 (a runner that declares less is told to be too old):
+
+- `spawn-query` with `{what: "spawns"}` lists the runner's sessions, its own first:
+  `{name, own?, lifetime, running, stopped?, busy?, model, provider, folder, label}` (`lifetime`
+  only for spawns; `running`: its claude runs now; `busy`: a turn runs). A recorded spawn that
+  couldn't start (a Codex one without the proxy) is listed as not running.
+- `spawn-control` `{name, action, model?}` (`action`: `end`, `stop`, `start`, `restart`, `clear`
+  or `model`) is answered on `spawn-query-answer` with `{ok, reason?, ended?}`.
+  - Stop, Start, Restart, Clear and Model go to the session's conversation, as `/restart_session`,
+    `/clear` and `/model` in its topic do ([Clearing a session](#clearing-a-session)): at the end
+    of the turn, said in its topic. A stopped session, the runner's own too, is kept but not
+    running (`stopped` in its state file), not started when the runner starts again until it is
+    started, and its topic stays open; the runner process stays up for the others and the link.
+    Start on a recorded spawn that couldn't start tries to start it again. A spawn's model is kept
+    in its record.
+  - End is for spawns only: the runner drops the spawn's record (persistent or transient), ends its
+    claude at once, removes its state file once it stopped, and keeps its folder (cleaning folders
+    up is a separate step). It answers with the spawn's id (`ended`), and the switchboard drops
+    whom the spawn was for (`spawn_work`) and closes the spawn's topic.
 
 ## Streaming
 

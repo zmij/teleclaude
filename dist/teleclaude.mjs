@@ -8912,7 +8912,7 @@ async function runCustodian() {
     const server = custodianServer();
     let stop = /* @__PURE__ */ __name(() => {
     }, "stop");
-    const stopped = new Promise((resolve) => {
+    const stopped2 = new Promise((resolve) => {
       stop = resolve;
     });
     serveCustodian(server, custodian2, { log: log2, onStop: /* @__PURE__ */ __name(() => stop(), "onStop") });
@@ -8927,7 +8927,7 @@ async function runCustodian() {
     log2(`${version}: serving ${paths.socket} (plans in ${custody.file})`);
     process.once("SIGTERM", () => stop());
     process.once("SIGINT", () => stop());
-    await stopped;
+    await stopped2;
     server.close();
     await rm(paths.socket, { force: true });
     log2("stopped");
@@ -11458,6 +11458,7 @@ var RESERVED_COMMANDS = [
   "handoff",
   "role",
   "spawn",
+  "sessions",
   "budget_alert",
   "settings",
   "reload_config",
@@ -14845,7 +14846,7 @@ __name(formatSettingsReport, "formatSettingsReport");
 var SPAWN_EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
 var MAX_FOLDER_SPEC = 4096;
 var SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
-var SPAWN_PROTOCOL = 4;
+var SPAWN_PROTOCOL = 5;
 var SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -14984,6 +14985,10 @@ function text4(value, what, max, optional = false) {
   return value;
 }
 __name(text4, "text");
+function required(value, what, max) {
+  return text4(value, what, max);
+}
+__name(required, "required");
 function absolute(value, what) {
   if (typeof value !== "string" || !value.startsWith("/") || value.length > 4096) {
     throw new Error(`${what} must be an absolute path`);
@@ -15007,12 +15012,15 @@ function parseSpawnQuery(value) {
   if (query.what === "options") {
     return { what: "options" };
   }
+  if (query.what === "spawns") {
+    return { what: "spawns" };
+  }
   if (query.what === "sessions") {
     const { offset, limit } = pageBounds(query);
     return { what: "sessions", folder: absolute(query.folder, "query.folder"), offset, limit };
   }
   if (query.what !== "list" && query.what !== "resolve") {
-    throw new Error("query.what must be options, sessions, list or resolve");
+    throw new Error("query.what must be options, spawns, sessions, list or resolve");
   }
   const { extension, kind, option } = query;
   if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -15046,6 +15054,30 @@ function clip(value, max) {
   return value.length <= max ? value : `${value.slice(0, max - 1)}\u2026`;
 }
 __name(clip, "clip");
+var MAX_SESSION_NAME = 128;
+var SPAWN_CONTROL_ACTIONS = ["end", "stop", "start", "restart", "clear", "model"];
+function parseSpawnControl(value) {
+  const control = record2(value, "control");
+  const name = required(control.name, "control.name", MAX_SESSION_NAME);
+  if (name.trim() === "") {
+    throw new Error("control.name must name a session");
+  }
+  const action = control.action;
+  if (!SPAWN_CONTROL_ACTIONS.includes(action)) {
+    throw new Error(`control.action must be one of ${SPAWN_CONTROL_ACTIONS.join(", ")}`);
+  }
+  if (action === "model") {
+    if (typeof control.model !== "string" || !SPAWN_MODEL.test(control.model)) {
+      throw new Error("control.model must be a model's name");
+    }
+    return { name, action, model: control.model };
+  }
+  if (control.model !== void 0) {
+    throw new Error("control.model goes only with the model action");
+  }
+  return { name, action };
+}
+__name(parseSpawnControl, "parseSpawnControl");
 
 // src/shared/protocol.ts
 var LIMITS = {
@@ -16089,9 +16121,9 @@ var CustodianClient = class {
     }
     deps.log(`the custodian runs ${theirs}, this runner ${deps.version}: restarting it`);
     try {
-      const stopped = await deps.ask({ id: nextId++, type: "stop" }, false);
-      if (!stopped.ok) {
-        deps.log(`the custodian didn't stop: ${stopped.error}`);
+      const stopped2 = await deps.ask({ id: nextId++, type: "stop" }, false);
+      if (!stopped2.ok) {
+        deps.log(`the custodian didn't stop: ${stopped2.error}`);
         return;
       }
     } catch (error) {
@@ -16288,6 +16320,20 @@ async function writeExclusive(file, text5) {
   }
 }
 __name(writeExclusive, "writeExclusive");
+async function readConfigDocument(file) {
+  const original = await readFile8(file, "utf8");
+  const info = await stat5(file);
+  const doc = (0, import_yaml4.parseDocument)(original, { keepSourceTokens: false });
+  if (doc.errors.length > 0) {
+    throw new ConfigEditError(`${file} has YAML errors; fix them first`);
+  }
+  return { original, mode: info.mode, doc };
+}
+__name(readConfigDocument, "readConfigDocument");
+function documentText(doc) {
+  return doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+}
+__name(documentText, "documentText");
 async function writeConfigEdit(input) {
   const { file, original, mode, text: text5 } = input;
   const backup = `${file}.bak-${backupStamp((input.now ?? Date.now)())}`;
@@ -16632,9 +16678,9 @@ async function migrate(args, deps) {
           out(`would stop the old sidecar of ${name} (pid ${found.pid})`);
         }
       } else {
-        const stopped = await stopLegacySidecar(name, paths, host);
-        if (stopped !== void 0) {
-          out(stopped);
+        const stopped2 = await stopLegacySidecar(name, paths, host);
+        if (stopped2 !== void 0) {
+          out(stopped2);
         }
       }
     } catch (error) {
@@ -18808,14 +18854,1347 @@ ${DEVICE_CODE_HINT}`,
   }
 };
 
+// src/runner/runner-config.ts
+var import_yaml6 = __toESM(require_dist(), 1);
+import path15 from "node:path";
+
+// src/runner/models.ts
+var MAX_PROVIDERS = MAX_MODEL_PROVIDERS;
+var MODELS_REFRESH_MS = 24 * 60 * 60 * 1e3;
+var MODEL_PATTERN2 = /^[A-Za-z0-9._:[\]*?-]{1,100}$/;
+function globMatch(pattern, name) {
+  const source = pattern.split("").map(
+    (char) => char === "*" ? ".*" : char === "?" ? "." : char.replace(/[.[\]\\^$+(){}|-]/g, "\\$&")
+  ).join("");
+  return new RegExp(`^${source}$`).test(name);
+}
+__name(globMatch, "globMatch");
+function allowed(filter, model) {
+  if (filter === void 0) {
+    return true;
+  }
+  if (filter.deny?.some((pattern) => globMatch(pattern, model)) === true) {
+    return false;
+  }
+  return filter.allow === void 0 || filter.allow.some((pattern) => globMatch(pattern, model));
+}
+__name(allowed, "allowed");
+function cleanModels(names) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const name of names) {
+    if (typeof name === "string" && SPAWN_MODEL.test(name)) {
+      seen.add(name);
+    }
+    if (seen.size >= MAX_PROVIDER_MODELS) {
+      break;
+    }
+  }
+  return [...seen];
+}
+__name(cleanModels, "cleanModels");
+function claudeModelsOf(record4) {
+  const response = record4.response;
+  if (response === null || typeof response !== "object" || response.subtype !== "success") {
+    return void 0;
+  }
+  const body = response.response;
+  if (body === null || typeof body !== "object" || !Array.isArray(body.models)) {
+    return void 0;
+  }
+  const names = [];
+  for (const entry of body.models) {
+    const model = entry;
+    if (model === null || typeof model !== "object" || model.value === "default") {
+      continue;
+    }
+    names.push(model.value, model.resolvedModel);
+  }
+  return cleanModels(names);
+}
+__name(claudeModelsOf, "claudeModelsOf");
+function openAiModelsOf(body) {
+  const data = body?.data;
+  if (!Array.isArray(data)) {
+    throw new Error("the model list is not {data: [...]}");
+  }
+  return cleanModels(data.map((item) => item?.id));
+}
+__name(openAiModelsOf, "openAiModelsOf");
+var ClaudeModelSource = class {
+  static {
+    __name(this, "ClaudeModelSource");
+  }
+  name = "anthropic";
+  fallback = ["opus", "sonnet", "haiku"];
+  #latest;
+  /** A session on Anthropic listed its models. */
+  report(models) {
+    const next = cleanModels(models);
+    const changed = JSON.stringify(next) !== JSON.stringify(this.#latest);
+    this.#latest = next;
+    return changed;
+  }
+  async available() {
+    return { ok: true };
+  }
+  async models() {
+    if (this.#latest === void 0) {
+      throw new Error("no session here has listed Claude's models yet");
+    }
+    return this.#latest;
+  }
+};
+var CodexModelSource = class {
+  static {
+    __name(this, "CodexModelSource");
+  }
+  name = "codex";
+  fallback;
+  #deps;
+  constructor(deps) {
+    this.#deps = deps;
+    this.fallback = deps.fallback;
+  }
+  available() {
+    return this.#deps.ready();
+  }
+  models() {
+    return this.#deps.list();
+  }
+};
+var ModelCatalog = class {
+  static {
+    __name(this, "ModelCatalog");
+  }
+  #deps;
+  #list;
+  /** Each available provider's models before the filters, to say why one is refused. */
+  #unfiltered = /* @__PURE__ */ new Map();
+  #refreshing;
+  #again = false;
+  #checked = false;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#list = deps.sources.slice(0, MAX_PROVIDERS).map((source) => ({
+      provider: source.name,
+      available: false,
+      reason: "not checked yet",
+      models: []
+    }));
+  }
+  /** Whether the sources have been asked at least once. */
+  get checked() {
+    return this.#checked;
+  }
+  /** The list now, grouped by provider. */
+  list() {
+    return this.#list;
+  }
+  /** Asks every source again; one refresh at a time, a request during one runs once after it. */
+  refresh() {
+    if (this.#refreshing !== void 0) {
+      this.#again = true;
+      return this.#refreshing;
+    }
+    this.#refreshing = (async () => {
+      do {
+        this.#again = false;
+        await this.#refreshOnce();
+      } while (this.#again);
+    })().finally(() => {
+      this.#refreshing = void 0;
+    });
+    return this.#refreshing;
+  }
+  async #refreshOnce() {
+    const next = [];
+    const unfiltered = /* @__PURE__ */ new Map();
+    for (const source of this.#deps.sources.slice(0, MAX_PROVIDERS)) {
+      const asked = await this.#ask(source);
+      next.push(asked.entry);
+      unfiltered.set(source.name, asked.all);
+    }
+    this.#unfiltered = unfiltered;
+    this.#checked = true;
+    const changed = JSON.stringify(next) !== JSON.stringify(this.#list);
+    this.#list = next;
+    if (changed) {
+      this.#deps.onChange?.(next);
+    }
+  }
+  async #ask(source) {
+    const filter = this.#deps.filters.get(source.name);
+    let available;
+    try {
+      available = await source.available();
+    } catch (error) {
+      available = { ok: false, reason: error.message };
+    }
+    if (!available.ok) {
+      return {
+        entry: {
+          provider: source.name,
+          available: false,
+          reason: available.reason.slice(0, MAX_MODELS_REASON),
+          models: []
+        },
+        all: []
+      };
+    }
+    let models = [];
+    let fallback = false;
+    try {
+      models = cleanModels(await source.models());
+    } catch (error) {
+      this.#deps.log(
+        `${source.name}'s models: ${error.message}; offering its built-in list`
+      );
+    }
+    if (models.length === 0) {
+      models = cleanModels(source.fallback);
+      fallback = true;
+    }
+    return {
+      entry: {
+        provider: source.name,
+        available: true,
+        models: models.filter((model) => allowed(filter, model)),
+        ...fallback && { fallback: true }
+      },
+      all: models
+    };
+  }
+  /**
+   * The provider a spawn's model runs on: one that is available and offers
+   * it after the filters, `preferred` first. Else why the spawn is refused.
+   */
+  choose(model, preferred) {
+    const offering = this.#list.filter((entry) => entry.available && entry.models.includes(model)).sort((a, b) => Number(b.provider === preferred) - Number(a.provider === preferred));
+    const first = offering[0];
+    if (first !== void 0) {
+      return { provider: first.provider };
+    }
+    const filteredBy = [...this.#unfiltered].filter(([, all]) => all.includes(model)).map(([provider]) => provider);
+    if (filteredBy.length > 0) {
+      return {
+        error: `the model ${model} is filtered out here (spawn.models.${filteredBy.join(", spawn.models.")} in the runner config)`
+      };
+    }
+    const offered = this.#list.map(
+      (entry) => entry.available ? `${entry.provider}: ${entry.models.length === 0 ? "none" : entry.models.slice(0, 12).join(", ")}${entry.models.length > 12 ? ", \u2026" : ""}${entry.fallback === true ? " (built-in list)" : ""}` : `${entry.provider}: unavailable, ${entry.reason ?? "unknown"}`
+    ).join("; ");
+    return { error: `no available provider here offers the model ${model} (${offered})` };
+  }
+};
+function proxyReason(health) {
+  switch (health.state) {
+    case "not-installed":
+      return "the Codex proxy isn't installed (teleclaude proxy install)";
+    case "down":
+      return `the Codex proxy isn't answering (${health.why})`;
+    case "signed-out":
+      return "the Codex proxy isn't signed in to ChatGPT (teleclaude proxy login)";
+    case "ready":
+      return void 0;
+  }
+}
+__name(proxyReason, "proxyReason");
+function proxyModelSource(deps, fallback) {
+  return new CodexModelSource({
+    ready: /* @__PURE__ */ __name(async () => {
+      const reason = proxyReason(await deps.health());
+      return reason === void 0 ? { ok: true } : { ok: false, reason };
+    }, "ready"),
+    list: /* @__PURE__ */ __name(async () => {
+      const settings2 = await deps.settings();
+      if (settings2 === void 0) {
+        throw new Error("the Codex proxy isn't installed");
+      }
+      const answer = await deps.get(`http://127.0.0.1:${settings2.port}/v1/models`, {
+        "x-api-key": settings2.key
+      });
+      if (answer.status < 200 || answer.status > 299) {
+        throw new Error(`the Codex proxy's model list: HTTP ${answer.status}`);
+      }
+      return openAiModelsOf(answer.body);
+    }, "list"),
+    fallback
+  });
+}
+__name(proxyModelSource, "proxyModelSource");
+
+// src/runner/session-commands.ts
+var HARNESS_PREFIX = "h_";
+var MAX_MENU_NAME = 32;
+var MENU_DESCRIPTION = 100;
+function menuFor(choice, name) {
+  return choice === void 0 ? [] : [...choice.sessions.get(name) ?? choice.menu];
+}
+__name(menuFor, "menuFor");
+var RUNNER_TWINS = {
+  "reload-plugins": "reload_plugins",
+  "reload-skills": "reload_skills",
+  plugin: "plugin",
+  plugins: "plugins"
+};
+function menuName(name) {
+  const mapped = `${HARNESS_PREFIX}${name.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`;
+  return name === "" || mapped.length > MAX_MENU_NAME ? void 0 : mapped;
+}
+__name(menuName, "menuName");
+var CommandTable = class {
+  static {
+    __name(this, "CommandTable");
+  }
+  #names = /* @__PURE__ */ new Map();
+  #menu = [];
+  #leftOut = [];
+  /** The session's command names, to tell whether a later list differs. */
+  known;
+  constructor(commands, listed = []) {
+    const own = /* @__PURE__ */ new Map();
+    const add = /* @__PURE__ */ __name((map2, key, name) => {
+      const list4 = map2.get(key) ?? [];
+      if (!list4.includes(name)) {
+        list4.push(name);
+      }
+      map2.set(key, list4);
+    }, "add");
+    for (const command of commands) {
+      const key = menuName(command.name);
+      if (key !== void 0) {
+        add(own, key, command.name);
+      }
+    }
+    const aliases = /* @__PURE__ */ new Map();
+    for (const command of commands) {
+      for (const alias of command.aliases ?? []) {
+        const key = menuName(alias);
+        if (key !== void 0 && !own.has(key)) {
+          add(aliases, key, command.name);
+        }
+      }
+    }
+    for (const [key, names] of [...own, ...aliases]) {
+      this.#names.set(key, names);
+    }
+    const twins = new Map(
+      Object.entries(RUNNER_TWINS).map(([name, runner]) => [menuName(name), runner])
+    );
+    const byName = new Map(commands.map((command) => [command.name, command]));
+    const offered = /* @__PURE__ */ new Set();
+    for (const name of listed) {
+      const command = byName.get(name);
+      const key = menuName(name);
+      const same = key === void 0 ? [] : own.get(key) ?? [];
+      if (command === void 0) {
+        this.#leftOut.push({ name, why: "the session has no such command or skill" });
+      } else if (key === void 0) {
+        this.#leftOut.push({ name, why: "its name is too long for Telegram" });
+      } else if (twins.has(key)) {
+        this.#leftOut.push({ name, why: `the runner's own /${twins.get(key)} stands for it` });
+      } else if (same.length > 1) {
+        this.#leftOut.push({
+          name,
+          why: `/${key} could be ${same.map((other) => `/${other}`).join(" or ")}`
+        });
+      } else if (!offered.has(key)) {
+        offered.add(key);
+        this.#menu.push({ command: key, description: menuDescription(command) });
+      }
+    }
+    this.known = new Set(commands.map((command) => command.name));
+  }
+  /** The `h_` commands for the menu, in the order the list names them. */
+  get menu() {
+    return this.#menu;
+  }
+  /** The listed names the menu doesn't offer, and why. */
+  get leftOut() {
+    return this.#leftOut;
+  }
+  /** What a typed command (`h_…`) is, by the session's list (the runner's twins aside). */
+  lookup(command) {
+    const names = this.#names.get(command.toLowerCase());
+    if (names === void 0) {
+      return { kind: "unknown" };
+    }
+    if (names.length > 1) {
+      return { kind: "ambiguous", names: [...names] };
+    }
+    return { kind: "session", name: names[0] };
+  }
+};
+function resolveCommand(table, command) {
+  const key = command.toLowerCase();
+  for (const [twin, runner] of Object.entries(RUNNER_TWINS)) {
+    if (menuName(twin) === key) {
+      return { kind: "runner", command: runner };
+    }
+  }
+  return table === void 0 ? { kind: "pending" } : table.lookup(key);
+}
+__name(resolveCommand, "resolveCommand");
+function menuDescription(command) {
+  const line = command.description.replace(/\s+/g, " ").trim();
+  const text5 = line === "" ? `/${command.name}` : line;
+  return text5.length > MENU_DESCRIPTION ? `${text5.slice(0, MENU_DESCRIPTION - 1)}\u2026` : text5;
+}
+__name(menuDescription, "menuDescription");
+var COMMANDS_REQUEST = "teleclaude-commands-";
+function commandsRequestLine(requestId) {
+  return JSON.stringify({
+    type: "control_request",
+    request_id: requestId,
+    request: { subtype: "initialize" }
+  });
+}
+__name(commandsRequestLine, "commandsRequestLine");
+function commandsOf(record4) {
+  const response = record4.response;
+  if (response === null || typeof response !== "object" || response.subtype !== "success") {
+    return void 0;
+  }
+  const body = response.response;
+  if (body === null || typeof body !== "object" || !Array.isArray(body.commands)) {
+    return void 0;
+  }
+  const commands = [];
+  for (const entry of body.commands) {
+    const value = entry;
+    if (value === null || typeof value !== "object" || typeof value.name !== "string") {
+      continue;
+    }
+    const aliases = Array.isArray(value.aliases) ? value.aliases.filter((alias) => typeof alias === "string") : [];
+    commands.push({
+      name: value.name,
+      description: typeof value.description === "string" ? value.description : "",
+      ...aliases.length > 0 && { aliases }
+    });
+  }
+  return commands;
+}
+__name(commandsOf, "commandsOf");
+function initCommandsOf(record4) {
+  const list4 = record4.slash_commands;
+  return Array.isArray(list4) ? list4.filter((name) => typeof name === "string") : void 0;
+}
+__name(initCommandsOf, "initCommandsOf");
+function differs(known3, names) {
+  const set = new Set(names);
+  return set.size !== known3.size || [...set].some((name) => !known3.has(name));
+}
+__name(differs, "differs");
+function unresolvedText(command, resolved2) {
+  if (resolved2.kind === "ambiguous") {
+    return `/${command} could be ${resolved2.names.map((name) => `/${name}`).join(" or ")}: send the one you mean as it is.`;
+  }
+  if (resolved2.kind === "pending") {
+    return `The session's commands aren't known yet: try /${command} again in a moment.`;
+  }
+  return `The session has no command /${command}.`;
+}
+__name(unresolvedText, "unresolvedText");
+
+// src/runner/supervisor.ts
+var PLAN_ENV = "TELECLAUDE_PLAN";
+var Relaunch = class {
+  static {
+    __name(this, "Relaunch");
+  }
+  #listener;
+  /** Starts claude again now; nothing when the supervisor neither runs claude nor waits. */
+  request() {
+    this.#listener?.();
+  }
+  /** The supervisor's side: `run` is called on a request, until the returned function. */
+  listen(run4) {
+    this.#listener = run4;
+    return () => {
+      if (this.#listener === run4) {
+        this.#listener = void 0;
+      }
+    };
+  }
+};
+var StopSwitch = class {
+  static {
+    __name(this, "StopSwitch");
+  }
+  #stopped;
+  #listeners = /* @__PURE__ */ new Set();
+  constructor(stopped2 = false) {
+    this.#stopped = stopped2;
+  }
+  get stopped() {
+    return this.#stopped;
+  }
+  /** Ends claude and keeps it stopped; nothing when it is already. */
+  stop() {
+    if (!this.#stopped) {
+      this.#stopped = true;
+      this.#tell();
+    }
+  }
+  /** Starts claude again; nothing when it isn't stopped. */
+  start() {
+    if (this.#stopped) {
+      this.#stopped = false;
+      this.#tell();
+    }
+  }
+  /** The supervisor's side: `run` is called on each change, until the returned function. */
+  listen(run4) {
+    this.#listeners.add(run4);
+    return () => this.#listeners.delete(run4);
+  }
+  #tell() {
+    for (const listener of [...this.#listeners]) {
+      listener();
+    }
+  }
+};
+var FIRST_BACKOFF_MS = 5e3;
+var MAX_BACKOFF_MS = 5 * 6e4;
+var HEALTHY_RUN_MS = 6e4;
+var MAX_FAILED_RESUMES = 3;
+var DEFAULT_STOP_TIMEOUT_MS = 6e4;
+var KILL_GRACE_MS = 1e4;
+var TELECLAUDE_TOOLS = "mcp__teleclaude__*";
+function claudeArgs(options, resume, fresh) {
+  return [
+    options.claude,
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--allowedTools",
+    TELECLAUDE_TOOLS,
+    // Ahead of a flag of the runner's own: some of claude's options take several values.
+    ...options.configArgs ?? [],
+    "--verbose",
+    ...options.partialMessages === true ? ["--include-partial-messages"] : [],
+    ...options.promptOnStdio === true ? ["--permission-prompt-tool", "stdio"] : [],
+    ...resume !== void 0 ? ["--resume", resume] : [],
+    ...resume === void 0 && fresh !== void 0 ? ["--session-id", fresh] : [],
+    ...options.appendSystemPrompt !== void 0 ? ["--append-system-prompt", options.appendSystemPrompt] : [],
+    ...options.extraArgs ?? []
+  ];
+}
+__name(claudeArgs, "claudeArgs");
+function userMessage(text5) {
+  return JSON.stringify({ type: "user", message: { role: "user", content: text5 } });
+}
+__name(userMessage, "userMessage");
+function rolesEnv(roles2) {
+  const entries = [...roles2].filter(([, list4]) => list4.length > 0).map(([bot, list4]) => `${bot}=${list4.join(",")}`);
+  return entries.length === 0 ? void 0 : entries.join(";");
+}
+__name(rolesEnv, "rolesEnv");
+function connectCommand(bot) {
+  return bot === void 0 ? "/teleclaude connect" : `/teleclaude connect ${bot}`;
+}
+__name(connectCommand, "connectCommand");
+function parseOutputLine(line) {
+  const trimmed = line.trim();
+  if (trimmed === "") {
+    return void 0;
+  }
+  let value;
+  try {
+    value = JSON.parse(trimmed);
+  } catch {
+    return { type: "unparsed" };
+  }
+  if (typeof value !== "object" || value === null) {
+    return { type: "unparsed" };
+  }
+  const record4 = value;
+  const type = typeof record4.type === "string" ? record4.type : "unknown";
+  return {
+    type,
+    ...typeof record4.subtype === "string" && { subtype: record4.subtype },
+    ...typeof record4.session_id === "string" && { sessionId: record4.session_id },
+    record: record4
+  };
+}
+__name(parseOutputLine, "parseOutputLine");
+function nextBackoff(previous, ranMs) {
+  if (previous === void 0 || ranMs >= HEALTHY_RUN_MS) {
+    return FIRST_BACKOFF_MS;
+  }
+  return Math.min(previous * 2, MAX_BACKOFF_MS);
+}
+__name(nextBackoff, "nextBackoff");
+async function supervise(options, deps) {
+  let backoff;
+  let failedResumes = 0;
+  while (!options.signal.aborted) {
+    if (options.stopSwitch !== void 0 && stopped(options)) {
+      deps.log("claude is stopped; it starts again when the session is started");
+      await untilStarted(options.stopSwitch, options.signal);
+      backoff = void 0;
+      failedResumes = 0;
+      continue;
+    }
+    let launch = {};
+    if (options.launch !== void 0) {
+      try {
+        launch = await options.launch();
+      } catch (error) {
+        backoff = nextBackoff(backoff, 0);
+        deps.log(
+          `claude can't start: ${error.message}; trying again in ${Math.round(backoff / 1e3)} s`
+        );
+        await wait(backoff, options, deps);
+        continue;
+      }
+    }
+    if (launch.fresh === true) {
+      deps.log("starting a new conversation: the stored session is dropped");
+      await deps.writeState({});
+      failedResumes = 0;
+    }
+    const state = await deps.readState();
+    const resume = state.sessionId;
+    const run4 = await runOnce(options, deps, resume, launch);
+    if (options.signal.aborted) {
+      return;
+    }
+    if (stopped(options)) {
+      deps.log("claude stopped (the session was stopped)");
+      continue;
+    }
+    if (run4.relaunched) {
+      deps.log("claude stopped to start again; starting it now");
+      continue;
+    }
+    if (resume !== void 0 && run4.sessionId === void 0) {
+      failedResumes += 1;
+      if (failedResumes >= MAX_FAILED_RESUMES) {
+        deps.log(
+          `session ${resume} did not resume ${failedResumes} times in a row; starting a new session`
+        );
+        await deps.writeState({});
+        failedResumes = 0;
+      }
+    } else {
+      failedResumes = 0;
+    }
+    backoff = nextBackoff(backoff, run4.ranMs);
+    deps.log(
+      `claude exited (${run4.code === null ? "by a signal" : `code ${run4.code}`}) after ${Math.round(run4.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
+    );
+    await wait(backoff, options, deps);
+  }
+}
+__name(supervise, "supervise");
+function stopped(options) {
+  return options.stopSwitch?.stopped === true;
+}
+__name(stopped, "stopped");
+async function wait(ms, options, deps) {
+  const cut = new AbortController();
+  const unlisten = options.relaunch?.listen(() => cut.abort());
+  const unlistenStop = options.stopSwitch?.listen(() => cut.abort());
+  try {
+    await deps.sleep(ms, AbortSignal.any([options.signal, cut.signal]));
+  } finally {
+    unlisten?.();
+    unlistenStop?.();
+  }
+}
+__name(wait, "wait");
+function untilStarted(stopSwitch, signal) {
+  return new Promise((resolve) => {
+    if (!stopSwitch.stopped || signal.aborted) {
+      resolve();
+      return;
+    }
+    const done = /* @__PURE__ */ __name(() => {
+      unlisten();
+      signal.removeEventListener("abort", done);
+      resolve();
+    }, "done");
+    const unlisten = stopSwitch.listen(() => {
+      if (!stopSwitch.stopped) {
+        done();
+      }
+    });
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+__name(untilStarted, "untilStarted");
+async function runOnce(options, deps, resume, settings2) {
+  const startedAt = deps.now();
+  const launch = settings2.credentials;
+  const env = { ...settings2.env ?? options.env };
+  if (env[SPAWN_ID_ENV] === void 0) {
+    env[SPAWN_ID_ENV] = void 0;
+  }
+  if (options.bot !== void 0) {
+    env.TELECLAUDE_BOT = options.bot;
+  }
+  if (options.name !== void 0) {
+    env.TELECLAUDE_NAME = options.name;
+  }
+  const roles2 = options.roles === void 0 ? void 0 : rolesEnv(options.roles);
+  if (roles2 !== void 0) {
+    env.TELECLAUDE_ROLES = roles2;
+  }
+  if (options.shell !== void 0) {
+    env.SHELL = options.shell;
+  }
+  env.TELECLAUDE_RUNNER = options.mark ?? "1";
+  if (launch !== void 0) {
+    env[PLAN_ENV] = launch.plan;
+  }
+  const fresh = resume === void 0 ? options.newSessionId?.() : void 0;
+  const known3 = resume ?? fresh;
+  if (known3 !== void 0 && options.prepare !== void 0) {
+    await options.prepare(known3);
+  }
+  const child = deps.spawn({
+    argv: claudeArgs(
+      {
+        ...options,
+        ...settings2.configArgs !== void 0 && { configArgs: settings2.configArgs },
+        ...settings2.extraArgs !== void 0 && { extraArgs: settings2.extraArgs }
+      },
+      resume,
+      fresh
+    ),
+    cwd: options.cwd,
+    env,
+    ...launch !== void 0 && { secretEnv: launch.secretEnv }
+  });
+  deps.log(resume === void 0 ? "started a new claude session" : `resuming session ${resume}`);
+  child.write(userMessage(connectCommand(options.bot)));
+  for (const other of options.others ?? []) {
+    child.write(userMessage(connectCommand(other)));
+  }
+  deps.hooks?.started?.((line) => child.write(line), {
+    connecting: true,
+    ...child.pid !== void 0 && { pid: child.pid },
+    ...launch !== void 0 && { plan: launch.plan }
+  });
+  if (resume !== void 0) {
+    deps.hooks?.session?.(resume);
+  }
+  let stopping = false;
+  const stop = /* @__PURE__ */ __name(() => {
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+    deps.hooks?.stopping?.();
+    deps.log("stopping: letting claude finish its turn");
+    child.endInput();
+    void stopAfterTimeout(child, options, deps);
+  }, "stop");
+  if (options.signal.aborted) {
+    stop();
+  } else {
+    options.signal.addEventListener("abort", stop, { once: true });
+  }
+  let relaunched = false;
+  const unlisten = options.relaunch?.listen(() => {
+    if (stopping || relaunched) {
+      return;
+    }
+    relaunched = true;
+    deps.log("ending claude's input to start it again");
+    child.endInput();
+    void stopAfterTimeout(child, options, deps);
+  });
+  let ended = false;
+  const unlistenStop = options.stopSwitch?.listen(() => {
+    if (stopping || ended || options.stopSwitch?.stopped !== true) {
+      return;
+    }
+    ended = true;
+    deps.log("ending claude's input: the session is stopped");
+    child.endInput();
+    void stopAfterTimeout(child, options, deps);
+  });
+  let sessionId;
+  const reading = (async () => {
+    for await (const line of child.lines) {
+      const event = parseOutputLine(line);
+      if (event === void 0) {
+        continue;
+      }
+      if (event.type !== "stream_event") {
+        deps.debug(`event ${event.type}${event.subtype === void 0 ? "" : `/${event.subtype}`}`);
+      }
+      if (event.type === "system" && event.subtype === "init" && event.sessionId !== void 0) {
+        if (event.sessionId !== sessionId) {
+          sessionId = event.sessionId;
+          deps.log(`session ${sessionId}`);
+          await deps.writeState({ sessionId });
+          deps.hooks?.session?.(sessionId);
+        }
+      }
+      if (event.record !== void 0) {
+        try {
+          deps.hooks?.output?.(event.record);
+        } catch (error) {
+          deps.log(`handling claude's output failed: ${error.message}`);
+        }
+      }
+    }
+  })();
+  const code = await child.exited;
+  await reading.catch((error) => {
+    deps.log(`reading claude's output failed: ${error.message}`);
+  });
+  options.signal.removeEventListener("abort", stop);
+  unlisten?.();
+  unlistenStop?.();
+  deps.hooks?.exited?.();
+  return {
+    code,
+    ranMs: deps.now() - startedAt,
+    ...sessionId !== void 0 && { sessionId },
+    // Stopped by the runner as a whole meanwhile: a stop, not a relaunch.
+    ...relaunched && !options.signal.aborted && { relaunched }
+  };
+}
+__name(runOnce, "runOnce");
+async function stopAfterTimeout(child, options, deps) {
+  const exited = child.exited.then(() => true);
+  const timer = new AbortController();
+  const ended = await Promise.race([
+    exited,
+    deps.sleep(options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS, timer.signal).then(() => false)
+  ]);
+  timer.abort();
+  if (ended) {
+    return;
+  }
+  deps.log("claude did not finish in time; ending it");
+  child.kill("SIGTERM");
+  const killTimer = new AbortController();
+  const gone = await Promise.race([
+    exited,
+    deps.sleep(KILL_GRACE_MS, killTimer.signal).then(() => false)
+  ]);
+  killTimer.abort();
+  if (!gone) {
+    child.kill("SIGKILL");
+  }
+}
+__name(stopAfterTimeout, "stopAfterTimeout");
+
+// src/runner/runner-config.ts
+var DEFAULT_RUNNER_CONFIG = ".teleclaude.yaml";
+var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+var MODEL_PROVIDERS = ["anthropic", "codex"];
+var RunnerConfigError = class extends Error {
+  static {
+    __name(this, "RunnerConfigError");
+  }
+};
+var TOP_KEYS = [
+  "dir",
+  "add-dirs",
+  "claude",
+  "harness",
+  "model",
+  "spawn",
+  "teleclaude",
+  "capabilities",
+  "custody",
+  "commands",
+  "extensions",
+  "sandbox",
+  "bot",
+  "socket",
+  "ssh",
+  "ssh-command",
+  "workspace",
+  "creator",
+  "contents",
+  "worktrees"
+];
+function parseRunnerConfig(text5, file, home) {
+  let raw;
+  try {
+    raw = (0, import_yaml6.parse)(text5);
+  } catch (error) {
+    throw new RunnerConfigError(`${file}: not valid YAML: ${error.message}`);
+  }
+  const fail = /* @__PURE__ */ __name((message) => {
+    throw new RunnerConfigError(`${file}: ${message}`);
+  }, "fail");
+  const config = {
+    file,
+    addDirs: [],
+    plugins: [],
+    allowTools: [],
+    denyTools: [],
+    args: [],
+    bots: /* @__PURE__ */ new Map(),
+    extensions: /* @__PURE__ */ new Map(),
+    spawnModels: /* @__PURE__ */ new Map()
+  };
+  if (raw === null || raw === void 0) {
+    return config;
+  }
+  const top = mapping2(raw, "the file", fail);
+  known2(top, TOP_KEYS, "", fail);
+  const base = path15.dirname(file);
+  const place = /* @__PURE__ */ __name((value, where) => resolvePlace(text_(value, where, fail), base, home), "place");
+  if (top.dir !== void 0) {
+    config.dir = place(top.dir, "dir");
+  }
+  const sandbox = {};
+  if (top.sandbox !== void 0) {
+    const profile = text_(top.sandbox, "sandbox", fail);
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(profile)) {
+      fail(`sandbox: "${profile}" is not a sandbox profile's name`);
+    }
+    sandbox.profile = profile;
+  }
+  if (top.bot !== void 0) {
+    const bot = text_(top.bot, "bot", fail);
+    if (!BOT_NAME.test(bot.replace(/^test:/, ""))) {
+      fail(`bot: "${bot}" is not a bot name (letters, digits, _ and -)`);
+    }
+    sandbox.bot = bot;
+  }
+  if (top.socket !== void 0) {
+    sandbox.socket = place(top.socket, "socket");
+  }
+  if (top.ssh !== void 0) {
+    const destination = text_(top.ssh, "ssh", fail);
+    if (!SSH_DESTINATION.test(destination)) {
+      fail("ssh: give ssh's destination, [user@]host");
+    }
+    sandbox.ssh = {
+      destination,
+      ...top["ssh-command"] !== void 0 && {
+        command: text_(top["ssh-command"], "ssh-command", fail)
+      }
+    };
+  } else if (top["ssh-command"] !== void 0) {
+    fail("ssh-command goes with ssh");
+  }
+  if (top.workspace !== void 0) {
+    sandbox.workspace = place(top.workspace, "workspace");
+  }
+  if (top.creator !== void 0) {
+    const id = top.creator;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+      fail("creator: give the creator's Telegram user id");
+    }
+    sandbox.creator = id;
+  }
+  if (top.contents !== void 0) {
+    sandbox.contents = place(top.contents, "contents");
+  }
+  if (top.worktrees !== void 0) {
+    if (top.contents === void 0) {
+      fail("worktrees goes with contents: they are worktrees of the contents checkout");
+    }
+    sandbox.worktrees = place(top.worktrees, "worktrees");
+  }
+  if (Object.keys(sandbox).length > 0) {
+    if (sandbox.profile === void 0) {
+      fail(
+        "bot, socket, ssh, workspace, creator, contents and worktrees are a sandbox runner's: name its profile (sandbox)"
+      );
+    }
+    if (sandbox.socket !== void 0 && sandbox.ssh !== void 0) {
+      fail("give socket (the profile's socket, mounted) or ssh (another host), not both");
+    }
+    config.sandbox = sandbox;
+  }
+  if (top.capabilities !== void 0 && top.capabilities !== null) {
+    try {
+      const capabilities = parseCapabilities(top.capabilities, "capabilities");
+      if (capabilities.length > 0) {
+        config.capabilities = capabilities;
+      }
+    } catch (error) {
+      fail(error.message);
+    }
+  }
+  if (top["add-dirs"] !== void 0) {
+    config.addDirs = list3(top["add-dirs"], "add-dirs", fail).map(
+      (value, index) => place(value, `add-dirs[${index}]`)
+    );
+  }
+  if (top.claude !== void 0) {
+    config.claude = place(top.claude, "claude");
+  }
+  if (top.harness !== void 0) {
+    const harness = mapping2(top.harness, "harness", fail);
+    known2(harness, ["plugins", "settings", "tools", "args"], "harness.", fail);
+    if (harness.plugins !== void 0) {
+      config.plugins = list3(harness.plugins, "harness.plugins", fail).map(
+        (value, index) => place(value, `harness.plugins[${index}]`)
+      );
+    }
+    if (harness.settings !== void 0) {
+      config.settings = typeof harness.settings === "string" ? place(harness.settings, "harness.settings") : typeof harness.settings === "object" && harness.settings !== null && !Array.isArray(harness.settings) ? harness.settings : fail("harness.settings must be a path or a mapping of settings");
+    }
+    if (harness.args !== void 0) {
+      config.args = list3(harness.args, "harness.args", fail).map(
+        (value, index) => typeof value === "number" || typeof value === "boolean" ? String(value) : text_(value, `harness.args[${index}]`, fail)
+      );
+      const owned = ownedFlag(config.args);
+      if (owned !== void 0) {
+        fail(`harness.args: ${owned.flag} can't go to claude here: ${owned.reason}`);
+      }
+    }
+    if (harness.tools !== void 0) {
+      const tools = mapping2(harness.tools, "harness.tools", fail);
+      known2(tools, ["allow", "deny"], "harness.tools.", fail);
+      if (tools.allow !== void 0) {
+        config.allowTools = list3(tools.allow, "harness.tools.allow", fail).map(
+          (value, index) => text_(value, `harness.tools.allow[${index}]`, fail)
+        );
+      }
+      if (tools.deny !== void 0) {
+        config.denyTools = list3(tools.deny, "harness.tools.deny", fail).map(
+          (value, index) => text_(value, `harness.tools.deny[${index}]`, fail)
+        );
+      }
+    }
+  }
+  if (top.model !== void 0) {
+    const model = mapping2(top.model, "model", fail);
+    known2(model, ["name", "effort", "provider", "tiers"], "model.", fail);
+    if (model.name !== void 0) {
+      config.model = text_(model.name, "model.name", fail);
+    }
+    if (model.effort !== void 0) {
+      const effort = text_(model.effort, "model.effort", fail);
+      if (!EFFORT_LEVELS.includes(effort)) {
+        fail(`model.effort takes ${EFFORT_LEVELS.join(", ")}, not "${effort}"`);
+      }
+      config.effort = effort;
+    }
+    if (model.provider !== void 0) {
+      const provider = text_(model.provider, "model.provider", fail);
+      if (!MODEL_PROVIDERS.includes(provider)) {
+        fail(`model.provider takes ${MODEL_PROVIDERS.join(", ")}, not "${provider}"`);
+      }
+      config.provider = provider;
+    }
+    if (model.tiers !== void 0) {
+      const tiers = mapping2(model.tiers, "model.tiers", fail);
+      known2(tiers, ["opus", "sonnet", "haiku"], "model.tiers.", fail);
+      const parsed = {};
+      for (const tier of ["opus", "sonnet", "haiku"]) {
+        if (tiers[tier] !== void 0) {
+          parsed[tier] = text_(tiers[tier], `model.tiers.${tier}`, fail);
+        }
+      }
+      if (config.provider !== "codex") {
+        fail("model.tiers is for model.provider: codex");
+      }
+      config.tiers = parsed;
+    }
+  }
+  if (top.spawn !== void 0) {
+    const spawn4 = top.spawn === null ? {} : mapping2(top.spawn, "spawn", fail);
+    known2(spawn4, ["root", "default", "models"], "spawn.", fail);
+    if (spawn4.root !== void 0) {
+      config.spawnRoot = place(spawn4.root, "spawn.root");
+    }
+    if (spawn4.default !== void 0) {
+      const lifetime = text_(spawn4.default, "spawn.default", fail);
+      if (!SPAWN_LIFETIMES.includes(lifetime)) {
+        fail(`spawn.default takes ${SPAWN_LIFETIMES.join(", ")}, not "${lifetime}"`);
+      }
+      config.spawnDefault = lifetime;
+    }
+    if (spawn4.models !== void 0 && spawn4.models !== null) {
+      const providers = mapping2(spawn4.models, "spawn.models", fail);
+      known2(providers, MODEL_PROVIDERS, "spawn.models.", fail);
+      for (const [provider, value] of Object.entries(providers)) {
+        const where = `spawn.models.${provider}`;
+        const filter = value === null ? {} : mapping2(value, where, fail);
+        known2(filter, ["allow", "deny"], `${where}.`, fail);
+        const patterns = /* @__PURE__ */ __name((key) => {
+          if (filter[key] === void 0) {
+            return void 0;
+          }
+          return list3(filter[key], `${where}.${key}`, fail).map((item, index) => {
+            const pattern = text_(item, `${where}.${key}[${index}]`, fail);
+            if (!MODEL_PATTERN2.test(pattern)) {
+              fail(
+                `${where}.${key}: "${pattern}" is not a model pattern (a model name's letters, digits, ., -, _, :, [ and ], with * and ?)`
+              );
+            }
+            return pattern;
+          });
+        }, "patterns");
+        const allow = patterns("allow");
+        const deny = patterns("deny");
+        config.spawnModels.set(provider, {
+          ...allow !== void 0 && { allow },
+          ...deny !== void 0 && { deny }
+        });
+      }
+    }
+  }
+  if (top.extensions !== void 0 && top.extensions !== null) {
+    for (const [name, value] of Object.entries(mapping2(top.extensions, "extensions", fail))) {
+      if (!SPAWN_EXTENSION.test(name)) {
+        fail(`extensions: "${name}" is not an extension's name (a-z, 0-9 and -)`);
+      }
+      config.extensions.set(name, { value, where: `${file}: extensions.${name}`, baseDir: base });
+    }
+  }
+  if (top.custody !== void 0) {
+    const custody = top.custody === null ? {} : mapping2(top.custody, "custody", fail);
+    known2(custody, ["plans", "sessions"], "custody.", fail);
+    const plans = /* @__PURE__ */ __name((value, where) => {
+      const names = [];
+      for (const [index, item] of (value === null ? [] : list3(value, where, fail)).entries()) {
+        const plan = text_(item, `${where}[${index}]`, fail);
+        if (!PLAN_NAME.test(plan)) {
+          fail(`${where}: "${plan}" is not a plan name (letters, digits, _ and -)`);
+        }
+        if (!names.includes(plan)) {
+          names.push(plan);
+        }
+      }
+      return names;
+    }, "plans");
+    const choice = {
+      plans: custody.plans === void 0 ? [] : plans(custody.plans, "custody.plans"),
+      sessions: /* @__PURE__ */ new Map()
+    };
+    if (custody.sessions !== void 0 && custody.sessions !== null) {
+      for (const [session, value] of Object.entries(
+        mapping2(custody.sessions, "custody.sessions", fail)
+      )) {
+        choice.sessions.set(session, plans(value, `custody.sessions.${session}`));
+      }
+    }
+    config.custody = choice;
+  }
+  if (top.commands !== void 0) {
+    const commands = top.commands === null ? {} : mapping2(top.commands, "commands", fail);
+    known2(commands, ["menu", "sessions"], "commands.", fail);
+    const names = /* @__PURE__ */ __name((value, where) => {
+      const listed = [];
+      for (const [index, item] of (value === null ? [] : list3(value, where, fail)).entries()) {
+        const name = text_(item, `${where}[${index}]`, fail);
+        if (name.startsWith("/")) {
+          fail(`${where}: "${name}": name it without the /, as Claude Code does`);
+        }
+        if (/\s/.test(name)) {
+          fail(`${where}: "${name}" is not a command name`);
+        }
+        if (menuName(name) === void 0) {
+          fail(`${where}: "${name}" is too long for Telegram's menu (h_ and 30 characters)`);
+        }
+        if (!listed.includes(name)) {
+          listed.push(name);
+        }
+      }
+      return listed;
+    }, "names");
+    const choice = {
+      menu: commands.menu === void 0 ? [] : names(commands.menu, "commands.menu"),
+      sessions: /* @__PURE__ */ new Map()
+    };
+    if (commands.sessions !== void 0 && commands.sessions !== null) {
+      for (const [session, value] of Object.entries(
+        mapping2(commands.sessions, "commands.sessions", fail)
+      )) {
+        choice.sessions.set(session, names(value, `commands.sessions.${session}`));
+      }
+    }
+    config.menu = choice;
+  }
+  if (top.teleclaude !== void 0) {
+    const teleclaude = mapping2(top.teleclaude, "teleclaude", fail);
+    known2(teleclaude, ["bots"], "teleclaude.", fail);
+    if (teleclaude.bots !== void 0) {
+      const bots = mapping2(teleclaude.bots, "teleclaude.bots", fail);
+      for (const [bot, value] of Object.entries(bots)) {
+        const where = `teleclaude.bots.${bot}`;
+        if (!BOT_NAME.test(bot)) {
+          fail(`${where}: "${bot}" is not a bot name (letters, digits, _ and -)`);
+        }
+        const entry = value === null ? {} : mapping2(value, where, fail);
+        known2(entry, ["roles"], `${where}.`, fail);
+        const roles2 = [];
+        if (entry.roles !== void 0) {
+          for (const [index, item] of list3(entry.roles, `${where}.roles`, fail).entries()) {
+            const role = text_(item, `${where}.roles[${index}]`, fail);
+            if (!ROLE_NAME.test(role) || role === GENERIC_ROLE) {
+              fail(
+                `${where}.roles: "${role}" is not a role (lowercase letters, digits and dashes; generic is no role)`
+              );
+            }
+            if (!roles2.includes(role)) {
+              roles2.push(role);
+            }
+          }
+        }
+        config.bots.set(bot, { roles: roles2 });
+      }
+    }
+  }
+  return config;
+}
+__name(parseRunnerConfig, "parseRunnerConfig");
+function findRunnerConfig(given, launchDir, home, read) {
+  if (given !== void 0) {
+    const file2 = resolvePlace(given, launchDir, home);
+    const text6 = read(file2);
+    if (text6 === void 0) {
+      throw new RunnerConfigError(`--config: there is no ${file2}`);
+    }
+    return parseRunnerConfig(text6, file2, home);
+  }
+  const file = path15.join(launchDir, DEFAULT_RUNNER_CONFIG);
+  const text5 = read(file);
+  return text5 === void 0 ? void 0 : parseRunnerConfig(text5, file, home);
+}
+__name(findRunnerConfig, "findRunnerConfig");
+function effectiveRun(run4, config, launchDir) {
+  const cwd = config?.dir ?? launchDir;
+  const listed = config === void 0 ? [] : [...config.bots.entries()];
+  const bot = run4.bot ?? listed[0]?.[0];
+  const configured = bot === void 0 ? void 0 : config?.bots.get(bot);
+  const roles2 = run4.roles.length > 0 ? run4.roles : configured?.roles ?? [];
+  const others = listed.filter(([name]) => name !== bot).map(([name, entry]) => ({ bot: name, roles: entry.roles }));
+  const claude = run4.claude ?? config?.claude;
+  const provider = run4.codex ? "codex" : config?.provider ?? "anthropic";
+  const given = flagNames(run4.extraArgs);
+  const configArgs = [];
+  if (config !== void 0) {
+    for (const dir of config.addDirs) {
+      configArgs.push("--add-dir", dir);
+    }
+    for (const dir of config.plugins) {
+      configArgs.push("--plugin-dir", dir);
+    }
+    if (config.settings !== void 0 && !given.has("--settings")) {
+      configArgs.push(
+        "--settings",
+        typeof config.settings === "string" ? config.settings : JSON.stringify(config.settings)
+      );
+    }
+    const allowTools = config.allowTools.filter((tool) => tool !== TELECLAUDE_TOOLS);
+    if (allowTools.length > 0) {
+      configArgs.push("--allowedTools", ...allowTools);
+    }
+    if (config.denyTools.length > 0) {
+      configArgs.push("--disallowedTools", ...config.denyTools);
+    }
+    if (config.model !== void 0 && !given.has("--model")) {
+      configArgs.push("--model", config.model);
+    }
+    if (config.effort !== void 0 && !given.has("--effort")) {
+      configArgs.push("--effort", config.effort);
+    }
+    configArgs.push(...withoutFlags(config.args, given));
+  }
+  return {
+    cwd,
+    ...claude !== void 0 && { claude },
+    ...bot !== void 0 && { bot },
+    roles: roles2,
+    others,
+    configArgs,
+    spawn: {
+      root: config?.spawnRoot ?? path15.join(path15.dirname(cwd), "spawns"),
+      lifetime: config?.spawnDefault ?? "persistent",
+      models: config?.spawnModels ?? /* @__PURE__ */ new Map()
+    },
+    provider,
+    ...config?.model !== void 0 && { model: config.model },
+    ...config?.tiers !== void 0 && { tiers: config.tiers },
+    ...config?.capabilities !== void 0 && { capabilities: config.capabilities },
+    ...config?.custody !== void 0 && { custody: config.custody },
+    ...config?.menu !== void 0 && { menu: config.menu },
+    extensions: config?.extensions ?? /* @__PURE__ */ new Map()
+  };
+}
+__name(effectiveRun, "effectiveRun");
+function resolvePlace(value, base, home) {
+  if (value === "~" || value.startsWith("~/")) {
+    return path15.join(home, value.slice(1));
+  }
+  return path15.resolve(base, value);
+}
+__name(resolvePlace, "resolvePlace");
+function mapping2(value, where, fail) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return fail(`${where} must be a mapping`);
+  }
+  return value;
+}
+__name(mapping2, "mapping");
+function list3(value, where, fail) {
+  if (!Array.isArray(value)) {
+    return fail(`${where} must be a list`);
+  }
+  return value;
+}
+__name(list3, "list");
+function text_(value, where, fail) {
+  if (typeof value !== "string" || value === "") {
+    return fail(`${where} must be a non-empty string`);
+  }
+  return value;
+}
+__name(text_, "text_");
+function known2(value, keys, prefix, fail) {
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key)) {
+      fail(`unknown key ${prefix}${key} (known: ${keys.map((k) => prefix + k).join(", ")})`);
+    }
+  }
+}
+__name(known2, "known");
+
+// src/runner/config-model.ts
+async function saveModel(input) {
+  const { file, home, model, provider } = input;
+  const { original, mode, doc } = await readConfigDocument(file);
+  doc.setIn(["model", "name"], model);
+  if (provider !== "anthropic" || doc.hasIn(["model", "provider"])) {
+    doc.setIn(["model", "provider"], provider);
+  }
+  const text5 = documentText(doc);
+  const check = /* @__PURE__ */ __name((written) => {
+    try {
+      parseRunnerConfig(written, file, home);
+    } catch (error) {
+      throw new ConfigEditError(`the edited config doesn't load: ${error.message}`);
+    }
+  }, "check");
+  check(text5);
+  return writeConfigEdit({
+    file,
+    original,
+    mode,
+    text: text5,
+    check,
+    ...input.now !== void 0 && { now: input.now }
+  });
+}
+__name(saveModel, "saveModel");
+
 // src/runner/conversations.ts
 import { open as open6, readdir as readdir2, stat as stat6 } from "node:fs/promises";
 import { homedir as homedir4 } from "node:os";
-import path15 from "node:path";
+import path16 from "node:path";
 var HEAD_BYTES = 64 * 1024;
 function conversationsDir(folder, configDir) {
-  const base = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path15.join(homedir4(), ".claude");
-  return path15.join(base, "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
+  const base = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path16.join(homedir4(), ".claude");
+  return path16.join(base, "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
 }
 __name(conversationsDir, "conversationsDir");
 function openingLine(head) {
@@ -18873,7 +20252,7 @@ async function conversationFiles(folder, deps) {
   }
   const found = await Promise.all(
     names.filter((name) => name.endsWith(".jsonl") && SPAWN_RESUME.test(name.slice(0, -6))).map(async (name) => {
-      const file = path15.join(dir, name);
+      const file = path16.join(dir, name);
       try {
         const info = await stat6(file);
         return info.isFile() ? { id: name.slice(0, -6), file, mtime: info.mtimeMs } : void 0;
@@ -19817,271 +21196,6 @@ function failure2(what, result) {
 }
 __name(failure2, "failure");
 
-// src/runner/models.ts
-var MAX_PROVIDERS = MAX_MODEL_PROVIDERS;
-var MODELS_REFRESH_MS = 24 * 60 * 60 * 1e3;
-var MODEL_PATTERN2 = /^[A-Za-z0-9._:[\]*?-]{1,100}$/;
-function globMatch(pattern, name) {
-  const source = pattern.split("").map(
-    (char) => char === "*" ? ".*" : char === "?" ? "." : char.replace(/[.[\]\\^$+(){}|-]/g, "\\$&")
-  ).join("");
-  return new RegExp(`^${source}$`).test(name);
-}
-__name(globMatch, "globMatch");
-function allowed(filter, model) {
-  if (filter === void 0) {
-    return true;
-  }
-  if (filter.deny?.some((pattern) => globMatch(pattern, model)) === true) {
-    return false;
-  }
-  return filter.allow === void 0 || filter.allow.some((pattern) => globMatch(pattern, model));
-}
-__name(allowed, "allowed");
-function cleanModels(names) {
-  const seen = /* @__PURE__ */ new Set();
-  for (const name of names) {
-    if (typeof name === "string" && SPAWN_MODEL.test(name)) {
-      seen.add(name);
-    }
-    if (seen.size >= MAX_PROVIDER_MODELS) {
-      break;
-    }
-  }
-  return [...seen];
-}
-__name(cleanModels, "cleanModels");
-function claudeModelsOf(record4) {
-  const response = record4.response;
-  if (response === null || typeof response !== "object" || response.subtype !== "success") {
-    return void 0;
-  }
-  const body = response.response;
-  if (body === null || typeof body !== "object" || !Array.isArray(body.models)) {
-    return void 0;
-  }
-  const names = [];
-  for (const entry of body.models) {
-    const model = entry;
-    if (model === null || typeof model !== "object" || model.value === "default") {
-      continue;
-    }
-    names.push(model.value, model.resolvedModel);
-  }
-  return cleanModels(names);
-}
-__name(claudeModelsOf, "claudeModelsOf");
-function openAiModelsOf(body) {
-  const data = body?.data;
-  if (!Array.isArray(data)) {
-    throw new Error("the model list is not {data: [...]}");
-  }
-  return cleanModels(data.map((item) => item?.id));
-}
-__name(openAiModelsOf, "openAiModelsOf");
-var ClaudeModelSource = class {
-  static {
-    __name(this, "ClaudeModelSource");
-  }
-  name = "anthropic";
-  fallback = ["opus", "sonnet", "haiku"];
-  #latest;
-  /** A session on Anthropic listed its models. */
-  report(models) {
-    const next = cleanModels(models);
-    const changed = JSON.stringify(next) !== JSON.stringify(this.#latest);
-    this.#latest = next;
-    return changed;
-  }
-  async available() {
-    return { ok: true };
-  }
-  async models() {
-    if (this.#latest === void 0) {
-      throw new Error("no session here has listed Claude's models yet");
-    }
-    return this.#latest;
-  }
-};
-var CodexModelSource = class {
-  static {
-    __name(this, "CodexModelSource");
-  }
-  name = "codex";
-  fallback;
-  #deps;
-  constructor(deps) {
-    this.#deps = deps;
-    this.fallback = deps.fallback;
-  }
-  available() {
-    return this.#deps.ready();
-  }
-  models() {
-    return this.#deps.list();
-  }
-};
-var ModelCatalog = class {
-  static {
-    __name(this, "ModelCatalog");
-  }
-  #deps;
-  #list;
-  /** Each available provider's models before the filters, to say why one is refused. */
-  #unfiltered = /* @__PURE__ */ new Map();
-  #refreshing;
-  #again = false;
-  #checked = false;
-  constructor(deps) {
-    this.#deps = deps;
-    this.#list = deps.sources.slice(0, MAX_PROVIDERS).map((source) => ({
-      provider: source.name,
-      available: false,
-      reason: "not checked yet",
-      models: []
-    }));
-  }
-  /** Whether the sources have been asked at least once. */
-  get checked() {
-    return this.#checked;
-  }
-  /** The list now, grouped by provider. */
-  list() {
-    return this.#list;
-  }
-  /** Asks every source again; one refresh at a time, a request during one runs once after it. */
-  refresh() {
-    if (this.#refreshing !== void 0) {
-      this.#again = true;
-      return this.#refreshing;
-    }
-    this.#refreshing = (async () => {
-      do {
-        this.#again = false;
-        await this.#refreshOnce();
-      } while (this.#again);
-    })().finally(() => {
-      this.#refreshing = void 0;
-    });
-    return this.#refreshing;
-  }
-  async #refreshOnce() {
-    const next = [];
-    const unfiltered = /* @__PURE__ */ new Map();
-    for (const source of this.#deps.sources.slice(0, MAX_PROVIDERS)) {
-      const asked = await this.#ask(source);
-      next.push(asked.entry);
-      unfiltered.set(source.name, asked.all);
-    }
-    this.#unfiltered = unfiltered;
-    this.#checked = true;
-    const changed = JSON.stringify(next) !== JSON.stringify(this.#list);
-    this.#list = next;
-    if (changed) {
-      this.#deps.onChange?.(next);
-    }
-  }
-  async #ask(source) {
-    const filter = this.#deps.filters.get(source.name);
-    let available;
-    try {
-      available = await source.available();
-    } catch (error) {
-      available = { ok: false, reason: error.message };
-    }
-    if (!available.ok) {
-      return {
-        entry: {
-          provider: source.name,
-          available: false,
-          reason: available.reason.slice(0, MAX_MODELS_REASON),
-          models: []
-        },
-        all: []
-      };
-    }
-    let models = [];
-    let fallback = false;
-    try {
-      models = cleanModels(await source.models());
-    } catch (error) {
-      this.#deps.log(
-        `${source.name}'s models: ${error.message}; offering its built-in list`
-      );
-    }
-    if (models.length === 0) {
-      models = cleanModels(source.fallback);
-      fallback = true;
-    }
-    return {
-      entry: {
-        provider: source.name,
-        available: true,
-        models: models.filter((model) => allowed(filter, model)),
-        ...fallback && { fallback: true }
-      },
-      all: models
-    };
-  }
-  /**
-   * The provider a spawn's model runs on: one that is available and offers
-   * it after the filters, `preferred` first. Else why the spawn is refused.
-   */
-  choose(model, preferred) {
-    const offering = this.#list.filter((entry) => entry.available && entry.models.includes(model)).sort((a, b) => Number(b.provider === preferred) - Number(a.provider === preferred));
-    const first = offering[0];
-    if (first !== void 0) {
-      return { provider: first.provider };
-    }
-    const filteredBy = [...this.#unfiltered].filter(([, all]) => all.includes(model)).map(([provider]) => provider);
-    if (filteredBy.length > 0) {
-      return {
-        error: `the model ${model} is filtered out here (spawn.models.${filteredBy.join(", spawn.models.")} in the runner config)`
-      };
-    }
-    const offered = this.#list.map(
-      (entry) => entry.available ? `${entry.provider}: ${entry.models.length === 0 ? "none" : entry.models.slice(0, 12).join(", ")}${entry.models.length > 12 ? ", \u2026" : ""}${entry.fallback === true ? " (built-in list)" : ""}` : `${entry.provider}: unavailable, ${entry.reason ?? "unknown"}`
-    ).join("; ");
-    return { error: `no available provider here offers the model ${model} (${offered})` };
-  }
-};
-function proxyReason(health) {
-  switch (health.state) {
-    case "not-installed":
-      return "the Codex proxy isn't installed (teleclaude proxy install)";
-    case "down":
-      return `the Codex proxy isn't answering (${health.why})`;
-    case "signed-out":
-      return "the Codex proxy isn't signed in to ChatGPT (teleclaude proxy login)";
-    case "ready":
-      return void 0;
-  }
-}
-__name(proxyReason, "proxyReason");
-function proxyModelSource(deps, fallback) {
-  return new CodexModelSource({
-    ready: /* @__PURE__ */ __name(async () => {
-      const reason = proxyReason(await deps.health());
-      return reason === void 0 ? { ok: true } : { ok: false, reason };
-    }, "ready"),
-    list: /* @__PURE__ */ __name(async () => {
-      const settings2 = await deps.settings();
-      if (settings2 === void 0) {
-        throw new Error("the Codex proxy isn't installed");
-      }
-      const answer = await deps.get(`http://127.0.0.1:${settings2.port}/v1/models`, {
-        "x-api-key": settings2.key
-      });
-      if (answer.status < 200 || answer.status > 299) {
-        throw new Error(`the Codex proxy's model list: HTTP ${answer.status}`);
-      }
-      return openAiModelsOf(answer.body);
-    }, "list"),
-    fallback
-  });
-}
-__name(proxyModelSource, "proxyModelSource");
-
 // src/runner/plugin-options.ts
 var MAX_OPTION_VALUE = 4e3;
 async function readOptions(cli, id) {
@@ -20981,178 +22095,73 @@ Now: ${current}`}`,
   }
 };
 
-// src/runner/session-commands.ts
-var HARNESS_PREFIX = "h_";
-var MAX_MENU_NAME = 32;
-var MENU_DESCRIPTION = 100;
-function menuFor(choice, name) {
-  return choice === void 0 ? [] : [...choice.sessions.get(name) ?? choice.menu];
-}
-__name(menuFor, "menuFor");
-var RUNNER_TWINS = {
-  "reload-plugins": "reload_plugins",
-  "reload-skills": "reload_skills",
-  plugin: "plugin",
-  plugins: "plugins"
-};
-function menuName(name) {
-  const mapped = `${HARNESS_PREFIX}${name.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`;
-  return name === "" || mapped.length > MAX_MENU_NAME ? void 0 : mapped;
-}
-__name(menuName, "menuName");
-var CommandTable = class {
-  static {
-    __name(this, "CommandTable");
-  }
-  #names = /* @__PURE__ */ new Map();
-  #menu = [];
-  #leftOut = [];
-  /** The session's command names, to tell whether a later list differs. */
-  known;
-  constructor(commands, listed = []) {
-    const own = /* @__PURE__ */ new Map();
-    const add = /* @__PURE__ */ __name((map2, key, name) => {
-      const list4 = map2.get(key) ?? [];
-      if (!list4.includes(name)) {
-        list4.push(name);
-      }
-      map2.set(key, list4);
-    }, "add");
-    for (const command of commands) {
-      const key = menuName(command.name);
-      if (key !== void 0) {
-        add(own, key, command.name);
-      }
-    }
-    const aliases = /* @__PURE__ */ new Map();
-    for (const command of commands) {
-      for (const alias of command.aliases ?? []) {
-        const key = menuName(alias);
-        if (key !== void 0 && !own.has(key)) {
-          add(aliases, key, command.name);
-        }
-      }
-    }
-    for (const [key, names] of [...own, ...aliases]) {
-      this.#names.set(key, names);
-    }
-    const twins = new Map(
-      Object.entries(RUNNER_TWINS).map(([name, runner]) => [menuName(name), runner])
-    );
-    const byName = new Map(commands.map((command) => [command.name, command]));
-    const offered = /* @__PURE__ */ new Set();
-    for (const name of listed) {
-      const command = byName.get(name);
-      const key = menuName(name);
-      const same = key === void 0 ? [] : own.get(key) ?? [];
-      if (command === void 0) {
-        this.#leftOut.push({ name, why: "the session has no such command or skill" });
-      } else if (key === void 0) {
-        this.#leftOut.push({ name, why: "its name is too long for Telegram" });
-      } else if (twins.has(key)) {
-        this.#leftOut.push({ name, why: `the runner's own /${twins.get(key)} stands for it` });
-      } else if (same.length > 1) {
-        this.#leftOut.push({
-          name,
-          why: `/${key} could be ${same.map((other) => `/${other}`).join(" or ")}`
-        });
-      } else if (!offered.has(key)) {
-        offered.add(key);
-        this.#menu.push({ command: key, description: menuDescription(command) });
-      }
-    }
-    this.known = new Set(commands.map((command) => command.name));
-  }
-  /** The `h_` commands for the menu, in the order the list names them. */
-  get menu() {
-    return this.#menu;
-  }
-  /** The listed names the menu doesn't offer, and why. */
-  get leftOut() {
-    return this.#leftOut;
-  }
-  /** What a typed command (`h_…`) is, by the session's list (the runner's twins aside). */
-  lookup(command) {
-    const names = this.#names.get(command.toLowerCase());
-    if (names === void 0) {
-      return { kind: "unknown" };
-    }
-    if (names.length > 1) {
-      return { kind: "ambiguous", names: [...names] };
-    }
-    return { kind: "session", name: names[0] };
-  }
-};
-function resolveCommand(table, command) {
-  const key = command.toLowerCase();
-  for (const [twin, runner] of Object.entries(RUNNER_TWINS)) {
-    if (menuName(twin) === key) {
-      return { kind: "runner", command: runner };
-    }
-  }
-  return table === void 0 ? { kind: "pending" } : table.lookup(key);
-}
-__name(resolveCommand, "resolveCommand");
-function menuDescription(command) {
-  const line = command.description.replace(/\s+/g, " ").trim();
-  const text5 = line === "" ? `/${command.name}` : line;
-  return text5.length > MENU_DESCRIPTION ? `${text5.slice(0, MENU_DESCRIPTION - 1)}\u2026` : text5;
-}
-__name(menuDescription, "menuDescription");
-var COMMANDS_REQUEST = "teleclaude-commands-";
-function commandsRequestLine(requestId) {
+// src/runner/session-control.ts
+function setModelLine(requestId, model) {
   return JSON.stringify({
     type: "control_request",
     request_id: requestId,
-    request: { subtype: "initialize" }
+    request: { subtype: "set_model", model }
   });
 }
-__name(commandsRequestLine, "commandsRequestLine");
-function commandsOf(record4) {
-  const response = record4.response;
-  if (response === null || typeof response !== "object" || response.subtype !== "success") {
-    return void 0;
-  }
-  const body = response.response;
-  if (body === null || typeof body !== "object" || !Array.isArray(body.commands)) {
-    return void 0;
-  }
-  const commands = [];
-  for (const entry of body.commands) {
-    const value = entry;
-    if (value === null || typeof value !== "object" || typeof value.name !== "string") {
-      continue;
+__name(setModelLine, "setModelLine");
+var SET_MODEL_REQUEST = "teleclaude-model-";
+function initModelOf(record4) {
+  return typeof record4.model === "string" && record4.model !== "" ? record4.model : void 0;
+}
+__name(initModelOf, "initModelOf");
+function providerName(provider) {
+  return provider === "anthropic" ? "Anthropic" : provider === "codex" ? "Codex" : provider;
+}
+__name(providerName, "providerName");
+var MAX_BUTTONS = 100;
+var ROW = 2;
+function modelLabel(choice) {
+  return `model:${choice.provider}:${choice.model}`;
+}
+__name(modelLabel, "modelLabel");
+function modelOfLabel(label) {
+  const match = /^model:([a-z]+):(.+)$/.exec(label);
+  return match === null ? void 0 : { provider: match[1] ?? "", model: match[2] ?? "" };
+}
+__name(modelOfLabel, "modelOfLabel");
+function modelPickerText(current, list4, switching) {
+  const on = `Model: ${current.name ?? "the default"} (${providerName(current.provider)})`;
+  const head = switching === void 0 ? `${on}.` : `${on}, switching to ${switching.model} (${providerName(switching.provider)}) at the end of the turn.`;
+  const lines = list4.map(
+    (entry) => entry.available ? `${providerName(entry.provider)}: ${entry.models.length === 0 ? "no models" : entry.models.join(", ")}${entry.fallback === true ? " (built-in list)" : ""}` : `${providerName(entry.provider)}: unavailable (${entry.reason ?? "unknown"})`
+  );
+  const shown = modelButtons(list4, current).flat().length;
+  const tail = shown < pickable(list4, current).length ? "\nNot every model fits under this message: /model <name> picks any." : "\n/model <name> picks one too.";
+  return [head, ...lines].join("\n") + tail;
+}
+__name(modelPickerText, "modelPickerText");
+function modelButtons(list4, current) {
+  const choices = pickable(list4, current).slice(0, MAX_BUTTONS);
+  const several = new Set(choices.map((choice) => choice.provider)).size > 1;
+  const rows = [];
+  let row = [];
+  for (const choice of choices) {
+    if (row.length === ROW || row.length > 0 && row[0]?.label.split(":")[1] !== choice.provider) {
+      rows.push(row);
+      row = [];
     }
-    const aliases = Array.isArray(value.aliases) ? value.aliases.filter((alias) => typeof alias === "string") : [];
-    commands.push({
-      name: value.name,
-      description: typeof value.description === "string" ? value.description : "",
-      ...aliases.length > 0 && { aliases }
+    row.push({
+      text: several ? `${choice.model} \xB7 ${providerName(choice.provider)}` : choice.model,
+      label: modelLabel(choice)
     });
   }
-  return commands;
-}
-__name(commandsOf, "commandsOf");
-function initCommandsOf(record4) {
-  const list4 = record4.slash_commands;
-  return Array.isArray(list4) ? list4.filter((name) => typeof name === "string") : void 0;
-}
-__name(initCommandsOf, "initCommandsOf");
-function differs(known3, names) {
-  const set = new Set(names);
-  return set.size !== known3.size || [...set].some((name) => !known3.has(name));
-}
-__name(differs, "differs");
-function unresolvedText(command, resolved2) {
-  if (resolved2.kind === "ambiguous") {
-    return `/${command} could be ${resolved2.names.map((name) => `/${name}`).join(" or ")}: send the one you mean as it is.`;
+  if (row.length > 0) {
+    rows.push(row);
   }
-  if (resolved2.kind === "pending") {
-    return `The session's commands aren't known yet: try /${command} again in a moment.`;
-  }
-  return `The session has no command /${command}.`;
+  return rows;
 }
-__name(unresolvedText, "unresolvedText");
+__name(modelButtons, "modelButtons");
+function pickable(list4, current) {
+  return list4.flatMap(
+    (entry) => entry.available ? entry.models.filter((model) => !(model === current.name && entry.provider === current.provider)).map((model) => ({ provider: entry.provider, model })) : []
+  );
+}
+__name(pickable, "pickable");
 
 // src/runner/stall.ts
 var QUICK_TOOLS = /* @__PURE__ */ new Set([
@@ -21854,6 +22863,16 @@ var Conversation = class {
   #switching;
   /** claude was asked to start again for the switch; nothing goes in meanwhile. */
   #relaunching = false;
+  /** What the owner asked of claude (session-control.ts), waiting for the end of the turn. */
+  #change;
+  /** What was done of it, waiting for the new process or for claude's answer to set_model. */
+  #applying;
+  /** The set_model request out, by its id. */
+  #modelRequest;
+  /** The owner stopped the session's claude: it stays stopped until started. */
+  #stopped = false;
+  /** The model claude's latest `system`/`init` reported. */
+  #initModel;
   constructor(deps, options) {
     this.#deps = deps;
     this.#onLimits = options.onLimits;
@@ -21922,6 +22941,9 @@ var Conversation = class {
    * cutting anything off.
    */
   get idle() {
+    if (this.#stopped && !this.busy && !this.#asks.waiting) {
+      return true;
+    }
     return !this.busy && this.#queue.length === 0 && !this.#asks.waiting && this.#cut === void 0 && !this.#holding;
   }
   /** Whether a turn is running (or a message is waiting for claude to start one). */
@@ -21967,6 +22989,7 @@ var Conversation = class {
     } else {
       this.#offerRecovery();
     }
+    this.#started();
     this.#pump();
   }
   /** The claude process exited: a turn it was in is over. */
@@ -21993,6 +23016,15 @@ var Conversation = class {
     this.#pid = void 0;
     this.#onPlan = void 0;
     this.#relaunching = false;
+    this.#initModel = void 0;
+    if (this.#modelRequest !== void 0) {
+      this.#modelRequest = void 0;
+      const model = this.#applying?.model;
+      if (model !== void 0) {
+        this.#applying = { ...this.#applying, restart: true };
+        void this.#keepModel(model);
+      }
+    }
     this.#continueAfterStop = false;
     this.#stall?.reset();
     this.#stallTimer?.cancel();
@@ -22020,6 +23052,7 @@ var Conversation = class {
       return;
     }
     if (type === "system" && record4.subtype === "init") {
+      this.#initModel = initModelOf(record4) ?? this.#initModel;
       const names = initCommandsOf(record4);
       const known3 = this.#commands?.known;
       if (names !== void 0 && known3 !== void 0 && differs(known3, names)) {
@@ -22134,6 +23167,11 @@ var Conversation = class {
       void this.#requestSwitch(name, pause.plan);
       return;
     }
+    const model = modelOfLabel(event.label);
+    if (model !== void 0 && this.#deps.control !== void 0) {
+      void this.switchModel(model.model, model.provider);
+      return;
+    }
     const limit = /^limit:(\d+):(resume|cancel)$/.exec(event.label);
     if (limit !== null) {
       const pause = this.#pause;
@@ -22186,6 +23224,9 @@ var Conversation = class {
   async onOwnerMessage(message) {
     if (message.command?.name === "stop") {
       this.#stop();
+      return;
+    }
+    if (this.#deps.control !== void 0 && this.#controlCommand(message.command)) {
       return;
     }
     if (message.command?.name === "plans" && this.#deps.plans !== void 0) {
@@ -22262,6 +23303,13 @@ var Conversation = class {
     }
     this.#queue.push(prompt);
     this.#save();
+    if (this.#stopped) {
+      const waiting = this.#queue.length;
+      this.#notify(
+        `\u23F9 The session is stopped: your message waits (${waiting} waiting) until it starts again.`
+      );
+      return;
+    }
     const pause = this.#pause;
     if (pause !== void 0) {
       const waiting = this.#queue.length;
@@ -22400,6 +23448,10 @@ The session sees the change once its plugins are reloaded.` : text5,
   #onControlResponse(record4) {
     const response = record4.response;
     const requestId = response?.request_id;
+    if (typeof requestId === "string" && requestId === this.#modelRequest) {
+      this.#onModelSet(response);
+      return;
+    }
     if (typeof requestId !== "string" || requestId !== this.#commandsRequest) {
       return;
     }
@@ -22468,7 +23520,8 @@ The session sees the change once its plugins are reloaded.` : text5,
   /** Writes the next queued message when claude is free. */
   #pump() {
     if (this.busy || this.#write === void 0 || this.#holding || this.#cut !== void 0 || // Waiting to start again on another plan: the next turn runs there.
-    this.#switching !== void 0) {
+    this.#switching !== void 0 || // The owner's change of the session goes first; a stopped session takes nothing.
+    this.#change !== void 0 || this.#applying !== void 0 || this.#stopped) {
       return;
     }
     const next = this.#queue.shift();
@@ -22731,6 +23784,7 @@ The session sees the change once its plugins are reloaded.` : text5,
       this.#liftedEarly = false;
     }
     this.#relaunchForSwitch();
+    this.#applyChange();
     this.#offerRecovery();
     this.#pump();
   }
@@ -23023,6 +24077,296 @@ The session sees the change once its plugins are reloaded.` : text5,
     this.#relaunching = true;
     this.#deps.log(`starting claude again on custody plan ${this.#switching}`);
     plans.relaunch();
+  }
+  /** Whether the owner stopped the session's claude (it stays stopped until started). */
+  get stopped() {
+    return this.#stopped;
+  }
+  /** A stop the owner asked for waits for the end of the turn. */
+  get stopping() {
+    return this.#change?.stop === true;
+  }
+  /** A claude process runs now (attached, not exited). */
+  get running() {
+    return this.#write !== void 0;
+  }
+  /** The session starts stopped: the owner stopped it before the runner's restart. */
+  markStopped() {
+    this.#stopped = true;
+  }
+  /**
+   * The runner's command in the session's topic (session-control.ts), if `command` is one:
+   * `/model`, `/restart_session`, `/clear`. Whether it was.
+   */
+  #controlCommand(command) {
+    if (command === void 0) {
+      return false;
+    }
+    const args = command.args.trim().split(/\s+/).filter(Boolean);
+    switch (command.name) {
+      case "model":
+        if (args.length === 0) {
+          this.#showModels();
+        } else if (args.length === 1 && args[0] !== void 0) {
+          void this.switchModel(args[0]);
+        } else {
+          this.#notify("/model shows the session's model and the others; /model <name> switches.");
+        }
+        return true;
+      case "restart_session":
+        if (args.length > 0) {
+          this.#notify("/restart_session takes no arguments: it starts claude again, resumed.");
+        } else {
+          this.restart();
+        }
+        return true;
+      case "clear":
+        if (args.length > 0) {
+          this.#notify("/clear takes no arguments: it starts a new conversation.");
+        } else {
+          this.clear();
+        }
+        return true;
+      default:
+        return false;
+    }
+  }
+  /** `/model`: the model the session is on, and a button per model it may switch to. */
+  #showModels() {
+    const control = this.#deps.control;
+    if (control === void 0) {
+      return;
+    }
+    const current = this.#currentModel();
+    const list4 = control.models();
+    const buttons = modelButtons(list4, current);
+    const text5 = modelPickerText(current, list4, this.#change?.model ?? this.#applying?.model);
+    this.#enqueue(async () => {
+      await this.#deps.out.send(text5, {
+        silent: true,
+        ...buttons.length > 0 && { buttons }
+      });
+    });
+  }
+  /** The model the session is on: its launch's, else what claude reported. */
+  #currentModel() {
+    const own = this.#deps.control?.model() ?? { provider: "anthropic" };
+    const name = own.name ?? this.#initModel;
+    return { provider: own.provider, ...name !== void 0 && { name } };
+  }
+  /** The model claude's latest `system`/`init` reported, while it runs. */
+  get reportedModel() {
+    return this.#initModel;
+  }
+  /**
+   * Switches the session to `model` at the end of the turn (`/model <name>`, a button): one a
+   * provider offers here, the session's own first (`provider`: the button's). The same
+   * provider's goes in with set_model; another provider's starts claude again, resumed.
+   * Resolves with why it was refused, if it was.
+   */
+  async switchModel(model, provider) {
+    const control = this.#deps.control;
+    if (control === void 0) {
+      return "the session has no controls";
+    }
+    let chosen;
+    try {
+      chosen = await control.choose(model);
+    } catch (error) {
+      chosen = { error: error.message };
+    }
+    if ("provider" in chosen && provider !== void 0 && chosen.provider !== provider && control.models().some(
+      (entry) => entry.provider === provider && entry.available && entry.models.includes(model)
+    )) {
+      chosen = { provider };
+    }
+    if ("error" in chosen) {
+      this.#notify(`\u26A0\uFE0F Can't switch to ${model}: ${chosen.error}.`);
+      return chosen.error;
+    }
+    const choice = { model, provider: chosen.provider };
+    const current = this.#currentModel();
+    if (current.name === model && current.provider === choice.provider && this.#change?.model === void 0) {
+      this.#notify(`Already on ${model}.`);
+      return void 0;
+    }
+    if (this.#stopped) {
+      this.#deps.log(`model: ${model} (${choice.provider}) once the session starts`);
+      await this.#keepModel(choice);
+      this.#notify(`\u{1F500} The session is stopped: it starts on ${model}.`);
+      return void 0;
+    }
+    this.#request({ model: choice });
+    const when2 = this.#whenText();
+    this.#deps.log(`switching to model ${model} (${choice.provider})${when2}`);
+    this.#notify(`\u{1F500} Switching to ${model} (${providerName(choice.provider)})${when2}.`);
+    this.#applyChange();
+    return void 0;
+  }
+  /** `/restart_session`: claude starts again, resumed, at the end of the turn. */
+  restart() {
+    if (this.#stopped) {
+      this.start();
+      return;
+    }
+    this.#request({ restart: true });
+    const when2 = this.#whenText();
+    this.#deps.log(`restarting the session${when2}`);
+    this.#notify(`\u21BB Restarting the session${when2}.`);
+    this.#applyChange();
+  }
+  /**
+   * `/clear`: a new conversation at the end of the turn (claude starts again without
+   * `--resume`); the session keeps its name, topic, roles and folder.
+   */
+  clear() {
+    if (this.#stopped) {
+      this.#deps.control?.relaunch(true);
+      this.#notify("\u{1F9F9} The session is stopped: it starts a new conversation when it starts again.");
+      return;
+    }
+    this.#request({ fresh: true });
+    const when2 = this.#whenText();
+    this.#deps.log(`starting a new conversation${when2}`);
+    this.#notify(`\u{1F9F9} Starting a new conversation${when2}.`);
+    this.#applyChange();
+  }
+  /** Stops the session's claude at the end of the turn; it stays stopped until {@link start}. */
+  stop() {
+    if (this.#stopped || this.#change?.stop === true) {
+      return;
+    }
+    this.#request({ stop: true });
+    const when2 = this.#whenText();
+    this.#deps.log(`stopping the session${when2}`);
+    this.#notify(`\u23F9 Stopping the session${when2}.`);
+    this.#applyChange();
+  }
+  /** Starts the session's claude again, resumed, after a stop. */
+  start() {
+    if (!this.#stopped) {
+      const change = this.#change;
+      if (change?.stop === true) {
+        const { stop: _stop, ...rest } = change;
+        this.#change = Object.keys(rest).length === 0 ? void 0 : rest;
+        this.#notify("\u25B6\uFE0F Not stopping the session after all.");
+      }
+      return;
+    }
+    this.#stopped = false;
+    this.#applying = { ...this.#applying, restart: true };
+    this.#deps.log("starting the session again");
+    this.#notify("\u25B6\uFE0F Starting the session.");
+    this.#deps.control?.start();
+  }
+  /** Adds to what the owner asked of claude for the end of the turn. */
+  #request(change) {
+    this.#change = { ...this.#change, ...change };
+  }
+  /** " at the end of the turn" while a turn runs or a question waits; nothing otherwise. */
+  #whenText() {
+    return this.busy || this.#asks.waiting ? " at the end of the turn" : "";
+  }
+  /**
+   * Does what the owner asked of claude, at a turn boundary: nothing runs or waits for the owner.
+   * Another model of the same provider goes in with set_model; anything else starts claude again
+   * (resumed, or on a new conversation), or stops it.
+   */
+  #applyChange() {
+    const control = this.#deps.control;
+    const change = this.#change;
+    if (control === void 0 || change === void 0 || this.#applying !== void 0) {
+      return;
+    }
+    const write = this.#write;
+    if (write !== void 0 && (this.busy || this.#asks.waiting || this.#holding)) {
+      return;
+    }
+    this.#change = void 0;
+    this.#applying = change;
+    const model = change.model;
+    const relaunch = change.restart === true || change.fresh === true || change.stop === true;
+    if (model !== void 0 && write !== void 0 && !relaunch && model.provider === control.model().provider) {
+      const requestId = `${SET_MODEL_REQUEST}${this.#nextRequest++}`;
+      this.#modelRequest = requestId;
+      write(setModelLine(requestId, model.model));
+      return;
+    }
+    void (async () => {
+      if (model !== void 0) {
+        await this.#keepModel(model);
+      }
+      if (change.stop === true) {
+        this.#stopped = true;
+        this.#applying = void 0;
+        if (change.fresh === true) {
+          control.relaunch(true);
+        }
+        control.stop();
+        this.#notify("\u23F9 The session is stopped.");
+        return;
+      }
+      control.relaunch(change.fresh === true);
+      if (write === void 0) {
+        this.#started();
+      }
+    })();
+  }
+  /** The model is the session's from now on: kept for its next launches (a note when not). */
+  async #keepModel(model) {
+    let note2;
+    try {
+      note2 = await this.#deps.control?.setModel(model.model, model.provider);
+    } catch (error) {
+      note2 = `not kept: ${error.message}`;
+    }
+    if (note2 !== void 0) {
+      this.#deps.log(`model ${model.model}: ${note2}`);
+      this.#notify(`\u26A0\uFE0F ${model.model}: ${note2}.`);
+    }
+  }
+  /** claude answered the set_model request: switched, or a relaunch on the model instead. */
+  #onModelSet(response) {
+    this.#modelRequest = void 0;
+    const applying = this.#applying;
+    const model = applying?.model;
+    if (applying === void 0 || model === void 0) {
+      return;
+    }
+    if (response.subtype === "success") {
+      this.#applying = void 0;
+      this.#deps.log(`on model ${model.model} now`);
+      this.#notify(`\u{1F500} On ${model.model} now.`);
+      void this.#keepModel(model);
+      this.#applyChange();
+      this.#pump();
+      return;
+    }
+    const why = typeof response.error === "string" ? response.error.slice(0, 200) : "refused";
+    this.#deps.log(`set_model refused (${why}): starting claude again on ${model.model}`);
+    this.#applying = { ...applying, restart: true };
+    void (async () => {
+      await this.#keepModel(model);
+      this.#deps.control?.relaunch(false);
+    })();
+  }
+  /** A new claude process (or the change done with none running): what was asked is done. */
+  #started() {
+    const done = this.#applying;
+    if (done === void 0 || this.#modelRequest !== void 0) {
+      return;
+    }
+    this.#applying = void 0;
+    const model = done.model === void 0 ? "" : ` on ${done.model.model}`;
+    if (done.fresh === true) {
+      this.#background = [];
+      this.#notify(`\u{1F9F9} New conversation${model}.`);
+    } else if (done.model !== void 0) {
+      this.#notify(`\u{1F500} On ${done.model.model} now.`);
+    } else if (done.restart === true) {
+      this.#notify("\u21BB The session started again.");
+    }
+    this.#applyChange();
   }
   /** A short silent note for the owner. */
   #notify(text5) {
@@ -23908,6 +25252,47 @@ async function githubApp(args, deps) {
 }
 __name(githubApp, "githubApp");
 
+// src/runner/launch.ts
+var MODEL_FLAG = /* @__PURE__ */ new Set(["--model"]);
+function launchArgs(configArgs, extraArgs, model) {
+  if (model === void 0) {
+    return { configArgs: [...configArgs], extraArgs: [...extraArgs] };
+  }
+  return {
+    configArgs: [...withoutFlags(configArgs, MODEL_FLAG), "--model", model],
+    extraArgs: withoutFlags(extraArgs, MODEL_FLAG)
+  };
+}
+__name(launchArgs, "launchArgs");
+function modelOf(args) {
+  let model;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--model") {
+      model = args[i + 1] ?? model;
+    } else if (arg.startsWith("--model=")) {
+      model = arg.slice("--model=".length);
+    }
+  }
+  return model;
+}
+__name(modelOf, "modelOf");
+async function launchSettings(input) {
+  const { plan } = input;
+  const provided = await input.providerEnv(plan.provider, plan.model);
+  const env = { ...provided, ...input.own };
+  const credentials = plan.provider === "codex" || input.credentials === void 0 ? void 0 : await input.credentials().catch((error) => {
+    throw new Error(`no credentials: ${error.message}`);
+  });
+  return {
+    ...launchArgs(input.configArgs, input.extraArgs, plan.model),
+    env,
+    ...credentials !== void 0 && { credentials },
+    ...plan.fresh === true && { fresh: true }
+  };
+}
+__name(launchSettings, "launchSettings");
+
 // src/runner/link.ts
 function formatOf(options) {
   return options.html === true ? "html" : options.markdown === true ? "markdown" : void 0;
@@ -23938,6 +25323,7 @@ var SwitchboardLink = class {
   #onPartCall;
   #onPartEvent;
   #onSpawnQuery;
+  #onSpawnControl;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits;
@@ -23970,6 +25356,7 @@ var SwitchboardLink = class {
     this.#onPartCall = options.onPartCall;
     this.#onPartEvent = options.onPartEvent;
     this.#onSpawnQuery = options.onSpawnQuery;
+    this.#onSpawnControl = options.onSpawnControl;
   }
   /**
    * An extension part's call to its switchboard part, on this link. Never
@@ -24022,14 +25409,17 @@ var SwitchboardLink = class {
       this.#deps.debug(`answering call ${event.call} failed: ${error.message}`);
     }
   }
-  /** Answers the spawn form's query on the connection it came on. */
+  /** Answers the spawn form's query (or the owner's control) on the connection it came on. */
   async #spawnQuery(connection, sessionId, event) {
     let answer;
-    if (this.#onSpawnQuery === void 0) {
-      answer = { error: "this runner answers no spawn queries" };
+    const handle = event.type === "spawn-query" ? this.#onSpawnQuery === void 0 ? void 0 : () => this.#onSpawnQuery(event) : this.#onSpawnControl === void 0 ? void 0 : () => this.#onSpawnControl(event);
+    if (handle === void 0) {
+      answer = {
+        error: event.type === "spawn-query" ? "this runner answers no spawn queries" : "this runner takes no control of its sessions"
+      };
     } else {
       try {
-        answer = { answer: await this.#onSpawnQuery(event) };
+        answer = { answer: await handle() };
       } catch (error) {
         answer = { error: error.message.slice(0, 1e3) || "the query failed" };
       }
@@ -24163,7 +25553,7 @@ var SwitchboardLink = class {
             void this.#partCall(connection, sessionId, event);
           } else if (event.type === "part-event") {
             this.#onPartEvent?.(event);
-          } else if (event.type === "spawn-query" && connection !== void 0) {
+          } else if ((event.type === "spawn-query" || event.type === "spawn-control") && connection !== void 0) {
             void this.#spawnQuery(connection, sessionId, event);
           }
         });
@@ -24605,7 +25995,7 @@ var RunnerPartChannel = class {
 
 // extensions/github/runner.ts
 import { homedir as homedir5 } from "node:os";
-import path17 from "node:path";
+import path18 from "node:path";
 
 // src/runner-sdk/index.ts
 function defineRunnerExtension(definition) {
@@ -24725,7 +26115,7 @@ __name(issueBranch, "issueBranch");
 
 // extensions/github/worktrees.ts
 import { mkdir as mkdir3, readdir as readdir3, realpath as realpath2, rm as rm7, stat as stat7 } from "node:fs/promises";
-import path16 from "node:path";
+import path17 from "node:path";
 var DEFAULT_BRANCH_TEMPLATE = "{type}/{number}-{slug}";
 var OPTIONS = ["ongoing", "issue", "pr", "branch", "existing"];
 function record3(value, what) {
@@ -24851,7 +26241,7 @@ async function resolved(dir) {
   try {
     return await realpath2(dir);
   } catch {
-    return path16.resolve(dir);
+    return path17.resolve(dir);
   }
 }
 __name(resolved, "resolved");
@@ -25005,7 +26395,7 @@ var GithubWorktrees = class {
       const unavailable = await this.#unavailable(entry);
       items.push({
         id: entry.path,
-        label: path16.basename(entry.path).slice(0, 64),
+        label: path17.basename(entry.path).slice(0, 64),
         detail: (entry.branch ?? "detached").slice(0, 200),
         path: await resolved(entry.path),
         ...unavailable !== void 0 && { unavailable }
@@ -25039,7 +26429,7 @@ var GithubWorktrees = class {
       const detail = [
         item.draft === true ? "draft" : void 0,
         item.author === void 0 ? void 0 : `by ${item.author}`,
-        there === void 0 ? void 0 : `worktree here: ${path16.basename(there.path)}`
+        there === void 0 ? void 0 : `worktree here: ${path17.basename(there.path)}`
       ].filter((part) => part !== void 0).join(", ");
       items.push({
         id: String(item.number),
@@ -25144,7 +26534,7 @@ var GithubWorktrees = class {
           return {
             spec: { option: "existing", path: entry.path },
             summary: `the worktree ${entry.path}${entry.branch === void 0 ? "" : `, on ${entry.branch}`}`,
-            ...suggest(path16.basename(entry.path)) ?? {}
+            ...suggest(path17.basename(entry.path)) ?? {}
           };
         }
         default:
@@ -25203,7 +26593,7 @@ var GithubWorktrees = class {
     if (!plainAbsolute(spawn4.root)) {
       throw new Error("the spawn root must be an absolute path");
     }
-    const dir = path16.join(spawn4.root, spawn4.name);
+    const dir = path17.join(spawn4.root, spawn4.name);
     if (await exists(dir)) {
       throw new Error(`${dir} is there already; pick another name`);
     }
@@ -25329,7 +26719,7 @@ var GithubWorktrees = class {
    * and a branch it made when nothing is on it), and the error is passed on.
    */
   async #add(top, dir, args, newBranch) {
-    await mkdir3(path16.dirname(dir), { recursive: true });
+    await mkdir3(path17.dirname(dir), { recursive: true });
     try {
       await this.#git(["worktree", "add", "--quiet", ...args], top);
     } catch (error) {
@@ -25440,7 +26830,7 @@ function parseGithubRunnerSection(section, place, home = homedir5()) {
     fail(`repo must be owner/name, not "${repo}"`);
   }
   const checkoutText = text5("checkout");
-  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path17.join(home, checkoutText.slice(1)) : path17.resolve(place.baseDir ?? process.cwd(), checkoutText);
+  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path18.join(home, checkoutText.slice(1)) : path18.resolve(place.baseDir ?? process.cwd(), checkoutText);
   const branch = text5("branch") ?? DEFAULT_BRANCH_TEMPLATE;
   if (!branch.includes("{number}") || /\{(?!type\}|number\}|slug\})/.test(branch)) {
     fail("branch must hold {number}, and only {type}, {number} and {slug} as placeholders");
@@ -25636,7 +27026,7 @@ function killPlan(procs, target, claude) {
   return { ...group !== void 0 && { group }, pids };
 }
 __name(killPlan, "killPlan");
-var KILL_GRACE_MS = 3e3;
+var KILL_GRACE_MS2 = 3e3;
 async function killTool(deps, claudePid, command) {
   let procs;
   try {
@@ -25676,7 +27066,7 @@ async function killTool(deps, claudePid, command) {
     }
   }, "send");
   send("SIGTERM");
-  await deps.sleep(KILL_GRACE_MS);
+  await deps.sleep(KILL_GRACE_MS2);
   let left = [];
   try {
     left = (await deps.table.list()).filter(
@@ -25779,7 +27169,7 @@ function systemProcessTable() {
 __name(systemProcessTable, "systemProcessTable");
 
 // src/runner/relay.ts
-import path18 from "node:path";
+import path19 from "node:path";
 async function relay(bot, deps, sandbox) {
   let target;
   try {
@@ -25806,7 +27196,7 @@ async function relay(bot, deps, sandbox) {
     sandboxSocket = sandboxSocketPath(
       target.bot.fileKey,
       profile,
-      path18.dirname(target.paths.socket)
+      path19.dirname(target.paths.socket)
     );
   }
   let connection;
@@ -25846,774 +27236,6 @@ function pipeBoth(stdin, stdout, socket) {
   });
 }
 __name(pipeBoth, "pipeBoth");
-
-// src/runner/runner-config.ts
-var import_yaml6 = __toESM(require_dist(), 1);
-import path19 from "node:path";
-
-// src/runner/supervisor.ts
-var PLAN_ENV = "TELECLAUDE_PLAN";
-var Relaunch = class {
-  static {
-    __name(this, "Relaunch");
-  }
-  #listener;
-  /** Starts claude again now; nothing when the supervisor neither runs claude nor waits. */
-  request() {
-    this.#listener?.();
-  }
-  /** The supervisor's side: `run` is called on a request, until the returned function. */
-  listen(run4) {
-    this.#listener = run4;
-    return () => {
-      if (this.#listener === run4) {
-        this.#listener = void 0;
-      }
-    };
-  }
-};
-var FIRST_BACKOFF_MS = 5e3;
-var MAX_BACKOFF_MS = 5 * 6e4;
-var HEALTHY_RUN_MS = 6e4;
-var MAX_FAILED_RESUMES = 3;
-var DEFAULT_STOP_TIMEOUT_MS = 6e4;
-var KILL_GRACE_MS2 = 1e4;
-var TELECLAUDE_TOOLS = "mcp__teleclaude__*";
-function claudeArgs(options, resume, fresh) {
-  return [
-    options.claude,
-    "-p",
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--allowedTools",
-    TELECLAUDE_TOOLS,
-    // Ahead of a flag of the runner's own: some of claude's options take several values.
-    ...options.configArgs ?? [],
-    "--verbose",
-    ...options.partialMessages === true ? ["--include-partial-messages"] : [],
-    ...options.promptOnStdio === true ? ["--permission-prompt-tool", "stdio"] : [],
-    ...resume !== void 0 ? ["--resume", resume] : [],
-    ...resume === void 0 && fresh !== void 0 ? ["--session-id", fresh] : [],
-    ...options.appendSystemPrompt !== void 0 ? ["--append-system-prompt", options.appendSystemPrompt] : [],
-    ...options.extraArgs ?? []
-  ];
-}
-__name(claudeArgs, "claudeArgs");
-function userMessage(text5) {
-  return JSON.stringify({ type: "user", message: { role: "user", content: text5 } });
-}
-__name(userMessage, "userMessage");
-function rolesEnv(roles2) {
-  const entries = [...roles2].filter(([, list4]) => list4.length > 0).map(([bot, list4]) => `${bot}=${list4.join(",")}`);
-  return entries.length === 0 ? void 0 : entries.join(";");
-}
-__name(rolesEnv, "rolesEnv");
-function connectCommand(bot) {
-  return bot === void 0 ? "/teleclaude connect" : `/teleclaude connect ${bot}`;
-}
-__name(connectCommand, "connectCommand");
-function parseOutputLine(line) {
-  const trimmed = line.trim();
-  if (trimmed === "") {
-    return void 0;
-  }
-  let value;
-  try {
-    value = JSON.parse(trimmed);
-  } catch {
-    return { type: "unparsed" };
-  }
-  if (typeof value !== "object" || value === null) {
-    return { type: "unparsed" };
-  }
-  const record4 = value;
-  const type = typeof record4.type === "string" ? record4.type : "unknown";
-  return {
-    type,
-    ...typeof record4.subtype === "string" && { subtype: record4.subtype },
-    ...typeof record4.session_id === "string" && { sessionId: record4.session_id },
-    record: record4
-  };
-}
-__name(parseOutputLine, "parseOutputLine");
-function nextBackoff(previous, ranMs) {
-  if (previous === void 0 || ranMs >= HEALTHY_RUN_MS) {
-    return FIRST_BACKOFF_MS;
-  }
-  return Math.min(previous * 2, MAX_BACKOFF_MS);
-}
-__name(nextBackoff, "nextBackoff");
-async function supervise(options, deps) {
-  let backoff;
-  let failedResumes = 0;
-  while (!options.signal.aborted) {
-    let launch;
-    if (options.credentials !== void 0) {
-      try {
-        launch = await options.credentials();
-      } catch (error) {
-        backoff = nextBackoff(backoff, 0);
-        deps.log(
-          `claude can't start: no credentials: ${error.message}; trying again in ${Math.round(backoff / 1e3)} s`
-        );
-        await wait(backoff, options, deps);
-        continue;
-      }
-    }
-    const state = await deps.readState();
-    const resume = state.sessionId;
-    const run4 = await runOnce(options, deps, resume, launch);
-    if (options.signal.aborted) {
-      return;
-    }
-    if (run4.relaunched) {
-      deps.log("claude stopped to start again (a switch of plans); starting it now");
-      continue;
-    }
-    if (resume !== void 0 && run4.sessionId === void 0) {
-      failedResumes += 1;
-      if (failedResumes >= MAX_FAILED_RESUMES) {
-        deps.log(
-          `session ${resume} did not resume ${failedResumes} times in a row; starting a new session`
-        );
-        await deps.writeState({});
-        failedResumes = 0;
-      }
-    } else {
-      failedResumes = 0;
-    }
-    backoff = nextBackoff(backoff, run4.ranMs);
-    deps.log(
-      `claude exited (${run4.code === null ? "by a signal" : `code ${run4.code}`}) after ${Math.round(run4.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
-    );
-    await wait(backoff, options, deps);
-  }
-}
-__name(supervise, "supervise");
-async function wait(ms, options, deps) {
-  const cut = new AbortController();
-  const unlisten = options.relaunch?.listen(() => cut.abort());
-  try {
-    await deps.sleep(ms, AbortSignal.any([options.signal, cut.signal]));
-  } finally {
-    unlisten?.();
-  }
-}
-__name(wait, "wait");
-async function runOnce(options, deps, resume, launch) {
-  const startedAt = deps.now();
-  const env = { ...options.env };
-  if (env[SPAWN_ID_ENV] === void 0) {
-    env[SPAWN_ID_ENV] = void 0;
-  }
-  if (options.bot !== void 0) {
-    env.TELECLAUDE_BOT = options.bot;
-  }
-  if (options.name !== void 0) {
-    env.TELECLAUDE_NAME = options.name;
-  }
-  const roles2 = options.roles === void 0 ? void 0 : rolesEnv(options.roles);
-  if (roles2 !== void 0) {
-    env.TELECLAUDE_ROLES = roles2;
-  }
-  if (options.shell !== void 0) {
-    env.SHELL = options.shell;
-  }
-  env.TELECLAUDE_RUNNER = options.mark ?? "1";
-  if (launch !== void 0) {
-    env[PLAN_ENV] = launch.plan;
-  }
-  const fresh = resume === void 0 ? options.newSessionId?.() : void 0;
-  const known3 = resume ?? fresh;
-  if (known3 !== void 0 && options.prepare !== void 0) {
-    await options.prepare(known3);
-  }
-  const child = deps.spawn({
-    argv: claudeArgs(options, resume, fresh),
-    cwd: options.cwd,
-    env,
-    ...launch !== void 0 && { secretEnv: launch.secretEnv }
-  });
-  deps.log(resume === void 0 ? "started a new claude session" : `resuming session ${resume}`);
-  child.write(userMessage(connectCommand(options.bot)));
-  for (const other of options.others ?? []) {
-    child.write(userMessage(connectCommand(other)));
-  }
-  deps.hooks?.started?.((line) => child.write(line), {
-    connecting: true,
-    ...child.pid !== void 0 && { pid: child.pid },
-    ...launch !== void 0 && { plan: launch.plan }
-  });
-  if (resume !== void 0) {
-    deps.hooks?.session?.(resume);
-  }
-  let stopping = false;
-  const stop = /* @__PURE__ */ __name(() => {
-    if (stopping) {
-      return;
-    }
-    stopping = true;
-    deps.hooks?.stopping?.();
-    deps.log("stopping: letting claude finish its turn");
-    child.endInput();
-    void stopAfterTimeout(child, options, deps);
-  }, "stop");
-  if (options.signal.aborted) {
-    stop();
-  } else {
-    options.signal.addEventListener("abort", stop, { once: true });
-  }
-  let relaunched = false;
-  const unlisten = options.relaunch?.listen(() => {
-    if (stopping || relaunched) {
-      return;
-    }
-    relaunched = true;
-    deps.log("ending claude's input to start it again");
-    child.endInput();
-    void stopAfterTimeout(child, options, deps);
-  });
-  let sessionId;
-  const reading = (async () => {
-    for await (const line of child.lines) {
-      const event = parseOutputLine(line);
-      if (event === void 0) {
-        continue;
-      }
-      if (event.type !== "stream_event") {
-        deps.debug(`event ${event.type}${event.subtype === void 0 ? "" : `/${event.subtype}`}`);
-      }
-      if (event.type === "system" && event.subtype === "init" && event.sessionId !== void 0) {
-        if (event.sessionId !== sessionId) {
-          sessionId = event.sessionId;
-          deps.log(`session ${sessionId}`);
-          await deps.writeState({ sessionId });
-          deps.hooks?.session?.(sessionId);
-        }
-      }
-      if (event.record !== void 0) {
-        try {
-          deps.hooks?.output?.(event.record);
-        } catch (error) {
-          deps.log(`handling claude's output failed: ${error.message}`);
-        }
-      }
-    }
-  })();
-  const code = await child.exited;
-  await reading.catch((error) => {
-    deps.log(`reading claude's output failed: ${error.message}`);
-  });
-  options.signal.removeEventListener("abort", stop);
-  unlisten?.();
-  deps.hooks?.exited?.();
-  return {
-    code,
-    ranMs: deps.now() - startedAt,
-    ...sessionId !== void 0 && { sessionId },
-    // Stopped by the runner as a whole meanwhile: a stop, not a relaunch.
-    ...relaunched && !options.signal.aborted && { relaunched }
-  };
-}
-__name(runOnce, "runOnce");
-async function stopAfterTimeout(child, options, deps) {
-  const exited = child.exited.then(() => true);
-  const timer = new AbortController();
-  const ended = await Promise.race([
-    exited,
-    deps.sleep(options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS, timer.signal).then(() => false)
-  ]);
-  timer.abort();
-  if (ended) {
-    return;
-  }
-  deps.log("claude did not finish in time; ending it");
-  child.kill("SIGTERM");
-  const killTimer = new AbortController();
-  const gone = await Promise.race([
-    exited,
-    deps.sleep(KILL_GRACE_MS2, killTimer.signal).then(() => false)
-  ]);
-  killTimer.abort();
-  if (!gone) {
-    child.kill("SIGKILL");
-  }
-}
-__name(stopAfterTimeout, "stopAfterTimeout");
-
-// src/runner/runner-config.ts
-var DEFAULT_RUNNER_CONFIG = ".teleclaude.yaml";
-var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
-var MODEL_PROVIDERS = ["anthropic", "codex"];
-var RunnerConfigError = class extends Error {
-  static {
-    __name(this, "RunnerConfigError");
-  }
-};
-var TOP_KEYS = [
-  "dir",
-  "add-dirs",
-  "claude",
-  "harness",
-  "model",
-  "spawn",
-  "teleclaude",
-  "capabilities",
-  "custody",
-  "commands",
-  "extensions",
-  "sandbox",
-  "bot",
-  "socket",
-  "ssh",
-  "ssh-command",
-  "workspace",
-  "creator",
-  "contents",
-  "worktrees"
-];
-function parseRunnerConfig(text5, file, home) {
-  let raw;
-  try {
-    raw = (0, import_yaml6.parse)(text5);
-  } catch (error) {
-    throw new RunnerConfigError(`${file}: not valid YAML: ${error.message}`);
-  }
-  const fail = /* @__PURE__ */ __name((message) => {
-    throw new RunnerConfigError(`${file}: ${message}`);
-  }, "fail");
-  const config = {
-    file,
-    addDirs: [],
-    plugins: [],
-    allowTools: [],
-    denyTools: [],
-    args: [],
-    bots: /* @__PURE__ */ new Map(),
-    extensions: /* @__PURE__ */ new Map(),
-    spawnModels: /* @__PURE__ */ new Map()
-  };
-  if (raw === null || raw === void 0) {
-    return config;
-  }
-  const top = mapping2(raw, "the file", fail);
-  known2(top, TOP_KEYS, "", fail);
-  const base = path19.dirname(file);
-  const place = /* @__PURE__ */ __name((value, where) => resolvePlace(text_(value, where, fail), base, home), "place");
-  if (top.dir !== void 0) {
-    config.dir = place(top.dir, "dir");
-  }
-  const sandbox = {};
-  if (top.sandbox !== void 0) {
-    const profile = text_(top.sandbox, "sandbox", fail);
-    if (!/^[a-z][a-z0-9-]{0,31}$/.test(profile)) {
-      fail(`sandbox: "${profile}" is not a sandbox profile's name`);
-    }
-    sandbox.profile = profile;
-  }
-  if (top.bot !== void 0) {
-    const bot = text_(top.bot, "bot", fail);
-    if (!BOT_NAME.test(bot.replace(/^test:/, ""))) {
-      fail(`bot: "${bot}" is not a bot name (letters, digits, _ and -)`);
-    }
-    sandbox.bot = bot;
-  }
-  if (top.socket !== void 0) {
-    sandbox.socket = place(top.socket, "socket");
-  }
-  if (top.ssh !== void 0) {
-    const destination = text_(top.ssh, "ssh", fail);
-    if (!SSH_DESTINATION.test(destination)) {
-      fail("ssh: give ssh's destination, [user@]host");
-    }
-    sandbox.ssh = {
-      destination,
-      ...top["ssh-command"] !== void 0 && {
-        command: text_(top["ssh-command"], "ssh-command", fail)
-      }
-    };
-  } else if (top["ssh-command"] !== void 0) {
-    fail("ssh-command goes with ssh");
-  }
-  if (top.workspace !== void 0) {
-    sandbox.workspace = place(top.workspace, "workspace");
-  }
-  if (top.creator !== void 0) {
-    const id = top.creator;
-    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
-      fail("creator: give the creator's Telegram user id");
-    }
-    sandbox.creator = id;
-  }
-  if (top.contents !== void 0) {
-    sandbox.contents = place(top.contents, "contents");
-  }
-  if (top.worktrees !== void 0) {
-    if (top.contents === void 0) {
-      fail("worktrees goes with contents: they are worktrees of the contents checkout");
-    }
-    sandbox.worktrees = place(top.worktrees, "worktrees");
-  }
-  if (Object.keys(sandbox).length > 0) {
-    if (sandbox.profile === void 0) {
-      fail(
-        "bot, socket, ssh, workspace, creator, contents and worktrees are a sandbox runner's: name its profile (sandbox)"
-      );
-    }
-    if (sandbox.socket !== void 0 && sandbox.ssh !== void 0) {
-      fail("give socket (the profile's socket, mounted) or ssh (another host), not both");
-    }
-    config.sandbox = sandbox;
-  }
-  if (top.capabilities !== void 0 && top.capabilities !== null) {
-    try {
-      const capabilities = parseCapabilities(top.capabilities, "capabilities");
-      if (capabilities.length > 0) {
-        config.capabilities = capabilities;
-      }
-    } catch (error) {
-      fail(error.message);
-    }
-  }
-  if (top["add-dirs"] !== void 0) {
-    config.addDirs = list3(top["add-dirs"], "add-dirs", fail).map(
-      (value, index) => place(value, `add-dirs[${index}]`)
-    );
-  }
-  if (top.claude !== void 0) {
-    config.claude = place(top.claude, "claude");
-  }
-  if (top.harness !== void 0) {
-    const harness = mapping2(top.harness, "harness", fail);
-    known2(harness, ["plugins", "settings", "tools", "args"], "harness.", fail);
-    if (harness.plugins !== void 0) {
-      config.plugins = list3(harness.plugins, "harness.plugins", fail).map(
-        (value, index) => place(value, `harness.plugins[${index}]`)
-      );
-    }
-    if (harness.settings !== void 0) {
-      config.settings = typeof harness.settings === "string" ? place(harness.settings, "harness.settings") : typeof harness.settings === "object" && harness.settings !== null && !Array.isArray(harness.settings) ? harness.settings : fail("harness.settings must be a path or a mapping of settings");
-    }
-    if (harness.args !== void 0) {
-      config.args = list3(harness.args, "harness.args", fail).map(
-        (value, index) => typeof value === "number" || typeof value === "boolean" ? String(value) : text_(value, `harness.args[${index}]`, fail)
-      );
-      const owned = ownedFlag(config.args);
-      if (owned !== void 0) {
-        fail(`harness.args: ${owned.flag} can't go to claude here: ${owned.reason}`);
-      }
-    }
-    if (harness.tools !== void 0) {
-      const tools = mapping2(harness.tools, "harness.tools", fail);
-      known2(tools, ["allow", "deny"], "harness.tools.", fail);
-      if (tools.allow !== void 0) {
-        config.allowTools = list3(tools.allow, "harness.tools.allow", fail).map(
-          (value, index) => text_(value, `harness.tools.allow[${index}]`, fail)
-        );
-      }
-      if (tools.deny !== void 0) {
-        config.denyTools = list3(tools.deny, "harness.tools.deny", fail).map(
-          (value, index) => text_(value, `harness.tools.deny[${index}]`, fail)
-        );
-      }
-    }
-  }
-  if (top.model !== void 0) {
-    const model = mapping2(top.model, "model", fail);
-    known2(model, ["name", "effort", "provider", "tiers"], "model.", fail);
-    if (model.name !== void 0) {
-      config.model = text_(model.name, "model.name", fail);
-    }
-    if (model.effort !== void 0) {
-      const effort = text_(model.effort, "model.effort", fail);
-      if (!EFFORT_LEVELS.includes(effort)) {
-        fail(`model.effort takes ${EFFORT_LEVELS.join(", ")}, not "${effort}"`);
-      }
-      config.effort = effort;
-    }
-    if (model.provider !== void 0) {
-      const provider = text_(model.provider, "model.provider", fail);
-      if (!MODEL_PROVIDERS.includes(provider)) {
-        fail(`model.provider takes ${MODEL_PROVIDERS.join(", ")}, not "${provider}"`);
-      }
-      config.provider = provider;
-    }
-    if (model.tiers !== void 0) {
-      const tiers = mapping2(model.tiers, "model.tiers", fail);
-      known2(tiers, ["opus", "sonnet", "haiku"], "model.tiers.", fail);
-      const parsed = {};
-      for (const tier of ["opus", "sonnet", "haiku"]) {
-        if (tiers[tier] !== void 0) {
-          parsed[tier] = text_(tiers[tier], `model.tiers.${tier}`, fail);
-        }
-      }
-      if (config.provider !== "codex") {
-        fail("model.tiers is for model.provider: codex");
-      }
-      config.tiers = parsed;
-    }
-  }
-  if (top.spawn !== void 0) {
-    const spawn4 = top.spawn === null ? {} : mapping2(top.spawn, "spawn", fail);
-    known2(spawn4, ["root", "default", "models"], "spawn.", fail);
-    if (spawn4.root !== void 0) {
-      config.spawnRoot = place(spawn4.root, "spawn.root");
-    }
-    if (spawn4.default !== void 0) {
-      const lifetime = text_(spawn4.default, "spawn.default", fail);
-      if (!SPAWN_LIFETIMES.includes(lifetime)) {
-        fail(`spawn.default takes ${SPAWN_LIFETIMES.join(", ")}, not "${lifetime}"`);
-      }
-      config.spawnDefault = lifetime;
-    }
-    if (spawn4.models !== void 0 && spawn4.models !== null) {
-      const providers = mapping2(spawn4.models, "spawn.models", fail);
-      known2(providers, MODEL_PROVIDERS, "spawn.models.", fail);
-      for (const [provider, value] of Object.entries(providers)) {
-        const where = `spawn.models.${provider}`;
-        const filter = value === null ? {} : mapping2(value, where, fail);
-        known2(filter, ["allow", "deny"], `${where}.`, fail);
-        const patterns = /* @__PURE__ */ __name((key) => {
-          if (filter[key] === void 0) {
-            return void 0;
-          }
-          return list3(filter[key], `${where}.${key}`, fail).map((item, index) => {
-            const pattern = text_(item, `${where}.${key}[${index}]`, fail);
-            if (!MODEL_PATTERN2.test(pattern)) {
-              fail(
-                `${where}.${key}: "${pattern}" is not a model pattern (a model name's letters, digits, ., -, _, :, [ and ], with * and ?)`
-              );
-            }
-            return pattern;
-          });
-        }, "patterns");
-        const allow = patterns("allow");
-        const deny = patterns("deny");
-        config.spawnModels.set(provider, {
-          ...allow !== void 0 && { allow },
-          ...deny !== void 0 && { deny }
-        });
-      }
-    }
-  }
-  if (top.extensions !== void 0 && top.extensions !== null) {
-    for (const [name, value] of Object.entries(mapping2(top.extensions, "extensions", fail))) {
-      if (!SPAWN_EXTENSION.test(name)) {
-        fail(`extensions: "${name}" is not an extension's name (a-z, 0-9 and -)`);
-      }
-      config.extensions.set(name, { value, where: `${file}: extensions.${name}`, baseDir: base });
-    }
-  }
-  if (top.custody !== void 0) {
-    const custody = top.custody === null ? {} : mapping2(top.custody, "custody", fail);
-    known2(custody, ["plans", "sessions"], "custody.", fail);
-    const plans = /* @__PURE__ */ __name((value, where) => {
-      const names = [];
-      for (const [index, item] of (value === null ? [] : list3(value, where, fail)).entries()) {
-        const plan = text_(item, `${where}[${index}]`, fail);
-        if (!PLAN_NAME.test(plan)) {
-          fail(`${where}: "${plan}" is not a plan name (letters, digits, _ and -)`);
-        }
-        if (!names.includes(plan)) {
-          names.push(plan);
-        }
-      }
-      return names;
-    }, "plans");
-    const choice = {
-      plans: custody.plans === void 0 ? [] : plans(custody.plans, "custody.plans"),
-      sessions: /* @__PURE__ */ new Map()
-    };
-    if (custody.sessions !== void 0 && custody.sessions !== null) {
-      for (const [session, value] of Object.entries(
-        mapping2(custody.sessions, "custody.sessions", fail)
-      )) {
-        choice.sessions.set(session, plans(value, `custody.sessions.${session}`));
-      }
-    }
-    config.custody = choice;
-  }
-  if (top.commands !== void 0) {
-    const commands = top.commands === null ? {} : mapping2(top.commands, "commands", fail);
-    known2(commands, ["menu", "sessions"], "commands.", fail);
-    const names = /* @__PURE__ */ __name((value, where) => {
-      const listed = [];
-      for (const [index, item] of (value === null ? [] : list3(value, where, fail)).entries()) {
-        const name = text_(item, `${where}[${index}]`, fail);
-        if (name.startsWith("/")) {
-          fail(`${where}: "${name}": name it without the /, as Claude Code does`);
-        }
-        if (/\s/.test(name)) {
-          fail(`${where}: "${name}" is not a command name`);
-        }
-        if (menuName(name) === void 0) {
-          fail(`${where}: "${name}" is too long for Telegram's menu (h_ and 30 characters)`);
-        }
-        if (!listed.includes(name)) {
-          listed.push(name);
-        }
-      }
-      return listed;
-    }, "names");
-    const choice = {
-      menu: commands.menu === void 0 ? [] : names(commands.menu, "commands.menu"),
-      sessions: /* @__PURE__ */ new Map()
-    };
-    if (commands.sessions !== void 0 && commands.sessions !== null) {
-      for (const [session, value] of Object.entries(
-        mapping2(commands.sessions, "commands.sessions", fail)
-      )) {
-        choice.sessions.set(session, names(value, `commands.sessions.${session}`));
-      }
-    }
-    config.menu = choice;
-  }
-  if (top.teleclaude !== void 0) {
-    const teleclaude = mapping2(top.teleclaude, "teleclaude", fail);
-    known2(teleclaude, ["bots"], "teleclaude.", fail);
-    if (teleclaude.bots !== void 0) {
-      const bots = mapping2(teleclaude.bots, "teleclaude.bots", fail);
-      for (const [bot, value] of Object.entries(bots)) {
-        const where = `teleclaude.bots.${bot}`;
-        if (!BOT_NAME.test(bot)) {
-          fail(`${where}: "${bot}" is not a bot name (letters, digits, _ and -)`);
-        }
-        const entry = value === null ? {} : mapping2(value, where, fail);
-        known2(entry, ["roles"], `${where}.`, fail);
-        const roles2 = [];
-        if (entry.roles !== void 0) {
-          for (const [index, item] of list3(entry.roles, `${where}.roles`, fail).entries()) {
-            const role = text_(item, `${where}.roles[${index}]`, fail);
-            if (!ROLE_NAME.test(role) || role === GENERIC_ROLE) {
-              fail(
-                `${where}.roles: "${role}" is not a role (lowercase letters, digits and dashes; generic is no role)`
-              );
-            }
-            if (!roles2.includes(role)) {
-              roles2.push(role);
-            }
-          }
-        }
-        config.bots.set(bot, { roles: roles2 });
-      }
-    }
-  }
-  return config;
-}
-__name(parseRunnerConfig, "parseRunnerConfig");
-function findRunnerConfig(given, launchDir, home, read) {
-  if (given !== void 0) {
-    const file2 = resolvePlace(given, launchDir, home);
-    const text6 = read(file2);
-    if (text6 === void 0) {
-      throw new RunnerConfigError(`--config: there is no ${file2}`);
-    }
-    return parseRunnerConfig(text6, file2, home);
-  }
-  const file = path19.join(launchDir, DEFAULT_RUNNER_CONFIG);
-  const text5 = read(file);
-  return text5 === void 0 ? void 0 : parseRunnerConfig(text5, file, home);
-}
-__name(findRunnerConfig, "findRunnerConfig");
-function effectiveRun(run4, config, launchDir) {
-  const cwd = config?.dir ?? launchDir;
-  const listed = config === void 0 ? [] : [...config.bots.entries()];
-  const bot = run4.bot ?? listed[0]?.[0];
-  const configured = bot === void 0 ? void 0 : config?.bots.get(bot);
-  const roles2 = run4.roles.length > 0 ? run4.roles : configured?.roles ?? [];
-  const others = listed.filter(([name]) => name !== bot).map(([name, entry]) => ({ bot: name, roles: entry.roles }));
-  const claude = run4.claude ?? config?.claude;
-  const provider = run4.codex ? "codex" : config?.provider ?? "anthropic";
-  const given = flagNames(run4.extraArgs);
-  const configArgs = [];
-  if (config !== void 0) {
-    for (const dir of config.addDirs) {
-      configArgs.push("--add-dir", dir);
-    }
-    for (const dir of config.plugins) {
-      configArgs.push("--plugin-dir", dir);
-    }
-    if (config.settings !== void 0 && !given.has("--settings")) {
-      configArgs.push(
-        "--settings",
-        typeof config.settings === "string" ? config.settings : JSON.stringify(config.settings)
-      );
-    }
-    const allowTools = config.allowTools.filter((tool) => tool !== TELECLAUDE_TOOLS);
-    if (allowTools.length > 0) {
-      configArgs.push("--allowedTools", ...allowTools);
-    }
-    if (config.denyTools.length > 0) {
-      configArgs.push("--disallowedTools", ...config.denyTools);
-    }
-    if (config.model !== void 0 && !given.has("--model")) {
-      configArgs.push("--model", config.model);
-    }
-    if (config.effort !== void 0 && !given.has("--effort")) {
-      configArgs.push("--effort", config.effort);
-    }
-    configArgs.push(...withoutFlags(config.args, given));
-  }
-  return {
-    cwd,
-    ...claude !== void 0 && { claude },
-    ...bot !== void 0 && { bot },
-    roles: roles2,
-    others,
-    configArgs,
-    spawn: {
-      root: config?.spawnRoot ?? path19.join(path19.dirname(cwd), "spawns"),
-      lifetime: config?.spawnDefault ?? "persistent",
-      models: config?.spawnModels ?? /* @__PURE__ */ new Map()
-    },
-    provider,
-    ...config?.model !== void 0 && { model: config.model },
-    ...config?.tiers !== void 0 && { tiers: config.tiers },
-    ...config?.capabilities !== void 0 && { capabilities: config.capabilities },
-    ...config?.custody !== void 0 && { custody: config.custody },
-    ...config?.menu !== void 0 && { menu: config.menu },
-    extensions: config?.extensions ?? /* @__PURE__ */ new Map()
-  };
-}
-__name(effectiveRun, "effectiveRun");
-function resolvePlace(value, base, home) {
-  if (value === "~" || value.startsWith("~/")) {
-    return path19.join(home, value.slice(1));
-  }
-  return path19.resolve(base, value);
-}
-__name(resolvePlace, "resolvePlace");
-function mapping2(value, where, fail) {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return fail(`${where} must be a mapping`);
-  }
-  return value;
-}
-__name(mapping2, "mapping");
-function list3(value, where, fail) {
-  if (!Array.isArray(value)) {
-    return fail(`${where} must be a list`);
-  }
-  return value;
-}
-__name(list3, "list");
-function text_(value, where, fail) {
-  if (typeof value !== "string" || value === "") {
-    return fail(`${where} must be a non-empty string`);
-  }
-  return value;
-}
-__name(text_, "text_");
-function known2(value, keys, prefix, fail) {
-  for (const key of Object.keys(value)) {
-    if (!keys.includes(key)) {
-      fail(`unknown key ${prefix}${key} (known: ${keys.map((k) => prefix + k).join(", ")})`);
-    }
-  }
-}
-__name(known2, "known");
 
 // src/runner/sandbox.ts
 import path20 from "node:path";
@@ -27036,17 +27658,21 @@ var SandboxRunner = class {
         )
       },
       ...plan !== void 0 && {
-        credentials: /* @__PURE__ */ __name(async () => {
-          const reply = await this.#link.ask({ kind: "credentials" }, signal);
+        launch: /* @__PURE__ */ __name(async () => {
+          const reply = await this.#link.ask({ kind: "credentials" }, signal).catch((error) => {
+            throw new Error(`no credentials: ${error.message}`);
+          });
           const credentials = reply.sandboxRunner?.credentials;
           if (credentials === void 0 || credentials.plan !== plan) {
-            throw new Error(`the switchboard gave no credentials for plan ${plan}`);
+            throw new Error(`no credentials: the switchboard gave none for plan ${plan}`);
           }
           return {
-            plan,
-            secretEnv: { [OAUTH_TOKEN_ENV]: new Secret(credentials.token) }
+            credentials: {
+              plan,
+              secretEnv: { [OAUTH_TOKEN_ENV]: new Secret(credentials.token) }
+            }
           };
-        }, "credentials")
+        }, "launch")
       },
       appendSystemPrompt: SANDBOX_PROMPT,
       configArgs: sandboxClaudeArgs(profile, options.pluginDir, at.addDirs),
@@ -27554,6 +28180,112 @@ function indent(text5) {
 }
 __name(indent, "indent");
 
+// src/runner/spawn-control.ts
+function listSpawns(deps) {
+  const sessions = deps.sessions();
+  const entry = /* @__PURE__ */ __name((name, folder, fallback) => {
+    const running = sessions.get(name);
+    if (running === void 0) {
+      const model2 = fallback.model ?? deps.defaultModel;
+      return {
+        name,
+        running: false,
+        ...model2 !== void 0 && { model: model2 },
+        provider: fallback.provider ?? deps.defaultProvider,
+        folder
+      };
+    }
+    const { conversation, launch } = running;
+    const model = launch.model ?? deps.defaultModel ?? conversation.reportedModel;
+    return {
+      name,
+      running: conversation.running,
+      ...conversation.stopped && { stopped: true },
+      ...conversation.busy && { busy: true },
+      ...model !== void 0 && { model },
+      provider: launch.provider,
+      folder
+    };
+  }, "entry");
+  return {
+    sessions: [
+      { ...entry(deps.own.name, deps.own.cwd, {}), own: true },
+      ...deps.records().map(
+        (record4) => ({
+          ...entry(record4.name, record4.cwd, {
+            ...record4.model !== void 0 && { model: record4.model },
+            ...record4.provider !== void 0 && { provider: record4.provider }
+          }),
+          lifetime: record4.lifetime,
+          ...record4.label !== void 0 && { label: clip(record4.label, MAX_CHOICE_TEXT) }
+        })
+      )
+    ]
+  };
+}
+__name(listSpawns, "listSpawns");
+async function controlSpawn(deps, value) {
+  const control = parseSpawnControl(value);
+  const { name, action } = control;
+  const own = name === deps.own.name;
+  const record4 = own ? void 0 : deps.records().find((candidate) => candidate.name === name);
+  if (!own && record4 === void 0) {
+    return { ok: false, reason: `this runner has no session ${name}` };
+  }
+  if (action === "end") {
+    if (own) {
+      return {
+        ok: false,
+        reason: "the runner's own session can't be ended: stop it instead"
+      };
+    }
+    const ended = await deps.end(name);
+    deps.log(`the owner ended spawn ${name}`);
+    return { ok: true, ...ended !== void 0 && { ended } };
+  }
+  const session = deps.sessions().get(name);
+  if (session === void 0) {
+    if (action === "start" || action === "restart") {
+      try {
+        await deps.revive(name);
+      } catch (error) {
+        return { ok: false, reason: clip(error.message, MAX_CHOICE_TEXT) };
+      }
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      reason: "it isn't running here: it couldn't start (Start tries again)"
+    };
+  }
+  const { conversation } = session;
+  switch (action) {
+    case "stop":
+      if (conversation.stopped || conversation.stopping) {
+        return { ok: false, reason: "it is stopped already" };
+      }
+      conversation.stop();
+      return { ok: true };
+    case "start":
+      if (!conversation.stopped && !conversation.stopping) {
+        return { ok: false, reason: "it isn't stopped" };
+      }
+      conversation.start();
+      return { ok: true };
+    case "restart":
+      conversation.restart();
+      return { ok: true };
+    case "clear":
+      conversation.clear();
+      return { ok: true };
+    case "model": {
+      const refused = await conversation.switchModel(control.model);
+      return refused === void 0 ? { ok: true } : { ok: false, reason: clip(refused, MAX_CHOICE_TEXT) };
+    }
+  }
+}
+__name(controlSpawn, "controlSpawn");
+
 // src/runner/spawn-query.ts
 var OFFER_MS = 8e3;
 function withTimeout(promise, ms, what) {
@@ -27661,6 +28393,12 @@ async function answerSpawnQuery(deps, value) {
       kinds: offers.filter((offer) => offer !== void 0).slice(0, MAX_FOLDER_KINDS)
     };
     return options;
+  }
+  if (query.what === "spawns") {
+    if (deps.spawns === void 0) {
+      throw new Error("this runner lists no sessions");
+    }
+    return deps.spawns();
   }
   if (query.what === "sessions") {
     if (deps.conversations === void 0) {
@@ -28425,7 +29163,8 @@ async function runRunner(run4) {
     const provider = record4.provider ?? effective.provider ?? "anthropic";
     const plans = provider === "codex" ? void 0 : plansFor(custody, record4.name, record4.plans);
     const providerEnv = await spawnEnv(provider, record4.model);
-    const env = record4.spawnId === void 0 ? providerEnv : { ...providerEnv, [SPAWN_ID_ENV]: record4.spawnId };
+    const ownEnv2 = record4.spawnId === void 0 ? void 0 : { [SPAWN_ID_ENV]: record4.spawnId };
+    const env = ownEnv2 === void 0 ? providerEnv : { ...providerEnv, ...ownEnv2 };
     await markBusy(record4.name, record4.cwd);
     const running = startSession(common, {
       name: record4.name,
@@ -28433,7 +29172,19 @@ async function runRunner(run4) {
       roles: record4.roles ?? roles2,
       provider,
       ...env !== void 0 && { env },
+      ...ownEnv2 !== void 0 && { ownEnv: ownEnv2 },
       ...record4.model !== void 0 && { model: record4.model },
+      // Its record is its config: the model the owner picks is kept there.
+      keepModel: /* @__PURE__ */ __name(async (model, provider2) => {
+        record4.model = model;
+        if (provider2 === (effective.provider ?? "anthropic")) {
+          delete record4.provider;
+        } else {
+          record4.provider = provider2;
+        }
+        await keepRecords();
+        return void 0;
+      }, "keepModel"),
       ...plans !== void 0 && { plans },
       state: spawnState,
       saved: await spawnState.load(),
@@ -28502,6 +29253,45 @@ async function runRunner(run4) {
     spawning = next.catch(() => void 0);
     return next;
   }, "takeSpawn");
+  const defaultModel = modelOf([...effective.configArgs, ...run4.extraArgs]);
+  const spawnControl = {
+    own: { name, cwd },
+    sessions: /* @__PURE__ */ __name(() => sessions, "sessions"),
+    records: /* @__PURE__ */ __name(() => records, "records"),
+    ...defaultModel !== void 0 && { defaultModel },
+    defaultProvider: effective.provider ?? "anthropic",
+    // Its record goes and its claude ends; its folder stays (cleaning folders up is not this).
+    end: /* @__PURE__ */ __name(async (spawn4) => {
+      const record4 = records.find((candidate) => candidate.name === spawn4);
+      if (record4 === void 0) {
+        throw new Error(`this runner has no spawn ${spawn4}`);
+      }
+      records = records.filter((candidate) => candidate !== record4);
+      await keepRecords();
+      const running = sessions.get(spawn4);
+      const removeState = /* @__PURE__ */ __name(async () => {
+        spawnStates.delete(spawn4);
+        await rm8(stateFile(record4.cwd, record4.name), { force: true }).catch(() => void 0);
+      }, "removeState");
+      if (running === void 0) {
+        await removeState();
+      } else {
+        running.end();
+        void running.done.then(removeState);
+      }
+      log(`the owner ended spawn ${spawn4}; its folder ${record4.cwd} stays`);
+      return record4.spawnId;
+    }, "end"),
+    revive: /* @__PURE__ */ __name(async (spawn4) => {
+      const record4 = records.find((candidate) => candidate.name === spawn4);
+      if (record4 === void 0 || sessions.has(spawn4)) {
+        return;
+      }
+      await startSpawn(record4);
+      log(`the owner started spawn ${spawn4} again`);
+    }, "revive"),
+    log
+  };
   const common = {
     claude,
     ...bot !== void 0 && { bot },
@@ -28526,6 +29316,14 @@ async function runRunner(run4) {
     ranOut: /* @__PURE__ */ __name((origin, from, to) => [...sessions].filter(
       ([session, running]) => session !== origin && running.followSwitch?.(from, to) === true
     ).map(([session]) => session), "ranOut"),
+    providerEnv: spawnEnv,
+    chooseModel: /* @__PURE__ */ __name(async (model, preferred) => {
+      if (!catalog.checked) {
+        await catalog.refresh();
+      }
+      return catalog.choose(model, preferred);
+    }, "chooseModel"),
+    ...defaultModel !== void 0 && { defaultModel },
     spawnDefault: effective.spawn.lifetime,
     menu: /* @__PURE__ */ __name((session) => menuFor(effective.menu, session), "menu"),
     onPress: /* @__PURE__ */ __name((label) => codex?.onPress(label) ?? false, "onPress"),
@@ -28548,16 +29346,23 @@ async function runRunner(run4) {
         root: effective.spawn.root,
         lifetime: effective.spawn.lifetime,
         roles: roles2,
-        model: {
-          ...effective.model !== void 0 && { name: effective.model },
-          provider: effective.provider ?? "anthropic"
-        },
+        // The own session's model now: the owner may have switched it.
+        model: (() => {
+          const launch = sessions.get(name)?.launch;
+          const model = launch?.model ?? effective.model;
+          return {
+            ...model !== void 0 && { name: model },
+            provider: launch?.provider ?? effective.provider ?? "anthropic"
+          };
+        })(),
         models: /* @__PURE__ */ __name(() => catalog.list(), "models"),
         conversations: /* @__PURE__ */ __name((folder, page) => listConversations(folder, page, { inUse: conversationInUse }), "conversations"),
+        spawns: /* @__PURE__ */ __name(() => listSpawns(spawnControl), "spawns"),
         log
       },
       event.query
     ), "onSpawnQuery"),
+    onSpawnControl: /* @__PURE__ */ __name((event) => controlSpawn(spawnControl, event.control), "onSpawnControl"),
     busy: /* @__PURE__ */ __name(() => busy.report(), "busy"),
     onBusy: /* @__PURE__ */ __name((folders) => busy.setOthers(folders), "onBusy"),
     models: /* @__PURE__ */ __name(() => catalog.list(), "models"),
@@ -28574,6 +29379,29 @@ async function runRunner(run4) {
     provider: effective.provider ?? "anthropic",
     ...ownEnv !== void 0 && { env: ownEnv },
     ...ownPlans !== void 0 && { plans: ownPlans },
+    // Custody plans are Claude plans, and the config refuses Codex beside them.
+    ...custody !== void 0 && {
+      modelProblem: /* @__PURE__ */ __name((provider) => provider === "codex" ? "custody plans are Claude plans: this session stays on Anthropic's models (custody: in the runner config)" : void 0, "modelProblem")
+    },
+    // The runner config is its config: the model the owner picks is written there.
+    keepModel: /* @__PURE__ */ __name(async (model, provider) => {
+      if (configFile === void 0) {
+        return "there is no runner config to keep it in: it holds until the runner restarts";
+      }
+      try {
+        await saveModel({ file: configFile, home: homedir6(), model, provider });
+      } catch (error) {
+        return `not kept in ${configFile}: ${error.message}`;
+      }
+      log(`model ${model} (${provider}) written into ${configFile}`);
+      if (modelOf(run4.extraArgs) !== void 0) {
+        return "kept in the runner config, but the command line's --model wins when the runner starts again";
+      }
+      if (run4.codex && provider !== "codex") {
+        return "kept in the runner config, but the command line's --codex wins when the runner starts again";
+      }
+      return void 0;
+    }, "keepModel"),
     state,
     saved,
     log,
@@ -28830,6 +29658,7 @@ __name(runSandbox, "runSandbox");
 function startSession(common, spec) {
   const { log: log2, debug, state } = spec;
   const linkController = new AbortController();
+  const ending = new AbortController();
   let conversation;
   const link = new SwitchboardLink(
     { connect: /* @__PURE__ */ __name(() => connectOrStartSwitchboard(common.target), "connect"), sleep: common.sleep, log: log2, debug },
@@ -28850,6 +29679,7 @@ function startSession(common, spec) {
       onPartCall: common.onPartCall,
       onPartEvent: common.onPartEvent,
       onSpawnQuery: common.onSpawnQuery,
+      onSpawnControl: common.onSpawnControl,
       busy: common.busy,
       onBusy: common.onBusy,
       endedSpawns: common.endedSpawns,
@@ -28860,6 +29690,11 @@ function startSession(common, spec) {
   const onPlans = spec.plans !== void 0 && spec.plans.length > 0 && credentials !== void 0;
   let plan = currentPlan(spec.plans, spec.saved.plan);
   const relaunch = new Relaunch();
+  const launch = {
+    provider: spec.provider,
+    ...spec.model !== void 0 && { model: spec.model }
+  };
+  const stopSwitch = new StopSwitch(spec.saved.stopped === true);
   const readBudget = budgetReader(
     { ...process.env, ...spec.env, ...onPlans && plan !== void 0 && { [PLAN_ENV]: plan } },
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
@@ -28893,6 +29728,38 @@ function startSession(common, spec) {
           relaunch: /* @__PURE__ */ __name(() => relaunch.request(), "relaunch"),
           ranOut: /* @__PURE__ */ __name((from, to) => common.ranOut(spec.name, from, to), "ranOut")
         }
+      },
+      // The owner's /model, /restart_session, /clear, and stopping and starting it.
+      control: {
+        model: /* @__PURE__ */ __name(() => {
+          const name = launch.model ?? common.defaultModel;
+          return { provider: launch.provider, ...name !== void 0 && { name } };
+        }, "model"),
+        models: /* @__PURE__ */ __name(() => common.models(), "models"),
+        choose: /* @__PURE__ */ __name(async (model) => {
+          const chosen = await common.chooseModel(model, launch.provider);
+          const problem = "provider" in chosen ? spec.modelProblem?.(chosen.provider) : void 0;
+          return problem === void 0 ? chosen : { error: problem };
+        }, "choose"),
+        setModel: /* @__PURE__ */ __name(async (model, provider) => {
+          launch.model = model;
+          launch.provider = provider;
+          return spec.keepModel?.(model, provider);
+        }, "setModel"),
+        relaunch: /* @__PURE__ */ __name((fresh) => {
+          if (fresh) {
+            launch.fresh = true;
+          }
+          relaunch.request();
+        }, "relaunch"),
+        stop: /* @__PURE__ */ __name(() => {
+          void state.update({ stopped: true });
+          stopSwitch.stop();
+        }, "stop"),
+        start: /* @__PURE__ */ __name(() => {
+          void state.update({ stopped: void 0 });
+          stopSwitch.start();
+        }, "start")
       }
     },
     {
@@ -28903,17 +29770,29 @@ function startSession(common, spec) {
       onLimits: /* @__PURE__ */ __name((reading) => link.reportLimits(reading), "onLimits"),
       onMenu: /* @__PURE__ */ __name((menu) => link.reportMenu(menu), "onMenu"),
       // Claude's models, from a session on Anthropic only: one on Codex lists Claude's too.
-      ...spec.provider === "anthropic" && { onModels: common.onClaudeModels },
+      onModels: /* @__PURE__ */ __name((models) => {
+        if (launch.provider === "anthropic") {
+          common.onClaudeModels(models);
+        }
+      }, "onModels"),
       menu: common.menu(spec.name)
     }
   );
   conversation = talk;
+  if (stopSwitch.stopped) {
+    talk.markStopped();
+    log2("stopped by the owner: its claude starts when it is started");
+  }
   const restored = conversationStateOf(spec.saved.conversation);
   talk.restore({
     ...restored,
     queue: [...restored.queue ?? [], ...spec.first === void 0 ? [] : [spec.first]]
   });
   const linking = link.run(linkController.signal);
+  const storedSession = state.data.sessionId;
+  if (stopSwitch.stopped && typeof storedSession === "string") {
+    link.setSession(storedSession);
+  }
   const deps = {
     spawn: spawnClaude,
     readState: /* @__PURE__ */ __name(async () => {
@@ -28935,9 +29814,15 @@ function startSession(common, spec) {
     }
   };
   const running = {
-    provider: spec.provider,
+    get provider() {
+      return launch.provider;
+    },
     link,
     conversation: talk,
+    launch,
+    relaunch,
+    stopSwitch,
+    end: /* @__PURE__ */ __name(() => ending.abort(), "end"),
     done: Promise.resolve(),
     ...spec.plans !== void 0 && { plans: spec.plans },
     ...onPlans && { followSwitch: /* @__PURE__ */ __name((from, to) => talk.followSwitch(from, to), "followSwitch") }
@@ -28976,24 +29861,36 @@ function startSession(common, spec) {
           ]),
           ...common.shell !== void 0 && { shell: common.shell },
           ...spec.env !== void 0 && { env: spec.env },
-          ...onPlans && {
-            // Asked at each launch: the plan chosen by then, its token as it is now.
-            credentials: /* @__PURE__ */ __name(async () => {
-              const launchPlan = plan ?? "";
-              return { plan: launchPlan, secretEnv: await credentials(launchPlan) };
-            }, "credentials"),
-            relaunch
-          },
-          // A spawn's own model replaces the config's and the command line's.
-          configArgs: spec.model === void 0 ? common.configArgs : [...withoutFlags(common.configArgs, MODEL_FLAG), "--model", spec.model],
-          extraArgs: spec.model === void 0 ? common.extraArgs : withoutFlags(common.extraArgs, MODEL_FLAG),
+          // Asked at each launch: its model and provider by then, the provider's environment,
+          // the plan chosen by then with its token as it is now.
+          launch: /* @__PURE__ */ __name(async () => {
+            const settings2 = await launchSettings({
+              plan: launch,
+              configArgs: common.configArgs,
+              extraArgs: common.extraArgs,
+              providerEnv: common.providerEnv,
+              ...spec.ownEnv !== void 0 && { own: spec.ownEnv },
+              ...onPlans && {
+                credentials: /* @__PURE__ */ __name(async () => {
+                  const launchPlan = plan ?? "";
+                  return { plan: launchPlan, secretEnv: await credentials(launchPlan) };
+                }, "credentials")
+              }
+            });
+            delete launch.fresh;
+            return settings2;
+          }, "launch"),
+          relaunch,
+          stopSwitch,
+          configArgs: common.configArgs,
+          extraArgs: common.extraArgs,
           ...common.stopTimeoutMs !== void 0 && { stopTimeoutMs: common.stopTimeoutMs },
           appendSystemPrompt: RUNNER_PROMPT,
           // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
           partialMessages: true,
           // Questions and permission requests come to the runner, which asks the owner.
           promptOnStdio: true,
-          signal: common.signal
+          signal: AbortSignal.any([common.signal, ending.signal])
         },
         deps
       );
@@ -29009,7 +29906,6 @@ function startSession(common, spec) {
   return running;
 }
 __name(startSession, "startSession");
-var MODEL_FLAG = /* @__PURE__ */ new Set(["--model"]);
 var SETTLE_MS = 15e3;
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));

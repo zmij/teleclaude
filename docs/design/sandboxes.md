@@ -121,7 +121,8 @@ switchboard decides from the connection:
 A sandbox link can never:
 
 - take a role, except the front desk where its profile allows it (`front-desk: true`, below);
-- hold a topic in the owner's DM, unless the owner opted in (`owner-terminal: true`, below);
+- hold a topic in the owner's DM as its terminal, unless the owner opted in (`owner-terminal:
+  true`, below); its requests to the owner still go to a topic of its own there;
 - attach to another bot, or to sessions outside its profile;
 - send owner-only requests (`OWNER_ONLY_REQUESTS`), whatever the `share.trusted` setting;
 - name files outside what it sent as contents.
@@ -146,7 +147,9 @@ kind of message, but no new rule:
   bot whose front desk faces creators and guests, this keeps the one session that sees all of the
   untrusted input out of the owner's machine.
 - **Requests that need the owner** (a permission the profile lacks, another repository, a chat,
-  more apps, a settings change) go to the owner alone, in their DM, with Allow and Deny. The
+  more apps, a settings change) go to the owner alone, in their DM, with Allow and Deny: in the
+  session's own topic there, made for them when it has none, also without `owner-terminal` (the
+  owner's messages in that topic then go to the front desk, not the sandbox). The
   creator's terminal says the request is waiting for the owner's approval, and is updated when
   the owner decides. Nothing a creator writes or presses decides it.
 - **The owner's own terminal** for a sandbox, opt-in per profile (`owner-terminal: true`): each

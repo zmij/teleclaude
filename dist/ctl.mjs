@@ -25971,6 +25971,7 @@ var RESERVED_COMMANDS = [
   "handoff",
   "role",
   "spawn",
+  "sessions",
   "budget_alert",
   "settings",
   "reload_config",

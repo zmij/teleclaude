@@ -496,8 +496,15 @@ notices go there, never to General. A session's messages to the owner that name 
 its own topic. A detached session's topic gets 🔴, and 🟢 again on reattach; the owner's messages
 there are held (`held_messages`, schema 44, at most 100 per identity, pruned with the message
 retention and with the identity), the first of them gets one short reply saying so, and they are
-delivered when the session attaches again under that identity. A single session makes no topics
-of its own.
+delivered when the session attaches again under that identity. A session's topic the owner
+deleted is made again, under its name, the next time its mark changes while it is attached (a
+rename Telegram refuses as `TOPIC_ID_INVALID` or thread not found). A single session makes no topics
+of its own. Requests from a session that need the owner (permission prompts, a subagent's under
+its parent; a sandbox's requests; confirmations of its admin actions; a managed bot's creation
+link) go to its own topic, never to the owner's active topic or General, and make it under the
+session's name when it has none or was deleted, a single session's and a sandbox's without
+`owner-terminal` too. Only a DM without topics, or a topic that can't be made (logged), leaves
+them where the switchboard's other messages go.
 
 **Every topic the switchboard makes gets a first message.** Telegram clients do not show a topic with
 no message in it, so General (pinned: "Front desk: messages here, and those outside any topic, go
