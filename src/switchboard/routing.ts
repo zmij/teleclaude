@@ -259,6 +259,11 @@ export const BOT_COMMANDS = {
     description: "Read the bot's config again: what took effect, what needs a restart",
     ownerOnly: true,
   },
+  // Not /restart: a session's or a project's command may well be called that.
+  restart_switchboard: {
+    description: "Restart the bot's switchboard; I say so here once it is back",
+    ownerOnly: true,
+  },
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 } as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 
