@@ -505,11 +505,14 @@ to the front desk"), Status and each session's topic get a short first message w
 creates them. A topic's connection dot goes after its name: the clients draw a private-chat topic's
 icon from the first emoji of its name, so a leading mark showed twice.
 
-**A message outside every topic is General's.** Telegram gives a message sent outside the topics
-(from the chat's view of all messages) no thread id, while the person's replies in General carry
-General's. So the switchboard gives such a message General's thread id as it comes in: it is stored,
-routed and answered there, and a dialogue a command opens there (a form) is General's, taking the
-reply to its prompt in General.
+**A message outside every topic is General's,** in a private chat with topics and in a forum group
+alike: it is stored, routed and answered in General, and a dialogue a command opens there (a form) is
+General's, taking the reply to its prompt in General (and a `/cancel` there ends General's dialogue,
+not one open in another topic). Telegram marks the two differently. In a private chat, a message sent
+outside the topics (from the chat's view of all messages) has no thread id, while the person's
+replies in General carry General's, so the switchboard gives such a message General's thread id as it
+comes in. In a forum group, no message in General is a topic message, so every one of them already
+has no thread, which is General's key there.
 
 ### Built in step 4
 
