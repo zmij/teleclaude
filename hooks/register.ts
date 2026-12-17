@@ -4195,13 +4195,21 @@ export const register: Register = (on, options) => {
         description:
           "Restart a teleclaude bot's switchboard and attach this session again (the same as " +
           "/teleclaude restart): after an update, or when the switchboard misbehaves. Only when the " +
-          "person asks.",
+          "person asks. action reload instead reads the bot's config again without a restart (the " +
+          "same as /teleclaude reload) and says what took effect and what still needs a restart; " +
+          "only when the bot's owner asks for it.",
         inputSchema: {
           type: "object",
           properties: {
             bot: {
               type: "string",
               description: "The bot; defaults to the project's bot (see /teleclaude bots).",
+            },
+            action: {
+              type: "string",
+              enum: ["restart", "reload"],
+              description:
+                "restart (default): restart the switchboard. reload: read the config again, no restart.",
             },
           },
         },
@@ -4917,24 +4925,8 @@ export const register: Register = (on, options) => {
         switch (verb) {
           case "restart":
             return { text: await restartBot($, bot) };
-          case "reload": {
-            const result = await ctl($, ["reload"], bot);
-            if (!result.ok || result.reload === undefined) {
-              return { text: failure(result) };
-            }
-            const { applied, restart, unchanged } = result.reload;
-            const lines = [
-              unchanged
-                ? `${bot}'s config is as the switchboard runs it.`
-                : applied.length === 0
-                  ? `Read ${bot}'s config again: nothing took effect without a restart.`
-                  : `Read ${bot}'s config again: ${applied.join(", ")} took effect.`,
-              ...(restart.length === 0
-                ? []
-                : [`Needs a restart (/teleclaude restart ${bot}): ${restart.join("; ")}.`]),
-            ];
-            return { text: lines.join("\n") };
-          }
+          case "reload":
+            return { text: await reloadBot($, bot) };
           case "disconnect":
             return { text: await disconnectBot($, bot) };
           case "resume": {
@@ -10023,6 +10015,14 @@ async function connectionTool(
   if (bot === undefined) {
     return { deny: "teleclaude: no default bot for this project; name one" };
   }
+  const action = (e as unknown as { action?: unknown }).action;
+  if (tool === RESTART_TOOL_NAME && action !== undefined && action !== "restart") {
+    if (action !== "reload") {
+      return { deny: "action must be restart or reload" };
+    }
+    const reloaded = await reloadBot($, bot);
+    return reloaded.startsWith("teleclaude:") ? { deny: reloaded } : { result: reloaded };
+  }
   const text = await runConnectionTool($, tool, bot);
   updateStatus($);
   return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
@@ -10433,6 +10433,29 @@ async function pluginVersion($: EngineInterface): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * /teleclaude reload (and the restart tool's reload action): the bot's config
+ * read again; what took effect, and what needs a restart.
+ */
+async function reloadBot($: EngineInterface, bot: string): Promise<string> {
+  const result = await ctl($, ["reload"], bot);
+  if (!result.ok || result.reload === undefined) {
+    return failure(result);
+  }
+  const { applied, restart, unchanged } = result.reload;
+  const lines = [
+    unchanged
+      ? `${bot}'s config is as the switchboard runs it.`
+      : applied.length === 0
+        ? `Read ${bot}'s config again: nothing took effect without a restart.`
+        : `Read ${bot}'s config again: ${applied.join(", ")} took effect.`,
+    ...(restart.length === 0
+      ? []
+      : [`Needs a restart (/teleclaude restart ${bot}): ${restart.join("; ")}.`]),
+  ];
+  return lines.join("\n");
 }
 
 async function restartBot($: EngineInterface, bot: string): Promise<string> {

@@ -88,6 +88,10 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no switchboard runs):
   asks the running switchboard to stop (the status board notes "Restarting (requested by …)."), or stops it
   by signal if it does not answer, starts a fresh one with the current build and attaches this
   session again, with its project commands and delegation. It works after a plugin reload too.
+  From Telegram, the owner sends
+  [`/restart_switchboard`](command-reference.md#in-telegram-the-bots-own-commands) in their private
+  chat with the bot; the attached sessions' bridges start the new switchboard, and the chat says
+  when it is back.
 - **"cannot start the bridge", or "the bridge for <bot> did not come up; check the toast or the
   switchboard log".** The session's bridge couldn't start; under a service (systemd or launchd) it's
   almost always `node` missing from the service's `PATH`. A session run by the teleclaude runner
@@ -225,7 +229,8 @@ plugin registers it again on the first turn and a few seconds after startup (lin
 
 Either way, you can **ask the session** in plain words: "connect to questodo_bot", "disconnect",
 "restart the bot", "what's the bot's status". The session has tools for these (`connect`,
-`disconnect`, `restart`, `status`) that do exactly what the `/teleclaude` subcommands do.
+`disconnect`, `restart`, `status`) that do exactly what the `/teleclaude` subcommands do; "reload
+the bot's config" is the `restart` tool's `reload` action, `/teleclaude reload`.
 
 ## Transcription
 
