@@ -2586,6 +2586,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       build: { label: buildLabel(build), uptimeMs: now() - startedAt },
       botId: identity.id,
       budgetAlertConfigured: () => budgetAlertConfigured,
+      reloadConfig: () => reloader.reload(),
       settings: {
         describe: () => deps.telegram.describeBot(),
         set: (settings) => deps.telegram.setMySettings(settings),
@@ -5141,6 +5142,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         () => {},
       );
     },
+    removeButtons: (chatId, messageId) => telegram.removeButtons(chatId, messageId),
     prompt: (chatId, threadId, text, placeholder) =>
       formSend(chatId, threadId, { html: escapeHtml(text) }, { placeholder }),
     delete: async (chatId, messageId) => {
@@ -6807,6 +6809,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       widgets.stop();
       welcome.stop();
       guard.stop();
+      // Open forms lose their buttons (a restart forgets them); a slow Telegram doesn't hold the stop.
+      await boundedStop(forms.stop(), FORMS_STOP_MS, (error) =>
+        log(`ending the open forms failed: ${error.message}`),
+      );
       await extensions.stop();
       apps?.stop();
       dialogs.stop();
@@ -6818,6 +6824,26 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await server.close();
     },
   };
+}
+
+/** How long a stopping switchboard waits for its open forms' last edits. */
+export const FORMS_STOP_MS = 5_000;
+
+/** Waits for a step of the stop, at most `ms`; a failure is reported, never thrown. */
+async function boundedStop(
+  step: Promise<void>,
+  ms: number,
+  failed: (error: Error) => void,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  try {
+    await Promise.race([step.catch((error: unknown) => failed(error as Error)), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** A chat's type by its id alone, for a job's run: no message says it. */

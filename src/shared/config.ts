@@ -990,6 +990,7 @@ export const RESERVED_COMMANDS = [
   "spawn",
   "budget_alert",
   "settings",
+  "reload_config",
   "restart_switchboard",
 ] as const;
 

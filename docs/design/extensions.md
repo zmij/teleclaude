@@ -71,10 +71,13 @@ today:
 
 An extension declares **endpoints**: HTTP paths on the bot's listener (`webhooks:`) that outside
 services call, such as GitHub's webhook deliveries. They are declared much like a Mini App's routes:
-a path, a method, a body limit, and the extension's handler. The listener itself (`listen`,
+a path, a method, a body limit, and the extension's handler. An endpoint may also take the paths one
+plain segment under it (`under`; the request's path says which), as the GitHub extension does for
+each App's own hook path. The listener itself (`listen`,
 `base-path`, `health`) stays in the core. Checking a delivery's signature belongs to the extension,
 with the secret in its config section. The GitHub extension keeps today's path,
-`<base-path>/webhooks/github`, so no webhook on GitHub has to change.
+`<base-path>/webhooks/github`, so no webhook on GitHub has to change, and adds each App's
+`<base-path>/webhooks/github/<app>`, verified with that App's own secret.
 
 ### Session tools
 

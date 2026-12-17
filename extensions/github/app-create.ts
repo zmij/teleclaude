@@ -431,6 +431,12 @@ export class AppCreator {
       flow: id,
       mode,
       app: request.name,
+      // The form's choices, as sent (its message keeps only the first text): never a secret.
+      webhook: flow.manifest.hook_attributes !== undefined,
+      purpose: request.presets.join(","),
+      for: request.binding?.kind ?? "bot",
+      owner: request.org === undefined ? "own-account" : "org",
+      repos: request.repos?.length ?? 0,
     });
     if (mode === "manual") {
       void this.#manual(flow);
@@ -800,6 +806,12 @@ export class AppCreator {
   ): Promise<[number, { body: string; headers: Record<string, string> }]> {
     const flow = this.#waiting(query.get("state"), mode);
     if (flow === undefined) {
+      // The same redirect again (the browser retried it, or the page was reloaded) while the
+      // first is being set up or after it: told where it is, not that the link is unknown.
+      const repeat = this.#redirectedBefore(query.get("state"), mode);
+      if (repeat !== undefined) {
+        return repeat;
+      }
       this.#deps.log.warn("github.app_create.bad_state", "a redirect came with an unknown state", {
         mode,
       });
@@ -854,6 +866,57 @@ export class AppCreator {
         [done.status === "failed" ? done.error : "The App couldn't be set up."],
         undefined,
         "error",
+      ),
+    ];
+  }
+
+  /**
+   * A redirect whose flow already took its code (its state is a secret only
+   * GitHub's redirect carries): the page says where that flow is. Undefined
+   * for a state no flow had.
+   */
+  #redirectedBefore(
+    state: string | null,
+    mode: AppMode,
+  ): [number, { body: string; headers: Record<string, string> }] | undefined {
+    if (state === null) {
+      return undefined;
+    }
+    const flow = [...this.#flows.values()].find(
+      (candidate) => candidate.state === state && candidate.mode === mode,
+    );
+    const status = flow?.status.status;
+    if (flow === undefined || (status !== "working" && status !== "created")) {
+      return undefined;
+    }
+    this.#deps.log.info("github.app_create.repeated_redirect", "GitHub's redirect came again", {
+      flow: flow.id,
+      status,
+    });
+    if (flow.status.status === "created") {
+      const app = flow.status.app;
+      return [
+        200,
+        resultPage(
+          this.#botName,
+          `Created ${app.name}`,
+          [
+            `The GitHub App ${app.name} (ID ${app.id}) is created and its key is saved.`,
+            "Install it next; the bot has sent the rest to its owner in Telegram.",
+          ],
+          { text: `Install ${app.name}`, url: app.installLink },
+          "ok",
+        ),
+      ];
+    }
+    return [
+      200,
+      resultPage(
+        this.#botName,
+        "Setting it up",
+        ["The bot got the App from GitHub and is setting it up: the rest comes in Telegram."],
+        undefined,
+        "ok",
       ),
     ];
   }
@@ -1060,6 +1123,10 @@ export class AppCreator {
           "client-id": app.clientId,
           "client-secret-file": tildePath(clientSecretFile),
         }),
+      // Its deliveries are verified with its own secret, whatever the bot-wide one is.
+      ...(webhookSecretFile !== undefined && {
+        "webhook-secret-file": tildePath(webhookSecretFile),
+      }),
     };
     let edit: AddAppResult | undefined;
     let editError: string | undefined;
@@ -1235,12 +1302,18 @@ export class AppCreator {
         ? []
         : [`Its client secret: ${files.clientSecretFile}.`]),
       ...(files.webhookSecretFile === undefined
-        ? []
+        ? // Only when the manifest asked for a webhook (the form's Webhook on): turned off, nothing
+          // is said. The manual mode never sees the secret: GitHub hands it over only to the code's exchange.
+          flow.manifest.hook_attributes === undefined || flow.mode === "manual"
+          ? []
+          : [
+              `The webhook was on in the form, but GitHub's answer has no webhook secret, so the App has no webhook the bot can verify: its events don't reach the bot. To have them, turn its webhook on in the App's settings on GitHub with the URL ${flow.manifest.hook_attributes.url} and a secret, and save that secret in a file only you can read, named in its entry as webhook-secret-file.`,
+            ]
         : [
             files.edit?.webhookSecret === "set"
-              ? `Its webhook secret: ${files.webhookSecretFile}, set as the bot's webhooks.github.secret-file.`
+              ? `Its webhook secret: ${files.webhookSecretFile}, its webhook-secret-file (its deliveries come to its own path), and set as the bot's webhooks.github.secret-file.`
               : files.edit?.webhookSecret === "kept"
-                ? `Its webhook secret: ${files.webhookSecretFile}. The bot's webhooks.github already has a secret: set the App's webhook secret on GitHub to that one, or point secret-file at this file, or its deliveries are refused.`
+                ? `Its webhook secret: ${files.webhookSecretFile}, its webhook-secret-file: its deliveries come to its own path, and the bot verifies them with it.`
                 : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`,
           ]),
       files.edit !== undefined

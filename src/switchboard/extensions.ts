@@ -976,7 +976,14 @@ export class ExtensionHost {
 
   /** The endpoint at a path under the base path, if an extension declared one. */
   endpoint(subPath: string): EndpointDefinition | undefined {
-    return this.#endpoints.get(subPath)?.definition;
+    const exact = this.#endpoints.get(subPath)?.definition;
+    if (exact !== undefined) {
+      return exact;
+    }
+    // One plain segment under an endpoint that takes them (`under`): no dots, slashes or escapes.
+    const match = /^(\/.+)\/([A-Za-z0-9_-]{1,100})$/.exec(subPath);
+    const parent = match?.[1] === undefined ? undefined : this.#endpoints.get(match[1])?.definition;
+    return parent?.under === true ? parent : undefined;
   }
 
   /** An app route type, if an extension registered it. */

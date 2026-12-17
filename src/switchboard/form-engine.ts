@@ -17,6 +17,10 @@
  * (`<prefix>:<form>:<render>:<n>`), so a press on a stale message is told so.
  * Forms live in memory (a restart forgets them), one live form per engine: a
  * new one retires the one before it. For the bot's owner only.
+ *
+ * However a form ends (finished, done, cancelled, replaced, restarting, the
+ * switchboard stopping), its message loses its buttons: an edit without rows
+ * drops them, and where an edit or a delete fails, they are taken off alone.
  */
 
 /**
@@ -191,7 +195,13 @@ export interface FormContext<S> {
 export interface FormPort {
   ownerId: number;
   send(chatId: number, threadId: number | undefined, message: FormMessage): Promise<number>;
+  /** Edits a message; without rows its buttons go (an empty keyboard, not a kept one). */
   edit(chatId: number, messageId: number, message: FormMessage): Promise<void>;
+  /**
+   * Takes the buttons off a message, leaving its text: the fallback when an
+   * edit or a delete of a form's message failed, so nothing stale stays pressable.
+   */
+  removeButtons(chatId: number, messageId: number): Promise<void>;
   /** A ForceReply prompt; its message id. */
   prompt(
     chatId: number,
@@ -305,6 +315,8 @@ interface Live<S> {
   chatId: number;
   threadId: number | undefined;
   messageId?: number | undefined;
+  /** What the form's message shows now (kept when the switchboard stops). */
+  html?: string | undefined;
   promptId?: number | undefined;
   dialog?: number | undefined;
   awaiting?: TypedField<S> | undefined;
@@ -482,6 +494,19 @@ export class FormEngine<S, I> {
     );
   }
 
+  /**
+   * The switchboard stops: the live form ends, its message keeping what it
+   * shows, with a line saying so, and no buttons (a restart forgets forms).
+   */
+  async stop(): Promise<void> {
+    const live = this.#live;
+    if (live === undefined) {
+      return;
+    }
+    const line = `<i>The switchboard stopped, and this form with it: send /${this.#definition.name} for a fresh one.</i>`;
+    await this.#retire(live.html === undefined ? line : `${live.html}\n\n${line}`);
+  }
+
   // ------------------------------------------------------------------ internals
 
   #enqueue(live: Live<S>, step: () => Promise<void>): Promise<void> {
@@ -517,11 +542,60 @@ export class FormEngine<S, I> {
       return;
     }
     this.#close(live);
-    if (live.promptId !== undefined) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {});
-    }
+    await this.#dropPrompt(live);
     if (live.messageId !== undefined) {
-      await this.#port.edit(live.chatId, live.messageId, { html: line }).catch(() => {});
+      await this.#edit(live, live.messageId, { html: line });
+    }
+  }
+
+  /** Deletes the prompt of a typed field, if one is out. */
+  async #dropPrompt(live: Live<S>): Promise<void> {
+    if (live.promptId === undefined) {
+      return;
+    }
+    const prompt = live.promptId;
+    live.promptId = undefined;
+    await this.#port.delete(live.chatId, prompt).catch((error: unknown) => {
+      this.#port.log(
+        `deleting the /${this.#definition.name} form's prompt failed: ${(error as Error).message}`,
+      );
+    });
+  }
+
+  /**
+   * Edits a message of the form; when the edit fails, at least its buttons go
+   * (they would be stale). False when the edit failed.
+   */
+  async #edit(live: Live<S>, messageId: number, message: FormMessage): Promise<boolean> {
+    try {
+      await this.#port.edit(live.chatId, messageId, message);
+      if (messageId === live.messageId) {
+        live.html = message.html;
+      }
+      return true;
+    } catch (error) {
+      if (/message is not modified/i.test((error as Error).message)) {
+        return true;
+      }
+      this.#port.log(
+        `editing the /${this.#definition.name} form failed: ${(error as Error).message}`,
+      );
+      await this.#strip(live.chatId, messageId);
+      return false;
+    }
+  }
+
+  /** Takes the buttons off a message whose edit or delete failed. */
+  async #strip(chatId: number, messageId: number): Promise<void> {
+    try {
+      await this.#port.removeButtons(chatId, messageId);
+    } catch (error) {
+      if (/message is not modified/i.test((error as Error).message)) {
+        return;
+      }
+      this.#port.log(
+        `removing the buttons of the /${this.#definition.name} form failed: ${(error as Error).message}`,
+      );
     }
   }
 
@@ -603,6 +677,7 @@ export class FormEngine<S, I> {
         return;
       case "finish":
         this.#close(live);
+        await this.#dropPrompt(live);
         await this.#update(live, { html: effect.value.html });
         return;
       case "restart":
@@ -621,6 +696,7 @@ export class FormEngine<S, I> {
     asked: { reason: string; html: string; data?: unknown },
   ): Promise<void> {
     this.#close(live);
+    await this.#dropPrompt(live);
     const restart = this.#port.restart;
     if (restart === undefined) {
       await this.#update(live, {
@@ -649,15 +725,11 @@ export class FormEngine<S, I> {
 
   async #ask(live: Live<S>, field: TypedField<S>, error?: string): Promise<void> {
     if (live.messageId !== undefined && live.promptId === undefined) {
-      await this.#port
-        .edit(live.chatId, live.messageId, {
-          html: "<i>The form comes back after your answer below.</i>",
-        })
-        .catch(() => {});
+      await this.#edit(live, live.messageId, {
+        html: "<i>The form comes back after your answer below.</i>",
+      });
     }
-    if (live.promptId !== undefined) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {});
-    }
+    await this.#dropPrompt(live);
     const text = `${error === undefined ? "" : `⚠️ ${error}\n\n`}✍️ ${field.ask}\n\nReply here, or send /cancel to go back to the form.`;
     live.promptId = await this.#port.prompt(
       live.chatId,
@@ -702,13 +774,17 @@ export class FormEngine<S, I> {
       this.#port.endDialog(live.dialog);
       live.dialog = undefined;
     }
-    if (live.promptId !== undefined) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {});
-      live.promptId = undefined;
-    }
+    await this.#dropPrompt(live);
     if (live.messageId !== undefined) {
-      await this.#port.delete(live.chatId, live.messageId).catch(() => {});
+      const old = live.messageId;
       live.messageId = undefined;
+      live.html = undefined;
+      await this.#port.delete(live.chatId, old).catch(async (error: unknown) => {
+        this.#port.log(
+          `deleting the /${this.#definition.name} form's message failed: ${(error as Error).message}`,
+        );
+        await this.#strip(live.chatId, old);
+      });
     }
     live.awaiting = undefined;
     live.note = note;
@@ -751,6 +827,7 @@ export class FormEngine<S, I> {
     }
     if ("done" in outcome) {
       this.#close(live);
+      await this.#dropPrompt(live);
       await this.#update(live, { html: outcome.done });
       return;
     }
@@ -766,20 +843,10 @@ export class FormEngine<S, I> {
   }
 
   async #update(live: Live<S>, message: FormMessage): Promise<void> {
-    if (live.messageId === undefined) {
+    if (live.messageId === undefined || !(await this.#edit(live, live.messageId, message))) {
+      // A new message: the first, or the old one couldn't be edited (its buttons went).
       live.messageId = await this.#port.send(live.chatId, live.threadId, message);
-      return;
-    }
-    try {
-      await this.#port.edit(live.chatId, live.messageId, message);
-    } catch (error) {
-      if (/message is not modified/i.test((error as Error).message)) {
-        return;
-      }
-      this.#port.log(
-        `editing the /${this.#definition.name} form failed: ${(error as Error).message}`,
-      );
-      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
+      live.html = message.html;
     }
   }
 
@@ -882,6 +949,8 @@ export interface AnyFormEngine {
   press(data: string | undefined, fromId: number): { handled: boolean; toast?: string };
   answer(text: string): Promise<void>;
   dialogEnded(id: number, reason: string): Promise<void>;
+  /** The switchboard stops: the live form ends without its buttons. */
+  stop(): Promise<void>;
 }
 
 /**
@@ -909,6 +978,11 @@ export class FormRegistry {
       }
     }
     return { handled: false };
+  }
+
+  /** The switchboard stops: every live form ends, its message without buttons. */
+  async stop(): Promise<void> {
+    await Promise.all([...this.#engines.values()].map((engine) => engine.stop()));
   }
 
   /** The engine whose dialogue this is, by the dialogue's command name. */

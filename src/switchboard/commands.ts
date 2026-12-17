@@ -6,6 +6,7 @@ import {
   type GroupInfo,
   type InfoResult,
   type MySettings,
+  type ReloadResult,
   USAGE_BYS,
   USAGE_RANGES,
   type UsageBy,
@@ -59,6 +60,8 @@ export interface CommandContext {
     /** The config's inline: keywords, when it has any: then queries are answered. */
     keywords?: () => string[];
   };
+  /** Reads the config again and applies what can change live, for /reload_config. */
+  reloadConfig?: () => Promise<ReloadResult>;
 }
 
 /** At most this many groups are looked up for /info. */
@@ -136,10 +139,40 @@ export async function answerCommand(
       return "Send /settings in your private chat with me.";
     case "budget_alert":
       return budgetAlertCommand(args, context.store, context.budgetAlertConfigured?.() ?? false);
+    case "reload_config":
+      return reloadConfigCommand(context.reloadConfig);
     case "restart_switchboard":
       // The switchboard's app answers it in the owner's private chat; anywhere else, this.
       return "Send /restart_switchboard in your private chat with me.";
   }
+}
+
+/**
+ * `/reload_config`: what `/teleclaude reload` does, from Telegram. A config
+ * that doesn't parse is refused with the reason, and the switchboard keeps the
+ * one it has.
+ */
+export async function reloadConfigCommand(
+  reload: (() => Promise<ReloadResult>) | undefined,
+): Promise<string> {
+  if (reload === undefined) {
+    return "This switchboard can't reload its config.";
+  }
+  let outcome: ReloadResult;
+  try {
+    outcome = await reload();
+  } catch (error) {
+    return `Not reloaded, the switchboard keeps the config it has: ${(error as Error).message}`;
+  }
+  const { unchanged, applied, restart } = outcome;
+  return [
+    unchanged
+      ? "The config is as the switchboard runs it."
+      : applied.length === 0
+        ? "Read the config again: nothing took effect without a restart."
+        : `Read the config again: ${applied.join(", ")} took effect.`,
+    ...(restart.length === 0 ? [] : [`Needs a restart of the switchboard: ${restart.join("; ")}.`]),
+  ].join("\n");
 }
 
 /**
@@ -322,6 +355,7 @@ export function helpText(owner: boolean): string {
       "/inline [on [placeholder] | off]: whether people can type @bot in any chat",
       "/budget_alert [on|off]: whether I tell you when a session's usage window fills up",
       "/settings [save]: the settings changed here that override the config; save writes them into it",
+      "/reload_config: read the bot's config again; I say what took effect and what needs a restart",
       "/restart_switchboard: restart my switchboard; I say so once it is back",
     );
   }

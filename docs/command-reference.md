@@ -84,6 +84,7 @@ project file that names one has none of its commands loaded).
 | `/github_app [<name> ...]`         | you            | Create a GitHub App for the bot, through a pre-filled form (the GitHub extension; [GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app))        |
 | `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))                                       |
 | `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                         |
+| `/reload_config`                   | you            | Read the bot's config again, as `/teleclaude reload` does: what took effect, what needs a restart ([Configuration](configuration.md#reloading-the-config))  |
 | `/restart_switchboard`             | you            | Restart the bot's switchboard, as `/teleclaude restart` does; the chat says when it is back                                                                 |
 
 The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
@@ -115,6 +116,13 @@ hence the underscore.)
 that override its config, next to what the config says; `/settings save` asks with a Save button,
 then writes them into the config (a backup first, comments kept) and clears them from the store,
 so the config alone decides. See [Saving runtime settings](configuration.md#saving-runtime-settings).
+
+`/reload_config` reads `config.yaml` and the bot's settings file again and answers in the chat and
+topic it was sent in: that nothing changed, which keys took effect, and which need a restart of the
+switchboard; a config that doesn't parse is refused with the reason, and the switchboard keeps the
+one it has. It is what `/teleclaude reload` does, for an owner with only Telegram (a runner
+session). It isn't `/reload`: Telegram reads the runner's `/reload-plugins` and `/reload-skills` as
+`/reload`, which would then be the switchboard's.
 
 `/restart_switchboard` restarts the switchboard at once, with no second question, as a form's
 restart button does: it answers "Restarting the switchboard…" in the chat and topic it was sent in,

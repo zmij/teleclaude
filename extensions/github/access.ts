@@ -32,6 +32,12 @@ export interface GithubAppConfig {
   clientId?: string;
   /** A file holding its client secret (mode 600), for people's sign-in. */
   clientSecretFile?: string;
+  /**
+   * A file holding its webhook secret (mode 600), which its deliveries are
+   * verified with (`webhook-secret-file`). Without it, `<key>.webhook-secret`
+   * next to its key (`.pem`) is used when there is one, as the creation flow writes it.
+   */
+  webhookSecretFile?: string;
 }
 
 export interface GithubAccessConfig {
@@ -103,7 +109,14 @@ const KEYS = [
 ];
 /** user-auth's own keys, and the older client-id and client-secret-file (read with a warning). */
 const USER_AUTH_KEYS = ["key-file", "actions", "client-id", "client-secret-file"];
-const APP_KEYS = ["name", "app-id", "key", "client-id", "client-secret-file"];
+const APP_KEYS = [
+  "name",
+  "app-id",
+  "key",
+  "client-id",
+  "client-secret-file",
+  "webhook-secret-file",
+];
 /** An App's name in `apps`: lower-case letters, digits and -. */
 const APP_NAME = /^[a-z0-9][a-z0-9-]{0,38}$/;
 /** GitHub client ids: an App's (Iv1./Iv23…) or an OAuth app's (hex). */
@@ -268,7 +281,19 @@ function parseApp(
   }
   const keyFile = resolvePath(key.trim(), `${at}.key`);
   const signIn = parseClient(map, at, resolvePath);
-  return { name, appId, keyFile, ...signIn };
+  const hook = map["webhook-secret-file"];
+  if (hook !== undefined && hook !== null && (typeof hook !== "string" || hook.trim() === "")) {
+    throw new Error(`${at}.webhook-secret-file must be the path of a file`);
+  }
+  return {
+    name,
+    appId,
+    keyFile,
+    ...signIn,
+    ...(typeof hook === "string" && {
+      webhookSecretFile: resolvePath(hook.trim(), `${at}.webhook-secret-file`),
+    }),
+  };
 }
 
 /** An App's client id and secret's file (both or neither), for people's sign-in. */

@@ -1398,6 +1398,7 @@ describe("switchboard with Telegram, store and sessions", () => {
           "spawn",
           "budget_alert",
           "settings",
+          "reload_config",
           "restart_switchboard",
         ],
       },
@@ -1723,7 +1724,8 @@ describe("switchboard with Telegram, store and sessions", () => {
     await runner.request({ type: "runner", sessionId: "a", name: "a", harness: true });
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
-    expect(ownerMenu().slice(-3)).toEqual([
+    expect(ownerMenu().slice(-4)).toEqual([
+      "reload_config",
       "restart_switchboard",
       "reload_plugins",
       "reload_skills",
@@ -10210,6 +10212,95 @@ lines.on("line", async (line) => {
       expect(menu(`chat:${OWNER}`)).toContain("restart_switchboard");
       expect(menu("all_private_chats")).not.toContain("restart_switchboard");
       expect(menu("all_group_chats")).not.toContain("restart_switchboard");
+    });
+  });
+
+  describe("/reload_config", () => {
+    async function restartWith(reloadBotConfig: () => Promise<BotConfig>): Promise<void> {
+      await switchboard.stop();
+      switchboard = await startSwitchboard({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        reloadBotConfig,
+      });
+    }
+    const command = (from: number, text: string): TgMessage => ({
+      ...dm(from, text),
+      entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+    });
+
+    it("reloads the config for the owner and answers in the topic it was sent in", async () => {
+      let next: BotConfig = bot;
+      let reads = 0;
+      await restartWith(async () => {
+        reads += 1;
+        return next;
+      });
+      await telegram.receive(command(OWNER, "/reload_config"));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)).toMatchObject({
+          chatId: OWNER,
+          text: "The config is as the switchboard runs it.",
+        }),
+      );
+      next = { ...bot, quietNotices: !bot.quietNotices };
+      await telegram.receive({
+        ...command(OWNER, "/reload_config"),
+        message_thread_id: 7,
+        is_topic_message: true,
+      });
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)).toEqual({
+          chatId: OWNER,
+          threadId: 7,
+          text:
+            "Read the config again: nothing took effect without a restart.\n" +
+            "Needs a restart of the switchboard: quiet-notices.",
+        }),
+      );
+      expect(reads).toBe(2);
+    });
+
+    it("reports a config that doesn't parse, keeping the running one", async () => {
+      await restartWith(async () => {
+        throw new Error("config.yaml: telegram.test_bot.owner-id must be a number");
+      });
+      await telegram.receive(command(OWNER, "/reload_config"));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)?.text).toBe(
+          "Not reloaded, the switchboard keeps the config it has: the config doesn't load: " +
+            "config.yaml: telegram.test_bot.owner-id must be a number",
+        ),
+      );
+    });
+
+    it("is refused to anyone but the owner, and never reads the config for them", async () => {
+      let reads = 0;
+      await restartWith(async () => {
+        reads += 1;
+        return bot;
+      });
+      store.grant({ id: FRIEND }, "dm");
+      await telegram.receive(command(FRIEND, "/reload_config"));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)).toMatchObject({
+          chatId: FRIEND,
+          text: "Only the bot's owner can use /reload_config.",
+        }),
+      );
+      expect(reads).toBe(0);
+    });
+
+    it("is in the owner's menu only", () => {
+      const menu = (scope: string) => telegram.menus.find((m) => m.scope === scope)?.commands;
+      expect(menu(`chat:${OWNER}`)).toContain("reload_config");
+      expect(menu("all_private_chats")).not.toContain("reload_config");
+      expect(menu("all_group_chats")).not.toContain("reload_config");
     });
   });
 

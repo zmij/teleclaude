@@ -394,9 +394,12 @@ telemetry: # optional: the switchboard's OpenTelemetry files (never sent anywher
 again, through the same parser and checks as at startup. A config that doesn't parse is refused
 with the reason, and the switchboard keeps the one it has. Otherwise what can change live is
 applied, and the answer says which keys were applied and which still need a restart
-(`/teleclaude restart`). A session asked by the owner in plain words ("reload the bot's config")
-does the same through its `restart` tool's `reload` action, with the same answer. Extensions and
-command programs ask for the same through their SDKs
+(`/teleclaude restart`). From Telegram, the owner sends
+[`/reload_config`](command-reference.md#in-telegram-the-bots-own-commands) in their private chat
+with the bot (any topic of it), with the same answer there: the way for a runner session's owner
+with no Claude Code terminal. A session asked by the owner in plain words ("reload the bot's
+config") does the same through its `restart` tool's `reload` action, with the same answer.
+Extensions and command programs ask for the same through their SDKs
 (`bot.reloadConfig()`, `tc.reloadConfig()`).
 
 A reload picks up:
@@ -661,9 +664,9 @@ telegram:
         -1001234567890: true # a group chat id: true (false, as absent, leaves it off)
     webhooks: # optional, config.yaml only (never a settings file); one bot per machine; see docs/watch.md#webhooks
       listen: 127.0.0.1:8470 # optional: default 127.0.0.1:8470; loopback only unless public: true
-      base-path: /tlc # optional: a prefix for every route; GitHub delivers to <base-path>/webhooks/github
+      base-path: /tlc # optional: a prefix for every route; GitHub delivers to <base-path>/webhooks/github, and each of the bot's Apps to its own <base-path>/webhooks/github/<app name>
       github:
-        secret-file: ~/.config/teleclaude/secrets/github-webhook # the webhook secret (chmod 600), or secret: "…" inline
+        secret-file: ~/.config/teleclaude/secrets/github-webhook # the webhook secret of the shared path (chmod 600), or secret: "…" inline; an App's own path takes its webhook-secret-file instead
 ```
 
 ### Mini Apps and GitHub routes
@@ -691,6 +694,7 @@ telegram:
             key: ~/.config/teleclaude/my-app.pem # its private key, chmod 600; the extension mints installation tokens itself
             client-id: Iv23li0123456789abcd # optional, with client-secret-file: people may sign in through this App (user-auth)
             client-secret-file: ~/.config/teleclaude/my-app-secret # chmod 600
+            webhook-secret-file: ~/.config/teleclaude/my-app.webhook-secret # optional: its webhook secret (chmod 600), which deliveries on its own path, <base-path>/webhooks/github/my-app, are verified with; default <key without .pem>.webhook-secret beside its key, when there is one
         token-file: ~/.config/teleclaude/github-token # a token of your own, for a bot without Apps (or where none is installed): one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/program, args...] (no shell); sessions get it as it is
         token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
         repos: [owner/repo] # optional: the only repositories apps may read and sessions get tokens for (default none)
@@ -709,8 +713,19 @@ Creating an App from teleclaude (`/github_app`, the `github_app_create` tool or
 `teleclaude github-app create`; see [the GitHub extension](../extensions/github/README.md#creating-an-app))
 adds its entry to `apps` itself: it edits `config.yaml` as a YAML document, keeping its comments,
 after writing a backup next to it (`config.yaml.bak-<YYYYMMDD-HHMMSS>`); if the result wouldn't load,
-nothing is written, or the backup goes back. It may also set `webhooks.github.secret-file` to the
-App's webhook secret, when the bot has `webhooks:` without one. Restart the switchboard to load it.
+nothing is written, or the backup goes back. The App's webhook goes to its own path,
+`<base-path>/webhooks/github/<name>`, and its entry gets `webhook-secret-file`, the file GitHub's
+webhook secret was written to: deliveries on that path are verified with it alone. It may also set
+`webhooks.github.secret-file` to that file, when the bot has `webhooks:` without one. The reload
+loads it, or a restart of the switchboard.
+
+The shared path, `<base-path>/webhooks/github`, takes only the bot-wide `webhooks.github` secret:
+repository and organisation webhooks, and Apps made before Apps had paths of their own, whose hook
+is still there. To move such an App to its own path, change its webhook URL in its settings on
+GitHub to `<public-url>/webhooks/github/<name>` (its `name` in `apps`); the secret it already has
+is used when it sits beside its key as `<key without .pem>.webhook-secret`, where the creation
+flow put it, or in the file `webhook-secret-file` names. A path naming no App of the bot's is
+refused.
 
 There is no top-level `github:`: a config that has one is refused, with an error pointing to
 `extensions.github.apps`. `client-id` and `client-secret-file` written under `user-auth` (the older

@@ -48,6 +48,8 @@ export interface AppEntry {
   key: string;
   "client-id"?: string;
   "client-secret-file"?: string;
+  /** Its own webhook secret's file: its deliveries are verified with it. */
+  "webhook-secret-file"?: string;
 }
 
 export interface AddAppInput {
@@ -57,8 +59,9 @@ export interface AddAppInput {
   section: readonly [string, string];
   entry: AppEntry;
   /**
-   * The file holding the App's webhook secret: set as the bot's
-   * `webhooks.github.secret-file` when the bot has `webhooks:` without one.
+   * The file holding the App's webhook secret (also the entry's own
+   * `webhook-secret-file`): set as the bot's `webhooks.github.secret-file` too
+   * when the bot has `webhooks:` without one.
    */
   webhookSecretFile?: string;
   now?: () => number;

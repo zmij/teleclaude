@@ -149,18 +149,25 @@ describe("AppCreator", () => {
     expect(form.status).toBe(200);
     expect(form.body).toContain(`action="https://github.com/settings/apps/new?state=${state}"`);
     expect(form.body).toContain(`https://example.com/tlc${CREATED_APP_PATH}`);
-    expect(form.body).toContain("https://example.com/tlc/webhooks/github");
+    expect(form.body).toContain("https://example.com/tlc/webhooks/github/slave");
     expect(form.body).toContain("<title>Family &lt;Bot&gt; - GitHub</title>");
 
     const back = endpoint(app, CREATED_APP_PATH);
     expect((await back({ state: "wrong", code: "the-code" })).status).toBe(400);
     expect(github.requests).toEqual([]);
-    const done = await back({ state, code: "the-code" });
+    const first = back({ state, code: "the-code" });
+    // The same redirect again while the first is set up (a browser's retry): told so, not refused.
+    const meanwhile = await back({ state, code: "the-code" });
+    expect(meanwhile.status).toBe(200);
+    expect(meanwhile.body).toContain("Setting it up");
+    const done = await first;
     expect(done.status).toBe(200);
     expect(done.body).not.toContain("PRIVATE KEY");
     expect(done.body).toContain("Family &lt;Bot&gt; - GitHub");
-    // Used once: the same redirect again is refused, and GitHub isn't asked again.
-    expect((await back({ state, code: "the-code" })).status).toBe(400);
+    // Used once: the same redirect again is told the App is created, and GitHub isn't asked again.
+    const again = await back({ state, code: "the-code" });
+    expect(again.status).toBe(200);
+    expect(again.body).toContain("Created slave");
     expect(github.requests).toHaveLength(1);
 
     const keys = path.join(dir, "keys");
@@ -176,7 +183,13 @@ describe("AppCreator", () => {
     expect(await readFile(path.join(keys, "slave.client-secret"), "utf8")).toBe(CLIENT_SECRET);
     const config = parse(await readFile(configFile, "utf8"));
     expect(config.telegram.alpha_bot.extensions.github.apps).toEqual([
-      { name: "slave", "app-id": 42, key },
+      {
+        name: "slave",
+        "app-id": 42,
+        key,
+        // Its own secret: its deliveries are verified with it, whatever the bot-wide one is.
+        "webhook-secret-file": path.join(keys, "slave.webhook-secret"),
+      },
     ]);
     expect(await readFile(configFile, "utf8")).toContain("# hand-written");
 
@@ -224,6 +237,93 @@ describe("AppCreator", () => {
       .apps[0];
     expect(entry["client-id"]).toBe("Iv23liFAKEFAKE");
     expect(entry["client-secret-file"]).toBe(path.join(dir, "keys", "slave.client-secret"));
+  });
+
+  it("gives a second App its own webhook secret's file, keeping the bot-wide one", async () => {
+    await writeFile(
+      configFile,
+      `${CONFIG}    webhooks:\n      github:\n        secret-file: /first.webhook-secret\n`,
+      { mode: 0o600 },
+    );
+    const github = fakeGithub({ "POST /app-manifests/c/conversions": conversion });
+    const app = make(github, { publicUrl: "https://example.com/tlc" });
+    const started = await app.start({ name: "second", presets: ["sessions"] });
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    // Its hook is its own path, not the shared one the first App's has.
+    const form = await endpoint(app, NEW_APP_PATH)({ state });
+    expect(form.body).toContain("https://example.com/tlc/webhooks/github/second");
+    expect((await endpoint(app, CREATED_APP_PATH)({ state, code: "c" })).status).toBe(200);
+    const bot = parse(await readFile(configFile, "utf8")).telegram.alpha_bot;
+    expect(bot.webhooks.github["secret-file"]).toBe("/first.webhook-secret");
+    expect(bot.extensions.github.apps[0]["webhook-secret-file"]).toBe(
+      path.join(dir, "keys", "slave.webhook-secret"),
+    );
+    expect(told.at(-1)?.text).toContain("its deliveries come to its own path");
+    expect(everythingSaid()).not.toContain(WEBHOOK_SECRET);
+  });
+
+  it("says so when GitHub's answer has no webhook secret though the webhook was on", async () => {
+    const { webhook_secret: _none, ...rest } = (await conversion().json()) as Record<
+      string,
+      unknown
+    >;
+    const github = fakeGithub({
+      "POST /app-manifests/c/conversions": () => Response.json(rest, { status: 201 }),
+    });
+    const app = make(github, { publicUrl: "https://example.com/tlc" });
+    const started = await app.start({ name: "slave", presets: ["sessions"] });
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
+    expect(existsSync(path.join(dir, "keys", "slave.webhook-secret"))).toBe(false);
+    const entry = parse(await readFile(configFile, "utf8")).telegram.alpha_bot.extensions.github
+      .apps[0];
+    expect(entry["webhook-secret-file"]).toBeUndefined();
+    expect(told.at(-1)?.text).toContain("GitHub's answer has no webhook secret");
+  });
+
+  it("says nothing of a webhook the owner turned off, and logs the form's choices", async () => {
+    const { webhook_secret: _none, ...rest } = (await conversion().json()) as Record<
+      string,
+      unknown
+    >;
+    const github = fakeGithub({
+      "POST /app-manifests/c/conversions": () => Response.json(rest, { status: 201 }),
+    });
+    const logged: { event: string; attributes?: unknown }[] = [];
+    const noop = () => undefined;
+    const app = make(github, {
+      publicUrl: "https://example.com/tlc",
+      log: {
+        debug: noop,
+        info: (event, _message, attributes) => logged.push({ event, attributes }),
+        warn: noop,
+      },
+    });
+    const started = await app.start({
+      name: "slave",
+      presets: ["sessions", "sign-in"],
+      webhook: false,
+      org: "some-org",
+      binding: { kind: "role", role: "coder" },
+      repos: ["zmij/one", "other/two"],
+    });
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    const form = await endpoint(app, NEW_APP_PATH)({ state });
+    expect(form.body).not.toContain("/webhooks/github");
+    await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
+    expect(told.at(-1)?.text).not.toContain("webhook");
+    expect(logged.find((entry) => entry.event === "github.app_create.started")?.attributes).toEqual(
+      {
+        flow: started.flow,
+        mode: "exposed",
+        app: "slave",
+        webhook: false,
+        purpose: "sessions,sign-in",
+        for: "role",
+        owner: "org",
+        repos: 2,
+      },
+    );
   });
 
   it("never overwrites a key file: a taken name gets the App's id", async () => {

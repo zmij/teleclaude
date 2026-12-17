@@ -178,7 +178,11 @@ One progress message, edited as the flow goes:
 7. **Checked,** read-only: the App, its installations and the repositories it reaches.
 
 Every step that fails says what failed and what is left for the owner to do by hand. The form can
-be opened again from the progress message, with the values it had.
+be opened again from the progress message, with the values it had. Once nothing is left (installed
+on every repository picked, every check passed, loaded without a restart), the form ends by
+itself: the message keeps the summary and loses its buttons. However else a form ends (Close,
+Cancel, a newer form, the switchboard stopping), its buttons go too; where Telegram refuses the
+edit, they are taken off alone.
 
 ## Tools and CLI
 
@@ -229,8 +233,9 @@ more than the App's name, id, key path and install link.
   `GET /installation/repositories`) against those asked for, and, when it loaded live, that the bot
   mints a session token with it. They run after creation, on each installation webhook event and
   when Done is pressed. Nothing in them writes.
-- **The installation webhook** only reaches the bot when the delivery is signed with the bot's
-  webhook secret; a new App's own secret is loaded with the reload. Done works either way.
+- **The installation webhook** comes to the App's own path, `<base-path>/webhooks/github/<name>`
+  (its hook URL in the manifest), and is verified with the App's own secret (`webhook-secret-file`
+  in its entry), loaded with the reload. Done works either way.
 
 ## Open questions
 

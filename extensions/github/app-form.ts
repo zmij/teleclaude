@@ -27,6 +27,7 @@ import {
   APP_MODES,
   type AppCreator,
   type AppMode,
+  type CreatedSummary,
   CreateRefusal,
   type FlowState,
   type Started,
@@ -843,52 +844,9 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
         };
       case "created": {
         const app = status.app;
-        const install = app.install;
-        // A restart only when the config was written and a reload didn't load it.
-        const needsRestart = app.configWritten && app.loaded?.live !== true;
-        // The read-only checks, once they ran; else what is known of the installation.
-        const installLines =
-          install?.checks !== undefined
-            ? [
-                "<b>Checks</b>",
-                ...install.checks.map((check) => `${check.ok ? "✅" : "❌"} ${esc(check.line)}`),
-              ]
-            : install === undefined
-              ? [
-                  app.repos.length === 0
-                    ? "📦 Install it on the repositories its sessions work on, then press Done."
-                    : `📦 Install it: GitHub's page has ${app.unselected.length === app.repos.length ? "the account" : "the repositories"} picked${app.unselected.length > 0 && app.unselected.length < app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")} yourself` : app.unselected.length === app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")}` : ""}. Then press Done.`,
-                ]
-              : [
-                  install.installations.length === 0
-                    ? "📦 Not installed yet."
-                    : `✅ Installed on ${install.installations
-                        .map(
-                          (seen) =>
-                            `${code(seen.account)} (${seen.repos === "all" ? "all its repositories" : seen.repos.map((repo) => code(repo)).join(", ") || "no repositories"})`,
-                        )
-                        .join(", ")}.`,
-                  ...(install.missing.length === 0
-                    ? []
-                    : [`Not on: ${install.missing.map((repo) => code(repo)).join(", ")}.`]),
-                ];
+        const needsRestart = restartNeeded(app);
         return {
-          html: [
-            head(`Created ${name}`),
-            "",
-            ...app.lines.map((line) => esc(line)),
-            "",
-            ...installLines,
-            ...(state.installError === undefined
-              ? []
-              : [`⚠️ Couldn't check the installation: ${esc(state.installError)}`]),
-            ...(needsRestart
-              ? [
-                  "",
-                  `🔄 Restart the switchboard to load it${app.loaded?.error !== undefined ? ` (the config couldn't be reloaded: ${esc(app.loaded.error)})` : app.loaded !== undefined && app.loaded.restart.length > 0 ? ` (${esc(app.loaded.restart.join("; "))})` : ""}.`,
-                ]
-              : []),
-          ].join("\n"),
+          html: createdHtml(state, app),
           rows: [
             [
               { text: "📦 Install on GitHub", url: app.installLink },
@@ -1112,15 +1070,89 @@ export function requestOf(state: AppFormState): Parameters<AppCreator["start"]>[
   };
 }
 
+/** Whether a created App still needs a restart: the config was written and a reload didn't load it. */
+function restartNeeded(app: CreatedSummary): boolean {
+  return app.configWritten && app.loaded?.live !== true;
+}
+
+/** The created App as the form shows it: what was done, the installation and its checks. */
+function createdHtml(state: AppFormState, app: CreatedSummary): string {
+  const install = app.install;
+  // The read-only checks, once they ran; else what is known of the installation.
+  const installLines =
+    install?.checks !== undefined
+      ? [
+          "<b>Checks</b>",
+          ...install.checks.map((check) => `${check.ok ? "✅" : "❌"} ${esc(check.line)}`),
+        ]
+      : install === undefined
+        ? [
+            app.repos.length === 0
+              ? "📦 Install it on the repositories its sessions work on, then press Done."
+              : `📦 Install it: GitHub's page has ${app.unselected.length === app.repos.length ? "the account" : "the repositories"} picked${app.unselected.length > 0 && app.unselected.length < app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")} yourself` : app.unselected.length === app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")}` : ""}. Then press Done.`,
+          ]
+        : [
+            install.installations.length === 0
+              ? "📦 Not installed yet."
+              : `✅ Installed on ${install.installations
+                  .map(
+                    (seen) =>
+                      `${code(seen.account)} (${seen.repos === "all" ? "all its repositories" : seen.repos.map((repo) => code(repo)).join(", ") || "no repositories"})`,
+                  )
+                  .join(", ")}.`,
+            ...(install.missing.length === 0
+              ? []
+              : [`Not on: ${install.missing.map((repo) => code(repo)).join(", ")}.`]),
+          ];
+  return [
+    head(`Created ${code(state.name ?? "")}`),
+    "",
+    ...app.lines.map((line) => esc(line)),
+    "",
+    ...installLines,
+    ...(state.installError === undefined
+      ? []
+      : [`⚠️ Couldn't check the installation: ${esc(state.installError)}`]),
+    ...(restartNeeded(app)
+      ? [
+          "",
+          `🔄 Restart the switchboard to load it${app.loaded?.error !== undefined ? ` (the config couldn't be reloaded: ${esc(app.loaded.error)})` : app.loaded !== undefined && app.loaded.restart.length > 0 ? ` (${esc(app.loaded.restart.join("; "))})` : ""}.`,
+        ]
+      : []),
+  ].join("\n");
+}
+
+/**
+ * Whether a created App needs nothing more from the form: installed on what
+ * was asked, every check passed, and loaded without a restart. Its buttons
+ * (Install, Done, Close) would only be stale then.
+ */
+export function createdComplete(state: AppFormState, app: CreatedSummary): boolean {
+  const install = app.install;
+  return (
+    !restartNeeded(app) &&
+    state.installError === undefined &&
+    install?.checks !== undefined &&
+    install.installations.length > 0 &&
+    install.missing.length === 0 &&
+    install.checks.every((check) => check.ok)
+  );
+}
+
 /**
  * The flow's watcher: each change redraws the progress, and a flow that
  * ended without an App (the timeout) brings the form back with the name
- * marked, since GitHub may have refused it.
+ * marked, since GitHub may have refused it. A created App that needs
+ * nothing more ends the form: its message keeps the summary, without buttons.
  */
 function watcher(live: FormLive<AppFormState>): (state: FlowState) => boolean {
   return (flowState) =>
     live.update((ctx) => {
       ctx.state.flowState = flowState;
+      if (flowState.status === "created" && createdComplete(ctx.state, flowState.app)) {
+        ctx.finish(createdHtml(ctx.state, flowState.app));
+        return;
+      }
       if (flowState.status === "expired") {
         const s = ctx.state;
         s.nameState = {

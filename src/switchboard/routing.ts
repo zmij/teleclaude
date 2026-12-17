@@ -250,6 +250,11 @@ export const BOT_COMMANDS = {
       "Runtime settings over the config: /settings, /settings save to write them into it",
     ownerOnly: true,
   },
+  // Not /reload: Telegram reads `/reload-plugins` (a runner's) as /reload.
+  reload_config: {
+    description: "Read the bot's config again: what took effect, what needs a restart",
+    ownerOnly: true,
+  },
   // Not /restart: a session's or a project's command may well be called that.
   restart_switchboard: {
     description: "Restart the bot's switchboard; I say so here once it is back",
