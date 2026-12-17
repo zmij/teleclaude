@@ -10184,6 +10184,109 @@ function parseSandboxes(creatorsValue, sandboxesValue, where, ownerId, help) {
 }
 __name(parseSandboxes, "parseSandboxes");
 
+// src/shared/schedule.ts
+var ScheduleError = class extends Error {
+  static {
+    __name(this, "ScheduleError");
+  }
+};
+var MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+var WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+var MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+var FIELDS = [
+  { name: "minute", min: 0, max: 59 },
+  { name: "hour", min: 0, max: 23 },
+  { name: "day of the month", min: 1, max: 31 },
+  { name: "month", min: 1, max: 12, names: MONTHS },
+  // 7 is Sunday too.
+  { name: "day of the week", min: 0, max: 7, names: WEEKDAYS }
+];
+function numberOf(text4, field) {
+  const named = field.names?.indexOf(text4.toLowerCase()) ?? -1;
+  const value2 = named >= 0 ? named + field.min : /^\d{1,2}$/.test(text4) ? Number(text4) : Number.NaN;
+  if (!(value2 >= field.min && value2 <= field.max)) {
+    throw new ScheduleError(
+      `the ${field.name} field takes ${field.min} to ${field.max}, not "${text4}"`
+    );
+  }
+  return value2;
+}
+__name(numberOf, "numberOf");
+function parseField(text4, field) {
+  const values = /* @__PURE__ */ new Set();
+  for (const part of text4.split(",")) {
+    const [range, step, ...extra] = part.split("/");
+    if (range === void 0 || range === "" || extra.length > 0) {
+      throw new ScheduleError(`the ${field.name} field can't be read: "${text4}"`);
+    }
+    const every = step === void 0 ? 1 : /^\d{1,2}$/.test(step) ? Number(step) : 0;
+    if (every < 1) {
+      throw new ScheduleError(`the ${field.name} field's step must be 1 or more, not "${step}"`);
+    }
+    let from;
+    let to;
+    if (range === "*") {
+      from = field.min;
+      to = field.max;
+    } else {
+      const [first, last, ...more] = range.split("-");
+      if (more.length > 0) {
+        throw new ScheduleError(`the ${field.name} field can't be read: "${text4}"`);
+      }
+      from = numberOf(first, field);
+      to = last !== void 0 ? numberOf(last, field) : step !== void 0 ? field.max : from;
+      if (to < from) {
+        throw new ScheduleError(`the ${field.name} field's range goes backwards: "${range}"`);
+      }
+    }
+    for (let value2 = from; value2 <= to; value2 += every) {
+      values.add(value2);
+    }
+  }
+  return values;
+}
+__name(parseField, "parseField");
+function parseSchedule(text4, timezone) {
+  const fields = text4.trim().split(/\s+/);
+  if (fields.length !== FIELDS.length) {
+    throw new ScheduleError(
+      `"${text4}" must have five fields: minute, hour, day of the month, month, day of the week`
+    );
+  }
+  if (timezone !== void 0) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    } catch {
+      throw new ScheduleError(`"${timezone}" is not a time zone such as Europe/Paris or UTC`);
+    }
+  }
+  const [minutes, hours, days, months, weekdays] = fields.map(
+    (field, index) => parseField(field, FIELDS[index])
+  );
+  if (weekdays.delete(7)) {
+    weekdays.add(0);
+  }
+  const anyDay = fields[2]?.startsWith("*") === true;
+  const anyWeekday = fields[4]?.startsWith("*") === true;
+  if (anyWeekday) {
+    const first = Math.min(...days);
+    if ([...months].every((month) => MONTH_DAYS[month - 1] < first)) {
+      throw new ScheduleError(`"${text4}" names a day that never comes`);
+    }
+  }
+  return {
+    text: fields.join(" "),
+    ...timezone !== void 0 && { timezone },
+    minutes,
+    hours,
+    days,
+    months,
+    weekdays,
+    eitherDay: !anyDay && !anyWeekday
+  };
+}
+__name(parseSchedule, "parseSchedule");
+
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
   "os",
@@ -10709,6 +10812,7 @@ var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
 var DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1e3;
+var JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 var RESERVED_COMMANDS = [
   "help",
@@ -10916,6 +11020,7 @@ function parseConfigBody(text4, source, managed, options) {
             "apps",
             "github",
             "inline",
+            "jobs",
             "runner",
             "share",
             "creators",
@@ -11032,6 +11137,7 @@ function parseConfigBody(text4, source, managed, options) {
         const usageRetentionMs = bot["usage-retention"] === "forever" ? void 0 : bot["usage-retention"] === void 0 ? DEFAULT_USAGE_RETENTION_MS : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
         const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
         const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
+        const jobs = bot.jobs === void 0 || bot.jobs === null ? void 0 : parseJobs(bot.jobs, `${where}.jobs`, baseOf("jobs"));
         for (const handler of inline2?.handlers.values() ?? []) {
           if (handler.type === "command" && commands.get(handler.command)?.code === void 0) {
             throw new ConfigError(
@@ -11139,6 +11245,7 @@ function parseConfigBody(text4, source, managed, options) {
             return all === void 0 ? {} : { extensions: all };
           })(),
           ...inline2 !== void 0 && { inline: inline2 },
+          ...jobs !== void 0 && { jobs },
           ...share !== void 0 && { share },
           ...sandboxes !== void 0 && { sandboxes },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
@@ -11398,6 +11505,53 @@ function parseCodeCommand(map2, at, baseDir) {
   };
 }
 __name(parseCodeCommand, "parseCodeCommand");
+function parseJobs(value2, where, baseDir) {
+  const jobs = /* @__PURE__ */ new Map();
+  for (const [name, entry] of Object.entries(expectMap2(value2, where))) {
+    const at = `${where}.${name}`;
+    if (!JOB_NAME.test(name)) {
+      throw new ConfigError(
+        `${at}: a job's name is 1 to 32 lowercase letters, digits and dashes, starting with a letter or digit`
+      );
+    }
+    const map2 = expectMap2(entry, at);
+    rejectUnknownKeys(map2, ["schedule", "timezone", "chat", "thread", "handler", "limits"], at);
+    if (typeof map2.schedule !== "string") {
+      throw new ConfigError(`${at}.schedule is required: a cron expression such as "0 9 * * *"`);
+    }
+    if (map2.timezone !== void 0 && typeof map2.timezone !== "string") {
+      throw new ConfigError(`${at}.timezone must be a time zone such as Europe/Paris`);
+    }
+    let schedule;
+    try {
+      schedule = parseSchedule(map2.schedule, map2.timezone);
+    } catch (error) {
+      throw new ConfigError(`${at}.schedule: ${error.message}`);
+    }
+    const { chat, thread } = map2;
+    if (chat !== void 0 && (!Number.isSafeInteger(chat) || chat === 0)) {
+      throw new ConfigError(`${at}.chat must be a chat's numeric id`);
+    }
+    if (thread !== void 0 && (!Number.isSafeInteger(thread) || thread <= 0)) {
+      throw new ConfigError(`${at}.thread must be a topic's numeric id`);
+    }
+    if (thread !== void 0 && chat === void 0) {
+      throw new ConfigError(`${at}.thread needs chat: the chat the topic is in`);
+    }
+    if (map2.limits !== void 0 && expectMap2(map2.limits, `${at}.limits`).rate !== void 0) {
+      throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
+    }
+    const code2 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
+    jobs.set(name, {
+      schedule,
+      ...chat !== void 0 && { chatId: chat },
+      ...thread !== void 0 && { threadId: thread },
+      code: { ...code2, access: "owner" }
+    });
+  }
+  return jobs;
+}
+__name(parseJobs, "parseJobs");
 function checkDialogMode(value2, at) {
   if (value2 === void 0) {
     return void 0;

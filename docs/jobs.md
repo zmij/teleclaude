@@ -1,0 +1,111 @@
+# Scheduled jobs
+
+A job is a program of yours that the switchboard runs on a schedule: an hourly sticker, a morning
+digest, a reminder. It is written like a [command handled by code](commands.md), with the same
+SDK, and it costs no model tokens. It needs no session, and it survives restarts, because it lives in the
+bot's config.
+
+```yaml
+telegram:
+  my_bot:
+    jobs:
+      morning: # its name: lowercase letters, digits and dashes
+        schedule: "0 9 * * mon-fri" # cron: minute, hour, day of the month, month, day of the week
+        timezone: Europe/Paris # optional; default the machine's
+        chat: -1001234567890 # optional: where it posts; default your private chat
+        thread: 12 # optional: the forum topic in that chat
+        handler: { type: code, dir: ~/bots/morning, run: main.mjs }
+        limits: { timeout: 60s, storage-bytes: 5MiB } # optional, as for commands; these are the defaults
+```
+
+```js
+// ~/bots/morning/main.mjs
+const { run } = await import(process.env.TELECLAUDE_SDK);
+
+await run({
+  job: async (tc) => {
+    const day = await tc.storage.incr("days");
+    await tc.send(`Good morning. Day ${day.value}.`);
+  },
+});
+```
+
+Restart the switchboard (`/teleclaude restart`) after changing `jobs:`. A change to the program
+itself applies at its next run.
+
+## The schedule
+
+Five fields, as in cron: `*`, numbers, lists (`0,30`), ranges (`9-17`), steps (`*/15`), and English
+names for months and weekdays (`jan`, `mon-fri`). Sunday is 0 or 7. With both the day of the month
+and the weekday given, either one matching is enough, as in cron.
+
+| Schedule            | When                                         |
+| ------------------- | -------------------------------------------- |
+| `7 * * * *`         | every hour, at seven minutes past            |
+| `7 9-22 * * *`      | the same, from 9:07 to 22:07: quiet at night |
+| `*/15 9-17 * * 1-5` | every quarter of an hour in working hours    |
+| `0 9 1 * *`         | at 9:00 on the first of the month            |
+
+- **On time or not at all.** A job starts at the beginning of its minute. One that was due while
+  the switchboard was down, or the machine asleep, is skipped, never made up for later. A restart
+  within the job's own minute loses nothing: the job runs as soon as the switchboard is back, once.
+- **One at a time.** When a job's last run still goes, its turn is skipped.
+- **Summer time.** The schedule follows the time zone's clock: a time the clock skips has no run
+  that day, and one it repeats has two.
+
+## Keeping the switchboard up
+
+The switchboard usually exits once no session has been connected for a while (15 minutes). With
+jobs configured it stays up, so they run with no session attached.
+
+It doesn't start by itself after a reboot, though: the first session that connects starts it. To
+have jobs back after one, run a session [as a service](running-as-a-service.md), which starts at
+login (on Linux also at boot, with lingering on).
+
+## What a job may do
+
+`send`, `edit`, `react`, `media`, `delete`, `history`, `stickers`, `chatAction`, `storage` and
+`log`, as a command does ([the SDK](commands.md)), in the job's own chat, and
+`tc.owner.send` to you. `tc.invocation.job` has its `name` and `scheduled`, the minute it was due.
+
+No person started the run, so it has no buttons (but links can go in the text), prompts,
+dialogues or ephemeral messages. It can't push to a model yet, nor restart the switchboard.
+
+- **The chat is your choice.** teleclaude posts where the config says, as often as it says. People
+  in a group didn't ask for it: mind how often it notifies them.
+- **The program runs as you**, with your rights, like a command's handler.
+- **When it fails** (an error, or its timeout), the bot tells you once, and not again until a run
+  went well. Every failure is in the switchboard's log.
+- **Storage and files** are the job's own (`tc.storage`, `tc.invocation.stateDir`), kept across
+  runs.
+
+## Example: a random sticker every hour
+
+It replies to one message. If that message is deleted, the sticker goes out without the reply
+link, its result says why (`replyFallback`), and the job mentions the person under the sticker
+instead.
+
+```js
+const { run } = await import(process.env.TELECLAUDE_SDK);
+
+const PACK = "cats"; // a set this bot made, by its short name
+const REPLY_TO = 528;
+const PERSON = "@someone";
+
+await run({
+  job: async (tc) => {
+    const { set } = await tc.stickers({ kind: "pack", op: "info", name: PACK });
+    const { position } = set.stickers[Math.floor(Math.random() * set.stickers.length)];
+    const sent = await tc.stickers({
+      kind: "pack",
+      op: "send",
+      name: PACK,
+      position,
+      reply: REPLY_TO,
+    });
+    if (sent.replyFallback !== undefined) {
+      await tc.send(PERSON, { reply: sent.messageId });
+    }
+  },
+});
+```

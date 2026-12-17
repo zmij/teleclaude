@@ -28308,6 +28308,139 @@ function sandboxSessionName(profile, creator) {
 }
 __name(sandboxSessionName, "sandboxSessionName");
 
+// src/shared/schedule.ts
+var ScheduleError = class extends Error {
+  static {
+    __name(this, "ScheduleError");
+  }
+};
+var MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+var WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+var MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+var FIELDS = [
+  { name: "minute", min: 0, max: 59 },
+  { name: "hour", min: 0, max: 23 },
+  { name: "day of the month", min: 1, max: 31 },
+  { name: "month", min: 1, max: 12, names: MONTHS },
+  // 7 is Sunday too.
+  { name: "day of the week", min: 0, max: 7, names: WEEKDAYS }
+];
+function numberOf(text8, field2) {
+  const named3 = field2.names?.indexOf(text8.toLowerCase()) ?? -1;
+  const value = named3 >= 0 ? named3 + field2.min : /^\d{1,2}$/.test(text8) ? Number(text8) : Number.NaN;
+  if (!(value >= field2.min && value <= field2.max)) {
+    throw new ScheduleError(
+      `the ${field2.name} field takes ${field2.min} to ${field2.max}, not "${text8}"`
+    );
+  }
+  return value;
+}
+__name(numberOf, "numberOf");
+function parseField(text8, field2) {
+  const values2 = /* @__PURE__ */ new Set();
+  for (const part2 of text8.split(",")) {
+    const [range, step, ...extra] = part2.split("/");
+    if (range === void 0 || range === "" || extra.length > 0) {
+      throw new ScheduleError(`the ${field2.name} field can't be read: "${text8}"`);
+    }
+    const every = step === void 0 ? 1 : /^\d{1,2}$/.test(step) ? Number(step) : 0;
+    if (every < 1) {
+      throw new ScheduleError(`the ${field2.name} field's step must be 1 or more, not "${step}"`);
+    }
+    let from;
+    let to;
+    if (range === "*") {
+      from = field2.min;
+      to = field2.max;
+    } else {
+      const [first, last, ...more] = range.split("-");
+      if (more.length > 0) {
+        throw new ScheduleError(`the ${field2.name} field can't be read: "${text8}"`);
+      }
+      from = numberOf(first, field2);
+      to = last !== void 0 ? numberOf(last, field2) : step !== void 0 ? field2.max : from;
+      if (to < from) {
+        throw new ScheduleError(`the ${field2.name} field's range goes backwards: "${range}"`);
+      }
+    }
+    for (let value = from; value <= to; value += every) {
+      values2.add(value);
+    }
+  }
+  return values2;
+}
+__name(parseField, "parseField");
+function parseSchedule(text8, timezone) {
+  const fields = text8.trim().split(/\s+/);
+  if (fields.length !== FIELDS.length) {
+    throw new ScheduleError(
+      `"${text8}" must have five fields: minute, hour, day of the month, month, day of the week`
+    );
+  }
+  if (timezone !== void 0) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    } catch {
+      throw new ScheduleError(`"${timezone}" is not a time zone such as Europe/Paris or UTC`);
+    }
+  }
+  const [minutes2, hours, days, months, weekdays] = fields.map(
+    (field2, index) => parseField(field2, FIELDS[index])
+  );
+  if (weekdays.delete(7)) {
+    weekdays.add(0);
+  }
+  const anyDay = fields[2]?.startsWith("*") === true;
+  const anyWeekday = fields[4]?.startsWith("*") === true;
+  if (anyWeekday) {
+    const first = Math.min(...days);
+    if ([...months].every((month) => MONTH_DAYS[month - 1] < first)) {
+      throw new ScheduleError(`"${text8}" names a day that never comes`);
+    }
+  }
+  return {
+    text: fields.join(" "),
+    ...timezone !== void 0 && { timezone },
+    minutes: minutes2,
+    hours,
+    days,
+    months,
+    weekdays,
+    eitherDay: !anyDay && !anyWeekday
+  };
+}
+__name(parseSchedule, "parseSchedule");
+var formats = /* @__PURE__ */ new Map();
+function formatOf(timezone) {
+  const key = timezone ?? "";
+  let format = formats.get(key);
+  if (format === void 0) {
+    format = new Intl.DateTimeFormat("en-US", {
+      ...timezone !== void 0 && { timeZone: timezone },
+      hourCycle: "h23",
+      month: "numeric",
+      day: "numeric",
+      weekday: "short",
+      hour: "numeric",
+      minute: "numeric"
+    });
+    formats.set(key, format);
+  }
+  return format;
+}
+__name(formatOf, "formatOf");
+function matches(schedule, at) {
+  const parts = new Map(
+    formatOf(schedule.timezone).formatToParts(at).map((part2) => [part2.type, part2.value])
+  );
+  const day = schedule.days.has(Number(parts.get("day")));
+  const weekday = schedule.weekdays.has(
+    WEEKDAYS.indexOf((parts.get("weekday") ?? "").toLowerCase())
+  );
+  return schedule.minutes.has(Number(parts.get("minute"))) && schedule.hours.has(Number(parts.get("hour"))) && schedule.months.has(Number(parts.get("month"))) && (schedule.eitherDay ? day || weekday : day && weekday);
+}
+__name(matches, "matches");
+
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
   "os",
@@ -29566,6 +29699,7 @@ var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
 var DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1e3;
+var JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 var COMMAND_NAME2 = /^[a-z0-9_]{1,32}$/;
 var RESERVED_COMMANDS = [
   "help",
@@ -29832,6 +29966,7 @@ function parseConfigBody(text8, source, managed, options) {
             "apps",
             "github",
             "inline",
+            "jobs",
             "runner",
             "share",
             "creators",
@@ -29948,6 +30083,7 @@ function parseConfigBody(text8, source, managed, options) {
         const usageRetentionMs = bot["usage-retention"] === "forever" ? void 0 : bot["usage-retention"] === void 0 ? DEFAULT_USAGE_RETENTION_MS : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
         const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
         const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
+        const jobs = bot.jobs === void 0 || bot.jobs === null ? void 0 : parseJobs(bot.jobs, `${where}.jobs`, baseOf("jobs"));
         for (const handler of inline2?.handlers.values() ?? []) {
           if (handler.type === "command" && commands.get(handler.command)?.code === void 0) {
             throw new ConfigError(
@@ -30055,6 +30191,7 @@ function parseConfigBody(text8, source, managed, options) {
             return all === void 0 ? {} : { extensions: all };
           })(),
           ...inline2 !== void 0 && { inline: inline2 },
+          ...jobs !== void 0 && { jobs },
           ...share !== void 0 && { share },
           ...sandboxes !== void 0 && { sandboxes },
           ...managedBy.has(canonical2) && { managedBy: managedBy.get(canonical2) }
@@ -30319,6 +30456,53 @@ function parseCodeCommand(map2, at, baseDir) {
   };
 }
 __name(parseCodeCommand, "parseCodeCommand");
+function parseJobs(value, where, baseDir) {
+  const jobs = /* @__PURE__ */ new Map();
+  for (const [name, entry] of Object.entries(expectMap2(value, where))) {
+    const at = `${where}.${name}`;
+    if (!JOB_NAME.test(name)) {
+      throw new ConfigError(
+        `${at}: a job's name is 1 to 32 lowercase letters, digits and dashes, starting with a letter or digit`
+      );
+    }
+    const map2 = expectMap2(entry, at);
+    rejectUnknownKeys(map2, ["schedule", "timezone", "chat", "thread", "handler", "limits"], at);
+    if (typeof map2.schedule !== "string") {
+      throw new ConfigError(`${at}.schedule is required: a cron expression such as "0 9 * * *"`);
+    }
+    if (map2.timezone !== void 0 && typeof map2.timezone !== "string") {
+      throw new ConfigError(`${at}.timezone must be a time zone such as Europe/Paris`);
+    }
+    let schedule;
+    try {
+      schedule = parseSchedule(map2.schedule, map2.timezone);
+    } catch (error2) {
+      throw new ConfigError(`${at}.schedule: ${error2.message}`);
+    }
+    const { chat, thread } = map2;
+    if (chat !== void 0 && (!Number.isSafeInteger(chat) || chat === 0)) {
+      throw new ConfigError(`${at}.chat must be a chat's numeric id`);
+    }
+    if (thread !== void 0 && (!Number.isSafeInteger(thread) || thread <= 0)) {
+      throw new ConfigError(`${at}.thread must be a topic's numeric id`);
+    }
+    if (thread !== void 0 && chat === void 0) {
+      throw new ConfigError(`${at}.thread needs chat: the chat the topic is in`);
+    }
+    if (map2.limits !== void 0 && expectMap2(map2.limits, `${at}.limits`).rate !== void 0) {
+      throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
+    }
+    const code2 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
+    jobs.set(name, {
+      schedule,
+      ...chat !== void 0 && { chatId: chat },
+      ...thread !== void 0 && { threadId: thread },
+      code: { ...code2, access: "owner" }
+    });
+  }
+  return jobs;
+}
+__name(parseJobs, "parseJobs");
 function checkDialogMode(value, at) {
   if (value === void 0) {
     return void 0;
@@ -38472,7 +38656,7 @@ var LogsQueryError = class extends Error {
   name = "LogsQueryError";
 };
 var DEFAULT_FIELDS = ["time", "level", "event", "component", "body"];
-function matches(record3, query) {
+function matches2(record3, query) {
   if (query.since !== void 0 && record3.time < query.since) {
     return false;
   }
@@ -38506,7 +38690,7 @@ function matches(record3, query) {
   }
   return true;
 }
-__name(matches, "matches");
+__name(matches2, "matches");
 function project(record3, fields = DEFAULT_FIELDS) {
   const out = {};
   for (const field2 of fields) {
@@ -38580,7 +38764,7 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
     };
     const events = {};
     for await (const record3 of readRecords(files)) {
-      if (!matches(record3, query)) {
+      if (!matches2(record3, query)) {
         continue;
       }
       summary.total++;
@@ -38617,7 +38801,7 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
     const file = path8.join(query.toDir, `teleclaude-${options.bot}-logs-${stamp}.jsonl`);
     const lines = [];
     for await (const record3 of readRecords(files)) {
-      if (matches(record3, query)) {
+      if (matches2(record3, query)) {
         lines.push(
           JSON.stringify(project(record3, query.fields ?? [...DEFAULT_FIELDS, "attributes"]))
         );
@@ -38634,7 +38818,7 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
   let total = 0;
   const window2 = [];
   for await (const record3 of readRecords(files)) {
-    if (!matches(record3, query)) {
+    if (!matches2(record3, query)) {
       continue;
     }
     total++;
@@ -41743,13 +41927,13 @@ async function selectFiles(dir, spec, limits) {
     }
   } else {
     for (const pattern of spec.files) {
-      const matches2 = walked.filter(
+      const matches3 = walked.filter(
         (entry) => matchesPattern(pattern, entry.rel) && !provided.some(([name]) => name === entry.rel)
       );
-      if (matches2.length === 0 && !provided.some(([name]) => matchesPattern(pattern, name))) {
+      if (matches3.length === 0 && !provided.some(([name]) => matchesPattern(pattern, name))) {
         errors.push(`files: ${JSON.stringify(pattern)} matches no file`);
       }
-      for (const entry of matches2) {
+      for (const entry of matches3) {
         if (entry.kind === "symlink") {
           errors.push(`${entry.rel} is a symlink; symlinks are never followed`);
           continue;
@@ -45584,6 +45768,22 @@ var FormRegistry = class {
 // src/switchboard/code-commands.ts
 var INLINE_RUN_CALLS = ["storage", "log", "stickers", "send", "inline"];
 var PICK_RUN_CALLS = ["storage", "log", "send", "pick"];
+var JOB_RUN_CALLS = [
+  "send",
+  "edit",
+  "react",
+  "media",
+  "delete",
+  "storage",
+  "history",
+  "stickers",
+  "chatAction",
+  "log"
+];
+function jobRunName(job) {
+  return `job-${job}`;
+}
+__name(jobRunName, "jobRunName");
 function pickRunName(role) {
   return `pick-${role}`;
 }
@@ -45663,7 +45863,10 @@ var CodeCommands = class {
     const invocation = { v: 1, command: name, stateDir, ...call };
     this.#running += 1;
     try {
-      return await this.#runProcess(name, spec, invocation, { ...target, by: `command /${name}` });
+      return await this.#runProcess(name, spec, invocation, {
+        ...target,
+        by: options.by ?? `command /${name}`
+      });
     } finally {
       this.#running -= 1;
     }
@@ -45819,6 +46022,29 @@ var CodeCommands = class {
         this.#running -= 1;
       });
     });
+  }
+  /**
+   * Runs a scheduled job's program (kind job): for the owner, whose config
+   * names it, in the job's chat. Resolves when the process ended.
+   */
+  job(job, spec, scheduled, call) {
+    return this.run(
+      jobRunName(job),
+      spec,
+      {
+        kind: "job",
+        args: "",
+        ...call,
+        job: { name: job, scheduled: new Date(scheduled).toISOString() }
+      },
+      {
+        chatId: call.chat.id,
+        threadId: call.thread,
+        userId: call.user.id,
+        replyToEphemeral: void 0
+      },
+      { system: true, by: `job ${job}` }
+    );
   }
   /** Records a model's answer to a push. Throws with why it can't be. */
   answer(request, answer2, by) {
@@ -46100,6 +46326,16 @@ var CodeCommands = class {
     } else if (call === "pick") {
       throw new CallError("pick is for pick runs (kind pick)");
     }
+    if (invocation.kind === "job") {
+      if (!JOB_RUN_CALLS.includes(call)) {
+        throw new CallError(`${call} is not for jobs: no person started the run`);
+      }
+      for (const key of ["buttons", "forceReply", "ephemeral"]) {
+        if (args[key] !== void 0 && args[key] !== false) {
+          throw new CallError(`${key} is not for jobs: no person started the run`);
+        }
+      }
+    }
     if ((call === "restart" || call === "reloadConfig") && invocation.user.id !== this.#deps.ownerId) {
       throw new CallError(`${call} is only for runs by the bot's owner`);
     }
@@ -46134,7 +46370,7 @@ var CodeCommands = class {
         const messageId = requireId(args.message, "message");
         const summary = await this.#deps.host.edit(target, messageId, {
           ...args.text !== void 0 && { text: requireText(args.text, "text", 4096) },
-          ...formatOf(args),
+          ...formatOf2(args),
           ...buttonsOf(name, args),
           ...args.removeButtons === true && { removeButtons: true }
         });
@@ -46172,7 +46408,7 @@ var CodeCommands = class {
           reply.replyTo,
           (replyTo) => this.#deps.host.media(where, parsed, {
             ...caption !== void 0 && { caption },
-            ...formatOf(args),
+            ...formatOf2(args),
             ...buttonsOf(name, args),
             ...args.silent === true && { silent: true },
             ...replyTo !== void 0 && { replyTo }
@@ -46227,7 +46463,7 @@ var CodeCommands = class {
       throw new CallError("this switchboard can't be restarted by a command");
     }
     const reason = args.reason === void 0 ? `/${name} asked` : requireText(args.reason, "reason", 200);
-    const format = formatOf(args).format ?? "plain";
+    const format = formatOf2(args).format ?? "plain";
     if (format !== "plain" && format !== "html") {
       throw new CallError("format must be plain or html for a restart's text");
     }
@@ -46305,7 +46541,7 @@ var CodeCommands = class {
       target,
       reply.replyTo,
       (replyTo) => this.#deps.host.send(where, text8, {
-        ...formatOf(args),
+        ...formatOf2(args),
         ...!toOwner && buttonsOf(name, args),
         ...!toOwner && args.once === true && { once: true },
         ...args.silent === true && { silent: true },
@@ -46763,7 +46999,7 @@ function requireId(value, what) {
   return value;
 }
 __name(requireId, "requireId");
-function formatOf(args) {
+function formatOf2(args) {
   const format = args.format;
   if (format === void 0) {
     return {};
@@ -46773,7 +47009,7 @@ function formatOf(args) {
   }
   return { format };
 }
-__name(formatOf, "formatOf");
+__name(formatOf2, "formatOf");
 function buttonsOf(command, args) {
   if (args.buttons === void 0) {
     return {};
@@ -51975,7 +52211,7 @@ function fanOutRecipients(target, candidates2, definedRoles) {
       return { recipients: [], skipped: [], unavailable: [], unknownRoles };
     }
   }
-  const matches2 = /* @__PURE__ */ __name((candidate) => {
+  const matches3 = /* @__PURE__ */ __name((candidate) => {
     if (target.kind === "all") {
       return true;
     }
@@ -51988,7 +52224,7 @@ function fanOutRecipients(target, candidates2, definedRoles) {
   const unavailable = [];
   const seen = /* @__PURE__ */ new Set();
   for (const candidate of candidates2) {
-    if (seen.has(candidate.sessionId) || !matches2(candidate)) {
+    if (seen.has(candidate.sessionId) || !matches3(candidate)) {
       continue;
     }
     seen.add(candidate.sessionId);
@@ -52966,6 +53202,95 @@ function handlerOf(id) {
   return keyword === "" ? MENU : keyword;
 }
 __name(handlerOf, "handlerOf");
+
+// src/switchboard/jobs.ts
+var MINUTE_MS = 6e4;
+function systemTimer(ms, wake) {
+  const timer = setTimeout(wake, ms);
+  timer.unref();
+  return () => clearTimeout(timer);
+}
+__name(systemTimer, "systemTimer");
+var JobClock = class {
+  static {
+    __name(this, "JobClock");
+  }
+  #deps;
+  #now;
+  #running = /* @__PURE__ */ new Set();
+  /** Jobs whose latest run failed: the owner knows. */
+  #failing = /* @__PURE__ */ new Set();
+  /** The last minute looked at, so a timer that fires early looks at none twice. */
+  #seen = 0;
+  #cancel;
+  #stopped = false;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+  }
+  /** Runs what is due in this minute and hasn't run yet, then keeps time. */
+  start() {
+    if (this.#deps.jobs.size > 0) {
+      this.#wake();
+    }
+  }
+  stop() {
+    this.#stopped = true;
+    this.#cancel?.();
+  }
+  #sleep() {
+    if (this.#stopped) {
+      return;
+    }
+    const now = this.#now();
+    const next = (Math.floor(now / MINUTE_MS) + 1) * MINUTE_MS;
+    this.#cancel = (this.#deps.setTimer ?? systemTimer)(next - now, () => this.#wake());
+  }
+  #wake() {
+    if (this.#stopped) {
+      return;
+    }
+    const minute = Math.floor(this.#now() / MINUTE_MS);
+    if (minute > this.#seen) {
+      this.#seen = minute;
+      for (const [name, job] of this.#deps.jobs) {
+        const due = minute * MINUTE_MS;
+        if (matches(job.schedule, due) && this.#deps.runs.lastRun(name) !== due) {
+          void this.#run(name, due);
+        }
+      }
+    }
+    this.#sleep();
+  }
+  async #run(name, scheduled) {
+    if (this.#running.has(name)) {
+      this.#deps.log(`job ${name}: its last run still goes; this turn is skipped`);
+      return;
+    }
+    this.#running.add(name);
+    let problem;
+    try {
+      this.#deps.runs.started(name, scheduled);
+      const outcome = await this.#deps.run(name, scheduled);
+      problem = outcome.ok ? outcome.error : outcome.refused;
+    } catch (error2) {
+      problem = error2.message;
+    } finally {
+      this.#running.delete(name);
+    }
+    if (problem === void 0) {
+      this.#failing.delete(name);
+      return;
+    }
+    this.#deps.log(`job ${name} failed: ${problem}`);
+    if (!this.#failing.has(name) && !this.#stopped) {
+      this.#failing.add(name);
+      this.#deps.tellOwner(
+        `The job ${name} failed: ${problem}. It keeps its schedule; you hear of it again only after a run went well.`
+      );
+    }
+  }
+};
 
 // src/switchboard/kept-board.ts
 var PREFIX2 = "kq:";
@@ -53956,7 +54281,7 @@ var OwnerTopic = class {
 };
 
 // src/switchboard/peers.ts
-var MINUTE_MS = 6e4;
+var MINUTE_MS2 = 6e4;
 var PeerGuard = class {
   static {
     __name(this, "PeerGuard");
@@ -53983,7 +54308,7 @@ var PeerGuard = class {
     const now = this.#now();
     const state = this.#chats.get(chatId2) ?? { recent: [], chain: 0, holding: false };
     this.#chats.set(chatId2, state);
-    state.recent = state.recent.filter((at) => now - at < MINUTE_MS);
+    state.recent = state.recent.filter((at) => now - at < MINUTE_MS2);
     const verdict = state.chain >= this.#limits.maxChain ? "peer-loop" : state.recent.length >= this.#limits.ratePerMinute ? "peer-rate-limited" : "deliver";
     if (verdict === "deliver") {
       state.recent.push(now);
@@ -58648,6 +58973,12 @@ var SwitchboardServer = class {
    */
   #sandboxNamed = /* @__PURE__ */ new Map();
   /**
+   * Registered sandbox sessions whose attach was refused because their profile's
+   * runner had not named them yet, by id: the profile. Once the runner names
+   * one, it is told to attach again (`attach-again`).
+   */
+  #sandboxAwaitingName = /* @__PURE__ */ new Map();
+  /**
    * The sandbox profiles' runners, by connection, while it lives: the profile it
    * claimed, and the creator when it claimed only that creator's sessions.
    */
@@ -62728,6 +63059,7 @@ var SwitchboardServer = class {
       if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
         this.#sessionOwners.delete(sessionId);
         this.#sandboxSessions.delete(sessionId);
+        this.#sandboxAwaitingName.delete(sessionId);
         this.#delegations.delete(sessionId);
         this.#tagOverrides.delete(sessionId);
         this.#topicWatches.delete(sessionId);
@@ -62911,10 +63243,15 @@ var SwitchboardServer = class {
     if (request.type === "attach") {
       const named3 = this.#sandboxNamed.get(sessionId);
       if (named3 === void 0 || named3.profile !== name) {
+        const waits = holder === owner && this.#attachments.status(sessionId).registered;
+        if (waits) {
+          this.#sandboxAwaitingName.set(sessionId, name);
+        }
         return refuse3(
-          `session ${sessionId} was not named by sandbox ${name}'s runner: sandbox sessions are run by teleclaude run --sandbox ${name}`
+          `session ${sessionId} was not named by sandbox ${name}'s runner: sandbox sessions are run by teleclaude run --sandbox ${name}${waits ? " (it is told to attach again once its runner names it)" : ""}`
         );
       }
+      this.#sandboxAwaitingName.delete(sessionId);
       const why = this.#sandboxCreatorProblem(sessionId, profile, named3.creator);
       if (why !== void 0) {
         return refuse3(why);
@@ -63153,6 +63490,7 @@ var SwitchboardServer = class {
           ...creator !== void 0 && { creator }
         });
         this.#write(connection, { type: "response", id, ok: true });
+        this.#attachAgainOnceNamed(action.session, name);
         return;
       }
       case "credentials": {
@@ -63217,6 +63555,23 @@ var SwitchboardServer = class {
         return;
       }
     }
+  }
+  /**
+   * A session its runner just named: if its attach was refused for want of that
+   * name (the session came back before its runner did) and it is still registered
+   * and unattached, it is told to attach again.
+   */
+  #attachAgainOnceNamed(sessionId, profile) {
+    if (this.#sandboxAwaitingName.get(sessionId) !== profile) {
+      return;
+    }
+    this.#sandboxAwaitingName.delete(sessionId);
+    const registration = this.#attachments.bySession(sessionId);
+    if (registration === void 0 || this.#attachments.status(sessionId).attached) {
+      return;
+    }
+    this.#log(`sandbox ${profile}: session ${sessionId} named by its runner: told to attach again`);
+    this.#write(registration.connection, { type: "event", event: { type: "attach-again" } });
   }
   /**
    * Why a connection may not claim a sandbox profile (or one creator of it), or
@@ -66325,13 +66680,13 @@ var SwitchboardServer = class {
     let refusal;
     if (request.runner !== void 0) {
       const named3 = request.runner;
-      const matches2 = runners.filter(
+      const matches3 = runners.filter(
         (runner) => runner.identity === named3 || runner.name === named3
       );
-      if (matches2.length === 1) {
-        chosen = matches2[0];
+      if (matches3.length === 1) {
+        chosen = matches3[0];
       } else {
-        refusal = matches2.length === 0 ? `no runner session ${JSON.stringify(named3)}; runner sessions: ${describe3()}` : `more than one runner session is called ${JSON.stringify(named3)}; name it by identity`;
+        refusal = matches3.length === 0 ? `no runner session ${JSON.stringify(named3)}; runner sessions: ${describe3()}` : `more than one runner session is called ${JSON.stringify(named3)}; name it by identity`;
       }
     } else {
       chosen = runners.find((runner) => runner.hosted === sessionId) ?? (runners.length === 1 ? runners[0] : void 0);
@@ -70067,7 +70422,7 @@ function cutOut(image, tolerance = 40) {
     const sorted = [...values2].sort((a, b) => a - b);
     return sorted[Math.floor(sorted.length / 2)];
   });
-  const matches2 = /* @__PURE__ */ __name((i) => {
+  const matches3 = /* @__PURE__ */ __name((i) => {
     const o = i * 4;
     if (data[o + 3] < 32) {
       return true;
@@ -70078,7 +70433,7 @@ function cutOut(image, tolerance = 40) {
   const stack = new Int32Array(width * height);
   let top = 0;
   const seed = /* @__PURE__ */ __name((i) => {
-    if (outside2[i] === 0 && matches2(i)) {
+    if (outside2[i] === 0 && matches3(i)) {
       outside2[i] = 1;
       stack[top++] = i;
     }
@@ -70608,9 +70963,16 @@ var StickerService = class {
           }
         });
         const messageId = sent?.message_id;
+        let replyFallback;
+        if (sent !== void 0) {
+          checkReplyLink(sent, action.replyTo, (reason) => {
+            replyFallback = reason;
+          });
+        }
         return {
-          summary: `sent sticker ${action.position} of ${name} to chat ${chatId2}`,
-          ...messageId !== void 0 && { messageId }
+          summary: `sent sticker ${action.position} of ${name} to chat ${chatId2}` + (messageId !== void 0 ? ` (message #${messageId})` : "") + (action.replyTo !== void 0 && replyFallback === void 0 ? `, a reply to message #${action.replyTo}` : ""),
+          ...messageId !== void 0 && { messageId },
+          ...replyFallback !== void 0 && { replyFallback }
         };
       }
     }
@@ -71830,6 +72192,34 @@ var GuardStore = class {
   queuedCount(chatId2) {
     const row = this.#db.prepare("SELECT count(*) AS n FROM join_requests WHERE chat_id = ? AND status = 'queued'").get(chatId2);
     return row.n;
+  }
+};
+
+// src/switchboard/job-store.ts
+var JOB_RUNS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS job_runs (
+    job  TEXT PRIMARY KEY,
+    due  INTEGER NOT NULL  -- ms since epoch, the start of the minute
+  );
+`;
+var JobStore = class {
+  static {
+    __name(this, "JobStore");
+  }
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  /** The minute (its start) of the job's last run, if it ever ran. */
+  lastRun(job) {
+    const row = this.#db.prepare("SELECT due FROM job_runs WHERE job = ?").get(job);
+    return row?.due;
+  }
+  /** Notes a run as it starts, so a restart during it doesn't start it twice. */
+  started(job, due) {
+    this.#db.prepare(
+      "INSERT INTO job_runs (job, due) VALUES (?, ?) ON CONFLICT (job) DO UPDATE SET due = excluded.due"
+    ).run(job, due);
   }
 };
 
@@ -73872,7 +74262,7 @@ function storePath(bot, dir = dataDir()) {
   return path25.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 60;
+var SCHEMA_VERSION = 61;
 var SPAWN_WORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS spawn_work (
     spawn TEXT PRIMARY KEY,
@@ -74219,6 +74609,8 @@ var MessageStore = class _MessageStore {
   apps;
   /** The sticker sets the bot created. */
   stickers;
+  /** When each scheduled job last ran (docs/jobs.md). */
+  jobs;
   stickerStash;
   /** The owner's fan-outs (`@all`): where their answers go. */
   fanOuts;
@@ -74256,6 +74648,7 @@ var MessageStore = class _MessageStore {
     this.dmTopics = new DmTopicStore(db);
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
+    this.jobs = new JobStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
     this.settings = new BotSettingsStore(db);
@@ -74351,6 +74744,9 @@ var MessageStore = class _MessageStore {
         db.exec("ALTER TABLE made_by ADD COLUMN replies_to TEXT");
       }
       db.exec(SPAWN_WORK_SCHEMA);
+    }
+    if (version < 61) {
+      db.exec(JOB_RUNS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -78398,6 +78794,16 @@ async function startSwitchboard(deps) {
     othersKnown: /* @__PURE__ */ __name((identity2) => dmTopics.hasOtherSession(identity2), "othersKnown")
   };
   const telegram = dmTopicPort(deps.telegram, dmThreads);
+  const withGeneralThread = /* @__PURE__ */ __name(async (message) => {
+    if (message.chat.type !== "private" || message.is_topic_message === true) {
+      return message;
+    }
+    const general = dmTopics.known(message.chat.id, "general");
+    if (general === void 0 || !await dmTopics.threaded(message.chat.id)) {
+      return message;
+    }
+    return { ...message, is_topic_message: true, message_thread_id: general };
+  }, "withGeneralThread");
   const telemetry = deps.telemetry ?? new SwitchboardTelemetry();
   const adminSpans = /* @__PURE__ */ new Map();
   const recordSent = /* @__PURE__ */ __name((sent) => {
@@ -80275,9 +80681,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       );
     }
   }, "noteUnrecognised");
-  const handle2 = /* @__PURE__ */ __name(async (received) => {
+  const handle2 = /* @__PURE__ */ __name(async (update) => {
     if (bot.setupMode) {
-      return handleSetup(received);
+      return handleSetup(update);
+    }
+    const received = await withGeneralThread(update);
+    if (received.chat.type === "private") {
+      ownerTopic.seen(received.chat.id, received.from?.id, threadOf(received));
     }
     if (await extensions.takeDocument(received)) {
       return;
@@ -82418,6 +82828,28 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   prune();
   const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
   pruneTimer.unref();
+  const jobs = new Map(bot.setupMode ? [] : bot.jobs ?? []);
+  const jobClock = new JobClock({
+    jobs,
+    runs: store.jobs,
+    now,
+    log: log2,
+    tellOwner: /* @__PURE__ */ __name((text8) => {
+      sendText(bot.ownerId, text8, void 0, "switchboard").catch((error2) => {
+        log2(`telling the owner about a job failed: ${error2.message}`);
+      });
+    }, "tellOwner"),
+    run: /* @__PURE__ */ __name((name, scheduled) => {
+      const job = jobs.get(name);
+      const chatId2 = job.chatId ?? bot.ownerId;
+      return codeCommands.job(name, job.code, scheduled, {
+        user: { id: bot.ownerId, access: "owner" },
+        chat: { id: chatId2, type: chatTypeOf(chatId2) },
+        ...job.threadId !== void 0 && { thread: job.threadId }
+      });
+    }, "run")
+  });
+  jobClock.start();
   const burst = { ...FORWARD_BURST, ...deps.forwardBurst };
   const sleep = /* @__PURE__ */ __name((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)), "sleep");
   const awaitBurst = /* @__PURE__ */ __name(async (chatId2, threadId) => {
@@ -83080,7 +83512,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "onRunnerCommandsChange"),
     transcription: /* @__PURE__ */ __name(() => transcription.state(), "transcription"),
     idleTimeoutMs: deps.idleTimeoutMs,
-    onIdle: deps.onIdle,
+    onIdle: /* @__PURE__ */ __name(() => {
+      if (bot.setupMode || (bot.jobs?.size ?? 0) === 0) {
+        deps.onIdle();
+      }
+    }, "onIdle"),
     ...deps.onShutdown !== void 0 && { onShutdown: deps.onShutdown },
     log: log2
   });
@@ -83207,6 +83643,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     transcription,
     async stop() {
       clearInterval(pruneTimer);
+      jobClock.stop();
       clearInterval(alertTimer);
       loopDelay.disable();
       for (const span of adminSpans.values()) {
@@ -83239,6 +83676,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   };
 }
 __name(startSwitchboard, "startSwitchboard");
+function chatTypeOf(chatId2) {
+  return chatId2 > 0 ? "private" : String(chatId2).startsWith("-100") ? "supergroup" : "group";
+}
+__name(chatTypeOf, "chatTypeOf");
 var SETUP_REPLY_INTERVAL_MS = 60 * 1e3;
 function setupReply(botName2, userId) {
   return `Setup mode: your Telegram id is ${userId}.

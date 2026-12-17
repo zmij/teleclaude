@@ -139,7 +139,8 @@ var HANDLER_OF = {
   pick: "pick",
   "dialog-message": "dialogMessage",
   "dialog-end": "dialogEnd",
-  restarted: "restarted"
+  restarted: "restarted",
+  job: "job"
 };
 async function dispatch(client, handler) {
   if (typeof handler === "function") {

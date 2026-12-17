@@ -287,6 +287,8 @@ interface FanOutDelivery {
 
 type SessionEvent =
   | { type: "attached" }
+  /** A sandbox session whose attach was refused before its runner named it: it is named now. */
+  | { type: "attach-again" }
   /** A message from another of the bot's sessions (#225, step 11): a peer's data. */
   | ({
       type: "session-message";
@@ -898,6 +900,7 @@ interface CtlResult {
     set?: StickerSetSummary;
     sets?: StickerSetSummary[];
     messageId?: number;
+    replyFallback?: string;
     notes?: string[];
   };
   /** `ctl command-answer`: what happened to the answer. */
@@ -3505,7 +3508,8 @@ export const register: Register = (on, options) => {
           "belong to the owner unless user_id says otherwise). op: create (title and stickers), " +
           "add, remove, move, replace, emoji, keywords, title, thumbnail, delete (the owner's " +
           "call only), list (the sets the bot made), info (a set's stickers, 0-based positions), " +
-          "send (a set's sticker to a chat). A sticker is {path} or {message_id, chat_id?} with " +
+          "send (a set's sticker to a chat, as a reply with reply_to; the result has the sent " +
+          "message's id). A sticker is {path} or {message_id, chat_id?} with " +
           "optional emoji (default 🙂) and keywords: a 512 px PNG/WEBP, a WEBM video sticker, a " +
           "received sticker, or any PNG/JPEG (fitted for you) or GIF/MP4 (encoded with ffmpeg).",
         inputSchema: {
@@ -3564,6 +3568,12 @@ export const register: Register = (on, options) => {
             },
             chat_id: { type: "integer", description: "send: the chat (default the latest one)." },
             thread_id: { type: "integer", description: "send: the topic." },
+            reply_to: {
+              type: "integer",
+              description:
+                "send: a message id of that chat to reply to (default none). A message that is " +
+                "gone is no error: the sticker goes without the reply link, and the result says so.",
+            },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
           required: ["op"],
@@ -6054,6 +6064,15 @@ export const register: Register = (on, options) => {
     } else if (op === "title") {
       action.title = input.title;
     }
+    const replyTo = input.reply_to;
+    if (replyTo !== undefined) {
+      if (op !== "send") {
+        return { deny: "reply_to goes with op send" };
+      }
+      if (typeof replyTo !== "number" || !Number.isSafeInteger(replyTo) || replyTo <= 0) {
+        return { deny: "reply_to must be a message id of the chat the sticker goes to" };
+      }
+    }
     Object.assign(
       action,
       compact({
@@ -6063,6 +6082,7 @@ export const register: Register = (on, options) => {
         keywords: op === "keywords" ? input.keywords : undefined,
         chatId: op === "send" ? input.chat_id : undefined,
         threadId: op === "send" ? input.thread_id : undefined,
+        replyTo,
       }),
     );
     return stickersTool($, e, input, action);
@@ -7560,6 +7580,13 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
         // The bot gets the session's usage reading (#225, step 6).
         lastLimitsReport = "";
         void reportLimits($);
+      }
+      return;
+    case "attach-again":
+      // The attach after a switchboard restart came before this sandbox session's
+      // runner named it again, and was refused; the runner has named it now.
+      if (!state.attached && state.restarting !== true) {
+        void reattach($, bot);
       }
       return;
     case "detached":
@@ -10854,6 +10881,9 @@ async function stickersTool(
     for (const sticker of set.stickers ?? []) {
       lines.push(`  ${sticker.position}: ${sticker.emoji ?? ""}`);
     }
+  }
+  if (outcome.replyFallback !== undefined) {
+    lines.push(`Not a reply: ${outcome.replyFallback}.`);
   }
   for (const note of outcome.notes ?? []) {
     lines.push(`note: ${note}`);
