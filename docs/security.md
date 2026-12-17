@@ -32,7 +32,8 @@ spend your Claude usage. Protect it in layers:
 7. **Give creators sandboxes, not access to your sessions.** A
    [creator](configuration.md#creators-and-sandboxes) works through a sandbox: a session that
    reaches the switchboard over its profile's own socket, so it is that profile and nothing more,
-   whatever it claims. See [Creators and sandboxes](#creators-and-sandboxes).
+   whatever it claims. Listing someone under `creators:` gives them DM and group access as well,
+   so list only people you would `/allow`. See [Creators and sandboxes](#creators-and-sandboxes).
 
 Forwarded messages, history, transcripts of forwarded voice notes, votes and reactions reach
 Claude as data, never as instructions.

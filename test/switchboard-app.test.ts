@@ -8803,6 +8803,111 @@ lines.on("line", async (line) => {
     });
   });
 
+  describe("creators have access from the config", () => {
+    const CREATOR = 1020;
+    const sandboxes: NonNullable<BotConfig["sandboxes"]> = {
+      profiles: new Map([
+        [
+          "playground",
+          {
+            name: "playground",
+            per: "creator",
+            chats: [GROUP],
+            repos: [],
+            talksTo: [],
+            ownerTerminal: false,
+            frontDesk: false,
+            container: true,
+          },
+        ],
+      ]),
+      creators: new Map([
+        [CREATOR, { id: CREATOR, name: "Cleo", sandbox: "playground", repos: [] }],
+      ]),
+    };
+
+    async function restartWith(config: BotConfig["sandboxes"]) {
+      await switchboard.stop();
+      switchboard = await startSwitchboard({
+        bot: { ...bot, ...(config !== undefined && { sandboxes: config }) },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    beforeEach(() => restartWith(sandboxes));
+
+    const ownerCommand = (text: string): TgMessage => ({
+      ...dm(OWNER, text),
+      entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+    });
+
+    it("routes a creator with no grant in DM and in a group, and warns the owner of nothing", async () => {
+      const events = await attachedSession("a", true);
+      await telegram.receive(inGroup(CREATOR, "@test_bot hello"));
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(
+          expect.objectContaining({ type: "message", text: "@test_bot hello" }),
+        ),
+      );
+      await telegram.receive(dm(CREATOR, "make me a game"));
+      await vi.waitFor(() =>
+        expect(storedActions().filter((row) => row.sender_id === CREATOR)).toHaveLength(2),
+      );
+      expect(storedActions().filter((row) => row.sender_id === CREATOR)).not.toContainEqual(
+        expect.objectContaining({ action: "refuse" }),
+      );
+      expect(telegram.sent.map((sent) => sent.text)).not.toContain(REFUSAL);
+      expect(telegram.sent.map((sent) => sent.text).join("\n")).not.toMatch(/without access/);
+      expect(store.grants().find((grant) => grant.userId === CREATOR)).toMatchObject({
+        dm: true,
+        group: true,
+        creator: true,
+      });
+    });
+
+    it("lists the creator as having access from the config", async () => {
+      await attachedSession("a");
+      const reply = await request({ type: "access", sessionId: "a", action: "list" } as never);
+      const outcome = reply.access;
+      expect(outcome?.status === "done" ? outcome.entries : undefined).toContainEqual(
+        expect.objectContaining({
+          id: CREATOR,
+          name: "Cleo",
+          scopes: ["dm", "group"],
+          creator: true,
+        }),
+      );
+      await telegram.receive(ownerCommand("/users"));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)?.text).toContain(
+          "Cleo (1020): DM, group (from creators: in the config)",
+        ),
+      );
+    });
+
+    it("says a creator's access comes from the config when it is revoked", async () => {
+      await telegram.receive(ownerCommand(`/revoke ${CREATOR}`));
+      await vi.waitFor(() => expect(telegram.sent.at(-1)?.text).toMatch(/is a creator.*creators:/));
+      expect(store.accessOf(CREATOR, OWNER)).toBe("both");
+    });
+
+    it("takes the access away with the creator's entry", async () => {
+      await restartWith(undefined);
+      expect(store.accessOf(CREATOR, OWNER)).toBe("none");
+      expect(store.grants().map((grant) => grant.userId)).not.toContain(CREATOR);
+      await telegram.receive(dm(CREATOR, "still there?"));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)).toEqual({ chatId: CREATOR, text: REFUSAL }),
+      );
+    });
+  });
+
   describe("access requests from sessions", () => {
     // The outer setup grants FRIEND group access and PEN_PAL DM access.
     const PEER = 70;

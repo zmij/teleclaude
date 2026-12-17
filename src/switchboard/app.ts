@@ -615,6 +615,12 @@ export interface Switchboard {
 export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboard> {
   const { bot, store, log } = deps;
   const now = deps.now ?? Date.now;
+  // Creators have DM and group access because the config lists them
+  // (docs/design/sandboxes.md); the store counts them in every access check.
+  store.setConfiguredAccess(
+    [...(bot.sandboxes?.creators.values() ?? [])].map(({ id, name }) => ({ id, name })),
+    now(),
+  );
   // In private chats with topics, messages that name no thread go to the topic
   // the owner last wrote in (owner-topic.ts) in the owner's chat, else to the
   // chat's General topic; the owner's chat also gets a Status topic for the
@@ -6149,24 +6155,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   });
   await server.listen(deps.socketPath);
   if (bot.sandboxes !== undefined) {
-    // Creators need access: the bot doesn't hear them otherwise (docs/design/sandboxes.md).
-    const without = [...bot.sandboxes.creators.values()].filter(
-      (creator) => store.accessOf(creator.id, bot.ownerId) === "none",
-    );
-    if (without.length > 0) {
-      const names = without.map((creator) => `${creator.name} (${creator.id})`).join(", ");
-      events.warn("sandbox.creator_without_access", "creators without access", { creators: names });
-      telegram
-        .send(
-          bot.ownerId,
-          `⚠️ Config: ${names} ${without.length === 1 ? "is a creator" : "are creators"} without access, ` +
-            "so the bot doesn't hear them. Give them DM or group access with /allow, or take them out of creators:.",
-          { silent: true },
-        )
-        .catch((error: unknown) =>
-          log(`telling the owner of creators without access failed: ${(error as Error).message}`),
-        );
-    }
     for (const profile of bot.sandboxes.profiles.values()) {
       const socket = sandboxSocketPath(bot.fileKey, profile, path.dirname(deps.socketPath));
       try {

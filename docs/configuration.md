@@ -402,8 +402,8 @@ telegram:
 ```
 
 - **A creator** names a profile that exists and isn't a front desk's, and needs a `name`. They
-  also need access, granted as usual (`/allow`); a creator without it is reported to you when the
-  switchboard starts. You can't be a creator, and a creator can't also have a `dms.users` entry:
+  have DM and group access because they are listed, with no `/allow`: `/users` shows them as
+  coming from `creators:`, and taking them out of it takes their access away (`/revoke` can't). You can't be a creator, and a creator can't also have a `dms.users` entry:
   their DM is their sandbox's terminal.
 - **The link:** each profile gets its own socket (mode `0600`), and the switchboard takes whoever
   connects to it for that profile and nothing more: no user proof, no owner rights. A container

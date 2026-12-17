@@ -679,6 +679,11 @@ export interface AccessGrant {
   dm: boolean;
   group: boolean;
   updatedAt: number;
+  /**
+   * Listed in the bot's `creators:` (docs/design/sandboxes.md): DM and group
+   * access from the config, whatever the access table says.
+   */
+  creator?: true;
 }
 
 /** A peer bot the owner allowed: its group messages that address this bot reach the session. */
@@ -752,6 +757,9 @@ export class MessageStore {
   readonly #insertMedia;
   readonly #forwardedInChat;
   readonly #grants;
+  /** People with access from the config, by id, with their configured names. */
+  #configured = new Map<number, string>();
+  #configuredAt = 0;
 
   private constructor(db: DatabaseSync, file: string) {
     this.file = file;
@@ -2713,8 +2721,46 @@ export class MessageStore {
     return Number(result.changes) > 0;
   }
 
-  /** Current grants, for listing to the owner. */
+  /**
+   * The people who have access because the config lists them (a bot's
+   * `creators:`, docs/design/sandboxes.md): DM and group access, as if
+   * granted, without a row in the access table, so taking someone out of
+   * the config takes their access away. Replaces the previous list.
+   */
+  setConfiguredAccess(people: readonly { id: number; name: string }[], at = Date.now()): void {
+    this.#configured = new Map(people.map((person) => [person.id, person.name]));
+    this.#configuredAt = at;
+  }
+
+  /** Whether the config gives someone access (see {@link setConfiguredAccess}). */
+  hasConfiguredAccess(userId: number): boolean {
+    return this.#configured.has(userId);
+  }
+
+  /** Current access, granted or from the config, for listing to the owner. */
   grants(): AccessGrant[] {
+    const granted = this.#grantedRows();
+    if (this.#configured.size === 0) {
+      return granted;
+    }
+    const byId = new Map(granted.map((grant) => [grant.userId, grant]));
+    for (const [userId, name] of this.#configured) {
+      const row = byId.get(userId);
+      byId.set(userId, {
+        userId,
+        name: row?.name ?? name,
+        ...(row?.username !== undefined && { username: row.username }),
+        dm: true,
+        group: true,
+        updatedAt: row?.updatedAt ?? this.#configuredAt,
+        creator: true,
+      });
+    }
+    return [...byId.values()].sort((a, b) => a.userId - b.userId);
+  }
+
+  /** The access table's grants alone. */
+  #grantedRows(): AccessGrant[] {
     return this.#grants.all().map((row) => {
       const r = row as {
         user_id: number;
@@ -2739,6 +2785,9 @@ export class MessageStore {
   accessOf(userId: number, ownerId: number): SenderAccess {
     if (userId === ownerId) {
       return "owner";
+    }
+    if (this.#configured.has(userId)) {
+      return "both";
     }
     const row = this.#db.prepare("SELECT dm, grp FROM access WHERE user_id = ?").get(userId) as
       | { dm: number; grp: number }
