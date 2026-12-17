@@ -11,6 +11,7 @@ import {
   invalidBotError,
   loadClientConfig,
   resolveBot,
+  type TriageHandoff,
   warningsFor,
 } from "./config.js";
 import { connectOrStart } from "./launcher.js";
@@ -193,13 +194,19 @@ export interface HelperSettings {
   instructions?: string;
 }
 
+/** The triage helper's settings: a helper's, and the roles it may hand messages to. */
+export interface TriageSettings extends HelperSettings {
+  /** `delegation.triage.handoff`: each role, and what it takes. */
+  handoff?: TriageHandoff[];
+}
+
 /** A bot's delegation defaults for the plugin: mode, and each helper's model and instructions; nothing secret. */
 export interface DelegateSettings {
   bot: string;
   mode: DelegateMode;
   /** Whether the config sets delegation defaults for this bot. */
   configured: boolean;
-  triage: HelperSettings;
+  triage: TriageSettings;
   delegate: HelperSettings;
   /** Where the instructions came from, for display. */
   instructionSources: string[];
@@ -250,7 +257,14 @@ export async function delegateSettings(
       ...(instructions !== "" && { instructions }),
     };
   };
-  const triage = helper("triage");
+  const handoff = delegation?.triage?.handoff;
+  const triage: TriageSettings = {
+    ...helper("triage"),
+    ...(handoff !== undefined &&
+      handoff.length > 0 && {
+        handoff: handoff.map(({ role, description }) => ({ role, description })),
+      }),
+  };
   const delegate = helper("delegate");
   if (project !== undefined && projectFile !== undefined) {
     sources.push(projectFile.where);

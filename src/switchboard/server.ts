@@ -58,6 +58,7 @@ import {
   FILES_TOO_OLD_REASON,
   type FilesNotReceived,
   type FormattingOption,
+  type HandedOff,
   type HandOffFile,
   type HealthReport,
   type HistoryMessage,
@@ -993,6 +994,10 @@ const MAX_HELD_IN_MEMORY = 100;
 const ROLE_QUEUE_MAX = 50;
 /** How long an unanswered message for the front desk still moves to the next one. */
 export const ROLE_QUEUE_MAX_AGE_MS = 30 * 60_000;
+/** Messages routed to a session that its triage may still hand to a role, kept per session. */
+const MAX_HANDOFFABLE = 200;
+/** How long a message routed to a session may still be handed to a role. */
+const HANDOFFABLE_MAX_AGE_MS = 30 * 60_000;
 
 /** Notices about sessions coming and going: in the owner's Status topic, when there is one. */
 const LIFECYCLE_NOTICES: ReadonlySet<NoticeKind> = new Set([
@@ -1511,6 +1516,12 @@ export class SwitchboardServer {
    * (`<chat>:<thread>`): a post there answers it (attribution's `reply`).
    */
   readonly #deliveredTo = new Map<string, Set<string>>();
+  /**
+   * Messages routed to each session that its triage may still hand to a role
+   * (`handoff-message`, `delegation.triage.handoff`): not answered in their
+   * chat yet. By session id, then `<chat>:<message id>`; bounded, oldest first.
+   */
+  readonly #handoffable = new Map<string, Map<string, { message: IncomingMessage; at: number }>>();
   /**
    * The latest message handed to each session in each place (`<chat>:<thread>`),
    * for the default reply (docs/messages.md#replies): its id (none when it was
@@ -2449,6 +2460,13 @@ export class SwitchboardServer {
 
   /** A session answered in a chat: what it got there as the front desk is answered. */
   #answeredIn(sessionId: string, chatId: number): void {
+    // Answered messages are its own: no longer handed to a role.
+    const handoffable = this.#handoffable.get(sessionId);
+    for (const [key, record] of handoffable ?? []) {
+      if (record.message.chat.id === chatId) {
+        handoffable?.delete(key);
+      }
+    }
     const queue = this.#roleQueue.get(sessionId);
     if (queue === undefined) {
       return;
@@ -4740,6 +4758,7 @@ export class SwitchboardServer {
       this.#latestDelivered.set(sessionId, latest);
     }
     for (const message of messages) {
+      this.#noteHandoffable(sessionId, message);
       const place = placeKey(message.chat.id, message.chat.threadId);
       places.add(place);
       // Moved to the end, so the oldest places go first.
@@ -4828,6 +4847,117 @@ export class SwitchboardServer {
   }
 
   /** Whether the session was handed a message in a place since it last posted there; forgets it. */
+  /**
+   * Keeps a message routed to a session, so its triage can hand it to a role
+   * until the session answers in that chat. Not a copy of the owner's `@all`,
+   * nor a message with no id.
+   */
+  #noteHandoffable(sessionId: string, delivered: IncomingMessage): void {
+    if (delivered.messageId === undefined || delivered.fanOut !== undefined) {
+      return;
+    }
+    const { type: _type, ...message } = delivered as IncomingMessage & { type?: string };
+    let kept = this.#handoffable.get(sessionId);
+    if (kept === undefined) {
+      kept = new Map();
+      this.#handoffable.set(sessionId, kept);
+    }
+    const key = createdKey(message.chat.id, delivered.messageId);
+    kept.delete(key);
+    kept.set(key, { message, at: Date.now() });
+    while (kept.size > MAX_HANDOFFABLE) {
+      const oldest = kept.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      kept.delete(oldest);
+    }
+  }
+
+  /**
+   * The session's triage hands a message routed to it to a role's holder
+   * (`delegation.triage.handoff`): the message goes on as the person's own,
+   * to the holder the role's dispatch picks, as if routed there from the
+   * chat. Refused (a reason) for a role not in the bot's `handoff:` map, a
+   * message not routed to this session or answered already, a session that
+   * holds the role itself, or a role with no holder available: the message
+   * then stays with this session.
+   */
+  async #handOffMessage(
+    sessionId: string,
+    chatId: number,
+    messageId: number,
+    role: string,
+  ): Promise<HandedOff | string> {
+    const allowed = this.#options.botSettings?.().delegate?.triage?.handoff ?? [];
+    if (!allowed.some((entry) => entry.role === role)) {
+      return `${role} is not a role the bot's delegation.triage.handoff names`;
+    }
+    const kept = this.#handoffable.get(sessionId);
+    const key = createdKey(chatId, messageId);
+    const record = kept?.get(key);
+    if (record === undefined || Date.now() - record.at > HANDOFFABLE_MAX_AGE_MS) {
+      kept?.delete(key);
+      return `message ${messageId} in chat ${chatId} was not routed to this session, or it was answered already`;
+    }
+    const from = this.#sessionName(sessionId, this.#attachments.bySession(sessionId));
+    if (this.#heldBy(sessionId).includes(role)) {
+      return `${from} holds ${role} itself`;
+    }
+    if (!this.#roleHolders(role).some((holder) => holder.headroom)) {
+      this.#log(
+        `a hand-off from ${from} to ${role} found no available holder; the message stays with ${from}`,
+      );
+      return `no holder of ${role} is available`;
+    }
+    const { role: _role, meantFor: _meantFor, ...message } = record.message;
+    const user: Invocation["user"] = {
+      id: message.from.id,
+      ...(message.from.name !== undefined && { name: message.from.name }),
+      ...(message.from.username !== undefined && { username: message.from.username }),
+      access: message.from.access ?? "none",
+    };
+    const decision = await this.#pickedRoute(
+      decideRoute({
+        target: this.#routeTarget({ role }, true),
+        offline: (identity: string): OfflineRule => this.#offlineRule(identity),
+        roleOffline: (name: string): OfflineRule => this.#roleOfflineRule(name),
+      }),
+      pickWorkOfMessage(message),
+      user,
+    );
+    if (
+      decision.action !== "deliver" ||
+      decision.session === undefined ||
+      decision.meantFor !== undefined ||
+      decision.session.sessionId === sessionId ||
+      !this.#heldBy(decision.session.sessionId).includes(role)
+    ) {
+      this.#log(
+        `a hand-off from ${from} to ${role} found no available holder; the message stays with ${from}`,
+      );
+      return `no holder of ${role} is available`;
+    }
+    // From now on it is the holder's: this session neither answers nor moves it on.
+    kept?.delete(key);
+    const queue = this.#roleQueue.get(sessionId);
+    if (queue !== undefined) {
+      this.#roleQueue.set(
+        sessionId,
+        queue.filter(
+          (queued) => queued.message.chat.id !== chatId || queued.message.messageId !== messageId,
+        ),
+      );
+    }
+    const also = (decision.also ?? []).filter((session) => session.sessionId !== sessionId);
+    await this.#deliverDecided(message, { ...decision, also });
+    const to = [decision.session, ...also].map((session) =>
+      this.#sessionName(session.sessionId, session),
+    );
+    this.#log(`${from} handed message ${messageId} in chat ${chatId} to ${role}: ${to.join(", ")}`);
+    return { role, to };
+  }
+
   #takeDelivered(sessionId: string, chatId: number, threadId: number | undefined): boolean {
     return this.#deliveredTo.get(sessionId)?.delete(placeKey(chatId, threadId)) ?? false;
   }
@@ -8070,6 +8200,29 @@ export class SwitchboardServer {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "handoff-message": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only an attached session hands messages on",
+          );
+          return;
+        }
+        const handed = await this.#handOffMessage(
+          sessionId,
+          request.chatId,
+          request.messageId,
+          request.role,
+        );
+        if (typeof handed === "string") {
+          this.#respond(connection, id, "handoff-failed", handed);
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true, handedOff: handed });
         return;
       }
       case "lead": {

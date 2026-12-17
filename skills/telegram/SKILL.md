@@ -788,7 +788,10 @@ While you work on something else, `delegate` lets cheaper helpers handle routine
 its instructions allow and escalates the rest to you), `delegate+triage`, or `off`. Each helper
 has its own model and instructions in the bot's config; instructions combine those, the project's
 `.claude/teleclaude.md` and yours; `replace_instructions` uses yours alone. Escalations arrive as
-messages from the delegate, quoting the original.
+messages from the delegate, quoting the original. When the bot's config gives triage a `handoff:`,
+triage may hand a message to another role's session instead, and you never get it.
+A message handed to a role you hold comes to you as the person's own, with
+`as_role`; answer it in their chat as usual.
 
 ## Permission prompts from Telegram
 

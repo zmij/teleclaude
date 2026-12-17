@@ -816,9 +816,17 @@ telegram:
   my_bot:
     delegation: # optional: defaults for /teleclaude delegate; see docs/delegation.md
       mode: delegate+triage # off | triage | delegate | delegate+triage; default delegate
-      triage: { model: haiku, instructions: "Answer greetings and pings." } # optional: the triage model's definition
+      triage: # optional: the triage model's definition
+        model: haiku
+        instructions: "Answer greetings and pings."
+        handoff: # optional: roles triage may hand a message to, each with what it takes; each must be a role roles: defines
+          artist: Requests to draw, generate or change a picture.
       delegate: { model: haiku, instructions-file: ~/.config/teleclaude/agents/my_bot.md } # optional: the delegate's
 ```
+
+A handed-off message goes to a holder of the role as the person's own message; with no holder
+available it stays with the session that triaged it. See
+[Delegation: handing messages to roles](delegation.md#handing-messages-to-roles).
 
 ## Voice transcription
 

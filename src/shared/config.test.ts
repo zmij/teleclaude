@@ -1268,6 +1268,66 @@ describe("delegation", () => {
     ]);
   });
 
+  describe("triage hand-offs (handoff:)", () => {
+    const withRoles = (body: string) =>
+      `${withDelegation(body)}    roles:\n      artist: { dispatch: first-available }\n      critic: { dispatch: all }\n`;
+
+    it("reads each role and what it takes, in order", () => {
+      const bot = parseConfig(
+        withRoles(
+          "      mode: triage\n" +
+            "      triage:\n" +
+            "        handoff:\n" +
+            "          critic: Requests for a review.\n" +
+            "          artist: '  Requests to draw a picture.  '\n",
+        ),
+      ).bots.get("a");
+      expect(bot?.delegate?.triage).toEqual({
+        handoff: [
+          { role: "critic", description: "Requests for a review." },
+          { role: "artist", description: "Requests to draw a picture." },
+        ],
+      });
+      const withModel = parseConfig(
+        withRoles("      triage: { model: haiku, handoff: { artist: Pictures. } }\n"),
+      ).bots.get("a");
+      expect(withModel?.delegate?.triage).toEqual({
+        model: "haiku",
+        handoff: [{ role: "artist", description: "Pictures." }],
+      });
+    });
+
+    it.each([
+      [
+        "a role the bot does not define",
+        "      triage: { handoff: { painter: Pictures. } }\n",
+        "config: telegram.a.delegation.triage.handoff.painter: painter is not a role the bot defines (its roles: artist, critic)",
+      ],
+      [
+        "an empty description",
+        '      triage: { handoff: { artist: "" } }\n',
+        /handoff\.artist must say what the role takes/,
+      ],
+      ["no role", "      triage: { handoff: {} }\n", /handoff must name at least one role/],
+      ["a list", "      triage: { handoff: [artist] }\n", /handoff must be a mapping/],
+      [
+        "a hand-off on the delegate",
+        "      delegate: { handoff: { artist: Pictures. } }\n",
+        /delegate\.handoff: only the triage helper hands messages to roles/,
+      ],
+    ])("rejects %s", (_name, body, message) => {
+      expect(() => parseConfig(withRoles(body))).toThrow(message);
+    });
+
+    it("rejects a role when the bot defines none", () => {
+      expect(() =>
+        parseConfig(withDelegation("      triage: { handoff: { artist: Pictures. } }\n")),
+      ).toThrow(
+        "config: telegram.a.delegation.triage.handoff.artist: artist is not a role the bot defines (its roles: defines none)",
+      );
+    });
+  });
+
   it("names the new key for the old delegate:", () => {
     expect(() =>
       parseConfig(

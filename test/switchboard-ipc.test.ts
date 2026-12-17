@@ -3240,6 +3240,152 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     expect(roleOf(a.events)).toEqual([null]);
   });
 
+  describe("triage hands a message to a role (delegation.triage.handoff)", () => {
+    const HANDOFF_ROLES = {
+      ...ROLES,
+      defined: new Map([
+        ...ROLES.defined,
+        ["artist", { dispatch: "first-available" as const }],
+        ["critic", { dispatch: "all" as const }],
+      ]),
+    };
+    const withHandoff = {
+      roles: HANDOFF_ROLES,
+      botSettings: () => ({
+        delegate: {
+          mode: "triage",
+          triage: {
+            handoff: [
+              { role: "artist", description: "Requests to draw a picture." },
+              { role: "critic", description: "Requests for a review." },
+            ],
+          },
+        },
+      }),
+    };
+    const numbered = (text: string, messageId: number): IncomingMessage => ({
+      ...inThread(text),
+      messageId,
+    });
+
+    const thanksTo = (replyTo: number): IncomingMessage => ({ ...inThread("thanks"), replyTo });
+
+    it("gives the message to the role's holder as the person's own; the session keeps nothing", async () => {
+      await start(undefined, withHandoff);
+      const { a, b } = await two();
+      await ctl({ type: "roles", sessionId: "b", roles: ["artist"] });
+      await server.deliverMessage(numbered("draw me a cat", 501));
+      await vi.waitFor(() => expect(texts(a.events)).toEqual(["draw me a cat"]));
+      const reply = await ctl({
+        type: "handoff-message",
+        sessionId: "a",
+        chatId: OWNER_CHAT,
+        messageId: 501,
+        role: "artist",
+      });
+      expect(reply.handedOff).toEqual({ role: "artist", to: ["beta"] });
+      await vi.waitFor(() => expect(texts(b.events)).toEqual(["draw me a cat"]));
+      expect(messages(b.events)[0]).toMatchObject({
+        chat: { id: OWNER_CHAT, type: "private" },
+        from: { id: OWNER_CHAT, name: "Owner" },
+        messageId: 501,
+        role: "artist",
+      });
+      expect(messages(b.events)[0]?.meantFor).toBeUndefined();
+      // Handed once: it is beta's now, and beta holds the role.
+      await expect(
+        ctl({
+          type: "handoff-message",
+          sessionId: "a",
+          chatId: OWNER_CHAT,
+          messageId: 501,
+          role: "artist",
+        }),
+      ).rejects.toThrow(/was not routed to this session, or it was answered already/);
+      await expect(
+        ctl({
+          type: "handoff-message",
+          sessionId: "b",
+          chatId: OWNER_CHAT,
+          messageId: 501,
+          role: "artist",
+        }),
+      ).rejects.toThrow(/beta holds artist itself/);
+      // The holder's answers are its own: a reply to one goes to it.
+      const answer = await sent("b", OWNER_CHAT, "here is your cat");
+      await server.deliverMessage(thanksTo(answer));
+      await vi.waitFor(() => expect(texts(b.events)).toEqual(["draw me a cat", "thanks"]));
+      expect(texts(a.events)).toEqual(["draw me a cat"]);
+    });
+
+    it("gives every holder a copy for an all role, as its dispatch does", async () => {
+      await start(undefined, withHandoff);
+      const { a, b } = await two();
+      const c = await session("c");
+      await attach("c", "gamma");
+      await ctl({ type: "roles", sessionId: "b", roles: ["critic"] });
+      await ctl({ type: "roles", sessionId: "c", roles: ["critic"] });
+      await server.deliverMessage(numbered("review this", 502));
+      await vi.waitFor(() => expect(texts(a.events)).toEqual(["review this"]));
+      const reply = await ctl({
+        type: "handoff-message",
+        sessionId: "a",
+        chatId: OWNER_CHAT,
+        messageId: 502,
+        role: "critic",
+      });
+      expect(reply.handedOff).toEqual({ role: "critic", to: ["beta", "gamma"] });
+      await vi.waitFor(() => expect(texts(b.events)).toEqual(["review this"]));
+      await vi.waitFor(() => expect(texts(c.events)).toEqual(["review this"]));
+    });
+
+    it("refuses a role not in the bot's handoff:, a message not routed to the session, or one answered", async () => {
+      await start(undefined, withHandoff);
+      const { a, b } = await two();
+      await ctl({ type: "roles", sessionId: "b", roles: ["artist", "turns"] });
+      await server.deliverMessage(numbered("first", 503));
+      await vi.waitFor(() => expect(texts(a.events)).toEqual(["first"]));
+      const handOff = (sessionId: string, messageId: number, role: string) =>
+        ctl({ type: "handoff-message", sessionId, chatId: OWNER_CHAT, messageId, role });
+      await expect(handOff("a", 503, "turns")).rejects.toThrow(
+        /turns is not a role the bot's delegation.triage.handoff names/,
+      );
+      await expect(handOff("b", 503, "artist")).rejects.toThrow(/was not routed to this session/);
+      await expect(handOff("a", 999, "artist")).rejects.toThrow(/was not routed to this session/);
+      // The session answered in that chat: the message is its own.
+      await sent("a", OWNER_CHAT, "on it");
+      await expect(handOff("a", 503, "artist")).rejects.toThrow(/answered already/);
+      expect(texts(b.events)).toEqual([]);
+    });
+
+    it("leaves the message with the session when no holder is available", async () => {
+      await start(undefined, withHandoff);
+      const { a, b } = await two();
+      await server.deliverMessage(numbered("draw a dog", 504));
+      await vi.waitFor(() => expect(texts(a.events)).toEqual(["draw a dog"]));
+      await expect(
+        ctl({
+          type: "handoff-message",
+          sessionId: "a",
+          chatId: OWNER_CHAT,
+          messageId: 504,
+          role: "artist",
+        }),
+      ).rejects.toThrow(/no holder of artist is available/);
+      // Nothing was held for the role or given to anyone; it is still the session's to hand on.
+      await ctl({ type: "roles", sessionId: "b", roles: ["artist"] });
+      const reply = await ctl({
+        type: "handoff-message",
+        sessionId: "a",
+        chatId: OWNER_CHAT,
+        messageId: 504,
+        role: "artist",
+      });
+      expect(reply.handedOff?.to).toEqual(["beta"]);
+      await vi.waitFor(() => expect(texts(b.events)).toEqual(["draw a dog"]));
+    });
+  });
+
   it("keeps a one-active role with its holder; /role lead moves it, and lasts (roles, step 2)", async () => {
     await start(undefined, { roles: ROLES });
     const { a, b, beta } = await two();

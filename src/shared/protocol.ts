@@ -29,6 +29,7 @@ import {
   parseCommandEntries,
   parseTagWatch,
   parseTopicWatch,
+  type TriageHandoff,
 } from "./config.js";
 import {
   CALL_ID,
@@ -1260,6 +1261,21 @@ type RequestKind =
   | { id: number; type: "roles"; sessionId: string; roles: string[] }
   /** A person's `/teleclaude role lead <role>`: makes the session the active holder of a one-active role. */
   | { id: number; type: "lead"; sessionId: string; role: string }
+  /**
+   * The session's triage hands a message routed to it to a role's holder
+   * (`delegation.triage.handoff`): the message, by its chat and id, goes on
+   * as the person's own, and this session does not process it. Only for a
+   * message routed to this session and not answered yet, and a role in the
+   * bot's `handoff:` map.
+   */
+  | {
+      id: number;
+      type: "handoff-message";
+      sessionId: string;
+      chatId: number;
+      messageId: number;
+      role: string;
+    }
   /**
    * Drops a session identity and what it holds (#225): the given one, else the
    * one this session is attached under. Detaches the session when it is attached.
@@ -2797,6 +2813,8 @@ export type Response =
       /** On a hand-off request: its files. */
       handOff?: HandOffInfo;
       handoff?: HandoffResult;
+      /** On a `handoff-message`: the role and the sessions that got the message. */
+      handedOff?: HandedOff;
       /** On a spawn: what the runner started. */
       spawn?: SpawnResult;
       info?: InfoResult;
@@ -2867,10 +2885,16 @@ export const REMOTE_USER = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 export const REMOTE_HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 
 /** A bot's defaults that sessions of other OS users get from the switchboard (`bot-settings`). */
+/** What a `handoff-message` did: the role, and the sessions (by name) that got the message. */
+export interface HandedOff {
+  role: string;
+  to: string[];
+}
+
 export interface BotDefaults {
   delegate?: {
     mode: string;
-    triage?: { instructions?: string; model?: string };
+    triage?: { instructions?: string; model?: string; handoff?: readonly TriageHandoff[] };
     delegate?: { instructions?: string; model?: string };
   };
   widgets?: unknown;
@@ -3757,6 +3781,18 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "lead": {
       const [role] = parseRoleNames([record.role]);
       return { id, type, sessionId, role: role ?? "" };
+    }
+    case "handoff-message": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      if (chatId === undefined || messageId === undefined) {
+        throw new ProtocolError("chatId and messageId are required");
+      }
+      const role = record.role;
+      if (typeof role !== "string" || !ROLE_NAME.test(role)) {
+        throw new ProtocolError("role must be a role's name");
+      }
+      return { id, type, sessionId, chatId, messageId, role };
     }
     case "roles": {
       const roles = parseRoleNames(record.roles);
