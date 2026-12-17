@@ -18,7 +18,12 @@ import { MessageStore } from "../../src/switchboard/store.js";
 import { WebhookServer } from "../../src/switchboard/webhook-server.js";
 import { type GithubExtensionHandle, githubExtension } from "./index.js";
 import { webhookEvent } from "./poll.js";
-import { type GithubWebhookConfig, signatureMatches } from "./webhook.js";
+import {
+  appWebhookPath,
+  GithubWebhook,
+  type GithubWebhookConfig,
+  signatureMatches,
+} from "./webhook.js";
 
 const SECRET = "a-webhook-secret-for-tests";
 const T0 = Date.parse("2026-12-11T12:00:00Z");
@@ -422,6 +427,20 @@ describe("GitHub's webhook endpoint", () => {
     expect((await fetch(`${base}/webhooks/github`)).status).toBe(405);
   });
 
+  it("routes an App's own path to the endpoint, one plain segment deep", async () => {
+    const { post } = await setup();
+    const body = JSON.stringify(issuePayload("opened"));
+    // The bot has no App of that name: the endpoint itself refuses it.
+    const unknown = await post(body, {}, "/webhooks/github/someone");
+    expect(unknown.status).toBe(404);
+    expect(await unknown.text()).toBe("no such App\n");
+    for (const at of ["/webhooks/github/a/b", "/webhooks/github/a.b", "/webhooks/github/"]) {
+      const answer = await post(body, {}, at);
+      expect(answer.status).toBe(404);
+      expect(await answer.text()).not.toBe("no such App\n");
+    }
+  });
+
   it("reads the secret from a file only its owner can read", async () => {
     const file = path.join(dir, "github-webhook");
     await writeFile(file, `${SECRET}\n`, { mode: 0o600 });
@@ -450,5 +469,169 @@ describe("GitHub's webhook endpoint", () => {
     expect(missing.describe()).toContain("it does not exist");
     // The secret itself never reaches the logs.
     expect(logs.join("\n")).not.toContain(SECRET);
+  });
+});
+
+describe("GitHub Apps' own hook paths", () => {
+  const FIRST = "the-first-apps-webhook-secret";
+  const SECOND = "the-second-apps-webhook-secret";
+  const FORGED = "a-secret-the-bot-doesnt-know";
+  let dir: string;
+  let logs: string[];
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-app-hooks-"));
+    logs = [];
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * A webhook as a bot with two created Apps has it: the first App's secret is
+   * also the bot-wide one; the second's only its own.
+   */
+  async function make(options: { botWide?: boolean; named?: boolean } = {}) {
+    await writeFile(path.join(dir, "first.webhook-secret"), FIRST, { mode: 0o600 });
+    await writeFile(path.join(dir, "second.webhook-secret"), SECOND, { mode: 0o600 });
+    const log = (level: string) => (event: string, message: string, attributes?: unknown) =>
+      logs.push(JSON.stringify({ level, event, message, attributes }));
+    const delivered: string[] = [];
+    const webhook = new GithubWebhook({
+      config:
+        options.botWide === false
+          ? undefined
+          : { secretFile: path.join(dir, "first.webhook-secret") },
+      apps: [
+        {
+          name: "first",
+          appId: "101",
+          keyFile: path.join(dir, "first.pem"),
+          webhookSecretFile: path.join(dir, "first.webhook-secret"),
+        },
+        {
+          name: "second",
+          appId: "202",
+          keyFile: path.join(dir, "second.pem"),
+          // Entries the creation flow writes name it; older ones leave it beside the key.
+          ...(options.named !== false && {
+            webhookSecretFile: path.join(dir, "second.webhook-secret"),
+          }),
+        },
+      ],
+      log: { debug: log("debug"), info: log("info"), warn: log("warn") },
+      onDelivery: async (event) => {
+        delivered.push(event);
+      },
+      onInstallation: (event) => {
+        delivered.push(event);
+      },
+    });
+    await webhook.loadSecret();
+    const endpoint = webhook.endpoint();
+    const post = (
+      at: string,
+      secret: string,
+      options: { event?: string; targetId?: string } = {},
+      body = '{"action":"created"}',
+    ) =>
+      endpoint.handle({
+        method: "POST",
+        path: at,
+        query: new URLSearchParams(),
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": options.event ?? "installation",
+          "x-github-delivery": crypto.randomUUID(),
+          "x-hub-signature-256": sign(body, secret),
+          ...(options.targetId !== undefined && {
+            "x-github-hook-installation-target-type": "integration",
+            "x-github-hook-installation-target-id": options.targetId,
+          }),
+        },
+        body: Buffer.from(body),
+      });
+    return { webhook, post, delivered };
+  }
+
+  for (const named of [true, false]) {
+    it(`verifies a second App's delivery on its own path (${named ? "webhook-secret-file" : "the secret beside its key"})`, async () => {
+      const { webhook, post, delivered } = await make({ named });
+      expect(webhook.endpoint().under).toBe(true);
+      expect(appWebhookPath("second")).toBe("/webhooks/github/second");
+      expect((await post("/webhooks/github/second", SECOND, { targetId: "202" })).status).toBe(202);
+      expect(
+        (await post("/webhooks/github/second", SECOND, { event: "ping", targetId: "202" }, "{}"))
+          .status,
+      ).toBe(200);
+      expect((await post("/webhooks/github/first", FIRST, { targetId: "101" })).status).toBe(202);
+      expect(webhook.describe()).toContain("2 Apps with a secret for its own path");
+      expect(webhook.describe()).not.toContain("refused (bad signature)");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(delivered).toEqual([]); // handled after the answer, by the listener
+    });
+  }
+
+  it("keeps the shared path on the bot-wide secret, for Apps made before and repositories", async () => {
+    const { post } = await make();
+    // The first App, made before Apps had paths: its hook is the shared one.
+    expect((await post("/webhooks/github", FIRST, { targetId: "101" })).status).toBe(202);
+    // A repository webhook: no App named.
+    expect((await post("/webhooks/github", FIRST, { event: "ping" }, "{}")).status).toBe(200);
+    // The shared path takes the bot-wide secret only: an App's own doesn't pass there.
+    expect((await post("/webhooks/github", SECOND, { targetId: "202" })).status).toBe(401);
+  });
+
+  it("refuses forged deliveries, another App's secret and unknown Apps", async () => {
+    const { webhook, post } = await make();
+    expect((await post("/webhooks/github/second", FORGED, { targetId: "202" })).status).toBe(401);
+    // Each path takes its own App's secret only, the bot-wide one included.
+    expect((await post("/webhooks/github/second", FIRST, { targetId: "202" })).status).toBe(401);
+    expect((await post("/webhooks/github/first", SECOND)).status).toBe(401);
+    expect((await post("/webhooks/github/nobody", SECOND)).status).toBe(404);
+    // Signed right, but GitHub names another App: refused (a consistency check).
+    expect((await post("/webhooks/github/second", SECOND, { targetId: "101" })).status).toBe(403);
+    expect(webhook.describe()).toContain("3 refused (bad signature)");
+    const said = logs.join("\n");
+    for (const secret of [FIRST, SECOND, FORGED]) {
+      expect(said).not.toContain(secret);
+    }
+  });
+
+  it("takes Apps' deliveries without a bot-wide secret, and refuses the shared path", async () => {
+    const { webhook, post } = await make({ botWide: false });
+    expect((await post("/webhooks/github/second", SECOND)).status).toBe(202);
+    expect((await post("/webhooks/github", FIRST)).status).toBe(403);
+    expect(webhook.describe()).toContain(
+      "no bot-wide secret, deliveries on the shared path refused",
+    );
+  });
+
+  it("refuses an App's path while its secret file can't be used, and says why", async () => {
+    const { webhook, post } = await make();
+    await chmod(path.join(dir, "second.webhook-secret"), 0o644);
+    await webhook.update({ secretFile: path.join(dir, "first.webhook-secret") }, [
+      {
+        name: "second",
+        appId: "202",
+        keyFile: path.join(dir, "second.pem"),
+        webhookSecretFile: path.join(dir, "second.webhook-secret"),
+      },
+    ]);
+    expect((await post("/webhooks/github/second", SECOND)).status).toBe(403);
+    expect(webhook.describe()).toContain("second's webhook secret");
+    expect(webhook.describe()).toContain("group or others can read it");
+  });
+
+  it("takes a new App on update (the config reloaded after the form made it)", async () => {
+    const { webhook, post } = await make();
+    const third = "the-third-apps-webhook-secret";
+    await writeFile(path.join(dir, "third.webhook-secret"), third, { mode: 0o600 });
+    expect((await post("/webhooks/github/third", third)).status).toBe(404);
+    await webhook.update({ secretFile: path.join(dir, "first.webhook-secret") }, [
+      { name: "third", appId: "303", keyFile: path.join(dir, "third.pem") },
+    ]);
+    expect((await post("/webhooks/github/third", third)).status).toBe(202);
   });
 });

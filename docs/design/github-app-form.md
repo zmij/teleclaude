@@ -233,8 +233,9 @@ more than the App's name, id, key path and install link.
   `GET /installation/repositories`) against those asked for, and, when it loaded live, that the bot
   mints a session token with it. They run after creation, on each installation webhook event and
   when Done is pressed. Nothing in them writes.
-- **The installation webhook** only reaches the bot when the delivery is signed with the bot's
-  webhook secret; a new App's own secret is loaded with the reload. Done works either way.
+- **The installation webhook** comes to the App's own path, `<base-path>/webhooks/github/<name>`
+  (its hook URL in the manifest), and is verified with the App's own secret (`webhook-secret-file`
+  in its entry), loaded with the reload. Done works either way.
 
 ## Open questions
 

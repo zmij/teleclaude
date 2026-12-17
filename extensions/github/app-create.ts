@@ -431,6 +431,12 @@ export class AppCreator {
       flow: id,
       mode,
       app: request.name,
+      // The form's choices, as sent (its message keeps only the first text): never a secret.
+      webhook: flow.manifest.hook_attributes !== undefined,
+      purpose: request.presets.join(","),
+      for: request.binding?.kind ?? "bot",
+      owner: request.org === undefined ? "own-account" : "org",
+      repos: request.repos?.length ?? 0,
     });
     if (mode === "manual") {
       void this.#manual(flow);
@@ -1117,6 +1123,10 @@ export class AppCreator {
           "client-id": app.clientId,
           "client-secret-file": tildePath(clientSecretFile),
         }),
+      // Its deliveries are verified with its own secret, whatever the bot-wide one is.
+      ...(webhookSecretFile !== undefined && {
+        "webhook-secret-file": tildePath(webhookSecretFile),
+      }),
     };
     let edit: AddAppResult | undefined;
     let editError: string | undefined;
@@ -1292,12 +1302,18 @@ export class AppCreator {
         ? []
         : [`Its client secret: ${files.clientSecretFile}.`]),
       ...(files.webhookSecretFile === undefined
-        ? []
+        ? // Only when the manifest asked for a webhook (the form's Webhook on): turned off, nothing
+          // is said. The manual mode never sees the secret: GitHub hands it over only to the code's exchange.
+          flow.manifest.hook_attributes === undefined || flow.mode === "manual"
+          ? []
+          : [
+              `The webhook was on in the form, but GitHub's answer has no webhook secret, so the App has no webhook the bot can verify: its events don't reach the bot. To have them, turn its webhook on in the App's settings on GitHub with the URL ${flow.manifest.hook_attributes.url} and a secret, and save that secret in a file only you can read, named in its entry as webhook-secret-file.`,
+            ]
         : [
             files.edit?.webhookSecret === "set"
-              ? `Its webhook secret: ${files.webhookSecretFile}, set as the bot's webhooks.github.secret-file.`
+              ? `Its webhook secret: ${files.webhookSecretFile}, its webhook-secret-file (its deliveries come to its own path), and set as the bot's webhooks.github.secret-file.`
               : files.edit?.webhookSecret === "kept"
-                ? `Its webhook secret: ${files.webhookSecretFile}. The bot's webhooks.github already has a secret: set the App's webhook secret on GitHub to that one, or point secret-file at this file, or its deliveries are refused.`
+                ? `Its webhook secret: ${files.webhookSecretFile}, its webhook-secret-file: its deliveries come to its own path, and the bot verifies them with it.`
                 : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`,
           ]),
       files.edit !== undefined

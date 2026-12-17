@@ -508,6 +508,11 @@ export interface EventSource {
 export interface EndpointDefinition {
   /** Under the base path, starting with / (e.g. /webhooks/github). */
   path: string;
+  /**
+   * Also answers the paths one segment under it (`<path>/<name>`; `request.path`
+   * says which), unless another endpoint is at that path itself.
+   */
+  under?: boolean;
   methods?: readonly ("GET" | "POST" | "PUT" | "DELETE")[];
   /** The largest body taken (default 1 MiB). */
   maxBodyBytes?: number;

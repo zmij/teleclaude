@@ -35,7 +35,8 @@ describe("buildManifest", () => {
       publicUrl: "https://example.com/tlc",
     });
     expect(manifest.hook_attributes).toEqual({
-      url: "https://example.com/tlc/webhooks/github",
+      // Its own path: its deliveries are verified with its own secret.
+      url: "https://example.com/tlc/webhooks/github/reader",
       active: true,
     });
     expect(manifest.default_events).toEqual(["issues", "pull_request", "release"]);
