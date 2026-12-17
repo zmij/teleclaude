@@ -2885,6 +2885,8 @@ export interface AccessEntry {
   /** People: dm and/or group; peer bots: group. */
   scopes: ("dm" | "group")[];
   bot?: true;
+  /** A creator: DM and group access from the bot's `creators:` config, not a grant. */
+  creator?: true;
   /** When it last changed (ms since epoch). */
   since: number;
 }

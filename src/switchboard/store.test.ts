@@ -1792,6 +1792,38 @@ describe("MessageStore", () => {
     expect(store.grants().map((g) => g.userId)).toEqual([5]);
   });
 
+  it("counts people the config gives access, without writing grants for them", () => {
+    store.grant({ id: 6, name: "Cy", username: "cy" }, "group", 300);
+    store.setConfiguredAccess(
+      [
+        { id: 6, name: "Cyrus" },
+        { id: 7, name: "Dee" },
+      ],
+      400,
+    );
+    expect(store.grants()).toEqual([
+      {
+        userId: 6,
+        name: "Cy",
+        username: "cy",
+        dm: true,
+        group: true,
+        updatedAt: 300,
+        creator: true,
+      },
+      { userId: 7, name: "Dee", dm: true, group: true, updatedAt: 400, creator: true },
+    ]);
+    expect(store.accessOf(7, OWNER)).toBe("both");
+    expect(store.access(OWNER).dmUsers).toEqual(new Set([6, 7]));
+    expect(store.hasConfiguredAccess(7)).toBe(true);
+
+    store.setConfiguredAccess([]);
+    expect(store.accessOf(7, OWNER)).toBe("none");
+    expect(store.grants()).toEqual([
+      { userId: 6, name: "Cy", username: "cy", dm: false, group: true, updatedAt: 300 },
+    ]);
+  });
+
   describe("the bot's own messages and reactions", () => {
     it("records sent messages as the bot's, outside contacts and instruction ranges", () => {
       store.record(message(OWNER, "do it"), { action: "forward", text: "do it" }, 1_000);

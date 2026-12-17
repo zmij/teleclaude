@@ -24,6 +24,7 @@ type AccessStore = Pick<
   | "senderByUsername"
   | "senderById"
   | "seenAsBot"
+  | "hasConfiguredAccess"
 >;
 
 export interface AccessRequestDeps {
@@ -149,6 +150,15 @@ async function revoke(
     const target = known === undefined ? who : { ...who, ...named(known) };
     const changed = scopes.map((s) => deps.store.revoke(who.id, s)).some(Boolean);
     const what = scopes.map(scopeName).join(" and ");
+    if (deps.store.hasConfiguredAccess(who.id)) {
+      // Any grant they also had is gone, but the config still gives them access.
+      return {
+        status: "done",
+        summary:
+          `${describe(target)} is a creator: their access comes from creators: in the bot's ` +
+          "config, and only taking them out of it removes it",
+      };
+    }
     if (!changed) {
       return { status: "done", summary: `${describe(target)} had no ${what} access` };
     }
@@ -185,6 +195,7 @@ export function listAccess(store: AccessStore, target?: AccessAsk["target"]): Ac
             ...(grant.dm ? ["dm" as const] : []),
             ...(grant.group ? ["group" as const] : []),
           ],
+          ...(grant.creator === true && { creator: true as const }),
           since: grant.updatedAt,
         }));
   const bots: AccessEntry[] =

@@ -935,6 +935,7 @@ interface CtlResult {
       username?: string;
       scopes: ("dm" | "group")[];
       bot?: true;
+      creator?: true;
       since: number;
     }[];
   };
@@ -8877,7 +8878,10 @@ function formatAccess(bot: string, access: NonNullable<CtlResult["access"]>): st
   const lines = access.entries.map((entry) => {
     const handle = entry.username !== undefined ? `@${entry.username}, ` : "";
     const name = entry.name !== undefined ? `${entry.name} ` : "";
-    const what = entry.bot === true ? "peer bot (group)" : entry.scopes.join(" + ");
+    const what =
+      entry.bot === true
+        ? "peer bot (group)"
+        : `${entry.scopes.join(" + ")}${entry.creator === true ? " (a creator: from creators: in the config)" : ""}`;
     return `- ${name}(${handle}id ${entry.id}): ${what}`;
   });
   return [

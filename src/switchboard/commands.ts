@@ -459,6 +459,12 @@ function revoke(args: string, message: TgMessage, context: CommandContext): stri
   const changed = scopes.map((scope) => context.store.revoke(target.id, scope)).some(Boolean);
   const who = describe(known === undefined ? target : { ...target, ...fromGrant(known) });
   const what = scopes.map(describeScope).join(" and ");
+  if (context.store.hasConfiguredAccess(target.id)) {
+    return (
+      `${who} is a creator: their access comes from creators: in the bot's config. ` +
+      "Take them out of it to remove their access."
+    );
+  }
   return changed ? `Revoked ${what} access for ${who}.` : `${who} had no ${what} access.`;
 }
 
@@ -470,7 +476,8 @@ function listUsers(store: MessageStore): string {
   }
   const lines = grants.map((grant) => {
     const scopes = [grant.dm ? "DM" : "", grant.group ? "group" : ""].filter(Boolean).join(", ");
-    return `• ${describe(fromGrant(grant))}: ${scopes}`;
+    const source = grant.creator === true ? " (from creators: in the config)" : "";
+    return `• ${describe(fromGrant(grant))}: ${scopes}${source}`;
   });
   const out =
     lines.length > 0 ? ["Access besides you:", ...lines] : ["No one besides you has access."];
