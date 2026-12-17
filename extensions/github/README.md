@@ -43,6 +43,32 @@ core's and the anonymous budget is shared by all bots' polls; they reach the ext
 as](#whom-sessions-act-as); the guide is [GitHub tokens for sessions](../../docs/github-tokens.md)).
   Its answer carries the token as data too, which `teleclaude git-credential`, `teleclaude
   github-token` and `ctl github-token` read. It is there whenever the bot has `extensions.github`.
+- The [settings tools](#settings-tools), `github_app_bind`, `github_app_unbind`, `github_repos` and
+  `github_app_bindings`, for sessions holding a role with `settings: true` only.
+
+### Settings tools
+
+Built on the core's settings API (`sdk.settings.edit`,
+[docs/design/extensions.md](../../docs/design/extensions.md#editing-settings)), for sessions
+holding a role with `settings: true`; other sessions don't get them, and the host refuses them a
+call:
+
+- `github_app_bind {role, app, create?}`: writes `roles.<role>.github-app`, so every session
+  holding the role acts as that App. The App must be one of the bot's; a role the bot doesn't define
+  is refused unless `create: true`, which adds it with `dispatch: first-available`.
+- `github_app_unbind {role}`: removes the role's `github-app`; its holders get the bot's default App.
+- `github_repos {set}` or `{add, remove}`: the bot's `extensions.github.repos`.
+- `github_app_bindings`: the bot's Apps, the roles bound to them, the roles that may edit settings,
+  and the repositories.
+
+Each edit is written to the file that holds the key (the bot's section of `config.yaml`, or its
+settings file when that has `roles:`), with its comments, after a backup, and only once the config's
+parser and this extension's accept the result; then the config is reloaded, and the answer says
+what was applied and what needs a restart. The extension may edit its own section and, of the
+core's keys, only `roles.*.github-app` and a new role's `roles.*.dispatch` (its `coreSettings`).
+There is no confirmation from the owner yet: a role's `settings: true` is the owner's word. The
+older bot-level `github:` key can't take `github_repos` (the edit goes to `extensions.github`, and
+the config refuses both): move it first.
 
 ## The runner part
 
@@ -85,14 +111,14 @@ How the extension ties bots to GitHub Apps, and whom the sessions act as on GitH
   through it. An App serving two bots is listed in both. The extension's operations all use this
   list: minting sessions' tokens, the `github` routes' reads (a token source is then optional),
   and people's sign-in. Nothing else repeats App data.
-- **Choosing an App is the caller's:** a session names the App (`app` in `github_token`, `--app`
-  on `teleclaude git-credential` and `github-token`); a page names the App people sign in through
-  (`githubApp`). Only a caller that names none gets a default: the first of the bot's Apps
-  installed on the repository, or for sign-in the bot's only App with a client id.
-- **Identity per role** comes later: an App bound to a role, through the extension's own config
-  keyed by role (deterministic, unlike a role instruction). The SDK tells the extension the roles
-  of the session that calls it. Once a binding is in place, a session's request that names no App
-  uses the App bound to the session's role. For now, all the sessions on a bot share its identity.
+- **Apps are bound to roles:** a role's `github-app` (in the bot's `roles:`) names one of the
+  bot's Apps. The SDK tells the extension the roles of the session that calls it
+  (`caller.roles`, and `sdk.bot.roles()` for their Apps), so a session's token is its roles' App:
+  the first of them installed on the repository, else the bot's default (the first of its Apps
+  installed there). The answer says which and why. The owner's own sessions (and other sessions
+  that aren't sandboxes) may still name an App (`app`, `--app`); a sandbox never names another than
+  its roles'. A page names the App people sign in through (`githubApp`); without one, the bot's
+  only App with a client id.
 - **Sign-in** for people (the board, the Approve button) uses the App the page names, among the
   bot's Apps with a client id. A link remembers its App, so refreshes and sign-out use the same
   one. The board app is an optional example; a user may build an app of their own instead.
@@ -121,10 +147,9 @@ The whole flow runs in the extension, in the switchboard, with no session and no
 5. It adds `{name, app-id, key}` (with `client-id` and `client-secret-file` for the `sign-in`
    preset) to the bot's `extensions.github.apps` in `config.yaml`: see
    [Editing config.yaml](#editing-configyaml). When the bot has `webhooks:` without a GitHub secret,
-   the App's webhook secret becomes `webhooks.github.secret-file`. With "For" a sandbox profile or
-   a creator, the App becomes its `github-app`; the repositories picked are added to the bot's
-   `extensions.github.repos` and to the profile's or creator's `repos` (a creator's leave out what
-   its profile has).
+   the App's webhook secret becomes `webhooks.github.secret-file`. With "For" a role, the App
+   becomes the role's `github-app` (a new role is added with `dispatch: first-available`); the
+   repositories picked are added to the bot's `extensions.github.repos`.
 6. It tells the owner: the App's name, id, owner and key path; that GitHub made it for another
    account than the one chosen, when it did (the App is kept); the install button, with the
    owner's account and the repositories picked pre-selected where their ids are known
@@ -184,28 +209,28 @@ the App's permissions allow them. The App is private (`public: false`).
 - Telegram, in the owner's private chat: `/github_app`, a pre-filled form on the switchboard's form
   engine (as `/spawn` is; an extension's form, through `sdk.forms`):
 
-  | Field        | Default                                                        |
-  | ------------ | -------------------------------------------------------------- |
-  | Name         | `<bot>-sessions`, or `<bot>-<profile>[-<creator>]`; checked    |
-  | Owner        | the owner's account (their login from their GitHub sign-in)    |
-  | Purpose      | `sessions` (the presets as toggles, at least one)              |
-  | For          | the bot (or a sandbox profile, or one of its creators)         |
-  | Repositories | For's: the bot's `repos`, or the profile's (and the creator's) |
-  | Webhook      | on with a public URL, else off and locked                      |
-  | Sign-in apps | none; shown with the `sign-in` purpose                         |
-  | Mode         | the best that can work; the others locked, with why            |
+  | Field        | Default                                                     |
+  | ------------ | ----------------------------------------------------------- |
+  | Name         | `<bot>-sessions`, or `<bot>-<profile>[-<creator>]`; checked |
+  | Owner        | the owner's account (their login from their GitHub sign-in) |
+  | Purpose      | `sessions` (the presets as toggles, at least one)           |
+  | For          | the bot (or a role: a defined one, or a new name)           |
+  | Repositories | the bot's `repos` (the sandboxes' offered as choices)       |
+  | Webhook      | on with a public URL, else off and locked                   |
+  | Sign-in apps | none; shown with the `sign-in` purpose                      |
+  | Mode         | the best that can work; the others locked, with why         |
 
   `/github_app <name> [preset ...] [org:<org>] [mode:exposed|local|manual] [apps:<id>,...]
-  [for:<profile>[/<creator>]] [repo:<owner/name> ...]` fills the fields and goes straight to GitHub
+  [for:<role>] [repo:<owner/name> ...]` fills the fields and goes straight to GitHub
   when every field is clear (a name that passed the check, nothing else to look at); otherwise it
   opens the form with a note. In the exposed mode, Open GitHub is a Mini App button to the bot's
   `/github/app/open` page, which opens the manifest's page in the system browser
   (`Telegram.WebApp.openLink`); Copy the link gives it for another browser.
 - A session: the `github_app_create` tool, only for the owner's own sessions (the switchboard's own
-  OS user, or one in `share.trusted`); it takes `for` (`<profile>` or `<profile>/<creator>`) and
+  OS user, or one in `share.trusted`); it takes `for` (a role's name) and
   `repos`, and runs the same name check; with `flow`, it tells where a started flow is.
 - The CLI: `teleclaude github-app create --name=<name> [--bot=<bot>] [--preset=a,b] [--org=<org>]
-  [--mode=<mode>] [--sign-in-apps=<ids>] [--for=<profile>[/<creator>]] [--repos=<owner/name,...>]`,
+  [--mode=<mode>] [--sign-in-apps=<ids>] [--for=<role>] [--repos=<owner/name,...>]`,
   run in the owner's session; it follows the flow until it ends (`--no-wait` doesn't).
   `teleclaude github-app status --flow=<id>` asks later.
 
@@ -236,11 +261,11 @@ writes only `managed-bots.yaml`). It goes carefully:
 - the file is read and checked again, and if it doesn't load the backup goes back.
 
 The App goes where the bot's GitHub access is: `extensions.github`, or the older bot-level
-`github:` when the section still has it. "For"'s binding and repositories go where `sandboxes:`
-and `creators:` are: the bot's section, or its settings file (`settings:`), which then gets its
-own backup and the same checks; if it can't be written, `config.yaml` is put back too. Unticking a
-configured repository asks first; removing takes it out of the target's own list (the bot's
-`extensions.github.repos` for the bot, else the profile's or creator's `repos`). A bot from
+`github:` when the section still has it. "For"'s binding goes where `roles:` is: the bot's
+section, or its settings file (`settings:`) when that has `roles:`, which then gets its own backup
+and the same checks; if it can't be written, `config.yaml` is put back too. The repositories go to
+the bot's `extensions.github.repos`. Unticking a configured repository asks first; removing takes
+it out of that list. A bot from
 `managed-bots.yaml` is refused: add the App by hand there. Once written, the config is reloaded
 (see above); an App added by hand is loaded the same way with `/teleclaude reload`.
 
@@ -253,16 +278,18 @@ configured repository asks first; removing takes it out of the target's own list
 - **With an App:** sessions get installation tokens the extension mints, and act as the App's bot.
   A token is narrowed to the one repository asked for and carries every permission the App's
   installation grants there; it is minted once per App and repository and handed out until five
-  minutes before it expires. When none of the bot's Apps is installed on a configured repository,
-  a session that named no App gets the bot's configured token if it has one, with a note saying so (and status
+  minutes before it expires. Which App is [the session's roles', else the bot's
+default](../../docs/github-tokens.md#which-app). When none of the bot's Apps is installed on a
+  configured repository, a session that named no App (not a sandbox's) gets the bot's configured token if it has one, with a note saying so (and status
   names those repositories), else a refusal saying to install the App there.
 - **Only configured repositories:** a token for a repository outside `repos` is refused, with or
   without Apps.
 
 Both are built (`session-tokens.ts`, the `github_token` tool, and `teleclaude git-credential` and
-`teleclaude github-token` in the core); the guide is
+`teleclaude github-token` in the core, which pass the session they run in); the guide is
 [GitHub tokens for sessions](../../docs/github-tokens.md). Any attached session may ask; only
-`share.users` and `share.trusted` gate who attaches.
+`share.users` and `share.trusted` gate who attaches. Outside any session, only the owner's own
+connection may ask, naming the App.
 
 - **With an App, acting for the user (opt-in), later:** when the user signed in through the App, the App
   can act on the user's behalf. The extension gets the user's short-lived tokens from the App,

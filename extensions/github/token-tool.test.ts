@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Caller, ExtensionDefinition } from "../../src/extension-sdk/index.js";
+import type { Caller, ExtensionDefinition, RoleView } from "../../src/extension-sdk/index.js";
 import { Logger } from "../../src/shared/telemetry/logger.js";
 import { EventRouter } from "../../src/switchboard/event-router.js";
 import { ExtensionHost } from "../../src/switchboard/extensions.js";
@@ -16,6 +16,26 @@ const FAKE_OWN_TOKEN = "ghp_fake_owner_token_for_tests";
 /** One of the bot's GitHub Apps, as `extensions.github.apps` lists it. */
 const SLAVE = { name: "slave", "app-id": 366444116, key: "/k/slave.pem" };
 const CALLER: Caller = { identity: "id-1", roles: [], maySendTo: () => true };
+/** A second App, bound to the reviewer role in the tests that use roles. */
+const REVIEWER = { name: "reviewer-app", "app-id": 2002, key: "/k/reviewer.pem" };
+const ROLES: RoleView[] = [
+  { name: "front-desk", settings: false },
+  { name: "reviewer", settings: false, githubApp: "reviewer-app" },
+  { name: "dev", settings: false },
+];
+
+/** The App a request's JWT is for (its `iss`), or undefined for another kind of token. */
+function jwtApp(auth: string): number | undefined {
+  const [, payload] = auth.replace(/^Bearer /, "").split(".");
+  if (payload === undefined) {
+    return undefined;
+  }
+  try {
+    return Number(JSON.parse(Buffer.from(payload, "base64url").toString()).iss);
+  } catch {
+    return undefined;
+  }
+}
 
 describe("github_token, through the extension host", () => {
   let dir: string;
@@ -38,16 +58,29 @@ describe("github_token, through the extension host", () => {
   });
 
   /** The extension on a bot with `access` (its `extensions.github`); GitHub is a fake. */
-  async function start(access: Record<string, unknown>) {
+  async function start(
+    access: Record<string, unknown>,
+    options: { roles?: RoleView[]; installed?: number[] } = {},
+  ) {
     const requests: { path: string; auth: string }[] = [];
     const fetchFake = (async (input: URL | string, init?: RequestInit) => {
       const url = new URL(String(input));
       const auth = ((init?.headers ?? {}) as Record<string, string>).authorization ?? "";
       requests.push({ path: url.pathname, auth });
       if (url.pathname === "/repos/zmij/teleclaude/installation") {
-        return Response.json({ id: 77, account: { login: "zmij" } });
+        const app = jwtApp(auth);
+        if (options.installed !== undefined && !options.installed.includes(app ?? -1)) {
+          return Response.json({ message: "Not Found" }, { status: 404 });
+        }
+        return Response.json({
+          id: app === REVIEWER["app-id"] ? 78 : 77,
+          account: { login: "zmij" },
+        });
       }
-      if (url.pathname === "/app/installations/77/access_tokens") {
+      if (
+        url.pathname === "/app/installations/77/access_tokens" ||
+        url.pathname === "/app/installations/78/access_tokens"
+      ) {
         return Response.json(
           {
             token: FAKE_APP_TOKEN,
@@ -93,6 +126,7 @@ describe("github_token, through the extension host", () => {
       dataDir: dir,
       router,
       telegram: { send: async () => [1] },
+      ...(options.roles !== undefined && { roles: () => options.roles ?? [] }),
     });
     hosts.push(host);
     await host.start();
@@ -108,7 +142,9 @@ describe("github_token, through the extension host", () => {
       token: FAKE_APP_TOKEN,
       expiresAt: "2099-01-01T00:00:00Z",
       as: { app: "slave" },
+      why: "the bot's default App for zmij/teleclaude (the first of its Apps installed there): none of your roles has an App",
     });
+    expect(answer.text).toContain("Why this one: the bot's default App");
     expect(answer.text).toContain(FAKE_APP_TOKEN);
     expect(answer.text).toContain("GitHub App slave");
     expect(requests.map((request) => request.path)).toEqual([
@@ -133,7 +169,11 @@ describe("github_token, through the extension host", () => {
   it("gives the bot's configured token without an App, and status names its source", async () => {
     const { host, requests } = await start({ "token-env": "GH", repos: ["zmij/teleclaude"] });
     const answer = await host.callTool("github_token", {}, CALLER);
-    expect(answer.data).toEqual({ token: FAKE_OWN_TOKEN, as: { configured: "token-env" } });
+    expect(answer.data).toEqual({
+      token: FAKE_OWN_TOKEN,
+      as: { configured: "token-env" },
+      why: "the bot has no GitHub App",
+    });
     expect(answer.text).toMatch(/the bot's configured GitHub token \(token-env\)/);
     expect(answer.text).not.toMatch(/owner's/);
     expect(requests).toEqual([]);
@@ -207,6 +247,110 @@ describe("github_token, through the extension host", () => {
     ).toEqual({
       applied: ["extensions.github"],
       restart: ["extensions.github: its access (repos, apps, a token source) turned on or off"],
+    });
+  });
+
+  describe("which App", () => {
+    const repos = ["zmij/teleclaude"];
+
+    it("is the caller's role's App first, then the bot's default App", async () => {
+      const { host } = await start({ apps: [SLAVE, REVIEWER], repos }, { roles: ROLES });
+      const reviewer = await host.callTool(
+        "github_token",
+        { repo: "zmij/teleclaude" },
+        { ...CALLER, roles: ["dev", "reviewer"] },
+      );
+      expect(reviewer.data).toMatchObject({
+        as: { app: "reviewer-app" },
+        why: "the App of your role reviewer",
+      });
+      // A role without an App: the bot's default, the first of its Apps installed there.
+      const dev = await host.callTool(
+        "github_token",
+        { repo: "zmij/teleclaude" },
+        { ...CALLER, roles: ["dev"] },
+      );
+      expect(dev.data).toMatchObject({ as: { app: "slave" } });
+      expect(String((dev.data as { why: string }).why)).toMatch(/^the bot's default App/);
+      // The owner's session may name another.
+      const named = await host.callTool(
+        "github_token",
+        { repo: "zmij/teleclaude", app: "slave" },
+        { ...CALLER, roles: ["reviewer"], owner: true },
+      );
+      expect(named.data).toMatchObject({ as: { app: "slave" }, why: "the App you named" });
+    });
+
+    it("falls back to the default App, saying so, where the role's isn't installed", async () => {
+      const { host } = await start(
+        { apps: [SLAVE, REVIEWER], repos },
+        { roles: ROLES, installed: [SLAVE["app-id"]] },
+      );
+      const answer = await host.callTool(
+        "github_token",
+        { repo: "zmij/teleclaude" },
+        { ...CALLER, roles: ["reviewer"] },
+      );
+      expect(answer.data).toMatchObject({ as: { app: "slave" } });
+      expect(String((answer.data as { note: string }).note)).toMatch(
+        /role reviewer's App reviewer-app isn't installed on zmij\/teleclaude, so this is the bot's default App slave/,
+      );
+    });
+
+    it("keeps a sandbox to its roles' App: it names no other, and gets no other's", async () => {
+      const { host } = await start(
+        { apps: [SLAVE, REVIEWER], repos },
+        { roles: ROLES, installed: [SLAVE["app-id"]] },
+      );
+      const sandbox: Caller = { ...CALLER, roles: ["reviewer"], owner: false, sandbox: true };
+      const other = await host.callTool(
+        "github_token",
+        { repo: "zmij/teleclaude", app: "slave" },
+        sandbox,
+      );
+      expect(other).toMatchObject({ error: true });
+      expect(other.text).toMatch(/acts as its roles' GitHub App \(reviewer-app\), never another/);
+      // Its role's App isn't installed: refused, not the default App.
+      const missed = await host.callTool("github_token", { repo: "zmij/teleclaude" }, sandbox);
+      expect(missed).toMatchObject({ error: true });
+      expect(missed.text).toMatch(/reviewer-app isn't installed on zmij\/teleclaude/);
+      // A sandbox without a role App gets the bot's default App, never the configured token.
+      const plain = await host.callTool(
+        "github_token",
+        { repo: "zmij/teleclaude" },
+        { ...sandbox, roles: [] },
+      );
+      expect(plain.data).toMatchObject({ as: { app: "slave" } });
+    });
+
+    it("refuses a sandbox the configured token", async () => {
+      const { host } = await start({ "token-env": "GH", repos }, { roles: ROLES });
+      const answer = await host.callTool(
+        "github_token",
+        { repo: "zmij/teleclaude" },
+        { ...CALLER, sandbox: true, owner: false },
+      );
+      expect(answer).toMatchObject({ error: true });
+      expect(answer.text).toMatch(/a sandbox session gets no configured token/);
+    });
+
+    it("serves a caller outside any session only when it names an App", async () => {
+      const { host } = await start({ apps: [SLAVE], repos }, { roles: ROLES });
+      const outside: Caller = {
+        identity: "",
+        roles: [],
+        owner: true,
+        outside: true,
+        maySendTo: () => false,
+      };
+      const refused = await host.callTool("github_token", { repo: "zmij/teleclaude" }, outside);
+      expect(refused).toMatchObject({ error: true });
+      const named = await host.callTool(
+        "github_token",
+        { repo: "zmij/teleclaude", app: "slave" },
+        outside,
+      );
+      expect(named.data).toMatchObject({ as: { app: "slave" } });
     });
   });
 

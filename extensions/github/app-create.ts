@@ -105,9 +105,9 @@ export interface CreateRequest {
   expectedOwner?: string;
   /** Whether the App gets the bot's webhook (default: when the bot has a public URL). */
   webhook?: boolean;
-  /** "For": the bot (default), a sandbox profile or a creator, whose `github-app` it becomes. */
+  /** "For": the bot (default), or a role, whose `github-app` it becomes. */
   binding?: AppBinding;
-  /** Repositories to install it on: added to the config (the bot's, and the binding's). */
+  /** Repositories to install it on: added to the bot's `extensions.github.repos`. */
   repos?: string[];
   /** Configured repositories the owner chose to remove from the config. */
   removeRepos?: string[];
@@ -1085,9 +1085,9 @@ export class AppCreator {
     if (edit !== undefined && this.#deps.reload !== undefined) {
       try {
         const outcome = await this.#deps.reload();
-        // What the App touched: the extension's section, and a profile's or creator's binding.
+        // What the App touched: the extension's section, and a role's binding.
         const restart = outcome.restart.filter(
-          (item) => item.startsWith("extensions.github") || item.startsWith("sandboxes"),
+          (item) => item.startsWith("extensions.github") || item.startsWith("roles"),
         );
         loaded = { live: restart.length === 0, restart };
       } catch (error) {
@@ -1222,9 +1222,7 @@ export class AppCreator {
     const bound =
       binding === undefined || binding.kind === "bot"
         ? ""
-        : binding.kind === "profile"
-          ? `, as the sandbox profile ${binding.profile}'s github-app`
-          : `, as creator ${binding.creator}'s github-app`;
+        : `, as the github-app of the role ${binding.role}${binding.create === true ? " (a new role, dispatch first-available)" : ""}`;
     return [
       `Created the GitHub App ${summary.name} (id ${summary.id}${app.owner === undefined ? "" : `, owned by ${app.owner}`}).`,
       ...(summary.expectedOwner === undefined

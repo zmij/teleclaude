@@ -159,7 +159,7 @@ describe("addGithubApp", () => {
     ).rejects.toThrow(/isn't in the config file/);
   });
 
-  it("writes a sandbox profile's binding and repositories, adding to the bot's", async () => {
+  it("binds the App to an existing role, keeping comments, and the repositories to the bot", async () => {
     await writeFile(
       file,
       `telegram:
@@ -169,45 +169,51 @@ describe("addGithubApp", () => {
     extensions:
       github:
         repos: [o/r, o/old] # the bot's
-    sandboxes:
-      # the playground
+    roles:
+      # the playground's work
       playground:
-        repos: [o/r, o/old]
+        dispatch: all
+    sandboxes:
+      playground:
+        repos: [o/play]
+        roles: [playground]
 `,
     );
     await addGithubApp({
       file,
       section: SECTION,
       entry: ENTRY,
-      binding: { kind: "profile", profile: "playground" },
+      binding: { kind: "role", role: "playground" },
       repos: ["o/r", "O/New"],
       removeRepos: ["o/old"],
       now: () => T,
     });
     const text = await readFile(file, "utf8");
-    expect(text).toContain("# the playground");
+    expect(text).toContain("# the playground's work");
     expect(text).toContain("# the bot's");
     const bot = parse(text).telegram.alpha_bot;
-    // Removing takes it out of the profile's own list; the bot's keeps it.
-    expect(bot.extensions.github.repos).toEqual(["o/r", "o/old", "o/new"]);
-    expect(bot.sandboxes.playground).toEqual({ repos: ["o/r", "o/new"], "github-app": "second" });
+    expect(bot.extensions.github.repos).toEqual(["o/r", "o/new"]);
+    expect(bot.roles.playground).toEqual({ dispatch: "all", "github-app": "second" });
+    expect(bot.sandboxes.playground).toEqual({ repos: ["o/play"], roles: ["playground"] });
     expect(await readBotSetup(file, SECTION)).toEqual({
       apps: ["second"],
-      repos: ["o/r", "o/old", "o/new"],
-      profiles: [{ name: "playground", repos: ["o/r", "o/new"], githubApp: "second" }],
-      creators: [],
+      repos: ["o/r", "o/new"],
+      roles: [{ name: "playground", githubApp: "second" }],
+      sandboxRepos: ["o/play"],
     });
   });
 
-  it("writes a creator's binding into the settings file that holds creators:", async () => {
+  it("adds a new role in the settings file that holds roles:", async () => {
     const settings = path.join(dir, "alpha.yaml");
     await writeFile(
       settings,
       `# settings in git
+roles:
+  dev: { dispatch: all } # the devs
+creators:
+  2001: { name: Alice, sandbox: playground, repos: [alice/stuff] }
 sandboxes:
   playground: {}
-creators:
-  2001: { name: Alice, sandbox: playground } # Alice
 `,
     );
     await writeFile(
@@ -223,43 +229,49 @@ creators:
       file,
       section: SECTION,
       entry: ENTRY,
-      binding: { kind: "creator", creator: 2001 },
+      binding: { kind: "role", role: "alice", create: true },
       repos: ["alice/stuff"],
       now: () => T,
     });
     expect(result.settingsBackup).toBe(`${settings}.bak-20261215-102030`);
     const written = await readFile(settings, "utf8");
     expect(written).toContain("# settings in git");
-    expect(written).toContain("# Alice");
-    expect(parse(written).creators[2001]).toEqual({
-      name: "Alice",
-      sandbox: "playground",
-      "github-app": "second",
-      repos: ["alice/stuff"],
+    expect(written).toContain("# the devs");
+    expect(parse(written).roles).toEqual({
+      dev: { dispatch: "all" },
+      alice: { dispatch: "first-available", "github-app": "second" },
     });
     const bot = parse(await readFile(file, "utf8")).telegram.alpha_bot;
     expect(bot.extensions.github).toEqual({ apps: [ENTRY], repos: ["alice/stuff"] });
-    expect((await readBotSetup(file, SECTION)).creators).toEqual([
-      {
-        id: 2001,
-        name: "Alice",
-        sandbox: "playground",
-        repos: ["alice/stuff"],
-        githubApp: "second",
-      },
-    ]);
+    expect(bot.roles).toBeUndefined();
+    const setup = await readBotSetup(file, SECTION);
+    expect(setup.roles).toEqual([{ name: "dev" }, { name: "alice", githubApp: "second" }]);
+    expect(setup.sandboxRepos).toEqual(["alice/stuff"]);
   });
 
-  it("refuses a binding to a profile that isn't there, writing nothing", async () => {
+  it("makes roles: in config.yaml when no file has it", async () => {
+    await addGithubApp({
+      file,
+      section: SECTION,
+      entry: ENTRY,
+      binding: { kind: "role", role: "reviewer", create: true },
+      now: () => T,
+    });
+    expect(parse(await readFile(file, "utf8")).telegram.alpha_bot.roles).toEqual({
+      reviewer: { dispatch: "first-available", "github-app": "second" },
+    });
+  });
+
+  it("refuses a binding to a role that isn't there, unless asked to add it, writing nothing", async () => {
     await expect(
       addGithubApp({
         file,
         section: SECTION,
         entry: ENTRY,
-        binding: { kind: "profile", profile: "nowhere" },
+        binding: { kind: "role", role: "nowhere" },
         now: () => T,
       }),
-    ).rejects.toThrow(/no sandboxes/);
+    ).rejects.toThrow(/defines no role nowhere/);
     expect(await readFile(file, "utf8")).toBe(CONFIG);
   });
 });

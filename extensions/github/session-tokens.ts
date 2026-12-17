@@ -5,12 +5,16 @@
  * - **No App:** the bot's configured token (token-env, token-file or
  *   token-command), as it is. Whose it is the extension can't know: status
  *   and the answers name its source.
- * - **With Apps** (`extensions.github.apps`): an installation token of the App
- *   the caller names (choosing is the caller's), or, naming none, of the first
- *   of the bot's Apps installed on the repository; narrowed to that
- *   repository, with every permission the installation grants there. The
- *   session acts as the App's bot. On a configured repository none of the
- *   Apps is installed on, the bot's configured token, saying so.
+ * - **With Apps** (`extensions.github.apps`): an installation token, narrowed
+ *   to the repository, with every permission the installation grants there.
+ *   Which App, in this order: the one the caller names (the owner's sessions;
+ *   a sandbox only one of its roles' Apps), else the App of the caller's
+ *   roles (`roles.<role>.github-app`, the first installed there, in the order
+ *   it holds them), else the bot's default App for the repository (the first
+ *   of its Apps installed there). The session acts as the App's bot, and the
+ *   answer says which App and why. On a configured repository none of the
+ *   Apps is installed on, the bot's configured token, saying so; never for a
+ *   sandbox session, which acts only as an App.
  *
  * Only the repositories the bot is configured for (`extensions.github.repos`)
  * get a token. Tokens are minted once and handed out until shortly before they
@@ -61,8 +65,20 @@ export interface SessionToken {
   /** When it expires (ISO), when GitHub said. */
   expiresAt?: string;
   as: TokenOwner;
+  /** Why this App (or the configured token): named, a role's, the bot's default. */
+  why?: string;
   /** Said to the session with the token: why it isn't what it might expect. */
   note?: string;
+}
+
+/** Who asks for a token, and how it chooses (README.md#whom-sessions-act-as). */
+export interface TokenAsk {
+  /** The App it names. */
+  app?: string;
+  /** Its roles' Apps (`roles.<role>.github-app`), in the order it holds the roles. */
+  roles?: readonly { role: string; app: string }[];
+  /** A sandbox session: only its roles' Apps (else the bot's default App), never the configured token. */
+  sandbox?: boolean;
 }
 
 /** A refusal for the session: the message says why, and never holds a token or key. */
@@ -181,10 +197,14 @@ export class SessionTokens {
   }
 
   /**
-   * A token for `repo` (owner/name; needed with Apps), from `app` when named.
-   * Throws a TokenRefusal saying why there is none.
+   * A token for `repo` (owner/name; needed with Apps), chosen as {@link TokenAsk}
+   * says (a string names the App). Throws a TokenRefusal saying why there is none.
    */
-  async token(repo?: string, app?: string): Promise<SessionToken> {
+  async token(repo?: string, asked: TokenAsk | string = {}): Promise<SessionToken> {
+    const ask: TokenAsk = typeof asked === "string" ? { app: asked } : asked;
+    const app = ask.app;
+    const sandbox = ask.sandbox === true;
+    const roleApps = ask.roles ?? [];
     if (repo !== undefined && !GITHUB_REPO.test(repo)) {
       throw new TokenRefusal(`${JSON.stringify(repo)} is not owner/name`);
     }
@@ -195,8 +215,20 @@ export class SessionTokens {
         })`,
       );
     }
+    if (sandbox && app !== undefined && !roleApps.some((bound) => bound.app === app)) {
+      throw new TokenRefusal(
+        roleApps.length === 0
+          ? "a sandbox session names no GitHub App: it acts as its roles' App (none of its roles has one), else the bot's default App"
+          : `a sandbox session acts as its roles' GitHub App (${[...new Set(roleApps.map((bound) => bound.app))].join(", ")}), never another`,
+      );
+    }
     const apps = this.#deps.apps;
     if (apps.length === 0) {
+      if (sandbox) {
+        throw new TokenRefusal(
+          "this bot has no GitHub App, and a sandbox session gets no configured token: add an App (/github_app) and bind it to one of its roles",
+        );
+      }
       if (app !== undefined) {
         throw new TokenRefusal(
           `this bot has no GitHub App: sessions get ${configuredToken(this.#deps.ownSource)} (leave app out)`,
@@ -206,7 +238,14 @@ export class SessionTokens {
       if (own === undefined) {
         throw new TokenRefusal("the bot's GitHub token couldn't be read (see its status)");
       }
-      return { token: own, as: this.#configured() };
+      return {
+        token: own,
+        as: this.#configured(),
+        why: "the bot has no GitHub App",
+        ...(roleApps.length > 0 && {
+          note: `your roles name a GitHub App (${roleApps.map((bound) => `${bound.role}: ${bound.app}`).join(", ")}), but the bot has none: this is ${configuredToken(this.#deps.ownSource)}`,
+        }),
+      };
     }
     if (repo === undefined) {
       throw new TokenRefusal(
@@ -214,28 +253,65 @@ export class SessionTokens {
       );
     }
     const lower = repo.toLowerCase();
-    const candidates =
-      app === undefined ? apps : apps.filter((candidate) => candidate.name === app);
-    if (candidates.length === 0) {
-      throw new TokenRefusal(
-        `this bot has no GitHub App ${app} (its Apps: ${apps.map((a) => a.name).join(", ")})`,
-      );
+    if (app !== undefined) {
+      const named = apps.find((candidate) => candidate.name === app);
+      if (named === undefined) {
+        throw new TokenRefusal(
+          `this bot has no GitHub App ${app} (its Apps: ${apps.map((a) => a.name).join(", ")})`,
+        );
+      }
+      const installation = await this.#installation(named, lower);
+      if (installation === undefined) {
+        throw new TokenRefusal(
+          `the GitHub App ${app} isn't installed on ${lower}: install it there`,
+        );
+      }
+      return { ...(await this.#mint(named, installation, lower)), why: "the App you named" };
     }
-    for (const candidate of candidates) {
+    // The caller's roles' Apps, in the order it holds the roles.
+    const missed: string[] = [];
+    for (const bound of roleApps) {
+      const candidate = apps.find((entry) => entry.name === bound.app);
+      if (candidate === undefined) {
+        missed.push(`role ${bound.role}'s App ${bound.app} isn't one of the bot's Apps`);
+        continue;
+      }
+      const installation = await this.#installation(candidate, lower);
+      if (installation === undefined) {
+        missed.push(`role ${bound.role}'s App ${bound.app} isn't installed on ${lower}`);
+        continue;
+      }
+      return {
+        ...(await this.#mint(candidate, installation, lower)),
+        why: `the App of your role ${bound.role}`,
+      };
+    }
+    if (missed.length > 0 && sandbox) {
+      // A sandbox acts as its roles' App or not at all: never someone else's.
+      throw new TokenRefusal(`${missed.join("; ")}: install it there`);
+    }
+    // The bot's default App for the repository: the first of its Apps installed there.
+    for (const candidate of apps) {
       const installation = await this.#installation(candidate, lower);
       if (installation !== undefined) {
-        if (app === undefined) {
-          this.#uncovered.delete(lower);
-        }
-        return this.#mint(candidate, installation, lower);
+        this.#uncovered.delete(lower);
+        return {
+          ...(await this.#mint(candidate, installation, lower)),
+          why: `the bot's default App for ${lower} (the first of its Apps installed there)${
+            roleApps.length === 0 ? ": none of your roles has an App" : ""
+          }`,
+          ...(missed.length > 0 && {
+            note: `${missed.join("; ")}, so this is the bot's default App ${candidate.name}`,
+          }),
+        };
       }
     }
-    const names = candidates.map((a) => a.name).join(", ");
-    const notInstalled = `${candidates.length === 1 ? `the GitHub App ${names} isn't` : `none of the bot's GitHub Apps (${names}) is`} installed on ${lower}`;
-    if (app !== undefined) {
+    const names = apps.map((a) => a.name).join(", ");
+    const notInstalled = `${apps.length === 1 ? `the GitHub App ${names} isn't` : `none of the bot's GitHub Apps (${names}) is`} installed on ${lower}`;
+    this.#uncovered.add(lower);
+    if (sandbox) {
       throw new TokenRefusal(`${notInstalled}: install it there`);
     }
-    this.#uncovered.add(lower);
     // A configured repository no App covers: the bot's own token, saying so.
     const own = await this.#deps.ownToken?.();
     if (own === undefined) {
@@ -251,6 +327,7 @@ export class SessionTokens {
     return {
       token: own,
       as: this.#configured(),
+      why: `no App is installed on ${lower}`,
       note: `${notInstalled}, so this is ${configuredToken(this.#deps.ownSource)}, not an App's: you act on GitHub as whoever it belongs to there. Install the App on ${lower} to act as the App.`,
     };
   }
@@ -531,6 +608,7 @@ export function describeToken(token: SessionToken, repo: string | undefined): st
     `GitHub token${repo === undefined ? "" : ` for ${repo}`}, ${as}${
       token.expiresAt === undefined ? "" : `; it expires at ${token.expiresAt}`
     }.`,
+    ...(token.why === undefined ? [] : [`Why this one: ${token.why}.`]),
     ...(token.note === undefined ? [] : [`Note: ${token.note}`]),
     token.token.reveal(),
     "",

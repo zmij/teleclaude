@@ -88,20 +88,18 @@ describe("the name check", () => {
     ).toMatchObject({ status: "unknown", reason: expect.stringContaining("couldn't be reached") });
   });
 
-  it("suggests names for the bot, a profile and a creator, without taken ones", () => {
+  it("suggests names for the bot and a role, without taken ones", () => {
     expect(slugOf("Alpha_Bot")).toBe("alpha-bot");
     expect(suggestNames("alpha_bot", {}, [])).toEqual([
       "alpha-bot-sessions",
       "alpha-bot-sessions-app",
       "alpha-bot-sessions-bot",
     ]);
-    expect(suggestNames("alpha_bot", { profile: "playground", creator: "Alice" }, [])[0]).toBe(
-      "alpha-bot-playground-alice",
-    );
+    expect(suggestNames("alpha_bot", { role: "playground" }, [])[0]).toBe("alpha-bot-playground");
     expect(suggestNames("alpha_bot", {}, ["alpha-bot-sessions"])[0]).toBe("alpha-bot-sessions-app");
     for (const name of suggestNames(
       "a-very-long-bot-name-for-testing",
-      { profile: "playground" },
+      { role: "playground" },
       [],
     )) {
       expect(nameFormProblem(name)).toBeUndefined();

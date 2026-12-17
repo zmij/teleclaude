@@ -168,24 +168,17 @@ export function slugOf(text: string): string {
 }
 
 /**
- * Names to suggest: the default for "For" (`<bot>-sessions`, or
- * `<bot>-<profile>[-<creator>]`), then variants, without the ones the bot has.
+ * Names to suggest: the default for "For" (`<bot>-sessions`, or `<bot>-<role>`),
+ * then variants, without the ones the bot has.
  */
 export function suggestNames(
   bot: string,
-  target: { profile?: string; creator?: string },
+  target: { role?: string },
   taken: readonly string[],
   count = 3,
 ): string[] {
   const base = slugOf(bot) || "teleclaude";
-  const parts =
-    target.profile === undefined
-      ? [base, "sessions"]
-      : [
-          base,
-          slugOf(target.profile),
-          ...(target.creator === undefined ? [] : [slugOf(target.creator)]),
-        ];
+  const parts = target.role === undefined ? [base, "sessions"] : [base, slugOf(target.role)];
   const first = fitName(parts.filter((part) => part !== "").join("-"));
   const candidates = [first, fitName(`${first}-app`), fitName(`${first}-bot`)];
   for (let n = 2; candidates.length < count + taken.length + 3 && n < 20; n++) {

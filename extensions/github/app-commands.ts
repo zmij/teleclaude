@@ -20,6 +20,7 @@ import {
   appForm,
   type ForSpec,
   parseAppCommand,
+  ROLE_NAME,
   resolveFor,
 } from "./app-form.js";
 import { DEFAULT_PRESET } from "./app-manifest.js";
@@ -31,7 +32,7 @@ export interface AppCreateInput {
   org?: string;
   mode?: AppMode;
   signInApps?: string[];
-  /** "For": a sandbox profile, or one of its creators. */
+  /** "For": a role (defined, or new), whose github-app it becomes. */
   for?: ForSpec;
   /** Repositories to install it on, added to the config. */
   repos?: string[];
@@ -137,13 +138,13 @@ export function registerAppCreation<C>(
         for: {
           type: "string",
           description:
-            "Whom it is for: a sandbox profile (`<profile>`) or one of its creators (`<profile>/<creator name or id>`), whose github-app it becomes. Default: the bot.",
+            "Whom it is for: a role (`dev`), whose github-app it becomes, so every session holding the role (sandbox sessions included) acts as it. A role the bot doesn't define yet is added to roles: with dispatch: first-available. Default: the bot (no binding).",
         },
         repos: {
           type: "array",
           items: { type: "string" },
           description:
-            "Repositories (owner/name) to install it on: added to the bot's extensions.github.repos and the profile's or creator's repos.",
+            "Repositories (owner/name) to install it on: added to the bot's extensions.github.repos.",
         },
         flow: { type: "string", description: "A started flow's id: tells where it is." },
       },
@@ -184,7 +185,7 @@ export function registerAppCreation<C>(
     },
   });
   sdk.skills.add(
-    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it checks the name first, saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. With `for` (a sandbox profile, or `<profile>/<creator>`) the App becomes that profile's or creator's `github-app`; `repos` go to the bot's `extensions.github.repos` and the profile's or creator's `repos`. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot then reads its config again and uses the new App without a restart (unless the answer says one is needed), and checks it on GitHub (read only). The owner can also run `/github_app` in Telegram (a form), or `teleclaude github-app create` in a shell.",
+    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it checks the name first, saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. With `for` (a role's name) the App becomes that role's `github-app` (a new role is added to `roles:`), so every session holding the role acts as it; `repos` go to the bot's `extensions.github.repos`. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot then reads its config again and uses the new App without a restart (unless the answer says one is needed), and checks it on GitHub (read only). The owner can also run `/github_app` in Telegram (a form), or `teleclaude github-app create` in a shell.",
   );
 }
 
@@ -252,12 +253,10 @@ export function parseAppCreateInput(input: unknown): AppCreateInput | { flow: st
   }
   let target: ForSpec | undefined;
   if (value.for !== undefined) {
-    const parts = typeof value.for === "string" ? value.for.split("/") : [];
-    const [profile, creator] = parts;
-    if (parts.length < 1 || parts.length > 2 || profile === "" || creator === "") {
-      return "for must be <profile> or <profile>/<creator>";
+    if (typeof value.for !== "string" || !ROLE_NAME.test(value.for) || value.for === "generic") {
+      return "for must be a role's name (one the bot defines, or a new one)";
     }
-    target = { profile: profile as string, ...(creator !== undefined && { creator }) };
+    target = { role: value.for };
   }
   return {
     name: value.name,

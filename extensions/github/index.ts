@@ -31,6 +31,7 @@ import {
   SessionTokens,
   TokenRefusal,
 } from "./session-tokens.js";
+import { GITHUB_CORE_SETTINGS, registerSettingsTools } from "./settings-tools.js";
 import { GITHUB_USERS_SCHEMA, GithubUserStore } from "./user-store.js";
 import { GithubUsers } from "./users.js";
 import { GithubWatch, itemOf, sourceWatchOf } from "./watch.js";
@@ -88,6 +89,7 @@ export function githubExtension(
     description:
       "GitHub repository watches and webhooks, Mini App routes, sign-ins and Approve buttons.",
     parseConfig: parseGithubSection,
+    coreSettings: GITHUB_CORE_SETTINGS,
     activate: async (sdk) => {
       // The name on the extension's web pages: the bot's Telegram name, else its config name.
       const botName = sdk.bot.displayName ?? sdk.bot.name;
@@ -446,6 +448,8 @@ export function githubExtension(
             .filter((app) => !app.discarded)
             .map((app) => ({ id: app.id, title: app.title })),
       });
+      // Binding Apps to roles and the repositories, for sessions holding a settings role.
+      registerSettingsTools(sdk, { config: () => config });
       // Back after the form's restart (an App the reload couldn't load): the form's message says so.
       sdk.bot.onRestarted((restarted) => {
         const app = (restarted.data as { app?: unknown } | undefined)?.app;
@@ -587,18 +591,29 @@ function registerSpawnMethods(
 
 /** The help the sessions' `teleclaude:extensions` skill gets about tokens. */
 const TOKEN_SKILL = [
-  "`github_token` gives you a GitHub token, so you can push and open pull requests without keys of your own: an installation token of one of the bot's GitHub Apps (you then act as that App's bot), or, on a bot without Apps, the bot's configured token (token-env, token-file or token-command; whose it is depends on what the owner configured). With Apps, name the repository (`repo: owner/name`) and the App you act as (`app: <name>`, one of the bot's Apps): choosing the App is yours. Naming none, you get the first of the bot's Apps installed on the repository. `teleclaude git-credential` and `teleclaude github-token` take `--app=<name>` the same way. Use the token as `GH_TOKEN` for one command (`GH_TOKEN=<token> gh pr create ...`); never write it into files, commits, logs or messages.",
+  "`github_token` gives you a GitHub token, so you can push and open pull requests without keys of your own: an installation token of one of the bot's GitHub Apps (you then act as that App's bot), or, on a bot without Apps, the bot's configured token (token-env, token-file or token-command; whose it is depends on what the owner configured). With Apps, name the repository (`repo: owner/name`). The App is chosen in this order: the App of your roles (a role's `github-app` in the bot's config, the first installed on the repository), else the bot's default App for the repository (the first of its Apps installed there); the answer says which App and why. The owner's own sessions may name another (`app: <name>`); a sandbox session never can. `teleclaude git-credential` and `teleclaude github-token` choose the same way (and take `--app=<name>`). Use the token as `GH_TOKEN` for one command (`GH_TOKEN=<token> gh pr create ...`); never write it into files, commits, logs or messages.",
   "For git, let it ask teleclaude itself, once per clone (the session must stay attached to the bot):",
   "```sh\ngit config credential.https://github.com.helper '!teleclaude git-credential --bot=<bot>'\ngit config credential.https://github.com.useHttpPath true\n```",
-  'and for gh, `GH_TOKEN="$(teleclaude github-token --bot=<bot> --repo=owner/name)" gh ...`. Without `teleclaude` on PATH, the plugin\'s `bin/teleclaude` works the same.',
+  "and for gh, `GH_TOKEN=\"$(teleclaude github-token --bot=<bot> --repo=owner/name)\" gh ...`. They ask as the session whose shell runs them (`CLAUDE_CODE_SESSION_ID`), so they get the App of that session's roles. Without `teleclaude` on PATH, the plugin's `bin/teleclaude` works the same.",
 ].join("\n\n");
+
+/** The Apps a caller's roles are bound to (`roles.<role>.github-app`), in the order it holds them. */
+export function roleAppsOf(
+  roles: readonly { name: string; githubApp?: string }[],
+  held: readonly string[],
+): { role: string; app: string }[] {
+  return held.flatMap((role) => {
+    const app = roles.find((entry) => entry.name === role)?.githubApp;
+    return app === undefined ? [] : [{ role, app }];
+  });
+}
 
 /** `github_token`: a token for the calling session (README.md#whom-sessions-act-as). */
 function registerTokenTool(sdk: ExtensionSdk<GithubConfig>, tokens: SessionTokens): void {
   sdk.tools.register({
     name: "token",
     description:
-      "A GitHub token for this session, to push and open pull requests without keys of its own: an installation token of one of the bot's GitHub Apps for the repository (then it acts as that App's bot), or, on a bot without Apps, the bot's configured token (token-env, token-file or token-command). Name the App with `app`; naming none gives the first of the bot's Apps installed on the repository.",
+      "A GitHub token for this session, to push and open pull requests without keys of its own: an installation token of one of the bot's GitHub Apps for the repository (then it acts as that App's bot), or, on a bot without Apps, the bot's configured token (token-env, token-file or token-command). The App is your roles' App (a role's github-app), else the bot's default App for the repository; the answer says which and why. The owner's own sessions may name another with `app`.",
     inputSchema: {
       type: "object",
       properties: {
@@ -609,18 +624,28 @@ function registerTokenTool(sdk: ExtensionSdk<GithubConfig>, tokens: SessionToken
         app: {
           type: "string",
           description:
-            "The name of the bot's GitHub App to act as. Without it, the first of the bot's Apps installed on the repository.",
+            "The name of the bot's GitHub App to act as (the owner's sessions; a sandbox only one of its roles' Apps). Without it, your roles' App, else the first of the bot's Apps installed on the repository.",
         },
       },
     },
-    handle: async (input) => {
+    handle: async (input, caller) => {
       const asked = parseTokenInput(input);
       if (typeof asked === "string") {
         return { text: asked, error: true };
       }
+      if (caller.outside === true && asked.app === undefined) {
+        return {
+          text: "outside a session, name the App (--app): no session's roles choose it",
+          error: true,
+        };
+      }
       let token: SessionToken;
       try {
-        token = await tokens.token(asked.repo, asked.app);
+        token = await tokens.token(asked.repo, {
+          ...(asked.app !== undefined && { app: asked.app }),
+          roles: roleAppsOf(sdk.bot.roles(), caller.roles),
+          ...(caller.sandbox === true && { sandbox: true }),
+        });
       } catch (error) {
         if (error instanceof TokenRefusal) {
           return { text: error.message, error: true };
@@ -631,6 +656,7 @@ function registerTokenTool(sdk: ExtensionSdk<GithubConfig>, tokens: SessionToken
         kind: token.as.kind,
         ...(token.as.kind === "app" && { app: token.as.app }),
         ...(asked.repo !== undefined && { repo: asked.repo.toLowerCase() }),
+        ...(caller.name !== undefined && { session: caller.name }),
       });
       return {
         text: describeToken(token, asked.repo?.toLowerCase()),
@@ -641,6 +667,7 @@ function registerTokenTool(sdk: ExtensionSdk<GithubConfig>, tokens: SessionToken
             token.as.kind === "app"
               ? { app: token.as.app }
               : { configured: token.as.source ?? "token" },
+          ...(token.why !== undefined && { why: token.why }),
           ...(token.note !== undefined && { note: token.note }),
         },
       };
