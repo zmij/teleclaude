@@ -6,9 +6,10 @@
  *
  * `/reload-plugins` and `/reload-skills` are Claude Code's own commands, and
  * they work in a headless session: written to its stdin, they reload and
- * answer without a model call. The runner takes them in either spelling
- * (`/reload_plugins` is the one Telegram can show as a command) and writes
- * Claude Code's. Plugin management runs the `claude plugin` CLI, never
+ * answer without a model call. The chat takes them as Telegram commands,
+ * snake case (`/reload_plugins`), and the runner writes Claude Code's
+ * spelling. A dashed `/reload-plugins` is no command there: Telegram reads
+ * it as `/reload` with the text `-plugins`. Plugin management runs the `claude plugin` CLI, never
  * through a shell, with names checked against what is installed (or, to
  * install, against what the marketplaces offer).
  */
@@ -111,14 +112,14 @@ export function keptHere(plugin: InstalledPlugin): string | undefined {
 }
 
 /**
- * The harness command an owner's message is, if it is one. `/reload-plugins`
- * comes from Telegram as the command `reload` with `-plugins` after it.
+ * The harness command an owner's message is, if it is one. Only the snake
+ * case names count: Telegram commands are `[a-z0-9_]`.
  */
 export function harnessCommand(message: {
   text: string;
   command?: { name: string; args: string };
 }): HarnessCommand | undefined {
-  const reload = /^\/reload[-_](plugins|skills)(@\w+)?\s*$/i.exec(message.text.trim());
+  const reload = /^\/reload_(plugins|skills)(@\w+)?\s*$/i.exec(message.text.trim());
   if (reload !== null) {
     return { kind: "reload", what: reload[1]?.toLowerCase() === "skills" ? "skills" : "plugins" };
   }
@@ -198,8 +199,8 @@ export function reloadPrompt(what: "plugins" | "skills"): string {
 
 export const HARNESS_USAGE = [
   "Harness commands:",
-  "/reload_plugins (or /reload-plugins): reload the session's plugins",
-  "/reload_skills (or /reload-skills): reload its skills",
+  "/reload_plugins: reload the session's plugins",
+  "/reload_skills: reload its skills",
   "/plugin (or /plugins): the plugins, with buttons to manage them",
   "/plugin list: the installed plugins as text",
   "/plugin update [name|all]: update from their marketplaces",

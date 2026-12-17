@@ -242,11 +242,10 @@ const result = (extra: Record<string, unknown> = {}) => ({
 const FIRST_TURN = 1001;
 
 describe("Conversation: harness commands", () => {
-  it("writes the reload commands to claude in its own spelling, from either one", async () => {
+  it("writes the snake case reload commands to claude in its own spelling", async () => {
     const { stdin, conversation } = setup();
-    // Telegram cuts a command at the hyphen: /reload-plugins comes as `reload`.
     await conversation.onOwnerMessage(
-      owner("/reload-plugins", { command: { name: "reload", args: "-plugins" } }),
+      owner("/reload_plugins", { command: { name: "reload_plugins", args: "" } }),
     );
     expect(stdin).toEqual([userLine("/reload-plugins")]);
     conversation.onOutput(result({ result: "Reloaded: 2 plugins", num_turns: 0 }));
@@ -254,6 +253,31 @@ describe("Conversation: harness commands", () => {
       owner("/reload_skills", { command: { name: "reload_skills", args: "" } }),
     );
     expect(stdin).toEqual([userLine("/reload-plugins"), userLine("/reload-skills")]);
+  });
+
+  it("takes no dashed spelling as a reload command", async () => {
+    const { out, stdin, conversation } = setup();
+    await conversation.onOwnerMessage(owner("work"));
+    // Telegram cuts a command at the hyphen: /reload-plugins comes as `reload`.
+    await conversation.onOwnerMessage(
+      owner("/reload-plugins", { command: { name: "reload", args: "-plugins" } }),
+    );
+    await conversation.onOwnerMessage(owner("/reload-skills"));
+    await conversation.settled();
+    // Not the runner's: no reload is queued, and they go on as the owner's messages.
+    expect(out.sent.map((m) => m.text)).not.toContain("Reloading plugins after the current turn.");
+    expect(out.sent.map((m) => m.text)).not.toContain("Reloading skills after the current turn.");
+    expect(stdin).toEqual([userLine("work")]);
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(stdin).toEqual([userLine("work"), userLine("/reload-plugins")]);
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(stdin).toEqual([
+      userLine("work"),
+      userLine("/reload-plugins"),
+      userLine("/reload-skills"),
+    ]);
   });
 
   it("reloads after the current turn, and says so", async () => {
