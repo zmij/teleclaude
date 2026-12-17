@@ -114,7 +114,7 @@ owner's private chat becomes the session's terminal:
 | permission request (the prompt tool) | the existing relay's Allow/Deny message, answered from Telegram                                         |
 | turn `result`                        | the draft finalised; errors and cost summary if configured                                              |
 | owner's `/stop`                      | interrupt the turn                                                                                      |
-| owner's harness commands             | `/reload-plugins`, `/reload-skills` to claude; `/plugin` run by the runner ([below](#harness-commands)) |
+| owner's harness commands             | `/reload_plugins`, `/reload_skills` to claude; `/plugin` run by the runner ([below](#harness-commands)) |
 | owner's `/h_<name>`                  | Claude Code's command or skill `/<name>` to claude ([below](#harness-commands))                         |
 
 **How it is built** (phase 2, first part). The runner links to the bot's switchboard as a client of
@@ -336,12 +336,14 @@ The owner's harness commands, in the session's own chat or topic ([#220](https:/
 `src/runner/harness-commands.ts`, `src/runner/plugin-menu.ts`). None of them reaches the model,
 but the `/h_` commands below, which are Claude Code's own commands and the session's skills.
 
-- **`/reload-plugins` and `/reload-skills`** are Claude Code's own, and they work in a headless
-  session: written to its stdin as a user message, they reload and answer with a synthetic
-  assistant message ("Reloaded: 2 plugins · 4 skills · …") and a `result` with `num_turns: 0`, no
-  model call (checked with Claude Code 2.1). The runner takes them in either spelling, since a
-  Telegram command ends at the hyphen (`/reload_plugins` is the one a menu can show), writes Claude
-  Code's, and queues it like a message: during a turn it runs after it, and the owner is told so.
+- **`/reload_plugins` and `/reload_skills`** stand for Claude Code's own `/reload-plugins` and
+  `/reload-skills`, which work in a headless session: written to its stdin as a user message,
+  they reload and answer with a synthetic assistant message ("Reloaded: 2 plugins · 4 skills ·
+  …") and a `result` with `num_turns: 0`, no model call (checked with Claude Code 2.1). The chat
+  takes the snake case names only, as every Telegram command (to Telegram, a dashed
+  `/reload-plugins` is `/reload` with the text `-plugins`); the runner writes Claude Code's
+  spelling, and queues it like a message: during a turn it runs after it, and the owner is told
+  so.
 - **`/plugin`** (or `/plugins`) without arguments is Claude Code's plugin screen as buttons: the
   installed plugins (● enabled, ○ disabled) with Update marketplaces, Reload plugins and Close; a
   plugin's page with Update, Enable or Disable, Uninstall (after a confirmation), Reload plugins and

@@ -26,11 +26,15 @@ const message = (text: string, command?: { name: string; args: string }) => ({
 });
 
 describe("harnessCommand", () => {
-  it("takes both spellings of the reload commands", () => {
-    // Telegram ends a command at the hyphen: /reload-plugins comes as `reload`.
+  it("takes the reload commands in snake case only", () => {
+    expect(
+      harnessCommand(message("/reload_plugins", { name: "reload_plugins", args: "" })),
+    ).toEqual({ kind: "reload", what: "plugins" });
+    // Telegram ends a command at the hyphen: /reload-plugins is `reload` with `-plugins`.
     expect(
       harnessCommand(message("/reload-plugins", { name: "reload", args: "-plugins" })),
-    ).toEqual({ kind: "reload", what: "plugins" });
+    ).toBeUndefined();
+    expect(harnessCommand(message("/reload-skills"))).toBeUndefined();
     expect(harnessCommand(message("/reload_skills", { name: "reload_skills", args: "" }))).toEqual({
       kind: "reload",
       what: "skills",
