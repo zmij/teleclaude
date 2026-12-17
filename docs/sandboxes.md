@@ -10,8 +10,8 @@ what a sandbox may and may not do is in [Security](security.md#creators-and-sand
 ## Setting one up
 
 1. **Configure the profile and its creators** in the bot's config (`creators:` and `sandboxes:`, see
-   [Configuration](configuration.md#creators-and-sandboxes)), and give the creators access
-   (`/allow`). For a runner in a container, set `container: true` on the profile.
+   [Configuration](configuration.md#creators-and-sandboxes)). Being listed gives the creators DM
+   and group access: no `/allow` is needed. For a runner in a container, set `container: true` on the profile.
 2. **Give it a plan.** The sessions need a Claude plan to run on. With
    [credential custody](design/credential-custody.md) set up, name one of your plans in the
    profile's `plan:`. The runner asks your custodian for it over the profile's socket when it

@@ -14881,6 +14881,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
+        ...message.usersRequest !== void 0 && { usersRequest: message.usersRequest },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },

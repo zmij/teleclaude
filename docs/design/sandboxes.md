@@ -69,10 +69,13 @@ What a creator's message is depends on where it goes:
 - **Anywhere else** (the front desk, another creator's sandbox, the owner's sessions): the same
   as DM or group access today. It's data, acted on only as far as the instructions there allow.
 
-A creator also has access: DM access, group access or both. The access level decides whether the
-bot hears them at all, and the creator level decides what their messages are once they arrive.
-`creators:` doesn't grant access by itself. Making someone a creator without access is an error
-in the config.
+A creator also has access, DM and group, because the config lists them: naming someone under
+`creators:` is already the owner's decision, so the owner doesn't `/allow` them as well. The
+access level decides whether the bot hears them at all, and the creator level decides what their
+messages are once they arrive. The switchboard counts the config's creators in every access check
+(as if granted, without writing grants), so taking someone out of `creators:` takes their access
+away with it, and `/revoke` can't: it says their access comes from the config. Access lists show
+them as creators.
 
 A creator never has owner powers, in their sandbox or anywhere else: no `/allow`, no config, no
 roles, no `/bind`, no restarts, no other people's chats. The owner's own commands and buttons

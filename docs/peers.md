@@ -33,6 +33,8 @@ your private chat with the bot:
 - `/allow bot 123456789`: by the bot's numeric id.
 - Forward one of the bot's messages to your bot and reply to it with `/allow group` (or
   `/allow bot`).
+- `/allow bot` alone: pick the bot with Telegram's user picker (see
+  [Granting access](messages.md#granting-access)).
 - `/revoke bot @other_bot` (or its id, or a reply to a forwarded message) stops it.
 - `/users` lists the peer bots under the people with access, and the `contacts` tool marks them
   `peer bot`.

@@ -30454,6 +30454,73 @@ function keywordList(value) {
 }
 __name(keywordList, "keywordList");
 
+// src/shared/user-requests.ts
+var MAX_USERS_QUANTITY = 10;
+var MAX_USERS_REQUEST_TEXT = 4096;
+var MAX_USERS_BUTTON_TEXT = 64;
+var UsersRequestError = class extends Error {
+  static {
+    __name(this, "UsersRequestError");
+  }
+  name = "UsersRequestError";
+};
+var KEYS2 = /* @__PURE__ */ new Set(["text", "button", "quantity", "bots", "premium", "name", "username"]);
+function optionalText(record2, key, max) {
+  const value = record2[key];
+  if (value === void 0) {
+    return void 0;
+  }
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new UsersRequestError(`${key} must be a non-empty string`);
+  }
+  if (value.length > max) {
+    throw new UsersRequestError(`${key} must be at most ${max} characters`);
+  }
+  return value;
+}
+__name(optionalText, "optionalText");
+function optionalFlag(record2, key) {
+  const value = record2[key];
+  if (value !== void 0 && typeof value !== "boolean") {
+    throw new UsersRequestError(`${key} must be true or false`);
+  }
+  return value;
+}
+__name(optionalFlag, "optionalFlag");
+function parseUsersRequestSpec(value) {
+  if (value === void 0) {
+    return {};
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new UsersRequestError("the request must be an object");
+  }
+  const record2 = value;
+  const unknown = Object.keys(record2).filter((key) => !KEYS2.has(key));
+  if (unknown.length > 0) {
+    throw new UsersRequestError(`unknown field ${unknown.join(", ")}`);
+  }
+  const text5 = optionalText(record2, "text", MAX_USERS_REQUEST_TEXT);
+  const button = optionalText(record2, "button", MAX_USERS_BUTTON_TEXT);
+  const quantity = record2.quantity;
+  if (quantity !== void 0 && (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_USERS_QUANTITY)) {
+    throw new UsersRequestError(`quantity must be a whole number from 1 to ${MAX_USERS_QUANTITY}`);
+  }
+  const bots = optionalFlag(record2, "bots");
+  const premium = optionalFlag(record2, "premium");
+  const name = optionalFlag(record2, "name");
+  const username = optionalFlag(record2, "username");
+  return {
+    ...text5 !== void 0 && { text: text5 },
+    ...button !== void 0 && { button },
+    ...quantity !== void 0 && { quantity },
+    ...bots !== void 0 && { bots },
+    ...premium !== void 0 && { premium },
+    ...name !== void 0 && { name },
+    ...username !== void 0 && { username }
+  };
+}
+__name(parseUsersRequestSpec, "parseUsersRequestSpec");
+
 // src/shared/protocol.ts
 var LIMITS = {
   sessionId: 256,
@@ -30868,6 +30935,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
+        ...message.usersRequest !== void 0 && { usersRequest: message.usersRequest },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },
@@ -33979,6 +34047,26 @@ async function request(verb, sessionId) {
         ...seconds !== void 0 && !stop && { durationMs: seconds * 1e3 }
       };
     }
+    case "request-users": {
+      const chatId2 = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      const input = (await readStdin()).trim();
+      let spec;
+      try {
+        spec = input === "" ? {} : JSON.parse(input);
+      } catch {
+        throw new Error(
+          'request-users reads the request as JSON on stdin, such as {"text":"Who should I add?","quantity":1}'
+        );
+      }
+      return {
+        type: "request-users",
+        sessionId,
+        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...threadId !== void 0 && { threadId },
+        request: parseUsersRequestSpec(spec)
+      };
+    }
     case "reactions-subscribe":
     case "reactions-unsubscribe": {
       const chatId2 = integer("chat", values.chat);
@@ -34321,7 +34409,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
+        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
       );
   }
 }

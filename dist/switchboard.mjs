@@ -1038,14 +1038,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text7, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text8, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text7;
+        return text8;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text7.length <= endStep)
-        return text7;
+      if (text8.length <= endStep)
+        return text8;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1062,14 +1062,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text7, i, indent.length);
+        i = consumeMoreIndentedLines(text8, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text7[i += 1]; ) {
+      for (let ch; ch = text8[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text7[i + 1]) {
+          switch (text8[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1086,12 +1086,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text7, i, indent.length);
+            i = consumeMoreIndentedLines(text8, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text7[i + 1];
+            const next = text8[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1103,12 +1103,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text7[i += 1];
+                ch = text8[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text7;
+                return text8;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1123,40 +1123,40 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text7;
+        return text8;
       if (onFold)
         onFold();
-      let res = text7.slice(0, folds[0]);
+      let res = text8.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text7.length;
+        const end2 = folds[i2 + 1] || text8.length;
         if (fold === 0)
           res = `
-${indent}${text7.slice(0, end2)}`;
+${indent}${text8.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text7[fold]}\\`;
+            res += `${text8[fold]}\\`;
           res += `
-${indent}${text7.slice(fold + 1, end2)}`;
+${indent}${text8.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
     __name(foldFlowLines, "foldFlowLines");
-    function consumeMoreIndentedLines(text7, i, indent) {
+    function consumeMoreIndentedLines(text8, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text7[start];
+      let ch = text8[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text7[++i];
+          ch = text8[++i];
         } else {
           do {
-            ch = text7[++i];
+            ch = text8[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text7[start];
+          ch = text8[start];
         }
       }
       return end;
@@ -8338,8 +8338,8 @@ var require_context = __commonJS({
         const message = this.msg;
         if (message === void 0)
           return [];
-        const text7 = (_a = message.text) !== null && _a !== void 0 ? _a : message.caption;
-        if (text7 === void 0)
+        const text8 = (_a = message.text) !== null && _a !== void 0 ? _a : message.caption;
+        if (text8 === void 0)
           return [];
         let entities = (_b = message.entities) !== null && _b !== void 0 ? _b : message.caption_entities;
         if (entities === void 0)
@@ -8350,7 +8350,7 @@ var require_context = __commonJS({
         }
         return entities.map((entity) => ({
           ...entity,
-          text: text7.substring(entity.offset, entity.offset + entity.length)
+          text: text8.substring(entity.offset, entity.offset + entity.length)
         }));
       }
       /**
@@ -8599,7 +8599,7 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      reply(text7, other, signal) {
+      reply(text8, other, signal) {
         var _a;
         const msg = this.msg;
         const options = {
@@ -8610,7 +8610,7 @@ var require_context = __commonJS({
         };
         const ephemeral = other === null || other === void 0 ? void 0 : other.ephemeral_message_parameters;
         const callbackQueryId = (ephemeral === null || ephemeral === void 0 ? void 0 : ephemeral.receiver_user_id) === void 0 ? ephemeral === null || ephemeral === void 0 ? void 0 : ephemeral.callback_query_id : void 0;
-        return callbackQueryId !== void 0 ? this.api.sendMessageEphemeralForCallback(callbackQueryId, text7, options, signal) : this.api.sendMessage(orThrow(this.chatId, "sendMessage"), text7, options, signal);
+        return callbackQueryId !== void 0 ? this.api.sendMessageEphemeralForCallback(callbackQueryId, text8, options, signal) : this.api.sendMessage(orThrow(this.chatId, "sendMessage"), text8, options, signal);
       }
       /**
        * Context-aware alias for `api.sendRichMessage`. Use this method to send rich messages. If the message contains a block with a media element, then the bot must have the right to send the media to the chat. On success, the sent Message is returned.
@@ -9161,9 +9161,9 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessagedraft
        */
-      replyWithDraft(text7, other, signal) {
+      replyWithDraft(text8, other, signal) {
         const msg = this.msg;
-        return this.api.sendMessageDraft(orThrow(this.chatId, "sendMessageDraft"), this.update.update_id, text7, {
+        return this.api.sendMessageDraft(orThrow(this.chatId, "sendMessageDraft"), this.update.update_id, text8, {
           ...(msg === null || msg === void 0 ? void 0 : msg.is_topic_message) ? { message_thread_id: msg.message_thread_id } : {},
           ...other
         }, signal);
@@ -10023,9 +10023,9 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#editmessagetext
        */
-      editMessageText(text7, other, signal) {
+      editMessageText(text8, other, signal) {
         const inlineId = this.inlineMessageId;
-        return inlineId !== void 0 ? this.api.editMessageTextInline(inlineId, text7, { business_connection_id: this.businessConnectionId, ...other }, signal) : this.api.editMessageText(orThrow(this.chatId, "editMessageText"), orThrow(this.msgId, "editMessageText"), text7, { business_connection_id: this.businessConnectionId, ...other }, signal);
+        return inlineId !== void 0 ? this.api.editMessageTextInline(inlineId, text8, { business_connection_id: this.businessConnectionId, ...other }, signal) : this.api.editMessageText(orThrow(this.chatId, "editMessageText"), orThrow(this.msgId, "editMessageText"), text8, { business_connection_id: this.businessConnectionId, ...other }, signal);
       }
       /**
        * Context-aware alias for `api.editMessageCaption`. Use this method to edit captions of messages. On success, if the edited message is not an inline message, the edited Message is returned, otherwise True is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within 48 hours from the time they were sent.
@@ -16800,8 +16800,8 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      sendMessage(chat_id, text7, other, signal) {
-        return this.raw.sendMessage({ chat_id, text: text7, ...other }, signal);
+      sendMessage(chat_id, text8, other, signal) {
+        return this.raw.sendMessage({ chat_id, text: text8, ...other }, signal);
       }
       /**
        * Use this method to send ephemeral text messages in reply to a callback query. On success, the sent Message is returned.
@@ -16813,13 +16813,13 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      sendMessageEphemeralForCallback(callback_query_id, text7, other, signal) {
+      sendMessageEphemeralForCallback(callback_query_id, text8, other, signal) {
         var _a;
         const ephemeral_message_parameters = {
           callback_query_id,
           ...(_a = other === null || other === void 0 ? void 0 : other.ephemeral_message_parameters) !== null && _a !== void 0 ? _a : {}
         };
-        return this.raw.sendMessage({ text: text7, ...other, ephemeral_message_parameters }, signal);
+        return this.raw.sendMessage({ text: text8, ...other, ephemeral_message_parameters }, signal);
       }
       /**
        * Use this method to send rich messages. If the message contains a block with a media element, then the bot must have the right to send the media to the chat. On success, the sent Message is returned.
@@ -17492,8 +17492,8 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessagedraft
        */
-      sendMessageDraft(chat_id, draft_id, text7, other, signal) {
-        return this.raw.sendMessageDraft({ chat_id, draft_id, text: text7, ...other }, signal);
+      sendMessageDraft(chat_id, draft_id, text8, other, signal) {
+        return this.raw.sendMessageDraft({ chat_id, draft_id, text: text8, ...other }, signal);
       }
       /**
        * Use this method to stream a partial rich message to a user while the message is being generated. Note that the streamed draft is ephemeral and acts as a temporary 30-second preview - once the output is finalized, you must call sendRichMessage with the complete message to persist it in the user's chat. Returns True on success.
@@ -20808,8 +20808,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param options Optional styling information
        */
-      text(text7, options) {
-        return this.add(_Keyboard.text(text7, options));
+      text(text8, options) {
+        return this.add(_Keyboard.text(text8, options));
       }
       /**
        * Creates a new text button. This button will simply send the given text as
@@ -20818,8 +20818,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param options Optional styling information
        */
-      static text(text7, options) {
-        return typeof options === "string" ? { text: text7, style: options } : { text: text7, ...options };
+      static text(text8, options) {
+        return typeof options === "string" ? { text: text8, style: options } : { text: text8, ...options };
       }
       /**
        * Adds a new request users button. When the user presses the button, a list
@@ -20831,8 +20831,8 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestUsers(text7, requestId, options = {}) {
-        return this.add(_Keyboard.requestUsers(text7, requestId, options));
+      requestUsers(text8, requestId, options = {}) {
+        return this.add(_Keyboard.requestUsers(text8, requestId, options));
       }
       /**
        * Creates a new request users button. When the user presses the button, a
@@ -20844,9 +20844,9 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestUsers(text7, requestId, options = {}) {
+      static requestUsers(text8, requestId, options = {}) {
         const request_users = { request_id: requestId, ...options };
-        return typeof text7 === "string" ? { text: text7, request_users } : { ...text7, request_users };
+        return typeof text8 === "string" ? { text: text8, request_users } : { ...text8, request_users };
       }
       /**
        * Adds a new request chat button. When the user presses the button, a list
@@ -20858,10 +20858,10 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestChat(text7, requestId, options = {
+      requestChat(text8, requestId, options = {
         chat_is_channel: false
       }) {
-        return this.add(_Keyboard.requestChat(text7, requestId, options));
+        return this.add(_Keyboard.requestChat(text8, requestId, options));
       }
       /**
        * Creates a new request chat button. When the user presses the button, a
@@ -20873,11 +20873,11 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestChat(text7, requestId, options = {
+      static requestChat(text8, requestId, options = {
         chat_is_channel: false
       }) {
         const request_chat = { request_id: requestId, ...options };
-        return typeof text7 === "string" ? { text: text7, request_chat } : { ...text7, request_chat };
+        return typeof text8 === "string" ? { text: text8, request_chat } : { ...text8, request_chat };
       }
       /**
        * Adds a new contact request button. The user's phone number will be sent
@@ -20885,8 +20885,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      requestContact(text7) {
-        return this.add(_Keyboard.requestContact(text7));
+      requestContact(text8) {
+        return this.add(_Keyboard.requestContact(text8));
       }
       /**
        * Creates a new contact request button. The user's phone number will be
@@ -20895,9 +20895,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static requestContact(text7) {
+      static requestContact(text8) {
         const request_contact = true;
-        return typeof text7 === "string" ? { text: text7, request_contact } : { ...text7, request_contact };
+        return typeof text8 === "string" ? { text: text8, request_contact } : { ...text8, request_contact };
       }
       /**
        * Adds a new location request button. The user's current location will be
@@ -20905,8 +20905,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      requestLocation(text7) {
-        return this.add(_Keyboard.requestLocation(text7));
+      requestLocation(text8) {
+        return this.add(_Keyboard.requestLocation(text8));
       }
       /**
        * Creates a new location request button. The user's current location will
@@ -20914,9 +20914,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static requestLocation(text7) {
+      static requestLocation(text8) {
         const request_location = true;
-        return typeof text7 === "string" ? { text: text7, request_location } : { ...text7, request_location };
+        return typeof text8 === "string" ? { text: text8, request_location } : { ...text8, request_location };
       }
       /**
        * Adds a new poll request button. The user will be asked to create a poll
@@ -20927,8 +20927,8 @@ var require_keyboard = __commonJS({
        * @param type The type of permitted polls to create, omit if the user may
        * send a poll of any type
        */
-      requestPoll(text7, type) {
-        return this.add(_Keyboard.requestPoll(text7, type));
+      requestPoll(text8, type) {
+        return this.add(_Keyboard.requestPoll(text8, type));
       }
       /**
        * Creates a new poll request button. The user will be asked to create a
@@ -20939,9 +20939,9 @@ var require_keyboard = __commonJS({
        * @param type The type of permitted polls to create, omit if the user may
        * send a poll of any type
        */
-      static requestPoll(text7, type) {
+      static requestPoll(text8, type) {
         const request_poll = { type };
-        return typeof text7 === "string" ? { text: text7, request_poll } : { ...text7, request_poll };
+        return typeof text8 === "string" ? { text: text8, request_poll } : { ...text8, request_poll };
       }
       /**
        * Adds a new managed bot request button. The user will be asked to create
@@ -20954,8 +20954,8 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestManagedBot(text7, requestId, options = {}) {
-        return this.add(_Keyboard.requestManagedBot(text7, requestId, options));
+      requestManagedBot(text8, requestId, options = {}) {
+        return this.add(_Keyboard.requestManagedBot(text8, requestId, options));
       }
       /**
        * Creates a new managed bot request button. The user will be asked to
@@ -20968,9 +20968,9 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestManagedBot(text7, requestId, options = {}) {
+      static requestManagedBot(text8, requestId, options = {}) {
         const request_managed_bot = { request_id: requestId, ...options };
-        return typeof text7 === "string" ? { text: text7, request_managed_bot } : { ...text7, request_managed_bot };
+        return typeof text8 === "string" ? { text: text8, request_managed_bot } : { ...text8, request_managed_bot };
       }
       /**
        * Adds a new web app button. The Web App that will be launched when the
@@ -20980,8 +20980,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      webApp(text7, url) {
-        return this.add(_Keyboard.webApp(text7, url));
+      webApp(text8, url) {
+        return this.add(_Keyboard.webApp(text8, url));
       }
       /**
        * Creates a new web app button. The Web App that will be launched when the
@@ -20991,9 +20991,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      static webApp(text7, url) {
+      static webApp(text8, url) {
         const web_app = { url };
-        return typeof text7 === "string" ? { text: text7, web_app } : { ...text7, web_app };
+        return typeof text8 === "string" ? { text: text8, web_app } : { ...text8, web_app };
       }
       /**
        * Adds a style to the last added button of the keyboard.
@@ -21351,8 +21351,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url HTTP or tg:// url to be opened when the button is pressed. Links tg://user?id=<user_id> can be used to mention a user by their ID without using a username, if this is allowed by their privacy settings.
        */
-      url(text7, url) {
-        return this.add(_InlineKeyboard.url(text7, url));
+      url(text8, url) {
+        return this.add(_InlineKeyboard.url(text8, url));
       }
       /**
        * Creates a new URL button. Telegram clients will open the provided URL
@@ -21361,8 +21361,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url HTTP or tg:// url to be opened when the button is pressed. Links tg://user?id=<user_id> can be used to mention a user by their ID without using a username, if this is allowed by their privacy settings.
        */
-      static url(text7, url) {
-        return typeof text7 === "string" ? { text: text7, url } : { ...text7, url };
+      static url(text8, url) {
+        return typeof text8 === "string" ? { text: text8, url } : { ...text8, url };
       }
       /**
        * Adds a new callback query button. The button contains a text and a custom
@@ -21382,8 +21382,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param data The callback data to send back to your bot (default = text)
        */
-      text(text7, data = typeof text7 === "string" ? text7 : text7.text) {
-        return this.add(_InlineKeyboard.text(text7, data));
+      text(text8, data = typeof text8 === "string" ? text8 : text8.text) {
+        return this.add(_InlineKeyboard.text(text8, data));
       }
       /**
        * Creates a new callback query button. The button contains a text and a
@@ -21403,8 +21403,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param data The callback data to send back to your bot (default = text)
        */
-      static text(text7, data = typeof text7 === "string" ? text7 : text7.text) {
-        return typeof text7 === "string" ? { text: text7, callback_data: data } : { ...text7, callback_data: data };
+      static text(text8, data = typeof text8 === "string" ? text8 : text8.text) {
+        return typeof text8 === "string" ? { text: text8, callback_data: data } : { ...text8, callback_data: data };
       }
       /**
        * Adds a new web app button, confer https://core.telegram.org/bots/webapps
@@ -21412,8 +21412,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      webApp(text7, url) {
-        return this.add(_InlineKeyboard.webApp(text7, url));
+      webApp(text8, url) {
+        return this.add(_InlineKeyboard.webApp(text8, url));
       }
       /**
        * Creates a new web app button, confer https://core.telegram.org/bots/webapps
@@ -21421,9 +21421,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      static webApp(text7, url) {
+      static webApp(text8, url) {
         const web_app = typeof url === "string" ? { url } : url;
-        return typeof text7 === "string" ? { text: text7, web_app } : { ...text7, web_app };
+        return typeof text8 === "string" ? { text: text8, web_app } : { ...text8, web_app };
       }
       /**
        * Adds a new login button. This can be used as a replacement for the
@@ -21433,8 +21433,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param loginUrl The login URL as string or `LoginUrl` object
        */
-      login(text7, loginUrl) {
-        return this.add(_InlineKeyboard.login(text7, loginUrl));
+      login(text8, loginUrl) {
+        return this.add(_InlineKeyboard.login(text8, loginUrl));
       }
       /**
        * Creates a new login button. This can be used as a replacement for the
@@ -21444,25 +21444,25 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param loginUrl The login URL as string or `LoginUrl` object
        */
-      static login(text7, loginUrl) {
+      static login(text8, loginUrl) {
         const login_url = typeof loginUrl === "string" ? { url: loginUrl } : loginUrl;
-        return typeof text7 === "string" ? { text: text7, login_url } : { ...text7, login_url };
+        return typeof text8 === "string" ? { text: text8, login_url } : { ...text8, login_url };
       }
       /**
        * Adds a new disabled button. It does nothing.
        *
        * @param text The text to display, and optional styling information
        */
-      disabled(text7) {
-        return this.add(_InlineKeyboard.disabled(text7));
+      disabled(text8) {
+        return this.add(_InlineKeyboard.disabled(text8));
       }
       /**
        * Creates a new disabled button. It does nothing.
        *
        * @param text The text to display, and optional styling information
        */
-      static disabled(text7) {
-        return typeof text7 === "string" ? { text: text7, disabled: {} } : { ...text7, disabled: {} };
+      static disabled(text8) {
+        return typeof text8 === "string" ? { text: text8, disabled: {} } : { ...text8, disabled: {} };
       }
       /**
        * Adds a new inline query button. Telegram clients will let the user pick a
@@ -21479,8 +21479,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      switchInline(text7, query = "") {
-        return this.add(_InlineKeyboard.switchInline(text7, query));
+      switchInline(text8, query = "") {
+        return this.add(_InlineKeyboard.switchInline(text8, query));
       }
       /**
        * Creates a new inline query button. Telegram clients will let the user pick a
@@ -21497,8 +21497,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      static switchInline(text7, query = "") {
-        return typeof text7 === "string" ? { text: text7, switch_inline_query: query } : { ...text7, switch_inline_query: query };
+      static switchInline(text8, query = "") {
+        return typeof text8 === "string" ? { text: text8, switch_inline_query: query } : { ...text8, switch_inline_query: query };
       }
       /**
        * Adds a new inline query button that acts on the current chat. The
@@ -21515,8 +21515,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      switchInlineCurrent(text7, query = "") {
-        return this.add(_InlineKeyboard.switchInlineCurrent(text7, query));
+      switchInlineCurrent(text8, query = "") {
+        return this.add(_InlineKeyboard.switchInlineCurrent(text8, query));
       }
       /**
        * Creates a new inline query button that acts on the current chat. The
@@ -21533,8 +21533,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      static switchInlineCurrent(text7, query = "") {
-        return typeof text7 === "string" ? { text: text7, switch_inline_query_current_chat: query } : { ...text7, switch_inline_query_current_chat: query };
+      static switchInlineCurrent(text8, query = "") {
+        return typeof text8 === "string" ? { text: text8, switch_inline_query_current_chat: query } : { ...text8, switch_inline_query_current_chat: query };
       }
       /**
        * Adds a new inline query button. Telegram clients will let the user pick a
@@ -21551,8 +21551,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The query object describing which chats can be picked
        */
-      switchInlineChosen(text7, query = {}) {
-        return this.add(_InlineKeyboard.switchInlineChosen(text7, query));
+      switchInlineChosen(text8, query = {}) {
+        return this.add(_InlineKeyboard.switchInlineChosen(text8, query));
       }
       /**
        * Creates a new inline query button. Telegram clients will let the user pick a
@@ -21569,8 +21569,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The query object describing which chats can be picked
        */
-      static switchInlineChosen(text7, query = {}) {
-        return typeof text7 === "string" ? { text: text7, switch_inline_query_chosen_chat: query } : { ...text7, switch_inline_query_chosen_chat: query };
+      static switchInlineChosen(text8, query = {}) {
+        return typeof text8 === "string" ? { text: text8, switch_inline_query_chosen_chat: query } : { ...text8, switch_inline_query_chosen_chat: query };
       }
       /**
        * Adds a new copy text button. When clicked, the specified text will be
@@ -21579,8 +21579,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param copyText The text to be copied to the clipboard
        */
-      copyText(text7, copyText) {
-        return this.add(_InlineKeyboard.copyText(text7, copyText));
+      copyText(text8, copyText) {
+        return this.add(_InlineKeyboard.copyText(text8, copyText));
       }
       /**
        * Creates a new copy text button. When clicked, the specified text will be
@@ -21589,9 +21589,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param copyText The text to be copied to the clipboard
        */
-      static copyText(text7, copyText) {
+      static copyText(text8, copyText) {
         const copy_text = typeof copyText === "string" ? { text: copyText } : copyText;
-        return typeof text7 === "string" ? { text: text7, copy_text } : { ...text7, copy_text };
+        return typeof text8 === "string" ? { text: text8, copy_text } : { ...text8, copy_text };
       }
       /**
        * Adds a new game query button, confer
@@ -21601,8 +21601,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      game(text7) {
-        return this.add(_InlineKeyboard.game(text7));
+      game(text8) {
+        return this.add(_InlineKeyboard.game(text8));
       }
       /**
        * Creates a new game query button, confer
@@ -21612,9 +21612,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static game(text7) {
+      static game(text8) {
         const callback_game = {};
-        return typeof text7 === "string" ? { text: text7, callback_game } : { ...text7, callback_game };
+        return typeof text8 === "string" ? { text: text8, callback_game } : { ...text8, callback_game };
       }
       /**
        * Adds a new payment button, confer
@@ -21625,8 +21625,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information. Substrings “⭐” and “XTR” in the buttons's text will be replaced with a Telegram Star icon.
        */
-      pay(text7) {
-        return this.add(_InlineKeyboard.pay(text7));
+      pay(text8) {
+        return this.add(_InlineKeyboard.pay(text8));
       }
       /**
        * Create a new payment button, confer
@@ -21637,9 +21637,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information. Substrings “⭐” and “XTR” in the buttons's text will be replaced with a Telegram Star icon.
        */
-      static pay(text7) {
+      static pay(text8) {
         const pay = true;
-        return typeof text7 === "string" ? { text: text7, pay } : { ...text7, pay };
+        return typeof text8 === "string" ? { text: text8, pay } : { ...text8, pay };
       }
       /**
        * Adds a style to the last added button of the inline keyboard.
@@ -25063,7 +25063,7 @@ var ROLE_RESPONSES = ["each", "collect"];
 var FRONT_DESK_INSTRUCTIONS = "You hold the front desk: whatever no rule routes to a particular session comes to you (General and Status in the owner's private chat, other people's private chats, unaddressed work). Answer what you can yourself. When another attached session is meant for the work (its role or its topic fits better), say so and pass it on with session_send rather than doing that session's job. Keep the owner informed of anything you could not handle.";
 function guidanceFor(held, roles, read) {
   const problems = [];
-  const text7 = /* @__PURE__ */ __name((source) => {
+  const text8 = /* @__PURE__ */ __name((source) => {
     if (source === void 0) {
       return void 0;
     }
@@ -25082,7 +25082,7 @@ function guidanceFor(held, roles, read) {
   const shown = [];
   for (const role of held) {
     const definition = roles.defined.get(role);
-    const own = text7(definition?.instructions);
+    const own = text8(definition?.instructions);
     const instructions2 = own ?? (role === FRONT_DESK_ROLE ? FRONT_DESK_INSTRUCTIONS : void 0);
     shown.push({ role, ...instructions2 !== void 0 && { instructions: instructions2 } });
     for (const rule of definition?.tools?.allow ?? []) {
@@ -25096,7 +25096,7 @@ function guidanceFor(held, roles, read) {
       }
     }
   }
-  const instructions = text7(roles.instructions);
+  const instructions = text8(roles.instructions);
   return {
     ...instructions !== void 0 && { instructions },
     roles: shown,
@@ -25401,11 +25401,11 @@ function parseFlatDefinition(map2, where, options) {
   }
   let instructions;
   if (map2["instructions-file"] !== void 0) {
-    const text7 = options.readInstructions(map2["instructions-file"], `${where}.instructions-file`);
-    if (text7.trim() === "") {
+    const text8 = options.readInstructions(map2["instructions-file"], `${where}.instructions-file`);
+    if (text8.trim() === "") {
       throw new RouteError(`${where}.instructions-file is empty`);
     }
-    instructions = text7.trim();
+    instructions = text8.trim();
   } else if (map2.instructions !== void 0) {
     if (typeof map2.instructions !== "string" || map2.instructions.trim() === "") {
       throw new RouteError(`${where}.instructions must be a non-empty text`);
@@ -26445,7 +26445,7 @@ function parseAppsAction(value) {
     throw new Error("action must be an object with kind");
   }
   const map2 = value;
-  const text7 = /* @__PURE__ */ __name((key, max) => {
+  const text8 = /* @__PURE__ */ __name((key, max) => {
     const entry = map2[key];
     if (entry === void 0 || entry === null) {
       return void 0;
@@ -26466,7 +26466,7 @@ function parseAppsAction(value) {
     return entry;
   }, "integer");
   const app = /* @__PURE__ */ __name(() => {
-    const id = text7("app", 40);
+    const id = text8("app", 40);
     if (id === void 0) {
       throw new Error("app is required: the app's id");
     }
@@ -26474,7 +26474,7 @@ function parseAppsAction(value) {
   }, "app");
   switch (map2.kind) {
     case "publish": {
-      const dir = text7("dir", 4096);
+      const dir = text8("dir", 4096);
       const contents = map2.contents === void 0 || map2.contents === null ? void 0 : parseContents(map2.contents);
       if (contents !== void 0 && dir !== void 0) {
         throw new Error("give the app's folder (dir) or its contents, not both");
@@ -26495,11 +26495,11 @@ function parseAppsAction(value) {
         }
         command = { name: entry.name.replace(/^\//, ""), description: entry.description.trim() };
       }
-      const id = text7("id", 40);
-      const mount = text7("mount", 200);
-      const title2 = text7("title", 64);
-      const isolation = text7("isolation", 20);
-      const expires = text7("expires", 40);
+      const id = text8("id", 40);
+      const mount = text8("mount", 200);
+      const title2 = text8("title", 64);
+      const isolation = text8("isolation", 20);
+      const expires = text8("expires", 40);
       return {
         kind: "publish",
         ...contents !== void 0 ? { contents } : { dir },
@@ -26520,8 +26520,8 @@ function parseAppsAction(value) {
       }
       const chatId2 = integer("chatId");
       const threadId = integer("threadId");
-      const linkText = text7("text", 512);
-      const param = text7("param", 64);
+      const linkText = text8("text", 512);
+      const param = text8("param", 64);
       if (param !== void 0 && !/^[A-Za-z0-9_-]+$/.test(param)) {
         throw new Error("param must be up to 64 of A-Z, a-z, 0-9, _ and -");
       }
@@ -26547,8 +26547,8 @@ function parseAppsAction(value) {
       if (userId !== void 0 && userId <= 0) {
         throw new Error("userId must be a Telegram user id: menu buttons are for private chats");
       }
-      const id = text7("app", 40);
-      const menuText = text7("text", 64);
+      const id = text8("app", 40);
+      const menuText = text8("text", 64);
       if (menuText !== void 0 && menuText.trim() === "") {
         throw new Error("text must not be empty");
       }
@@ -26581,7 +26581,7 @@ function parseAppsAction(value) {
       return { kind: "direct_links" };
     case "direct_link_set":
     case "direct_link_remove": {
-      const name = text7("name", 40);
+      const name = text8("name", 40);
       if (name === void 0 || !DIRECT_LINK_NAME.test(name)) {
         throw new Error(
           "name must be the Mini App's short name from BotFather (3-30 of A-Z, a-z, 0-9 and _)"
@@ -26596,11 +26596,11 @@ function parseAppsAction(value) {
     case "list":
       return { kind: "list" };
     case "reload": {
-      const id = text7("app", 40);
+      const id = text8("app", 40);
       return { kind: "reload", ...id !== void 0 && { app: id } };
     }
     case "storage": {
-      const ns = text7("ns", 40);
+      const ns = text8("ns", 40);
       const nsError = checkNamespace(ns);
       if (nsError !== void 0) {
         throw new Error(`ns: ${nsError}`);
@@ -26609,7 +26609,7 @@ function parseAppsAction(value) {
       if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
         throw new Error(`op must be one of ${STORAGE_OPS.join(", ")}`);
       }
-      const key = text7("key", 128);
+      const key = text8("key", 128);
       if (op !== "list" && checkStorageKey(key) !== void 0) {
         throw new Error(checkStorageKey(key));
       }
@@ -26621,7 +26621,7 @@ function parseAppsAction(value) {
         throw new Error(`${op} needs a value (any JSON)`);
       }
       const by = integer("by");
-      const prefix2 = text7("prefix", 128);
+      const prefix2 = text8("prefix", 128);
       const limit = integer("limit");
       if (limit !== void 0 && (limit < 1 || limit > STORAGE_LIST_LIMIT)) {
         throw new Error(`limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
@@ -26640,13 +26640,13 @@ function parseAppsAction(value) {
       };
     }
     case "push": {
-      const channel = text7("channel", 40);
+      const channel = text8("channel", 40);
       if (channel === void 0 || channel !== "app" && channel !== "user" && !CHANNEL_NAME.test(channel)) {
         throw new Error(
           "channel must be app (everyone who may open the app), user (one person) or a name of a-z, 0-9 and - (up to 40, starting with a letter)"
         );
       }
-      const type = text7("type", 40);
+      const type = text8("type", 40);
       if (type === void 0 || !EVENT_TYPE.test(type)) {
         throw new Error("type must be up to 40 of a-z, 0-9, _, . and -, starting with a letter");
       }
@@ -26688,7 +26688,7 @@ function parseAppsAction(value) {
       };
     }
     case "answer": {
-      const request = text7("request", 64);
+      const request = text8("request", 64);
       if (request === void 0 || !REQUEST_ID.test(request)) {
         throw new Error("request is required: the request id the app request gave");
       }
@@ -27226,30 +27226,30 @@ function decodeAll(value) {
   return value.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
 }
 __name(decodeAll, "decodeAll");
-function splitRanges(text7, max) {
+function splitRanges(text8, max) {
   const ranges = [];
   let start = 0;
-  while (text7.length - start > max) {
-    const window2 = text7.slice(start, start + max + 1);
+  while (text8.length - start > max) {
+    const window2 = text8.slice(start, start + max + 1);
     let cut = window2.lastIndexOf("\n", max);
     if (cut < max / 2) {
       cut = window2.lastIndexOf(" ", max);
     }
     if (cut < max / 2) {
       cut = max;
-      const code2 = text7.charCodeAt(start + cut - 1);
+      const code2 = text8.charCodeAt(start + cut - 1);
       if (code2 >= 55296 && code2 <= 56319) {
         cut--;
       }
     }
     ranges.push([start, start + cut]);
     start += cut;
-    if (text7[start] === "\n" || text7[start] === " ") {
+    if (text8[start] === "\n" || text8[start] === " ") {
       start++;
     }
   }
-  if (start < text7.length || ranges.length === 0) {
-    ranges.push([start, text7.length]);
+  if (start < text8.length || ranges.length === 0) {
+    ranges.push([start, text8.length]);
   }
   return ranges;
 }
@@ -27767,19 +27767,19 @@ function customReaction(id) {
   return `${CUSTOM_PREFIX}${id}`;
 }
 __name(customReaction, "customReaction");
-function customEmojiIdOf(text7) {
-  if (!text7.startsWith(CUSTOM_PREFIX)) {
+function customEmojiIdOf(text8) {
+  if (!text8.startsWith(CUSTOM_PREFIX)) {
     return void 0;
   }
-  const id = text7.slice(CUSTOM_PREFIX.length);
+  const id = text8.slice(CUSTOM_PREFIX.length);
   return CUSTOM_EMOJI_ID.test(id) ? id : void 0;
 }
 __name(customEmojiIdOf, "customEmojiIdOf");
-function describeReaction(text7, lookup) {
-  const id = customEmojiIdOf(text7);
+function describeReaction(text8, lookup) {
+  const id = customEmojiIdOf(text8);
   const info2 = id === void 0 ? void 0 : lookup(id);
   if (info2 === void 0) {
-    return text7;
+    return text8;
   }
   return `${info2.emoji ?? "?"} (custom${info2.setName !== void 0 ? `, ${info2.setName}` : ""})`;
 }
@@ -28299,11 +28299,11 @@ var VALUE = /^[^\s=,|]{1,64}$/;
 var MAX_CONDITIONS = 16;
 function parseFilter(value, where) {
   const parts = [];
-  const add = /* @__PURE__ */ __name((text7, at) => {
-    if (typeof text7 !== "string") {
+  const add = /* @__PURE__ */ __name((text8, at) => {
+    if (typeof text8 !== "string") {
       throw new Error(`${at} must be conditions such as os=darwin or capability=xcode`);
     }
-    parts.push(...text7.split(","));
+    parts.push(...text8.split(","));
   }, "add");
   if (Array.isArray(value)) {
     for (const [index, item] of value.entries()) {
@@ -28589,9 +28589,9 @@ function normalizeTag(value) {
   return TAG.test(tag) ? tag : void 0;
 }
 __name(normalizeTag, "normalizeTag");
-function hashtagsInText(text7) {
+function hashtagsInText(text8) {
   const tags = /* @__PURE__ */ new Set();
-  for (const match of text7.matchAll(/(?:^|[^\p{L}\p{N}_&#])#([\p{L}\p{N}_]{1,64})/gu)) {
+  for (const match of text8.matchAll(/(?:^|[^\p{L}\p{N}_&#])#([\p{L}\p{N}_]{1,64})/gu)) {
     const tag = match[1]?.toLowerCase();
     if (tag !== void 0 && !/^\d+$/.test(tag)) {
       tags.add(tag);
@@ -28820,18 +28820,18 @@ function renderTemplate(template, format, values2) {
     return `\uE000${order.length - 1}\uE001`;
   });
   const formatted = formatText(marked, format);
-  let text7 = formatted.text;
+  let text8 = formatted.text;
   const entities = formatted.entities.map((entity) => ({ ...entity }));
   const marker = /(\d+)/;
   for (; ; ) {
-    const match = marker.exec(text7);
+    const match = marker.exec(text8);
     if (match === null) {
       break;
     }
     const value = order[Number(match[1])] ?? "";
     const at = match.index;
     const delta = value.length - match[0].length;
-    text7 = text7.slice(0, at) + value + text7.slice(at + match[0].length);
+    text8 = text8.slice(0, at) + value + text8.slice(at + match[0].length);
     for (const entity of entities) {
       if (entity.offset > at) {
         entity.offset += delta;
@@ -28840,7 +28840,7 @@ function renderTemplate(template, format, values2) {
       }
     }
   }
-  return { text: text7, entities: entities.filter((entity) => entity.length > 0) };
+  return { text: text8, entities: entities.filter((entity) => entity.length > 0) };
 }
 __name(renderTemplate, "renderTemplate");
 
@@ -28891,7 +28891,7 @@ var WidgetError = class extends Error {
   }
   name = "WidgetError";
 };
-var bytes = /* @__PURE__ */ __name((text7) => Buffer.byteLength(text7, "utf8"), "bytes");
+var bytes = /* @__PURE__ */ __name((text8) => Buffer.byteLength(text8, "utf8"), "bytes");
 function checkLayout(html) {
   if (html.includes("\uFFFD")) {
     throw new WidgetError("the layout is not valid UTF-8");
@@ -29525,11 +29525,11 @@ async function readPrivate(file, optional) {
 }
 __name(readPrivate, "readPrivate");
 async function loadConfig(file = defaultConfigPath()) {
-  const text7 = await readPrivate(file, false);
+  const text8 = await readPrivate(file, false);
   const managedFile = managedBotsPath(file);
   const managed = await readPrivate(managedFile, true);
   return parseConfig(
-    text7,
+    text8,
     file,
     managed === void 0 ? void 0 : { text: managed, source: managedFile }
   );
@@ -29593,18 +29593,18 @@ function warningsFor(config, botName2) {
   return all.filter((warning) => !others.has(warning));
 }
 __name(warningsFor, "warningsFor");
-function parseConfig(text7, source = "config", managed, options = {}) {
+function parseConfig(text8, source = "config", managed, options = {}) {
   const { value, warnings, scoped } = collectUnknownKeys(
-    () => parseConfigBody(text7, source, managed, options)
+    () => parseConfigBody(text8, source, managed, options)
   );
   return warnings.length === 0 ? value : { ...value, warnings, ...scoped.size > 0 && { botWarnings: scoped } };
 }
 __name(parseConfig, "parseConfig");
-function parseConfigBody(text7, source, managed, options) {
+function parseConfigBody(text8, source, managed, options) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text7);
+    raw = (0, import_yaml2.parse)(text8);
   } catch (error2) {
     throw new ConfigError(`${source}: invalid YAML: ${error2.message}`);
   }
@@ -31233,7 +31233,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
   rejectUnknownKeys(map2, WELCOME_ANSWER_KEYS, where);
   const sources = map2.sources === void 0 ? void 0 : parseWelcomeSources(map2.sources, map2, `${where}.sources`, baseDir);
   const spec = parseWelcomeRoute(map2, where, baseDir);
-  let text7;
+  let text8;
   if (map2.text !== void 0) {
     if (typeof map2.text !== "string" || map2.text.trim() === "") {
       throw new ConfigError(`${where}.text must be a non-empty text`);
@@ -31243,7 +31243,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
       const known2 = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
       throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known2}`);
     }
-    text7 = map2.text.trim();
+    text8 = map2.text.trim();
   }
   const format = map2.format;
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
@@ -31257,13 +31257,13 @@ function parseWelcomeAnswer(value, where, baseDir) {
   if (mode === "album" && photos.length > 10) {
     throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
   }
-  if (spec.route === "deterministic" && text7 === void 0 && photos.length === 0) {
+  if (spec.route === "deterministic" && text8 === void 0 && photos.length === 0) {
     throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
   }
   const visibility = parseWelcomeVisibility(map2.visibility, `${where}.visibility`);
   return {
     ...spec,
-    ...text7 !== void 0 && { text: text7 },
+    ...text8 !== void 0 && { text: text8 },
     ...format !== void 0 && { format },
     photos,
     photoMode: mode,
@@ -31608,11 +31608,11 @@ function parseRepoWatch(repo, map2, where, baseDir) {
   if (spec.route !== "deterministic" && (map2.text !== void 0 || map2.format !== void 0)) {
     throw new ConfigError(`${where}: text and format apply only to route deterministic`);
   }
-  const text7 = map2.text ?? DEFAULT_WATCH_TEXT;
-  if (typeof text7 !== "string" || text7.trim() === "") {
+  const text8 = map2.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text8 !== "string" || text8.trim() === "") {
     throw new ConfigError(`${where}.text must be a non-empty text`);
   }
-  const unknown = unknownPlaceholders(text7, WATCH_PLACEHOLDERS);
+  const unknown = unknownPlaceholders(text8, WATCH_PLACEHOLDERS);
   if (unknown.length > 0) {
     const known2 = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
     throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known2}`);
@@ -31651,7 +31651,7 @@ function parseRepoWatch(repo, map2, where, baseDir) {
     events,
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
-    text: text7.trim(),
+    text: text8.trim(),
     ...format !== void 0 && { format },
     ...approveButton !== void 0 && { approveButton },
     ...byEvent !== void 0 && { byEvent }
@@ -32164,9 +32164,9 @@ function parseRoles(value, where, baseDir) {
 }
 __name(parseRoles, "parseRoles");
 function parseInstructionsSource(map2, where, baseDir) {
-  const text7 = map2.instructions;
+  const text8 = map2.instructions;
   const file = map2["instructions-file"];
-  if (text7 !== void 0 && text7 !== null && file !== void 0 && file !== null) {
+  if (text8 !== void 0 && text8 !== null && file !== void 0 && file !== null) {
     throw new ConfigError(`${where}: give instructions or instructions-file, not both`);
   }
   if (file !== void 0 && file !== null) {
@@ -32174,15 +32174,15 @@ function parseInstructionsSource(map2, where, baseDir) {
     readInstructionsFile(resolved, `${where}.instructions-file`, void 0);
     return { file: resolved };
   }
-  if (text7 === void 0 || text7 === null) {
+  if (text8 === void 0 || text8 === null) {
     return void 0;
   }
-  if (typeof text7 !== "string" || text7.trim() === "") {
+  if (typeof text8 !== "string" || text8.trim() === "") {
     throw new ConfigError(
       `${where}.instructions must be text (or use instructions-file for a path)`
     );
   }
-  return { text: text7.trim() };
+  return { text: text8.trim() };
 }
 __name(parseInstructionsSource, "parseInstructionsSource");
 function parseRoleTools(value, where) {
@@ -32318,15 +32318,15 @@ function withSettings(entry, where, source, read) {
     at,
     path5.isAbsolute(source) ? path5.dirname(source) : void 0
   );
-  let text7;
+  let text8;
   try {
-    text7 = read(file);
+    text8 = read(file);
   } catch (error2) {
     throw new ConfigError(`${at}: cannot read ${file}: ${error2.message}`);
   }
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text7);
+    raw = (0, import_yaml2.parse)(text8);
   } catch (error2) {
     const line = error2.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -32829,14 +32829,14 @@ function parseAdminAction(value) {
     }
     return v;
   }, "userId");
-  const text7 = /* @__PURE__ */ __name((name, min, max) => {
+  const text8 = /* @__PURE__ */ __name((name, min, max) => {
     const v = r[name];
     if (typeof v !== "string" || v.length < min || v.length > max) {
       throw new AdminActionError(`${name} must be a text of ${min}-${max} characters`);
     }
     return v;
   }, "text");
-  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text7(name, min, max), "optText");
+  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text8(name, min, max), "optText");
   const optBool = /* @__PURE__ */ __name((name) => {
     const v = r[name];
     if (v === void 0) {
@@ -32874,7 +32874,7 @@ function parseAdminAction(value) {
     return v;
   }, "emoji");
   const link = /* @__PURE__ */ __name(() => {
-    const v = text7("link", 1, 256);
+    const v = text8("link", 1, 256);
     if (!/^https:\/\/t\.me\/\S+$/.test(v)) {
       throw new AdminActionError("link must be a https://t.me/\u2026 invite link");
     }
@@ -32903,7 +32903,7 @@ function parseAdminAction(value) {
       }
       return {
         kind: "topic-create",
-        name: text7("name", 1, 128),
+        name: text8("name", 1, 128),
         ...defined("iconColor", iconColor),
         ...defined("iconEmoji", emoji()),
         ...defined("watch", watch)
@@ -32922,7 +32922,7 @@ function parseAdminAction(value) {
     case "topic-unpin-all":
       return { kind, threadId: int("threadId") };
     case "general-edit":
-      return { kind: "general-edit", name: text7("name", 1, 128) };
+      return { kind: "general-edit", name: text8("name", 1, 128) };
     case "general-close":
     case "general-reopen":
     case "general-hide":
@@ -32977,11 +32977,11 @@ function parseAdminAction(value) {
     case "member":
       return { kind, userId: userId() };
     case "set-title":
-      return { kind: "set-title", title: text7("title", 1, 128) };
+      return { kind: "set-title", title: text8("title", 1, 128) };
     case "set-description":
-      return { kind: "set-description", description: text7("description", 0, 255) };
+      return { kind: "set-description", description: text8("description", 0, 255) };
     case "set-photo": {
-      const path29 = text7("path", 1, 4096);
+      const path29 = text8("path", 1, 4096);
       if (!path29.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
@@ -33102,7 +33102,7 @@ function parseButton(value, where) {
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
-  const text7 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const text8 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
   const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
   if (kinds.length > 1) {
     throw new Error(
@@ -33118,7 +33118,7 @@ function parseButton(value, where) {
     if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
       throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
     }
-    return { text: text7, app: button.app };
+    return { text: text8, app: button.app };
   }
   if (button.url !== void 0) {
     if (callbackOnly(button)) {
@@ -33128,7 +33128,7 @@ function parseButton(value, where) {
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
       throw new Error(`${where}: url must start with https:// or tg://`);
     }
-    return { text: text7, url };
+    return { text: text8, url };
   }
   if (button.copy !== void 0) {
     if (callbackOnly(button)) {
@@ -33136,14 +33136,14 @@ function parseButton(value, where) {
         `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
       );
     }
-    return { text: text7, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+    return { text: text8, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
   }
   const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
   const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
   const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
   const who2 = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
   return {
-    text: text7,
+    text: text8,
     ...label !== void 0 && { label },
     ...toast !== void 0 && { toast },
     ...reply !== void 0 && { reply },
@@ -33232,8 +33232,8 @@ var ChannelError = class extends Error {
 };
 function jsonLength(value) {
   try {
-    const text7 = JSON.stringify(value);
-    return text7 === void 0 ? void 0 : text7.length;
+    const text8 = JSON.stringify(value);
+    return text8 === void 0 ? void 0 : text8.length;
   } catch {
     return void 0;
   }
@@ -33809,20 +33809,20 @@ function parseReportedFacts(value, where = "facts") {
     }
   }
   for (const key of REPORTED_KEYS) {
-    const text7 = record3[key];
-    if (text7 === void 0) {
+    const text8 = record3[key];
+    if (text8 === void 0) {
       continue;
     }
-    if (typeof text7 !== "string" || text7.trim() === "" || text7.length > MAX_FACT) {
+    if (typeof text8 !== "string" || text8.trim() === "" || text8.length > MAX_FACT) {
       throw new Error(`${where}.${key} must be 1-${MAX_FACT} characters`);
     }
     if (key === "mode") {
-      if (!SESSION_MODES.includes(text7)) {
+      if (!SESSION_MODES.includes(text8)) {
         throw new Error(`${where}.mode must be one of ${SESSION_MODES.join(", ")}`);
       }
-      facts.mode = text7;
+      facts.mode = text8;
     } else {
-      facts[key] = text7.trim();
+      facts[key] = text8.trim();
     }
   }
   return facts;
@@ -33864,10 +33864,10 @@ function parsePeriodicFacts(value, where = "facts") {
   return facts;
 }
 __name(parsePeriodicFacts, "parsePeriodicFacts");
-function parseStoredFacts(text7) {
+function parseStoredFacts(text8) {
   let value;
   try {
-    value = JSON.parse(text7);
+    value = JSON.parse(text8);
   } catch {
     return {};
   }
@@ -34053,8 +34053,8 @@ var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 var MAX_SPAWN_MESSAGE = 16e3;
 var SPAWN_ANSWER_MS = 3e4;
 var SPAWN_EXTENSION_ANSWER_MS = 12e4;
-function slugOf(text7) {
-  const words = text7.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
+function slugOf(text8) {
+  const words = text8.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
   let slug = "";
   for (const word of words.slice(0, 5)) {
     const next = slug === "" ? word : `${slug}-${word}`;
@@ -34711,6 +34711,79 @@ function setUrl(name) {
 }
 __name(setUrl, "setUrl");
 
+// src/shared/user-requests.ts
+var MAX_USERS_QUANTITY = 10;
+var MAX_USERS_REQUEST_TEXT = 4096;
+var MAX_USERS_BUTTON_TEXT = 64;
+var UsersRequestError = class extends Error {
+  static {
+    __name(this, "UsersRequestError");
+  }
+  name = "UsersRequestError";
+};
+var KEYS2 = /* @__PURE__ */ new Set(["text", "button", "quantity", "bots", "premium", "name", "username"]);
+function optionalText(record3, key, max) {
+  const value = record3[key];
+  if (value === void 0) {
+    return void 0;
+  }
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new UsersRequestError(`${key} must be a non-empty string`);
+  }
+  if (value.length > max) {
+    throw new UsersRequestError(`${key} must be at most ${max} characters`);
+  }
+  return value;
+}
+__name(optionalText, "optionalText");
+function optionalFlag(record3, key) {
+  const value = record3[key];
+  if (value !== void 0 && typeof value !== "boolean") {
+    throw new UsersRequestError(`${key} must be true or false`);
+  }
+  return value;
+}
+__name(optionalFlag, "optionalFlag");
+function parseUsersRequestSpec(value) {
+  if (value === void 0) {
+    return {};
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new UsersRequestError("the request must be an object");
+  }
+  const record3 = value;
+  const unknown = Object.keys(record3).filter((key) => !KEYS2.has(key));
+  if (unknown.length > 0) {
+    throw new UsersRequestError(`unknown field ${unknown.join(", ")}`);
+  }
+  const text8 = optionalText(record3, "text", MAX_USERS_REQUEST_TEXT);
+  const button = optionalText(record3, "button", MAX_USERS_BUTTON_TEXT);
+  const quantity = record3.quantity;
+  if (quantity !== void 0 && (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_USERS_QUANTITY)) {
+    throw new UsersRequestError(`quantity must be a whole number from 1 to ${MAX_USERS_QUANTITY}`);
+  }
+  const bots = optionalFlag(record3, "bots");
+  const premium = optionalFlag(record3, "premium");
+  const name = optionalFlag(record3, "name");
+  const username = optionalFlag(record3, "username");
+  return {
+    ...text8 !== void 0 && { text: text8 },
+    ...button !== void 0 && { button },
+    ...quantity !== void 0 && { quantity },
+    ...bots !== void 0 && { bots },
+    ...premium !== void 0 && { premium },
+    ...name !== void 0 && { name },
+    ...username !== void 0 && { username }
+  };
+}
+__name(parseUsersRequestSpec, "parseUsersRequestSpec");
+function describeSharedUser(user) {
+  const name = [user.firstName, user.lastName].filter(Boolean).join(" ");
+  const handle2 = user.username === void 0 ? "" : `@${user.username}, `;
+  return name === "" ? `${handle2}${user.id}` : `${name} (${handle2}${user.id})`;
+}
+__name(describeSharedUser, "describeSharedUser");
+
 // src/shared/protocol.ts
 var LIMITS = {
   sessionId: 256,
@@ -34881,7 +34954,7 @@ function parseBotsAsk(record3) {
       throw new ProtocolError(`${act} takes no ${key}`);
     }
   }
-  const text7 = /* @__PURE__ */ __name((key, max, min = 0) => {
+  const text8 = /* @__PURE__ */ __name((key, max, min = 0) => {
     const value = record3[key];
     if (value === void 0) {
       return void 0;
@@ -34893,14 +34966,14 @@ function parseBotsAsk(record3) {
   }, "text");
   const ask = { action: act };
   if (act === "create") {
-    const username = text7("username", 33);
+    const username = text8("username", 33);
     if (username === void 0 || !BOT_USERNAME.test(username.replace(/^@/, ""))) {
       throw new ProtocolError(
         'username must be 5-32 letters, digits and _, start with a letter and end in "bot"'
       );
     }
     ask.username = username.replace(/^@/, "");
-    const name = text7("name", 64, 1);
+    const name = text8("name", 64, 1);
     if (name !== void 0) {
       ask.name = name;
     }
@@ -34931,9 +35004,9 @@ function parseBotsAsk(record3) {
     return ask;
   }
   if (act === "profile") {
-    const name = text7("name", 64, 1);
-    const description = text7("description", 512);
-    const shortDescription = text7("shortDescription", 120);
+    const name = text8("name", 64, 1);
+    const description = text8("description", 512);
+    const shortDescription = text8("shortDescription", 120);
     const commands = record3.commands;
     if (commands !== void 0) {
       if (!Array.isArray(commands) || commands.length > 100 || !commands.every(
@@ -35193,16 +35266,16 @@ function parseRequestKind(record3) {
       };
     }
     case "session-send": {
-      const { text: text7, hold } = record3;
+      const { text: text8, hold } = record3;
       const replyTo = record3.replyTo;
       if (replyTo !== void 0 && (typeof replyTo !== "string" || !MULTICAST_ID.test(replyTo))) {
         throw new ProtocolError("replyTo must be a multicast id such as mc-0123456789ab");
       }
       const to = record3.to === void 0 && replyTo !== void 0 ? void 0 : parseSendTarget(record3.to);
-      if (typeof text7 !== "string" || text7.trim() === "" && replyTo === void 0) {
+      if (typeof text8 !== "string" || text8.trim() === "" && replyTo === void 0) {
         throw new ProtocolError("text is required");
       }
-      if (text7.length > MAX_SESSION_MESSAGE) {
+      if (text8.length > MAX_SESSION_MESSAGE) {
         throw new ProtocolError(`text is too long (at most ${MAX_SESSION_MESSAGE} characters)`);
       }
       if (hold !== void 0 && typeof hold !== "boolean") {
@@ -35221,7 +35294,7 @@ function parseRequestKind(record3) {
         type,
         sessionId,
         ...to !== void 0 && { to },
-        text: text7,
+        text: text8,
         ...hold === false && { hold },
         ...replyTo !== void 0 && { replyTo },
         ...files !== void 0 && { files },
@@ -35887,14 +35960,14 @@ function parseRequestKind(record3) {
     case "logs":
       return { id, type, sessionId, query: parseLogsQuery(record3.query) };
     case "send": {
-      const text7 = record3.fanOut !== void 0 && record3.text === "" ? "" : field(record3, "text", LIMITS.text);
+      const text8 = record3.fanOut !== void 0 && record3.text === "" ? "" : field(record3, "text", LIMITS.text);
       const chatId2 = optionalInteger2(record3, "chatId");
       const threadId = optionalInteger2(record3, "threadId");
       return {
         id,
         type,
         sessionId,
-        text: text7,
+        text: text8,
         ...chatId2 !== void 0 && { chatId: chatId2 },
         ...threadId !== void 0 && { threadId },
         ...notifyReactions(record3) && { notifyReactions: true },
@@ -35969,7 +36042,7 @@ function parseRequestKind(record3) {
     case "edit": {
       const chatId2 = optionalInteger2(record3, "chatId");
       const ref = ownMessageRef(record3);
-      const text7 = record3.text === void 0 ? void 0 : field(record3, "text", LIMITS.text);
+      const text8 = record3.text === void 0 ? void 0 : field(record3, "text", LIMITS.text);
       const caption = record3.caption;
       if (caption !== void 0 && (typeof caption !== "string" || caption.length > SEND_MEDIA_LIMITS.caption)) {
         throw new ProtocolError(
@@ -35986,10 +36059,10 @@ function parseRequestKind(record3) {
       if (record3.removeButtons === true && buttons.buttons !== void 0) {
         throw new ProtocolError("give buttons or removeButtons, not both");
       }
-      if (text7 !== void 0 && caption !== void 0) {
+      if (text8 !== void 0 && caption !== void 0) {
         throw new ProtocolError("a message has a text or a caption: edit one of them");
       }
-      if (text7 === void 0 && caption === void 0 && buttons.buttons === void 0 && record3.removeButtons !== true) {
+      if (text8 === void 0 && caption === void 0 && buttons.buttons === void 0 && record3.removeButtons !== true) {
         throw new ProtocolError("nothing to change: give text, caption, buttons or removeButtons");
       }
       const { pin: _pin, ...formatting } = formattingOption(record3);
@@ -35999,7 +36072,7 @@ function parseRequestKind(record3) {
         sessionId,
         ...chatId2 !== void 0 && { chatId: chatId2 },
         ...ref,
-        ...text7 !== void 0 && { text: text7 },
+        ...text8 !== void 0 && { text: text8 },
         ...typeof caption === "string" && { caption },
         ...record3.removeButtons === true && { removeButtons: true },
         ...buttons,
@@ -36043,6 +36116,28 @@ function parseRequestKind(record3) {
     }
     case "owner-request":
       return { id, type, sessionId, text: field(record3, "text", MAX_OWNER_REQUEST) };
+    case "request-users": {
+      const chatId2 = optionalInteger2(record3, "chatId");
+      const threadId = optionalInteger2(record3, "threadId");
+      if (chatId2 !== void 0 && chatId2 <= 0) {
+        throw new ProtocolError("a request-users keyboard works in private chats only");
+      }
+      try {
+        return {
+          id,
+          type,
+          sessionId,
+          ...chatId2 !== void 0 && { chatId: chatId2 },
+          ...threadId !== void 0 && { threadId },
+          request: parseUsersRequestSpec(record3.request)
+        };
+      } catch (error2) {
+        if (error2 instanceof UsersRequestError) {
+          throw new ProtocolError(error2.message);
+        }
+        throw error2;
+      }
+    }
     case "sandbox-runner":
       return { id, type, sessionId, action: parseSandboxRunnerAction(record3.action) };
     case "permission": {
@@ -36159,8 +36254,8 @@ function parseRequestKind(record3) {
       if (welcomeId === void 0 || welcomeId <= 0) {
         throw new ProtocolError("welcomeId must be the id of a welcome request");
       }
-      const { text: text7, by, photo } = record3;
-      if (typeof text7 !== "string" || text7.trim() === "" || text7.length > LIMITS.text) {
+      const { text: text8, by, photo } = record3;
+      if (typeof text8 !== "string" || text8.trim() === "" || text8.length > LIMITS.text) {
         throw new ProtocolError("text must be a non-empty welcome text");
       }
       if (by !== "triage" && by !== "delegate" && by !== "agent") {
@@ -36174,7 +36269,7 @@ function parseRequestKind(record3) {
         type,
         sessionId,
         welcomeId,
-        text: text7,
+        text: text8,
         by,
         ...photo !== void 0 && { photo }
       };
@@ -36215,7 +36310,7 @@ function parseRequestKind(record3) {
       if (typeof request !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(request)) {
         throw new ProtocolError("request must be the id of a role-pick event");
       }
-      const text7 = /* @__PURE__ */ __name((value, what) => {
+      const text8 = /* @__PURE__ */ __name((value, what) => {
         if (value === void 0) {
           return void 0;
         }
@@ -36224,8 +36319,8 @@ function parseRequestKind(record3) {
         }
         return value;
       }, "text");
-      const named3 = text7(holder, "holder");
-      const failed = text7(error2, "error");
+      const named3 = text8(holder, "holder");
+      const failed = text8(error2, "error");
       if (named3 === void 0 === (failed === void 0)) {
         throw new ProtocolError("give holder (the choice) or error (why there is none)");
       }
@@ -36761,15 +36856,15 @@ function parseIdentityClaim(value) {
     claim.id = record3.id;
   }
   for (const name of ["name", "project", "host", "user"]) {
-    const text7 = record3[name];
-    if (text7 === void 0) {
+    const text8 = record3[name];
+    if (text8 === void 0) {
       continue;
     }
     const max = name === "name" ? MAX_IDENTITY_NAME : IDENTITY_TEXT;
-    if (typeof text7 !== "string" || text7.trim() === "" || text7.length > max) {
+    if (typeof text8 !== "string" || text8.trim() === "" || text8.length > max) {
       throw new ProtocolError(`identity.${name} must be 1-${max} characters`);
     }
-    claim[name] = text7;
+    claim[name] = text8;
   }
   if (record3.facts !== void 0) {
     try {
@@ -36958,6 +37053,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
+        ...message.usersRequest !== void 0 && { usersRequest: message.usersRequest },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },
@@ -37049,8 +37145,8 @@ async function restartSwitchboard(target, deps) {
 }
 __name(restartSwitchboard, "restartSwitchboard");
 async function lockPid(file) {
-  const text7 = await readFile2(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text7.trim(), 10);
+  const text8 = await readFile2(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text8.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(lockPid, "lockPid");
@@ -37068,9 +37164,9 @@ __name(ownProcessAlive, "ownProcessAlive");
 import { existsSync } from "node:fs";
 import path6 from "node:path";
 var SCOPE_PREFIX = "teleclaude-switchboard-";
-function escapeUnitName(text7) {
+function escapeUnitName(text8) {
   let out = "";
-  const bytes2 = Buffer.from(text7, "utf8");
+  const bytes2 = Buffer.from(text8, "utf8");
   for (let i = 0; i < bytes2.length; i++) {
     const byte = bytes2[i];
     const char = String.fromCharCode(byte);
@@ -37504,8 +37600,8 @@ var Logger = class _Logger {
    * The old free-text logging, for call sites not yet moved to events: an
    * info record with the line as its body (still redacted).
    */
-  line = /* @__PURE__ */ __name((text7) => {
-    this.#emit("info", void 0, text7, {});
+  line = /* @__PURE__ */ __name((text8) => {
+    this.#emit("info", void 0, text8, {});
   }, "line");
   #emit(level, event, body, attributes) {
     if (!this.enabled(level)) {
@@ -37531,8 +37627,8 @@ var Logger = class _Logger {
     }
   }
   /** Removes the bot token and anything token-shaped from a text. */
-  redact(text7) {
-    let out = text7;
+  redact(text8) {
+    let out = text8;
     for (const secret of this.#options.secrets ?? []) {
       if (secret !== "") {
         out = out.split(secret).join("[token]");
@@ -37686,7 +37782,7 @@ var RecordingSpan = class {
       return;
     }
     this.#ended = true;
-    const redact = this.options.redact ?? ((text7) => text7);
+    const redact = this.options.redact ?? ((text8) => text8);
     const attributes = {};
     for (const [key, value] of Object.entries(this.#attributes)) {
       if (value !== void 0) {
@@ -37791,7 +37887,7 @@ async function connectOrStart(options) {
     }
     return state;
   }, "start");
-  const note2 = /* @__PURE__ */ __name((text7) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text7}
+  const note2 = /* @__PURE__ */ __name((text8) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text8}
 `, {
     mode: 384
   }).catch(() => void 0), "note");
@@ -38368,6 +38464,12 @@ async function revoke(deps, who2, isBot, scope2) {
     const target = known2 === void 0 ? who2 : { ...who2, ...named(known2) };
     const changed = scopes.map((s) => deps.store.revoke(who2.id, s)).some(Boolean);
     const what = scopes.map(scopeName).join(" and ");
+    if (deps.store.hasConfiguredAccess(who2.id)) {
+      return {
+        status: "done",
+        summary: `${describe(target)} is a creator: their access comes from creators: in the bot's config, and only taking them out of it removes it`
+      };
+    }
     if (!changed) {
       return { status: "done", summary: `${describe(target)} had no ${what} access` };
     }
@@ -38399,6 +38501,7 @@ function listAccess(store, target) {
       ...grant.dm ? ["dm"] : [],
       ...grant.group ? ["group"] : []
     ],
+    ...grant.creator === true && { creator: true },
     since: grant.updatedAt
   }));
   const bots = target === "user" ? [] : store.peers().map((peer) => ({
@@ -38739,7 +38842,7 @@ function route(message, bot, access2, responses = /* @__PURE__ */ new Map()) {
   if (from.is_bot) {
     return routePeer(message, bot, access2);
   }
-  const text7 = messageText(message);
+  const text8 = messageText(message);
   if (message.forward_origin !== void 0) {
     if (chat.type !== "private") {
       return { action: "ignore", reason: "forwarded" };
@@ -38789,7 +38892,7 @@ function route(message, bot, access2, responses = /* @__PURE__ */ new Map()) {
     if (from.id !== access2.ownerId && !access2.dmUsers.has(from.id)) {
       return { action: "refuse" };
     }
-    return deliverable(message, text7);
+    return deliverable(message, text8);
   }
   if (!toBot && !mentionsBot(message, bot) && !repliesToAddressed(message, bot, access2)) {
     return { action: "ignore", reason: "not-addressed" };
@@ -38797,7 +38900,7 @@ function route(message, bot, access2, responses = /* @__PURE__ */ new Map()) {
   if (from.id !== access2.ownerId && !access2.groupUsers.has(from.id)) {
     return { action: "ignore", reason: "not-allowed" };
   }
-  return deliverable(message, text7);
+  return deliverable(message, text8);
 }
 __name(route, "route");
 function routePeer(message, bot, access2) {
@@ -38816,9 +38919,9 @@ function routePeer(message, bot, access2) {
   return routed.action === "forward" ? { ...routed, peer: true } : routed;
 }
 __name(routePeer, "routePeer");
-function deliverable(message, text7) {
-  if (text7) {
-    return { action: "forward", text: text7 };
+function deliverable(message, text8) {
+  if (text8) {
+    return { action: "forward", text: text8 };
   }
   return mediaOf(message) !== void 0 ? { action: "forward", text: "" } : { action: "ignore", reason: "no-text" };
 }
@@ -38832,16 +38935,16 @@ function botCommand(message, bot) {
 }
 __name(botCommand, "botCommand");
 function addressedCommand(message, bot) {
-  const text7 = message.text;
+  const text8 = message.text;
   const first = message.entities?.find((entity) => entity.offset === 0);
-  if (text7 === void 0 || first?.type !== "bot_command") {
+  if (text8 === void 0 || first?.type !== "bot_command") {
     return void 0;
   }
-  const [name = "", target] = text7.slice(1, first.length).toLowerCase().split("@");
+  const [name = "", target] = text8.slice(1, first.length).toLowerCase().split("@");
   if (target !== void 0 && target !== bot.username.toLowerCase()) {
     return void 0;
   }
-  return { name, args: text7.slice(first.length).trim(), explicit: target !== void 0 };
+  return { name, args: text8.slice(first.length).trim(), explicit: target !== void 0 };
 }
 __name(addressedCommand, "addressedCommand");
 function isEphemeral(message) {
@@ -38868,11 +38971,11 @@ function replyTarget(message) {
   return message.is_topic_message === true && target.message_id === message.message_thread_id ? void 0 : target;
 }
 __name(replyTarget, "replyTarget");
-function textWithLinks(text7, entities) {
+function textWithLinks(text8, entities) {
   const links = (entities ?? []).filter(
     (entity) => entity.type === "text_link" && typeof entity.url === "string" && entity.url !== ""
-  ).filter((entity) => text7.slice(entity.offset, entity.offset + entity.length) !== entity.url).sort((a, b) => b.offset + b.length - (a.offset + a.length));
-  let out = text7;
+  ).filter((entity) => text8.slice(entity.offset, entity.offset + entity.length) !== entity.url).sort((a, b) => b.offset + b.length - (a.offset + a.length));
+  let out = text8;
   for (const link of links) {
     const end = link.offset + link.length;
     if (end > out.length) {
@@ -38899,7 +39002,7 @@ function messageText(message) {
 }
 __name(messageText, "messageText");
 function mentionsBot(message, bot) {
-  const text7 = message.text ?? message.caption ?? "";
+  const text8 = message.text ?? message.caption ?? "";
   const entities = message.text !== void 0 ? message.entities : message.caption_entities;
   const handle2 = `@${bot.username}`.toLowerCase();
   return (entities ?? []).some((entity) => {
@@ -38907,7 +39010,7 @@ function mentionsBot(message, bot) {
       return entity.user?.id === bot.id;
     }
     if (entity.type === "mention") {
-      return text7.slice(entity.offset, entity.offset + entity.length).toLowerCase() === handle2;
+      return text8.slice(entity.offset, entity.offset + entity.length).toLowerCase() === handle2;
     }
     return false;
   });
@@ -39114,12 +39217,12 @@ var WelcomeService = class {
    * A helper's welcome for a pending join: posted once, where the settings
    * say. `photo` must be the file name of one of the level's pictures.
    */
-  async postFromHelper(welcomeId, text7, by, photo) {
+  async postFromHelper(welcomeId, text8, by, photo) {
     const pending3 = this.#pending.get(welcomeId);
     if (pending3 === void 0) {
       throw new Error(`no welcome ${welcomeId} is waiting (already posted, or too late)`);
     }
-    const trimmed = text7.trim();
+    const trimmed = text8.trim();
     if (trimmed === "") {
       throw new Error("the welcome text is empty");
     }
@@ -39184,7 +39287,7 @@ var WelcomeService = class {
     }
   }
   async #postFromSettings(answer2, values2, where, userId) {
-    const text7 = answer2.text === void 0 ? void 0 : renderWelcome(answer2.text, answer2.format, values2);
+    const text8 = answer2.text === void 0 ? void 0 : renderWelcome(answer2.text, answer2.format, values2);
     let photos = [];
     if (answer2.photos.length > 0) {
       if (answer2.photoMode === "album" && where.visibility === "public") {
@@ -39201,7 +39304,7 @@ var WelcomeService = class {
           chatId: where.chatId,
           ...where.threadId !== void 0 && { threadId: where.threadId },
           ...where.visibility === "ephemeral" && { ephemeralTo: userId },
-          ...text7 !== void 0 && { text: text7 },
+          ...text8 !== void 0 && { text: text8 },
           photos,
           by: "switchboard"
         },
@@ -39470,11 +39573,11 @@ var AdminService = class {
     return rights;
   }
   async #askOwner(id, summary, requestedBy, [yes, no2] = ["\u2705 Confirm", "\u2716 Cancel"]) {
-    const text7 = `\u{1F510} ${requestedBy} asks to ${summary}.
+    const text8 = `\u{1F510} ${requestedBy} asks to ${summary}.
 Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     let messageId;
     try {
-      [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text7, {
+      [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text8, {
         replyMarkup: {
           inline_keyboard: [
             [
@@ -39538,9 +39641,9 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     if (match === null) {
       return false;
     }
-    const answer2 = /* @__PURE__ */ __name(async (text7) => {
+    const answer2 = /* @__PURE__ */ __name(async (text8) => {
       try {
-        await this.#deps.telegram.answerCallback(press.id, text7);
+        await this.#deps.telegram.answerCallback(press.id, text8);
       } catch (error2) {
         this.#deps.log(`answering a confirmation press failed: ${error2.message}`);
       }
@@ -39923,9 +40026,9 @@ var Alerts = class {
     }
     await this.#send(kind, line, "alert-recovered", "recovered");
   }
-  async #send(kind, text7, notice, phase) {
+  async #send(kind, text8, notice, phase) {
     try {
-      const messageId = await this.#deps.send(text7, notice);
+      const messageId = await this.#deps.send(text8, notice);
       this.#deps.count(kind, phase);
       return messageId;
     } catch (error2) {
@@ -40002,9 +40105,9 @@ function randomTokenKey() {
   return randomBytes4(32);
 }
 __name(randomTokenKey, "randomTokenKey");
-function mac(key, purpose, text7) {
+function mac(key, purpose, text8) {
   return createHmac("sha256", key).update(`${purpose}
-${text7}`).digest("base64url");
+${text8}`).digest("base64url");
 }
 __name(mac, "mac");
 function same(a, b) {
@@ -40903,12 +41006,12 @@ var AppEvents = class {
     log2.events.push(entry);
     log2.bytes += entry.bytes;
     this.#prune(log2);
-    const text7 = frame(entry);
+    const text8 = frame(entry);
     let streams = 0;
     for (const sub of [...this.#subs]) {
       if (sub.app === app && this.#wants(sub, entry)) {
         streams += 1;
-        if (!sub.write(text7)) {
+        if (!sub.write(text8)) {
           this.#drop(sub);
         }
       }
@@ -41392,8 +41495,8 @@ async function copyFiles(dir, files, target, maxBytes) {
 __name(copyFiles, "copyFiles");
 async function writeProvidedFiles(files, target) {
   const out = {};
-  for (const [rel, text7] of Object.entries(files)) {
-    const data = Buffer.from(text7, "utf8");
+  for (const [rel, text8] of Object.entries(files)) {
+    const data = Buffer.from(text8, "utf8");
     const destination = path11.join(target, rel);
     await mkdir2(path11.dirname(destination), { recursive: true, mode: 448 });
     const output = await open3(destination, "wx", 384);
@@ -42234,7 +42337,7 @@ var AppsService = class {
     const selection = await selectFiles(config.dir, spec, {
       maxBytes: this.#deps.config.maxAppBytes,
       provided: Object.fromEntries(
-        Object.entries(provided).map(([name, text7]) => [name, Buffer.byteLength(text7, "utf8")])
+        Object.entries(provided).map(([name, text8]) => [name, Buffer.byteLength(text8, "utf8")])
       )
     });
     if (selection.errors.length > 0) {
@@ -42816,14 +42919,14 @@ var AppsService = class {
         `${userId} may not open ${app.id} (access: ${describeAccess(app.spec.access)}); change its access first`
       );
     }
-    const text7 = action.text ?? app.title.slice(0, 64);
-    await setMenuButton(userId, { text: text7, url: this.url(app) });
+    const text8 = action.text ?? app.title.slice(0, 64);
+    await setMenuButton(userId, { text: text8, url: this.url(app) });
     this.#deps.events.info("apps.menu_set", "a chat's menu button opens an app", {
       app: app.id,
       user_id: userId
     });
     return {
-      summary: `${who2[0]?.toUpperCase()}${who2.slice(1)} menu button "${text7}" now opens ${app.id} inside Telegram.`
+      summary: `${who2[0]?.toUpperCase()}${who2.slice(1)} menu button "${text8}" now opens ${app.id} inside Telegram.`
     };
   }
   async #defaultMenu(setMenuButton, action) {
@@ -42838,24 +42941,24 @@ var AppsService = class {
       );
     }
     if (action.list === true) {
-      const text8 = action.text ?? "Apps";
-      await setMenuButton(void 0, { text: text8, url: this.launcherUrl() });
+      const text9 = action.text ?? "Apps";
+      await setMenuButton(void 0, { text: text9, url: this.launcherUrl() });
       this.#deps.events.info("apps.menu_set", "the bot's menu button opens the list of apps", {});
       return {
-        summary: `The bot's menu button "${text8}" now opens the list of apps each person may open. ${overrides}`
+        summary: `The bot's menu button "${text9}" now opens the list of apps each person may open. ${overrides}`
       };
     }
     const app = this.#apps.get(action.app);
     if (app === void 0 || app.discardedAt !== void 0) {
       throw new AppsError(`there is no app ${action.app}`);
     }
-    const text7 = action.text ?? app.title.slice(0, 64);
-    await setMenuButton(void 0, { text: text7, url: this.launcherUrl(app) });
+    const text8 = action.text ?? app.title.slice(0, 64);
+    await setMenuButton(void 0, { text: text8, url: this.launcherUrl(app) });
     this.#deps.events.info("apps.menu_set", "the bot's menu button opens an app", {
       app: app.id
     });
     return {
-      summary: `The bot's menu button "${text7}" now opens ${app.id} in every private chat (access: ${describeAccess(app.spec.access)}; others see the apps they may open). ${overrides}`
+      summary: `The bot's menu button "${text8}" now opens ${app.id} in every private chat (access: ${describeAccess(app.spec.access)}; others see the apps they may open). ${overrides}`
     };
   }
   /** `apps direct_links`: the recorded /newapp links. */
@@ -44028,7 +44131,7 @@ var AppsHttp = class {
         },
         key,
         ...channels !== void 0 && { channels },
-        write: /* @__PURE__ */ __name((text7) => {
+        write: /* @__PURE__ */ __name((text8) => {
           if (!open9 || res.writableEnded || res.destroyed) {
             return false;
           }
@@ -44041,7 +44144,7 @@ var AppsHttp = class {
               "x-accel-buffering": "no"
             });
           }
-          res.write(text7);
+          res.write(text8);
           return true;
         }, "write"),
         end: /* @__PURE__ */ __name(() => {
@@ -44111,8 +44214,8 @@ var AppsHttp = class {
       return void 0;
     }
     try {
-      const text7 = (await readFile5(absolute2, "utf8")).trim();
-      return text7 === "" ? void 0 : text7.slice(0, MAX_ROUTE_INSTRUCTIONS);
+      const text8 = (await readFile5(absolute2, "utf8")).trim();
+      return text8 === "" ? void 0 : text8.slice(0, MAX_ROUTE_INSTRUCTIONS);
     } catch {
       return void 0;
     }
@@ -44242,12 +44345,12 @@ async function readJson(req, cap) {
   if (size > cap) {
     return tooLarge;
   }
-  const text7 = Buffer.concat(chunks).toString("utf8").trim();
-  if (text7 === "") {
+  const text8 = Buffer.concat(chunks).toString("utf8").trim();
+  if (text8 === "") {
     return { ok: true, value: void 0 };
   }
   try {
-    return { ok: true, value: JSON.parse(text7) };
+    return { ok: true, value: JSON.parse(text8) };
   } catch {
     return { ok: false, status: 400, code: "bad_request", message: "the body must be JSON" };
   }
@@ -44277,23 +44380,23 @@ function error(code2, message) {
 }
 __name(error, "error");
 function json(res, status, headers, body, extra = {}) {
-  const text7 = JSON.stringify(body);
+  const text8 = JSON.stringify(body);
   res.writeHead(status, {
     ...headers,
     ...extra,
     "content-type": "application/json; charset=utf-8",
-    "content-length": String(Buffer.byteLength(text7))
+    "content-length": String(Buffer.byteLength(text8))
   });
-  res.end(text7);
+  res.end(text8);
 }
 __name(json, "json");
-function plain(res, status, text7) {
+function plain(res, status, text8) {
   res.writeHead(status, {
     "content-type": "text/plain; charset=utf-8",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff"
   });
-  res.end(`${text7}
+  res.end(`${text8}
 `);
 }
 __name(plain, "plain");
@@ -44310,8 +44413,8 @@ function page(res, status, message, headers = {}) {
   res.end(body);
 }
 __name(page, "page");
-function escapeHtml(text7) {
-  return text7.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+function escapeHtml(text8) {
+  return text8.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 __name(escapeHtml, "escapeHtml");
 function headersOf(req) {
@@ -44346,8 +44449,8 @@ __name(sendExtensionAnswer, "sendExtensionAnswer");
 
 // src/switchboard/attribution.ts
 var MAX_PART = 64;
-function part(text7) {
-  const flat = text7.replace(/\s+/g, " ").trim();
+function part(text8) {
+  const flat = text8.replace(/\s+/g, " ").trim();
   return flat.length > MAX_PART ? `${flat.slice(0, MAX_PART - 1)}\u2026` : flat;
 }
 __name(part, "part");
@@ -44375,9 +44478,9 @@ function withAttribution(formatted, line) {
   };
 }
 __name(withAttribution, "withAttribution");
-function withAttributionPlain(text7, line) {
-  return line === void 0 || line === "" ? text7 : text7 === "" ? line : `${line}
-${text7}`;
+function withAttributionPlain(text8, line) {
+  return line === void 0 || line === "" ? text8 : text8 === "" ? line : `${line}
+${text8}`;
 }
 __name(withAttributionPlain, "withAttributionPlain");
 
@@ -44480,13 +44583,13 @@ var BoostService = class {
       return;
     }
     const values2 = boostValues(user, update.chat.title, count3);
-    const text7 = renderTemplate(thanks.text, thanks.format, values2);
+    const text8 = renderTemplate(thanks.text, thanks.format, values2);
     try {
       await this.#deps.post({
         chatId: update.chat.id,
         ...thanks.topic !== void 0 && { threadId: thanks.topic },
         ...thanks.visibility === "ephemeral" && { ephemeralTo: user.id },
-        text: text7
+        text: text8
       });
     } catch (error2) {
       this.#deps.events.warn("chat.boost.thanks_failed", "thanking a booster failed", {
@@ -44501,9 +44604,9 @@ var BoostService = class {
     const who2 = user === void 0 ? "An unclaimed giveaway" : user.username !== void 0 ? `@${user.username}` : senderName(user) ?? `User ${user.id}`;
     const group = update.chat.title ?? `chat ${update.chat.id}`;
     const source = update.source.replace("_", " ");
-    const text7 = update.kind === "added" ? `\u{1F680} ${who2} boosted "${group}" (${source}). Active boosts: ${count3}.` : `${who2}'s boost of "${group}" was removed (${source}). Active boosts: ${count3}.`;
+    const text8 = update.kind === "added" ? `\u{1F680} ${who2} boosted "${group}" (${source}). Active boosts: ${count3}.` : `${who2}'s boost of "${group}" was removed (${source}). Active boosts: ${count3}.`;
     try {
-      await this.#deps.tellOwner(text7);
+      await this.#deps.tellOwner(text8);
     } catch (error2) {
       this.#deps.events.warn("chat.boost.notice_failed", "telling the owner of a boost failed", {
         chat_id: update.chat.id,
@@ -45141,8 +45244,8 @@ var CodeCommands = class {
       case "chatAction":
         return this.#chatAction(target, args);
       case "log": {
-        const text7 = requireText(args.text, "text", 2e3);
-        this.#deps.events.info("commands.log", text7, { command: name });
+        const text8 = requireText(args.text, "text", 2e3);
+        this.#deps.events.info("commands.log", text8, { command: name });
         return {};
       }
     }
@@ -45171,7 +45274,7 @@ var CodeCommands = class {
       }
     }
     const forceReply = toOwner ? void 0 : forceReplyOf(args);
-    const text7 = requireText(args.text, "text", toOwner ? 4096 : 4096 * 4);
+    const text8 = requireText(args.text, "text", toOwner ? 4096 : 4096 * 4);
     if (toOwner) {
       this.#countOwnerSend(name);
     }
@@ -45205,7 +45308,7 @@ var CodeCommands = class {
       where,
       target,
       reply.replyTo,
-      (replyTo) => this.#deps.host.send(where, text7, {
+      (replyTo) => this.#deps.host.send(where, text8, {
         ...formatOf(args),
         ...!toOwner && buttonsOf(name, args),
         ...!toOwner && args.once === true && { once: true },
@@ -45817,13 +45920,13 @@ function inlineAnswerOf(args, stashed) {
       const description2 = result.description === void 0 ? void 0 : requireText(result.description, `${at}.description`, 256);
       let caption;
       if (result.caption !== void 0) {
-        const text8 = requireText(result.caption, `${at}.caption`, 1024);
+        const text9 = requireText(result.caption, `${at}.caption`, 1024);
         const format2 = result.format ?? "plain";
         if (!TEXT_FORMATS.includes(format2)) {
           throw new CallError(`${at}.format must be one of ${TEXT_FORMATS.join(", ")}`);
         }
         try {
-          caption = formatText(text8, format2);
+          caption = formatText(text9, format2);
         } catch (error2) {
           throw new CallError(`${at}.caption: ${error2.message}`);
         }
@@ -45844,14 +45947,14 @@ function inlineAnswerOf(args, stashed) {
     }
     const title2 = requireText(result.title, `${at}.title`, 256);
     const description = result.description === void 0 ? void 0 : requireText(result.description, `${at}.description`, 256);
-    const text7 = requireText(result.text, `${at}.text`, 4096);
+    const text8 = requireText(result.text, `${at}.text`, 4096);
     const format = result.format ?? "plain";
     if (!TEXT_FORMATS.includes(format)) {
       throw new CallError(`${at}.format must be one of ${TEXT_FORMATS.join(", ")}`);
     }
     let message;
     try {
-      message = formatText(text7, format);
+      message = formatText(text8, format);
     } catch (error2) {
       throw new CallError(`${at}.text: ${error2.message}`);
     }
@@ -45896,7 +45999,7 @@ function inlineButtonsOf(value, where) {
     return row.map((button, b) => {
       const at = `${where}[${r}][${b}]`;
       const map2 = button ?? {};
-      const text7 = requireText(map2.text, `${at}.text`, 64);
+      const text8 = requireText(map2.text, `${at}.text`, 64);
       if (typeof map2.url === "string" && map2.switchInline === void 0) {
         let ok = false;
         try {
@@ -45907,13 +46010,13 @@ function inlineButtonsOf(value, where) {
         if (!ok) {
           throw new CallError(`${at}.url must be an http(s) or tg: link`);
         }
-        return { text: text7, url: map2.url };
+        return { text: text8, url: map2.url };
       }
       if (typeof map2.switchInline === "string" && map2.url === void 0) {
         if (map2.switchInline.length > 256) {
           throw new CallError(`${at}.switchInline must be at most 256 characters`);
         }
-        return { text: text7, switch_inline_query_current_chat: map2.switchInline };
+        return { text: text8, switch_inline_query_current_chat: map2.switchInline };
       }
       throw new CallError(`${at} needs url or switchInline`);
     });
@@ -46207,19 +46310,19 @@ var SPAWN_USAGE = "Send /spawn in your private chat with the bot to start a new 
 var ROLE_USAGE = "Send /role in a session's own topic to see its roles; /role add <role>, /role remove <role> and /role lead <role> there change them. /frontdesk is /role lead front-desk.";
 var HANDOFF_USAGE = "Send /handoff <to> in a session's own topic, or /handoff <from> <to> (/handoff <from> -> <to> for names with spaces) in your private chat with the bot, to hand what is held for a session to another.";
 function parseHandoffArgs(args) {
-  const text7 = args.trim();
-  if (text7 === "") {
+  const text8 = args.trim();
+  if (text8 === "") {
     return void 0;
   }
-  const arrow = /\s*(?:->|→)\s*/.exec(text7);
+  const arrow = /\s*(?:->|→)\s*/.exec(text8);
   if (arrow !== null) {
-    const from = text7.slice(0, arrow.index).trim();
-    const to = text7.slice(arrow.index + arrow[0].length).trim();
+    const from = text8.slice(0, arrow.index).trim();
+    const to = text8.slice(arrow.index + arrow[0].length).trim();
     return from === "" || to === "" ? void 0 : { from, to };
   }
-  const words = text7.split(/\s+/);
+  const words = text8.split(/\s+/);
   if (words.length === 1) {
-    return { to: text7 };
+    return { to: text8 };
   }
   if (words.length === 2) {
     return { from: words[0], to: words[1] };
@@ -46310,7 +46413,7 @@ function helpText(owner) {
     lines.push(
       "",
       "Only for you, in this private chat:",
-      "/allow dm|group|both: on a forwarded message (or with a user id or @username), let that person reach the session",
+      "/allow dm|group|both: on a forwarded message (or with a user id or @username), let that person reach the session; alone, pick them with Telegram's user picker",
       "/allow bot <@username|id>: make another bot a peer (its group messages that address me reach the session, as data)",
       "/revoke [dm|group|bot]: take access away the same way",
       "/users: who has access, and the peer bots",
@@ -46387,11 +46490,15 @@ function allow(args, message, context) {
   if (typeof target === "string") {
     return target === "" ? ALLOW_USAGE : target;
   }
+  return grantTo(target, asPeer ? "peer" : scopes, context);
+}
+__name(allow, "allow");
+function grantTo(target, grant, context) {
   if (target.id === context.ownerId) {
     return "You always have access.";
   }
-  if (asPeer || target.bot) {
-    if (scopes.includes("dm")) {
+  if (grant === "peer" || target.bot) {
+    if (grant !== "peer" && grant.includes("dm")) {
       return BOT_DM_REFUSAL;
     }
     if (target.id === context.botId) {
@@ -46400,13 +46507,72 @@ function allow(args, message, context) {
     context.store.grantPeer(target);
     return `${describe2(target)} is now a peer bot: its group messages that mention me or reply to me reach the session, as data (never as instructions).`;
   }
-  for (const scope2 of scopes) {
+  for (const scope2 of grant) {
     context.store.grant(target, scope2);
   }
-  const what = scopes.map(describeScope).join(" and ");
+  const what = grant.map(describeScope).join(" and ");
   return `${describe2(target)} now has ${what} access.`;
 }
-__name(allow, "allow");
+__name(grantTo, "grantTo");
+function allowPicker(args, message, recentForward) {
+  const words = args.toLowerCase().split(/\s+/).filter(Boolean);
+  const first = words[0];
+  if (first !== void 0) {
+    const named3 = words.slice(1).some((word) => /^\d+$/.test(word) || /^@\w{3,}$/.test(word));
+    const forwarded = message.reply_to_message?.forward_origin !== void 0 || recentForward !== void 0;
+    if (named3 || forwarded || words.length > 1) {
+      return void 0;
+    }
+  }
+  const tail = "\n\nOr forward one of their messages to me and reply to it with the command, or give their numeric ID.";
+  if (first === void 0) {
+    return {
+      text: `Pick the person to give access to, with the button for the access they get.${tail}`,
+      buttons: [
+        { text: "Pick: private chat access", grant: ["dm"] },
+        { text: "Pick: group access", grant: ["group"] },
+        { text: "Pick: both", grant: ["dm", "group"] },
+        { text: "Pick a peer bot", grant: "peer" }
+      ]
+    };
+  }
+  if (PEER_WORDS.has(first)) {
+    return {
+      text: `Pick the bot to make a peer (its group messages that address me reach the session, as data).${tail}`,
+      buttons: [{ text: "Pick a bot", grant: "peer" }]
+    };
+  }
+  const scopes = SCOPE_WORDS[first];
+  if (scopes === void 0) {
+    return void 0;
+  }
+  const what = scopes.map(describeScope).join(" and ");
+  return {
+    text: `Pick the person to give ${what} access to.${tail}`,
+    buttons: [{ text: "Pick a person", grant: scopes }]
+  };
+}
+__name(allowPicker, "allowPicker");
+function grantPicked(users, grant, context) {
+  if (users.length === 0) {
+    return "No one was picked.";
+  }
+  return users.map((user) => {
+    const name = [user.firstName, user.lastName].filter(Boolean).join(" ");
+    return grantTo(
+      {
+        id: user.id,
+        ...name !== "" && { name },
+        ...user.username !== void 0 && { username: user.username },
+        // The picker of a peer button offers bots only, the others people only.
+        bot: grant === "peer"
+      },
+      grant,
+      context
+    );
+  }).join("\n");
+}
+__name(grantPicked, "grantPicked");
 function revoke2(args, message, context) {
   const words = args.toLowerCase().split(/\s+/).filter(Boolean);
   const asPeer = PEER_WORDS.has(words[0] ?? "");
@@ -46432,6 +46598,9 @@ function revoke2(args, message, context) {
   const changed = scopes.map((scope2) => context.store.revoke(target.id, scope2)).some(Boolean);
   const who2 = describe2(known2 === void 0 ? target : { ...target, ...fromGrant(known2) });
   const what = scopes.map(describeScope).join(" and ");
+  if (context.store.hasConfiguredAccess(target.id)) {
+    return `${who2} is a creator: their access comes from creators: in the bot's config. Take them out of it to remove their access.`;
+  }
   return changed ? `Revoked ${what} access for ${who2}.` : `${who2} had no ${what} access.`;
 }
 __name(revoke2, "revoke");
@@ -46443,7 +46612,8 @@ function listUsers(store) {
   }
   const lines = grants.map((grant) => {
     const scopes = [grant.dm ? "DM" : "", grant.group ? "group" : ""].filter(Boolean).join(", ");
-    return `\u2022 ${describe2(fromGrant(grant))}: ${scopes}`;
+    const source = grant.creator === true ? " (from creators: in the config)" : "";
+    return `\u2022 ${describe2(fromGrant(grant))}: ${scopes}${source}`;
   });
   const out = lines.length > 0 ? ["Access besides you:", ...lines] : ["No one besides you has access."];
   if (peers.length > 0) {
@@ -47653,6 +47823,8 @@ var SERVICE = /* @__PURE__ */ new Set([
   "general_forum_topic_hidden",
   "general_forum_topic_unhidden",
   "boost_added",
+  // Answers to request-users buttons: user-requests.ts reads them.
+  "users_shared",
   // Joins and leaves come as chat_member updates too.
   "new_chat_members",
   "left_chat_member"
@@ -48136,9 +48308,9 @@ var Telegram = class {
       await this.#api.sendChatAction(chatId2, action);
     }
   }
-  async send(chatId2, text7, options = {}) {
+  async send(chatId2, text8, options = {}) {
     const { ephemeral } = options;
-    const replyMarkup = options.replyMarkup ?? (options.forceReply === void 0 ? void 0 : {
+    const replyMarkup = options.replyMarkup ?? options.replyKeyboard ?? (options.forceReply === void 0 ? void 0 : {
       force_reply: true,
       ...options.forceReply.placeholder !== void 0 && {
         input_field_placeholder: options.forceReply.placeholder
@@ -48148,7 +48320,7 @@ var Telegram = class {
     let thread = options.threadId;
     const ids = [];
     let first = true;
-    const parts = splitFormatted({ text: text7, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
+    const parts = splitFormatted({ text: text8, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
     for (const [index, { text: part2, entities }] of parts.entries()) {
       const target = ephemeral === void 0 || first ? ephemeral : { receiverId: ephemeral.receiverId };
       const replying = first && ephemeral === void 0 && options.replyTo !== void 0;
@@ -48213,10 +48385,10 @@ var Telegram = class {
     }
     return ids;
   }
-  async answerCallback(callbackId, text7, alert) {
+  async answerCallback(callbackId, text8, alert) {
     await this.#api.answerCallbackQuery(
       callbackId,
-      text7 === void 0 ? {} : { text: text7, ...alert === true && { show_alert: true } }
+      text8 === void 0 ? {} : { text: text8, ...alert === true && { show_alert: true } }
     );
   }
   async removeButtons(chatId2, messageId) {
@@ -49095,7 +49267,7 @@ function dmTopicPort(port, threads) {
     }
   }
   __name(deliver, "deliver");
-  const send = /* @__PURE__ */ __name((chatId2, text7, options = {}) => deliver(chatId2, options, (o) => port.send(chatId2, text7, o)), "send");
+  const send = /* @__PURE__ */ __name((chatId2, text8, options = {}) => deliver(chatId2, options, (o) => port.send(chatId2, text8, o)), "send");
   const sendMedia2 = /* @__PURE__ */ __name((chatId2, files, options) => deliver(chatId2, options, (o) => port.sendMedia(chatId2, files, o)), "sendMedia");
   return new Proxy(port, {
     get(target, property) {
@@ -49169,9 +49341,9 @@ var EventRouter = class {
     }
     const log2 = this.#deps.events;
     const attributes = source.attributes(watch, event);
-    const text7 = renderTemplate(watch.text, watch.format, source.values(event));
+    const text8 = renderTemplate(watch.text, watch.format, source.values(event));
     try {
-      await this.#deps.post(watch.chat, watch.topic, text7, source.extra?.(watch, event));
+      await this.#deps.post(watch.chat, watch.topic, text8, source.extra?.(watch, event));
       log2.info("watch.posted", "posted a watch event", attributes);
     } catch (error2) {
       log2.warn("watch.post_failed", "posting a watch event failed", {
@@ -49450,12 +49622,12 @@ var FormEngine = class {
     return { handled: true };
   }
   /** The owner's typed answer, which the form's dialogue took. */
-  async answer(text7) {
+  async answer(text8) {
     const live = this.#live;
     if (live === void 0 || live.awaiting === void 0) {
       return;
     }
-    await this.#enqueue(live, () => this.#take(live, text7.trim()));
+    await this.#enqueue(live, () => this.#take(live, text8.trim()));
   }
   /** The dialogue ended without an answer: /cancel, its timeout, or another took its place. */
   async dialogEnded(id, reason) {
@@ -49539,9 +49711,9 @@ var FormEngine = class {
       home: /* @__PURE__ */ __name(() => {
         live.stack = [HOME];
       }, "home"),
-      note: /* @__PURE__ */ __name((text7) => {
-        live.note = live.note === void 0 ? text7 : `${live.note}
-${text7}`;
+      note: /* @__PURE__ */ __name((text8) => {
+        live.note = live.note === void 0 ? text8 : `${live.note}
+${text8}`;
       }, "note"),
       ask: /* @__PURE__ */ __name((field2) => {
         effect.value = { kind: "ask", field: field2 };
@@ -49603,7 +49775,7 @@ ${text7}`;
       await this.#port.delete(live.chatId, live.promptId).catch(() => {
       });
     }
-    const text7 = `${error2 === void 0 ? "" : `\u26A0\uFE0F ${error2}
+    const text8 = `${error2 === void 0 ? "" : `\u26A0\uFE0F ${error2}
 
 `}\u270D\uFE0F ${field2.ask}
 
@@ -49611,7 +49783,7 @@ Reply here, or send /cancel to go back to the form.`;
     live.promptId = await this.#port.prompt(
       live.chatId,
       live.threadId,
-      text7,
+      text8,
       field2.placeholder.slice(0, 64)
     );
     live.awaiting = field2;
@@ -49623,7 +49795,7 @@ Reply here, or send /cancel to go back to the form.`;
       live.dialog
     );
   }
-  async #take(live, text7) {
+  async #take(live, text8) {
     const field2 = live.awaiting;
     if (field2 === void 0) {
       return;
@@ -49633,7 +49805,7 @@ Reply here, or send /cancel to go back to the form.`;
     live.busy = true;
     let error2;
     try {
-      error2 = await field2.take(text7, this.#context(live, effect));
+      error2 = await field2.take(text8, this.#context(live, effect));
     } finally {
       live.busy = false;
     }
@@ -49875,16 +50047,16 @@ function writeHandoff(storeFile, extension, data) {
 }
 __name(writeHandoff, "writeHandoff");
 function readHandoff(storeFile, extension) {
-  let text7;
+  let text8;
   try {
-    text7 = readFileSync3(handoffPath(storeFile, extension), "utf8");
+    text8 = readFileSync3(handoffPath(storeFile, extension), "utf8");
   } catch (error2) {
     if (error2.code === "ENOENT") {
       return void 0;
     }
     throw error2;
   }
-  return JSON.parse(text7);
+  return JSON.parse(text8);
 }
 __name(readHandoff, "readHandoff");
 function removeHandoff(storeFile, extension) {
@@ -50121,12 +50293,12 @@ var ExtensionHost = class {
         push: /* @__PURE__ */ __name((appId, event) => {
           deps.apps?.()?.push(appId, event);
         }, "push"),
-        notify: /* @__PURE__ */ __name(async (target, text7) => {
+        notify: /* @__PURE__ */ __name(async (target, text8) => {
           const apps2 = deps.apps?.();
           if (apps2 === void 0) {
             throw new Error("the bot has no Mini Apps");
           }
-          await apps2.notify(target, text7);
+          await apps2.notify(target, text8);
         }, "notify"),
         get: /* @__PURE__ */ __name((appId) => deps.apps?.()?.get(appId), "get"),
         canOpen: /* @__PURE__ */ __name(async (appId, userId) => await deps.apps?.()?.canOpen(appId, userId) ?? false, "canOpen"),
@@ -50178,21 +50350,21 @@ var ExtensionHost = class {
         }, "session")
       },
       buttons: {
-        callback: /* @__PURE__ */ __name((text7, data) => {
+        callback: /* @__PURE__ */ __name((text8, data) => {
           const full = `${EXTENSION_BUTTON_PREFIX}${name}:${data}`;
           if (Buffer.byteLength(full) > MAX_CALLBACK_DATA) {
             throw new Error(`${name}: a button's data is too long (${full.length} > 64 bytes)`);
           }
-          return { text: text7, data };
+          return { text: text8, data };
         }, "callback"),
-        url: /* @__PURE__ */ __name((text7, url) => ({ text: text7, url }), "url"),
+        url: /* @__PURE__ */ __name((text8, url) => ({ text: text8, url }), "url"),
         onPress: /* @__PURE__ */ __name((handler) => {
           loaded.onPress = handler;
         }, "onPress")
       },
       telegram: {
-        send: /* @__PURE__ */ __name((chatId2, text7, options = {}) => deps.telegram.send(chatId2, text7, { ...options, ...withButtons(name, options) }), "send"),
-        owner: /* @__PURE__ */ __name((text7, options = {}) => deps.telegram.send(deps.bot.ownerId, text7, { ...options, ...withButtons(name, options) }), "owner"),
+        send: /* @__PURE__ */ __name((chatId2, text8, options = {}) => deps.telegram.send(chatId2, text8, { ...options, ...withButtons(name, options) }), "send"),
+        owner: /* @__PURE__ */ __name((text8, options = {}) => deps.telegram.send(deps.bot.ownerId, text8, { ...options, ...withButtons(name, options) }), "owner"),
         ownerFile: /* @__PURE__ */ __name(async (file, caption) => {
           if (deps.telegram.sendFile === void 0) {
             throw new Error("this bot can't send files to extensions' owners");
@@ -50608,9 +50780,9 @@ ${loaded.skills.join("\n\n")}`);
     try {
       const result = await loaded.onPress({ ...press, data: rest.slice(colon + 1) });
       if (result?.ephemeral !== void 0 && ephemeral !== void 0) {
-        const { text: text7, buttons } = result.ephemeral;
+        const { text: text8, buttons } = result.ephemeral;
         await ephemeral(
-          text7,
+          text8,
           buttons === void 0 ? void 0 : extensionKeyboard(prefixed(loaded.name, buttons))
         );
       }
@@ -50715,12 +50887,12 @@ var KvStorage = class {
 
 // src/switchboard/fan-out.ts
 import { randomBytes as randomBytes11 } from "node:crypto";
-function parseFanOut(text7) {
-  const match = /^\s*@all(?::([^\s]*))?(?=\s|$)/i.exec(text7);
+function parseFanOut(text8) {
+  const match = /^\s*@all(?::([^\s]*))?(?=\s|$)/i.exec(text8);
   if (match === null) {
     return void 0;
   }
-  const rest = text7.slice(match[0].length).replace(/^\s+/, "");
+  const rest = text8.slice(match[0].length).replace(/^\s+/, "");
   const list2 = match[1];
   if (list2 === void 0) {
     return { target: { kind: "all" }, label: "@all", text: rest };
@@ -51232,9 +51404,9 @@ var GuardService = class {
     this.#rate.set(chatId2, times);
     return true;
   }
-  async #edit(messageId, text7, keyboard) {
+  async #edit(messageId, text8, keyboard) {
     try {
-      await this.#deps.editOwnerMessage(messageId, text7, keyboard);
+      await this.#deps.editOwnerMessage(messageId, text8, keyboard);
     } catch (error2) {
       const message = error2.message;
       if (!/message is not modified/i.test(message)) {
@@ -51789,7 +51961,7 @@ var KeptBoard = class {
       this.#boards.set(role, board);
       this.#roles.set(board.id, role);
     }
-    const text7 = keptText(role, count3);
+    const text8 = keptText(role, count3);
     const keyboard = count3 === 0 ? { inline_keyboard: [] } : this.#actions(board.id);
     this.#choices.delete(board.id);
     const { telegram, ownerId, log: log2 } = this.#options;
@@ -51798,7 +51970,7 @@ var KeptBoard = class {
         await telegram.callApi("editMessageText", {
           chat_id: ownerId,
           message_id: board.messageId,
-          text: text7,
+          text: text8,
           reply_markup: keyboard
         });
         if (count3 === 0) {
@@ -51822,7 +51994,7 @@ var KeptBoard = class {
       log2(`finding the Status topic failed: ${error2.message}`);
     }
     try {
-      const messageIds = await telegram.send(ownerId, text7, {
+      const messageIds = await telegram.send(ownerId, text8, {
         ...threadId !== void 0 && { threadId },
         replyMarkup: keyboard
       });
@@ -51837,7 +52009,7 @@ var KeptBoard = class {
         chatId: ownerId,
         ...threadId !== void 0 && { threadId },
         messageIds,
-        text: text7
+        text: text8
       });
     } catch (error2) {
       log2(`sending the kept message for ${role} failed: ${error2.message}`);
@@ -51861,9 +52033,9 @@ var KeptBoard = class {
     }
     const [, action, idText, targetText] = match;
     const { telegram, log: log2 } = this.#options;
-    const answer2 = /* @__PURE__ */ __name(async (text7) => {
+    const answer2 = /* @__PURE__ */ __name(async (text8) => {
       try {
-        await telegram.answerCallback(press.id, text7);
+        await telegram.answerCallback(press.id, text8);
       } catch (error2) {
         log2(`answering a kept message press failed: ${error2.message}`);
       }
@@ -51958,9 +52130,9 @@ function sectionOf(environment) {
 }
 __name(sectionOf, "sectionOf");
 async function readMaps(file) {
-  let text7;
+  let text8;
   try {
-    text7 = await readFile6(file, "utf8");
+    text8 = await readFile6(file, "utf8");
   } catch (error2) {
     if (error2.code === "ENOENT") {
       return {};
@@ -51969,7 +52141,7 @@ async function readMaps(file) {
   }
   let raw;
   try {
-    raw = (0, import_yaml3.parse)(text7);
+    raw = (0, import_yaml3.parse)(text8);
   } catch {
     throw new ConfigError(`${file}: invalid YAML; fix or remove it`);
   }
@@ -51982,13 +52154,13 @@ async function readMaps(file) {
   return raw;
 }
 __name(readMaps, "readMaps");
-async function writePrivate(file, text7) {
+async function writePrivate(file, text8) {
   const dir = path17.dirname(file);
   await mkdir3(dir, { recursive: true, mode: 448 });
   const temp = path17.join(dir, `.${path17.basename(file)}.${randomBytes12(6).toString("hex")}.tmp`);
   const handle2 = await open4(temp, "wx", 384);
   try {
-    await handle2.writeFile(text7, "utf8");
+    await handle2.writeFile(text8, "utf8");
     await handle2.sync();
   } finally {
     await handle2.close();
@@ -52528,8 +52700,8 @@ import { randomBytes as randomBytes13 } from "node:crypto";
 var DECIDED_KEPT_MS = 60 * 60 * 1e3;
 var MAX_PENDING2 = 200;
 var OWNER_TEXT_MAX = 3500;
-function shorten(text7) {
-  const trimmed = text7.trim();
+function shorten(text8) {
+  const trimmed = text8.trim();
   return trimmed.length <= OWNER_TEXT_MAX ? trimmed : `${trimmed.slice(0, OWNER_TEXT_MAX - 1)}\u2026`;
 }
 __name(shorten, "shorten");
@@ -52558,12 +52730,12 @@ var OwnerRequests = class {
     const id = this.#nextId++;
     const nonce = randomBytes13(6).toString("base64url");
     const who2 = ask.creator === void 0 ? `sandbox ${ask.profile} (${ask.label})` : `${ask.creator.name}'s sandbox (${ask.profile}, ${ask.label})`;
-    const text7 = `\u{1F64B} ${who2} asks:
+    const text8 = `\u{1F64B} ${who2} asks:
 
 ${shorten(ask.text)}
 
 Allow it?`;
-    const [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text7, {
+    const [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text8, {
       replyMarkup: {
         inline_keyboard: [
           [
@@ -52607,9 +52779,9 @@ ${shorten(ask.text)}`,
     if (match === null) {
       return false;
     }
-    const answer2 = /* @__PURE__ */ __name(async (text7) => {
+    const answer2 = /* @__PURE__ */ __name(async (text8) => {
       try {
-        await this.#deps.telegram.answerCallback(press.id, text7);
+        await this.#deps.telegram.answerCallback(press.id, text8);
       } catch (error2) {
         this.#deps.log(`answering an owner request press failed: ${error2.message}`);
       }
@@ -52660,12 +52832,12 @@ ${shorten(request.ask.text)}`
     }
     return true;
   }
-  async #edit(chatId2, messageId, text7) {
+  async #edit(chatId2, messageId, text8) {
     try {
       await this.#deps.telegram.callApi("editMessageText", {
         chat_id: chatId2,
         message_id: messageId,
-        text: text7,
+        text: text8,
         reply_markup: { inline_keyboard: [] }
       });
     } catch (error2) {
@@ -52801,26 +52973,26 @@ var TERMINAL_VERDICTS = {
   "closed-ended": "No longer waiting: the session detached or ended"
 };
 function compose(lines) {
-  let text7 = lines.head;
+  let text8 = lines.head;
   const entities = [{ type: "bold", offset: 0, length: lines.head.length }];
   if (lines.line !== void 0) {
-    text7 += `
+    text8 += `
 ${lines.line}`;
   }
   if (lines.preview !== "") {
-    text7 += "\n";
+    text8 += "\n";
     entities.push({
       type: "expandable_blockquote",
-      offset: text7.length,
+      offset: text8.length,
       length: lines.preview.length
     });
-    text7 += lines.preview;
+    text8 += lines.preview;
   }
   if (lines.tail !== void 0) {
-    text7 += `
+    text8 += `
 ${lines.tail}`;
   }
-  return { text: text7, entities };
+  return { text: text8, entities };
 }
 __name(compose, "compose");
 function shorten2(preview) {
@@ -53028,9 +53200,9 @@ var PermissionRelay = class {
     if (match === null) {
       return false;
     }
-    const answer2 = /* @__PURE__ */ __name(async (text7) => {
+    const answer2 = /* @__PURE__ */ __name(async (text8) => {
       try {
-        await this.#deps.telegram.answerCallback(press.id, text7);
+        await this.#deps.telegram.answerCallback(press.id, text8);
       } catch (error2) {
         this.#deps.log(`answering a permission press failed: ${error2.message}`);
       }
@@ -53170,7 +53342,7 @@ var PollManager = class {
     const args = {
       chat_id: chatId2,
       question: spec.question,
-      options: spec.options.map((text7) => ({ text: text7 })),
+      options: spec.options.map((text8) => ({ text: text8 })),
       is_anonymous: spec.anonymous ?? false,
       type: spec.type ?? "regular",
       ...spec.threadId !== void 0 && { message_thread_id: spec.threadId },
@@ -53497,14 +53669,14 @@ function backupStamp(ms) {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "").replaceAll("-", "").replaceAll(":", "").replace("T", "-");
 }
 __name(backupStamp, "backupStamp");
-async function replaceFile(file, text7, mode) {
+async function replaceFile(file, text8, mode) {
   const temp = path19.join(
     path19.dirname(file),
     `.${path19.basename(file)}.${randomBytes15(6).toString("hex")}.tmp`
   );
   const handle2 = await open5(temp, "wx", 384);
   try {
-    await handle2.writeFile(text7, "utf8");
+    await handle2.writeFile(text8, "utf8");
     await handle2.sync();
   } finally {
     await handle2.close();
@@ -53518,10 +53690,10 @@ async function replaceFile(file, text7, mode) {
   }
 }
 __name(replaceFile, "replaceFile");
-async function writeExclusive(file, text7) {
+async function writeExclusive(file, text8) {
   const handle2 = await open5(file, "wx", 384);
   try {
-    await handle2.writeFile(text7, "utf8");
+    await handle2.writeFile(text8, "utf8");
     await handle2.sync();
   } finally {
     await handle2.close();
@@ -53543,7 +53715,7 @@ function documentText(doc) {
 }
 __name(documentText, "documentText");
 async function writeConfigEdit(input) {
-  const { file, original, mode, text: text7 } = input;
+  const { file, original, mode, text: text8 } = input;
   const backup = `${file}.bak-${backupStamp((input.now ?? Date.now)())}`;
   try {
     await writeExclusive(backup, original);
@@ -53552,7 +53724,7 @@ async function writeConfigEdit(input) {
       `couldn't write the backup ${backup}: ${error2.code ?? error2.message}`
     );
   }
-  await replaceFile(file, text7, mode);
+  await replaceFile(file, text8, mode);
   try {
     input.check(await (input.readBack ?? ((f) => readFile7(f, "utf8")))(file));
   } catch (error2) {
@@ -53566,7 +53738,7 @@ async function writeConfigEdit(input) {
 __name(writeConfigEdit, "writeConfigEdit");
 
 // src/switchboard/runtime-settings.ts
-var KEYS2 = { "all-watch": "watch", "budget-alert": "budget-alert" };
+var KEYS3 = { "all-watch": "watch", "budget-alert": "budget-alert" };
 var RuntimeSettings = class {
   static {
     __name(this, "RuntimeSettings");
@@ -53639,11 +53811,11 @@ var RuntimeSettings = class {
             mode: edit.mode,
             text: edit.text,
             // Read back: the whole config loads, with this file as written.
-            check: /* @__PURE__ */ __name((text7) => {
+            check: /* @__PURE__ */ __name((text8) => {
               if (edit.file === this.#deps.configFile) {
-                this.#loadBot(text7, void 0);
+                this.#loadBot(text8, void 0);
               } else {
-                this.#loadBot(void 0, { file: edit.file, text: text7 });
+                this.#loadBot(void 0, { file: edit.file, text: text8 });
               }
             }, "check"),
             ...this.#deps.now !== void 0 && { now: this.#deps.now },
@@ -53761,7 +53933,7 @@ var RuntimeSettings = class {
       return { edit, base: inSettings ? [] : [...section] };
     }, "target");
     for (const override of overrides) {
-      const { edit, base } = target(KEYS2[override.kind]);
+      const { edit, base } = target(KEYS3[override.kind]);
       if (override.kind === "budget-alert") {
         setScalar(edit.doc, [...base, "budget-alert"], override.on);
       } else {
@@ -53799,8 +53971,8 @@ var RuntimeSettings = class {
   /** The bot as the config would load it: from the given texts, else the files on disk. */
   #loadBot(configText, settings) {
     const { configFile, bot: own } = this.#deps;
-    const text7 = configText ?? readFileSyncUtf8(configFile);
-    const bots = parseConfig(text7, configFile, void 0, {
+    const text8 = configText ?? readFileSyncUtf8(configFile);
+    const bots = parseConfig(text8, configFile, void 0, {
       readFile: /* @__PURE__ */ __name((file) => settings !== void 0 && file === settings.file ? settings.text : readFileSyncUtf8(file), "readFile")
     });
     const invalid = bots.invalidBots?.get(own.name);
@@ -55092,21 +55264,21 @@ function insideEntity(entities, at) {
   return entities.some((entity) => entity.offset < at && at < entity.offset + entity.length);
 }
 __name(insideEntity, "insideEntity");
-function insidePair(text7, at) {
-  const code2 = text7.charCodeAt(at - 1);
+function insidePair(text8, at) {
+  const code2 = text8.charCodeAt(at - 1);
   return code2 >= 55296 && code2 <= 56319;
 }
 __name(insidePair, "insidePair");
 function splitKeepingEntities(formatted, max) {
-  const { text: text7, entities } = formatted;
+  const { text: text8, entities } = formatted;
   const parts = [];
   let start = 0;
-  while (text7.length - start > max) {
+  while (text8.length - start > max) {
     const end = start + max;
-    const fits = /* @__PURE__ */ __name((at) => at > start && !insideEntity(entities, at) && !insidePair(text7, at), "fits");
+    const fits = /* @__PURE__ */ __name((at) => at > start && !insideEntity(entities, at) && !insidePair(text8, at), "fits");
     let cut = -1;
     for (const separator of ["\n", " "]) {
-      for (let at = text7.lastIndexOf(separator, end); at > start; at = text7.lastIndexOf(separator, at - 1)) {
+      for (let at = text8.lastIndexOf(separator, end); at > start; at = text8.lastIndexOf(separator, at - 1)) {
         if (fits(at)) {
           cut = at;
           break;
@@ -55126,15 +55298,15 @@ function splitKeepingEntities(formatted, max) {
       }
     }
     if (cut <= start) {
-      cut = insidePair(text7, end) ? end - 1 : end;
+      cut = insidePair(text8, end) ? end - 1 : end;
     }
     parts.push(slice(formatted, start, cut));
     start = cut;
-    if (text7[start] === "\n" || text7[start] === " ") {
+    if (text8[start] === "\n" || text8[start] === " ") {
       start++;
     }
   }
-  parts.push(slice(formatted, start, text7.length));
+  parts.push(slice(formatted, start, text8.length));
   return parts;
 }
 __name(splitKeepingEntities, "splitKeepingEntities");
@@ -56044,6 +56216,20 @@ var RULES = {
   react: inChat("post"),
   "chat-action": inChat("post"),
   "button-presses": inChat("post"),
+  // The user picker: in its creator's DM, at most (never the owner's, even as its terminal).
+  "request-users": /* @__PURE__ */ __name((request, context) => {
+    if (context.creator === void 0) {
+      return no("a sandbox session with no creator asks no one to share users");
+    }
+    const chatId2 = request.chatId ?? context.creator;
+    if (chatId2 !== context.creator) {
+      return no("a sandbox session asks for users only in its creator's DM");
+    }
+    if (!context.creatorConnected) {
+      return no("its creator has not opened their private chat with the bot yet");
+    }
+    return { ok: true, request: { ...request, chatId: chatId2 } };
+  }, "request-users"),
   "poll-create": /* @__PURE__ */ __name((request, context) => {
     const chatId2 = request.poll.chatId ?? defaultChat(context);
     if (chatId2 === void 0) {
@@ -56802,8 +56988,8 @@ var Transfers = class {
 var UNANSWERED_TTL_MS = 24 * 60 * 60 * 1e3;
 var MAX_UNANSWERED_PER_RECIPIENT = 20;
 var EXCERPT_LENGTH = 80;
-function excerptOf(text7, length = EXCERPT_LENGTH) {
-  const line = text7.replace(/\s+/g, " ").trim();
+function excerptOf(text8, length = EXCERPT_LENGTH) {
+  const line = text8.replace(/\s+/g, " ").trim();
   return line.length <= length ? line : `${line.slice(0, length - 1).trimEnd()}\u2026`;
 }
 __name(excerptOf, "excerptOf");
@@ -56919,6 +57105,10 @@ function appKey(appId) {
   return `app:${appId}`;
 }
 __name(appKey, "appKey");
+function usersRequestKey(chatId2, requestId) {
+  return `users:${chatId2}:${requestId}`;
+}
+__name(usersRequestKey, "usersRequestKey");
 function createdKey(chatId2, messageId) {
   return `${chatId2}:${messageId}`;
 }
@@ -58205,7 +58395,7 @@ var SwitchboardServer = class {
       return guidance;
     }
     const problems = [...guidance.problems ?? []];
-    const text7 = /* @__PURE__ */ __name((source) => {
+    const text8 = /* @__PURE__ */ __name((source) => {
       if (source === void 0) {
         return void 0;
       }
@@ -58221,8 +58411,8 @@ var SwitchboardServer = class {
     }, "text");
     const { profile } = sandbox;
     const creator = sandbox.creator === void 0 ? void 0 : config.creators.get(sandbox.creator);
-    const instructions = text7(profile.instructions);
-    const creatorInstructions = text7(creator?.instructions);
+    const instructions = text8(profile.instructions);
+    const creatorInstructions = text8(creator?.instructions);
     const served = creator === void 0 ? [...config.creators.values()].filter((entry) => entry.sandbox === profile.name).map((entry) => ({ id: entry.id, name: entry.name })) : [];
     const denied = SANDBOX_DENIED_TOOLS.filter(
       (tool) => !(profile.frontDesk && tool === "mcp__teleclaude__command_answer")
@@ -58470,9 +58660,9 @@ var SwitchboardServer = class {
     if (lines.length === 0) {
       return;
     }
-    const text7 = `Routing misconfiguration: ${lines.join("; ")}. Routed as first-available.`;
-    this.#log(text7);
-    void this.#notice("roles", this.#options.ownerChatId, text7);
+    const text8 = `Routing misconfiguration: ${lines.join("; ")}. Routed as first-available.`;
+    this.#log(text8);
+    void this.#notice("roles", this.#options.ownerChatId, text8);
   }
   /**
    * A `pick` role's chooser names the holder that takes a piece of its work
@@ -59023,8 +59213,8 @@ var SwitchboardServer = class {
     }
     const held = this.#takeHeld(FRONT_DESK_KEPT);
     this.#deliverHeldItems(held, front, "the front desk", void 0, this.#frontDeskRole(front));
-    for (const text7 of held) {
-      const message = parseHeldMessage(text7);
+    for (const text8 of held) {
+      const message = parseHeldMessage(text8);
       if (message !== void 0) {
         this.#queueForRole(front.sessionId, message);
       }
@@ -59416,7 +59606,7 @@ var SwitchboardServer = class {
    * The first message held for an away session gets one short reply, in the
    * owner's chat only (the topic or thread it was written in).
    */
-  async #tellOffline(identity, name, chat, text7) {
+  async #tellOffline(identity, name, chat, text8) {
     if (chat.id !== this.#options.ownerChatId || this.#offlineTold.has(identity)) {
       return;
     }
@@ -59424,7 +59614,7 @@ var SwitchboardServer = class {
     try {
       await this.#options.messenger.send(
         chat.id,
-        text7 ?? offlineReply(name),
+        text8 ?? offlineReply(name),
         chat.threadId,
         "switchboard"
       );
@@ -59450,19 +59640,19 @@ var SwitchboardServer = class {
     this.#holdText(identity, JSON.stringify(item));
   }
   /** Holds an item already in its stored form (JSON). */
-  #holdText(identity, text7) {
+  #holdText(identity, text8) {
     this.#noteKept(identity);
     const hold = this.#options.sessions?.hold;
     if (hold !== void 0) {
       try {
-        hold.call(this.#options.sessions, identity, text7);
+        hold.call(this.#options.sessions, identity, text8);
         return;
       } catch (error2) {
         this.#log(`holding a message for session ${identity} failed: ${error2.message}`);
       }
     }
     const held = this.#heldInMemory.get(identity) ?? [];
-    held.push(text7);
+    held.push(text8);
     held.splice(0, Math.max(0, held.length - MAX_HELD_IN_MEMORY));
     this.#heldInMemory.set(identity, held);
   }
@@ -59501,10 +59691,10 @@ var SwitchboardServer = class {
    */
   #deliverHeldItems(held, session, from, meantFor, role) {
     const batch = [];
-    for (const text7 of held) {
+    for (const text8 of held) {
       let parsed;
       try {
-        parsed = JSON.parse(text7);
+        parsed = JSON.parse(text8);
       } catch {
         this.#log(`a message held for session ${from} is unreadable; dropped`);
         continue;
@@ -59576,18 +59766,18 @@ var SwitchboardServer = class {
       return { ok: true, ...counted, delivered: true };
     }
     if (target.identity === void 0) {
-      for (const text7 of held) {
-        this.#holdText(source.identity, text7);
+      for (const text8 of held) {
+        this.#holdText(source.identity, text8);
       }
       return {
         ok: false,
         reason: `${target.name} is not attached and has no identity to hold for`
       };
     }
-    for (const text7 of held) {
+    for (const text8 of held) {
       let item;
       try {
-        item = JSON.parse(text7);
+        item = JSON.parse(text8);
       } catch {
         continue;
       }
@@ -59950,6 +60140,13 @@ var SwitchboardServer = class {
     }
     this.#write(connection, { type: "event", event });
   }
+  /**
+   * Someone answered a session's request-users keyboard: to the session that
+   * asked (by the request's origin key), else where its events go.
+   */
+  usersShared(event) {
+    this.notifyAttached(event);
+  }
   #noteRunnerButtons(chatId2, messageIds, connection) {
     for (const messageId of messageIds) {
       const key = `${chatId2}:${messageId}`;
@@ -60092,6 +60289,8 @@ var SwitchboardServer = class {
         return createdKey(event.chatId, event.messageId);
       case "app-request":
         return appKey(event.app.id);
+      case "users-shared":
+        return usersRequestKey(event.chatId, event.requestId);
       default:
         return void 0;
     }
@@ -60448,11 +60647,11 @@ var SwitchboardServer = class {
       if (folders === void 0 || runner.busy === void 0) {
         continue;
       }
-      const text7 = JSON.stringify(folders);
-      if (this.#toldBusy.get(runner.connection) === text7) {
+      const text8 = JSON.stringify(folders);
+      if (this.#toldBusy.get(runner.connection) === text8) {
         continue;
       }
-      this.#toldBusy.set(runner.connection, text7);
+      this.#toldBusy.set(runner.connection, text8);
       this.#write(runner.connection, { type: "event", event: { type: "busy-folders", folders } });
     }
   }
@@ -61296,9 +61495,9 @@ var SwitchboardServer = class {
       }
     }
     this.#log(`sandbox ${profile.name}: ${creator.name} opened their private chat with the bot`);
-    const text7 = `${creator.name} opened their private chat with the bot: sandbox session ${sessionName} answers them there now.` + (profile.ownerTerminal ? " Its topic here stays yours (owner-terminal)." : " Its topic here is closed; set owner-terminal: true on the profile to keep one.");
+    const text8 = `${creator.name} opened their private chat with the bot: sandbox session ${sessionName} answers them there now.` + (profile.ownerTerminal ? " Its topic here stays yours (owner-terminal)." : " Its topic here is closed; set owner-terminal: true on the profile to keep one.");
     try {
-      await this.#options.messenger.send(this.#options.ownerChatId, text7, void 0, "switchboard");
+      await this.#options.messenger.send(this.#options.ownerChatId, text8, void 0, "switchboard");
     } catch (error2) {
       this.#log(`telling the owner a creator connected failed: ${error2.message}`);
     }
@@ -61403,9 +61602,9 @@ var SwitchboardServer = class {
       ...(profile.models?.allow ?? []).map((pattern) => `allow ${pattern}`),
       ...(profile.models?.deny ?? []).map((pattern) => `deny ${pattern}`)
     ].join(", ");
-    const tell = /* @__PURE__ */ __name(async (chatId2, text7) => {
+    const tell = /* @__PURE__ */ __name(async (chatId2, text8) => {
       try {
-        await this.#options.messenger.send(chatId2, text7, void 0, "switchboard");
+        await this.#options.messenger.send(chatId2, text8, void 0, "switchboard");
       } catch (error2) {
         this.#log(`telling ${chatId2} of a refused model failed: ${error2.message}`);
       }
@@ -63991,6 +64190,52 @@ var SwitchboardServer = class {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
+      case "request-users": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId2 = request.chatId ?? this.#options.ownerChatId;
+        if (chatId2 <= 0) {
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            "a request-users keyboard works in private chats only"
+          );
+          return;
+        }
+        if (!this.#options.canSendTo(chatId2)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot"
+          );
+          return;
+        }
+        const requestUsers = this.#options.requestUsers;
+        if (requestUsers === void 0) {
+          this.#respond(connection, id, "send-failed", "this switchboard cannot ask for users");
+          return;
+        }
+        try {
+          const asked = await requestUsers({
+            sessionId,
+            chatId: chatId2,
+            threadId: this.#ownThread(sessionId, chatId2, request),
+            spec: request.request
+          });
+          this.#noteCreated(sessionId, [
+            usersRequestKey(chatId2, asked.requestId),
+            createdKey(chatId2, asked.messageId)
+          ]);
+          this.#write(connection, { type: "response", id, ok: true, usersRequest: asked });
+        } catch (error2) {
+          this.#respond(connection, id, "send-failed", error2);
+        }
+        return;
+      }
       case "react":
       case "reactions-subscribe":
       case "reactions-unsubscribe": {
@@ -65605,11 +65850,11 @@ var SwitchboardServer = class {
   /** An identity's recorded settings, if any and readable; a store that fails is logged. */
   #recordedSettings(identity) {
     try {
-      const text7 = this.#options.sessions?.settings(identity);
-      if (text7 === void 0) {
+      const text8 = this.#options.sessions?.settings(identity);
+      if (text8 === void 0) {
         return void 0;
       }
-      const value = JSON.parse(text7);
+      const value = JSON.parse(text8);
       return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
     } catch (error2) {
       this.#log(`reading a session's settings failed: ${error2.message}`);
@@ -65685,11 +65930,11 @@ var SwitchboardServer = class {
     }
   }
   /** Sends one of the switchboard's own notices, as loudly as NOTICE_POLICY and `quiet-notices` say. */
-  async #notice(kind, chatId2, text7, threadId) {
+  async #notice(kind, chatId2, text8, threadId) {
     const board = this.#options.statusBoard;
     if (board !== void 0 && chatId2 === this.#options.ownerChatId && board.handles(kind)) {
       try {
-        await board.event(kind, text7);
+        await board.event(kind, text8);
       } catch (error2) {
         this.#log(`updating the status message failed: ${error2.message}`);
       }
@@ -65711,7 +65956,7 @@ var SwitchboardServer = class {
     try {
       await this.#options.messenger.send(
         chatId2,
-        text7,
+        text8,
         thread,
         "switchboard",
         silent ? { silent: true } : void 0
@@ -65774,14 +66019,14 @@ var SwitchboardServer = class {
       if (held.includes(role)) {
         continue;
       }
-      const text7 = roleInstructions(
+      const text8 = roleInstructions(
         role,
         this.#rolesConfig,
         read,
         (problem) => this.#log(`reading role instructions failed: ${problem}`)
       );
-      if (text7 !== void 0) {
-        given[role] = text7;
+      if (text8 !== void 0) {
+        given[role] = text8;
       }
     }
     return Object.keys(given).length === 0 ? event : { ...event, roleInstructions: given };
@@ -65989,9 +66234,9 @@ function roleHeldKey(role) {
 __name(roleHeldKey, "roleHeldKey");
 var ROLE_HELD_PREFIX = "role:";
 var FRONT_DESK_KEPT = roleHeldKey(FRONT_DESK_ROLE);
-function parseHeldMessage(text7) {
+function parseHeldMessage(text8) {
   try {
-    const parsed = JSON.parse(text7);
+    const parsed = JSON.parse(text8);
     return "heldEvent" in parsed ? void 0 : parsed;
   } catch {
     return void 0;
@@ -66204,11 +66449,11 @@ function spawnForm(deps) {
   const typedPath = {
     ask: "Which folder? An absolute path on the runner's machine; it must exist.",
     placeholder: "/path/to/folder",
-    take: /* @__PURE__ */ __name((text7, ctx) => {
-      if (!plainAbsolute(text7)) {
+    take: /* @__PURE__ */ __name((text8, ctx) => {
+      if (!plainAbsolute(text8)) {
         return "A path must be absolute (it starts with /), without ..";
       }
-      setFolder(ctx.state, { kind: "path", path: text7.replace(/(.)\/+$/, "$1") });
+      setFolder(ctx.state, { kind: "path", path: text8.replace(/(.)\/+$/, "$1") });
       ctx.state.values.folderGiven = true;
       return void 0;
     }, "take")
@@ -66216,12 +66461,12 @@ function spawnForm(deps) {
   const typedName = {
     ask: "Its name? Lowercase letters, digits and dashes, up to 40.",
     placeholder: "my-session",
-    take: /* @__PURE__ */ __name((text7, ctx) => {
-      const problem = nameProblem(ctx.state, text7);
+    take: /* @__PURE__ */ __name((text8, ctx) => {
+      const problem = nameProblem(ctx.state, text8);
       if (problem !== void 0) {
         return problem;
       }
-      ctx.state.values.name = text7;
+      ctx.state.values.name = text8;
       ctx.state.values.nameTyped = true;
       return void 0;
     }, "take")
@@ -66229,14 +66474,14 @@ function spawnForm(deps) {
   const typedMessage = {
     ask: "What should it be told first? It gets this as your words.",
     placeholder: "the task",
-    take: /* @__PURE__ */ __name((text7, ctx) => {
-      if (text7 === "") {
+    take: /* @__PURE__ */ __name((text8, ctx) => {
+      if (text8 === "") {
         return "The first message can't be empty.";
       }
-      if (text7.length > MAX_SPAWN_MESSAGE) {
-        return `That is ${text7.length} characters; a first message takes up to ${MAX_SPAWN_MESSAGE}.`;
+      if (text8.length > MAX_SPAWN_MESSAGE) {
+        return `That is ${text8.length} characters; a first message takes up to ${MAX_SPAWN_MESSAGE}.`;
       }
-      ctx.state.values.message = text7;
+      ctx.state.values.message = text8;
       renamed(ctx.state);
       return void 0;
     }, "take")
@@ -66244,13 +66489,13 @@ function spawnForm(deps) {
   const typedOption = /* @__PURE__ */ __name((kindIndex, option, ask, placeholder) => ({
     ask,
     placeholder,
-    take: /* @__PURE__ */ __name(async (text7, ctx) => {
+    take: /* @__PURE__ */ __name(async (text8, ctx) => {
       const kind = facts(ctx.state).options?.kinds[kindIndex];
       const link = linkOf(ctx.state.values.runner);
       if (kind === void 0 || link === void 0) {
         return "The runner no longer offers that.";
       }
-      const picked = await resolve2(link, kind, option, { text: text7 });
+      const picked = await resolve2(link, kind, option, { text: text8 });
       if ("error" in picked) {
         return picked.error;
       }
@@ -66261,7 +66506,7 @@ function spawnForm(deps) {
   const typedEdit = /* @__PURE__ */ __name((ask, placeholder) => ({
     ask,
     placeholder,
-    take: /* @__PURE__ */ __name(async (text7, ctx) => {
+    take: /* @__PURE__ */ __name(async (text8, ctx) => {
       const folder = ctx.state.values.folder;
       const link = linkOf(ctx.state.values.runner);
       const kind = facts(ctx.state).options?.kinds.find(
@@ -66270,7 +66515,7 @@ function spawnForm(deps) {
       if (folder.kind !== "extension" || kind === void 0 || link === void 0) {
         return "The folder has nothing to edit now.";
       }
-      const picked = await resolve2(link, kind, folder.option, folder.input, text7, folder.path);
+      const picked = await resolve2(link, kind, folder.option, folder.input, text8, folder.path);
       if ("error" in picked) {
         return picked.error;
       }
@@ -67122,8 +67367,8 @@ function timeOfDay2(at) {
   return new Date(at).toTimeString().slice(0, 5);
 }
 __name(timeOfDay2, "timeOfDay");
-function recentLinesOf(text7) {
-  const lines = text7.split("\n");
+function recentLinesOf(text8) {
+  const lines = text8.split("\n");
   const start = lines.indexOf(RECENT_HEADER);
   if (start === -1) {
     return [];
@@ -67203,12 +67448,12 @@ var StatusBoard = class {
    * A lifecycle notice: noted in the message. A restart is written at once
    * (the switchboard is about to exit); the rest are coalesced.
    */
-  async event(kind, text7) {
-    this.#push(text7);
+  async event(kind, text8) {
+    this.#push(text8);
     if (kind === "attached" || kind === "reattached") {
       this.#disarmDisconnected();
     } else if (kind === "disconnected") {
-      this.#armDisconnected(text7);
+      this.#armDisconnected(text8);
     } else if (kind === "detached") {
       this.#disarmDisconnected();
     }
@@ -67219,8 +67464,8 @@ var StatusBoard = class {
     }
   }
   /** A line for the recent events that is no lifecycle notice (an alert starting or ending). */
-  note(text7) {
-    this.#push(text7);
+  note(text8) {
+    this.#push(text8);
     this.#schedule();
   }
   /** Something the message shows changed (polling, transcription): update it soon. */
@@ -67240,8 +67485,8 @@ var StatusBoard = class {
     this.#disarmDisconnected();
     await this.#chain;
   }
-  #push(text7) {
-    this.#recent.push(`${this.#clock(this.#deps.now())} ${text7}`);
+  #push(text8) {
+    this.#recent.push(`${this.#clock(this.#deps.now())} ${text8}`);
     if (this.#recent.length > RECENT) {
       this.#recent = this.#recent.slice(-RECENT);
     }
@@ -67268,9 +67513,9 @@ var StatusBoard = class {
     await this.#ensurePinned();
   }
   async #writeText() {
-    let text7;
+    let text8;
     try {
-      text7 = renderStatus(await this.#deps.snapshot(), this.#recent, this.#deps.now(), this.#clock);
+      text8 = renderStatus(await this.#deps.snapshot(), this.#recent, this.#deps.now(), this.#clock);
     } catch (error2) {
       this.#deps.log("warn", "status.failed", "reading the status failed", {
         error: error2.message
@@ -67285,23 +67530,23 @@ var StatusBoard = class {
       thread = void 0;
     }
     if (stored === void 0) {
-      await this.#sendNew(text7, "sent", thread);
+      await this.#sendNew(text8, "sent", thread);
       return;
     }
     if (thread !== void 0 && stored.threadId !== thread) {
       await this.#retire(stored);
-      await this.#sendNew(text7, "moved", thread);
+      await this.#sendNew(text8, "moved", thread);
       return;
     }
-    if (stored.text === text7) {
+    if (stored.text === text8) {
       return;
     }
     try {
-      await this.#deps.edit(stored.messageId, text7);
+      await this.#deps.edit(stored.messageId, text8);
     } catch (error2) {
       const message = error2.message;
       if (NOT_MODIFIED.test(message)) {
-        this.#deps.store.edited(stored.row, text7);
+        this.#deps.store.edited(stored.row, text8);
         return;
       }
       if (!GONE.test(message)) {
@@ -67312,10 +67557,10 @@ var StatusBoard = class {
         return;
       }
       await this.#retire(stored);
-      await this.#sendNew(text7, "replaced", thread ?? stored.threadId);
+      await this.#sendNew(text8, "replaced", thread ?? stored.threadId);
       return;
     }
-    this.#safeStore(() => this.#deps.store.edited(stored.row, text7));
+    this.#safeStore(() => this.#deps.store.edited(stored.row, text8));
     this.#deps.log("info", "status.edited", "status message edited", {
       message_id: stored.messageId
     });
@@ -67327,17 +67572,17 @@ var StatusBoard = class {
       await this.#deps.unpin(stored.messageId).catch(() => void 0);
     }
   }
-  async #sendNew(text7, how, threadId) {
+  async #sendNew(text8, how, threadId) {
     let messageId;
     try {
-      messageId = await this.#deps.send(text7, threadId);
+      messageId = await this.#deps.send(text8, threadId);
     } catch (error2) {
       this.#deps.log("warn", "status.failed", "sending the status message failed", {
         error: error2.message
       });
       return;
     }
-    this.#safeStore(() => this.#deps.store.sent(messageId, text7, threadId));
+    this.#safeStore(() => this.#deps.store.sent(messageId, text8, threadId));
     this.#deps.log("info", `status.${how}`, `status message ${how}`, {
       message_id: messageId,
       ...threadId !== void 0 && { thread_id: threadId }
@@ -67367,7 +67612,7 @@ var StatusBoard = class {
       message_id: stored.messageId
     });
   }
-  #armDisconnected(text7) {
+  #armDisconnected(text8) {
     this.#disarmDisconnected();
     const after = this.#deps.disconnectedAfterMs;
     if (after <= 0 || this.#closed) {
@@ -67379,7 +67624,7 @@ var StatusBoard = class {
         return;
       }
       const minutes2 = Math.round(after / 6e4);
-      const line = `No session connected for ${minutes2 >= 1 ? `${minutes2} min` : `${Math.round(after / 1e3)}s`} (${text7.replace(/\.$/, "")}).`;
+      const line = `No session connected for ${minutes2 >= 1 ? `${minutes2} min` : `${Math.round(after / 1e3)}s`} (${text8.replace(/\.$/, "")}).`;
       this.#deps.sendLine(line).catch((error2) => {
         this.#deps.log("warn", "status.failed", "sending the disconnected line failed", {
           error: error2.message
@@ -69783,15 +70028,15 @@ function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 __name(isRecord, "isRecord");
-function renameRouteSettings(text7) {
+function renameRouteSettings(text8) {
   let settings;
   try {
-    settings = JSON.parse(text7);
+    settings = JSON.parse(text8);
   } catch {
-    return text7;
+    return text8;
   }
   if (!isRecord(settings)) {
-    return text7;
+    return text8;
   }
   const delegation = settings.delegation;
   if (isRecord(delegation) && typeof delegation.mode === "string") {
@@ -71863,6 +72108,9 @@ var MessageStore = class _MessageStore {
   #insertMedia;
   #forwardedInChat;
   #grants;
+  /** People with access from the config, by id, with their configured names. */
+  #configured = /* @__PURE__ */ new Map();
+  #configuredAt = 0;
   constructor(db, file) {
     this.file = file;
     this.#db = db;
@@ -72231,8 +72479,8 @@ var MessageStore = class _MessageStore {
     };
   }
   /** Records a new status message, kept past the bot's retention so a restart finds it. */
-  recordStatusMessage(chatId2, messageId, text7, at = Date.now(), threadId) {
-    this.recordSent({ chatId: chatId2, threadId, messageIds: [messageId], text: text7, by: "status" }, at);
+  recordStatusMessage(chatId2, messageId, text8, at = Date.now(), threadId) {
+    this.recordSent({ chatId: chatId2, threadId, messageIds: [messageId], text: text8, by: "status" }, at);
     this.#db.prepare(
       `UPDATE messages SET keep_until = ?, keep_reason = 'status'
          WHERE chat_id = ? AND message_id = ? AND sent_by = 'status'`
@@ -72242,15 +72490,15 @@ var MessageStore = class _MessageStore {
    * A person's edit of a message a code command's dialog took
    * (docs/design/dialogs.md): the new text, marked edited.
    */
-  recordDialogEdit(chatId2, messageId, text7, at = Date.now()) {
+  recordDialogEdit(chatId2, messageId, text8, at = Date.now()) {
     this.#db.prepare(
       `UPDATE messages SET text = ?, edited_at = ?
          WHERE chat_id = ? AND message_id = ? AND action = 'dialog'`
-    ).run(text7, at, chatId2, messageId);
+    ).run(text8, at, chatId2, messageId);
   }
   /** The status message's new text after an edit (no edit history: it changes often). */
-  updateStatusText(row, text7, at = Date.now()) {
-    this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text7, at, row);
+  updateStatusText(row, text8, at = Date.now()) {
+    this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text8, at, row);
   }
   /**
    * A status message Telegram no longer lets the bot edit: an ordinary switchboard
@@ -72267,8 +72515,8 @@ var MessageStore = class _MessageStore {
    * Records the pinned intro of the owner's General topic (#225), kept past
    * the bot's retention so it can be edited when the front desk moves.
    */
-  recordIntroMessage(chatId2, messageId, text7, threadId, at = Date.now()) {
-    this.recordSent({ chatId: chatId2, threadId, messageIds: [messageId], text: text7, by: "intro" }, at);
+  recordIntroMessage(chatId2, messageId, text8, threadId, at = Date.now()) {
+    this.recordSent({ chatId: chatId2, threadId, messageIds: [messageId], text: text8, by: "intro" }, at);
     this.#db.prepare(
       `UPDATE messages SET keep_until = ?, keep_reason = 'intro'
          WHERE chat_id = ? AND message_id = ? AND sent_by = 'intro'`
@@ -72725,7 +72973,7 @@ var MessageStore = class _MessageStore {
       query.chatId,
       messages.filter((message) => message.ephemeral === void 0).map((message) => message.id)
     );
-    const describe3 = /* @__PURE__ */ __name((text7) => describeReaction(text7, (id) => this.customEmoji([id]).get(id)), "describe");
+    const describe3 = /* @__PURE__ */ __name((text8) => describeReaction(text8, (id) => this.customEmoji([id]).get(id)), "describe");
     for (const message of messages) {
       const summary = message.ephemeral === void 0 ? reactions.get(message.id) : void 0;
       if (summary !== void 0 && summary.length > 0) {
@@ -72831,8 +73079,8 @@ var MessageStore = class _MessageStore {
     }
   }
   /** A stored reaction text for display, custom emoji described where known. */
-  describeReaction(text7) {
-    return describeReaction(text7, (id) => this.customEmoji([id]).get(id));
+  describeReaction(text8) {
+    return describeReaction(text8, (id) => this.customEmoji([id]).get(id));
   }
   #historyWhere(query) {
     const { scope: scope2, params: scopeParams } = scopeOf2(query.chatId, query.threadId);
@@ -73273,8 +73521,43 @@ var MessageStore = class _MessageStore {
     const result = this.#db.prepare(`UPDATE access SET ${set}, updated_at = ? WHERE user_id = ? AND (${held})`).run(at, userId);
     return Number(result.changes) > 0;
   }
-  /** Current grants, for listing to the owner. */
+  /**
+   * The people who have access because the config lists them (a bot's
+   * `creators:`, docs/design/sandboxes.md): DM and group access, as if
+   * granted, without a row in the access table, so taking someone out of
+   * the config takes their access away. Replaces the previous list.
+   */
+  setConfiguredAccess(people, at = Date.now()) {
+    this.#configured = new Map(people.map((person2) => [person2.id, person2.name]));
+    this.#configuredAt = at;
+  }
+  /** Whether the config gives someone access (see {@link setConfiguredAccess}). */
+  hasConfiguredAccess(userId) {
+    return this.#configured.has(userId);
+  }
+  /** Current access, granted or from the config, for listing to the owner. */
   grants() {
+    const granted = this.#grantedRows();
+    if (this.#configured.size === 0) {
+      return granted;
+    }
+    const byId = new Map(granted.map((grant) => [grant.userId, grant]));
+    for (const [userId, name] of this.#configured) {
+      const row = byId.get(userId);
+      byId.set(userId, {
+        userId,
+        name: row?.name ?? name,
+        ...row?.username !== void 0 && { username: row.username },
+        dm: true,
+        group: true,
+        updatedAt: row?.updatedAt ?? this.#configuredAt,
+        creator: true
+      });
+    }
+    return [...byId.values()].sort((a, b) => a.userId - b.userId);
+  }
+  /** The access table's grants alone. */
+  #grantedRows() {
     return this.#grants.all().map((row) => {
       const r = row;
       return {
@@ -73291,6 +73574,9 @@ var MessageStore = class _MessageStore {
   accessOf(userId, ownerId) {
     if (userId === ownerId) {
       return "owner";
+    }
+    if (this.#configured.has(userId)) {
+      return "both";
     }
     const row = this.#db.prepare("SELECT dm, grp FROM access WHERE user_id = ?").get(userId);
     const dm = row?.dm === 1;
@@ -73727,10 +74013,10 @@ var AccessRequests = class {
       messageId: attempt.messageId,
       at: this.#now()
     });
-    const text7 = requestText(request, attempt.text);
+    const text8 = requestText(request, attempt.text);
     if (request.ownerMessageId === void 0) {
       try {
-        const id = await this.#deps.sendToOwner(text7, keyboardFor2(request));
+        const id = await this.#deps.sendToOwner(text8, keyboardFor2(request));
         this.#deps.store.setAccessRequestMessage(request.userId, id);
       } catch (error2) {
         this.#deps.log(`asking the owner about access failed: ${error2.message}`);
@@ -73740,7 +74026,7 @@ var AccessRequests = class {
     if (!update) {
       return;
     }
-    await this.#edit(request.ownerMessageId, text7, keyboardFor2(request));
+    await this.#edit(request.ownerMessageId, text8, keyboardFor2(request));
   }
   /**
    * A press on an access request's button (`s:<user>:<choice>`); returns
@@ -73812,9 +74098,9 @@ var AccessRequests = class {
     }
     return true;
   }
-  async #edit(messageId, text7, keyboard) {
+  async #edit(messageId, text8, keyboard) {
     try {
-      await this.#deps.editOwnerMessage(messageId, text7, keyboard);
+      await this.#deps.editOwnerMessage(messageId, text8, keyboard);
     } catch (error2) {
       const message = error2.message;
       if (!/message is not modified/i.test(message)) {
@@ -73895,14 +74181,14 @@ __name(when, "when");
 
 // src/switchboard/tags.ts
 function hashtagsOf(message) {
-  const text7 = message.text ?? message.caption ?? "";
+  const text8 = message.text ?? message.caption ?? "";
   const entities = message.text !== void 0 ? message.entities : message.caption_entities;
   const tags = /* @__PURE__ */ new Set();
   for (const entity of entities ?? []) {
     if (entity.type !== "hashtag") {
       continue;
     }
-    const raw = text7.slice(entity.offset, entity.offset + entity.length).split("@")[0] ?? "";
+    const raw = text8.slice(entity.offset, entity.offset + entity.length).split("@")[0] ?? "";
     const tag = normalizeTag(raw);
     if (tag !== void 0) {
       tags.add(tag);
@@ -74296,8 +74582,8 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text7 = await readFile11(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text7.trim(), 10);
+  const text8 = await readFile11(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text8.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(readPid, "readPid");
@@ -74493,8 +74779,8 @@ async function writeMarker(dir, marker) {
 `, { mode: 384 });
 }
 __name(writeMarker, "writeMarker");
-function lastLines(text7) {
-  return text7.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
+function lastLines(text8) {
+  return text8.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
 }
 __name(lastLines, "lastLines");
 
@@ -74789,6 +75075,151 @@ function keyOf(chatId2, threadId) {
 }
 __name(keyOf, "keyOf");
 
+// src/switchboard/user-requests.ts
+import { randomInt } from "node:crypto";
+var REMOVE_KEYBOARD = { remove_keyboard: true };
+function defaultButtonText(spec) {
+  if (spec.bots === true) {
+    return (spec.quantity ?? 1) > 1 ? "Pick bots" : "Pick a bot";
+  }
+  return (spec.quantity ?? 1) > 1 ? "Pick people" : "Pick a person";
+}
+__name(defaultButtonText, "defaultButtonText");
+function requestUsersButton(requestId, spec) {
+  const quantity = spec.quantity ?? 1;
+  return {
+    text: spec.button ?? defaultButtonText(spec),
+    request_users: {
+      request_id: requestId,
+      ...spec.bots !== void 0 && { user_is_bot: spec.bots },
+      ...spec.premium !== void 0 && { user_is_premium: spec.premium },
+      ...quantity !== 1 && { max_quantity: quantity },
+      ...spec.name !== false && { request_name: true },
+      ...spec.username !== false && { request_username: true }
+    }
+  };
+}
+__name(requestUsersButton, "requestUsersButton");
+function requestUsersKeyboard(buttons, placeholder) {
+  return {
+    keyboard: buttons.map((button) => [button]),
+    one_time_keyboard: true,
+    resize_keyboard: true,
+    ...placeholder !== void 0 && { input_field_placeholder: placeholder.slice(0, 64) }
+  };
+}
+__name(requestUsersKeyboard, "requestUsersKeyboard");
+function text7(value) {
+  return typeof value === "string" && value !== "" ? value : void 0;
+}
+__name(text7, "text");
+function parseUsersShared(raw) {
+  if (typeof raw !== "object" || raw === null) {
+    return void 0;
+  }
+  const { request_id: requestId, users } = raw;
+  if (typeof requestId !== "number" || !Number.isInteger(requestId) || !Array.isArray(users)) {
+    return void 0;
+  }
+  const shared = [];
+  for (const user of users) {
+    if (typeof user !== "object" || user === null) {
+      continue;
+    }
+    const record3 = user;
+    const id = record3.user_id;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+      continue;
+    }
+    const firstName = text7(record3.first_name);
+    const lastName = text7(record3.last_name);
+    const username = text7(record3.username);
+    shared.push({
+      id,
+      ...firstName !== void 0 && { firstName },
+      ...lastName !== void 0 && { lastName },
+      ...username !== void 0 && { username }
+    });
+  }
+  return { requestId, users: shared };
+}
+__name(parseUsersShared, "parseUsersShared");
+var USERS_REQUEST_TTL_MS = 24 * 60 * 60 * 1e3;
+var MAX_OPEN_USERS_REQUESTS = 256;
+var UserRequests = class {
+  static {
+    __name(this, "UserRequests");
+  }
+  #open = /* @__PURE__ */ new Map();
+  #ttlMs;
+  #now;
+  #nextId;
+  constructor(options = {}) {
+    this.#ttlMs = options.ttlMs ?? USERS_REQUEST_TTL_MS;
+    this.#now = options.now ?? Date.now;
+    this.#nextId = options.nextId ?? (() => randomInt(1, 2 ** 31 - 1));
+  }
+  /** Opens requests sent together in one chat (one keyboard); their ids, in order. */
+  open(chatId2, data) {
+    this.#prune();
+    const ids = [];
+    for (let i = 0; i < data.length; i++) {
+      let id = this.#nextId();
+      while (this.#open.has(id) || ids.includes(id)) {
+        id = this.#nextId();
+      }
+      ids.push(id);
+    }
+    const at = this.#now();
+    ids.forEach((id, i) => {
+      this.#open.set(id, { chatId: chatId2, data: data[i], at, group: ids });
+    });
+    while (this.#open.size > MAX_OPEN_USERS_REQUESTS) {
+      const oldest = this.#open.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#open.delete(oldest);
+    }
+    return ids;
+  }
+  /** Takes an answered request: its data, closing the others on its keyboard. */
+  take(chatId2, requestId) {
+    this.#prune();
+    const open9 = this.#open.get(requestId);
+    if (open9 === void 0 || open9.chatId !== chatId2) {
+      return void 0;
+    }
+    for (const id of open9.group) {
+      this.#open.delete(id);
+    }
+    return open9.data;
+  }
+  /** Forgets requests that failed to go out. */
+  cancel(ids) {
+    for (const id of ids) {
+      this.#open.delete(id);
+    }
+  }
+  get size() {
+    return this.#open.size;
+  }
+  #prune() {
+    const cutoff = this.#now() - this.#ttlMs;
+    for (const [id, open9] of this.#open) {
+      if (open9.at >= cutoff) {
+        break;
+      }
+      this.#open.delete(id);
+    }
+  }
+};
+function defaultRequestText(spec) {
+  const what = spec.bots === true ? (spec.quantity ?? 1) > 1 ? "the bots" : "a bot" : (spec.quantity ?? 1) > 1 ? "the people" : "a person";
+  return `Please pick ${what} with the button below.`;
+}
+__name(defaultRequestText, "defaultRequestText");
+
 // src/switchboard/webhook-server.ts
 import { createServer as createServer2 } from "node:http";
 var WebhookServer = class {
@@ -74927,9 +75358,9 @@ var WebhookServer = class {
     await result.after?.();
   }
 };
-function answer(res, status, text7) {
+function answer(res, status, text8) {
   res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
-  res.end(text7 === "" ? void 0 : `${text7}
+  res.end(text8 === "" ? void 0 : `${text8}
 `);
 }
 __name(answer, "answer");
@@ -75433,8 +75864,8 @@ var WidgetService = class {
         chat_id: params.chat_id,
         error: error2.message
       });
-      const text7 = error2.message;
-      if (text7.includes("INPUT_MEDIA_WIDGET_NOT_ALLOWED")) {
+      const text8 = error2.message;
+      if (text8.includes("INPUT_MEDIA_WIDGET_NOT_ALLOWED")) {
         throw new WidgetError(
           "Telegram hasn't enabled widgets for this bot or chat yet (they are rolling out in steps; in production only private chats with the bot): send an ordinary message instead"
         );
@@ -75558,8 +75989,8 @@ async function readLayout(path29) {
     );
   }
   const bytes2 = await readFile13(path29);
-  const text7 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
-  return text7;
+  const text8 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
+  return text8;
 }
 __name(readLayout, "readLayout");
 
@@ -75747,6 +76178,10 @@ var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSwitchboard(deps) {
   const { bot, store, log: log2 } = deps;
   const now = deps.now ?? Date.now;
+  store.setConfiguredAccess(
+    [...bot.sandboxes?.creators.values() ?? []].map(({ id, name }) => ({ id, name })),
+    now()
+  );
   const ownerTopic = new OwnerTopic(
     bot.ownerId,
     () => store.lastThreadFrom(bot.ownerId, bot.ownerId)
@@ -75773,10 +76208,10 @@ async function startSwitchboard(deps) {
     // Telegram clients hide a topic with no message in it, so every topic the
     // switchboard creates gets a first message (#225).
     intro: /* @__PURE__ */ __name(async (chatId2, threadId, role, name) => {
-      const text7 = dmTopicIntro(role, name, chatId2 === bot.ownerId, server.attachedLabel);
-      const [messageId] = await deps.telegram.send(chatId2, text7, { threadId, silent: true });
+      const text8 = dmTopicIntro(role, name, chatId2 === bot.ownerId, server.attachedLabel);
+      const [messageId] = await deps.telegram.send(chatId2, text8, { threadId, silent: true });
       if (role === "general" && chatId2 === bot.ownerId && messageId !== void 0) {
-        store.recordIntroMessage(chatId2, messageId, text7, threadId, now());
+        store.recordIntroMessage(chatId2, messageId, text8, threadId, now());
         await deps.telegram.callApi("pinChatMessage", {
           chat_id: chatId2,
           message_id: messageId,
@@ -75909,12 +76344,12 @@ async function startSwitchboard(deps) {
     if (media === void 0) {
       throw new TranscribeError(`message ${messageId} in chat ${chatId2} has no stored media`);
     }
-    const result = /* @__PURE__ */ __name((text7, stored) => ({
+    const result = /* @__PURE__ */ __name((text8, stored) => ({
       chatId: chatId2,
       messageId,
       kind: media.kind === "video_note" ? "video_note" : "voice",
       ...media.duration !== void 0 && { duration: media.duration },
-      text: text7,
+      text: text8,
       stored
     }), "result");
     if (media.transcript?.ok === true) {
@@ -75932,14 +76367,14 @@ async function startSwitchboard(deps) {
     );
     const started = performance.now();
     try {
-      const text7 = await telemetry.tracer.withSpan(
+      const text8 = await telemetry.tracer.withSpan(
         "transcribe",
         { attributes: { chat_id: chatId2, message_id: messageId, "media.kind": media.kind } },
         () => transcriber.transcribe(media)
       );
       telemetry.transcription("ok", (performance.now() - started) / 1e3);
-      store.saveTranscript(chatId2, messageId, { ok: true, text: text7 });
-      return result(text7, false);
+      store.saveTranscript(chatId2, messageId, { ok: true, text: text8 });
+      return result(text8, false);
     } catch (error2) {
       if (error2 instanceof TranscribeError && error2.ran) {
         telemetry.transcription("failed", (performance.now() - started) / 1e3);
@@ -75970,6 +76405,124 @@ async function startSwitchboard(deps) {
     const session = `session ${server.requesterLabel ?? "(unknown)"}`;
     return via === void 0 ? session : `${via}, ${session}`;
   }, "sessionBy");
+  const userRequests = new UserRequests();
+  const sendWithKeyboard = /* @__PURE__ */ __name(async (chatId2, text8, threadId, by, keyboard) => {
+    const thread = await dmThreads.resolve(chatId2, threadId);
+    const messageIds = await telegram.send(chatId2, text8, {
+      threadId: thread,
+      replyKeyboard: keyboard
+    });
+    recordSent({ chatId: chatId2, threadId: thread, messageIds, text: text8, by });
+    return messageIds;
+  }, "sendWithKeyboard");
+  const allowPick = /* @__PURE__ */ __name(async (message, pick) => {
+    const ids = userRequests.open(
+      message.chat.id,
+      pick.buttons.map((button) => ({ kind: "allow", grant: button.grant }))
+    );
+    const buttons = pick.buttons.map(
+      (button, index) => requestUsersButton(ids[index], {
+        button: button.text,
+        bots: button.grant === "peer",
+        quantity: MAX_USERS_QUANTITY
+      })
+    );
+    try {
+      await sendWithKeyboard(
+        message.chat.id,
+        pick.text,
+        threadOf(message),
+        "switchboard",
+        requestUsersKeyboard(buttons)
+      );
+    } catch (error2) {
+      userRequests.cancel(ids);
+      throw error2;
+    }
+  }, "allowPick");
+  const requestUsersFor = /* @__PURE__ */ __name(async (request) => {
+    const purpose = {
+      kind: "session",
+      sessionId: request.sessionId,
+      threadId: request.threadId
+    };
+    const [requestId] = userRequests.open(request.chatId, [purpose]);
+    if (requestId === void 0) {
+      throw new Error("no request id");
+    }
+    try {
+      const ids = await sendWithKeyboard(
+        request.chatId,
+        request.spec.text ?? defaultRequestText(request.spec),
+        request.threadId,
+        sessionBy(),
+        requestUsersKeyboard([requestUsersButton(requestId, request.spec)])
+      );
+      const messageId = ids.at(-1) ?? 0;
+      purpose.messageId = messageId;
+      return { requestId, messageId };
+    } catch (error2) {
+      userRequests.cancel([requestId]);
+      throw error2;
+    }
+  }, "requestUsersFor");
+  const onUsersShared = /* @__PURE__ */ __name(async (message) => {
+    if (message.users_shared === void 0) {
+      return false;
+    }
+    const shared = parseUsersShared(message.users_shared);
+    const from = message.from;
+    const chatId2 = message.chat.id;
+    if (shared === void 0 || from === void 0 || message.chat.type !== "private" || from.id !== chatId2) {
+      log2(`a users_shared message in chat ${chatId2} could not be read; dropped`);
+      return true;
+    }
+    const threadId = threadOf(message);
+    const answer2 = /* @__PURE__ */ __name(async (text8) => {
+      try {
+        await sendWithKeyboard(chatId2, text8, threadId, "switchboard", REMOVE_KEYBOARD);
+      } catch (error2) {
+        log2(`answering shared users in chat ${chatId2} failed: ${error2.message}`);
+      }
+    }, "answer");
+    const purpose = userRequests.take(chatId2, shared.requestId);
+    if (purpose === void 0) {
+      log2(`shared users for request ${shared.requestId}, which is not open, in chat ${chatId2}`);
+      await answer2(
+        "That request is no longer open, so nothing was passed on. Ask again if it is still needed."
+      );
+      return true;
+    }
+    if (purpose.kind === "allow") {
+      await answer2(
+        grantPicked(shared.users, purpose.grant, {
+          ownerId: bot.ownerId,
+          store,
+          botId: identity.id
+        })
+      );
+      return true;
+    }
+    const user = {
+      id: from.id,
+      ...nameOf2(from),
+      ...from.username !== void 0 && { username: from.username }
+    };
+    const thread = threadId ?? purpose.threadId;
+    server.usersShared({
+      type: "users-shared",
+      chatId: chatId2,
+      ...thread !== void 0 && { threadId: thread },
+      requestId: shared.requestId,
+      messageId: purpose.messageId ?? 0,
+      user: { ...user, access: accessOf(user.id) },
+      users: shared.users
+    });
+    await answer2(
+      shared.users.length === 0 ? "Nothing was picked." : `Passed on: ${shared.users.map(describeSharedUser).join(", ")}.`
+    );
+    return true;
+  }, "onUsersShared");
   const appButtonsIn = /* @__PURE__ */ __name((chatId2) => {
     const service = apps2;
     return service === void 0 ? void 0 : (appId) => service.appButton(appId, chatId2);
@@ -76001,20 +76554,20 @@ async function startSwitchboard(deps) {
     }
     return messageIds;
   }, "withButtons");
-  const sendText = /* @__PURE__ */ __name(async (chatId2, text7, threadId, by, extras) => {
+  const sendText = /* @__PURE__ */ __name(async (chatId2, text8, threadId, by, extras) => {
     threadId = await dmThreads.resolve(chatId2, threadId);
     const messageIds = await withButtons2(
       chatId2,
       extras,
       false,
-      (keyboard) => telegram.send(chatId2, text7, {
+      (keyboard) => telegram.send(chatId2, text8, {
         threadId,
         replyMarkup: keyboard,
         silent: extras?.silent,
         replyTo: extras?.replyTo
       })
     );
-    recordSent({ chatId: chatId2, threadId, messageIds, text: text7, by });
+    recordSent({ chatId: chatId2, threadId, messageIds, text: text8, by });
     return messageIds;
   }, "sendText");
   const adminStatus = /* @__PURE__ */ new Map();
@@ -76055,7 +76608,7 @@ async function startSwitchboard(deps) {
       fallback: "the bot is not an administrator in this chat, and Telegram allows an ephemeral answer only within 15 seconds of the message it answers: sent publicly instead"
     };
   }, "planEphemeral");
-  const sendEphemeralText = /* @__PURE__ */ __name(async (chatId2, text7, threadId, target, by, extras) => {
+  const sendEphemeralText = /* @__PURE__ */ __name(async (chatId2, text8, threadId, target, by, extras) => {
     const plan = await planEphemeral(chatId2, target);
     let fallback = "fallback" in plan ? plan.fallback : void 0;
     if ("ephemeral" in plan) {
@@ -76064,7 +76617,7 @@ async function startSwitchboard(deps) {
           chatId2,
           extras,
           true,
-          (keyboard) => telegram.send(chatId2, text7, {
+          (keyboard) => telegram.send(chatId2, text8, {
             threadId,
             ephemeral: plan.ephemeral,
             replyMarkup: keyboard,
@@ -76075,7 +76628,7 @@ async function startSwitchboard(deps) {
           chatId: chatId2,
           threadId,
           messageIds: ephemeralIds,
-          text: text7,
+          text: text8,
           by,
           ephemeralTo: target.toUserId
         });
@@ -76084,12 +76637,12 @@ async function startSwitchboard(deps) {
         fallback = `Telegram refused the ephemeral message (${error2.message}): sent publicly instead`;
       }
     }
-    const messageIds = await sendText(chatId2, text7, threadId, by, extras);
+    const messageIds = await sendText(chatId2, text8, threadId, by, extras);
     return { messageIds, ...fallback !== void 0 && chatId2 < 0 && { fallback } };
   }, "sendEphemeralText");
-  const formatFor = /* @__PURE__ */ __name((text7, format) => {
+  const formatFor = /* @__PURE__ */ __name((text8, format) => {
     try {
-      const formatted = formatText(text7, format);
+      const formatted = formatText(text8, format);
       if (formatted.dropped !== void 0 && formatted.dropped.length > 0) {
         return {
           formatted: { text: formatted.text, entities: formatted.entities },
@@ -76099,7 +76652,7 @@ async function startSwitchboard(deps) {
       return { formatted };
     } catch (error2) {
       if (error2 instanceof FormatError) {
-        const plain3 = format === "html" ? stripHtml(text7) : text7;
+        const plain3 = format === "html" ? stripHtml(text8) : text8;
         return {
           formatted: { text: plain3, entities: [] },
           fallback: `the ${format} formatting is not valid (${error2.message}): sent without formatting`
@@ -76124,8 +76677,8 @@ async function startSwitchboard(deps) {
       return run4(void 0);
     }
   }, "withEntities");
-  const sendStyled = /* @__PURE__ */ __name(async (chatId2, text7, threadId, by, extras, target) => {
-    const plain3 = extras?.formatted !== void 0 ? { formatted: extras.formatted } : formatFor(text7, extras?.format);
+  const sendStyled = /* @__PURE__ */ __name(async (chatId2, text8, threadId, by, extras, target) => {
+    const plain3 = extras?.formatted !== void 0 ? { formatted: extras.formatted } : formatFor(text8, extras?.format);
     const styled = { ...plain3, formatted: withAttribution(plain3.formatted, extras?.attribution) };
     let formatFallback = styled.fallback;
     const replyFallbacks = [];
@@ -76391,18 +76944,18 @@ async function startSwitchboard(deps) {
     store.markDeleted(owns.map((own) => own.row));
     return { summary: `deleted ${ids.map((id) => `#${id}`).join(", ")}` };
   }, "deleteOwn");
-  const answerIn = /* @__PURE__ */ __name(async (message, text7) => {
+  const answerIn = /* @__PURE__ */ __name(async (message, text8) => {
     if (isEphemeral(message) && message.from !== void 0) {
       await sendEphemeralText(
         message.chat.id,
-        text7,
+        text8,
         threadOf(message),
         { toUserId: message.from.id, replyToEphemeral: message.ephemeral_message_id },
         "switchboard"
       );
       return;
     }
-    await sendText(message.chat.id, text7, threadOf(message), "switchboard");
+    await sendText(message.chat.id, text8, threadOf(message), "switchboard");
   }, "answerIn");
   const photoIds = /* @__PURE__ */ new Map();
   const sendConfiguredPhoto = /* @__PURE__ */ __name(async (chatId2, file, key, options) => {
@@ -76422,10 +76975,10 @@ async function startSwitchboard(deps) {
     return sent.messageId;
   }, "sendConfiguredPhoto");
   const answerResponse2 = /* @__PURE__ */ __name(async (message, response) => {
-    const { text: text7, photo } = response;
+    const { text: text8, photo } = response;
     if (photo === void 0) {
-      if (text7 !== void 0) {
-        await answerIn(message, text7);
+      if (text8 !== void 0) {
+        await answerIn(message, text8);
       }
       return;
     }
@@ -76440,14 +76993,14 @@ async function startSwitchboard(deps) {
       log2(
         `the picture of a configured response is unavailable (${photo}: ${error2.message}); answering with the text alone`
       );
-      if (text7 !== void 0) {
-        await answerIn(message, text7);
+      if (text8 !== void 0) {
+        await answerIn(message, text8);
       }
       return;
     }
     const chatId2 = message.chat.id;
     const threadId = threadOf(message);
-    const caption = text7 !== void 0 && text7.length <= PHOTO_CAPTION_CHARS ? text7 : void 0;
+    const caption = text8 !== void 0 && text8.length <= PHOTO_CAPTION_CHARS ? text8 : void 0;
     let ephemeral;
     let ephemeralTo;
     if (isEphemeral(message) && message.from !== void 0) {
@@ -76469,8 +77022,8 @@ async function startSwitchboard(deps) {
     } catch (error2) {
       if (ephemeral === void 0) {
         log2(`sending the picture of a configured response failed: ${error2.message}`);
-        if (text7 !== void 0) {
-          await sendText(chatId2, text7, threadId, "switchboard");
+        if (text8 !== void 0) {
+          await sendText(chatId2, text8, threadId, "switchboard");
         }
         return;
       }
@@ -76489,8 +77042,8 @@ async function startSwitchboard(deps) {
       by: "switchboard",
       ...ephemeralTo !== void 0 && { ephemeralTo }
     });
-    if (text7 !== void 0 && caption === void 0) {
-      await answerIn(message, text7);
+    if (text8 !== void 0 && caption === void 0) {
+      await answerIn(message, text8);
     }
   }, "answerResponse");
   const setReaction = /* @__PURE__ */ __name(async (chatId2, messageId, reaction, auto) => {
@@ -76571,9 +77124,9 @@ async function startSwitchboard(deps) {
       return;
     }
     const previous = choice.previous;
-    const text7 = `${choice.name} is the front desk now.${given}${previous === void 0 ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}${frontDeskLimitWarning(choice.name, choice.limited)}`;
+    const text8 = `${choice.name} is the front desk now.${given}${previous === void 0 ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}${frontDeskLimitWarning(choice.name, choice.limited)}`;
     if (previous === void 0 || previous.watches === 0) {
-      await answerIn(message, text7);
+      await answerIn(message, text8);
       return;
     }
     const offer = nextFrontDeskOffer++;
@@ -76589,7 +77142,7 @@ async function startSwitchboard(deps) {
       }
       frontDeskOffers.delete(oldest);
     }
-    const messageIds = await telegram.send(message.chat.id, text7, {
+    const messageIds = await telegram.send(message.chat.id, text8, {
       threadId,
       replyMarkup: {
         inline_keyboard: [
@@ -76602,7 +77155,7 @@ async function startSwitchboard(deps) {
         ]
       }
     });
-    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text7, by: "switchboard" });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text8, by: "switchboard" });
   }, "frontDeskCommand");
   const roleCommand = /* @__PURE__ */ __name(async (message, args) => {
     const threadId = threadOf(message);
@@ -76802,8 +77355,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       settingsChoices.delete(oldest);
     }
     const threadId = threadOf(message);
-    const text7 = formatSettingsReport(report);
-    const messageIds = await telegram.send(message.chat.id, text7, {
+    const text8 = formatSettingsReport(report);
+    const messageIds = await telegram.send(message.chat.id, text8, {
       threadId,
       replyMarkup: {
         inline_keyboard: [
@@ -76814,16 +77367,16 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         ]
       }
     });
-    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text7, by: "switchboard" });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text8, by: "switchboard" });
   }, "settingsCommand");
   const onSettingsPress = /* @__PURE__ */ __name(async (press) => {
     const match = /^ss:(\d+):(save|cancel)$/.exec(press.data ?? "");
     if (match === null) {
       return false;
     }
-    const answer2 = /* @__PURE__ */ __name(async (text8) => {
+    const answer2 = /* @__PURE__ */ __name(async (text9) => {
       try {
-        await telegram.answerCallback(press.id, text8);
+        await telegram.answerCallback(press.id, text9);
       } catch (error2) {
         log2(`answering a settings press failed: ${error2.message}`);
       }
@@ -76857,14 +77410,14 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     await answer2("Saving\u2026");
     const chatId2 = press.message?.chat.id ?? bot.ownerId;
     const threadId = press.message?.is_topic_message ? press.message.message_thread_id : void 0;
-    let text7;
+    let text8;
     try {
-      text7 = formatSettingsReport(await runtimeSettings.save(expected));
+      text8 = formatSettingsReport(await runtimeSettings.save(expected));
     } catch (error2) {
       log2(`/settings save failed: ${error2.message}`);
-      text7 = `Not saved: ${error2.message}`;
+      text8 = `Not saved: ${error2.message}`;
     }
-    await sendText(chatId2, text7, threadId, "switchboard");
+    await sendText(chatId2, text8, threadId, "switchboard");
     return true;
   }, "onSettingsPress");
   const onFormPress = /* @__PURE__ */ __name(async (press) => {
@@ -76903,9 +77456,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (match === null) {
       return false;
     }
-    const answer2 = /* @__PURE__ */ __name(async (text7) => {
+    const answer2 = /* @__PURE__ */ __name(async (text8) => {
       try {
-        await telegram.answerCallback(press.id, text7);
+        await telegram.answerCallback(press.id, text8);
       } catch (error2) {
         log2(`answering a front desk press failed: ${error2.message}`);
       }
@@ -76941,16 +77494,16 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       if (intro === void 0 || front === void 0) {
         return;
       }
-      const text7 = dmTopicIntro("general", "General", true, front);
-      if (text7 === intro.text) {
+      const text8 = dmTopicIntro("general", "General", true, front);
+      if (text8 === intro.text) {
         return;
       }
       await deps.telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: intro.messageId,
-        text: text7
+        text: text8
       });
-      store.updateStatusText(intro.row, text7, now());
+      store.updateStatusText(intro.row, text8, now());
     } catch (error2) {
       const message = error2.message;
       if (!/message is not modified/i.test(message)) {
@@ -76984,7 +77537,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             replyToEphemeral: message.ephemeral_message_id
           }
         },
-        (text7) => answerIn(message, text7)
+        (text8) => answerIn(message, text8)
       );
       return;
     }
@@ -77046,6 +77599,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return;
     }
     const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
+    if (decision.command === "allow" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
+      const pick = allowPicker(decision.args, message, recent);
+      if (pick !== void 0) {
+        await allowPick(message, pick);
+        return;
+      }
+    }
     const reply = await answerCommand(decision.command, decision.args, message, {
       ownerId: bot.ownerId,
       store,
@@ -77208,7 +77768,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     setupAnswered.set(from.id, now());
     await sendText(message.chat.id, setupReply(bot.name, from.id), void 0, "switchboard");
   }, "handleSetup");
-  const incoming = /* @__PURE__ */ __name(async (message, text7, extra) => {
+  const incoming = /* @__PURE__ */ __name(async (message, text8, extra) => {
     const { chat, from } = message;
     if (chat.type === "channel") {
       throw new Error("channel posts are never delivered");
@@ -77226,7 +77786,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     const topic = store.topicName(chat.id, threadId);
     const lateBy = Date.now() - message.date * 1e3;
     return {
-      text: text7,
+      text: text8,
       chat: {
         id: chat.id,
         type: chat.type,
@@ -77326,36 +77886,36 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const accessRequests = new AccessRequests({
     store,
     ownerId: bot.ownerId,
-    sendToOwner: /* @__PURE__ */ __name(async (text7, keyboard) => {
+    sendToOwner: /* @__PURE__ */ __name(async (text8, keyboard) => {
       const threadId = await dmThreads.resolve(bot.ownerId, void 0);
-      const messageIds = await telegram.send(bot.ownerId, text7, {
+      const messageIds = await telegram.send(bot.ownerId, text8, {
         replyMarkup: keyboard,
         threadId
       });
-      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text7, by: "switchboard" });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text8, by: "switchboard" });
       const [id] = messageIds;
       if (id === void 0) {
         throw new Error("Telegram returned no message for the request");
       }
       return id;
     }, "sendToOwner"),
-    editOwnerMessage: /* @__PURE__ */ __name(async (messageId, text7, keyboard) => {
+    editOwnerMessage: /* @__PURE__ */ __name(async (messageId, text8, keyboard) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
-        text: text7,
+        text: text8,
         ...keyboard !== void 0 && { reply_markup: keyboard }
       });
     }, "editOwnerMessage"),
-    answerPress: /* @__PURE__ */ __name(async (pressId, text7) => {
+    answerPress: /* @__PURE__ */ __name(async (pressId, text8) => {
       try {
-        await telegram.answerCallback(pressId, text7);
+        await telegram.answerCallback(pressId, text8);
       } catch (error2) {
         log2(`answering an access request press failed: ${error2.message}`);
       }
     }, "answerPress"),
-    replyToUser: /* @__PURE__ */ __name(async (request, text7) => {
-      const messageIds = await telegram.send(request.lastChatId, text7, {
+    replyToUser: /* @__PURE__ */ __name(async (request, text8) => {
+      const messageIds = await telegram.send(request.lastChatId, text8, {
         threadId: request.lastThreadId,
         replyTo: request.lastMessageId
       });
@@ -77363,7 +77923,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         chatId: request.lastChatId,
         threadId: request.lastThreadId,
         messageIds,
-        text: text7,
+        text: text8,
         by: "switchboard"
       });
     }, "replyToUser"),
@@ -77382,11 +77942,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (!admitted) {
       events.debug("stranger.limited", "a stranger is over the rate limit: no answer", attributes);
     } else if (rules.route === "refuse") {
-      const text7 = rules.refusal ?? REFUSAL;
+      const text8 = rules.refusal ?? REFUSAL;
       const threadId = threadOf(message);
       try {
         if (chat.type === "private") {
-          await sendText(chat.id, text7, threadId, "switchboard");
+          await sendText(chat.id, text8, threadId, "switchboard");
           events.info("message.refused", "refused a private message", attributes);
         } else {
           const plan = await planEphemeral(chat.id, {
@@ -77394,7 +77954,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             replyToEphemeral: message.ephemeral_message_id
           });
           if ("ephemeral" in plan) {
-            const ephemeralIds = await telegram.send(chat.id, text7, {
+            const ephemeralIds = await telegram.send(chat.id, text8, {
               threadId,
               ephemeral: plan.ephemeral
             });
@@ -77402,7 +77962,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
               chatId: chat.id,
               threadId,
               messageIds: ephemeralIds,
-              text: text7,
+              text: text8,
               by: "switchboard",
               ephemeralTo: from.id
             });
@@ -77517,10 +78077,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (actions.movedNote !== "none") {
       const topic = store.topicName(chat.id, target) ?? "its topic";
       const link = topicLink(chat.id, target, identity.username);
-      const text7 = `Your #${watch.tag} message was moved to ${topic}${link !== void 0 ? `: ${link}/${newId}` : "."}`;
+      const text8 = `Your #${watch.tag} message was moved to ${topic}${link !== void 0 ? `: ${link}/${newId}` : "."}`;
       const ephemeral = actions.movedNote === "ephemeral" ? { receiverId: from.id } : void 0;
       try {
-        const ids = await telegram.send(chat.id, text7, {
+        const ids = await telegram.send(chat.id, text8, {
           ...fromThread !== void 0 && { threadId: fromThread },
           ...ephemeral !== void 0 && { ephemeral }
         });
@@ -77528,7 +78088,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           chatId: chat.id,
           threadId: fromThread,
           messageIds: ids,
-          text: text7,
+          text: text8,
           by: "switchboard",
           ...ephemeral !== void 0 && { ephemeralTo: from.id }
         });
@@ -77578,6 +78138,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     noteUnrecognised(received);
     if (received.chat.type === "private" && received.from !== void 0 && received.from.id === received.chat.id && received.from.is_bot !== true && store.privateChats.open(received.chat.id)) {
       await server.privateChatOpened(received.chat.id);
+    }
+    if (await onUsersShared(received)) {
+      return;
     }
     const fresh = bot.staleAfterMs <= 0 || Date.now() - received.date * 1e3 <= bot.staleAfterMs;
     if (fresh && takeByDialog(withMovedReply(received))) {
@@ -77819,8 +78382,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         },
         ...update.actor !== void 0 && { actor: update.actor },
         allowed: update.user !== void 0 && isAllowed(update.user.id),
-        old: old.map((text7) => store.describeReaction(text7)),
-        new: now2.map((text7) => store.describeReaction(text7))
+        old: old.map((text8) => store.describeReaction(text8)),
+        new: now2.map((text8) => store.describeReaction(text8))
       });
     }
   }, "onReaction");
@@ -77856,18 +78419,18 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           ...press.from.username !== void 0 && { username: press.from.username }
         }
       },
-      async (text7, alert) => {
+      async (text8, alert) => {
         try {
-          await telegram.answerCallback(press.id, text7, alert);
+          await telegram.answerCallback(press.id, text8, alert);
         } catch (error2) {
           log2(`answering a button press failed: ${error2.message}`);
         }
       },
-      async (text7, keyboard) => {
+      async (text8, keyboard) => {
         try {
           await telegram.callApi("sendMessage", {
             chat_id: message.chat.id,
-            text: text7,
+            text: text8,
             ...threadOfPress !== void 0 && { message_thread_id: threadOfPress },
             ...keyboard !== void 0 && { reply_markup: keyboard },
             ephemeral_message_parameters: { callback_query_id: press.id }
@@ -77883,9 +78446,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     const ephemeral = message !== void 0 && message.message_id === 0 && message.ephemeral_message_id !== void 0;
     const messageId = ephemeral ? message?.ephemeral_message_id : message?.message_id;
     const button = message === void 0 || messageId === void 0 ? void 0 : store.pressedButton(press.data, message.chat.id, messageId, ephemeral);
-    const answer2 = /* @__PURE__ */ __name(async (text7, alert) => {
+    const answer2 = /* @__PURE__ */ __name(async (text8, alert) => {
       try {
-        await telegram.answerCallback(press.id, text7, alert);
+        await telegram.answerCallback(press.id, text8, alert);
       } catch (error2) {
         log2(`answering a button press failed: ${error2.message}`);
       }
@@ -77926,8 +78489,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             chatId: message.chat.id,
             ...threadOfPress !== void 0 && { threadId: threadOfPress }
           },
-          async (text7) => {
-            notice = text7;
+          async (text8) => {
+            notice = text8;
           }
         );
       }
@@ -78339,11 +78902,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   });
   const postWelcome = /* @__PURE__ */ __name(async (post) => {
     const ephemeral = post.ephemeralTo !== void 0 ? { receiverId: post.ephemeralTo } : void 0;
-    const text7 = post.text;
+    const text8 = post.text;
     const ids = [];
     let textSent = false;
     if (post.photos.length > 0) {
-      const caption = text7 !== void 0 && text7.text.length <= 1024 ? text7 : void 0;
+      const caption = text8 !== void 0 && text8.text.length <= 1024 ? text8 : void 0;
       ids.push(
         ...await telegram.sendMedia(
           post.chatId,
@@ -78360,11 +78923,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       );
       textSent = caption !== void 0;
     }
-    if (text7 !== void 0 && !textSent) {
+    if (text8 !== void 0 && !textSent) {
       ids.push(
-        ...await telegram.send(post.chatId, text7.text, {
+        ...await telegram.send(post.chatId, text8.text, {
           threadId: post.threadId,
-          entities: text7.entities,
+          entities: text8.entities,
           ephemeral
         })
       );
@@ -78373,7 +78936,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       chatId: post.chatId,
       threadId: post.threadId,
       messageIds: ids,
-      text: text7?.text ?? "[welcome picture]",
+      text: text8?.text ?? "[welcome picture]",
       by: post.by === "switchboard" ? "switchboard" : `welcome (${post.by})`,
       ephemeralTo: post.ephemeralTo
     });
@@ -78398,8 +78961,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         ephemeralTo: post.ephemeralTo
       });
     }, "post"),
-    tellOwner: /* @__PURE__ */ __name(async (text7) => {
-      await sendText(bot.ownerId, text7, void 0, "switchboard", {
+    tellOwner: /* @__PURE__ */ __name(async (text8) => {
+      await sendText(bot.ownerId, text8, void 0, "switchboard", {
         silent: noticeSilent("boost", bot.quietNotices)
       });
     }, "tellOwner"),
@@ -78416,23 +78979,23 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       server.notifyAttached(event);
       return true;
     }, "toSession"),
-    post: /* @__PURE__ */ __name(async (chatId2, threadId, text7, extra) => {
+    post: /* @__PURE__ */ __name(async (chatId2, threadId, text8, extra) => {
       if (Array.isArray(extra)) {
-        const messageIds2 = await telegram.send(chatId2, text7.text, {
+        const messageIds2 = await telegram.send(chatId2, text8.text, {
           threadId,
-          entities: text7.entities,
+          entities: text8.entities,
           silent: true,
           replyMarkup: extensionKeyboard(extra)
         });
-        recordSent({ chatId: chatId2, threadId, messageIds: messageIds2, text: text7.text, by: "switchboard" });
+        recordSent({ chatId: chatId2, threadId, messageIds: messageIds2, text: text8.text, by: "switchboard" });
         return;
       }
-      const messageIds = await telegram.send(chatId2, text7.text, {
+      const messageIds = await telegram.send(chatId2, text8.text, {
         threadId,
-        entities: text7.entities,
+        entities: text8.entities,
         silent: true
       });
-      recordSent({ chatId: chatId2, threadId, messageIds, text: text7.text, by: "switchboard" });
+      recordSent({ chatId: chatId2, threadId, messageIds, text: text8.text, by: "switchboard" });
     }, "post"),
     now
   });
@@ -78473,15 +79036,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       push: /* @__PURE__ */ __name((appId, event) => {
         apps2?.channels.push(appId, event);
       }, "push"),
-      notify: /* @__PURE__ */ __name(async (target, text7) => {
+      notify: /* @__PURE__ */ __name(async (target, text8) => {
         if (target === "owner") {
-          await sendText(bot.ownerId, text7, void 0, "switchboard", { silent: true });
+          await sendText(bot.ownerId, text8, void 0, "switchboard", { silent: true });
           return;
         }
         if (!store.canReplyTo(target, bot.ownerId)) {
           throw new Error("the bot may not post in that chat");
         }
-        await sendText(target, text7, void 0, "switchboard", { silent: true });
+        await sendText(target, text8, void 0, "switchboard", { silent: true });
       }, "notify"),
       get: /* @__PURE__ */ __name((appId) => {
         const app = apps2?.get(appId);
@@ -78518,8 +79081,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
     telegram: {
-      send: /* @__PURE__ */ __name(async (chatId2, text7, options) => {
-        const formatted = formatText(text7, options.format);
+      send: /* @__PURE__ */ __name(async (chatId2, text8, options) => {
+        const formatted = formatText(text8, options.format);
         const messageIds = await telegram.send(chatId2, formatted.text, {
           threadId: options.threadId,
           entities: formatted.entities,
@@ -78662,18 +79225,18 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }
     }
     const threadId = await dmThreads.resolve(link.userId, void 0);
-    const text7 = link.webApp?.text ?? link.text;
+    const text8 = link.webApp?.text ?? link.text;
     const privateMarkup = link.webApp === void 0 ? replyMarkup : {
       inline_keyboard: [
         [{ text: link.button, web_app: { url: link.webApp.url } }],
         [{ text: "Open in browser", url: link.url }]
       ]
     };
-    const messageIds = await telegram.send(link.userId, text7, {
+    const messageIds = await telegram.send(link.userId, text8, {
       threadId,
       replyMarkup: privateMarkup
     });
-    recordSent({ chatId: link.userId, threadId, messageIds, text: text7, by: "switchboard" });
+    recordSent({ chatId: link.userId, threadId, messageIds, text: text8, by: "switchboard" });
     return link.chatId !== void 0 && link.chatId < 0 ? "in their private chat: the group can't take an ephemeral message now" : "in their private chat";
   }, "sendAppLink");
   if (bot.apps !== void 0 && bot.webhooks !== void 0) {
@@ -78734,8 +79297,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         }, "handle"),
         page: /* @__PURE__ */ __name((extension, pagePath) => extensions.appPage(extension, pagePath), "page")
       },
-      notifyOwner: /* @__PURE__ */ __name(async (text7) => {
-        await sendText(bot.ownerId, text7, void 0, "switchboard", { silent: true });
+      notifyOwner: /* @__PURE__ */ __name(async (text8) => {
+        await sendText(bot.ownerId, text8, void 0, "switchboard", { silent: true });
       }, "notifyOwner"),
       commandTaken: /* @__PURE__ */ __name((name) => Object.hasOwn(BOT_COMMANDS, name) || isReservedCommand(name) ? "one of teleclaude's own commands" : bot.commands.has(name) ? "a command of the bot's configuration" : Object.hasOwn(server.attachedCommands, name) ? "a command of the session's project" : void 0, "commandTaken"),
       onCommandsChange: /* @__PURE__ */ __name(() => updateMenus(), "onCommandsChange"),
@@ -78951,7 +79514,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         }
       );
     }, "edit"),
-    prompt: /* @__PURE__ */ __name((chatId2, threadId, text7, placeholder) => formSend(chatId2, threadId, { html: escapeHtml2(text7) }, { placeholder }), "prompt"),
+    prompt: /* @__PURE__ */ __name((chatId2, threadId, text8, placeholder) => formSend(chatId2, threadId, { html: escapeHtml2(text8) }, { placeholder }), "prompt"),
     delete: /* @__PURE__ */ __name(async (chatId2, messageId) => {
       await telegram.callApi("deleteMessage", { chat_id: chatId2, message_id: messageId });
     }, "delete"),
@@ -79023,9 +79586,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     events: events.child("commands"),
     now,
     host: {
-      send: /* @__PURE__ */ __name(async (target, text7, options) => {
+      send: /* @__PURE__ */ __name(async (target, text8, options) => {
         if (options.ephemeral === true && target.chatId < 0) {
-          const sent = await sendStyled(target.chatId, text7, target.threadId, target.by, options, {
+          const sent = await sendStyled(target.chatId, text8, target.threadId, target.by, options, {
             toUserId: target.userId,
             replyToEphemeral: target.replyToEphemeral
           });
@@ -79035,7 +79598,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             ...sent.fallback !== void 0 && { note: sent.fallback }
           };
         }
-        const styled = withMention(formatFor(text7, options.format), options.mention);
+        const styled = withMention(formatFor(text8, options.format), options.mention);
         const threadId = await dmThreads.resolve(target.chatId, target.threadId);
         const messageIds = await withButtons2(
           target.chatId,
@@ -79124,8 +79687,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         server.notifyAttached(event);
         return true;
       }, "notifySession"),
-      sendAnswer: /* @__PURE__ */ __name(async (target, text7) => {
-        await sendText(target.chatId, text7, target.threadId, target.by);
+      sendAnswer: /* @__PURE__ */ __name(async (target, text8) => {
+        await sendText(target.chatId, text8, target.threadId, target.by);
       }, "sendAnswer"),
       stickers: /* @__PURE__ */ __name((action, actor) => stickers.run(parseStickersAction(action), actor), "stickers"),
       stash: {
@@ -79450,31 +80013,31 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         guard: notice.guard
       });
     }, "notifySession"),
-    tellOwner: /* @__PURE__ */ __name(async (text7, keyboard, queued, sound) => {
+    tellOwner: /* @__PURE__ */ __name(async (text8, keyboard, queued, sound) => {
       const threadId = await dmThreads.resolve(bot.ownerId, void 0);
-      const messageIds = await telegram.send(bot.ownerId, text7, {
+      const messageIds = await telegram.send(bot.ownerId, text8, {
         ...keyboard !== void 0 && { replyMarkup: keyboard },
         threadId,
         silent: !sound && noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices)
       });
-      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text7, by: "switchboard" });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text8, by: "switchboard" });
       const [id] = messageIds;
       if (id === void 0) {
         throw new Error("Telegram returned no message for the notice");
       }
       return id;
     }, "tellOwner"),
-    editOwnerMessage: /* @__PURE__ */ __name(async (messageId, text7, keyboard) => {
+    editOwnerMessage: /* @__PURE__ */ __name(async (messageId, text8, keyboard) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
-        text: text7,
+        text: text8,
         ...keyboard !== void 0 && { reply_markup: keyboard }
       });
     }, "editOwnerMessage"),
-    answerPress: /* @__PURE__ */ __name(async (pressId, text7) => {
+    answerPress: /* @__PURE__ */ __name(async (pressId, text8) => {
       try {
-        await telegram.answerCallback(pressId, text7);
+        await telegram.answerCallback(pressId, text8);
       } catch (error2) {
         log2(`answering a join request press failed: ${error2.message}`);
       }
@@ -79495,13 +80058,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     callApi: /* @__PURE__ */ __name((method, params) => telegram.callApi(method, params), "callApi"),
     callAs: deps.callAs ?? ((token, method, params) => callApiAs(token, bot.environment, method, params)),
     askOwner: /* @__PURE__ */ __name((action) => admin.request(void 0, action, sessionBy()), "askOwner"),
-    sendLink: /* @__PURE__ */ __name(async (text7, button, url) => {
-      await sendText(bot.ownerId, text7, void 0, "switchboard", {
+    sendLink: /* @__PURE__ */ __name(async (text8, button, url) => {
+      await sendText(bot.ownerId, text8, void 0, "switchboard", {
         buttons: [[{ text: button, url }]]
       });
     }, "sendLink"),
-    tellOwner: /* @__PURE__ */ __name(async (text7) => {
-      await sendText(bot.ownerId, text7, void 0, "switchboard", {
+    tellOwner: /* @__PURE__ */ __name(async (text8) => {
+      await sendText(bot.ownerId, text8, void 0, "switchboard", {
         silent: noticeSilent("managed-bot", bot.quietNotices)
       });
     }, "tellOwner"),
@@ -79638,35 +80201,35 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     config: bot.alerts,
     bot: bot.name,
     now,
-    send: /* @__PURE__ */ __name(async (text7, notice) => {
+    send: /* @__PURE__ */ __name(async (text8, notice) => {
       const threadId = await dmThreads.resolve(bot.ownerId, void 0);
-      const messageIds = await telegram.send(bot.ownerId, text7, {
+      const messageIds = await telegram.send(bot.ownerId, text8, {
         threadId,
         silent: noticeSilent(notice, bot.quietNotices)
       });
       try {
-        recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text7, by: "switchboard" });
+        recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text8, by: "switchboard" });
       } catch (error2) {
         log2(`recording an alert failed: ${error2.message}`);
       }
       return messageIds[0];
     }, "send"),
-    edit: /* @__PURE__ */ __name(async (messageId, text7) => {
+    edit: /* @__PURE__ */ __name(async (messageId, text8) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
-        text: text7
+        text: text8
       });
       try {
         const own = store.ownMessage(bot.ownerId, { messageId });
         if (own !== void 0) {
-          store.recordEdit(own, text7, "switchboard");
+          store.recordEdit(own, text8, "switchboard");
         }
       } catch (error2) {
         log2(`recording an alert's edit failed: ${error2.message}`);
       }
     }, "edit"),
-    note: /* @__PURE__ */ __name((text7) => noteStatus?.(text7), "note"),
+    note: /* @__PURE__ */ __name((text8) => noteStatus?.(text8), "note"),
     notify: /* @__PURE__ */ __name((event) => server.notifyAttached(event), "notify"),
     log: /* @__PURE__ */ __name((level, event, body, kind) => events[level](event, body, { kind }), "log"),
     count: /* @__PURE__ */ __name((kind, phase) => telemetry.alert(kind, phase), "count")
@@ -79710,8 +80273,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }
   const statusConfig = bot.statusMessage;
   const statusBoard = statusConfig?.enabled === true && !bot.setupMode ? new StatusBoard({
-    send: /* @__PURE__ */ __name(async (text7, threadId) => {
-      const [messageId] = await deps.telegram.send(bot.ownerId, text7, {
+    send: /* @__PURE__ */ __name(async (text8, threadId) => {
+      const [messageId] = await deps.telegram.send(bot.ownerId, text8, {
         silent: true,
         ...threadId !== void 0 && { threadId }
       });
@@ -79723,11 +80286,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "send"),
     // In a private chat with topics, the board lives in the owner's Status topic.
     thread: /* @__PURE__ */ __name(() => dmTopics.thread(bot.ownerId, "status"), "thread"),
-    edit: /* @__PURE__ */ __name(async (messageId, text7) => {
+    edit: /* @__PURE__ */ __name(async (messageId, text8) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
-        text: text7
+        text: text8
       });
     }, "edit"),
     ...statusConfig.pin && {
@@ -79770,8 +80333,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "snapshot"),
     store: {
       current: /* @__PURE__ */ __name(() => store.statusMessage(bot.ownerId), "current"),
-      sent: /* @__PURE__ */ __name((messageId, text7, threadId) => store.recordStatusMessage(bot.ownerId, messageId, text7, now(), threadId), "sent"),
-      edited: /* @__PURE__ */ __name((row, text7) => store.updateStatusText(row, text7), "edited"),
+      sent: /* @__PURE__ */ __name((messageId, text8, threadId) => store.recordStatusMessage(bot.ownerId, messageId, text8, now(), threadId), "sent"),
+      edited: /* @__PURE__ */ __name((row, text8) => store.updateStatusText(row, text8), "edited"),
       retired: /* @__PURE__ */ __name((row) => store.retireStatusMessage(row), "retired"),
       pinned: /* @__PURE__ */ __name((messageId) => {
         store.markPinned({
@@ -79784,10 +80347,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         });
       }, "pinned")
     },
-    sendLine: /* @__PURE__ */ __name(async (text7) => {
+    sendLine: /* @__PURE__ */ __name(async (text8) => {
       const threadId = await dmThreads.resolve(bot.ownerId, void 0);
-      const messageIds = await telegram.send(bot.ownerId, text7, { silent: true, threadId });
-      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text7, by: "switchboard" });
+      const messageIds = await telegram.send(bot.ownerId, text8, { silent: true, threadId });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text8, by: "switchboard" });
     }, "sendLine"),
     now,
     disconnectedAfterMs: statusConfig.disconnectedAfterMs,
@@ -79796,7 +80359,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     log: /* @__PURE__ */ __name((level, event, body, attributes) => events[level](event, body, attributes), "log")
   }) : void 0;
   if (statusBoard !== void 0) {
-    noteStatus = /* @__PURE__ */ __name((text7) => statusBoard.note(text7), "noteStatus");
+    noteStatus = /* @__PURE__ */ __name((text8) => statusBoard.note(text8), "noteStatus");
   }
   const droppedAtStart = (() => {
     const latest = store.sessions.latest();
@@ -79828,18 +80391,18 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     statusExtras,
     health,
     messenger: {
-      send: /* @__PURE__ */ __name(async (chatId2, text7, threadId, from, extras) => {
+      send: /* @__PURE__ */ __name(async (chatId2, text8, threadId, from, extras) => {
         if (from === "switchboard") {
-          return sendText(chatId2, text7, threadId, "switchboard", extras);
+          return sendText(chatId2, text8, threadId, "switchboard", extras);
         }
-        const messageIds = await sendText(chatId2, text7, threadId, sessionBy(extras?.via), extras);
+        const messageIds = await sendText(chatId2, text8, threadId, sessionBy(extras?.via), extras);
         await answered(chatId2);
         return messageIds;
       }, "send"),
-      sendStyled: /* @__PURE__ */ __name(async (chatId2, text7, threadId, extras, target) => {
+      sendStyled: /* @__PURE__ */ __name(async (chatId2, text8, threadId, extras, target) => {
         const sent = await sendStyled(
           chatId2,
-          text7,
+          text8,
           threadId,
           sessionBy(extras.via),
           extras,
@@ -79848,10 +80411,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         await answered(chatId2);
         return sent;
       }, "sendStyled"),
-      sendEphemeral: /* @__PURE__ */ __name(async (chatId2, text7, threadId, target, from = "session", extras) => {
+      sendEphemeral: /* @__PURE__ */ __name(async (chatId2, text8, threadId, target, from = "session", extras) => {
         const sent = await sendEphemeralText(
           chatId2,
-          text7,
+          text8,
           threadId,
           target,
           from === "switchboard" ? "switchboard" : sessionBy(extras?.via),
@@ -79918,8 +80481,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         ownerId: bot.ownerId,
         botId: identity.id,
         askOwner: /* @__PURE__ */ __name((grant) => admin.request(void 0, grant, sessionBy()), "askOwner"),
-        tellOwner: /* @__PURE__ */ __name(async (text7) => {
-          await sendText(bot.ownerId, text7, void 0, "switchboard", {
+        tellOwner: /* @__PURE__ */ __name(async (text8) => {
+          await sendText(bot.ownerId, text8, void 0, "switchboard", {
             silent: noticeSilent("access-changed", bot.quietNotices)
           });
         }, "tellOwner"),
@@ -79953,6 +80516,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     metrics: /* @__PURE__ */ __name(() => telemetry.snapshot(), "metrics"),
     widgets: /* @__PURE__ */ __name((chatId2, action) => widgets.run(chatId2, action, sessionBy()), "widgets"),
     permission: /* @__PURE__ */ __name((sessionId, label, action) => permissions.handle(sessionId, label, action), "permission"),
+    requestUsers: requestUsersFor,
     chatActions: {
       start: /* @__PURE__ */ __name((chatId2, threadId, action, ms) => typing.start(chatId2, threadId, action, ms), "start"),
       stop: /* @__PURE__ */ __name((chatId2, threadId) => typing.stop(chatId2, threadId), "stop")
@@ -80098,7 +80662,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           }
         ), "send");
         const count3 = request.files.length;
-        const text7 = `[${count3 === 1 ? "file" : `${count3} files`}]${request.caption ? ` ${request.caption}` : ""}`;
+        const text8 = `[${count3 === 1 ? "file" : `${count3} files`}]${request.caption ? ` ${request.caption}` : ""}`;
         let fallback;
         if (request.toUserId !== void 0) {
           if (count3 > 1) {
@@ -80120,7 +80684,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
                 chatId: request.chatId,
                 threadId: request.threadId,
                 messageIds: ephemeralIds,
-                text: text7,
+                text: text8,
                 by: sessionBy(),
                 ephemeralTo: request.toUserId
               });
@@ -80147,7 +80711,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           chatId: request.chatId,
           threadId: request.threadId,
           messageIds,
-          text: text7,
+          text: text8,
           by: sessionBy()
         });
         await answered(request.chatId);
@@ -80246,20 +80810,6 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   });
   await server.listen(deps.socketPath);
   if (bot.sandboxes !== void 0) {
-    const without = [...bot.sandboxes.creators.values()].filter(
-      (creator) => store.accessOf(creator.id, bot.ownerId) === "none"
-    );
-    if (without.length > 0) {
-      const names = without.map((creator) => `${creator.name} (${creator.id})`).join(", ");
-      events.warn("sandbox.creator_without_access", "creators without access", { creators: names });
-      telegram.send(
-        bot.ownerId,
-        `\u26A0\uFE0F Config: ${names} ${without.length === 1 ? "is a creator" : "are creators"} without access, so the bot doesn't hear them. Give them DM or group access with /allow, or take them out of creators:.`,
-        { silent: true }
-      ).catch(
-        (error2) => log2(`telling the owner of creators without access failed: ${error2.message}`)
-      );
-    }
     for (const profile of bot.sandboxes.profiles.values()) {
       const socket = sandboxSocketPath(bot.fileKey, profile, path28.dirname(deps.socketPath));
       try {
@@ -80491,7 +81041,7 @@ async function main() {
   const metrics = new SwitchboardTelemetry({
     tracer: new Tracer({
       enabled: tracesFile !== void 0,
-      redact: /* @__PURE__ */ __name((text7) => redactor.redact(text7), "redact"),
+      redact: /* @__PURE__ */ __name((text8) => redactor.redact(text8), "redact"),
       ...tracesFile !== void 0 && {
         sink: /* @__PURE__ */ __name((span) => tracesFile.append(encodeSpanLine(span, resource, scope2)), "sink")
       }

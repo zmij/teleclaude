@@ -14639,10 +14639,10 @@ var AppCreator = class {
   /** Whether a mode can work here: undefined, or why not. */
   modeProblem(mode) {
     if (mode === "exposed" && this.#deps.publicUrl === void 0) {
-      return "needs the bot's listener with a public URL (webhooks: and apps.public-url)";
+      return "the bot has no public URL (webhooks: in config.yaml and apps.public-url)";
     }
     if (mode === "local" && this.modeFor(void 0) === "manual") {
-      return "no browser runs on the bot's machine";
+      return "the bot runs where no browser can open (no display)";
     }
     return void 0;
   }
@@ -15607,6 +15607,23 @@ function fitName(name) {
 __name(fitName, "fitName");
 
 // extensions/github/app-form.ts
+var MODE_LABELS = {
+  exposed: {
+    button: "Through the bot",
+    label: "through the bot",
+    about: "the bot opens GitHub's page for you; GitHub sends the new App back to the bot's public URL, and the bot saves its key itself."
+  },
+  local: {
+    button: "Browser on its machine",
+    label: "in a browser on the bot's machine",
+    about: "for when you sit at the machine the bot runs on: a browser there opens GitHub's page, and GitHub comes back to it."
+  },
+  manual: {
+    button: "By hand",
+    label: "by hand",
+    about: "the bot gives you a form file; you create the App on GitHub with it and send the bot the App's key file."
+  }
+};
 var head = /* @__PURE__ */ __name((title) => `\u{1F419} <b>${title}</b>`, "head");
 var code = /* @__PURE__ */ __name((text4) => `<code>${escapeHtml(text4)}</code>`, "code");
 var PRESETS = Object.keys(PERMISSION_PRESETS);
@@ -15872,8 +15889,8 @@ function appForm(deps) {
         }
       ] : [],
       {
-        button: "\u{1F6E0} Mode",
-        line: `\u{1F6E0} <b>Mode</b>: ${state.mode}${modeProblem === void 0 ? "" : ` \u26A0\uFE0F ${escapeHtml(modeProblem)}`}`,
+        button: "\u{1F6E0} How to create",
+        line: `\u{1F6E0} <b>How to create</b>: ${MODE_LABELS[state.mode].label}${modeProblem === void 0 ? "" : ` \u26A0\uFE0F ${escapeHtml(modeProblem)}`}`,
         open: { id: "mode" }
       }
     ];
@@ -16146,23 +16163,26 @@ function appForm(deps) {
     }, "apps"),
     mode: /* @__PURE__ */ __name((ctx) => ({
       html: [
-        head("How GitHub comes back"),
+        head("How to create the App"),
         "",
-        "<b>exposed</b>: the bot's page posts the form to GitHub, which comes back to the bot's public URL.",
-        "<b>local</b>: a form file opened in a browser on the bot's machine, and a listener on 127.0.0.1.",
-        "<b>manual</b>: you create it from a form file, and send the bot the App's key."
-      ].join("\n"),
+        ...APP_MODES.map((mode) => {
+          const problem = deps.creator.modeProblem(mode);
+          const { label, about } = MODE_LABELS[mode];
+          return `<b>${escapeHtml(label)}</b>: ${escapeHtml(about)}${problem === void 0 ? "" : `
+\u{1F512} <i>Not here: ${escapeHtml(problem)}.</i>`}`;
+        })
+      ].join("\n\n"),
       rows: [
         APP_MODES.map((mode) => {
           const problem = deps.creator.modeProblem(mode);
           return {
-            text: `${ctx.state.mode === mode ? "\u2705 " : ""}${mode}`,
+            text: `${ctx.state.mode === mode ? "\u2705 " : ""}${MODE_LABELS[mode].button}`,
             ...problem === void 0 ? {
               run: /* @__PURE__ */ __name((c) => {
                 c.state.mode = mode;
                 c.home();
               }, "run")
-            } : { locked: `${mode} ${problem}.` }
+            } : { locked: `${MODE_LABELS[mode].label}: not here, ${problem}.` }
           };
         })
       ]
