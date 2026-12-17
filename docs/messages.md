@@ -522,7 +522,9 @@ In groups with topics (forum supergroups) and in the bot's own private chats wit
 - In your private chat with topics, the switchboard's own messages go to the topic you last wrote in, so
   you see them there and can use their buttons. That covers alerts, access and peer-bot requests,
   join-request and other notices, and confirmations. Before you have written in any topic, they go
-  to General. Notices about sessions and the front desk (attached, detached, the front desk moved)
+  to General. A request from a session that needs you (a permission prompt, a sandbox's request,
+  the confirmation of its admin action) goes to that session's own topic instead, made under its
+  name when it has none. Notices about sessions and the front desk (attached, detached, the front desk moved)
   are the exception: they go to the Status topic.
 - With two or more sessions attached, your private chat also gets a topic per session; see
   [Routing: topics](routing.md#topics-in-your-private-chat).

@@ -110,7 +110,9 @@ alive and try it out; what it posts without naming a chat goes there.
 When the creator first writes to the bot in private (or presses Start), the terminal moves to
 them, and you're told once. The topic stays yours only with `owner-terminal: true` on the
 profile; otherwise it is marked as moved, and your messages there no longer reach the session.
-Requests that need you (escalations, permission prompts) come to you as before.
+Requests that need you (escalations, permission prompts) still come to you, in the session's own
+topic in your DM: the switchboard makes one for them (again, if you deleted it), though your
+messages there no longer reach the session.
 
 ## Health
 

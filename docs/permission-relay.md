@@ -65,6 +65,9 @@ for every session with the plugin, so the hooks are installed only when you ask 
   input as JSON, at most 400 characters, in a quote collapsed until you tap it. It is shown as data,
   never as formatting.
 - Calls of a subagent say so ("(subagent Explore)").
+- In your private chat with topics, a prompt goes to the asking session's own topic (a subagent's
+  to its parent's), made under the session's name when it has none or you deleted it. Without
+  topics, or when making it fails, it goes where the switchboard's other messages go.
 - Not teleclaude's own tools: their prompts stay with the app.
 - Not the prompts Claude Code never relays to hooks: trusting a project, consenting to an MCP server.
 

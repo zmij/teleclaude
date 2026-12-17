@@ -195,6 +195,7 @@ export function dmTopicIntro(
   name: string,
   owner: boolean,
   frontDesk?: string | undefined,
+  walledOff = false,
 ): string {
   if (role === "general") {
     if (!owner) {
@@ -206,6 +207,12 @@ export function dmTopicIntro(
   }
   if (role === "status") {
     return "Status: the bot's status and notices about sessions.";
+  }
+  if (role.startsWith("session:") && walledOff) {
+    return (
+      `${name}: this sandbox session's requests to you (permission prompts, what it asks for) ` +
+      "come here. Its terminal is its creator's private chat: your messages here don't reach it."
+    );
   }
   if (role.startsWith("session:")) {
     return `${name}: messages here go to this session.`;

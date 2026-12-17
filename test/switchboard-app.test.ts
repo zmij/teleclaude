@@ -7452,6 +7452,107 @@ lines.on("line", async (line) => {
       expect(telegram.sent.at(-1)?.threadId).toBeUndefined();
       expect(created()).toEqual([]);
     });
+
+    describe("requests that need the owner go to the asking session's topic (#407)", () => {
+      const topicOf = (identity: string) => store.dmTopics.get(OWNER, `session:${identity}`);
+      const askPermission = (sessionId: string, agent?: string) =>
+        request({
+          type: "permission",
+          sessionId,
+          action: {
+            kind: "ask",
+            tool: "Bash",
+            preview: "git push",
+            ...(agent !== undefined && { agent }),
+          },
+        } as never);
+      const prompts = () =>
+        telegram.sent.filter((s) => s.chatId === OWNER && s.text.startsWith("🔐"));
+      async function attachAs(id: string): Promise<string> {
+        const bridge = await SwitchboardConnection.connect(socketPath);
+        connections.push(bridge);
+        await bridge.request({ type: "register", sessionId: id, label: id });
+        const reply = await bridge.request({
+          type: "attach",
+          sessionId: id,
+          identity: { name: id },
+        });
+        return reply.identity?.id ?? "";
+      }
+
+      it("puts a permission prompt in the session's own topic, not the owner's active one", async () => {
+        await restartWith({ permissionRelay: true });
+        await attachAs("a");
+        const b = await attachAs("b");
+        await vi.waitFor(() => expect(topicOf(b)).toBeDefined());
+        // The owner was last active in General.
+        await telegram.receive(dm(OWNER, "hello"));
+        await askPermission("b", "Explore");
+        expect(prompts().at(-1)?.threadId).toBe(topicOf(b));
+        // The prompt still names the session (and the subagent: its parent's topic).
+        expect(prompts().at(-1)?.text).toMatch(/^🔐 b \(subagent Explore\): Bash/);
+      });
+
+      it("makes the topic under the session's name when it has none, or it was deleted", async () => {
+        await restartWith({ permissionRelay: true });
+        const a = await attachAs("a");
+        // One session: no topic of its own yet.
+        expect(topicOf(a)).toBeUndefined();
+        await askPermission("a");
+        const first = topicOf(a) as number;
+        expect(first).toBeDefined();
+        expect(created()).toContainEqual({ chatId: OWNER, name: "a" });
+        expect(prompts().at(-1)?.threadId).toBe(first);
+        // The owner deletes it: the next prompt makes it again.
+        telegram.goneThreads.add(first);
+        await askPermission("a");
+        const second = topicOf(a);
+        expect(second).toBeDefined();
+        expect(second).not.toBe(first);
+        expect(prompts().at(-1)?.threadId).toBe(second);
+      });
+
+      it("asks for an admin confirmation in the session's topic", async () => {
+        await restartWith();
+        await telegram.receive(inGroup(OWNER, "@test_bot hello"));
+        await attachAs("a");
+        const b = await attachAs("b");
+        await vi.waitFor(() => expect(topicOf(b)).toBeDefined());
+        telegram.groupRights = ["can_restrict_members"];
+        const reply = await request({
+          type: "admin",
+          sessionId: "b",
+          chatId: GROUP,
+          action: { kind: "ban", userId: STRANGER },
+        } as never);
+        expect(reply.admin).toMatchObject({ status: "pending" });
+        const asked = telegram.sent.filter(
+          (s) => s.chatId === OWNER && s.text.includes("asks to BAN"),
+        );
+        expect(asked.at(-1)?.threadId).toBe(topicOf(b));
+        expect(asked.at(-1)?.text).toMatch(/^🔐 session b asks to/);
+      });
+
+      it("falls back to where other messages go when the owner's chat has no topics", async () => {
+        telegram.topicsEnabled = false;
+        await restartWith({ permissionRelay: true });
+        await attachAs("a");
+        await askPermission("a");
+        expect(prompts().at(-1)?.threadId).toBeUndefined();
+        expect(created()).toEqual([]);
+      });
+
+      it("falls back when making the topic fails", async () => {
+        await restartWith({ permissionRelay: true });
+        const a = await attachAs("a");
+        telegram.apiErrors.set("createForumTopic", "Bad Request: not enough rights");
+        await askPermission("a");
+        expect(topicOf(a)).toBeUndefined();
+        // Asked all the same, where other messages go (General, which could not be made either).
+        expect(prompts()).toHaveLength(1);
+        expect(prompts().at(-1)?.threadId).toBe(store.dmTopics.get(OWNER, "general"));
+      });
+    });
   });
 
   describe("owner alerts", () => {

@@ -11933,6 +11933,42 @@ export class SwitchboardServer {
   }
 
   /**
+   * Where a request from a session that needs the owner goes in the owner's
+   * DM (a permission prompt, a sandbox's request, an admin confirmation): the
+   * session's own topic, made under its name when it has none, a sandbox's
+   * whose terminal moved to its creator too. Undefined when the owner's DM has
+   * no topics or making it failed (logged): the owner's active topic or
+   * General, as for other messages.
+   */
+  async ownerTopicFor(sessionId: string | undefined): Promise<number | undefined> {
+    const topics = this.#options.sessionTopics;
+    const identity = sessionId === undefined ? undefined : this.#identities.get(sessionId);
+    if (topics === undefined || sessionId === undefined || identity === undefined) {
+      return undefined;
+    }
+    try {
+      const runner = this.#runners.get(sessionId);
+      if (topics.known(identity.id) === undefined && runner?.threadId !== undefined) {
+        topics.adopt(identity.id, runner.threadId);
+      }
+      return await topics.ensure(identity.id, identity.name);
+    } catch (error) {
+      this.#log(
+        `the topic of session ${identity.name} for the owner failed: ${(error as Error).message}`,
+      );
+      return undefined;
+    }
+  }
+
+  /**
+   * Whether a session's own topic in the owner's DM takes no messages from the
+   * owner: a sandbox's whose terminal moved to its creator.
+   */
+  ownerWalledOff(identity: string): boolean {
+    return this.#walledOffIdentity(identity);
+  }
+
+  /**
    * The identity a harness would attach under, when the store knows it: the
    * presented one, else the one its session last attached under. Writes nothing.
    */
