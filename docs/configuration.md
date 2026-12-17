@@ -394,7 +394,10 @@ telemetry: # optional: the switchboard's OpenTelemetry files (never sent anywher
 again, through the same parser and checks as at startup. A config that doesn't parse is refused
 with the reason, and the switchboard keeps the one it has. Otherwise what can change live is
 applied, and the answer says which keys were applied and which still need a restart
-(`/teleclaude restart`). Extensions and command programs ask for the same through their SDKs
+(`/teleclaude restart`). From Telegram, the owner sends
+[`/reload_config`](command-reference.md#in-telegram-the-bots-own-commands) in their private chat
+with the bot (any topic of it), with the same answer there: the way for a runner session's owner
+with no Claude Code terminal. Extensions and command programs ask for the same through their SDKs
 (`bot.reloadConfig()`, `tc.reloadConfig()`).
 
 A reload picks up:

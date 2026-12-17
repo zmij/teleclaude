@@ -820,7 +820,8 @@ the file in parts, then delete it.
   them to run `/teleclaude connect`. `restart` (the tool or `/teleclaude restart`) is for a
   switchboard that misbehaves or after teleclaude was updated; only when the person asks.
   `/teleclaude reload` (the owner's) reads the config again and says what applied and what still
-  needs a restart; suggest it after the owner edited the config.
+  needs a restart; suggest it after the owner edited the config. An owner who has only Telegram
+  (a runner session) sends `/reload_config` to the bot in their private chat instead.
 - The person may ask in plain words ("connect to the bot", "disconnect", "restart it", "status"):
   the `connect`, `disconnect`, `restart` and `status` tools do what the `/teleclaude` subcommands
   do. In remote-control sessions the app may not list `/teleclaude` at all, so the tools are the
