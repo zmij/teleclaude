@@ -315,8 +315,13 @@ export interface EnvelopeFanOut {
   label: string;
   recipients: string[];
   skipped: string[];
-  /** `collect`: the role collects its holders' answers into one reply. */
-  response?: "collect";
+  /**
+   * `collect`: the role collects its holders' answers into one reply. `one`:
+   * one holder answers, the first to claim it.
+   */
+  response?: "collect" | "one";
+  /** `one`: how long a claim holds without an answer, in ms. */
+  claimFor?: number;
 }
 
 export interface EnvelopeButtonPress {
@@ -342,6 +347,48 @@ export interface EnvelopeTools {
   transcribe: string;
   pollResults: string;
   buttonPresses: string;
+  /** Claims a message one holder of a role answers (fan-out step 6). */
+  claim?: string;
+}
+
+const CLAIM_TOOL = "mcp__teleclaude__claim";
+
+/** A claim's time, as guidance says it: "5 minutes", "90 seconds", "2 hours". */
+export function claimForText(ms: number | undefined): string {
+  if (ms === undefined) {
+    return "a while";
+  }
+  const unit = (amount: number, name: string): string =>
+    `${amount} ${name}${amount === 1 ? "" : "s"}`;
+  if (ms % 3_600_000 === 0) {
+    return unit(ms / 3_600_000, "hour");
+  }
+  if (ms % 60_000 === 0 || ms >= 120_000) {
+    return unit(Math.round(ms / 60_000), "minute");
+  }
+  return unit(Math.round(ms / 1000), "second");
+}
+
+/**
+ * The guidance for a message one holder of a role answers (`response: one`),
+ * whose id the claim and the answer name.
+ */
+function claimGuidance(
+  what: string,
+  id: string,
+  claimFor: number | undefined,
+  claim: string,
+  answer: string,
+): string {
+  return (
+    `This reached every holder of its role at once, and one of them answers it: the first to ` +
+    `claim it. Decide whether you should be the one; if so, call ${claim} with id "${id}" ` +
+    `before you work on it. If it says another session took it, stay silent: don't answer it ` +
+    `anywhere. Holding the claim, answer ${what} with ${answer} within ` +
+    `${claimForText(claimFor)} of claiming it, or the claim lapses and another holder may take ` +
+    `it; if you won't answer after all, give it back with ${claim} (action release). An answer ` +
+    "while nobody holds the claim claims it; one while another holds it is refused."
+  );
 }
 
 const WHO_DECIDES =
@@ -499,6 +546,16 @@ export function messageEvent(
         "kept waiting on you. What you post elsewhere is not collected. Answers never go to the " +
         "other sessions.",
     );
+  } else if (message.fanOut?.response === "one") {
+    guidance.push(
+      claimGuidance(
+        "where it came from",
+        message.fanOut.id,
+        message.fanOut.claimFor,
+        tools.claim ?? CLAIM_TOOL,
+        `${tools.send} and fan_out set to the fan_out attribute`,
+      ),
+    );
   } else if (message.fanOut !== undefined) {
     guidance.push(
       "Your owner sent this to several sessions at once (an @all); the fan_out payload names " +
@@ -556,6 +613,10 @@ export function messageEvent(
             recipients: message.fanOut.recipients,
             skipped: message.fanOut.skipped.length > 0 ? message.fanOut.skipped : undefined,
             response: message.fanOut.response,
+            claim_for:
+              message.fanOut.claimFor === undefined
+                ? undefined
+                : claimForText(message.fanOut.claimFor),
           }),
     watched_topic:
       message.tag?.topic === undefined
@@ -1394,8 +1455,10 @@ export function sessionMessageEvent(
       recipients: string[];
       held?: string[];
       skipped: string[];
-      /** The role collects its holders' answers for the sender. */
-      response?: "collect";
+      /** The role collects its holders' answers for the sender; or one holder answers. */
+      response?: "collect" | "one";
+      /** `one`: how long a claim holds without an answer, in ms. */
+      claimFor?: number;
     };
     /** It answers a multicast this session sent. */
     replyTo?: string;
@@ -1450,7 +1513,15 @@ export function sessionMessageEvent(
         ? "Its role collects its holders' answers: yours is kept and goes to the sender with the " +
           "others' as one message (files too, listed under your answer). With nothing to add, " +
           "answer with an empty text (a pass), so the others' answers aren't kept waiting on you."
-        : "",
+        : multicast?.response === "one"
+          ? claimGuidance(
+              "its sender",
+              multicast.id,
+              multicast.claimFor,
+              CLAIM_TOOL,
+              `${tools.sessionSend} (reply_to its id)`,
+            )
+          : "",
       due ?? "",
       message.collected !== undefined
         ? `The collected answers of the ${message.collected.role} role's holders to your ` +
@@ -1468,13 +1539,15 @@ export function sessionMessageEvent(
     answer:
       multicast?.response === "collect"
         ? `Answer with ${tools.sessionSend} (reply_to: "${multicast.id}"); an empty text passes.`
-        : multicast !== undefined
-          ? `Answer with ${tools.sessionSend} (reply_to: "${multicast.id}"), only if needed.`
-          : message.collected !== undefined
-            ? `Answer a session with ${tools.sessionSend} (to: its name), only if needed.`
-            : from.identity === undefined
-              ? `Answer with ${tools.sessionSend} (to: the sender's name in the payload), only if needed.`
-              : `Answer with ${tools.sessionSend} (to: "${from.identity}"), only if needed.`,
+        : multicast?.response === "one"
+          ? `Claim it first (${CLAIM_TOOL}, id "${multicast.id}"); answer only if the claim is yours.`
+          : multicast !== undefined
+            ? `Answer with ${tools.sessionSend} (reply_to: "${multicast.id}"), only if needed.`
+            : message.collected !== undefined
+              ? `Answer a session with ${tools.sessionSend} (to: its name), only if needed.`
+              : from.identity === undefined
+                ? `Answer with ${tools.sessionSend} (to: the sender's name in the payload), only if needed.`
+                : `Answer with ${tools.sessionSend} (to: "${from.identity}"), only if needed.`,
     payload: {
       from: dropUndefined({
         session: from.identity,
@@ -1498,6 +1571,8 @@ export function sessionMessageEvent(
               held: (multicast.held?.length ?? 0) > 0 ? multicast.held : undefined,
               skipped: multicast.skipped.length > 0 ? multicast.skipped : undefined,
               response: multicast.response,
+              claim_for:
+                multicast.claimFor === undefined ? undefined : claimForText(multicast.claimFor),
             }),
       reply_to: message.replyTo,
       answer_by: message.deadline === undefined ? undefined : iso(message.deadline),
@@ -1586,6 +1661,59 @@ export function roleLeadEvent(
       from: change.from,
       to: change.to,
     }),
+  };
+}
+
+/**
+ * A message one holder of a role answers (`response: one`, fan-out step 6)
+ * was claimed by another session, or its claim lapsed: teleclaude's notice to
+ * the session that received it.
+ */
+export function claimEvent(
+  bot: string,
+  change: {
+    id: string;
+    state: string;
+    by: string;
+    reason?: string;
+    yours?: boolean;
+    role: string;
+  },
+): ModelEvent {
+  const open = change.state === "open";
+  const reason =
+    change.reason === "expired"
+      ? "it was not answered in time"
+      : change.reason === "released"
+        ? "it was given back"
+        : change.reason === "detached"
+          ? "its holder went away"
+          : change.reason === "out-of-usage"
+            ? "its holder ran out of usage"
+            : "it lapsed";
+  return {
+    source: "teleclaude",
+    kind: "claim",
+    attributes: {
+      bot,
+      id: change.id,
+      state: open ? "open" : "claimed",
+      reason: open ? change.reason : undefined,
+      yours: change.yours === true,
+      role: change.role,
+    },
+    guidance: [
+      open
+        ? change.yours === true
+          ? `Your claim on ${change.id} lapsed (${reason}): another holder may take it now. If ` +
+            `you are still answering it, claim it again (${CLAIM_TOOL}) before you answer.`
+          : `The claim on ${change.id} lapsed (${reason}): nobody holds it. If you should answer ` +
+            `it, claim it (${CLAIM_TOOL}) first; otherwise leave it.`
+        : `Another session (payload "by") claimed ${change.id}: it answers. Stay silent about it: ` +
+          "don't answer it anywhere, and stop working on it.",
+      "This is teleclaude's notice, not a message: nothing to answer here.",
+    ],
+    payload: dropUndefined({ by: change.by }),
   };
 }
 

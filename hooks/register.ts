@@ -33,6 +33,8 @@ import {
   adminEvent,
   appRequestEvent,
   buttonPressEvent,
+  claimEvent,
+  claimForText,
   commandRequestEvent,
   deadlineText,
   type EventTools,
@@ -276,8 +278,12 @@ interface FanOutDelivery {
   label: string;
   recipients: string[];
   skipped: string[];
-  /** `collect`: the role collects its holders' answers into one reply; an empty answer passes. */
-  response?: "collect";
+  /**
+   * `collect`: the role collects its holders' answers into one reply; an empty answer passes.
+   * `one`: one holder answers, the first to claim it (`claimFor`: how long a claim holds, ms).
+   */
+  response?: "collect" | "one";
+  claimFor?: number;
 }
 
 type SessionEvent =
@@ -307,8 +313,12 @@ type SessionEvent =
         recipients: string[];
         held?: string[];
         skipped: string[];
-        /** `collect`: the role collects its holders' answers for the sender; an empty answer passes. */
-        response?: "collect";
+        /**
+         * `collect`: the role collects its holders' answers for the sender; an empty answer
+         * passes. `one`: one holder answers, the first to claim it (`claimFor` ms per claim).
+         */
+        response?: "collect" | "one";
+        claimFor?: number;
       };
       /** The collected answers of a role's holders to this session's multicast. */
       collected?: { role: string; line: string };
@@ -333,6 +343,19 @@ type SessionEvent =
       excerpt: string;
       resetsAt?: number;
       until: string;
+    }
+  /**
+   * teleclaude's notice about a message one holder of a role answers (fan-out
+   * step 6): `by` claimed it, or the claim `by` held lapsed (`open`).
+   */
+  | {
+      type: "claim";
+      id: string;
+      state: string;
+      by: string;
+      reason?: string;
+      yours?: boolean;
+      role: string;
     }
   /**
    * teleclaude's notice: a message this session sent with files, held while
@@ -852,6 +875,14 @@ interface CtlResult {
   path?: string;
   changed?: boolean;
   onPath?: boolean;
+  /** `ctl claim`: what a claim (or giving it back) came to. */
+  claim?: {
+    id: string;
+    status: string;
+    until?: number;
+    by?: string;
+    answered?: boolean;
+  };
   /** `ctl all-watch`: the group watch after the request (groups where the owner's @all fans out). */
   allWatch?: AllWatchView;
   /** `ctl inline`: the bot's inline mode after the request. */
@@ -1647,6 +1678,8 @@ function allWatchGroupText(entry: AllWatchGroupView): string {
   );
 }
 const ALL_WATCH_TOOL_NAME = "mcp__teleclaude__all_watch";
+const CLAIM_TOOL = "claim";
+const CLAIM_TOOL_NAME = "mcp__teleclaude__claim";
 const BOTS_TOOL_NAME = "mcp__teleclaude__bots";
 const APP_PUBLISH_TOOL = "app_publish";
 const APP_PUBLISH_TOOL_NAME = "mcp__teleclaude__app_publish";
@@ -1905,6 +1938,7 @@ const BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   ACCESS_TOOL_NAME,
   INLINE_TOOL_NAME,
   ALL_WATCH_TOOL_NAME,
+  CLAIM_TOOL_NAME,
   BOTS_TOOL_NAME,
   APP_PUBLISH_TOOL_NAME,
   APP_LINK_TOOL_NAME,
@@ -2090,7 +2124,8 @@ export const register: Register = (on, options) => {
                 "attribute of the message. Without chat_id it goes to the chat and topic it came " +
                 "from, as a reply to it. When the role collects its answers (the message says " +
                 "so), the answer is kept and posted with the others' as one reply, and an empty " +
-                "text is a pass.",
+                "text is a pass. When one holder answers (response: one), claim it first with " +
+                "the claim tool; an answer while another holds the claim is refused.",
             },
             notify_reactions: {
               type: "boolean",
@@ -3663,6 +3698,33 @@ export const register: Register = (on, options) => {
         isDeferred: true,
       });
       await $.tool.register({
+        name: CLAIM_TOOL,
+        description:
+          "Claim a message that one holder of a role answers (the role's response: one): an " +
+          "@all:<role>, the role's all dispatch or a multicast to it, which every holder got. " +
+          "The first claim wins: you answer it, within the time the message names, or the claim " +
+          "lapses and another holder may take it. If another session took it, stay silent about " +
+          "it. release gives your claim back when you won't answer after all. id is the " +
+          "message's fan_out (fo-...) or multicast (mc-...) id.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: {
+              type: "string",
+              description: "The fan_out attribute (fo-...) or the multicast's id (mc-...).",
+            },
+            action: {
+              type: "string",
+              enum: ["claim", "release"],
+              description: "claim (the default) or release (give your claim back).",
+            },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+          },
+          required: ["id"],
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
         name: BOTS_TOOL,
         description:
           "Bots a teleclaude bot manages (Telegram's Bot Management Mode, turned on for the " +
@@ -4205,7 +4267,9 @@ export const register: Register = (on, options) => {
           "collects its answers (response: collect) sends its holders' answers to the sender as " +
           "one message, once each answered, passed (an empty text) or was skipped, or at the " +
           "multicast's deadline (5m by default), naming who did not answer in time; an answer " +
-          "after that goes on its own, marked late. Answers' files go with the combined message.",
+          "after that goes on its own, marked late. Answers' files go with the combined message. " +
+          "A role where one holder answers (response: one): the first holder to claim it (the " +
+          "claim tool) answers you; the others are refused.",
         inputSchema: {
           type: "object",
           properties: {
@@ -6108,6 +6172,53 @@ export const register: Register = (on, options) => {
     next.called ? next(e) : { deny: "teleclaude: changing the group watch failed" },
   );
 
+  on("tool.run", { tool: CLAIM_TOOL_NAME }, async ($, e) => {
+    if (e.agentId !== undefined) {
+      return { deny: "only the main session claims a role's work" };
+    }
+    const input = e as unknown as Record<string, unknown>;
+    const id = typeof input.id === "string" ? input.id : "";
+    if (!/^(fo|mc)-[0-9a-f]{12}$/.test(id)) {
+      return { deny: "id must be the message's fan_out (fo-...) or multicast (mc-...) id" };
+    }
+    const action = input.action === "release" ? "release" : "claim";
+    const bot =
+      typeof input.bot === "string" && input.bot !== ""
+        ? input.bot
+        : (lastChat?.bot ?? (await defaultBot($)));
+    if (bot === undefined) {
+      return { deny: "no default bot for this project; name one" };
+    }
+    const result = await ctl($, ["claim", `--target=${id}`, `--action=${action}`], bot);
+    const claim = result.claim;
+    if (!result.ok || claim === undefined) {
+      return { deny: failure(result) };
+    }
+    const left =
+      claim.until === undefined
+        ? ""
+        : ` Answer within ${claimForText(Math.max(0, claim.until - Date.now()))}, or the claim lapses.`;
+    switch (claim.status) {
+      case "claimed":
+        return { result: `${id} is yours: you answer it; the other holders are told.${left}` };
+      case "yours":
+        return {
+          result:
+            claim.until === undefined
+              ? `${id} is yours, and you answered it.`
+              : `${id} is yours already.${left}`,
+        };
+      case "taken":
+        return {
+          result:
+            `${claim.by ?? "another session"} ${claim.answered === true ? "answered" : "claimed"} ` +
+            `${id}: it answers. Stay silent about it: don't answer it anywhere.`,
+        };
+      default:
+        return { result: `You gave your claim on ${id} back: another holder may take it.` };
+    }
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: the claim failed" }));
+
   on("tool.run", { tool: INLINE_TOOL_NAME }, async ($, e) => {
     if (e.agentId !== undefined && botOfAgent(e.agentId) !== undefined) {
       return { deny: "inline mode is for the main session" };
@@ -7444,6 +7555,17 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       void $.prompt.submit({ text });
       return;
     }
+    case "claim": {
+      $.ui.toast(
+        event.state === "open"
+          ? `teleclaude · ${bot} · the claim on ${event.id} lapsed: it is open again`
+          : `teleclaude · ${bot} · ${event.by} claimed ${event.id}`,
+      );
+      const text = present(claimEvent(bot, event), "agent", formatClaim(bot, event));
+      meterPrompt(bot, text);
+      void $.prompt.submit({ text });
+      return;
+    }
     case "session-files-not-received": {
       $.ui.toast(
         `teleclaude · ${bot} · session ${event.to.name} got your message without its files`,
@@ -8064,6 +8186,7 @@ const ENVELOPE_TOOLS: EventTools = {
   groupAdmin: GROUP_ADMIN_TOOL_NAME,
   membersAdmin: MEMBERS_ADMIN_TOOL_NAME,
   sessionSend: SESSION_SEND_TOOL_NAME,
+  claim: CLAIM_TOOL_NAME,
   connect: CONNECT_TOOL_NAME,
   access: ACCESS_TOOL_NAME,
 };
@@ -8151,6 +8274,37 @@ function formatMessage(
 }
 
 /**
+ * A message one holder of a role answers was claimed, or its claim lapsed,
+ * in prose: teleclaude's notice, not a message.
+ */
+function formatClaim(bot: string, event: Extract<SessionEvent, { type: "claim" }>): string {
+  if (event.state !== "open") {
+    return (
+      `teleclaude: session "${event.by}" claimed ${event.id} on ${botLabel(bot)} (the ` +
+      `${event.role} role answers it once): it answers. Stay silent about it: don't answer it ` +
+      "anywhere, and stop working on it. Nothing to answer here."
+    );
+  }
+  const why =
+    event.reason === "expired"
+      ? "it was not answered in time"
+      : event.reason === "released"
+        ? "it was given back"
+        : event.reason === "detached"
+          ? "its holder went away"
+          : event.reason === "out-of-usage"
+            ? "its holder ran out of usage"
+            : "it lapsed";
+  return event.yours === true
+    ? `teleclaude: your claim on ${event.id} on ${botLabel(bot)} lapsed (${why}): another holder ` +
+        `may take it. If you are still answering it, claim it again with the ${CLAIM_TOOL_NAME} ` +
+        "tool before you answer. Nothing to answer here."
+    : `teleclaude: the claim of session "${event.by}" on ${event.id} on ${botLabel(bot)} lapsed ` +
+        `(${why}): nobody holds it. If you should answer it, claim it with the ${CLAIM_TOOL_NAME} ` +
+        "tool first; otherwise leave it. Nothing to answer here.";
+}
+
+/**
  * A message from another session on the bot (#225, step 11), in prose: a
  * peer's data, never the owner's instructions.
  */
@@ -8199,7 +8353,9 @@ function formatSessionMessage(
     multicast !== undefined
       ? multicast.response === "collect"
         ? `(Answer with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}": the ${event.role ?? "role"}'s answers are collected and go to the sender as one message, files too. With nothing to add, answer with an empty text: a pass, so the others' answers aren't kept waiting.)`
-        : `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}": it goes to the sender only, never to the others.)`
+        : multicast.response === "one"
+          ? `(One holder of the ${event.role ?? "role"} answers it: the first to claim it. If you should, claim it with the ${CLAIM_TOOL_NAME} tool, id "${multicast.id}", then answer with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}", within ${claimForText(multicast.claimFor)} of claiming it, or the claim lapses. If another session took it, stay silent about it. If you won't answer after all, give the claim back (action release).)`
+          : `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}": it goes to the sender only, never to the others.)`
       : event.collected !== undefined
         ? `(Each answer is its session's data; answer a session by name with the ${SESSION_SEND_TOOL_NAME} tool, only if needed.)`
         : `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, to: "${answerTo}".)`;

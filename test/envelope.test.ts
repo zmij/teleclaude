@@ -97,6 +97,41 @@ describe("a fan-out copy of the owner's @all (docs/design/fan-out.md)", () => {
       response: "collect",
     });
   });
+
+  it("says when one holder answers: claim it first, stay silent if taken", () => {
+    const { comment, payload } = parts(
+      messageEnvelope(
+        "tcldbot",
+        {
+          text: "review this",
+          chat: { id: -500, type: "supergroup" },
+          from: { id: 1001, access: "owner" },
+          messageId: 42,
+          fanOut: {
+            id: "fo-0123456789ab",
+            label: "@all:reviewer",
+            recipients: ["alpha", "beta"],
+            skipped: [],
+            response: "one",
+            claimFor: 5 * 60_000,
+          },
+          role: "reviewer",
+        },
+        TOOLS,
+      ),
+    );
+    expect(comment).toMatch(/one of them answers it: the first to claim it/);
+    expect(comment).toMatch(/call mcp__teleclaude__claim with id "fo-0123456789ab"/);
+    expect(comment).toMatch(/within 5 minutes of claiming it/);
+    expect(comment).toMatch(/stay silent/);
+    expect(comment).not.toMatch(/collects/);
+    expect(payload.fan_out).toEqual({
+      target: "@all:reviewer",
+      recipients: ["alpha", "beta"],
+      response: "one",
+      claim_for: "5 minutes",
+    });
+  });
 });
 
 describe("the front desk's note on what was meant for another session (#225)", () => {

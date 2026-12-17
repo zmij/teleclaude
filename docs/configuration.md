@@ -215,7 +215,11 @@ telegram:
         prefer: [capability=xcode, "mode=headless|interactive"] # optional: what they should have (shown in status, not told)
       critic:
         dispatch: all
-        response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers) or collect (one combined reply); default each
+        response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers), collect (one combined reply) or one (the first holder to claim it answers); default each
+      triager:
+        dispatch: all
+        response: one
+        claim: 10m # optional, response: one only: how long a claim holds without an answer (90s, 10m, 1h; 1s to 24h); default 5m
       reviewer:
         dispatch: pick
         pick: # dispatch: pick only: where the holder is chosen: deterministic (a program you write) or triage (a model: instructions, and model, as a triage route)
@@ -246,8 +250,10 @@ dispatch gives every holder, your `@all:<role>` naming it alone, and a multicast
 and posts one combined reply where the message came from (for a multicast, the sender gets one
 message, by the multicast's deadline: five minutes unless its sender gives one), each answer
 under its session's name, with a last line counting who answered
-([Routing: collected answers](routing.md#collected-answers)). `one` (one holder answers, by a
-claim) is designed, not built: it is refused.
+([Routing: collected answers](routing.md#collected-answers)). `one`: one holder answers, the
+first to claim it; the others are told who took it and their answers are refused. A claim holds
+for the role's `claim:` (five minutes unless set) without an answer, then lapses and any holder
+may claim it again ([Routing: one holder answers](routing.md#one-holder-answers)).
 
 `require:` and `prefer:` say what a role's holders must, or should, have: conditions on their
 [facts](routing.md#session-facts) and capabilities, `key=value` with `key` one of `os`, `arch`,

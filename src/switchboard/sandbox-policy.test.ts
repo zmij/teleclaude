@@ -90,6 +90,7 @@ describe("the sandbox policy", () => {
     "lead",
     "role-pick-answer",
     "command-answer",
+    "claim",
     "auth-challenge",
     "auth-prove",
     "auth-remote",
@@ -101,6 +102,7 @@ describe("the sandbox policy", () => {
     const ctx = context({ frontDesk: true }, null);
     expect(verdict({ type: "command-answer" }, ctx).ok).toBe(true);
     expect(verdict({ type: "role-pick-answer" }, ctx).ok).toBe(true);
+    expect(verdict({ type: "claim" }, ctx).ok).toBe(true);
   });
 
   it("gives no roles, but the front desk on a profile that hosts it", () => {

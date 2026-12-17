@@ -187,6 +187,9 @@ const RULES: { [K in Request["type"]]: Rule } = {
             : "a sandbox session holds no roles",
         ),
   lead: refuse("a sandbox session leads no roles"),
+  // A claim is a role holder's (the one response policy); the switchboard checks it holds one.
+  claim: (request: Request, context) =>
+    context.profile.frontDesk ? { ok: true, request } : no("a sandbox session holds no roles"),
   "role-pick-answer": (request: Request, context) =>
     context.profile.frontDesk ? { ok: true, request } : no("a sandbox session picks no roles"),
   "command-answer": (request: Request, context) =>

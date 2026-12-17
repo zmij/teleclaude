@@ -72,7 +72,8 @@ A role's `dispatch` says how a message for the role picks among the sessions hol
   today ([choosing the front desk](multi-session.md#choosing-the-front-desk)), generalized.
   `/frontdesk` stays as the shortcut for `/role lead front-desk`.
 - **`all`:** every holder gets each message, like watches fanning out today. How they answer
-  (each, or one combined reply) is the role's response policy ([Fan-out](fan-out.md)).
+  (each, one combined reply, or one holder through a claim) is the role's response policy
+  ([Fan-out](fan-out.md)).
 - **`first-available`:** the first holder that is attached and within its limits.
 - **`round-robin`:** holders that are attached and within their limits, in turn.
 - **`pick`:** a chooser reads the work and names which holder gets it; the role's `pick:` says

@@ -393,9 +393,12 @@ export interface MulticastDelivery {
   /**
    * `collect`: it went to one role whose answers are collected
    * (docs/design/fan-out.md, Response policies): the sender gets one combined
-   * answer; an empty answer is a pass.
+   * answer; an empty answer is a pass. `one`: one holder answers, the first
+   * to claim it (`claim`), within `claimFor` ms of its claim.
    */
-  response?: "collect";
+  response?: "collect" | "one";
+  /** `response: one`: how long a claim holds without an answer, in ms. */
+  claimFor?: number;
 }
 
 /**
@@ -480,9 +483,13 @@ export interface FanOutDelivery {
   /**
    * `collect`: it reached one role whose answers are collected
    * (docs/design/fan-out.md, Response policies): answers with `fanOut` are
-   * kept and posted as one combined reply; an empty answer is a pass.
+   * kept and posted as one combined reply; an empty answer is a pass. `one`:
+   * one holder answers, the first to claim it (`claim`), within `claimFor` ms
+   * of its claim.
    */
-  response?: "collect";
+  response?: "collect" | "one";
+  /** `response: one`: how long a claim holds without an answer, in ms. */
+  claimFor?: number;
 }
 
 /**
@@ -575,6 +582,23 @@ export type SessionEvent =
       excerpt: string;
       resetsAt?: number;
       until: string;
+    }
+  /**
+   * teleclaude's notice about a message under the `one` response policy that
+   * this session received (docs/design/fan-out.md, step 6): `id` is its
+   * fan-out (`fo-…`) or multicast (`mc-…`). `claimed`: `by` took it, the
+   * others stay silent. `open`: the claim `by` held lapsed (`reason`), and any
+   * holder may claim it again; `yours` marks the session whose claim it was.
+   */
+  | {
+      type: "claim";
+      id: string;
+      state: "claimed" | "open";
+      by: string;
+      reason?: ClaimLapse;
+      yours?: boolean;
+      /** The role whose policy it is. */
+      role: string;
     }
   /**
    * teleclaude's notice to a session that sent another one files with a
@@ -1057,6 +1081,13 @@ type RequestKind =
        */
       deadline?: number;
     }
+  /**
+   * Claim a message under the `one` response policy (docs/design/fan-out.md,
+   * step 6), or give the claim back (`release`): `target` is its fan-out
+   * (`fo-…`) or multicast (`mc-…`) id. Only a session it went to; the first
+   * claim wins.
+   */
+  | { id: number; type: "claim"; sessionId: string; target: string; action: ClaimAction }
   /** A hand-off's files (`handOff` from a session-message), for an attached session. */
   | { id: number; type: "hand-off"; sessionId: string; handOff: string }
   /** A chunk of a hand-off's file (by its index), for a session on another host. */
@@ -2284,6 +2315,8 @@ export type ErrorCode =
   | "inline-failed"
   /** The group watch could not be changed (the store refused it). */
   | "all-watch-failed"
+  /** A claim was refused: no such message under the `one` policy, or not this session's. */
+  | "claim-failed"
   /** A widget action was refused (invalid layout or data, unknown widget) or failed. */
   | "widget-failed"
   /** The permission relay could not ask the owner. */
@@ -2543,6 +2576,26 @@ export interface BotSettings {
   inlineQueryPlaceholder?: string;
 }
 
+export const CLAIM_ACTIONS = ["claim", "release"] as const;
+export type ClaimAction = (typeof CLAIM_ACTIONS)[number];
+
+/** Why a claim lapsed: no answer in time, given back, or its holder went away or out of usage. */
+export type ClaimLapse = "expired" | "released" | "detached" | "out-of-usage";
+
+/**
+ * A claim request's outcome: `claimed` (this session holds it until `until`,
+ * ms since epoch, unless it answers), `yours` (already held; `until` absent
+ * once answered), `taken` (`by` holds it, `answered` or not: stay silent),
+ * `released` (given back).
+ */
+export interface ClaimOutcome {
+  id: string;
+  status: "claimed" | "yours" | "taken" | "released";
+  until?: number;
+  by?: string;
+  answered?: boolean;
+}
+
 export const ALL_WATCH_ACTIONS = ["list", "add", "remove"] as const;
 export type AllWatchAction = (typeof ALL_WATCH_ACTIONS)[number];
 
@@ -2747,6 +2800,7 @@ export type Response =
       bots?: BotsOutcome;
       inline?: InlineState;
       allWatch?: AllWatchReport;
+      claim?: ClaimOutcome;
       runtimeSettings?: SettingsReport;
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
@@ -3422,6 +3476,19 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(files !== undefined && { files }),
         ...(deadline !== undefined && { deadline }),
       };
+    }
+    case "claim": {
+      const { target, action } = record;
+      if (typeof target !== "string" || (!FAN_OUT_ID.test(target) && !MULTICAST_ID.test(target))) {
+        throw new ProtocolError(
+          "target must be a fan-out id (fo-0123456789ab) or a multicast id (mc-0123456789ab)",
+        );
+      }
+      const act = action ?? "claim";
+      if (typeof act !== "string" || !(CLAIM_ACTIONS as readonly string[]).includes(act)) {
+        throw new ProtocolError(`action must be one of ${CLAIM_ACTIONS.join(", ")}`);
+      }
+      return { id, type, sessionId, target, action: act as ClaimAction };
     }
     case "hand-off": {
       const handOff = record.handOff;

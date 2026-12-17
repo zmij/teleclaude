@@ -65,9 +65,18 @@ export interface RoleTools {
   deny: string[];
 }
 
-/** A role's response policy (`one`, with a claim, is designed, not built). */
-export type RoleResponse = "each" | "collect";
-export const ROLE_RESPONSES: readonly RoleResponse[] = ["each", "collect"];
+/** A role's response policy (docs/design/fan-out.md, Response policies). */
+export type RoleResponse = "each" | "collect" | "one";
+export const ROLE_RESPONSES: readonly RoleResponse[] = ["each", "collect", "one"];
+
+/**
+ * How long a claim under `response: one` holds without an answer, when the
+ * role sets no `claim:`: five minutes, as a collected multicast's deadline.
+ */
+export const DEFAULT_CLAIM_MS = 5 * 60 * 1000;
+/** The shortest and longest `claim:` (as a multicast's deadline: 1s to a day). */
+export const MIN_CLAIM_MS = 1000;
+export const MAX_CLAIM_MS = 24 * 60 * 60 * 1000;
 
 /** One role in the bot config's `roles:`. */
 export interface RoleDefinition {
@@ -81,10 +90,16 @@ export interface RoleDefinition {
   prefer?: FilterCondition[];
   /**
    * How its holders answer what reaches all of them (its `all` dispatch,
-   * `@all:<role>`, a multicast to it): `each` (unset) or `collect`, the
-   * switchboard gathering their answers into one (docs/design/fan-out.md).
+   * `@all:<role>`, a multicast to it): `each` (unset), `collect`, the
+   * switchboard gathering their answers into one, or `one`, one holder
+   * answering through a claim (docs/design/fan-out.md).
    */
   response?: RoleResponse;
+  /**
+   * `response: one` only: how long a claim holds without an answer, in ms
+   * (`claim:`); unset: {@link DEFAULT_CLAIM_MS}.
+   */
+  claim?: number;
   /** Unset: the bot's `offline:`. */
   offline?: RoleOffline;
   /** `dispatch: pick` only: where the holder is chosen; unset: misconfigured (routed as first-available). */

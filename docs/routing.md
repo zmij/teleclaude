@@ -179,7 +179,8 @@ changes who gets the work.
   - `all`: every holder gets a copy (messages and watch events; a request that needs one answer,
     such as a widget request, an app request, a welcome or a guard request, goes to the first).
     With `response: collect`, their answers to a message come as one reply
-    ([collected answers](#collected-answers)).
+    ([collected answers](#collected-answers)); with `response: one`, one of them answers, the
+    first to claim it ([one holder answers](#one-holder-answers)).
   - `first-available`: the first holder (in the order they attached) with usage left.
   - `round-robin`: the holders with usage left take turns.
   - `pick`: the role's `pick:` says where the holder is chosen among those with usage left:
@@ -489,7 +490,8 @@ at once ([design](design/fan-out.md)):
   text asks for them elsewhere. They are ordinary messages from the bot, never fanned out again.
   The switchboard keeps each fan-out once, in its store, for the bot's retention, so answers find
   their way back after a restart too. `@all:<role>` naming one role with `response: collect`
-  gets one combined reply instead ([collected answers](#collected-answers)).
+  gets one combined reply instead ([collected answers](#collected-answers)), and one with
+  `response: one` one answer ([one holder answers](#one-holder-answers)).
 
 ### The group watch
 
@@ -576,6 +578,37 @@ every holder (two or more), your `@all:<role>` naming it alone, and a multicast 
   `each`: there is no one role whose policy applies. A message an `all` role gives one holder only,
   or that was kept and released later, is answered as usual.
 
+### One holder answers
+
+A role with `response: one` ([configuration](configuration.md#roles)) has one of its holders
+answer what reaches all of them (the same messages as [collected answers](#collected-answers)):
+the first to claim it ([design](design/fan-out.md#response-policies)).
+
+```yaml
+roles:
+  triager:
+    dispatch: all
+    response: one
+    claim: 10m # how long a claim holds without an answer; 5m unless set
+```
+
+- Every holder gets the message, told that one of them answers and how long a claim holds. A
+  holder that should answer claims it with the `claim` tool (the message's `fan_out` or multicast
+  id), then answers as usual (`send` with `fan_out`, `session_send` with `reply_to`).
+- The first claim wins. The other holders are told who took it, and stay silent: an answer from
+  them is refused, nothing is posted. An answer while nobody holds the claim claims it.
+- The holder answers within the role's `claim:` time, or the claim **lapses**: every holder is
+  told, and any of them (the old holder too) may claim it again. It lapses at once when the
+  holder gives it back (`claim` with `release`), detaches or runs out of usage before answering.
+  Its first answer makes the claim final.
+- For your `@all:<role>`, the recipients line says "One of them answers: the first to claim it."
+  and shows who took it: "Claimed by beta.", then "Answered by beta.". The answer comes under its
+  session's name, as any `@all` answer. For a multicast, its sender's line says the role answers
+  one, and the answer comes from the holder.
+- If nobody claims it, nothing happens by itself.
+- Claims are kept in memory (a week, at most 1000). After a switchboard restart an answer goes as
+  under `each`, and `claim` says the message is unknown.
+
 ### Who wrote it
 
 With several sessions posting in your private chat, the switchboard starts each post a session makes
@@ -616,8 +649,6 @@ telegram:
 
 Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 
-- **Fan-out's `one` response policy:** one holder answers, by a claim
-  ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
 - **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.

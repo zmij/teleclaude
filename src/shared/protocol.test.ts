@@ -947,6 +947,32 @@ describe("all-watch requests", () => {
   });
 });
 
+describe("claim requests", () => {
+  const claim = (body: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "claim", sessionId: "s", ...body });
+
+  it("parses a claim on a fan-out or a multicast, and a release", () => {
+    expect(claim({ target: "fo-0123456789ab" })).toEqual({
+      id: 1,
+      type: "claim",
+      sessionId: "s",
+      target: "fo-0123456789ab",
+      action: "claim",
+    });
+    expect(claim({ target: "mc-0123456789ab", action: "release" })).toMatchObject({
+      action: "release",
+    });
+  });
+
+  it.each([
+    [{}, /target must be a fan-out id/],
+    [{ target: "fo-xyz" }, /target must be a fan-out id/],
+    [{ target: "fo-0123456789ab", action: "steal" }, /action must be one of claim, release/],
+  ])("refuses %j", (body, error) => {
+    expect(() => claim(body)).toThrow(error);
+  });
+});
+
 describe("runtime-settings requests", () => {
   const settings = (body: Record<string, unknown>) =>
     parseRequest({ id: 1, type: "runtime-settings", sessionId: "ctl", ...body });

@@ -444,6 +444,16 @@ contents, and the app always gets sandbox isolation and access within the sandbo
   caption is your text), or `session_send` with `files` and `reply_to`; they are listed under your
   entry and go with the combined answer. A collected multicast is finished at its deadline: an
   answer after that goes to the sender on its own, marked late.
+- A role can have **one** holder answer (`response: one`): then `fan_out` (or `multicast`) says
+  `response: one` and `claim_for` (how long a claim holds). Decide whether you should be the one
+  (the guidance and your role's instructions say how); if so, call `claim` with the id
+  (`fo-…` or `mc-…`) before you work on it, then answer as usual within that time. If `claim`
+  says another session took it, or a `claim` notice says so, stay silent: don't answer it
+  anywhere, and stop working on it (an answer would be refused anyway). If you won't answer
+  after all, give it back (`claim` with `action: release`). If your claim lapses (a `claim`
+  notice, `open`, `yours`), claim it again before answering, if it is still open. A notice that
+  a claim lapsed is not a request to take it: take it only if you should. An answer while nobody
+  holds the claim claims it.
 - Outside your own topic in the owner's chat (General, another session's topic), the switchboard
   starts your post with an italic line naming you and your model (_name · model reply_), so the
   owner sees who wrote it: don't sign your posts or open them with your own name.
