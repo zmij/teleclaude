@@ -90,6 +90,7 @@ import {
   type RunnerStatus,
   type SandboxHealth,
   type SandboxRunnerAction,
+  type SenderAccess,
   type SenderRef,
   type SendMediaRequest,
   type SendOutcome,
@@ -140,6 +141,7 @@ import {
   roleFitKey,
   roleFitText,
 } from "../shared/session-filter.js";
+import { treatmentOf, type WorkAttribution } from "../shared/session-trust.js";
 import type { SettingsReport } from "../shared/settings.js";
 import {
   groupId,
@@ -259,6 +261,7 @@ import { type FormRunnerLink, linkKey, type QueryLink, SpawnQueries } from "./sp
 import type { SwitchboardTelemetry } from "./telemetry.js";
 import { Transfers } from "./transfers.js";
 import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
+import { workStartOf } from "./work-attribution.js";
 
 /** Which stored messages a history or history-count request asks for. */
 export interface HistoryLookup {
@@ -615,6 +618,12 @@ export interface SwitchboardServerOptions {
   /** The owner's private chat: attachment notices go here, and sends default to it. */
   ownerChatId: number;
   /**
+   * A person's access to the bot now, for the attribution of a session's work
+   * (docs/design/multi-session.md#trust-between-sessions); unset: what the
+   * delivered event says.
+   */
+  accessOf?: (userId: number) => SenderAccess;
+  /**
    * The owner's-chat topic a runner session (`runner`) talks in, named after
    * it: created on first use; undefined when the owner's chat has no topics.
    */
@@ -867,10 +876,23 @@ export interface SessionRecorder {
   resumable(sessionId: string, identity?: string): boolean;
   /** Records an identity's runtime settings (JSON), kept until it detaches on purpose. */
   saveSettings(identity: string, settings: string): void;
-  /** Records what the session under an identity made (`chat:message`, `poll:<id>`), for routing. */
-  noteMade?(identity: string, keys: readonly string[]): void;
+  /**
+   * Records what the session under an identity made (`chat:message`, `poll:<id>`), for
+   * routing; `repliesTo`: the identity of the session it was working for, where replies go.
+   */
+  noteMade?(identity: string, keys: readonly string[], at?: number, repliesTo?: string): void;
   /** The identity that made a message or poll, if recorded. */
   madeBy?(key: string): string | undefined;
+  /** The identity a reply to a message goes to: the one it was made for, else its maker. */
+  repliesTo?(key: string): string | undefined;
+  /** Records whom a spawn is for, by its id (docs/design/multi-session.md#trust-between-sessions). */
+  noteSpawn?(spawn: string, attribution: WorkAttribution): void;
+  /** Whom a spawn is for, and the identity of the session it started once known. */
+  spawnWork?(spawn: string): { attribution: WorkAttribution; identity?: string } | undefined;
+  /** The identity of the session a spawn started, the first time one presents its id. */
+  claimSpawn?(spawn: string, identity: string): void;
+  /** Drops spawns' records. */
+  forgetSpawns?(spawns: readonly string[]): void;
   settings(identity: string): string | undefined;
   /** The identity the owner last made the front desk (`/frontdesk`), while that choice stands. */
   frontDeskChoice?(): string | undefined;
@@ -1019,6 +1041,8 @@ const MAX_RUNNER_DRAFTS = 64;
 const MAX_RUNNER_BUTTONS = 256;
 /** Messages, polls and the like remembered with the session that made them (origin routing). */
 const MAX_CREATED = 1024;
+/** The sessions whose current work is remembered (see #work); the oldest go first. */
+const MAX_WORK = 1024;
 /** Events every attached session hears of, not only the front desk. */
 const BROADCAST_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "polling-stopped",
@@ -1550,6 +1574,21 @@ export class SwitchboardServer {
     string,
     Map<string, { messageId: number | undefined; at: number; posted: boolean }>
   >();
+  /**
+   * What each session works on now, by harness session id
+   * (docs/design/multi-session.md#trust-between-sessions): whom its latest
+   * work was started by, and the session it came from when it was a session
+   * message (replies to its posts go there).
+   */
+  readonly #work = new Map<string, { attribution: WorkAttribution; requester?: string }>();
+  /**
+   * Whom each spawn is for, by the spawn id this switchboard issued, while no
+   * store keeps it (the store's `spawn_work` does): `identity` is the session
+   * it started, once one presented the id.
+   */
+  readonly #spawnWork = new Map<string, { attribution: WorkAttribution; identity?: string }>();
+  /** The session a post was made for (`<chat>:<message>` → identity), while no store keeps it. */
+  readonly #madeFor = new Map<string, string>();
   /** The attribution line of each attributed post (`<chat>:<message>`), so an edit keeps it. */
   readonly #attributed = new Map<string, string>();
   /**
@@ -1725,7 +1764,12 @@ export class SwitchboardServer {
     string,
     {
       connection: ConnectionId;
-      settle: (answer: { started?: Omit<SpawnResult, "runner">; error?: string }) => void;
+      /** `refused`: the runner itself answered that it started nothing. */
+      settle: (answer: {
+        started?: Omit<SpawnResult, "runner">;
+        error?: string;
+        refused?: true;
+      }) => void;
     }
   >();
   /** The channel between extensions' switchboard parts and their runner parts. */
@@ -4662,6 +4706,152 @@ export class SwitchboardServer {
     );
   }
 
+  /** The session an event goes to over a connection: its bridge's or its runner's. */
+  #sessionOfConnection(connection: ConnectionId): string | undefined {
+    return this.#attachments.registration(connection)?.sessionId ?? this.#runnerSession(connection);
+  }
+
+  /**
+   * Notes what an event delivered to a session does to its work (see #work):
+   * the latest event that starts work says whom it works for
+   * (docs/design/multi-session.md#trust-between-sessions).
+   */
+  #noteWork(connection: ConnectionId, event: RoutedEvent): void {
+    let start: ReturnType<typeof workStartOf>;
+    try {
+      start = workStartOf(event, {
+        ownerId: this.#options.ownerChatId,
+        ...(this.#options.accessOf !== undefined && { accessOf: this.#options.accessOf }),
+        isCreator: (userId) => this.#options.sandboxes?.creators.has(userId) === true,
+      });
+    } catch (error) {
+      // Whom it works for is unknown now (never an earlier person's): delivered all the same.
+      this.#log(`attributing a ${event.type} event failed: ${(error as Error).message}`);
+      start = { start: { kind: "unknown" } };
+    }
+    if (start === undefined) {
+      return;
+    }
+    const sessionId = this.#sessionOfConnection(connection);
+    if (sessionId === undefined) {
+      return;
+    }
+    // An answer to the session's own message leaves where replies to its posts go.
+    const requester =
+      start.keepRequester === true ? this.#work.get(sessionId)?.requester : start.requester;
+    this.#setWork(sessionId, start.start, requester);
+  }
+
+  /** Records whom a session's current work is for (see #work). */
+  #setWork(sessionId: string, attribution: WorkAttribution, requester?: string): void {
+    this.#work.delete(sessionId);
+    this.#work.set(sessionId, { attribution, ...(requester !== undefined && { requester }) });
+    while (this.#work.size > MAX_WORK) {
+      const oldest = this.#work.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#work.delete(oldest);
+    }
+  }
+
+  /**
+   * Records whom a spawn is for (docs/design/multi-session.md#trust-between-sessions),
+   * under the id issued for it: the spawned session presents the id when it
+   * attaches, and its work starts with this.
+   */
+  #noteSpawnWork(spawnId: string, attribution: WorkAttribution): void {
+    const store = this.#options.sessions;
+    if (store?.noteSpawn !== undefined) {
+      try {
+        store.noteSpawn(spawnId, attribution);
+        return;
+      } catch (error) {
+        this.#log(`recording whom a spawn is for failed: ${(error as Error).message}`);
+      }
+    }
+    this.#spawnWork.set(spawnId, { attribution });
+  }
+
+  /** Drops spawns' records: discarded by their runner, or never started. */
+  #forgetSpawnWork(spawnIds: readonly string[]): void {
+    for (const spawnId of spawnIds) {
+      this.#spawnWork.delete(spawnId);
+    }
+    try {
+      this.#options.sessions?.forgetSpawns?.(spawnIds);
+    } catch (error) {
+      this.#log(`dropping spawns' records failed: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * A session presenting a spawn id on attach: when the id is one this
+   * switchboard issued and nothing has started the session's work yet, its
+   * work starts with whom the spawn is for. The id is only a key: an unknown
+   * one changes nothing.
+   */
+  #takeSpawnWork(sessionId: string, spawnId: string, identity: string | undefined): void {
+    let found: { attribution: WorkAttribution; identity?: string } | undefined;
+    try {
+      found = this.#options.sessions?.spawnWork?.(spawnId);
+      if (found !== undefined && identity !== undefined && found.identity === undefined) {
+        this.#options.sessions?.claimSpawn?.(spawnId, identity);
+      }
+    } catch (error) {
+      this.#log(`reading whom a spawn is for failed: ${(error as Error).message}`);
+    }
+    if (found === undefined) {
+      found = this.#spawnWork.get(spawnId);
+      if (found !== undefined && identity !== undefined && found.identity === undefined) {
+        found.identity = identity;
+      }
+    }
+    if (found === undefined || this.#work.has(sessionId)) {
+      return;
+    }
+    this.#setWork(sessionId, found.attribution);
+  }
+
+  /**
+   * What a session message a session sends carries about it: whom its
+   * current work is for (unknown when nothing delivered started it) and the
+   * roles it holds now. Never the sending session's own word.
+   */
+  #senderStamp(sessionId: string): { attribution: WorkAttribution; senderRoles: string[] } {
+    return {
+      attribution: this.#work.get(sessionId)?.attribution ?? { kind: "unknown" },
+      senderRoles: this.#heldBy(sessionId),
+    };
+  }
+
+  /**
+   * A session message as its recipient takes it: instructions or data, by
+   * the recipient's roles' `instructions-from` and the sender's roles and
+   * attribution it carries. One from before attributions (held over an
+   * upgrade) is left as it is: data.
+   */
+  #treated(
+    connection: ConnectionId,
+    event: Extract<RoutedEvent, { type: "session-message" }>,
+  ): Extract<RoutedEvent, { type: "session-message" }> {
+    const { treatment: _treatment, trust: _trust, ...rest } = event;
+    if (event.attribution === undefined) {
+      return rest;
+    }
+    const sessionId = this.#sessionOfConnection(connection);
+    const recipientRoles = sessionId === undefined ? [] : this.#heldBy(sessionId);
+    const treated = treatmentOf(
+      recipientRoles,
+      event.senderRoles ?? [],
+      event.attribution,
+      this.#rolesConfig,
+    );
+    return treated.treatment === "instructions"
+      ? { ...rest, treatment: "instructions", trust: treated.trust }
+      : { ...rest, treatment: "data" };
+  }
+
   /** Notes where a message was handed to a session (see #deliveredTo). */
   #noteDelivered(connection: ConnectionId, event: RoutedEvent): void {
     const messages =
@@ -5147,7 +5337,16 @@ export class SwitchboardServer {
     if (message.replyTo === undefined || message.ephemeral !== undefined) {
       return undefined;
     }
-    return this.#madeByTarget(createdKey(message.chat.id, message.replyTo));
+    const key = createdKey(message.chat.id, message.replyTo);
+    // Posted while working on another session's message: the reply goes to that session.
+    let madeFor: string | undefined;
+    try {
+      madeFor = this.#options.sessions?.repliesTo?.(key);
+    } catch (error) {
+      this.#log(`reading where replies to ${key} go failed: ${(error as Error).message}`);
+    }
+    madeFor ??= this.#madeFor.get(key);
+    return madeFor !== undefined ? this.#identityTarget(madeFor) : this.#madeByTarget(key);
   }
 
   /**
@@ -5434,12 +5633,19 @@ export class SwitchboardServer {
     }
   }
 
-  /** Remembers which session made a message or poll, for origin and reply routing. */
+  /**
+   * Remembers which session made a message or poll, for origin and reply
+   * routing, and the session it was working for when that was a session
+   * message's sender: replies to it go there
+   * (docs/design/multi-session.md#trust-between-sessions).
+   */
   #noteCreated(sessionId: string, keys: string[]): void {
     const identity = this.#identities.get(sessionId)?.id;
+    const requester = this.#work.get(sessionId)?.requester;
+    const madeFor = requester !== undefined && requester !== identity ? requester : undefined;
     if (identity !== undefined && keys.length > 0) {
       try {
-        this.#options.sessions?.noteMade?.(identity, keys);
+        this.#options.sessions?.noteMade?.(identity, keys, undefined, madeFor);
       } catch (error) {
         this.#log(`recording what session ${sessionId} made failed: ${(error as Error).message}`);
       }
@@ -5447,6 +5653,17 @@ export class SwitchboardServer {
     for (const key of keys) {
       this.#created.delete(key);
       this.#created.set(key, sessionId);
+      this.#madeFor.delete(key);
+      if (madeFor !== undefined) {
+        this.#madeFor.set(key, madeFor);
+      }
+    }
+    while (this.#madeFor.size > MAX_CREATED) {
+      const oldest = this.#madeFor.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#madeFor.delete(oldest);
     }
     while (this.#created.size > MAX_CREATED) {
       const oldest = this.#created.keys().next().value;
@@ -7564,6 +7781,10 @@ export class SwitchboardServer {
           this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
         }
+        if (request.spawn !== undefined) {
+          // A session a spawn started: its work is for whom the spawn is, until something else starts it.
+          this.#takeSpawnWork(sessionId, request.spawn, identity?.id);
+        }
         // Its roles (docs/design/roles.md): the plugin's copy wins over the stored one.
         const roles = this.#rolesAtAttach(request, identity?.id);
         if (roles.set === undefined) {
@@ -7715,6 +7936,10 @@ export class SwitchboardServer {
           ...(request.models !== undefined && { models: request.models }),
         });
         this.#checkRunnerCommands();
+        if (request.endedSpawns !== undefined) {
+          // Spawns its runner discarded: whom they were for goes with them.
+          this.#forgetSpawnWork(request.endedSpawns);
+        }
         if (threadId !== undefined) {
           this.#setTopicStatus(threadId, wrapName, "online");
         }
@@ -7937,6 +8162,7 @@ export class SwitchboardServer {
         pending.settle({
           ...(request.started !== undefined && { started: request.started }),
           ...(request.error !== undefined && { error: request.error }),
+          ...(request.started === undefined && { refused: true }),
         });
         this.#write(connection, { type: "response", id, ok: true });
         return;
@@ -8029,6 +8255,12 @@ export class SwitchboardServer {
         if (target !== undefined) {
           try {
             forgotten = this.#options.sessions?.forgetIdentity(target) ?? false;
+            // Whom the spawn that started it was for goes with it (the store's went above).
+            for (const [spawnId, spawn] of this.#spawnWork) {
+              if (spawn.identity === target) {
+                this.#spawnWork.delete(spawnId);
+              }
+            }
           } catch (error) {
             this.#log(`forgetting a session identity failed: ${(error as Error).message}`);
             this.#respond(connection, id, "forget-failed", "could not forget the identity");
@@ -9993,7 +10225,13 @@ export class SwitchboardServer {
     }
     const self = this.#identities.get(sessionId);
     const via = `${self?.name ?? this.#sessionName(sessionId, this.#attachments.attachedSession(sessionId))}, for the owner,`;
-    const result = await this.#carrySpawn(chosen, request.spec, via);
+    // The spawned session works for whom the asking session works for now.
+    const result = await this.#carrySpawn(
+      chosen,
+      request.spec,
+      via,
+      this.#senderStamp(sessionId).attribution,
+    );
     if (!result.ok) {
       this.#respond(connection, id, "spawn-failed", result.reason);
       return;
@@ -10013,7 +10251,7 @@ export class SwitchboardServer {
     if (!chosen.ok) {
       return chosen;
     }
-    return this.#carrySpawn(chosen.runner, spec, "the owner");
+    return this.#carrySpawn(chosen.runner, spec, "the owner", this.#ownerWork());
   }
 
   #ownerSpawnRunner(
@@ -10042,6 +10280,11 @@ export class SwitchboardServer {
           ? "no runner runs on this bot: only a runner (teleclaude) spawns sessions"
           : `more than one runner runs (${runners.map((runner) => runner.name).join(", ")}); send /spawn in the topic of the session whose runner should start it`,
     };
+  }
+
+  /** The owner's own work: /spawn and the spawn form are theirs only. */
+  #ownerWork(): WorkAttribution {
+    return { kind: "person", id: this.#options.ownerChatId, access: "owner" };
   }
 
   /** Who a connection is, for the channel's peers: its proven user and host, and owner or not. */
@@ -10166,7 +10409,7 @@ export class SwitchboardServer {
     if (chosen === undefined) {
       return { ok: false, reason: "that runner is not attached any more", gone: true };
     }
-    return this.#carrySpawn(chosen, spec, "the owner");
+    return this.#carrySpawn(chosen, spec, "the owner", this.#ownerWork());
   }
 
   /** This host's name: runners on it are on "this machine" in the spawn form. */
@@ -10196,7 +10439,7 @@ export class SwitchboardServer {
    * Carries a spawn to the runner chosen for it and waits for its answer. A
    * spawn is the owner's act (docs/design/spawning.md), whether they asked
    * with /spawn or a session asked for them: `via` only names who carried it,
-   * for the log.
+   * for the log. `attribution` is whom the spawned session's work is for.
    */
   async #carrySpawn(
     target: {
@@ -10207,6 +10450,7 @@ export class SwitchboardServer {
     },
     spec: SpawnSpec,
     via: string,
+    attribution: WorkAttribution,
   ): Promise<{ ok: true; spawn: SpawnResult } | { ok: false; reason: string }> {
     // An older runner's parser drops a model and refuses an extension's folder: neither goes to it.
     if (needsSpawnProtocol(spec) && (target.spawnProtocol ?? 1) < SPAWN_EXTENDED_PROTOCOL) {
@@ -10240,9 +10484,13 @@ export class SwitchboardServer {
       this.#options.spawnAnswerMs ??
       (folder.kind === "extension" ? SPAWN_EXTENSION_ANSWER_MS : SPAWN_ANSWER_MS);
     const spawnId = `s${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+    // The spawn's own id, the key to whom it is for: recorded before the runner can start it.
+    const workId = `w${randomUUID().replaceAll("-", "")}`;
+    this.#noteSpawnWork(workId, attribution);
     const answer = await new Promise<{
       started?: Omit<SpawnResult, "runner">;
       error?: string;
+      refused?: true;
     }>((resolve) => {
       const timer = setTimeout(() => {
         if (this.#spawnRequests.delete(spawnId)) {
@@ -10262,9 +10510,20 @@ export class SwitchboardServer {
       });
       this.#write(target.connection, {
         type: "event",
-        event: { type: "spawn", request: spawnId, spec, deadline: Date.now() + waitMs },
+        event: {
+          type: "spawn",
+          request: spawnId,
+          spec,
+          deadline: Date.now() + waitMs,
+          spawnId: workId,
+        },
       });
     });
+    if (answer.started === undefined && answer.refused === true) {
+      // The runner started nothing: no session will present its id. (One that didn't answer in
+      // time may still start it: its record stays until the runner says it discarded it.)
+      this.#forgetSpawnWork([workId]);
+    }
     if (answer.started === undefined) {
       return { ok: false, reason: answer.error ?? "the runner started nothing" };
     }
@@ -10342,12 +10601,17 @@ export class SwitchboardServer {
     if (handOff === null) {
       return;
     }
+    // It answers the target when the target waits for this session's answer: then it
+    // doesn't change what the target works on (docs/design/multi-session.md#trust-between-sessions).
+    const answers = this.#unanswered.waiting(sessionId, found.target);
     const event: SessionEvent = {
       type: "session-message",
       from: this.#peerSender(sessionId, connection),
       text: request.text,
       sentAt: Date.now(),
       ...handOff,
+      ...this.#senderStamp(sessionId),
+      ...(answers && { answers: true }),
     };
     const outcome = this.#deliverToPeer(connection, id, found.target, event, request.hold, fail);
     if (outcome === undefined) {
@@ -10846,6 +11110,7 @@ export class SwitchboardServer {
       );
       result.line += ` The ${role} role collects its answers: you get them as one message${deadline === undefined ? "" : ", at the deadline at the latest"}.`;
     }
+    const stamp = this.#senderStamp(sessionId);
     const eventFor = (
       recipient: FanOutCandidate,
     ): Extract<SessionEvent, { type: "session-message" }> => ({
@@ -10854,6 +11119,7 @@ export class SwitchboardServer {
       text: request.text,
       sentAt,
       ...handOff,
+      ...stamp,
       multicast: {
         id: multicastId,
         target,
@@ -10985,7 +11251,9 @@ export class SwitchboardServer {
       text: request.text,
       sentAt: Date.now(),
       ...handOff,
+      ...this.#senderStamp(sessionId),
       replyTo,
+      answers: true,
       ...(late && { late: true }),
     };
     this.#deliverToPeer(
@@ -11970,6 +12238,10 @@ export class SwitchboardServer {
 
   #write(connection: ConnectionId, message: ServerMessage): void {
     if (message.type === "event") {
+      if (message.event.type === "session-message") {
+        message = { ...message, event: this.#treated(connection, message.event) };
+      }
+      this.#noteWork(connection, message.event);
       this.#noteDelivered(connection, message.event);
       this.#options.telemetry?.sessionEvent(message.event.type, true);
       message = { ...message, event: this.#withRoleInstructions(connection, message.event) };

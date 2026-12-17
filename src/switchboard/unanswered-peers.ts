@@ -85,6 +85,14 @@ export class UnansweredPeers {
     }
   }
 
+  /**
+   * Whether `fromSessionId` has a message from `to` it has not answered yet
+   * (sent within the TTL): what it sends `to` now answers it.
+   */
+  waiting(fromSessionId: string, to: { sessionId?: string; identity?: string }): boolean {
+    return this.#fresh(fromSessionId, Date.now()).some((message) => same(message.sender, to));
+  }
+
   /** Takes the messages `recipientSessionId` has not answered (sent within the TTL). */
   take(recipientSessionId: string, now: number): UnansweredMessage[] {
     const list = this.#fresh(recipientSessionId, now);

@@ -14,6 +14,7 @@ import {
   MAX_FOLDER_SPEC,
   plainAbsolute,
   SPAWN_EXTENSION,
+  SPAWN_ID,
   SPAWN_LIFETIMES,
   SPAWN_MODEL,
   SPAWN_NAME,
@@ -56,6 +57,11 @@ export interface SpawnRecord {
   provider?: "anthropic" | "codex";
   /** When it was spawned (ISO). */
   at: string;
+  /**
+   * The switchboard's id for the spawn (SpawnEvent.spawnId): the session is
+   * started with it, revived ones too, and presents it on attach.
+   */
+  spawnId?: string;
 }
 
 export interface SpawnFiles {
@@ -126,8 +132,20 @@ export function spawnRecordsOf(value: unknown): SpawnRecord[] {
     }
     const raw = item as Record<string, unknown>;
     // Records of 0.1.195 also carry `by` (the session that asked): ignored.
-    const { name, cwd, lifetime, roles, plans, created, at, extension, label, model, provider } =
-      raw;
+    const {
+      name,
+      cwd,
+      lifetime,
+      roles,
+      plans,
+      created,
+      at,
+      extension,
+      label,
+      model,
+      provider,
+      spawnId,
+    } = raw;
     if (
       typeof name !== "string" ||
       !SPAWN_NAME.test(name) ||
@@ -153,6 +171,7 @@ export function spawnRecordsOf(value: unknown): SpawnRecord[] {
       ...(typeof label === "string" && label.length <= 200 && { label }),
       ...(typeof model === "string" && SPAWN_MODEL.test(model) && { model }),
       ...((provider === "anthropic" || provider === "codex") && { provider }),
+      ...(typeof spawnId === "string" && SPAWN_ID.test(spawnId) && { spawnId }),
     });
   }
   return records;

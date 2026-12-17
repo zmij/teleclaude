@@ -207,7 +207,7 @@ export class GithubWatch {
       return "ignored";
     }
     this.#delivered.set(watch.repo, this.#now());
-    await this.#emit(event);
+    await this.#emit({ ...event, via: "webhook" });
     return "routed";
   }
 
@@ -347,7 +347,7 @@ export class GithubWatch {
           });
         }
         for (const event of outcome.events) {
-          await this.#emit(event);
+          await this.#emit({ ...event, via: "poll" });
         }
         return true;
       }

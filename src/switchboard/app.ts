@@ -4383,14 +4383,20 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       {
         keys: ["roles"],
         apply: async (next, current) => {
-          // Live while no role goes and the others change only who may edit settings and their App.
+          // Live while no role goes and the others change only who may edit settings, their
+          // App and whose messages they take as instructions (read per message).
           const before = current.roles ?? DEFAULT_ROLES;
           const after = next.roles ?? DEFAULT_ROLES;
           const core = (role: RoleDefinition | undefined) => {
             if (role === undefined) {
               return undefined;
             }
-            const { settings: _settings, githubApp: _app, ...rest } = role;
+            const {
+              settings: _settings,
+              githubApp: _app,
+              instructionsFrom: _instructionsFrom,
+              ...rest
+            } = role;
             return rest;
           };
           const live =
@@ -4404,7 +4410,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             return {
               applied: [],
               restart: [
-                "roles (a role removed, or changed beyond its settings and github-app, or the default role or the bot-wide instructions)",
+                "roles (a role removed, or changed beyond its settings, github-app and instructions-from, or the default role or the bot-wide instructions)",
               ],
             };
           }
@@ -6279,6 +6285,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       unsubscribe: (chatId, messageId) => store.unsubscribeReactions(chatId, messageId),
     },
     ownerChatId: bot.ownerId,
+    accessOf,
     fanOuts: store.fanOuts,
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,

@@ -152,13 +152,15 @@ roles:
     tools: { allow: [Read], deny: ["Bash(git push:*)"] }
     settings: true # its holders may use the extensions' settings tools (the settings API)
     github-app: designer-bot # its holders' GitHub tokens are this App's
+    instructions-from: # whose session messages its holders take as instructions (others: data)
+      - { role: dev, people: [owner, creator] }
   front-desk: # built in; dispatch, offline, instructions and tools may be tuned
     dispatch: one-active
 ```
 
 ### Settings rights and GitHub Apps
 
-Two keys make a role carry rights that are the owner's word, so they are deterministic (never a
+Three keys make a role carry rights that are the owner's word, so they are deterministic (never a
 role instruction):
 
 - **`settings: true`:** only sessions holding such a role may use the settings API the core gives
@@ -170,8 +172,13 @@ role instruction):
   session's tokens as its roles' App, in the order it holds them (the first installed on the
   repository), else the bot's default App; the answer says which and why
   ([GitHub tokens](../github-tokens.md#which-app)). There is no per-session place for an App.
+- **`instructions-from:`** says whose session messages its holders take as instructions: holders
+  of a role, working for people of an access level or started by a non-human trigger; every other
+  session message is data. The switchboard decides it per message, from whom the sender's work is
+  for as it delivered it and the roles the sender holds
+  ([Trust between sessions](multi-session.md#trust-between-sessions)).
 
-A reload takes changes to these two keys, and new roles, at once; other changes to `roles:` need
+A reload takes changes to these three keys, and new roles, at once; other changes to `roles:` need
 a restart.
 
 ### Instructions and tools

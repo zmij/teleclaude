@@ -95,6 +95,7 @@ import {
 } from "./routes.js";
 import { parseSandboxes, type SandboxesConfig } from "./sandboxes.js";
 import { parseFilter } from "./session-filter.js";
+import { type InstructionsFromEntry, PEOPLE_ACCESS, TRIGGER_KINDS } from "./session-trust.js";
 import {
   coveredByUsers,
   DEFAULT_RELAY_COMMAND,
@@ -4723,6 +4724,7 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
         "response",
         "settings",
         "github-app",
+        "instructions-from",
       ],
       at,
     );
@@ -4793,6 +4795,10 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
         `${at}.github-app must name one of the bot's GitHub Apps (extensions.github.apps)`,
       );
     }
+    const instructionsFrom = parseInstructionsFrom(
+      fields["instructions-from"],
+      `${at}.instructions-from`,
+    );
     defined.set(name, {
       dispatch: dispatch as RoleDispatch,
       ...(require !== undefined && { require }),
@@ -4804,6 +4810,17 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
       ...(tools !== undefined && { tools }),
       ...(settings === true && { settings: true }),
       ...(typeof githubApp === "string" && { githubApp: githubApp.trim() }),
+      ...(instructionsFrom !== undefined && { instructionsFrom }),
+    });
+  }
+  // Each instructions-from entry names a role the bot defines (or generic: a sender holding none).
+  for (const [name, role] of defined) {
+    role.instructionsFrom?.forEach((entry, index) => {
+      if (entry.role !== GENERIC_ROLE && !defined.has(entry.role)) {
+        throw new ConfigError(
+          `${where}.${name}.instructions-from[${index}].role: ${entry.role} is not a defined role (generic, ${[...defined.keys()].join(", ")})`,
+        );
+      }
     });
   }
   const fallback = map.default ?? GENERIC_ROLE;
@@ -4847,6 +4864,68 @@ function parseInstructionsSource(
     );
   }
   return { text: text.trim() };
+}
+
+/**
+ * A role's `instructions-from:` (docs/design/multi-session.md#trust-between-sessions):
+ * a list of `{ role, people?, triggered-by? }`. `people` are access levels
+ * (owner, creator, dm, group, stranger), `triggered-by` non-human trigger
+ * kinds; the roles are checked once every role is read.
+ */
+function parseInstructionsFrom(value: unknown, where: string): InstructionsFromEntry[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new ConfigError(
+      `${where} must be a list of { role, people, triggered-by } entries (whose messages its holders take as instructions)`,
+    );
+  }
+  return value.map((item, index) => {
+    const at = `${where}[${index}]`;
+    const map = expectMap(item, at);
+    // Refused even where unknown keys are only warned of: a misspelt `people` left out
+    // would trust any person.
+    const keys = ["role", "people", "triggered-by"];
+    for (const key of Object.keys(map)) {
+      if (!keys.includes(key)) {
+        throw new ConfigError(`${at}: unknown key "${key}" (expected: ${keys.join(", ")})`);
+      }
+    }
+    const role = map.role;
+    if (typeof role !== "string" || !ROLE_NAME.test(role.trim())) {
+      throw new ConfigError(`${at}.role is required: the role the sending session holds`);
+    }
+    const list = <T extends string>(
+      key: string,
+      known: readonly T[],
+      what: string,
+    ): T[] | undefined => {
+      const given = map[key];
+      if (given === undefined || given === null) {
+        return undefined;
+      }
+      const items = Array.isArray(given) ? given : [given];
+      if (items.length === 0) {
+        throw new ConfigError(`${at}.${key} must list at least one ${what} (${known.join(", ")})`);
+      }
+      return items.map((entry, position) => {
+        if (typeof entry !== "string" || !(known as readonly string[]).includes(entry.trim())) {
+          throw new ConfigError(
+            `${at}.${key}[${position}]: ${JSON.stringify(entry)} is not ${what === "access level" ? "an" : "a"} ${what} (${known.join(", ")})`,
+          );
+        }
+        return entry.trim() as T;
+      });
+    };
+    const people = list("people", PEOPLE_ACCESS, "access level");
+    const triggeredBy = list("triggered-by", TRIGGER_KINDS, "trigger kind");
+    return {
+      role: role.trim(),
+      ...(people !== undefined && { people }),
+      ...(triggeredBy !== undefined && { triggeredBy }),
+    };
+  });
 }
 
 /** A role's `tools:` (#255): `allow` and `deny`, lists of permission rules. */

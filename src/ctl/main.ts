@@ -223,7 +223,7 @@ import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSwitchboard } from "../shared/restart.js";
 import { parseRoleList } from "../shared/roles.js";
 import { collectFacts, factLines, factsSummary } from "../shared/session-facts.js";
-import { parseSpawnSpec } from "../shared/spawn.js";
+import { parseSpawnSpec, SPAWN_ID, SPAWN_ID_ENV } from "../shared/spawn.js";
 import { parseStickersAction } from "../shared/stickers.js";
 import {
   connectToBot,
@@ -410,6 +410,12 @@ function sandboxCreator(value: string | undefined): { creator?: number } {
     throw new Error("TELECLAUDE_CREATOR must be the creator's Telegram user id");
   }
   return { creator };
+}
+
+/** A spawned session's spawn id (TELECLAUDE_SPAWN); a malformed one is left out, not fatal. */
+function spawnOf(value: string | undefined): { spawn?: string } {
+  const spawn = value?.trim();
+  return spawn !== undefined && SPAWN_ID.test(spawn) ? { spawn } : {};
 }
 
 function keepUntil(value: string | undefined): KeepUntil {
@@ -614,6 +620,8 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         features: [...SESSION_FEATURES],
         // A sandbox session's creator, as its runner named it (docs/design/sandboxes.md).
         ...sandboxCreator(process.env.TELECLAUDE_CREATOR),
+        // The spawn that started it, as its runner named it: a key to the switchboard's record.
+        ...spawnOf(process.env[SPAWN_ID_ENV]),
       };
     case "session-model":
       if (values.model === undefined || values.model === "") {

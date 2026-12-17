@@ -116,7 +116,7 @@ describe("SessionStore", () => {
     attach("s1", "a", 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     check.close();
   });
 
@@ -235,7 +235,7 @@ describe("SessionStore", () => {
     expect(store.sessions.resumable("old")).toBe(true);
     expect(store.sessions.resumable("restarted", known?.id)).toBe(true);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     expect(
       check
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_settings'")
@@ -258,7 +258,51 @@ describe("SessionStore", () => {
     store.sessions.noteMade(id, ["1001:5"], 2000);
     expect(store.sessions.madeBy("1001:5")).toBe(id);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
+    check.close();
+  });
+
+  it("upgrades a schema 59 store: what a post was made for, where replies go, whom spawns are for", () => {
+    const id = attach("s1", "proj (s1)", 1000);
+    const requester = attach("s2", "proj (s2)", 1000);
+    store.sessions.noteMade(id, ["1001:5"], 2000);
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec(`
+      CREATE TABLE made_by_old (key TEXT PRIMARY KEY, identity TEXT NOT NULL, made_at INTEGER NOT NULL);
+      INSERT INTO made_by_old SELECT key, identity, made_at FROM made_by;
+      DROP TABLE made_by;
+      ALTER TABLE made_by_old RENAME TO made_by;
+      DROP TABLE spawn_work;
+      PRAGMA user_version = 59;
+    `);
+    db.close();
+
+    store = MessageStore.open(file);
+    // Kept as it was: a reply goes to the session that made it.
+    expect(store.sessions.madeBy("1001:5")).toBe(id);
+    expect(store.sessions.repliesTo("1001:5")).toBe(id);
+    // Made for another session: replies go there; origin stays the maker's.
+    store.sessions.noteMade(id, ["1001:6"], 3000, requester);
+    expect(store.sessions.madeBy("1001:6")).toBe(id);
+    expect(store.sessions.repliesTo("1001:6")).toBe(requester);
+    // Forgetting the session it was made for sends replies back to the maker.
+    store.sessions.forgetIdentity(requester);
+    expect(store.sessions.repliesTo("1001:6")).toBe(id);
+    // Whom a spawn is for, by its id; the session it started claims it once; it goes with it.
+    const owner = { kind: "person", id: 1001, access: "owner" } as const;
+    store.sessions.noteSpawn("w-spawn-one", owner, 4000);
+    expect(store.sessions.spawnWork("w-spawn-one")).toEqual({ attribution: owner });
+    store.sessions.claimSpawn("w-spawn-one", id);
+    store.sessions.claimSpawn("w-spawn-one", requester);
+    expect(store.sessions.spawnWork("w-spawn-one")).toEqual({ attribution: owner, identity: id });
+    store.sessions.noteSpawn("w-spawn-two", { kind: "trigger", trigger: "github-webhook" });
+    store.sessions.forgetSpawns(["w-spawn-two"]);
+    expect(store.sessions.spawnWork("w-spawn-two")).toBeUndefined();
+    store.sessions.forgetIdentity(id);
+    expect(store.sessions.spawnWork("w-spawn-one")).toBeUndefined();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     check.close();
   });
 
@@ -276,7 +320,7 @@ describe("SessionStore", () => {
     store.sessions.hold(id, '{"text":"hi"}', 2000);
     expect(store.sessions.takeHeld(id)).toEqual(['{"text":"hi"}']);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     check.close();
   });
 
@@ -314,7 +358,7 @@ describe("SessionStore", () => {
     store.sessions.renameIdentity(id, "named", 3000);
     expect(store.sessions.identity(id)?.named).toBe(true);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     check.close();
   });
 
@@ -354,7 +398,7 @@ describe("SessionStore", () => {
     store.sessions.setFrontDeskChoice(id, 2000);
     expect(store.sessions.frontDeskChoice()).toBe(id);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     check.close();
   });
 
@@ -400,7 +444,7 @@ describe("SessionStore", () => {
     expect(store.sessions.roles(silent)).toBeUndefined();
     expect(store.sessions.identity(capable)).toMatchObject({ name: "one" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     check.close();
   });
 
@@ -426,7 +470,7 @@ describe("SessionStore", () => {
     store.sessions.forgetIdentity(one);
     expect(store.sessions.roleLead("planner")).toBeUndefined();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     check.close();
   });
 
@@ -449,7 +493,7 @@ describe("SessionStore", () => {
     store.sessions.hold(one, "c", 1000);
     expect(store.sessions.heldCount("role:reviewer")).toBe(2);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     check.close();
   });
 
@@ -474,7 +518,7 @@ describe("SessionStore", () => {
     store.sessions.setFacts(one, { os: "darwin", via: "ssh" }, 3000);
     expect(store.sessions.facts(one)).toEqual({ os: "darwin", via: "ssh" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     expect(check.prepare("SELECT facts_at FROM session_identities WHERE id = ?").get(one)).toEqual({
       facts_at: 3000,
     });
@@ -505,7 +549,7 @@ describe("SessionStore", () => {
     store.sessions.forgetIdentity(one);
     expect(store.sessions.roleWarnings(one)).toEqual([]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     check.close();
   });
 
@@ -596,7 +640,7 @@ describe("SessionStore", () => {
       ],
     });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 59 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     expect(check.prepare("SELECT count(*) AS n FROM moved_messages").get()).toEqual({ n: 0 });
     check.close();
     // Settings already in the new names stay as they are.

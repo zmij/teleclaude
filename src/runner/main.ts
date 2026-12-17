@@ -54,6 +54,8 @@ import {
   type ProviderModels,
   parseSpawnSpec,
   type RunnerExtensionInfo,
+  SPAWN_ID,
+  SPAWN_ID_ENV,
   SPAWN_PROTOCOL,
   type SpawnLifetime,
 } from "../shared/spawn.js";
@@ -686,6 +688,11 @@ async function runRunner(run: RunArgs): Promise<number> {
   };
   // The spawns it keeps, in its own state: persistent ones come back when it starts again.
   let records = spawnRecordsOf(saved.spawns);
+  // The transient spawns of the previous run end now (see the revival below): the switchboard
+  // is told their ids on each link, and drops whom they were for.
+  const endedSpawns = records.flatMap((record) =>
+    record.lifetime !== "persistent" && record.spawnId !== undefined ? [record.spawnId] : [],
+  );
   const keepRecords = (): Promise<void> =>
     state.update({ spawns: records.length === 0 ? undefined : records });
   // A spawn's first message is the owner's words (they asked for the session), so it goes in as
@@ -720,7 +727,12 @@ async function runRunner(run: RunArgs): Promise<number> {
     const provider = record.provider ?? effective.provider ?? "anthropic";
     // Custody plans are Claude plans: a session on Codex models runs without them.
     const plans = provider === "codex" ? undefined : plansFor(custody, record.name, record.plans);
-    const env = await spawnEnv(provider, record.model);
+    const providerEnv = await spawnEnv(provider, record.model);
+    // Its spawn's id, presented when it attaches: the switchboard knows whom the spawn is for.
+    const env =
+      record.spawnId === undefined
+        ? providerEnv
+        : { ...providerEnv, [SPAWN_ID_ENV]: record.spawnId };
     await markBusy(record.name, record.cwd);
     const running = startSession(common, {
       name: record.name,
@@ -787,6 +799,8 @@ async function runRunner(run: RunArgs): Promise<number> {
           ...prepared.record,
           ...(plans !== undefined && { plans }),
           ...(provider !== own && { provider }),
+          ...(event.spawnId !== undefined &&
+            SPAWN_ID.test(event.spawnId) && { spawnId: event.spawnId }),
         };
         records.push(record);
         await keepRecords();
@@ -820,6 +834,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     sleep,
     signal: controller.signal,
     onSpawn: takeSpawn,
+    endedSpawns,
     ...(custodian !== undefined && {
       credentials: (plan: string) => claudeCredentials(plan, (request) => custodian.ask(request)),
       planProblem: (plan: string) => planProblem(plan, (request) => custodian.ask(request)),
@@ -1197,6 +1212,8 @@ interface SessionCommon {
   signal: AbortSignal;
   /** The spawn handler of the session a spawn request came to (by its name). */
   onSpawn(from: string): SpawnHandler;
+  /** The ids of the spawns discarded when the runner started, told on each link. */
+  endedSpawns: readonly string[];
   /** A custody plan's credentials for claude's environment, from the custodian. */
   credentials?: (plan: string) => Promise<Readonly<Record<string, Secret>>>;
   /** Why a custody plan can't be switched to now, from the custodian. */
@@ -1295,6 +1312,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onSpawnQuery: common.onSpawnQuery,
       busy: common.busy,
       onBusy: common.onBusy,
+      endedSpawns: common.endedSpawns,
       models: common.models,
     },
   );

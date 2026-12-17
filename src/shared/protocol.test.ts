@@ -215,6 +215,27 @@ describe("parseRequest", () => {
     }
   });
 
+  it("takes a spawn's id on attach and spawns ended in runner, checking their form", () => {
+    expect(
+      parseRequest({ id: 1, type: "attach", sessionId: "s", spawn: "w0123456789abcdef" }),
+    ).toEqual({ id: 1, type: "attach", sessionId: "s", spawn: "w0123456789abcdef" });
+    expect(() =>
+      parseRequest({ id: 1, type: "attach", sessionId: "s", spawn: "no; rm -rf" }),
+    ).toThrow(/spawn ids/);
+    expect(
+      parseRequest({
+        id: 1,
+        type: "runner",
+        sessionId: "s",
+        name: "n",
+        endedSpawns: ["w0123456789abcdef"],
+      }),
+    ).toMatchObject({ endedSpawns: ["w0123456789abcdef"] });
+    expect(() =>
+      parseRequest({ id: 1, type: "runner", sessionId: "s", name: "n", endedSpawns: "w01234567" }),
+    ).toThrow(/spawn ids/);
+  });
+
   it("accepts a re-attach flag on attach and checks its type", () => {
     expect(parseRequest({ id: 1, type: "attach", sessionId: "s", ifUnattached: true })).toEqual({
       id: 1,
