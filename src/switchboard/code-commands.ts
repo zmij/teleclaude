@@ -205,7 +205,7 @@ export interface CodeCommandsHost {
   /** Sticker operations (#163), when the switchboard has them. */
   stickers?: (
     action: Record<string, unknown>,
-    actor: { userId: number; owner: boolean },
+    actor: { userId: number; owner: boolean; by: string },
   ) => Promise<unknown>;
   /**
    * Shows a chat action ("choosing a sticker…") in the run's chat and thread
@@ -1588,6 +1588,7 @@ export class CodeCommands {
     const actor = {
       userId: invocation.user.id,
       owner: invocation.user.id === this.#deps.ownerId,
+      by: target.by,
     };
     const sent = await this.#replying(
       { ...where, threadId: thread as number | undefined },

@@ -643,6 +643,10 @@ export interface SentMessage {
   by: string;
   /** Set when sent ephemerally: `messageIds` are then ephemeral ids, seen only by this user. */
   ephemeralTo?: number | undefined;
+  /** The message it replies to, when Telegram linked the reply. */
+  replyTo?: number | undefined;
+  /** The file it carries, as Telegram returned it (one message only). */
+  media?: MediaInfo | undefined;
 }
 
 /** A change of one person's reaction, as Telegram reports it. */
@@ -963,21 +967,25 @@ export class MessageStore {
     this.#noteTopic(message, receivedAt);
     const media = mediaOf(message);
     if (media !== undefined) {
-      this.#insertMedia.run(
-        row,
-        media.kind,
-        media.fileId,
-        media.fileUniqueId,
-        media.mime ?? null,
-        media.size ?? null,
-        media.fileName ?? null,
-        media.width ?? null,
-        media.height ?? null,
-        media.duration ?? null,
-        media.emoji ?? null,
-      );
+      this.#saveMedia(row, media);
     }
     return row;
+  }
+
+  #saveMedia(row: number, media: MediaInfo): void {
+    this.#insertMedia.run(
+      row,
+      media.kind,
+      media.fileId,
+      media.fileUniqueId,
+      media.mime ?? null,
+      media.size ?? null,
+      media.fileName ?? null,
+      media.width ?? null,
+      media.height ?? null,
+      media.duration ?? null,
+      media.emoji ?? null,
+    );
   }
 
   /**
@@ -1252,7 +1260,7 @@ export class MessageStore {
   recordSent(sent: SentMessage, at = Date.now()): void {
     const ephemeral = sent.ephemeralTo !== undefined;
     for (const messageId of sent.messageIds) {
-      this.#insert.run(
+      const result = this.#insert.run(
         at,
         at,
         sent.chatId,
@@ -1267,7 +1275,7 @@ export class MessageStore {
         null,
         sent.threadId ?? null,
         null,
-        null,
+        sent.replyTo ?? null,
         null,
         ephemeral ? messageId : null,
         sent.ephemeralTo ?? null,
@@ -1275,6 +1283,9 @@ export class MessageStore {
       this.#db
         .prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()")
         .run(sent.by);
+      if (sent.media !== undefined) {
+        this.#saveMedia(Number(result.lastInsertRowid), sent.media);
+      }
     }
   }
 

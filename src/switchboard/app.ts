@@ -804,6 +804,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     ownerId: bot.ownerId,
     mediaFor: (chatId, messageId) => store.mediaFor(chatId, messageId),
     defaultChat: () => bot.ownerId,
+    recordSent,
     // Code commands' stickers and photos for inline answers (inline.sticker-stash: where they go).
     stash: { store: store.stickerStash, via: () => bot.inline?.stickerStash ?? "owner" },
   });
@@ -6280,7 +6281,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }),
     // The attached session acts for the owner; the server checked the chats it reaches.
     stickers: (action: StickersAction) =>
-      stickers.run(action, { userId: bot.ownerId, owner: true }),
+      stickers.run(action, { userId: bot.ownerId, owner: true, by: sessionBy() }),
     access: (ask) =>
       handleAccessRequest(
         {

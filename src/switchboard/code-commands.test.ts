@@ -393,7 +393,7 @@ describe("CodeCommands", () => {
       { kind: "pack", op: "send", name: "cats", position: 0, chatId: CHAT },
       { kind: "pack", op: "add", name: "cats", source: { messageId: 7, chatId: CHAT } },
     ]);
-    expect(stickerCalls[0]?.actor).toEqual({ userId: FRIEND, owner: false });
+    expect(stickerCalls[0]?.actor).toEqual({ userId: FRIEND, owner: false, by: "command /st" });
   });
 
   it("shows a chat action in the run's chat until it sends a message", async () => {
@@ -783,7 +783,7 @@ describe("CodeCommands", () => {
             threadId: 9,
             replyTo: 55,
           },
-          actor: { userId: OWNER, owner: true },
+          actor: { userId: OWNER, owner: true, by: "job cats" },
         },
       ]);
     });

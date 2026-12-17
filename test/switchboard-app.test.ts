@@ -2210,6 +2210,49 @@ describe("switchboard with Telegram, store and sessions", () => {
       expect(list.stickers?.summary).toMatch(/no sticker sets/);
     });
 
+    it("keeps a sticker the session sent from a pack in history, with its topic and reply", async () => {
+      await attachedSession("a");
+      const asked = { ...inGroup(OWNER, "@test_bot a cat?"), message_thread_id: 9 };
+      await telegram.receive({ ...asked, is_topic_message: true });
+      telegram.apiResults.set("getStickerSet", {
+        name: "cats_by_test_bot",
+        title: "Cats",
+        stickers: [{ file_id: "ST", file_unique_id: "SU", emoji: "🐈" }],
+      });
+      telegram.apiResults.set("sendSticker", {
+        message_id: 654,
+        message_thread_id: 9,
+        reply_to_message: { message_id: asked.message_id },
+        sticker: { file_id: "ST", file_unique_id: "SU", emoji: "🐈", width: 512, height: 512 },
+      });
+      await request({
+        type: "stickers",
+        sessionId: "a",
+        action: {
+          kind: "pack",
+          op: "send",
+          name: "cats",
+          position: 0,
+          chatId: GROUP,
+          threadId: 9,
+          replyTo: asked.message_id,
+        },
+      });
+      const reply = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: GROUP,
+        range: { kind: "last", count: 5 },
+      });
+      expect(reply.history?.messages.at(-1)).toMatchObject({
+        id: 654,
+        threadId: 9,
+        replyTo: asked.message_id,
+        fromBot: "session a",
+        media: { kind: "sticker", emoji: "🐈" },
+      });
+    });
+
     it("sends single files and albums from the session's paths", async () => {
       await attachedSession("a");
       const png = path.join(dir, "chart.png");
@@ -5524,14 +5567,16 @@ lines.on("line", async (line) => {
     const at = Date.parse("2026-12-17T16:07:20Z");
     let idle: number;
 
-    async function restartWithJob(now: number, jobs = true): Promise<void> {
+    const dueCall = `{ id: 1, call: "send", args: { text: "due " + inv.job.scheduled } }`;
+
+    async function restartWithJob(now: number, jobs = true, call = dueCall): Promise<void> {
       const jobDir = path.join(dir, "job");
       await mkdir(jobDir, { recursive: true });
       await writeFile(
         path.join(jobDir, "job.mjs"),
         `process.stdin.once("data", (line) => {
           const inv = JSON.parse(String(line));
-          console.log(JSON.stringify({ id: 1, call: "send", args: { text: "due " + inv.job.scheduled } }));
+          console.log(JSON.stringify(${call}));
           process.stdin.once("data", () => process.exit(0));
         });`,
       );
@@ -5587,6 +5632,44 @@ lines.on("line", async (line) => {
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(posts()).toHaveLength(1);
       expect(idle).toBe(0);
+    });
+
+    it("keeps a sticker a job sent from a pack in history, with its topic and reply", async () => {
+      telegram.apiResults.set("getStickerSet", {
+        name: "cats_by_test_bot",
+        title: "Cats",
+        stickers: [{ file_id: "ST", file_unique_id: "SU", emoji: "🐈" }],
+      });
+      telegram.apiResults.set("sendSticker", {
+        message_id: 777,
+        message_thread_id: 9,
+        reply_to_message: { message_id: 55 },
+        sticker: { file_id: "ST", file_unique_id: "SU", emoji: "🐈", width: 512, height: 512 },
+      });
+      await restartWithJob(
+        at,
+        true,
+        `{ id: 1, call: "stickers", args: { kind: "pack", op: "send", name: "cats", position: 0, reply: 55 } }`,
+      );
+      await vi.waitFor(
+        () => expect(telegram.uploadCalls.some((one) => one.method === "sendSticker")).toBe(true),
+        { timeout: 10_000 },
+      );
+      expect(telegram.uploadCalls.find((one) => one.method === "sendSticker")?.params).toEqual({
+        chat_id: GROUP,
+        sticker: "ST",
+        message_thread_id: 9,
+        reply_parameters: { message_id: 55, allow_sending_without_reply: true },
+      });
+      const history = () =>
+        store.history({ chatId: GROUP, range: { kind: "last", count: 5 }, limit: 5 }).messages;
+      await vi.waitFor(() => expect(history().at(-1)?.id).toBe(777));
+      expect(history().at(-1)).toMatchObject({
+        threadId: 9,
+        replyTo: 55,
+        fromBot: expect.stringContaining("hourly"),
+        media: { kind: "sticker", emoji: "🐈" },
+      });
     });
 
     it("exits on idle as before when there are no jobs", async () => {

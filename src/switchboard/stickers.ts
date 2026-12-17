@@ -44,8 +44,9 @@ import {
   sniff,
   trim,
 } from "./image.js";
-import type { MediaInfo } from "./media.js";
+import { type MediaInfo, mediaOf, type TgMedia } from "./media.js";
 import type { StashFormat, StickerSetStore, StickerStashStore } from "./sticker-store.js";
+import type { SentMessage } from "./store.js";
 import { checkReplyLink, type TelegramPort } from "./telegram.js";
 import {
   encodeVideoSticker,
@@ -67,6 +68,8 @@ const DEFAULT_EMOJI = ["🙂"];
 export interface StickerActor {
   userId: number;
   owner: boolean;
+  /** Who sends, for the audit trail: `session <label>`, `command /name`, a job. */
+  by?: string;
 }
 
 export interface StickerServiceOptions {
@@ -79,6 +82,8 @@ export interface StickerServiceOptions {
   mediaFor: (chatId: number, messageId: number) => MediaInfo | undefined;
   /** The chat a source or send means when it names none (the latest chat). */
   defaultChat: () => number;
+  /** Records a sticker the bot sent from a pack in the store, as its other messages. */
+  recordSent?: (sent: SentMessage) => void;
   /** Encodes video stickers; default ffmpeg on the PATH (tests pass a fake). */
   videoEncoder?: VideoEncoder;
   /** Code commands' stashed stickers, and how they get file ids (default upload). */
@@ -286,12 +291,25 @@ export class StickerService {
           ...(action.replyTo !== undefined && {
             reply_parameters: { message_id: action.replyTo, allow_sending_without_reply: true },
           }),
-        })) as { message_id?: number } | undefined;
+        })) as ({ message_id?: number } & TgMedia) | undefined;
         const messageId = sent?.message_id;
         let replyFallback: string | undefined;
         if (sent !== undefined) {
           checkReplyLink(sent, action.replyTo, (reason) => {
             replyFallback = reason;
+          });
+        }
+        if (messageId !== undefined) {
+          const media = sent === undefined ? undefined : mediaOf(sent);
+          this.#o.recordSent?.({
+            chatId,
+            threadId: action.threadId,
+            messageIds: [messageId],
+            text: "[file]",
+            by: actor.by ?? "switchboard",
+            ...(action.replyTo !== undefined &&
+              replyFallback === undefined && { replyTo: action.replyTo }),
+            ...(media !== undefined && { media }),
           });
         }
         return {
