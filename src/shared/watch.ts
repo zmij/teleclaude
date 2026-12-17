@@ -80,6 +80,11 @@ export interface WatchItemEvent {
   prerelease?: boolean;
   /** When it happened (as GitHub reports it), ms since epoch. */
   at: number;
+  /**
+   * How it came: GitHub's webhook delivered it, or a poll found it (unset in
+   * events queued by an older switchboard: taken as a poll's).
+   */
+  via?: "webhook" | "poll";
 }
 
 /**

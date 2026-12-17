@@ -6,6 +6,7 @@
 
 import type { CodeCommandSpec } from "./code-commands.js";
 import type { FilterCondition } from "./session-filter.js";
+import type { InstructionsFromEntry } from "./session-trust.js";
 
 /** No role: a session holding no other role is generic. */
 export const GENERIC_ROLE = "generic";
@@ -105,6 +106,13 @@ export interface RoleDefinition {
    * (extensions/github/README.md#whom-sessions-act-as).
    */
   githubApp?: string;
+  /**
+   * Whose messages its holders take as instructions (`instructions-from:`,
+   * docs/design/multi-session.md#trust-between-sessions): sessions holding a
+   * role, working for these people or started by these triggers. Every other
+   * session message is data to them.
+   */
+  instructionsFrom?: InstructionsFromEntry[];
 }
 
 /** The bot config's `roles:`: the default role and the defined ones (the front desk among them). */

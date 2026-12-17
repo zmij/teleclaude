@@ -362,6 +362,49 @@ ${extra}`);
     );
   });
 
+  it("reads whose session messages a role takes as instructions (instructions-from)", () => {
+    const roles = bot(
+      [
+        "    roles:",
+        "      artist:",
+        "        dispatch: first-available",
+        "        instructions-from:",
+        "          - { role: dev, people: [owner, creator] }",
+        "          - { role: front-desk }",
+        "          - { role: dev, triggered-by: [github-webhook] }",
+        "          - { role: generic, people: dm }",
+        "      dev: { dispatch: all }",
+      ].join("\n"),
+    )?.roles;
+    expect(roles?.defined.get("artist")?.instructionsFrom).toEqual([
+      { role: "dev", people: ["owner", "creator"] },
+      { role: "front-desk" },
+      { role: "dev", triggeredBy: ["github-webhook"] },
+      { role: "generic", people: ["dm"] },
+    ]);
+    const with_ = (entry: string) =>
+      bot(
+        `    roles:\n      dev: { dispatch: all }\n      artist:\n        dispatch: all\n        instructions-from: ${entry}`,
+      );
+    expect(() => with_("[{ role: designer }]")).toThrow(
+      /roles\.artist\.instructions-from\[0\]\.role: designer is not a defined role/,
+    );
+    expect(() => with_("[{ role: dev, people: [admin] }]")).toThrow(
+      /instructions-from\[0\]\.people\[0\]: "admin" is not an access level \(owner, creator, dm, group, stranger\)/,
+    );
+    expect(() => with_("[{ role: dev, triggered-by: [cron] }]")).toThrow(
+      /instructions-from\[0\]\.triggered-by\[0\]: "cron" is not a trigger kind \(github-webhook, github-poll/,
+    );
+    expect(() => with_("[{ people: [owner] }]")).toThrow(
+      /instructions-from\[0\]\.role is required/,
+    );
+    expect(() => with_("[{ role: dev, people: [] }]")).toThrow(
+      /must list at least one access level/,
+    );
+    expect(() => with_("[{ role: dev, peple: [owner] }]")).toThrow(/unknown key "peple"/);
+    expect(() => with_("{ role: dev }")).toThrow(/instructions-from must be a list/);
+  });
+
   it("reads a role's response policy: each (the default) or collect; one is not built", () => {
     const roles = bot(
       "    roles:\n      reviewer: { dispatch: all, response: collect }\n      coder: { dispatch: all, response: each }",

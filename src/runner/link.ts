@@ -108,6 +108,8 @@ export class SwitchboardLink implements TelegramOut {
   #sessionId: string | undefined;
   #hosted: Hosted | undefined;
   #waiters: (() => void)[] = [];
+  /** The spawns the runner discarded when it started, told on each link. */
+  readonly #endedSpawns: readonly string[];
   /** Wakes the run loop when the session id changes. */
   #wake: (() => void) | undefined;
   /** The session the owner was told has not attached: told once per session. */
@@ -138,6 +140,8 @@ export class SwitchboardLink implements TelegramOut {
       onBusy?: (folders: OtherBusyFolder[]) => void;
       /** The models the runner offers for spawns now, told in `runner` (and with reportModels). */
       models?: () => ProviderModels[];
+      /** The ids of the spawns the runner discarded when it started, told in `runner`. */
+      endedSpawns?: readonly string[];
       /** A switchboard part calls one of the runner's extension parts. */
       onPartCall?: (event: PartCallEvent) => Promise<ChannelAnswer>;
       /** A switchboard part's event for the runner's extension parts. */
@@ -159,6 +163,7 @@ export class SwitchboardLink implements TelegramOut {
     this.#busy = options.busy;
     this.#onBusy = options.onBusy;
     this.#models = options.models;
+    this.#endedSpawns = options.endedSpawns ?? [];
     this.#onPartCall = options.onPartCall;
     this.#onPartEvent = options.onPartEvent;
     this.#onSpawnQuery = options.onSpawnQuery;
@@ -405,6 +410,7 @@ export class SwitchboardLink implements TelegramOut {
           ...(this.#extensions !== undefined && { extensions: this.#extensions() }),
           ...(this.#busy !== undefined && { busy: this.#busy() }),
           ...(this.#models !== undefined && { models: this.#models() }),
+          ...(this.#endedSpawns.length > 0 && { endedSpawns: [...this.#endedSpawns] }),
         });
         const place = reply.runner ?? { chatId: 0 };
         this.#hosted = { connection, sessionId, place };

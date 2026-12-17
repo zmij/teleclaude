@@ -6,6 +6,7 @@
  * fakes (see docs/design/headless-runner.md).
  */
 import type { Secret } from "../shared/config.js";
+import { SPAWN_ID_ENV } from "../shared/spawn.js";
 
 /** A running `claude`, as the supervisor needs it. */
 export interface ClaudeProcess {
@@ -357,6 +358,10 @@ async function runOnce(
 ): Promise<RunOutcome> {
   const startedAt = deps.now();
   const env: Record<string, string | undefined> = { ...options.env };
+  // A spawn's id only for the spawn it names: never one the runner itself inherited.
+  if (env[SPAWN_ID_ENV] === undefined) {
+    env[SPAWN_ID_ENV] = undefined;
+  }
   if (options.bot !== undefined) {
     env.TELECLAUDE_BOT = options.bot;
   }
