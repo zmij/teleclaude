@@ -397,7 +397,9 @@ applied, and the answer says which keys were applied and which still need a rest
 (`/teleclaude restart`). From Telegram, the owner sends
 [`/reload_config`](command-reference.md#in-telegram-the-bots-own-commands) in their private chat
 with the bot (any topic of it), with the same answer there: the way for a runner session's owner
-with no Claude Code terminal. Extensions and command programs ask for the same through their SDKs
+with no Claude Code terminal. A session asked by the owner in plain words ("reload the bot's
+config") does the same through its `restart` tool's `reload` action, with the same answer.
+Extensions and command programs ask for the same through their SDKs
 (`bot.reloadConfig()`, `tc.reloadConfig()`).
 
 A reload picks up:
