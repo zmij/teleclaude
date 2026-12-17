@@ -1,7 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "./config.js";
-import { sandboxChats, sandboxGithubApp, sandboxRepos, sandboxSocketPath } from "./sandboxes.js";
+import { sandboxChats, sandboxRepos, sandboxRoles, sandboxSocketPath } from "./sandboxes.js";
 
 const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -10,15 +10,18 @@ function bot(extra: string): string {
   return `telegram:\n  a:\n    api-key: "${TOKEN}"\n    owner-id: 1000\n${extra}`;
 }
 
-const FULL = `    creators:
+const FULL = `    roles:
+      dev: { dispatch: first-available }
+      bob: { dispatch: first-available, github-app: bob-bot }
+    creators:
       2001: { name: Alice, sandbox: playground, instructions: "Alice likes games." }
-      2002: { name: Bob, sandbox: playground, repos: [me/bob-stuff], github-app: bob-bot }
+      2002: { name: Bob, sandbox: playground, repos: [me/bob-stuff], roles: [bob] }
     sandboxes:
       playground:
         chats: [-1001234567890]
         instructions: Be kind.
         repos: [me/shared-projects]
-        github-app: playground-bot
+        roles: [dev]
         owner-terminal: true
         plan: main
         model: sonnet
@@ -45,7 +48,7 @@ describe("creators and sandboxes in the config", () => {
       chats: [-1001234567890],
       instructions: { text: "Be kind." },
       repos: ["me/shared-projects"],
-      githubApp: "playground-bot",
+      roles: ["dev"],
       talksTo: ["playground"],
       ownerTerminal: true,
       frontDesk: false,
@@ -81,8 +84,12 @@ describe("creators and sandboxes in the config", () => {
       "me/shared-projects",
       "me/bob-stuff",
     ]);
-    expect(sandboxGithubApp(sandboxes, playground, 2002)).toBe("bob-bot");
-    expect(sandboxGithubApp(sandboxes, playground, 2001)).toBe("playground-bot");
+    // A sandbox session holds its creator's roles, then its profile's.
+    expect(sandboxes.creators.get(2002)?.roles).toEqual(["bob"]);
+    expect(sandboxRoles(sandboxes, playground, 2002)).toEqual(["bob", "dev"]);
+    expect(sandboxRoles(sandboxes, playground, 2001)).toEqual(["dev"]);
+    const lobby = sandboxes.profiles.get("lobby");
+    expect(lobby && sandboxRoles(sandboxes, lobby, undefined)).toEqual(["front-desk"]);
   });
 
   it("puts each profile's socket in the runtime folder unless it names one", () => {
@@ -134,6 +141,26 @@ describe("creators and sandboxes in the config", () => {
       /talks-to: there is no sandbox profile q/,
     ],
     ["an unknown profile key", "    sandboxes:\n      p: { hats: 3 }\n", /unknown key hats/],
+    [
+      "github-app on a profile",
+      "    sandboxes:\n      p: { github-app: p-bot }\n",
+      /github-app is no longer set on sandbox profiles or creators: bind the App to a role \(roles\.<role>\.github-app\)/,
+    ],
+    [
+      "github-app on a creator",
+      "    creators:\n      2001: { name: Alice, sandbox: p, github-app: alice-bot }\n    sandboxes:\n      p: {}\n",
+      /creators\.2001: github-app is no longer set on sandbox profiles or creators/,
+    ],
+    [
+      "a role the bot doesn't define",
+      "    sandboxes:\n      p: { roles: [dev] }\n",
+      /p\.roles\[0\]: dev is not a role the bot defines/,
+    ],
+    [
+      "the front desk as a profile's role",
+      "    roles:\n      dev: { dispatch: all }\n    sandboxes:\n      p: { roles: [front-desk] }\n",
+      /only on a profile with front-desk: true/,
+    ],
     ["a bad per", "    sandboxes:\n      p: { per: everyone }\n", /per must be creator or profile/],
     ["a chat that is no id", "    sandboxes:\n      p: { chats: [lobby] }\n", /chat id/],
     ["a repository without an owner", "    sandboxes:\n      p: { repos: [stuff] }\n", /not valid/],

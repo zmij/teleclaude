@@ -36,19 +36,21 @@ export const USAGE = `Usage:
       the other end says (force it in the SSH key's authorized_keys entry).
   teleclaude git-credential [--bot <name>] [--repo <owner/name>] [--app <name>] <get|store|erase>
       A git credential helper: a GitHub token from the bot's GitHub extension for the
-      session it runs in: an installation token of the bot's GitHub App named by --app
-      (without --app, the first of the bot's Apps installed on the repository), or, on a
-      bot without Apps, the bot's configured token (token-env, token-file or token-command).
+      session it runs in (CLAUDE_CODE_SESSION_ID): an installation token of the App of
+      that session's roles, else the bot's default App for the repository (the owner's
+      sessions may name another with --app), or, on a bot without Apps, the bot's
+      configured token (token-env, token-file or token-command). Outside a session, only
+      with --app, from the owner's own account.
       Set it up with: git config credential.https://github.com.helper '!teleclaude
       git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
       Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
   teleclaude github-app create --name <name> [--bot <name>] [--preset <a,b>] [--org <org>]
                     [--mode exposed|local|manual] [--sign-in-apps <id,...>]
-                    [--for <profile>[/<creator>]] [--repos <owner/name,...>] [--no-wait]
+                    [--for <role>] [--repos <owner/name,...>] [--no-wait]
       Create a GitHub App for the bot through GitHub's manifest flow, run by the bot's
       GitHub extension: it checks the name, saves the App's key, adds the App to the bot's
-      config (as the profile's or creator's github-app with --for, and the repositories)
+      config (as the role's github-app with --for, a new role added; and the repositories)
       and tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
   teleclaude github-app status --flow <id> [--bot <name>]
       Where a started flow is.

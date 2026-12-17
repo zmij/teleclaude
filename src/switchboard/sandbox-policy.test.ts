@@ -15,7 +15,6 @@ function profile(extra: Partial<SandboxProfile> = {}): SandboxProfile {
     per: "creator",
     chats: [GROUP],
     repos: ["me/shared"],
-    githubApp: "playground-bot",
     talksTo: ["playground"],
     ownerTerminal: false,
     frontDesk: false,
@@ -24,16 +23,17 @@ function profile(extra: Partial<SandboxProfile> = {}): SandboxProfile {
   };
 }
 
-function context(extra: Partial<SandboxProfile> = {}, creator: number | null = ALICE) {
+function context(
+  extra: Partial<SandboxProfile> = {},
+  creator: number | null = ALICE,
+  more: Partial<SandboxContext> = {},
+) {
   const playground = profile(extra);
   const config: SandboxesConfig = {
     profiles: new Map([[playground.name, playground]]),
     creators: new Map([
       [ALICE, { id: ALICE, name: "Alice", sandbox: "playground", repos: [] }],
-      [
-        BOB,
-        { id: BOB, name: "Bob", sandbox: "playground", repos: ["me/bob"], githubApp: "bob-bot" },
-      ],
+      [BOB, { id: BOB, name: "Bob", sandbox: "playground", repos: ["me/bob"], roles: ["bob"] }],
     ]),
   };
   const sendTargets: string[] = [];
@@ -49,6 +49,7 @@ function context(extra: Partial<SandboxProfile> = {}, creator: number | null = A
       return to === "front" ? undefined : "not a peer";
     },
     madePoll: (pollId) => pollId === "mine",
+    ...more,
   };
   return ctx;
 }
@@ -103,13 +104,28 @@ describe("the sandbox policy", () => {
     expect(verdict({ type: "role-pick-answer" }, ctx).ok).toBe(true);
   });
 
-  it("gives no roles, but the front desk on a profile that hosts it", () => {
-    expect(verdict({ type: "roles", roles: ["reviewer"] }).ok).toBe(false);
+  it("holds the roles its profile and creator give it, and no others", () => {
+    // No roles configured: it may set none.
+    expect(verdict({ type: "roles", roles: ["reviewer"] })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("roles: in the config): none here"),
+    });
     expect(verdict({ type: "roles", roles: ["front-desk"] }).ok).toBe(false);
     expect(verdict({ type: "roles", roles: [] }).ok).toBe(true);
     expect(verdict({ type: "roles", roles: ["front-desk"] }, context({ frontDesk: true })).ok).toBe(
       true,
     );
+    // The profile's dev and Bob's own role.
+    const bob = context({ roles: ["dev"] }, BOB);
+    expect(verdict({ type: "roles", roles: ["bob", "dev"] }, bob).ok).toBe(true);
+    expect(verdict({ type: "roles", roles: ["dad"] }, bob)).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("bob, dev"),
+    });
+    // It answers its roles' work, but leads none.
+    expect(verdict({ type: "role-pick-answer" }, bob).ok).toBe(true);
+    expect(verdict({ type: "command-answer" }, bob).ok).toBe(true);
+    expect(verdict({ type: "lead", role: "dev" }, bob).ok).toBe(false);
   });
 
   it("posts only in its chats and its creator's DM, which is the default", () => {
@@ -207,34 +223,49 @@ describe("the sandbox policy", () => {
     expect(verdict({ type: "session-send", replyTo: "m1", text: "hi" }).ok).toBe(true);
   });
 
-  it("gets GitHub tokens only for its repositories, from its own App", () => {
+  it("gets GitHub tokens only for its repositories, naming no App but its roles'", () => {
     const token = (input: unknown, ctx?: SandboxContext) =>
       verdict({ type: "extension-call", tool: "github_token", input }, ctx);
+    // The extension picks its roles' App (it is told the caller is a sandbox): nothing is filled in.
     expect(token({ repo: "me/shared" })).toEqual({
       ok: true,
-      request: expect.objectContaining({ input: { repo: "me/shared", app: "playground-bot" } }),
+      request: expect.objectContaining({ input: { repo: "me/shared" } }),
     });
     expect(token({ repo: "me/private" }).ok).toBe(false);
     expect(token({}).ok).toBe(false);
-    expect(token({ repo: "me/shared", app: "owners-app" }).ok).toBe(false);
-    // Bob's own repository, as his own App.
-    expect(token({ repo: "me/bob" }, context({}, BOB))).toEqual({
-      ok: true,
-      request: expect.objectContaining({ input: { repo: "me/bob", app: "bob-bot" } }),
+    expect(token({ repo: "me/shared", app: "owners-app" })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("names no GitHub App"),
+    });
+    // Bob's own repository; his role's App may be named, another may not.
+    const bob = context({}, BOB, { roleApps: ["bob-bot"] });
+    expect(token({ repo: "me/bob", app: "bob-bot" }, bob).ok).toBe(true);
+    expect(token({ repo: "me/bob", app: "dad-bot" }, bob)).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("its roles' GitHub App (bob-bot), never another"),
     });
     expect(token({ repo: "me/bob" }).ok).toBe(false);
-    // Without an App, never the bot's configured token.
-    const { githubApp: _none, ...withoutApp } = profile();
-    const bare = context({});
-    const appless: SandboxContext = {
-      ...bare,
-      profile: { ...withoutApp },
-      config: { ...bare.config, profiles: new Map([["playground", { ...withoutApp }]]) },
-    };
-    expect(token({ repo: "me/shared" }, appless).ok).toBe(false);
     expect(verdict({ type: "extension-call", tool: "github_app_create", input: {} }).ok).toBe(
       false,
     );
+  });
+
+  it("calls the settings tools only through a role with settings: true", () => {
+    const settingsTool = (tool: string) => tool === "github_app_bind";
+    const call = (ctx: SandboxContext) =>
+      verdict({ type: "extension-call", tool: "github_app_bind", input: {} }, ctx);
+    expect(call(context({}, ALICE, { settingsTool }))).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("only for a session holding a role with settings: true"),
+    });
+    expect(call(context({}, ALICE, { settingsTool, settings: true })).ok).toBe(true);
+    // Other extension tools stay refused, settings role or not.
+    expect(
+      verdict(
+        { type: "extension-call", tool: "github_post_approve", input: {} },
+        context({}, ALICE, { settingsTool, settings: true }),
+      ).ok,
+    ).toBe(false);
   });
 
   it("forces sandbox isolation on apps, with access no wider than the sandbox's", () => {

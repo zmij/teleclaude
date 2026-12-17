@@ -18,7 +18,7 @@ export interface GithubAppArgs {
   org?: string;
   mode?: string;
   signInApps?: string[];
-  /** "For": a sandbox profile, or `<profile>/<creator>`. */
+  /** "For": a role (defined or new), whose github-app the App becomes. */
   for?: string;
   /** Repositories (owner/name) to install it on, added to the config. */
   repos?: string[];

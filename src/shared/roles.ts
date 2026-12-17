@@ -93,6 +93,18 @@ export interface RoleDefinition {
   instructions?: InstructionsSource;
   /** Its holders' tool rules (#255). */
   tools?: RoleTools;
+  /**
+   * Its holders may edit the bot's settings through the extensions' settings
+   * API and the tools built on it (`settings: true`). A sandbox session has
+   * it only through a role its profile or creator gives it in the config.
+   */
+  settings?: boolean;
+  /**
+   * The GitHub App its holders act as (`github-app:`, one of the bot's
+   * `extensions.github.apps`): the GitHub extension mints their tokens with it
+   * (extensions/github/README.md#whom-sessions-act-as).
+   */
+  githubApp?: string;
 }
 
 /** The bot config's `roles:`: the default role and the defined ones (the front desk among them). */

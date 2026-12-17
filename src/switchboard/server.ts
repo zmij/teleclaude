@@ -126,8 +126,8 @@ import {
   type SandboxesConfig,
   type SandboxProfile,
   sandboxChats,
-  sandboxGithubApp,
   sandboxRepos,
+  sandboxRoles,
   sandboxSessionName,
 } from "../shared/sandboxes.js";
 import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
@@ -526,6 +526,8 @@ export interface SwitchboardServerOptions {
     list: () => ExtensionsResult;
     call: (tool: string, input: unknown, caller: Caller) => Promise<ExtensionAnswer>;
     command: (extension: string, line: string, caller: Caller) => Promise<string>;
+    /** Whether a tool (its full name) edits settings: only for sessions holding a settings role. */
+    settingsTool?: (tool: string) => boolean;
   };
   /** Carries out an admin action; rejects with the reason when refused or failed. */
   admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
@@ -924,6 +926,7 @@ export type RoleChange =
   | { status: "not-attached"; name: string }
   | { status: "generic"; name: string }
   | { status: "undefined"; name: string; role: string; defined: string[] }
+  | { status: "sandbox"; name: string; held: string[] }
   | { status: "already" | "not-held" | "changed" | "default"; name: string; held: string[] };
 
 /** What `/frontdesk` did (see {@link SwitchboardServer.makeFrontDesk}). */
@@ -1387,6 +1390,52 @@ export class SwitchboardServer {
   setSandboxes(sandboxes: SandboxesConfig): void {
     this.#options = { ...this.#options, sandboxes };
     this.#armGuidanceTimer();
+    void this.#resyncRoles();
+  }
+
+  /**
+   * The bot's roles after a config reload that changed only what can change
+   * live (a role's `github-app` or `settings`, roles added): sessions get
+   * their guidance again, and sandbox sessions the roles the config gives them.
+   */
+  setRoles(roles: RolesConfig): void {
+    this.#options = { ...this.#options, roles };
+    this.#armGuidanceTimer();
+    void this.#resyncRoles();
+  }
+
+  /**
+   * After a reload: each attached sandbox session whose roles (by the config)
+   * changed is told its new ones, and every session with guidance sent gets it
+   * again where it changed.
+   */
+  async #resyncRoles(): Promise<void> {
+    for (const session of this.#attachments.attachedAll()) {
+      const held = this.#sandboxHeld(session.sessionId);
+      if (held === undefined) {
+        continue;
+      }
+      const before = this.#roles.get(session.sessionId) ?? [];
+      if (JSON.stringify(before) === JSON.stringify(held)) {
+        continue;
+      }
+      this.#roles.set(session.sessionId, held);
+      this.#write(session.connection, {
+        type: "event",
+        event: {
+          type: "roles",
+          roles: held,
+          held,
+          guidance: this.#guidance(session.sessionId),
+          by: "config",
+        },
+      });
+      await this.#apply(
+        this.#attachments.setCapable(session.sessionId, held.includes(FRONT_DESK_ROLE)),
+      );
+      this.#checkCommands();
+    }
+    this.refreshGuidance();
   }
 
   /** The sandbox profiles' sockets, while listening. */
@@ -2602,9 +2651,56 @@ export class SwitchboardServer {
     return { set: kept, byCommand, dropped: undefinedRoles };
   }
 
-  /** The roles an attached session holds (its default role included). */
+  /**
+   * The roles an attached session holds (its default role included). A sandbox
+   * session holds those its profile and creator give it, by the config alone:
+   * never the default role, never one it set itself.
+   */
   #heldBy(sessionId: string): string[] {
-    return effectiveRoles(this.#roles.get(sessionId), this.#rolesConfig);
+    return (
+      this.#sandboxHeld(sessionId) ?? effectiveRoles(this.#roles.get(sessionId), this.#rolesConfig)
+    );
+  }
+
+  /**
+   * A sandbox session's roles (docs/design/sandboxes.md#roles-in-sandboxes):
+   * its creator's, then its profile's, as far as the bot defines them;
+   * undefined for any other session.
+   */
+  #sandboxHeld(sessionId: string): string[] | undefined {
+    const sandbox = this.#sandboxOf(sessionId);
+    const config = this.#options.sandboxes;
+    if (sandbox === undefined || config === undefined) {
+      return undefined;
+    }
+    const defined = this.#rolesConfig.defined;
+    return sandboxRoles(config, sandbox.profile, sandbox.creator).filter((role) =>
+      defined.has(role),
+    );
+  }
+
+  /**
+   * Whether a session may edit the bot's settings (the extensions' settings
+   * API): a role it holds has `settings: true`. A sandbox session holds only
+   * the roles its profile and creator give it in the config, so it has the
+   * right only where the owner gave it such a role explicitly.
+   */
+  settingsRights(sessionId: string): boolean {
+    const defined = this.#rolesConfig.defined;
+    return this.#heldBy(sessionId).some((role) => defined.get(role)?.settings === true);
+  }
+
+  /** The GitHub Apps roles are bound to, in their order. */
+  #rolesAppsOf(roles: readonly string[]): string[] {
+    const defined = this.#rolesConfig.defined;
+    return [
+      ...new Set(
+        roles.flatMap((role) => {
+          const app = defined.get(role)?.githubApp;
+          return app === undefined ? [] : [app];
+        }),
+      ),
+    ];
   }
 
   /**
@@ -2729,9 +2825,21 @@ export class SwitchboardServer {
             .filter((entry) => entry.sandbox === profile.name)
             .map((entry) => ({ id: entry.id, name: entry.name }))
         : [];
-    const denied = SANDBOX_DENIED_TOOLS.filter(
-      (tool) => !(profile.frontDesk && tool === "mcp__teleclaude__command_answer"),
-    );
+    // Its roles' work: bot commands routed to them; settings tools through a settings role.
+    const answersCommands = profile.frontDesk || this.#heldBy(sessionId).length > 0;
+    const extensions = this.#options.extensions;
+    const settingsTools = this.settingsRights(sessionId)
+      ? []
+      : (extensions?.list().tools ?? [])
+          .map((tool) => tool.name)
+          .filter((tool) => extensions?.settingsTool?.(tool) === true)
+          .map((tool) => `mcp__teleclaude__${tool}`);
+    const denied = [
+      ...SANDBOX_DENIED_TOOLS.filter(
+        (tool) => !(answersCommands && tool === "mcp__teleclaude__command_answer"),
+      ),
+      ...settingsTools,
+    ];
     return {
       ...guidance,
       tools: {
@@ -3165,7 +3273,13 @@ export class SwitchboardServer {
   #triagePick(pick: PickInvocation, instructions: string, model?: string): Promise<string> {
     const available = this.#attachments
       .attachedInOrder()
-      .filter((session) => this.#attachments.hasHeadroom(session.sessionId));
+      .filter((session) => this.#attachments.hasHeadroom(session.sessionId))
+      // A sandbox session picks only for a role it holds: others' work isn't shown to it.
+      .filter(
+        (session) =>
+          this.#sandboxOf(session.sessionId) === undefined ||
+          this.#heldBy(session.sessionId).includes(pick.role),
+      );
     const runner =
       available.find((session) => this.#heldBy(session.sessionId).includes(pick.role)) ??
       available[0];
@@ -3325,7 +3439,9 @@ export class SwitchboardServer {
   #roleStandIn(role: string): Registration | undefined {
     const available = this.#attachments
       .attachedInOrder()
-      .filter((session) => this.#attachments.hasHeadroom(session.sessionId));
+      .filter((session) => this.#attachments.hasHeadroom(session.sessionId))
+      // A sandbox session takes only its own roles' work: it stands in for none.
+      .filter((session) => this.#sandboxOf(session.sessionId) === undefined);
     const chosen =
       available.find((session) => this.#heldBy(session.sessionId).length === 0) ?? available[0];
     if (chosen === undefined) {
@@ -3547,6 +3663,11 @@ export class SwitchboardServer {
       return { status: "undefined", name: target.name, role, defined: [...config.defined.keys()] };
     }
     const sessionId = target.session.sessionId;
+    const sandboxHeld = this.#sandboxHeld(sessionId);
+    if (sandboxHeld !== undefined) {
+      // A sandbox session's roles are its profile's and creator's, in the config.
+      return { status: "sandbox", name: target.name, held: sandboxHeld };
+    }
     // Changing roles starts from what the session holds, its default role included.
     const current = this.#heldBy(sessionId);
     if (op === "add" ? current.includes(role) : !current.includes(role)) {
@@ -3587,7 +3708,9 @@ export class SwitchboardServer {
         },
       });
     }
-    await this.#apply(this.#attachments.setCapable(sessionId, this.#frontDeskCapable(roles)));
+    await this.#apply(
+      this.#attachments.setCapable(sessionId, this.#heldBy(sessionId).includes(FRONT_DESK_ROLE)),
+    );
     this.#checkCommands();
     if (identity !== undefined) {
       this.#forgetRoleLeads(identity, effectiveRoles(roles, this.#rolesConfig));
@@ -5739,6 +5862,11 @@ export class SwitchboardServer {
       ownerId: this.#options.ownerChatId,
       sendTarget: (to) => this.#sandboxSendProblem(profile, to),
       madePoll: (pollId) => this.#created.get(`poll:${pollId}`) === sessionId,
+      roleApps: this.#rolesAppsOf(sandboxRoles(config, profile, creator)),
+      settings: sandboxRoles(config, profile, creator).some(
+        (role) => this.#rolesConfig.defined.get(role)?.settings === true,
+      ),
+      settingsTool: (tool) => this.#options.extensions?.settingsTool?.(tool) === true,
     };
     const verdict = sandboxVerdict(request, context);
     if (!verdict.ok) {
@@ -5768,16 +5896,13 @@ export class SwitchboardServer {
       this.#log(`sandbox ${name}: session ${sessionId} claimed another's identity, not taken`);
     }
     const { id: _dropped, ...rest } = claim ?? {};
-    // No roles, but the front desk where the profile hosts it.
-    const roles = profile.frontDesk
-      ? allowed.roles?.filter((role) => role === FRONT_DESK_ROLE)
-      : allowed.roles === undefined
-        ? undefined
-        : [];
-    const { roles: _roles, ...withoutRoles } = allowed;
+    // Its roles are the config's (its creator's and its profile's), whatever its plugin says.
+    const { roles: _roles, rolesSource: _source, ...withoutRoles } = allowed;
     return {
       ...withoutRoles,
-      ...(roles !== undefined && { roles }),
+      roles: sandboxRoles(config, profile, creator).filter((role) =>
+        this.#rolesConfig.defined.has(role),
+      ),
       identity: { ...rest, ...(presented !== undefined && { id: presented }), user },
     };
   }
@@ -6031,24 +6156,24 @@ export class SwitchboardServer {
           );
           return;
         }
-        const app = sandboxGithubApp(config, profile, creator);
-        if (app === undefined) {
-          refuse(`sandbox ${name} names no GitHub App (github-app)`);
-          return;
-        }
+        // As the session's roles' App (its creator's, then its profile's), never another.
         const hosted = this.#options.extensions;
         const user = sandboxUser(name, creator);
+        const roles = sandboxRoles(config, profile, creator).filter((role) =>
+          this.#rolesConfig.defined.has(role),
+        );
         const answer =
           hosted === undefined
             ? { text: "this bot has no extensions", error: true }
             : await hosted.call(
                 GITHUB_TOKEN_TOOL,
-                { repo: action.repo, app },
+                { repo: action.repo },
                 {
                   identity: user,
                   name: user,
-                  roles: [],
+                  roles,
                   owner: false,
+                  sandbox: true,
                   maySendTo: () => false,
                 },
               );
@@ -6898,12 +7023,46 @@ export class SwitchboardServer {
       case "extensions":
       case "extension-call":
       case "extension-command": {
+        const principal = this.#principalOf(connection);
+        // The owner's own connections (this OS user's, or a trusted one's): owner-only tools ask.
+        const ownerLevel =
+          principal.kind === "local" || (principal.kind === "shared" && this.#isTrusted(principal));
+        const hosted = this.#options.extensions;
         // Any attached session may use what the extensions offer: no other gate (#258).
         if (!this.#attachments.canSend(sessionId)) {
-          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          // Outside any session (a shell): a GitHub token only, naming its App, for the owner.
+          const input = request.type === "extension-call" ? request.input : undefined;
+          const named =
+            typeof input === "object" &&
+            input !== null &&
+            typeof (input as { app?: unknown }).app === "string";
+          if (
+            request.type === "extension-call" &&
+            request.tool === GITHUB_TOKEN_TOOL &&
+            ownerLevel &&
+            named &&
+            hosted !== undefined
+          ) {
+            const extensionAnswer = await hosted.call(request.tool, request.input, {
+              identity: "",
+              roles: [],
+              owner: true,
+              outside: true,
+              maySendTo: () => false,
+            });
+            this.#write(connection, { type: "response", id, ok: true, extensionAnswer });
+            return;
+          }
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            request.type === "extension-call" && request.tool === GITHUB_TOKEN_TOOL
+              ? "this session is not attached to the bot: outside a session, a GitHub token names its App (--app), from the owner's own account"
+              : "this session is not attached to the bot",
+          );
           return;
         }
-        const hosted = this.#options.extensions;
         if (request.type === "extensions") {
           this.#write(connection, {
             type: "response",
@@ -6914,20 +7073,16 @@ export class SwitchboardServer {
           return;
         }
         const identity = this.#identityOf(sessionId);
+        const sandbox = this.#sandboxOf(sessionId) !== undefined;
         const caller: Caller = {
           identity,
           ...(this.#identities.get(sessionId)?.name !== undefined && {
             name: this.#identities.get(sessionId)?.name as string,
           }),
-          roles: this.rolesOf(identity).held,
-          // The owner's own sessions (this OS user's, or a trusted one's): owner-only tools ask.
-          owner: (() => {
-            const principal = this.#principalOf(connection);
-            return (
-              principal.kind === "local" ||
-              (principal.kind === "shared" && this.#isTrusted(principal))
-            );
-          })(),
+          roles: this.#heldBy(sessionId),
+          owner: ownerLevel,
+          ...(sandbox && { sandbox: true }),
+          ...(this.settingsRights(sessionId) && { settings: true }),
           maySendTo: (chatId) => this.#options.canSendTo(chatId),
         };
         const extensionAnswer =
@@ -7066,7 +7221,9 @@ export class SwitchboardServer {
           this.#leadBelief.set(sessionId, new Set(request.leads ?? []));
         }
         // Front-desk capable (#225, step 5): holding the front-desk role.
-        const capable = this.#frontDeskCapable(roles.set);
+        const capable =
+          this.#sandboxHeld(sessionId)?.includes(FRONT_DESK_ROLE) ??
+          this.#frontDeskCapable(roles.set);
         const result = this.#attachments.attach(sessionId, {
           ...(!deliberate && { ifUnattached: true }),
           ...(takeover && holder !== undefined && { replacing: holder.sessionId }),
@@ -7839,13 +7996,15 @@ export class SwitchboardServer {
           );
           return;
         }
-        await this.#setRoles(sessionId, kept, false);
+        // A sandbox session's roles are the config's: what it asked for (a part of them) changes nothing.
+        const set = this.#sandboxHeld(sessionId) ?? kept;
+        await this.#setRoles(sessionId, set, false);
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
           roles: {
-            set: kept,
+            set,
             byCommand: true,
             held: this.#heldBy(sessionId),
             guidance: this.#guidance(sessionId),

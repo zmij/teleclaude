@@ -12,10 +12,12 @@ import type { InstructionsSource } from "./roles.js";
  * every request of a sandbox link (src/switchboard/sandbox-policy.ts).
  *
  * Every key the design names is parsed here. The switchboard enforces the ones
- * about the link (chats, talks-to, repos, github-app, owner-terminal,
- * front-desk), and tells the profile's runner the ones about its sessions
- * (per, repos, plan, model, models, container); digest and apps are for later
- * steps.
+ * about the link (chats, talks-to, repos, roles, owner-terminal, front-desk),
+ * and tells the profile's runner the ones about its sessions (per, repos,
+ * roles, plan, model, models, container); digest and apps are for later
+ * steps. A sandbox session holds the roles its profile and its creator give
+ * it (`roles:`), and acts on GitHub as those roles' App (a role's
+ * `github-app`): profiles and creators name no App of their own.
  */
 
 /** One session per creator, or one shared by everyone the profile serves. */
@@ -50,8 +52,8 @@ export interface SandboxProfile {
   instructions?: InstructionsSource;
   /** Shared repositories (`owner/name`); per-creator ones are on the creator. */
   repos: string[];
-  /** The GitHub App its sessions act as, unless a creator names their own. */
-  githubApp?: string;
+  /** The roles (the bot's `roles:`) every session of the profile holds; none when absent. */
+  roles?: string[];
   /** The profiles its sessions may `session_send` to (its own by default); the front desk always. */
   talksTo: string[];
   /** A topic per session in the owner's DM, where the owner's messages are instructions. */
@@ -85,8 +87,8 @@ export interface CreatorConfig {
   instructions?: InstructionsSource;
   /** Their own repositories, beside the profile's. */
   repos: string[];
-  /** Their own GitHub App, instead of the profile's. */
-  githubApp?: string;
+  /** The roles their sandbox session holds besides the profile's (first, before the profile's). */
+  roles?: string[];
 }
 
 export interface SandboxesConfig {
@@ -101,11 +103,13 @@ export interface SandboxParseHelpers {
   instructions: (map: Record<string, unknown>, where: string) => InstructionsSource | undefined;
   size: (value: unknown, where: string) => number;
   socket: (value: unknown, where: string) => string;
+  /** Why a role can't be given here (not defined in `roles:`), or undefined when it can. */
+  roleProblem: (role: string) => string | undefined;
 }
 
 const PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
-const APP_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const ROLE_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 /** As `spawn.models` patterns: a model name's characters, with * and ?. */
 const MODEL_PATTERN = /^[A-Za-z0-9._:[\]*?-]{1,100}$/;
 const PROFILE_KEYS = [
@@ -114,7 +118,7 @@ const PROFILE_KEYS = [
   "instructions",
   "instructions-file",
   "repos",
-  "github-app",
+  "roles",
   "talks-to",
   "owner-terminal",
   "front-desk",
@@ -126,14 +130,11 @@ const PROFILE_KEYS = [
   "apps",
   "socket",
 ];
-const CREATOR_KEYS = [
-  "name",
-  "sandbox",
-  "instructions",
-  "instructions-file",
-  "repos",
-  "github-app",
-];
+const CREATOR_KEYS = ["name", "sandbox", "instructions", "instructions-file", "repos", "roles"];
+
+/** Why `github-app` is refused on a profile or a creator: Apps are bound to roles now. */
+export const SANDBOX_GITHUB_APP_MOVED =
+  "github-app is no longer set on sandbox profiles or creators: bind the App to a role (roles.<role>.github-app) and give the role here with roles: [<role>]";
 
 function isMap(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -152,6 +153,9 @@ function known(
   where: string,
   help: SandboxParseHelpers,
 ): void {
+  if (Object.hasOwn(value, "github-app") && !keys.includes("github-app")) {
+    help.fail(`${where}: ${SANDBOX_GITHUB_APP_MOVED}`);
+  }
   for (const key of Object.keys(value)) {
     if (!keys.includes(key)) {
       help.fail(`${where}: unknown key ${key} (known: ${keys.join(", ")})`);
@@ -206,6 +210,30 @@ function repos(value: unknown, where: string, help: SandboxParseHelpers): string
     }
     return repo;
   });
+}
+
+/** A profile's or creator's `roles:`: roles the bot defines, never generic or the front desk. */
+function roles(value: unknown, where: string, help: SandboxParseHelpers): string[] {
+  const given = list(value, where, help).map((item, index) => {
+    const role = text(item, `${where}[${index}]`, help, ROLE_NAME_PATTERN);
+    if (role === undefined) {
+      help.fail(`${where}[${index}] must name a role`);
+    }
+    if (role === "generic") {
+      help.fail(`${where}[${index}]: generic means no role; leave it out`);
+    }
+    if (role === "front-desk") {
+      help.fail(
+        `${where}[${index}]: a sandbox holds the front desk only on a profile with front-desk: true`,
+      );
+    }
+    const problem = help.roleProblem(role);
+    if (problem !== undefined) {
+      help.fail(`${where}[${index}]: ${problem}`);
+    }
+    return role;
+  });
+  return [...new Set(given)];
 }
 
 function chatId(value: unknown, where: string, help: SandboxParseHelpers): number {
@@ -288,7 +316,6 @@ function parseProfile(
     return target;
   });
   const instructions = help.instructions(profile, where);
-  const githubApp = text(profile["github-app"], `${where}.github-app`, help, APP_NAME);
   const plan = text(profile.plan, `${where}.plan`, help, PLAN_NAME);
   const model = text(profile.model, `${where}.model`, help, MODEL_PATTERN);
   const frontDesk = flag(profile["front-desk"], `${where}.front-desk`, help);
@@ -307,7 +334,8 @@ function parseProfile(
     chats: [...new Set(chats)],
     ...(instructions !== undefined && { instructions }),
     repos: repos(profile.repos, `${where}.repos`, help),
-    ...(githubApp !== undefined && { githubApp }),
+    ...(profile.roles !== undefined &&
+      profile.roles !== null && { roles: roles(profile.roles, `${where}.roles`, help) }),
     talksTo: profile["talks-to"] === undefined ? [name] : [...new Set(talksTo)],
     ownerTerminal: flag(profile["owner-terminal"], `${where}.owner-terminal`, help),
     frontDesk,
@@ -345,14 +373,14 @@ function parseCreator(
     help.fail(`${where}.sandbox is required: the profile of their sandbox`);
   }
   const instructions = help.instructions(creator, where);
-  const githubApp = text(creator["github-app"], `${where}.github-app`, help, APP_NAME);
   return {
     id,
     name,
     sandbox,
     ...(instructions !== undefined && { instructions }),
     repos: repos(creator.repos, `${where}.repos`, help),
-    ...(githubApp !== undefined && { githubApp }),
+    ...(creator.roles !== undefined &&
+      creator.roles !== null && { roles: roles(creator.roles, `${where}.roles`, help) }),
   };
 }
 
@@ -466,16 +494,21 @@ export function sandboxRepos(
   return [...new Set([...profile.repos, ...own])];
 }
 
-/** The GitHub App a sandbox session acts as: its creator's own, else its profile's. */
-export function sandboxGithubApp(
+/**
+ * The roles a sandbox session holds (docs/design/sandboxes.md#roles-in-sandboxes):
+ * its creator's first, then its profile's, and the front desk on a profile
+ * that hosts it. Only these: never the bot's default role, never one the
+ * session asks for itself.
+ */
+export function sandboxRoles(
   config: SandboxesConfig,
   profile: SandboxProfile,
   creator: number | undefined,
-): string | undefined {
-  return (
-    (creator === undefined ? undefined : config.creators.get(creator)?.githubApp) ??
-    profile.githubApp
-  );
+): string[] {
+  const own = creator === undefined ? [] : (config.creators.get(creator)?.roles ?? []);
+  return [
+    ...new Set([...(profile.frontDesk ? ["front-desk"] : []), ...own, ...(profile.roles ?? [])]),
+  ];
 }
 
 /**

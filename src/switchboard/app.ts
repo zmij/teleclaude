@@ -69,7 +69,7 @@ import {
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSwitchboard } from "../shared/restart.js";
-import { FRONT_DESK_ROLE, rolesText } from "../shared/roles.js";
+import { DEFAULT_ROLES, FRONT_DESK_ROLE, type RoleDefinition, rolesText } from "../shared/roles.js";
 import { routeNames } from "../shared/routes.js";
 import { sandboxSocketPath } from "../shared/sandboxes.js";
 import { factLines } from "../shared/session-facts.js";
@@ -116,7 +116,7 @@ import {
   RECENT_FORWARD_MS,
   ROLE_USAGE,
 } from "./commands.js";
-import { ConfigReloader } from "./config-reload.js";
+import { ConfigReloader, sameValue } from "./config-reload.js";
 import { type Dialog, type DialogKey, Dialogs, dialogView } from "./dialogs.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { EventRouter } from "./event-router.js";
@@ -190,6 +190,7 @@ import {
   type ShareDeps,
   SwitchboardServer,
 } from "./server.js";
+import { SettingsEditor } from "./settings-edit.js";
 import { parseSpawnPrefill, spawnForm } from "./spawn-form.js";
 import { StatusBoard } from "./status-message.js";
 import { StickerService } from "./stickers.js";
@@ -2050,6 +2051,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         await answerIn(
           message,
           `The bot config does not define ${change.role}. It defines ${change.defined.join(", ")}.`,
+        );
+        return;
+      case "sandbox":
+        await answerIn(
+          message,
+          `${change.name} is a sandbox session: it holds the roles its profile and creator give it in the config (roles:), now ${rolesText(change.held)}. Change them there, then /teleclaude reload.`,
         );
         return;
       case "already":
@@ -4347,6 +4354,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       throw error;
     }
   };
+  // The roles as the switchboard runs them: the start-up ones, or a live reload's.
+  let liveRoles = bot.roles ?? DEFAULT_ROLES;
   // Reloading the config (config-reload.ts): extensions' sections and the sandboxes go live.
   const reloader = new ConfigReloader({
     current: bot,
@@ -4369,6 +4378,39 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         keys: ["extensions"],
         check: (next) => extensions.checkSections(next.extensions ?? []),
         apply: (next) => extensions.applySections(next.extensions ?? []),
+      },
+      {
+        keys: ["roles"],
+        apply: async (next, current) => {
+          // Live while no role goes and the others change only who may edit settings and their App.
+          const before = current.roles ?? DEFAULT_ROLES;
+          const after = next.roles ?? DEFAULT_ROLES;
+          const core = (role: RoleDefinition | undefined) => {
+            if (role === undefined) {
+              return undefined;
+            }
+            const { settings: _settings, githubApp: _app, ...rest } = role;
+            return rest;
+          };
+          const live =
+            before.default === after.default &&
+            sameValue(before.instructions, after.instructions) &&
+            [...before.defined].every(
+              ([name, role]) =>
+                after.defined.has(name) && sameValue(core(role), core(after.defined.get(name))),
+            );
+          if (!live) {
+            return {
+              applied: [],
+              restart: [
+                "roles (a role removed, or changed beyond its settings and github-app, or the default role or the bot-wide instructions)",
+              ],
+            };
+          }
+          server.setRoles(after);
+          liveRoles = after;
+          return { applied: ["roles"], restart: [] };
+        },
       },
       {
         keys: ["sandboxes"],
@@ -4407,6 +4449,16 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   });
   // Extensions (extensions:): loaded into this switchboard when the bot's config turns them on.
   const configSection = ENVIRONMENT_SECTIONS.find(([, env]) => env === bot.environment)?.[0];
+  // Editing the bot's settings for extensions (sdk.settings.edit): its section, or its settings file.
+  const settingsEditor =
+    bot.managedBy === undefined && configSection !== undefined
+      ? new SettingsEditor({
+          configFile: deps.configFile ?? defaultConfigPath(),
+          section: [configSection, bot.configName],
+          bot: bot.name,
+          log: (line) => events.info("settings.edited", line, {}),
+        })
+      : undefined;
   const extensions = new ExtensionHost({
     bot: {
       name: bot.name,
@@ -4483,6 +4535,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         chatId: notice.chatId ?? bot.ownerId,
       }),
     reloadConfig: () => reloader.reload(),
+    roles: () =>
+      [...liveRoles.defined].map(([name, role]) => ({
+        name,
+        settings: role.settings === true,
+        ...(role.githubApp !== undefined && { githubApp: role.githubApp }),
+      })),
+    ...(settingsEditor !== undefined && {
+      editSettings: (edits, check) => settingsEditor.edit(edits, check),
+    }),
     events: events.child("extensions"),
     // The channel to runner parts and the helpers: there once the server and the commands are.
     runners: () => {
@@ -6132,6 +6193,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       }),
       call: (tool, input, caller) => extensions.callTool(tool, input, caller),
       command: (extension, line, caller) => extensions.runSessionCommand(extension, line, caller),
+      settingsTool: (tool) => extensions.settingsTool(tool),
     },
     bots: (ask) => handleBotsRequest(managed, ask),
     inline: async (action, placeholder) => {

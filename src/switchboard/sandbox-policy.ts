@@ -4,8 +4,8 @@ import {
   type SandboxesConfig,
   type SandboxProfile,
   sandboxChats,
-  sandboxGithubApp,
   sandboxRepos,
+  sandboxRoles,
 } from "../shared/sandboxes.js";
 
 /**
@@ -13,7 +13,12 @@ import {
  * session may do"). Pure: the switchboard gives it the link's profile, the
  * session's creator and what it knows of other sessions, and serves only what
  * comes back. A request is refused, served as it is, or served changed (a
- * chat filled in, an app's isolation forced, a GitHub App named).
+ * chat filled in, an app's isolation forced).
+ *
+ * A sandbox session holds the roles its profile and creator give it
+ * (`sandboxRoles`): it answers its roles' work (picks, commands routed to
+ * them), acts on GitHub as its roles' App, and edits settings only through a
+ * role with `settings: true`. It still has no owner powers.
  *
  * Every request type has a rule here, so a new one fails the type check until
  * it is given one: default deny.
@@ -41,6 +46,20 @@ export interface SandboxContext {
   sendTarget: (to: SessionSendTarget) => string | undefined;
   /** Whether this session made the poll. */
   madePoll: (pollId: string) => boolean;
+  /**
+   * The GitHub Apps the session's roles are bound to (`roles.<role>.github-app`),
+   * in the order it holds them: the only Apps it may name.
+   */
+  roleApps?: readonly string[];
+  /** A role it holds (by the config) has `settings: true`. */
+  settings?: boolean;
+  /** Whether an extension tool edits the bot's settings (only for a settings role). */
+  settingsTool?: (tool: string) => boolean;
+}
+
+/** The roles a sandbox session holds: its creator's and its profile's, by the config alone. */
+function heldOf(context: SandboxContext): string[] {
+  return sandboxRoles(context.config, context.profile, context.creator);
 }
 
 export type SandboxVerdict = { ok: true; request: Request } | { ok: false; reason: string };
@@ -177,23 +196,27 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "part-call-answer": refuse("a sandbox link carries no extension channel"),
   "part-event": refuse("a sandbox link carries no extension channel"),
   "spawn-query-answer": refuse("a sandbox session answers no spawn queries"),
-  // Roles: none, but the front desk on a profile that hosts it.
-  roles: (request: Request & { type: "roles" }, context) =>
-    request.roles.every((role) => role === "front-desk") &&
-    (request.roles.length === 0 || context.profile.frontDesk)
+  // Roles: the ones its profile and creator give it, set by the config alone.
+  roles: (request: Request & { type: "roles" }, context) => {
+    const held = heldOf(context);
+    return request.roles.every((role) => held.includes(role))
       ? { ok: true, request }
       : no(
-          context.profile.frontDesk
-            ? "a sandbox session may hold only the front desk"
-            : "a sandbox session holds no roles",
-        ),
-  lead: refuse("a sandbox session leads no roles"),
+          held.length === 0
+            ? "a sandbox session holds the roles its profile and creator give it (roles: in the config): none here"
+            : `a sandbox session holds the roles its profile and creator give it (roles: in the config): ${held.join(", ")}`,
+        );
+  },
+  lead: refuse("a sandbox session leads no roles: /role lead is the owner's"),
+  // Its roles' work: a pick or a bot command routed to a role it holds.
   "role-pick-answer": (request: Request, context) =>
-    context.profile.frontDesk ? { ok: true, request } : no("a sandbox session picks no roles"),
-  "command-answer": (request: Request, context) =>
-    context.profile.frontDesk
+    heldOf(context).length > 0
       ? { ok: true, request }
-      : no("bot commands are answered by the front desk"),
+      : no("a sandbox session picks only for roles it holds"),
+  "command-answer": (request: Request, context) =>
+    heldOf(context).length > 0
+      ? { ok: true, request }
+      : no("bot commands are answered by the front desk, or the sessions holding their role"),
   // Its own identity only.
   forget: (request: Request & { type: "forget" }) =>
     request.identity === undefined
@@ -295,9 +318,19 @@ const RULES: { [K in Request["type"]]: Rule } = {
     (request.overrides ?? []).length === 0
       ? { ok: true, request }
       : no("hashtag watches reach every chat: not for sandbox sessions"),
-  // GitHub: tokens for its repositories, from its App.
+  // GitHub: tokens for its repositories, as its roles' App; settings tools through a settings role.
   "extension-call": (request: Request & { type: "extension-call" }, context) =>
-    githubToken(request, context),
+    request.tool === GITHUB_TOKEN_TOOL
+      ? githubToken(request, context)
+      : context.settingsTool?.(request.tool) === true
+        ? context.settings === true
+          ? { ok: true, request }
+          : no(
+              `${request.tool} edits the bot's settings: only for a session holding a role with settings: true (given by its profile or creator in the config)`,
+            )
+        : no(
+            `extension tool ${request.tool} is not for sandbox sessions; only ${GITHUB_TOKEN_TOOL}, and the settings tools for a settings role`,
+          ),
   apps: (request: Request & { type: "apps" }, context) => apps(request, context),
 };
 
@@ -305,11 +338,6 @@ function githubToken(
   request: Request & { type: "extension-call" },
   context: SandboxContext,
 ): SandboxVerdict {
-  if (request.tool !== GITHUB_TOKEN_TOOL) {
-    return no(
-      `extension tool ${request.tool} is not for sandbox sessions; only ${GITHUB_TOKEN_TOOL}`,
-    );
-  }
   const input =
     typeof request.input === "object" && request.input !== null && !Array.isArray(request.input)
       ? (request.input as Record<string, unknown>)
@@ -323,15 +351,16 @@ function githubToken(
         : `a token only for the sandbox's repositories (${repos.join(", ")}): name one`,
     );
   }
-  const app = sandboxGithubApp(context.config, context.profile, context.creator);
-  if (app === undefined) {
-    return no(`sandbox ${context.profile.name} names no GitHub App (github-app)`);
+  // Its roles' App, chosen by the extension (it knows the caller is a sandbox): never another.
+  const apps = context.roleApps ?? [];
+  if (input.app !== undefined && !apps.includes(input.app as string)) {
+    return no(
+      apps.length === 0
+        ? "a sandbox session names no GitHub App: it acts as its roles' App (none of its roles has one), else the bot's default App"
+        : `a sandbox session acts as its roles' GitHub App (${apps.join(", ")}), never another`,
+    );
   }
-  if (input.app !== undefined && input.app !== app) {
-    return no(`a sandbox session acts as its own GitHub App, ${app}`);
-  }
-  // Its App, always: never the bot's configured token.
-  return { ok: true, request: { ...request, input: { ...input, repo, app } } };
+  return { ok: true, request: { ...request, input: { ...input, repo } } };
 }
 
 function apps(request: Request & { type: "apps" }, context: SandboxContext): SandboxVerdict {
@@ -427,12 +456,14 @@ export function sandboxRunnerProfile(
     frontDesk: profile.frontDesk,
     container: profile.container,
     repos: [...profile.repos],
+    roles: sandboxRoles(config, profile, undefined),
     creators: creatorsOf(config, profile.name)
       .filter((creator) => only === undefined || creator.id === only)
       .map((creator) => ({
         id: creator.id,
         name: creator.name,
         repos: [...creator.repos],
+        roles: sandboxRoles(config, profile, creator.id),
       })),
     ...(only !== undefined && { creator: only }),
     ...(profile.model !== undefined && { model: profile.model }),
