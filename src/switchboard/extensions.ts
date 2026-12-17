@@ -28,8 +28,12 @@ import {
   type HelperAsk,
   type ReloadOutcome,
   type Restarted,
+  type RoleView,
   type SendOptions,
   type SessionCommandDefinition,
+  type SettingEdit,
+  type SettingsEditOutcome,
+  SettingsRefusal,
   type SourceEvent,
   type SourceWatch,
   type TakenDocument,
@@ -39,7 +43,7 @@ import {
   type ToolDefinition,
   type ToolResult,
 } from "../extension-sdk/index.js";
-import { type ExtensionSection, isReservedCommand } from "../shared/config.js";
+import { type BotConfig, type ExtensionSection, isReservedCommand } from "../shared/config.js";
 import {
   CHANNEL_NAME,
   ChannelError,
@@ -52,6 +56,11 @@ import { sameValue } from "./config-reload.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
 import type { HeadSide } from "./runner-channel.js";
+import {
+  type BotSettingEdit,
+  type SettingsWritten,
+  settingPatternCovers,
+} from "./settings-edit.js";
 import type { InlineKeyboard } from "./telegram.js";
 
 /**
@@ -194,6 +203,16 @@ export interface ExtensionHostDeps {
   restart?: (extension: string, reason: string, notice: ExtensionRestartNotice) => Promise<void>;
   /** Reads the bot's config again and applies what can change live (none: refused). */
   reloadConfig?: () => Promise<ReloadOutcome>;
+  /** The bot's roles as the running config defines them (default: the front desk alone). */
+  roles?: () => RoleView[];
+  /**
+   * Writes edits under the bot's section, checked by the config's parser and
+   * `check` first (none: refused). Rejects with a ConfigEditError.
+   */
+  editSettings?: (
+    edits: readonly BotSettingEdit[],
+    check: (bot: BotConfig) => void,
+  ) => Promise<SettingsWritten>;
 }
 
 /** The channel to runner parts, as the host uses it (RunnerChannel). */
@@ -506,6 +525,10 @@ export class ExtensionHost {
           }
           return deps.reloadConfig();
         },
+        roles: () => deps.roles?.() ?? [{ name: "front-desk", settings: false }],
+      },
+      settings: {
+        edit: (by, edits) => host.#editSettings(loaded, by, edits),
       },
       get config() {
         return loaded.config;
@@ -999,6 +1022,107 @@ export class ExtensionHost {
     return this.#pages.get(`${extension}/${pagePath}`)?.definition;
   }
 
+  /**
+   * An extension's settings edit (`sdk.settings.edit`): who asks may (a
+   * session holding a settings role, or the owner's own action), each path is
+   * its own section's or a core key its `coreSettings` names, and the result
+   * must load (the config's parser, and the extension's parser for its new
+   * section) before anything is written; then the config is reloaded.
+   */
+  async #editSettings(
+    loaded: Loaded,
+    by: Caller | "owner",
+    edits: readonly SettingEdit[],
+  ): Promise<SettingsEditOutcome> {
+    const name = loaded.name;
+    if (by !== "owner" && by.settings !== true) {
+      throw new SettingsRefusal(
+        `${by.name ?? "this session"} may not edit the bot's settings: none of its roles has settings: true`,
+      );
+    }
+    const editor = this.#deps.editSettings;
+    if (editor === undefined) {
+      throw new SettingsRefusal(
+        "this bot's settings can't be edited here (a bot from managed-bots.yaml has no section to edit)",
+      );
+    }
+    if (edits.length === 0) {
+      throw new SettingsRefusal("no edits");
+    }
+    // The extension's own section is where the bot has it (`extensions.<name>`, or an older key).
+    const where = loaded.section?.where ?? "";
+    const own =
+      where !== "" && !where.endsWith(`.extensions.${name}`) && where.endsWith(`.${name}`)
+        ? [name]
+        : ["extensions", name];
+    const patterns = loaded.definition?.coreSettings ?? [];
+    const resolved: BotSettingEdit[] = edits.map((edit) => {
+      const keys = [...edit.path];
+      if (keys.length === 0 || keys.some((key) => typeof key !== "string" || key === "")) {
+        throw new SettingsRefusal("an edit's path is a list of keys");
+      }
+      if ((edit.scope ?? "own") === "core") {
+        if (!patterns.some((pattern) => settingPatternCovers(pattern, keys))) {
+          throw new SettingsRefusal(
+            `${name} may not edit ${keys.join(".")} (its core settings: ${patterns.join(", ") || "none"})`,
+          );
+        }
+        return { ...edit, path: keys };
+      }
+      return { ...edit, path: [...own, ...keys] };
+    });
+    const definition = loaded.definition;
+    let written: SettingsWritten;
+    try {
+      written = await editor(resolved, (bot) => {
+        // The extension's own parser has the last word on its section.
+        const section = bot.extensions?.find((entry) => entry.name === name);
+        if (section !== undefined && definition !== undefined) {
+          try {
+            parseSection(definition, section);
+          } catch (error) {
+            throw new Error(`${section.where}: ${(error as Error).message}`);
+          }
+        }
+      });
+    } catch (error) {
+      throw new SettingsRefusal((error as Error).message);
+    }
+    this.#deps.events.info("extension.settings_edited", "an extension edited the bot's settings", {
+      extension: name,
+      by: by === "owner" ? "the owner" : (by.name ?? by.identity),
+      keys: resolved.map((edit) => edit.path.join(".")).join(", "),
+      files: written.files.length,
+    });
+    const reload: ReloadOutcome =
+      this.#deps.reloadConfig === undefined
+        ? {
+            unchanged: false,
+            applied: [],
+            restart: ["the config (this switchboard can't reload it)"],
+          }
+        : await this.#deps.reloadConfig();
+    return { files: written.files, backups: written.backups, reload };
+  }
+
+  /** Whether a tool (by its full name) edits settings: only for a settings role. */
+  settingsTool(fullName: string): boolean {
+    return this.#toolNamed(fullName)?.tool.settings === true;
+  }
+
+  #toolNamed(fullName: string): { loaded: Loaded; tool: ToolDefinition } | undefined {
+    for (const loaded of this.#loaded.values()) {
+      const prefix = `${loaded.name.replaceAll("-", "_")}_`;
+      const tool = fullName.startsWith(prefix)
+        ? loaded.tools.get(fullName.slice(prefix.length))
+        : undefined;
+      if (tool !== undefined) {
+        return { loaded, tool };
+      }
+    }
+    return undefined;
+  }
+
   /** The tools for the sessions, by their full names. */
   tools(): HostedTool[] {
     return [...this.#loaded.values()].flatMap((loaded) =>
@@ -1013,13 +1137,14 @@ export class ExtensionHost {
 
   /** Runs a tool by its full name for a session; a throw becomes an error result. */
   async callTool(fullName: string, input: unknown, caller: Caller): Promise<ToolResult> {
-    for (const loaded of this.#loaded.values()) {
-      const prefix = `${loaded.name.replaceAll("-", "_")}_`;
-      const tool = fullName.startsWith(prefix)
-        ? loaded.tools.get(fullName.slice(prefix.length))
-        : undefined;
-      if (tool === undefined) {
-        continue;
+    const found = this.#toolNamed(fullName);
+    if (found !== undefined) {
+      const { loaded, tool } = found;
+      if (tool.settings === true && caller.settings !== true) {
+        return {
+          text: `${fullName} edits the bot's settings: only for sessions holding a role with settings: true`,
+          error: true,
+        };
       }
       try {
         return await tool.handle(input, caller);

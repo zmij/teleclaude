@@ -431,3 +431,148 @@ describe("extension app route types", () => {
     expect("errors" in parsed).toBe(true);
   });
 });
+
+describe("ExtensionHost: the settings API (docs/design/extensions.md#editing-settings)", () => {
+  let dir: string;
+  let store: MessageStore;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-ext-settings-"));
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+  });
+
+  afterEach(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /** An extension that edits its `limit` (a number) and may set a role's github-app. */
+  async function start(editable = true) {
+    let sdk: ExtensionSdk<{ limit?: number }> | undefined;
+    const definition: ExtensionDefinition<{ limit?: number }> = {
+      name: "keeper",
+      coreSettings: ["roles.*.github-app"],
+      parseConfig: (section) => {
+        const value = (section ?? {}) as { limit?: unknown };
+        if (value.limit !== undefined && typeof value.limit !== "number") {
+          throw new Error("limit must be a number");
+        }
+        return value as { limit?: number };
+      },
+      activate: (given) => {
+        sdk = given;
+      },
+    };
+    const written: { path: readonly string[]; value?: unknown }[][] = [];
+    let reloads = 0;
+    const events = new Logger({ level: "warn", sinks: [] });
+    const host = new ExtensionHost({
+      bot: { name: "alpha_bot", ownerId: 1001, fileKey: "alpha_bot" },
+      sections: parseExtensionSections({ keeper: { limit: 1 } }, "telegram.alpha_bot.extensions"),
+      load: async () => definition as unknown as ExtensionDefinition,
+      events,
+      dataDir: dir,
+      router: new EventRouter({
+        store: store.watch,
+        events,
+        toSession: () => true,
+        staleAfterMs: () => 0,
+        post: async () => {},
+        now: () => Date.now(),
+      }),
+      telegram: { send: async () => [1] },
+      reloadConfig: async () => {
+        reloads++;
+        return { unchanged: false, applied: ["extensions.keeper"], restart: [] };
+      },
+      ...(editable && {
+        editSettings: async (edits, check) => {
+          // The section as the edits leave it, as the config's parser would give it.
+          const limit = edits.find((edit) => edit.path.join(".") === "extensions.keeper.limit");
+          check({
+            extensions: [
+              {
+                name: "keeper",
+                value: { limit: limit === undefined ? 1 : limit.value },
+                where: "config: telegram.alpha_bot.extensions.keeper",
+              },
+            ],
+          } as never);
+          written.push(edits.map((edit) => ({ path: edit.path, value: edit.value })));
+          return { files: ["/config.yaml"], backups: ["/config.yaml.bak"] };
+        },
+      }),
+    });
+    await host.start();
+    if (sdk === undefined) {
+      throw new Error("not activated");
+    }
+    return { host, sdk, written, reloads: () => reloads };
+  }
+
+  const ADMIN = { ...CALLER, roles: ["admin"], settings: true };
+
+  it("edits the extension's own section and its allowed core keys for a settings role, then reloads", async () => {
+    const { host, sdk, written, reloads } = await start();
+    const outcome = await sdk.settings.edit(ADMIN, [
+      { path: ["limit"], value: 5 },
+      { scope: "core", path: ["roles", "dev", "github-app"], value: "slave" },
+    ]);
+    expect(outcome).toEqual({
+      files: ["/config.yaml"],
+      backups: ["/config.yaml.bak"],
+      reload: { unchanged: false, applied: ["extensions.keeper"], restart: [] },
+    });
+    expect(written).toEqual([
+      [
+        { path: ["extensions", "keeper", "limit"], value: 5 },
+        { path: ["roles", "dev", "github-app"], value: "slave" },
+      ],
+    ]);
+    expect(reloads()).toBe(1);
+    // The owner's own word needs no role.
+    await sdk.settings.edit("owner", [{ path: ["limit"], value: 6 }]);
+    expect(written).toHaveLength(2);
+    await host.stop();
+  });
+
+  it("refuses a session without a settings role, a core key not allowed, and an invalid section", async () => {
+    const { host, sdk, written, reloads } = await start();
+    await expect(sdk.settings.edit(CALLER, [{ path: ["limit"], value: 5 }])).rejects.toThrow(
+      /none of its roles has settings: true/,
+    );
+    await expect(
+      sdk.settings.edit(ADMIN, [
+        { scope: "core", path: ["roles", "dev", "settings"], value: true },
+      ]),
+    ).rejects.toThrow(
+      /may not edit roles\.dev\.settings \(its core settings: roles\.\*\.github-app\)/,
+    );
+    await expect(sdk.settings.edit(ADMIN, [{ path: ["limit"], value: "many" }])).rejects.toThrow(
+      /limit must be a number/,
+    );
+    expect(written).toEqual([]);
+    expect(reloads()).toBe(0);
+    await host.stop();
+  });
+
+  it("refuses a settings tool to a caller without a settings role, and where nothing can be edited", async () => {
+    const { host, sdk } = await start(false);
+    sdk.tools.register({
+      name: "tune",
+      settings: true,
+      description: "Tunes the limit.",
+      handle: async (_input, caller) => {
+        await sdk.settings.edit(caller, [{ path: ["limit"], value: 2 }]);
+        return { text: "tuned" };
+      },
+    });
+    expect(host.settingsTool("keeper_tune")).toBe(true);
+    expect(await host.callTool("keeper_tune", {}, CALLER)).toMatchObject({ error: true });
+    expect(await host.callTool("keeper_tune", {}, ADMIN)).toMatchObject({
+      error: true,
+      text: expect.stringContaining("can't be edited here"),
+    });
+    await host.stop();
+  });
+});
