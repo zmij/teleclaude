@@ -60,6 +60,8 @@
 //   node ctl.mjs meter --session <id> --bot <name> --meter <json>
 //       (what a turn spent since its last metered request; any verb also takes --meter)
 //   node ctl.mjs button-presses --session <id> [--bot <name>] [--chat <id>] --message <id>
+//   node ctl.mjs handoff-message --session <id> [--bot <name>] --chat=<id> --message=<id> --role=<role>
+//       (triage hands a message routed to this session to a role's holder: delegation.triage.handoff)
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
 //   node ctl.mjs chat-action --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
@@ -1191,6 +1193,19 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         throw new Error("--from-session and --target are required: the sessions' names");
       }
       return { type: "handoff", sessionId, from: values["from-session"], to: values.target };
+    }
+    case "handoff-message": {
+      // The session's triage hands a message routed to it to a role (delegation.triage.handoff).
+      const chatId = integer("chat", values.chat);
+      const messageId = integer("message", values.message);
+      if (chatId === undefined || messageId === undefined) {
+        throw new Error("--chat and --message are required: the message's chat and id");
+      }
+      const [role, ...more] = parseRoleList(values.role ?? "");
+      if (role === undefined || more.length > 0) {
+        throw new Error("--role is required: one role's name");
+      }
+      return { type: "handoff-message", sessionId, chatId, messageId, role };
     }
     case "welcome-post": {
       // A helper's welcome for a join the switchboard handed over; the text on stdin.

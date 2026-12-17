@@ -298,6 +298,11 @@ From an update arriving to a session or helper getting it:
    helpers (`triage`, `delegate`). A plain message with no route of its own follows the session's
    [delegation](delegation.md) mode (`off`, `triage`, `delegate`, `delegate+triage`). Each session
    has its own helpers, with its own instructions, and they see only what was routed to it.
+   The triage helper may hand a message on to a role listed in its `handoff:`
+   ([handing messages to roles](delegation.md#handing-messages-to-roles)): the message then goes
+   to that role's holder, as its dispatch picks, as the person's own, and the rules above apply to
+   what follows (a reply to the holder's answer goes to the holder). With no holder available, it
+   stays with the session that triaged it.
 
 When no session is attached at all, the bot says so in the chat (but not for a message that only
 carries a watched tag, nor to a peer bot). Watches' messages wait for the next session

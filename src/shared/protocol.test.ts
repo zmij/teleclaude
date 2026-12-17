@@ -1762,6 +1762,18 @@ describe("meters", () => {
   });
 });
 
+describe("parseRequest: handoff-message", () => {
+  it("takes the message's chat and id, and a role's name", () => {
+    const base = { id: 1, type: "handoff-message", sessionId: "s", chatId: -100, messageId: 7 };
+    expect(parseRequest({ ...base, role: "artist" })).toEqual({ ...base, role: "artist" });
+    expect(() => parseRequest({ ...base, role: "Artist!" })).toThrow(/role must be/);
+    expect(() => parseRequest(base)).toThrow(/role must be/);
+    expect(() => parseRequest({ ...base, messageId: undefined, role: "artist" })).toThrow(
+      /chatId and messageId are required/,
+    );
+  });
+});
+
 describe("parseRequest: role-pick-answer", () => {
   it("takes a holder or an error, never both or neither", () => {
     const base = { id: 1, type: "role-pick-answer", sessionId: "s", request: "p123" };

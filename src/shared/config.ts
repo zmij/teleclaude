@@ -1006,11 +1006,23 @@ const OLD_DELEGATE_MODES: Record<string, DelegateMode> = {
   "agent+triage": "delegate+triage",
 };
 
+/** A role the triage helper may hand messages to (`delegation.triage.handoff`), and what it takes. */
+export interface TriageHandoff {
+  role: string;
+  description: string;
+}
+
+/** The triage helper's definition: instructions and model, and the roles it may hand messages to. */
+export interface TriageDefinition extends PartialRouteDefinition {
+  /** The roles it may hand a message to, each with what it takes, in the config's order. */
+  handoff?: readonly TriageHandoff[];
+}
+
 export interface DelegateConfig {
   /** Mode used when delegation is switched on without naming one. */
   mode: DelegateMode;
-  /** The triage helper's definition (instructions, model); each part optional. */
-  triage?: PartialRouteDefinition;
+  /** The triage helper's definition (instructions, model, hand-offs); each part optional. */
+  triage?: TriageDefinition;
   /** The delegate helper's definition (instructions, model); each part optional. */
   delegate?: PartialRouteDefinition;
 }
@@ -1682,6 +1694,7 @@ function parseConfigBody(
           ...(sandboxes !== undefined && { sandboxes }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
         };
+        checkTriageHandoff(parsedBot, where);
         checkRouteRoles(parsedBot, where);
         bots.set(canonical, parsedBot);
       } catch (error) {
@@ -2184,14 +2197,17 @@ function parseDelegate(value: unknown, where: string, baseDir: string | undefine
   if (typeof mode !== "string" || !DELEGATE_MODES.includes(mode as DelegateMode)) {
     throw new ConfigError(`${where}.mode must be one of ${DELEGATE_MODES.join(", ")}`);
   }
-  const definitions: { triage?: PartialRouteDefinition; delegate?: PartialRouteDefinition } = {};
+  const definitions: { triage?: TriageDefinition; delegate?: PartialRouteDefinition } = {};
   for (const helper of ["triage", "delegate"] as const) {
     const given = map[helper];
     if (given === undefined || given === null) {
       continue;
     }
     const at = `${where}.${helper}`;
-    const definition = expectMap(given, at);
+    const { handoff, ...definition } = expectMap(given, at);
+    if (helper === "delegate" && handoff !== undefined) {
+      throw new ConfigError(`${at}.handoff: only the triage helper hands messages to roles`);
+    }
     rejectUnknownKeys(definition, ["instructions", "instructions-file", "model"], at);
     const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
       allowed: [helper],
@@ -2199,11 +2215,58 @@ function parseDelegate(value: unknown, where: string, baseDir: string | undefine
       readInstructions: (file, fileAt) => readInstructionsFile(file, fileAt, baseDir),
     });
     const parsed = spec[helper];
-    if (parsed !== undefined) {
-      definitions[helper] = parsed;
+    const handoffs =
+      helper === "triage" && handoff !== undefined && handoff !== null
+        ? parseTriageHandoff(handoff, `${at}.handoff`)
+        : undefined;
+    if (parsed !== undefined || handoffs !== undefined) {
+      definitions[helper] = { ...parsed, ...(handoffs !== undefined && { handoff: handoffs }) };
     }
   }
   return { mode: mode as DelegateMode, ...definitions };
+}
+
+/**
+ * The triage helper's `handoff:`: role name to what the role takes (a
+ * description the triage model reads). Whether each names a role the bot
+ * defines is checked once the bot's `roles:` are read ({@link checkTriageHandoff}).
+ */
+function parseTriageHandoff(value: unknown, where: string): TriageHandoff[] {
+  const map = expectMap(value, where);
+  const handoffs: TriageHandoff[] = [];
+  for (const [role, description] of Object.entries(map)) {
+    if (!ROLE_NAME.test(role)) {
+      throw new ConfigError(`${where}: ${role} is not a role name`);
+    }
+    if (typeof description !== "string" || description.trim() === "") {
+      throw new ConfigError(
+        `${where}.${role} must say what the role takes, such as "Requests to draw a picture."`,
+      );
+    }
+    if (description.length > 1000) {
+      throw new ConfigError(`${where}.${role} is longer than 1000 characters`);
+    }
+    handoffs.push({ role, description: description.trim() });
+  }
+  if (handoffs.length === 0) {
+    throw new ConfigError(`${where} must name at least one role`);
+  }
+  return handoffs;
+}
+
+/** Each role the triage helper may hand messages to must be one the bot's `roles:` defines. */
+function checkTriageHandoff(bot: BotConfig, where: string): void {
+  const defined = bot.roles?.defined ?? DEFAULT_ROLES.defined;
+  for (const { role } of bot.delegate?.triage?.handoff ?? []) {
+    if (!defined.has(role)) {
+      const names = [...defined.keys()].filter((name) => name !== FRONT_DESK_ROLE);
+      throw new ConfigError(
+        `${where}.delegation.triage.handoff.${role}: ${role} is not a role the bot defines (${
+          names.length === 0 ? "its roles: defines none" : `its roles: ${names.join(", ")}`
+        })`,
+      );
+    }
+  }
 }
 
 function expectMap(value: unknown, where: string): Record<string, unknown> {

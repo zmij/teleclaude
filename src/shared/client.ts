@@ -20,6 +20,7 @@ import {
   type ErrorCode,
   type ExtensionAnswer,
   type ExtensionsResult,
+  type HandedOff,
   type HandOffInfo,
   type HandoffResult,
   type HealthReport,
@@ -80,6 +81,8 @@ export interface Reply {
   handOff?: HandOffInfo;
   /** What a handoff did (#225). */
   handoff?: HandoffResult;
+  /** What a handoff-message did: the role and who got the message. */
+  handedOff?: HandedOff;
   /** What a spawn started (docs/design/spawning.md). */
   spawn?: SpawnResult;
   health?: HealthReport;
@@ -261,6 +264,7 @@ export class SwitchboardConnection {
         ...(message.sessionSend !== undefined && { sessionSend: message.sessionSend }),
         ...(message.handOff !== undefined && { handOff: message.handOff }),
         ...(message.handoff !== undefined && { handoff: message.handoff }),
+        ...(message.handedOff !== undefined && { handedOff: message.handedOff }),
         ...(message.spawn !== undefined && { spawn: message.spawn }),
         ...(message.health !== undefined && { health: message.health }),
         ...(message.metrics !== undefined && { metrics: message.metrics }),

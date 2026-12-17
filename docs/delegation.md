@@ -26,6 +26,42 @@ sessions attached to a bot, each delegates on its own: its helpers see only what
   routes this through teleclaude instead, for setups where agents cannot message the main session.
 - If the delegate stops or fails, messages come back to the main session.
 - Poll results and subscribed reactions go to the delegate while delegation is on.
+- **Hand-offs to roles:** triage can also hand a message to another [role](routing.md#roles)'s
+  session, so the main session never sees it ([below](#handing-messages-to-roles)).
+
+## Handing messages to roles
+
+The triage helper's `handoff:` lists [roles](routing.md#roles) it may hand messages to, each with
+what it takes. Triage is told those roles and may choose one for a message; a role not in the
+list is ignored, and the message goes on as if triage had passed it to the main session.
+
+```yaml
+telegram:
+  my_bot:
+    roles:
+      artist: { dispatch: first-available }
+    delegation:
+      mode: triage
+      triage:
+        instructions: Answer greetings and pings.
+        handoff:
+          artist: Requests to draw, generate or change a picture. # role name: what it takes
+```
+
+- **Who gets it:** a holder of the role, as the role's own `dispatch` picks (every holder for
+  `all`). It arrives there as the person's own Telegram message, as if routed there from the chat:
+  same sender, access, chat and topic, marked as the role's work (`as_role`). The holder answers in
+  that chat, and replies to its answers go to it, as any reply does
+  ([routing](routing.md#how-an-update-is-routed)). The session that handed it on does not process it.
+- **No holder available:** when no session holding the role is attached with usage left, the
+  message is not lost and not kept for the role: it goes on to the session that triaged it, as it
+  would without the hand-off, and the switchboard notes it in its log. The same happens when the
+  session itself holds the role.
+- **What triage sees:** only the text, as always: a message with media, or one that may refer to
+  forwarded or earlier messages, skips triage and so is never handed off.
+- **Checks:** the switchboard takes a hand-off only from the session the message was routed to,
+  only for a role in the bot's `handoff:`, and only while that session has not answered in the
+  chat. Each role must be one the bot's `roles:` defines; otherwise the config does not load.
 
 ## Configuration
 
@@ -42,7 +78,8 @@ telegram:
         model: sonnet
 ```
 
-Each definition takes `instructions` or `instructions-file`, and `model`; all are optional.
+Each definition takes `instructions` or `instructions-file`, and `model`; all are optional. The
+triage helper's also takes `handoff:` ([Handing messages to roles](#handing-messages-to-roles)).
 
 ## Answer modes
 
