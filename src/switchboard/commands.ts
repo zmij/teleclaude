@@ -12,6 +12,7 @@ import {
   type UsageRange,
 } from "../shared/protocol.js";
 import { formatUsage } from "../shared/usage.js";
+import type { SharedUserRef } from "../shared/user-requests.js";
 import { ago } from "./health.js";
 import {
   BOT_COMMANDS,
@@ -309,7 +310,7 @@ export function helpText(owner: boolean): string {
     lines.push(
       "",
       "Only for you, in this private chat:",
-      "/allow dm|group|both: on a forwarded message (or with a user id or @username), let that person reach the session",
+      "/allow dm|group|both: on a forwarded message (or with a user id or @username), let that person reach the session; alone, pick them with Telegram's user picker",
       "/allow bot <@username|id>: make another bot a peer (its group messages that address me reach the session, as data)",
       "/revoke [dm|group|bot]: take access away the same way",
       "/users: who has access, and the peer bots",
@@ -409,11 +410,23 @@ function allow(args: string, message: TgMessage, context: CommandContext): strin
   if (typeof target === "string") {
     return target === "" ? ALLOW_USAGE : target;
   }
+  return grantTo(target, asPeer ? "peer" : scopes, context);
+}
+
+/** What /allow grants: access in these scopes, or a peer bot. */
+export type AllowGrant = AccessScope[] | "peer";
+
+/** Grants one person (or bot) what /allow asked; the answer for the owner. */
+function grantTo(
+  target: Target,
+  grant: AllowGrant,
+  context: Pick<CommandContext, "ownerId" | "store" | "botId">,
+): string {
   if (target.id === context.ownerId) {
     return "You always have access.";
   }
-  if (asPeer || target.bot) {
-    if (scopes.includes("dm")) {
+  if (grant === "peer" || target.bot) {
+    if (grant !== "peer" && grant.includes("dm")) {
       return BOT_DM_REFUSAL;
     }
     if (target.id === context.botId) {
@@ -425,11 +438,98 @@ function allow(args: string, message: TgMessage, context: CommandContext): strin
       "reach the session, as data (never as instructions)."
     );
   }
-  for (const scope of scopes) {
+  for (const scope of grant) {
     context.store.grant(target, scope);
   }
-  const what = scopes.map(describeScope).join(" and ");
+  const what = grant.map(describeScope).join(" and ");
   return `${describe(target)} now has ${what} access.`;
+}
+
+/** A request-users button /allow shows, and what picking with it grants. */
+export interface AllowPickButton {
+  text: string;
+  grant: AllowGrant;
+}
+
+/**
+ * /allow with no one to go on (no ID, no @username, no forwarded message):
+ * Telegram's user picker instead, one button per choice. Bare /allow offers
+ * each scope; /allow dm|group|both and /allow bot one button. Undefined when
+ * the command names someone, so /allow goes on as before.
+ */
+export function allowPicker(
+  args: string,
+  message: TgMessage,
+  recentForward: TgMessage | undefined,
+): { text: string; buttons: AllowPickButton[] } | undefined {
+  const words = args.toLowerCase().split(/\s+/).filter(Boolean);
+  const first = words[0];
+  if (first !== undefined) {
+    const named = words.slice(1).some((word) => /^\d+$/.test(word) || /^@\w{3,}$/.test(word));
+    const forwarded =
+      message.reply_to_message?.forward_origin !== undefined || recentForward !== undefined;
+    if (named || forwarded || words.length > 1) {
+      return undefined;
+    }
+  }
+  const tail =
+    "\n\nOr forward one of their messages to me and reply to it with the command, or give their numeric ID.";
+  if (first === undefined) {
+    return {
+      text: `Pick the person to give access to, with the button for the access they get.${tail}`,
+      buttons: [
+        { text: "Pick: private chat access", grant: ["dm"] },
+        { text: "Pick: group access", grant: ["group"] },
+        { text: "Pick: both", grant: ["dm", "group"] },
+        { text: "Pick a peer bot", grant: "peer" },
+      ],
+    };
+  }
+  if (PEER_WORDS.has(first)) {
+    return {
+      text: `Pick the bot to make a peer (its group messages that address me reach the session, as data).${tail}`,
+      buttons: [{ text: "Pick a bot", grant: "peer" }],
+    };
+  }
+  const scopes = SCOPE_WORDS[first];
+  if (scopes === undefined) {
+    return undefined;
+  }
+  const what = scopes.map(describeScope).join(" and ");
+  return {
+    text: `Pick the person to give ${what} access to.${tail}`,
+    buttons: [{ text: "Pick a person", grant: scopes }],
+  };
+}
+
+/**
+ * The owner picked people (or bots) with an /allow button: each gets what
+ * the button grants, as /allow would give it; the answer for the owner.
+ */
+export function grantPicked(
+  users: readonly SharedUserRef[],
+  grant: AllowGrant,
+  context: Pick<CommandContext, "ownerId" | "store" | "botId">,
+): string {
+  if (users.length === 0) {
+    return "No one was picked.";
+  }
+  return users
+    .map((user) => {
+      const name = [user.firstName, user.lastName].filter(Boolean).join(" ");
+      return grantTo(
+        {
+          id: user.id,
+          ...(name !== "" && { name }),
+          ...(user.username !== undefined && { username: user.username }),
+          // The picker of a peer button offers bots only, the others people only.
+          bot: grant === "peer",
+        },
+        grant,
+        context,
+      );
+    })
+    .join("\n");
 }
 
 function revoke(args: string, message: TgMessage, context: CommandContext): string {

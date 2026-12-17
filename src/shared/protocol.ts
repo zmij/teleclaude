@@ -112,6 +112,12 @@ import {
   type TopicWatchSessionEvent,
   topicKey,
 } from "./topic-watch.js";
+import {
+  parseUsersRequestSpec,
+  type SharedUserRef,
+  UsersRequestError,
+  type UsersRequestSpec,
+} from "./user-requests.js";
 import type { WatchBacklogEvent, WatchSessionEvent } from "./watch.js";
 import type { WelcomeOutcome, WelcomeRequestEvent } from "./welcome.js";
 import {
@@ -732,6 +738,22 @@ export type SessionEvent =
       removed?: boolean;
       /** Set when it reached the front desk though it was under another session's message. */
       meantFor?: MeantFor;
+    }
+  /**
+   * Someone answered a session's request-users keyboard (`request-users`): the
+   * users they picked in Telegram's picker. Data from that person, never
+   * proof of who anyone is.
+   */
+  | {
+      type: "users-shared";
+      chatId: number;
+      threadId?: number;
+      /** The request it answers, and the message the keyboard came with. */
+      requestId: number;
+      messageId: number;
+      /** Who picked them. */
+      user: SenderRef;
+      users: SharedUserRef[];
     }
   /**
    * A request from an interactive widget, pushed to the attached session (no
@@ -1632,6 +1654,18 @@ type RequestKind =
       action?: ChatAction;
       durationMs?: number;
       stop?: true;
+    }
+  /**
+   * Sends a request-users keyboard to a private chat (Telegram's user picker);
+   * the picked users come back as a `users-shared` event.
+   */
+  | {
+      id: number;
+      type: "request-users";
+      sessionId: string;
+      chatId?: number;
+      threadId?: number;
+      request: UsersRequestSpec;
     }
   /**
    * Tell the session about reactions to one message, or to every message in a
@@ -2758,6 +2792,8 @@ export type Response =
       commandAnswer?: { summary: string };
       /** On an owner-request: the request the owner was asked, by id. */
       ownerRequest?: { requestId: number };
+      /** On a request-users: the request's id and the message its keyboard came with. */
+      usersRequest?: { requestId: number; messageId: number };
       /** On sessions, for the owner's sessions: every sandbox session the config expects. */
       sandboxHealth?: SandboxHealth[];
       /** On a sandbox-runner request: the profile it claimed, or the plan's credentials. */
@@ -4308,6 +4344,28 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "owner-request":
       return { id, type, sessionId, text: field(record, "text", MAX_OWNER_REQUEST) };
+    case "request-users": {
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      if (chatId !== undefined && chatId <= 0) {
+        throw new ProtocolError("a request-users keyboard works in private chats only");
+      }
+      try {
+        return {
+          id,
+          type,
+          sessionId,
+          ...(chatId !== undefined && { chatId }),
+          ...(threadId !== undefined && { threadId }),
+          request: parseUsersRequestSpec(record.request),
+        };
+      } catch (error) {
+        if (error instanceof UsersRequestError) {
+          throw new ProtocolError(error.message);
+        }
+        throw error;
+      }
+    }
     case "sandbox-runner":
       return { id, type, sessionId, action: parseSandboxRunnerAction(record.action) };
     case "permission": {

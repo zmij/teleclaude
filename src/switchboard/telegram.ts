@@ -23,6 +23,7 @@ import { classifyApiError, type SwitchboardTelemetry } from "./telemetry.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "./tg-poll.js";
 import type { ChatAction } from "./typing.js";
 import { describeUpdate, type UnrecognisedUpdate } from "./unrecognised.js";
+import type { ReplyKeyboardMarkup, ReplyKeyboardRemove } from "./user-requests.js";
 
 /** Telegram's limit for one text message, in UTF-16 code units. */
 export const MAX_MESSAGE_LENGTH = 4096;
@@ -59,6 +60,11 @@ export interface SendOptions extends SendFormatting {
   ephemeral?: EphemeralSend | undefined;
   /** Buttons, under the last part. */
   replyMarkup?: InlineKeyboard | undefined;
+  /**
+   * A reply keyboard (request-users buttons) or its removal, on the last part,
+   * instead of buttons (Telegram takes one reply_markup).
+   */
+  replyKeyboard?: ReplyKeyboardMarkup | ReplyKeyboardRemove | undefined;
   /**
    * Telegram's ForceReply on the last part instead of buttons (Telegram takes
    * one reply_markup): the client opens a reply to it. `selective`: only for
@@ -943,6 +949,7 @@ export class Telegram implements TelegramPort {
     const { ephemeral } = options;
     const replyMarkup =
       options.replyMarkup ??
+      options.replyKeyboard ??
       (options.forceReply === undefined
         ? undefined
         : {

@@ -262,4 +262,23 @@ describe("the sandbox policy", () => {
     expect(verdict({ type: "forget" }).ok).toBe(true);
     expect(verdict({ type: "forget", identity: "someone-else" }).ok).toBe(false);
   });
+
+  it("asks for users in its creator's DM at most, once the creator opened it", () => {
+    const filled = verdict({ type: "request-users", request: {} });
+    expect(filled).toMatchObject({ ok: true, request: { chatId: ALICE } });
+    expect(verdict({ type: "request-users", chatId: ALICE, request: {} }).ok).toBe(true);
+    // Not another creator's DM, nor the owner's, even as its terminal.
+    expect(verdict({ type: "request-users", chatId: BOB, request: {} })).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/creator's DM/),
+    });
+    const terminal = context({ ownerTerminal: true });
+    expect(verdict({ type: "request-users", chatId: OWNER, request: {} }, terminal).ok).toBe(false);
+    const away = { ...context(), creatorConnected: false };
+    expect(verdict({ type: "request-users", request: {} }, away)).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/not opened/),
+    });
+    expect(verdict({ type: "request-users", request: {} }, context({}, null)).ok).toBe(false);
+  });
 });

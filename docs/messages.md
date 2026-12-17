@@ -43,6 +43,21 @@ pinning](#formatting-link-previews-and-pinning)), and Claude can edit or delete 
   message arriving there turns it back into "typing…". The status lasts until the bot sends in
   that chat, Claude stops it (`stop`), or `seconds` pass (default 60, at most 300). The same
   checks as `send` apply: only the attached session, only chats it may send to.
+- **Asking for a user:** the `request_user` tool (`ctl request-users`) sends a message with a
+  button that opens Telegram's user picker, to a private chat the session may send to (a reply
+  keyboard: Telegram offers it in private chats only). The person picks one or more users
+  (`quantity`, 1-10, default 1; only people or only bots with `bots`; only Premium users or only
+  others with `premium`) and the picked users come back to the session that asked as a
+  `users-shared` event: Telegram's ids and, unless turned off (`name`, `username`), their names
+  and usernames. The bot answers the person ("Passed on: …") and removes the keyboard. The answer
+  is what that person picked, data, not proof of who anyone is: granting anything with it stays
+  the owner's decision. An answer is matched to its request by Telegram's `request_id`, in the
+  chat it was sent to; the switchboard keeps open requests in memory for a day, so an answer
+  after that, after a switchboard restart, or a second answer is told the request is no longer
+  open and reaches no session. A sandbox session may ask only in its creator's private chat,
+  once the creator has opened it. Telegram's `user_is_premium` filter (`premium`) narrows who may
+  be picked; the Bot API documents nothing else about Premium, though the picker's search seems
+  to differ between Premium and other users.
 - **Silent messages:** `silent: true` on `send` (and `reply`, `send_media`, `poll`,
   `widget_create`) sends without a notification sound. The message still arrives, with its banner
   and unread badge; only the sound and vibration go. Useful for progress pings nobody needs to hear.
@@ -408,6 +423,16 @@ In your private chat with the bot:
 2. Reply to it with `/allow dm` (their private messages reach the session), `/allow group` (their
    mentions and replies in groups do) or `/allow both`. Sending the command right after forwarding
    works too.
+
+Or pick the person instead of forwarding: `/allow` alone shows a keyboard with Telegram's user
+picker, one button per choice (private-chat access, group access, both, or a peer bot); `/allow dm`,
+`/allow group`, `/allow both` and `/allow bot` with no one named show the one button. Pressing a
+button opens the picker, where you choose up to ten people (or bots, for the peer button) from your
+chats and contacts. They get the access the button named, exactly as `/allow` gives it, and the
+keyboard goes away. The bot gets each person's id, name and username from Telegram: no need for
+them to write to the bot first. Once one of a keyboard's buttons is used, the others no longer
+work (the bot says the request is no longer open); an unanswered keyboard lasts a day, or until the
+switchboard restarts, so send `/allow` again then.
 
 `/revoke` (or `/revoke dm`, `/revoke group`) removes access the same way, and `/users` lists who has
 it. If someone hides their account when forwarded, use their numeric ID instead:

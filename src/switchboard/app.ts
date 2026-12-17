@@ -79,6 +79,11 @@ import { queryLogs } from "../shared/telemetry/query.js";
 import type { Span } from "../shared/telemetry/traces.js";
 import { findTopicWatch, type TopicWatchSessionEvent } from "../shared/topic-watch.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
+import {
+  describeSharedUser,
+  MAX_USERS_QUANTITY,
+  type UsersRequestSpec,
+} from "../shared/user-requests.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
 import { applyGrant, handleAccessRequest } from "./access-requests.js";
 import { AdminService } from "./admin.js";
@@ -98,7 +103,11 @@ import { BoostService } from "./boosts.js";
 import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
 import {
+  type AllowGrant,
+  type AllowPickButton,
+  allowPicker,
   answerCommand,
+  grantPicked,
   HANDOFF_USAGE,
   parseHandoffArgs,
   RECENT_FORWARD_MS,
@@ -206,6 +215,16 @@ import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
+import {
+  defaultRequestText,
+  parseUsersShared,
+  REMOVE_KEYBOARD,
+  type ReplyKeyboardMarkup,
+  type ReplyKeyboardRemove,
+  requestUsersButton,
+  requestUsersKeyboard,
+  UserRequests,
+} from "./user-requests.js";
 import { WebhookServer } from "./webhook-server.js";
 import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
 import { WidgetService } from "./widgets.js";
@@ -906,6 +925,167 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const sessionBy = (via?: string): string => {
     const session = `session ${server.requesterLabel ?? "(unknown)"}`;
     return via === undefined ? session : `${via}, ${session}`;
+  };
+
+  /**
+   * Open request-users keyboards (Telegram's user picker), by request_id: the
+   * owner's /allow pickers and sessions' requests (`request_user`).
+   */
+  type UsersRequestPurpose =
+    | { kind: "allow"; grant: AllowGrant }
+    | { kind: "session"; sessionId: string; threadId: number | undefined; messageId?: number };
+  const userRequests = new UserRequests<UsersRequestPurpose>();
+
+  /** Sends a text with a reply keyboard (or its removal) and records it in the audit trail. */
+  const sendWithKeyboard = async (
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    by: string,
+    keyboard: ReplyKeyboardMarkup | ReplyKeyboardRemove,
+  ): Promise<number[]> => {
+    const thread = await dmThreads.resolve(chatId, threadId);
+    const messageIds = await telegram.send(chatId, text, {
+      threadId: thread,
+      replyKeyboard: keyboard,
+    });
+    recordSent({ chatId, threadId: thread, messageIds, text, by });
+    return messageIds;
+  };
+
+  /** /allow with no one named: the owner picks the person with Telegram's user picker. */
+  const allowPick = async (
+    message: TgMessage,
+    pick: { text: string; buttons: AllowPickButton[] },
+  ): Promise<void> => {
+    const ids = userRequests.open(
+      message.chat.id,
+      pick.buttons.map((button) => ({ kind: "allow" as const, grant: button.grant })),
+    );
+    const buttons = pick.buttons.map((button, index) =>
+      requestUsersButton(ids[index] as number, {
+        button: button.text,
+        bots: button.grant === "peer",
+        quantity: MAX_USERS_QUANTITY,
+      }),
+    );
+    try {
+      await sendWithKeyboard(
+        message.chat.id,
+        pick.text,
+        threadOf(message),
+        "switchboard",
+        requestUsersKeyboard(buttons),
+      );
+    } catch (error) {
+      userRequests.cancel(ids);
+      throw error;
+    }
+  };
+
+  /** A session's request_user: the keyboard, sent to a private chat the server checked. */
+  const requestUsersFor = async (request: {
+    sessionId: string;
+    chatId: number;
+    threadId: number | undefined;
+    spec: UsersRequestSpec;
+  }): Promise<{ requestId: number; messageId: number }> => {
+    const purpose: UsersRequestPurpose & { kind: "session" } = {
+      kind: "session",
+      sessionId: request.sessionId,
+      threadId: request.threadId,
+    };
+    const [requestId] = userRequests.open(request.chatId, [purpose]);
+    if (requestId === undefined) {
+      throw new Error("no request id");
+    }
+    try {
+      const ids = await sendWithKeyboard(
+        request.chatId,
+        request.spec.text ?? defaultRequestText(request.spec),
+        request.threadId,
+        sessionBy(),
+        requestUsersKeyboard([requestUsersButton(requestId, request.spec)]),
+      );
+      const messageId = ids.at(-1) ?? 0;
+      purpose.messageId = messageId;
+      return { requestId, messageId };
+    } catch (error) {
+      userRequests.cancel([requestId]);
+      throw error;
+    }
+  };
+
+  /**
+   * An answer to a request-users keyboard (a users_shared service message):
+   * an /allow picker grants, a session's request goes to that session as
+   * data; either way the keyboard goes. An answer to a request this
+   * switchboard does not know (expired, or from before a restart) is told so.
+   * True when the message was such an answer.
+   */
+  const onUsersShared = async (message: TgMessage): Promise<boolean> => {
+    if (message.users_shared === undefined) {
+      return false;
+    }
+    const shared = parseUsersShared(message.users_shared);
+    const from = message.from;
+    const chatId = message.chat.id;
+    if (
+      shared === undefined ||
+      from === undefined ||
+      message.chat.type !== "private" ||
+      from.id !== chatId
+    ) {
+      log(`a users_shared message in chat ${chatId} could not be read; dropped`);
+      return true;
+    }
+    const threadId = threadOf(message);
+    const answer = async (text: string): Promise<void> => {
+      try {
+        await sendWithKeyboard(chatId, text, threadId, "switchboard", REMOVE_KEYBOARD);
+      } catch (error) {
+        log(`answering shared users in chat ${chatId} failed: ${(error as Error).message}`);
+      }
+    };
+    const purpose = userRequests.take(chatId, shared.requestId);
+    if (purpose === undefined) {
+      log(`shared users for request ${shared.requestId}, which is not open, in chat ${chatId}`);
+      await answer(
+        "That request is no longer open, so nothing was passed on. Ask again if it is still needed.",
+      );
+      return true;
+    }
+    if (purpose.kind === "allow") {
+      await answer(
+        grantPicked(shared.users, purpose.grant, {
+          ownerId: bot.ownerId,
+          store,
+          botId: identity.id,
+        }),
+      );
+      return true;
+    }
+    const user = {
+      id: from.id,
+      ...nameOf(from),
+      ...(from.username !== undefined && { username: from.username }),
+    };
+    const thread = threadId ?? purpose.threadId;
+    server.usersShared({
+      type: "users-shared",
+      chatId,
+      ...(thread !== undefined && { threadId: thread }),
+      requestId: shared.requestId,
+      messageId: purpose.messageId ?? 0,
+      user: { ...user, access: accessOf(user.id) },
+      users: shared.users,
+    });
+    await answer(
+      shared.users.length === 0
+        ? "Nothing was picked."
+        : `Passed on: ${shared.users.map(describeSharedUser).join(", ")}.`,
+    );
+    return true;
   };
 
   /** How app buttons go out in a chat, when apps are set up (AppsService.appButton). */
@@ -2337,6 +2517,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       recentForward !== undefined && Date.now() - recentForward.at <= RECENT_FORWARD_MS
         ? recentForward.message
         : undefined;
+    if (
+      decision.command === "allow" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      const pick = allowPicker(decision.args, message, recent);
+      if (pick !== undefined) {
+        await allowPick(message, pick);
+        return;
+      }
+    }
     const reply = await answerCommand(decision.command, decision.args, message, {
       ownerId: bot.ownerId,
       store,
@@ -3032,6 +3223,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       store.privateChats.open(received.chat.id)
     ) {
       await server.privateChatOpened(received.chat.id);
+    }
+    // An answer to a request-users keyboard: the /allow picker's or a session's.
+    if (await onUsersShared(received)) {
+      return;
     }
     // An open dialog takes its person's plain text (and /cancel) before
     // anything else routes it: tags, the front desk, delegation, watches, sessions.
@@ -5845,6 +6040,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     metrics: () => telemetry.snapshot(),
     widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
     permission: (sessionId, label, action) => permissions.handle(sessionId, label, action),
+    requestUsers: requestUsersFor,
     chatActions: {
       start: (chatId, threadId, action, ms) => typing.start(chatId, threadId, action, ms),
       stop: (chatId, threadId) => typing.stop(chatId, threadId),

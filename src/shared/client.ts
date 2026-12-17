@@ -128,6 +128,8 @@ export interface Reply {
   stickers?: StickersOutcome;
   commandAnswer?: { summary: string };
   ownerRequest?: { requestId: number };
+  /** A request-users keyboard sent: the request's id and its message. */
+  usersRequest?: { requestId: number; messageId: number };
   sandboxRunner?: SandboxRunnerResult;
   sandboxHealth?: SandboxHealth[];
   runner?: RunnerResult;
@@ -304,6 +306,7 @@ export class SwitchboardConnection {
         ...(message.stickers !== undefined && { stickers: message.stickers }),
         ...(message.commandAnswer !== undefined && { commandAnswer: message.commandAnswer }),
         ...(message.ownerRequest !== undefined && { ownerRequest: message.ownerRequest }),
+        ...(message.usersRequest !== undefined && { usersRequest: message.usersRequest }),
         ...(message.sandboxRunner !== undefined && { sandboxRunner: message.sandboxRunner }),
         ...(message.sandboxHealth !== undefined && { sandboxHealth: message.sandboxHealth }),
         ...(message.runner !== undefined && { runner: message.runner }),

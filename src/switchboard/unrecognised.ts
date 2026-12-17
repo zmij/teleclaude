@@ -56,6 +56,8 @@ const SERVICE = new Set([
   "general_forum_topic_hidden",
   "general_forum_topic_unhidden",
   "boost_added",
+  // Answers to request-users buttons: user-requests.ts reads them.
+  "users_shared",
   // Joins and leaves come as chat_member updates too.
   "new_chat_members",
   "left_chat_member",
