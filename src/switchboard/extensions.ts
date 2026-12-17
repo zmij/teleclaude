@@ -142,6 +142,8 @@ export interface ExtensionHostDeps {
     name: string;
     ownerId: number;
     fileKey: string;
+    /** Its Telegram name (getMe's first_name, else its username). */
+    displayName?: string;
     /** The listener's public URL (`apps.public-url`), when the bot has one. */
     publicUrl?: string;
     /** Where the bot's section is written, when it is in the private config file. */
@@ -364,6 +366,7 @@ export class ExtensionHost {
       name,
       bot: {
         name: deps.bot.name,
+        ...(deps.bot.displayName !== undefined && { displayName: deps.bot.displayName }),
         ownerId: deps.bot.ownerId,
         hasAccess: (userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId,
         ...(deps.bot.publicUrl !== undefined && { publicUrl: deps.bot.publicUrl }),

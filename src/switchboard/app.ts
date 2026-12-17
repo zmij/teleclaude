@@ -4315,6 +4315,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const extensions = new ExtensionHost({
     bot: {
       name: bot.name,
+      displayName: identity.firstName ?? identity.username,
       ownerId: bot.ownerId,
       fileKey: bot.fileKey,
       ...(bot.webhooks !== undefined &&

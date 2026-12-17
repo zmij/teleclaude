@@ -6,6 +6,7 @@ import {
   manifestPage,
   presetPermissions,
 } from "./app-manifest.js";
+import { STYLE_SRC } from "./page.js";
 
 const REDIRECT = "https://example.com/tlc/github/app/created";
 
@@ -95,12 +96,13 @@ describe("the manifest's form", () => {
 
   it("escapes the manifest into the form and posts it only to GitHub", () => {
     const manifest = buildManifest({ name: 'a"<b>', presets: [], redirectUrl: REDIRECT });
-    const page = manifestPage(manifest, manifestFormAction(undefined, "s"), "n0nce");
+    const page = manifestPage(manifest, manifestFormAction(undefined, "s"), "n0nce", "Bot");
     expect(page.body).not.toContain('a"<b>');
     expect(page.body).toContain("&quot;name&quot;:&quot;a\\&quot;&lt;b&gt;&quot;");
     expect(page.body).toContain('<script nonce="n0nce">');
     expect(page.headers["content-security-policy"]).toContain("form-action https://github.com");
     expect(page.body).toContain('http-equiv="Content-Security-Policy"');
+    expect(page.headers["content-security-policy"]).toContain(`style-src ${STYLE_SRC}`);
   });
 
   it("links the App's installation", () => {

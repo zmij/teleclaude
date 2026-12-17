@@ -72,6 +72,11 @@ export interface ExtensionSdk<C = unknown> {
   readonly name: string;
   readonly bot: {
     name: string;
+    /**
+     * What the bot is called in Telegram, for people to read (getMe's
+     * first_name, else its username); untrusted text, escape it in HTML.
+     */
+    displayName?: string;
     ownerId: number;
     /** Whether a person has access to the bot now (allowlists, roles); asked when needed. */
     hasAccess: (userId: number) => boolean;

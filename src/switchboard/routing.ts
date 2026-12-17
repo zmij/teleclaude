@@ -144,6 +144,8 @@ export interface TgMessage extends TgMedia {
 export interface BotIdentity {
   id: number;
   username: string;
+  /** getMe's first_name: what the bot is called in Telegram. */
+  firstName?: string;
 }
 
 export interface Access {

@@ -7,6 +7,7 @@
  */
 
 import { GITHUB_WEBHOOK_PATH } from "../../src/shared/webhooks.js";
+import { escapeHtml, layoutPage, STYLE_SRC } from "./page.js";
 import { GITHUB_WEBHOOK_EVENTS } from "./poll.js";
 
 /** A permission level GitHub takes in a manifest. */
@@ -162,15 +163,6 @@ export function installLink(slug: string): string {
   return `https://github.com/apps/${encodeURIComponent(slug)}/installations/new`;
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll("'", "&#39;");
-}
-
 /**
  * The page that posts the manifest to GitHub: a form submitted at once by a
  * script (with the page's nonce), and by its button where scripts don't run.
@@ -179,20 +171,24 @@ export function manifestPage(
   manifest: AppManifest,
   action: string,
   nonce: string,
+  botName: string,
 ): { body: string; headers: Record<string, string> } {
-  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; form-action https://github.com; base-uri 'none'`;
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src ${STYLE_SRC}; form-action https://github.com; base-uri 'none'`;
   // The policy goes in the page too: as a local file it has no headers.
-  const body =
-    `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
-    `<meta http-equiv="Content-Security-Policy" content="${csp}">` +
-    `<meta name="referrer" content="no-referrer">` +
-    `<title>Create the GitHub App</title></head><body>` +
-    `<form id="f" method="post" action="${escapeHtml(action)}">` +
-    `<input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}">` +
-    `<p>Creating the GitHub App <b>${escapeHtml(manifest.name)}</b> on GitHub…</p>` +
-    `<button type="submit">Continue to GitHub</button></form>` +
-    `<script nonce="${nonce}">document.getElementById("f").submit();</script>` +
-    `</body></html>`;
+  const body = layoutPage({
+    botName,
+    head: `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
+    body:
+      `<form id="f" method="post" action="${escapeHtml(action)}">` +
+      `<input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}">` +
+      `<h1>Create a GitHub App</h1>` +
+      `<p>The bot is creating the GitHub App <b class="name">${escapeHtml(manifest.name)}</b>. ` +
+      `GitHub opens next: check the name there and confirm.</p>` +
+      `<p class="muted">If GitHub doesn't open by itself, press the button.</p>` +
+      `<div class="actions"><button class="btn btn-primary" type="submit">Continue to GitHub</button></div>` +
+      `</form>`,
+    scripts: `<script nonce="${nonce}">document.getElementById("f").submit();</script>`,
+  });
   return {
     body,
     headers: {
@@ -203,24 +199,34 @@ export function manifestPage(
   };
 }
 
+/** How a result page reads: done, failed, or neither. */
+export type ResultTone = "ok" | "error" | "plain";
+
 /** A plain page: what happened, and where to go on. */
 export function resultPage(
+  botName: string,
   title: string,
   lines: readonly string[],
   link?: { text: string; url: string },
+  tone: ResultTone = "plain",
 ): { body: string; headers: Record<string, string> } {
-  const body =
-    `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
-    `<title>${escapeHtml(title)}</title></head><body><h1>${escapeHtml(title)}</h1>` +
-    lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") +
-    (link === undefined
-      ? ""
-      : `<p><a href="${escapeHtml(link.url)}">${escapeHtml(link.text)}</a></p>`) +
-    `</body></html>`;
+  const icon = tone === "ok" ? "\u2713" : tone === "error" ? "\u2715" : "";
+  const body = layoutPage({
+    botName,
+    body:
+      `<div class="${tone}"><h1>` +
+      (icon === "" ? "" : `<span class="icon" aria-hidden="true">${icon}</span>`) +
+      `${escapeHtml(title)}</h1>` +
+      lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") +
+      (link === undefined
+        ? ""
+        : `<div class="actions"><a class="btn btn-primary" href="${escapeHtml(link.url)}">${escapeHtml(link.text)}</a></div>`) +
+      `</div>`,
+  });
   return {
     body,
     headers: {
-      "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "content-security-policy": `default-src 'none'; style-src ${STYLE_SRC}; base-uri 'none'; frame-ancestors 'none'`,
       "referrer-policy": "no-referrer",
       "cache-control": "no-store",
     },

@@ -94,6 +94,7 @@ describe("AppCreator", () => {
     const noop = () => undefined;
     creator = new AppCreator({
       log: { debug: noop, info: noop, warn: noop },
+      botName: "Family <Bot>",
       config: { file: configFile, section: ["telegram", "alpha_bot"] },
       repos: () => ["zmij/one", "other/two"],
       apps: () => [],
@@ -149,6 +150,7 @@ describe("AppCreator", () => {
     expect(form.body).toContain(`action="https://github.com/settings/apps/new?state=${state}"`);
     expect(form.body).toContain(`https://example.com/tlc${CREATED_APP_PATH}`);
     expect(form.body).toContain("https://example.com/tlc/webhooks/github");
+    expect(form.body).toContain("<title>Family &lt;Bot&gt; - GitHub</title>");
 
     const back = endpoint(app, CREATED_APP_PATH);
     expect((await back({ state: "wrong", code: "the-code" })).status).toBe(400);
@@ -156,6 +158,7 @@ describe("AppCreator", () => {
     const done = await back({ state, code: "the-code" });
     expect(done.status).toBe(200);
     expect(done.body).not.toContain("PRIVATE KEY");
+    expect(done.body).toContain("Family &lt;Bot&gt; - GitHub");
     // Used once: the same redirect again is refused, and GitHub isn't asked again.
     expect((await back({ state, code: "the-code" })).status).toBe(400);
     expect(github.requests).toHaveLength(1);
@@ -416,6 +419,7 @@ describe("AppCreator", () => {
     const opener = await endpoint(app, OPEN_APP_PATH)({ state });
     expect(opener.body).toContain("Telegram.WebApp");
     expect(opener.body).toContain("openLink(link)");
+    expect(opener.body).toContain("<span>Family &lt;Bot&gt; - GitHub</span>");
     expect(seen.at(-1)).toMatchObject({ status: "waiting", opened: true });
     await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
     // The owner got no message of the flow's own: the watcher shows it.

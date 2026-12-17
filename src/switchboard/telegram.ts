@@ -712,7 +712,11 @@ export class Telegram implements TelegramPort {
     if (!me.username) {
       throw new Error("Telegram returned no username for the bot");
     }
-    return { id: me.id, username: me.username };
+    return {
+      id: me.id,
+      username: me.username,
+      ...(me.first_name !== "" && { firstName: me.first_name }),
+    };
   }
 
   async downloadFile(fileId: string, destination: string): Promise<number> {
