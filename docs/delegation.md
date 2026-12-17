@@ -82,7 +82,7 @@ telegram:
     their message is gone, it is sent again without the reply, starting with their @username (or
     name); on Telegram's rate limit or a network error it is tried again with exponential
     backoff (from a second, doubling, and never sooner than Telegram's `retry_after`), until it
-    is sent or the switchboard stops. Any other error is logged and the refusal dropped.
+    is sent, the switchboard stops, or 5 minutes have passed since the first attempt. Any other error is logged and the refusal dropped.
 - **The session holds the role itself:** it keeps the message, whatever `unavailable:` says.
 - **Decided on arrival:** triage decides as the message arrives; the switchboard takes a hand-off
   only within a minute of the message reaching the session. Nothing waits for a holder.

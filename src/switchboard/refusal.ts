@@ -6,7 +6,8 @@
  * - their message is gone (the reply target is not found): sent again
  *   without the reply, mentioning them;
  * - Telegram's rate limit (429) or a network error: tried again with
- *   exponential backoff, waiting at least Telegram's `retry_after`.
+ *   exponential backoff, waiting at least Telegram's `retry_after`, and
+ *   giving up `REFUSAL_RETRY_LIMIT_MS` after the first attempt.
  *
  * Anything else fails at once. Pure but for the `send` and `sleep` it is given.
  */
@@ -20,6 +21,13 @@ export type SendFailure =
 
 /** The first wait before trying again; each later one doubles. */
 export const REFUSAL_FIRST_BACKOFF_MS = 1000;
+
+/**
+ * How long a refusal is tried again for, in all, from its first attempt (the
+ * owner's bound): the last wait is shortened to end there, and a
+ * `retry_after` beyond it gives up at once.
+ */
+export const REFUSAL_RETRY_LIMIT_MS = 5 * 60_000;
 
 const NETWORK_CODES = new Set([
   "ECONNRESET",
@@ -89,6 +97,8 @@ export interface RefusalSend {
   /** Stops trying again (the switchboard is closing). */
   stopped: () => boolean;
   sleep?: (ms: number) => Promise<void>;
+  /** The clock, in milliseconds (tests pass a fake one). */
+  now?: () => number;
 }
 
 const defaultSleep = (ms: number): Promise<void> =>
@@ -97,12 +107,14 @@ const defaultSleep = (ms: number): Promise<void> =>
   });
 
 /**
- * Sends a refusal under the policy above. There is no bound on the attempts
- * (the owner's to set): it tries again until it is sent, fails otherwise, or
- * `stopped` says so.
+ * Sends a refusal under the policy above: it tries again until it is sent,
+ * fails otherwise, `REFUSAL_RETRY_LIMIT_MS` has passed (failed), or `stopped`
+ * says so.
  */
 export async function sendRefusal(options: RefusalSend): Promise<RefusalOutcome> {
   const sleep = options.sleep ?? defaultSleep;
+  const now = options.now ?? Date.now;
+  const deadline = now() + REFUSAL_RETRY_LIMIT_MS;
   let replyTo = options.replyTo;
   let mention = false;
   let backoff = REFUSAL_FIRST_BACKOFF_MS;
@@ -135,7 +147,12 @@ export async function sendRefusal(options: RefusalSend): Promise<RefusalOutcome>
         toldRetry = true;
         options.onRetry?.(failure);
       }
-      await sleep(Math.max(backoff, failure.afterMs ?? 0));
+      const remaining = deadline - now();
+      if (remaining <= 0 || (failure.afterMs ?? 0) > remaining) {
+        options.log("gave up sending a hand-off refusal: the retry time is over");
+        return "failed";
+      }
+      await sleep(Math.min(Math.max(backoff, failure.afterMs ?? 0), remaining));
       backoff *= 2;
       if (options.stopped()) {
         return "stopped";

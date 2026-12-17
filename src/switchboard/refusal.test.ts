@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { classifySendFailure, REFUSAL_FIRST_BACKOFF_MS, sendRefusal } from "./refusal.js";
+import {
+  classifySendFailure,
+  REFUSAL_FIRST_BACKOFF_MS,
+  REFUSAL_RETRY_LIMIT_MS,
+  sendRefusal,
+} from "./refusal.js";
 
 /** A grammY-like API error. */
 function apiError(code: number, description: string, retryAfter?: number): Error {
@@ -104,6 +109,42 @@ describe("sendRefusal", () => {
     ]);
     // Told once, before the first wait.
     expect(retried).toHaveLength(1);
+  });
+
+  it("gives up when the retry time is over, the last wait ending at the limit", async () => {
+    let clock = 0;
+    const waits: number[] = [];
+    let attempts = 0;
+    const network = Object.assign(new Error("fetch failed"), { name: "HttpError" });
+    const outcome = await sendRefusal({
+      replyTo: 42,
+      send: async () => {
+        attempts += 1;
+        throw network;
+      },
+      log: () => {},
+      stopped: () => false,
+      now: () => clock,
+      sleep: async (ms) => {
+        waits.push(ms);
+        clock += ms;
+      },
+    });
+    expect(outcome).toBe("failed");
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBe(REFUSAL_RETRY_LIMIT_MS);
+    expect(attempts).toBe(waits.length + 1);
+    // A retry_after beyond the limit gives up at once.
+    clock = 0;
+    const tooLate = await sendRefusal({
+      send: async () => {
+        throw apiError(429, "Too Many Requests", REFUSAL_RETRY_LIMIT_MS / 1000 + 1);
+      },
+      log: () => {},
+      stopped: () => false,
+      now: () => clock,
+      sleep: async () => {},
+    });
+    expect(tooLate).toBe("failed");
   });
 
   it("fails at once on another error, and stops when the switchboard closes", async () => {
