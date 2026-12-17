@@ -1453,6 +1453,8 @@ export class SwitchboardServer {
     this.#options = { ...this.#options, sandboxes };
     this.#armGuidanceTimer();
     void this.#resyncRoles();
+    // A profile's owner-terminal may have changed: its sessions' topics in the owner's DM follow now.
+    this.#syncTopics();
   }
 
   /**

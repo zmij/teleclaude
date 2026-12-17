@@ -1233,6 +1233,31 @@ describe("sandbox links", () => {
       ).toBe("sandbox-refused");
     });
 
+    it("gives a moved terminal's topic back to the owner when a reload turns on owner-terminal", async () => {
+      await attach(ownerSocket, "front");
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const identity = alice.reply.identity?.id as string;
+      await vi.waitFor(() => expect(topics.get(identity)).toBeDefined());
+      const threadId = topics.get(identity) as number;
+      opened.add(ALICE);
+      await server.privateChatOpened(ALICE);
+      await vi.waitFor(() =>
+        expect(
+          renamed.some((r) => r.threadId === threadId && r.name.includes("moved to Alice")),
+        ).toBe(true),
+      );
+      server.setSandboxes(sandboxes({ ownerTerminal: true }));
+      // At once, not at the next attach: the topic is the session's again, under its own name.
+      await vi.waitFor(() =>
+        expect(renamed.filter((r) => r.threadId === threadId).at(-1)?.name).toMatch(
+          /^(?!.*(moved to|not connected)).+/,
+        ),
+      );
+      await server.deliverMessage(inTopic(threadId, "back?"));
+      await vi.waitFor(() => expect(messages(alice.events)).toHaveLength(1));
+      expect(messages(alice.events)[0]?.from.access).toBe("owner");
+    });
+
     it("keeps the topic with owner-terminal", async () => {
       await server.close();
       await start(sandboxes({ ownerTerminal: true }), {
