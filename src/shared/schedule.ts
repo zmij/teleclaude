@@ -151,8 +151,15 @@ function formatOf(timezone: string | undefined): Intl.DateTimeFormat {
   return format;
 }
 
-/** Whether the schedule names the minute that contains `at`. */
-export function matches(schedule: Schedule, at: number): boolean {
+interface WallClock {
+  minute: number;
+  hour: number;
+  /** Whether the schedule names this date (the month and day fields). */
+  dateMatches: boolean;
+}
+
+/** The wall clock of the schedule's time zone at `at`. */
+function wallClock(schedule: Schedule, at: number): WallClock {
   const parts = new Map(
     formatOf(schedule.timezone)
       .formatToParts(at)
@@ -162,10 +169,50 @@ export function matches(schedule: Schedule, at: number): boolean {
   const weekday = schedule.weekdays.has(
     WEEKDAYS.indexOf((parts.get("weekday") ?? "").toLowerCase()),
   );
-  return (
-    schedule.minutes.has(Number(parts.get("minute"))) &&
-    schedule.hours.has(Number(parts.get("hour"))) &&
-    schedule.months.has(Number(parts.get("month"))) &&
-    (schedule.eitherDay ? day || weekday : day && weekday)
-  );
+  return {
+    minute: Number(parts.get("minute")),
+    hour: Number(parts.get("hour")),
+    dateMatches:
+      schedule.months.has(Number(parts.get("month"))) &&
+      (schedule.eitherDay ? day || weekday : day && weekday),
+  };
+}
+
+/** Whether the schedule names the minute that contains `at`. */
+export function matches(schedule: Schedule, at: number): boolean {
+  const clock = wallClock(schedule, at);
+  return clock.dateMatches && schedule.hours.has(clock.hour) && schedule.minutes.has(clock.minute);
+}
+
+const MINUTE_MS = 60_000;
+const DAY_MINUTES = 24 * 60;
+
+/**
+ * The start of the first minute at or after `from` that the schedule names,
+ * looking no further than `withinMs` ahead; undefined when none comes by then.
+ * For telling when a job is due next (the log), not for running it. Skips the
+ * days and hours that can't match, a day's skip stopping an hour short of
+ * midnight so that a summer-time change never jumps over a minute.
+ */
+export function nextDue(
+  schedule: Schedule,
+  from: number,
+  withinMs = 10 * 366 * DAY_MINUTES * MINUTE_MS,
+): number | undefined {
+  let at = Math.ceil(from / MINUTE_MS) * MINUTE_MS;
+  const end = from + withinMs;
+  while (at <= end) {
+    const clock = wallClock(schedule, at);
+    const toMidnight = DAY_MINUTES - (clock.hour * 60 + clock.minute);
+    if (!clock.dateMatches && toMidnight > 60) {
+      at += (toMidnight - 60) * MINUTE_MS;
+    } else if (!clock.dateMatches || !schedule.hours.has(clock.hour)) {
+      at += (60 - clock.minute) * MINUTE_MS;
+    } else if (!schedule.minutes.has(clock.minute)) {
+      at += MINUTE_MS;
+    } else {
+      return at;
+    }
+  }
+  return undefined;
 }

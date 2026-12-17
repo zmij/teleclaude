@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matches, parseSchedule } from "./schedule.js";
+import { matches, nextDue, parseSchedule } from "./schedule.js";
 
 const at = (iso: string) => Date.parse(iso);
 /** The minutes of a UTC day a schedule names, as HH:MM. */
@@ -53,6 +53,42 @@ describe("schedules", () => {
     ["1-2-3 * * * *", /can't be read/],
   ])("refuses %s", (text, message) => {
     expect(() => parseSchedule(text)).toThrow(message);
+  });
+
+  it("finds the next minute due", () => {
+    const next = (text: string, from: string, timezone = "UTC") => {
+      const due = nextDue(parseSchedule(text, timezone), at(from));
+      return due === undefined ? undefined : new Date(due).toISOString();
+    };
+    expect(next("7 * * * *", "2026-12-17T16:07:00Z")).toBe("2026-12-17T16:07:00.000Z");
+    expect(next("7 * * * *", "2026-12-17T16:07:01Z")).toBe("2026-12-17T17:07:00.000Z");
+    expect(next("0 9 1 * *", "2026-12-17T10:00:00Z")).toBe("2027-01-01T09:00:00.000Z");
+    expect(next("0 0 29 2 *", "2026-12-17T10:00:00Z")).toBe("2028-02-29T00:00:00.000Z");
+    expect(next("30 2 * * *", "2026-03-28T12:00:00Z", "Europe/Paris")).toBe(
+      "2026-03-30T00:30:00.000Z",
+    );
+    expect(
+      nextDue(parseSchedule("0 0 29 2 *"), at("2026-12-17T10:00:00Z"), 24 * 3_600_000),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ["*/20 0-1 * * *", "Europe/Paris", "2026-03-28T20:00:00Z"],
+    ["*/20 0-3 * * *", "Europe/Paris", "2026-10-24T20:00:00Z"],
+    ["15 0 * * sun", "Europe/Paris", "2026-10-24T20:00:00Z"],
+    ["0,30 2 * * *", "Australia/Lord_Howe", "2026-10-03T00:00:00Z"],
+    ["45 5 * * *", "Asia/Kathmandu", "2026-12-17T00:01:00Z"],
+  ])("finds what a minute-by-minute look finds: %s in %s", (text, timezone, from) => {
+    const schedule = parseSchedule(text, timezone);
+    let start = at(from);
+    for (let found = 0; found < 6; found++) {
+      let slow = start;
+      while (!matches(schedule, slow)) {
+        slow += 60_000;
+      }
+      expect(nextDue(schedule, start)).toBe(slow);
+      start = slow + 60_000;
+    }
   });
 
   it("refuses an unknown time zone", () => {

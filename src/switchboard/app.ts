@@ -5865,7 +5865,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     jobs,
     runs: store.jobs,
     now,
-    log,
+    events: events.child("jobs"),
     tellOwner: (text) => {
       sendText(bot.ownerId, text, undefined, "switchboard").catch((error: unknown) => {
         log(`telling the owner about a job failed: ${(error as Error).message}`);

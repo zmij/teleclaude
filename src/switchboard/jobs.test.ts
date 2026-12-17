@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseSchedule } from "../shared/schedule.js";
+import { Logger } from "../shared/telemetry/logger.js";
+import type { LogRecord } from "../shared/telemetry/otlp.js";
 import type { RunOutcome } from "./code-commands.js";
 import { JobClock } from "./jobs.js";
 
@@ -16,16 +18,18 @@ function harness(
   let timer: { at: number; wake: () => void } | undefined;
   const runs: string[] = [];
   const told: string[] = [];
-  const logged: string[] = [];
+  const records: LogRecord[] = [];
   const clock = new JobClock({
-    jobs: new Map([["cats", { schedule: parseSchedule("7 * * * *", "UTC") }]]),
+    jobs: new Map([
+      ["cats", { schedule: parseSchedule("7 * * * *", "UTC"), chatId: -100, threadId: 4 }],
+    ]),
     run: async (name, scheduled) => {
       runs.push(`${name} ${new Date(scheduled).toISOString().slice(11, 16)}`);
       return outcome(runs.length);
     },
     runs: { lastRun: (name) => last.get(name), started: (name, due) => last.set(name, due) },
     tellOwner: (text) => told.push(text),
-    log: (line) => logged.push(line),
+    events: new Logger({ level: "debug", sinks: [(record) => records.push(record)] }, "jobs"),
     now: () => now,
     setTimer: (ms, wake) => {
       const mine = { at: now + ms, wake };
@@ -42,7 +46,11 @@ function harness(
     clock,
     runs,
     told,
-    logged,
+    records,
+    /** The records of an event, as event name and attributes. */
+    events(name: string) {
+      return records.filter((record) => record.event === name).map((record) => record.attributes);
+    },
     async to(time: string) {
       const target = Date.parse(time);
       while (timer !== undefined && timer.at <= target) {
@@ -78,6 +86,32 @@ describe("the job clock", () => {
     expect(h.runs).toHaveLength(3);
   });
 
+  it("logs the jobs it keeps time for, and each run", async () => {
+    const h = harness("2026-12-17T16:00:30Z", () => OK);
+    h.clock.start();
+    expect(h.events("jobs.loaded")).toEqual([{ component: "jobs", jobs: 1 }]);
+    expect(h.events("job.scheduled")).toEqual([
+      {
+        component: "jobs",
+        job: "cats",
+        schedule: "7 * * * *",
+        timezone: "UTC",
+        chat_id: -100,
+        thread_id: 4,
+        next_due: "2026-12-17T16:07:00.000Z",
+      },
+    ]);
+    await h.to("2026-12-17T16:10:00Z");
+    expect(
+      h.records
+        .filter((r) => r.event?.startsWith("job.") === true && r.event !== "job.scheduled")
+        .map((r) => r.event),
+    ).toEqual(["job.started", "job.finished"]);
+    expect(h.events("job.started")).toEqual([
+      { component: "jobs", job: "cats", scheduled: "2026-12-17T16:07:00.000Z" },
+    ]);
+  });
+
   it("runs a job it starts within the minute of, unless that run had started before", async () => {
     const ran = new Map([["cats", Date.parse("2026-12-17T15:07:00Z")]]);
     const missed = harness("2026-12-17T16:07:20Z", () => OK, ran);
@@ -87,6 +121,16 @@ describe("the job clock", () => {
     // Restarted again in the same minute, with what the store kept.
     const again = harness("2026-12-17T16:07:40Z", () => OK, ran);
     again.clock.start();
+    expect(again.events("job.skipped")).toEqual([
+      {
+        component: "jobs",
+        job: "cats",
+        scheduled: "2026-12-17T16:07:00.000Z",
+        reason: "already_started",
+      },
+    ]);
+    // Its run for this minute is done, so the next one is due in an hour.
+    expect(again.events("job.scheduled")[0]?.next_due).toBe("2026-12-17T17:07:00.000Z");
     await again.to("2026-12-17T17:06:00Z");
     expect(again.runs).toEqual([]);
     await again.to("2026-12-17T17:08:00Z");
@@ -117,10 +161,24 @@ describe("the job clock", () => {
     h.clock.start();
     await h.to("2026-12-17T17:30:00Z");
     expect(h.runs).toEqual(["cats 16:07"]);
-    expect(h.logged.join()).toContain("this turn is skipped");
+    expect(h.events("job.skipped")).toEqual([
+      {
+        component: "jobs",
+        job: "cats",
+        scheduled: "2026-12-17T17:07:00.000Z",
+        reason: "still_running",
+      },
+    ]);
     finish(OK);
     await h.to("2026-12-17T18:30:00Z");
     expect(h.runs).toEqual(["cats 16:07", "cats 18:07"]);
+    expect(h.events("job.finished")[0]).toEqual({
+      component: "jobs",
+      job: "cats",
+      scheduled: "2026-12-17T16:07:00.000Z",
+      // It ended at 17:30; the clock reads the time at its next wake, 17:31.
+      duration_ms: 84 * 60_000,
+    });
   });
 
   it("tells the owner once while a job fails, and again after it went well", async () => {
@@ -134,6 +192,18 @@ describe("the job clock", () => {
     await h.to("2026-12-17T11:30:00Z");
     expect(h.told).toHaveLength(1);
     expect(h.told[0]).toContain("The job cats failed: exited with 1");
+    expect(h.events("job.failed")).toEqual([
+      expect.objectContaining({
+        job: "cats",
+        scheduled: "2026-12-17T10:07:00.000Z",
+        error: "exited with 1",
+      }),
+      expect.objectContaining({
+        job: "cats",
+        scheduled: "2026-12-17T11:07:00.000Z",
+        error: "Too much is running",
+      }),
+    ]);
     await h.to("2026-12-17T13:30:00Z");
     expect(h.runs).toHaveLength(4);
     expect(h.told).toHaveLength(2);
