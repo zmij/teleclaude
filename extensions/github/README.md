@@ -151,8 +151,9 @@ The whole flow runs in the extension, in the switchboard, with no session and no
    preset, and `webhook-secret-file` when GitHub handed over a webhook secret) to the bot's
    `extensions.github.apps` in `config.yaml`: see [Editing config.yaml](#editing-configyaml).
    When the bot has `webhooks:` without a GitHub secret, the App's webhook secret also becomes
-   `webhooks.github.secret-file`. When the manifest asked for a webhook but GitHub's answer has no
-   webhook secret, GitHub made the App without one: the owner is told, with the URL to set. With "For" a role, the App
+   `webhooks.github.secret-file`. When the manifest asked for a webhook (the form's Webhook on) but
+   GitHub's answer has no webhook secret, the owner is told that its events won't reach the bot,
+   with the URL to set; with the webhook turned off, nothing is said. With "For" a role, the App
    becomes the role's `github-app` (a new role is added with `dispatch: first-available`); the
    repositories picked are added to the bot's `extensions.github.repos`.
 6. It tells the owner: the App's name, id, owner and key path; that GitHub made it for another

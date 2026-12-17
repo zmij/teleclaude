@@ -255,7 +255,7 @@ describe("AppCreator", () => {
     expect(everythingSaid()).not.toContain(WEBHOOK_SECRET);
   });
 
-  it("says so when GitHub made the App without the webhook it was asked for", async () => {
+  it("says so when GitHub's answer has no webhook secret though the webhook was on", async () => {
     const { webhook_secret: _none, ...rest } = (await conversion().json()) as Record<
       string,
       unknown
@@ -271,7 +271,52 @@ describe("AppCreator", () => {
     const entry = parse(await readFile(configFile, "utf8")).telegram.alpha_bot.extensions.github
       .apps[0];
     expect(entry["webhook-secret-file"]).toBeUndefined();
-    expect(told.at(-1)?.text).toContain("GitHub made it without a webhook");
+    expect(told.at(-1)?.text).toContain("GitHub's answer has no webhook secret");
+  });
+
+  it("says nothing of a webhook the owner turned off, and logs the form's choices", async () => {
+    const { webhook_secret: _none, ...rest } = (await conversion().json()) as Record<
+      string,
+      unknown
+    >;
+    const github = fakeGithub({
+      "POST /app-manifests/c/conversions": () => Response.json(rest, { status: 201 }),
+    });
+    const logged: { event: string; attributes?: unknown }[] = [];
+    const noop = () => undefined;
+    const app = make(github, {
+      publicUrl: "https://example.com/tlc",
+      log: {
+        debug: noop,
+        info: (event, _message, attributes) => logged.push({ event, attributes }),
+        warn: noop,
+      },
+    });
+    const started = await app.start({
+      name: "slave",
+      presets: ["sessions", "sign-in"],
+      webhook: false,
+      org: "some-org",
+      binding: { kind: "role", role: "coder" },
+      repos: ["zmij/one", "other/two"],
+    });
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    const form = await endpoint(app, NEW_APP_PATH)({ state });
+    expect(form.body).not.toContain("/webhooks/github");
+    await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
+    expect(told.at(-1)?.text).not.toContain("webhook");
+    expect(logged.find((entry) => entry.event === "github.app_create.started")?.attributes).toEqual(
+      {
+        flow: started.flow,
+        mode: "exposed",
+        app: "slave",
+        webhook: false,
+        purpose: "sessions,sign-in",
+        for: "role",
+        owner: "org",
+        repos: 2,
+      },
+    );
   });
 
   it("never overwrites a key file: a taken name gets the App's id", async () => {
