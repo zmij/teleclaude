@@ -65,25 +65,26 @@ The switchboard answers these itself, without involving a session. This is the c
 config and a project file (the commands a session brings when it attaches) refuse these names (a
 project file that names one has none of its commands loaded).
 
-| Command                            | Who            | What it does                                                                                                                                                |
-| ---------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/help`                            | anyone allowed | What the bot does and how to use it                                                                                                                         |
-| `/status`                          | anyone allowed | Whether a Claude session is connected, and which; in an away session's own topic, that it is offline                                                        |
-| `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md); with no one named, pick them with Telegram's user picker |
-| `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                                                  |
-| `/users`                           | you            | Who has access                                                                                                                                              |
-| `/info`                            | you            | The bot's settings and its rights in groups; in a session's own topic, that session's facts too                                                             |
-| `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                                                         |
-| `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                                                            |
-| `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk))                                  |
-| `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                                                 |
-| `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                                                             |
-| `/handoff <to>`                    | you            | Hand an away session's queue to another session  ([Routing](routing.md#offline-and-limited-sessions))                                                       |
-| `/spawn [<name> [folder]]`         | you            | Start a new session in a runner, through a pre-filled form ([Running as a service](running-as-a-service.md#spawned-sessions))                               |
-| `/github_app [<name> ...]`         | you            | Create a GitHub App for the bot, through a pre-filled form (the GitHub extension; [GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app))        |
-| `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))                                       |
-| `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                         |
-| `/reload_config`                   | you            | Read the bot's config again, as `/teleclaude reload` does: what took effect, what needs a restart ([Configuration](configuration.md#reloading-the-config))  |
+| Command                            | Who            | What it does                                                                                                                                                                             |
+| ---------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/help`                            | anyone allowed | What the bot does and how to use it                                                                                                                                                      |
+| `/status`                          | anyone allowed | Whether a Claude session is connected, and which; in an away session's own topic, that it is offline                                                                                     |
+| `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md); with no one named, pick them with Telegram's user picker                              |
+| `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                                                                               |
+| `/users`                           | you            | Who has access                                                                                                                                                                           |
+| `/info`                            | you            | The bot's settings and its rights in groups; in a session's own topic, that session's facts too                                                                                          |
+| `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                                                                                      |
+| `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                                                                                         |
+| `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk))                                                               |
+| `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                                                                              |
+| `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                                                                                          |
+| `/handoff <to>`                    | you            | Hand an away session's queue to another session  ([Routing](routing.md#offline-and-limited-sessions))                                                                                    |
+| `/spawn [<name> [folder]]`         | you            | Start a new session in a runner, through a pre-filled form ([Running as a service](running-as-a-service.md#spawned-sessions))                                                            |
+| `/sessions`                        | you            | Manage the runners' sessions: each one's state, Model, Restart, Clear, Stop or Start, End for a spawn, its topic ([Running as a service](running-as-a-service.md#managing-the-sessions)) |
+| `/github_app [<name> ...]`         | you            | Create a GitHub App for the bot, through a pre-filled form (the GitHub extension; [GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app))                                     |
+| `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))                                                                    |
+| `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                                                      |
+| `/reload_config`                   | you            | Read the bot's config again, as `/teleclaude reload` does: what took effect, what needs a restart ([Configuration](configuration.md#reloading-the-config))                               |
 
 The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`
@@ -92,7 +93,17 @@ session's own topic; elsewhere in your private chat it takes both names, `/hando
 change it; in a runner session's own topic that session's runner is chosen. `/spawn <name>
 [folder]` with a clear request (the folder a new one when left out, `.` for the runner's own, or an
 absolute path) only asks how long it lives; otherwise it opens the form with a note on what needs
-you. Lines after the first are the new session's first message.
+you. Lines after the first are the new session's first message. `/spawn` followed by a word that
+manages sessions (`end`, `stop`, `start`, `restart`, `clear`, `model`, `list`, `clean`,
+`sessions`) opens no form: it points to `/sessions`.
+
+`/sessions` lists each runner's own session and its spawns (the runners of trusted users too):
+state (🟢 idle, ⏳ busy, ⏹ stopped, ⚪ not running), lifetime, model and folder. A session's button
+opens its panel: 🧠 Model (the runner's models, the current one ticked), ↻ Restart, 🧹 Clear, ⏹ Stop
+or ▶️ Start, 🗑 End (spawns only) and 💬 Topic. Clear and End ask first, as the runner's `/plugin`
+menu does before an uninstall. Model, Restart, Clear and Stop happen at the end of the session's
+turn, said in its topic; End ends a spawn at once, closes its topic and keeps its folder. A runner
+older than the dialogue is listed as too old.
 
 `/github_app` (the GitHub extension's) opens a form with every field of the new GitHub App filled
 in: its name (checked before you leave Telegram), its owner, its purpose, whom it is for (the bot,

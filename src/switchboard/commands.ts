@@ -134,6 +134,9 @@ export async function answerCommand(
     case "spawn":
       // The switchboard's app answers it in the owner's private chat; anywhere else, this.
       return SPAWN_USAGE;
+    case "sessions":
+      // The switchboard's app answers it in the owner's private chat; anywhere else, this.
+      return SESSIONS_USAGE;
     case "settings":
       // The switchboard's app answers it in the owner's private chat; anywhere else, this.
       return "Send /settings in your private chat with me.";
@@ -205,6 +208,11 @@ export function budgetAlertCommand(
         "window, again after it resets."
     : "Budget alerts are off.";
 }
+
+export const SESSIONS_USAGE =
+  "Send /sessions in your private chat with the bot to manage the runners' sessions: each " +
+  "runner's own session and its spawns with their state, and for each Model, Restart, Clear, " +
+  "Stop or Start, and End (spawns only).";
 
 export const SPAWN_USAGE =
   "Send /spawn in your private chat with the bot to start a new session in a runner " +
@@ -353,6 +361,7 @@ export function helpText(owner: boolean): string {
       "/budget_alert [on|off]: whether I tell you when a session's usage window fills up",
       "/settings [save]: the settings changed here that override the config; save writes them into it",
       "/reload_config: read the bot's config again; I say what took effect and what needs a restart",
+      "/sessions: the runners' sessions; change one's model, restart, clear, stop or start it, or end a spawn",
     );
   }
   return lines.join("\n");

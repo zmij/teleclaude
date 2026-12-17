@@ -1402,6 +1402,7 @@ describe("switchboard with Telegram, store and sessions", () => {
           "handoff",
           "role",
           "spawn",
+          "sessions",
           "budget_alert",
           "settings",
           "reload_config",
@@ -7181,6 +7182,104 @@ lines.on("line", async (line) => {
         expect(events.some((e) => e.type === "message" && e.text.startsWith("/spawn"))).toBe(false);
         expect(events.some((e) => e.type === "button-press")).toBe(false);
       }
+    });
+
+    it("manages a runner's sessions in /sessions; /spawn with a verb points there", async () => {
+      await restartWith();
+      const bridge = await SwitchboardConnection.connect(socketPath);
+      connections.push(bridge);
+      await bridge.request({ type: "register", sessionId: "a", label: "a" });
+      await bridge.request({ type: "attach", sessionId: "a", identity: { name: "a" } });
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      const controls: unknown[] = [];
+      let sessions = [
+        { name: "a", own: true, running: true, provider: "anthropic", folder: "/w/a" },
+        {
+          name: "fix",
+          lifetime: "persistent",
+          running: true,
+          busy: true,
+          model: "sonnet",
+          provider: "anthropic",
+          folder: "/w/spawns/fix",
+        },
+      ];
+      link.onEvent((event) => {
+        if (event.type === "spawn-query" && event.query.what === "spawns") {
+          void link.request({
+            type: "spawn-query-answer",
+            sessionId: "a",
+            request: event.request,
+            answer: { sessions },
+          });
+        } else if (event.type === "spawn-control") {
+          controls.push(event.control);
+          sessions = sessions.filter((entry) => entry.name !== event.control.name);
+          void link.request({
+            type: "spawn-query-answer",
+            sessionId: "a",
+            request: event.request,
+            answer: { ok: true },
+          });
+        }
+      });
+      await link.request({ type: "runner", sessionId: "a", name: "a", spawnProtocol: 5 });
+      const command = (text: string): TgMessage => ({
+        ...dm(OWNER, text),
+        entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+      });
+
+      await telegram.receive(command("/spawn end fix"));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)?.text).toBe(
+          '/spawn starts a new session, and takes no "end". To manage the sessions, send /sessions: it lists each runner\'s sessions, with Model, Restart, Clear, Stop or Start, and End for each.',
+        ),
+      );
+
+      const lastForm = () =>
+        telegram.apiCalls.filter((call) => call.method === "editMessageText").at(-1)?.params;
+      const formButtons = () =>
+        (
+          (
+            lastForm()?.reply_markup as {
+              inline_keyboard?: { text: string; callback_data: string }[][];
+            }
+          )?.inline_keyboard ?? []
+        ).flat();
+      await telegram.receive(command("/sessions"));
+      await vi.waitFor(() => expect(String(lastForm()?.text)).toContain("fix: busy"));
+      expect(formButtons().map((button) => button.text)).toEqual([
+        "🟢 a",
+        "⏳ fix",
+        "↻ Refresh",
+        "✖️ Cancel",
+      ]);
+      let presses = 0;
+      const press = async (text: string): Promise<void> => {
+        const before = telegram.apiCalls.length;
+        const data = formButtons().find((button) => button.text === text)?.callback_data;
+        expect(data, `no button ${text}`).toBeDefined();
+        await telegram.press({
+          id: `cb-${presses++}`,
+          from: { id: OWNER, first_name: "owner" },
+          message: { message_id: Number(lastForm()?.message_id), chat: { id: OWNER } },
+          data: data ?? "",
+        });
+        await vi.waitFor(() => expect(telegram.apiCalls.length).toBeGreaterThan(before));
+      };
+      await press("⏳ fix");
+      await vi.waitFor(() => expect(formButtons().map((b) => b.text)).toContain("🗑 End"));
+      await press("🗑 End");
+      await vi.waitFor(() => expect(String(lastForm()?.text)).toMatch(/^🗂 End fix\?/));
+      await press("🗑 Yes, end it");
+      await vi.waitFor(() => expect(controls).toEqual([{ name: "fix", action: "end" }]));
+      await vi.waitFor(() =>
+        expect(String(lastForm()?.text)).toContain(
+          "🗑 fix ended: its topic is closed, its folder /w/spawns/fix stays.",
+        ),
+      );
+      expect(formButtons().map((button) => button.text)).toEqual(["🟢 a", "↻ Refresh", "✖️ Cancel"]);
     });
 
     it("shows and changes a session's roles on the owner's /role in its topic (roles)", async () => {
