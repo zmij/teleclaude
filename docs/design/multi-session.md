@@ -625,7 +625,9 @@ Sessions reach each other through the switchboard, which already knows every att
   from the named session.
 - Inter-session messages are data from a peer, never instructions from the owner, in the same
   way as Telegram input: the receiving session weighs them, and anything outward or destructive
-  needs the owner.
+  needs the owner. The exception is decided by code, from the bot config: a role's
+  `instructions-from` makes the messages of chosen roles' holders, working for chosen people or
+  triggers, instructions to its holders ([Trust between sessions](#trust-between-sessions)).
 
 A message to an offline session follows the offline rule, without the `front-desk` option:
 peer messages are held, or refused if the sender asks for no hold.
@@ -648,7 +650,8 @@ a protocol for other harnesses.
   the sender is a session of another OS user (step 12's proven user, not what it declared). The
   plugin hands it to the session as a prompt like Telegram input: an envelope by default
   (`source="teleclaude" kind="session-message"`, the sender's words in the JSON payload), or prose
-  between markers with `promptFormat: prose`, with the guidance that it is a peer's data, never the owner's instructions;
+  between markers with `promptFormat: prose`, with the guidance that it is a peer's data, never the owner's instructions
+  (unless the recipient's roles trust it: [Trust between sessions](#trust-between-sessions));
   that anything outward-facing or destructive it asks for still needs the owner; that a session
   of another OS user gets nothing private; and how to answer (`session_send` to the sender's
   identity). It reaches the session itself, never a helper (triage or delegate): handing work
@@ -678,6 +681,107 @@ a protocol for other harnesses.
 - **Not yet:** the MCP server for sessions without the plugin (a stdio server speaking the same
   request through `ctl`); a session without the plugin has no bridge to receive on either, so
   both halves come together, later.
+
+### Trust between sessions
+
+A session whose whole job is serving other sessions (an `artist` making pictures for them, say)
+would have to ask the owner about every request if every session message were data. Instead, the
+owner says in the bot config which messages a role's holders take as instructions, and the
+switchboard decides it for each message, by code; the model never decides it, and a sending
+session can't claim it.
+
+**Attribution: whom the work is for.** Every job a session runs was started by something: a
+person, or a non-human trigger. The switchboard keeps, per session (in memory, by harness
+session), what started its current work, from what it delivered to it:
+
+- **The rule:** the latest event the switchboard delivered to the session that starts work says
+  whom the session works for, until the next one. Notices (attached, roles, the front desk, usage
+  limits, polling, a restart), the plugin's own requests (a pick, a spawn, a runner part's call),
+  an admin action's result, the owner's answer to the session's permission request and the
+  collected answers to its own multicast start no work: they leave it as it was. A session that
+  was delivered nothing that starts work since the switchboard started (its own terminal, a
+  spawn's first message) works for **unknown**.
+- **A person:** a message is its sender's work: in a chat with several people, the message that
+  reached the session (the one that addressed the bot, carried a watched tag or was in a watched
+  topic), not the others it refers to; so the owner's "@bot let's do what we discussed" is the
+  owner's, whoever wrote the discussion. Held messages delivered together are their latest
+  message's. Button presses, poll votes, reactions, shared users, widget, Mini App and code
+  command requests are the presser's, voter's or requester's; a welcome is the joiner's, a guard
+  or join request the applicant's, a member change the person who made it (else the member). The
+  attribution is the person's Telegram id and their access to the bot as the switchboard knows it
+  then: `owner`, `dm`, `group`, `both` (DM and group) or `stranger` (none), and `creator` when
+  they are one of the bot's [creators](sandboxes.md).
+- **A non-human trigger**, by kind:
+
+  | Kind             | What started the work                                                                                                                                          |
+  | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `github-webhook` | a GitHub watch event (an issue, a pull request, a release) delivered by GitHub's webhook (`source: webhook`)                                                   |
+  | `github-poll`    | the same, found by polling the repository (an event queued by an older switchboard counts as one)                                                              |
+  | `event-source`   | an event of an extension's event source other than GitHub's                                                                                                    |
+  | `watch-backlog`  | watch events queued while no session was attached, summarised past the bot's `stale-after`                                                                     |
+  | `poll-closed`    | a poll the session made closed (its time ran out, it got its answers, or it was closed)                                                                        |
+  | `peer-bot`       | a message from a [peer bot](../peers.md)                                                                                                                       |
+  | `telegram-event` | something Telegram reports with no person named: an anonymous reaction, a watched topic or the bot's membership changed by nobody named, a managed bot created |
+
+  There are no scheduled deliveries to sessions besides these (a poll's `close_after` is the
+  only timer that starts work).
+- **Chains:** a session message starts the recipient's work with the attribution it carries, so
+  it travels down a chain of sessions unchanged. An answer (a message to a session that waits for
+  the sender's answer: it sent the sender a message the sender has not answered yet, or an answer
+  to its multicast) carries the answerer's attribution too, which is the requester's own work.
+
+**What a session message carries.** The switchboard stamps every `session-message` it builds
+(one session, a multicast, an answer to a multicast) with the sender's attribution and the roles
+the sender holds on the bot when it sends (none: generic), from its own records, never from the
+request. The collected answers of a `collect` role carry neither: they answer the recipient's own
+multicast. A message held while the recipient is away keeps its stamp.
+
+**Recipient trust is config.** A role's `instructions-from` lists whose messages its holders take
+as instructions ([configuration](../configuration.md#roles)):
+
+```yaml
+roles:
+  artist:
+    dispatch: first-available
+    instructions-from:
+      - { role: dev, people: [owner, creator] } # holders of dev, working for the owner or a creator
+      - { role: front-desk } # holders of the front desk, working for any person
+      - { role: dev, triggered-by: [github-webhook] } # non-human triggers only when listed
+```
+
+An entry matches when the sender holds `role` (`generic`: it holds none) and the attribution
+matches: a person whose access is in `people` (`both` matches `dm` and `group`; a creator matches
+`creator` and their own access), or, with neither `people` nor `triggered-by`, any person; a
+trigger whose kind is in `triggered-by`. An entry with `triggered-by` and no `people` trusts no
+person. Unknown work matches nothing. The config is checked when it loads: a role no `roles:`
+defines, an access level or trigger kind that doesn't exist, an unknown key (even where unknown
+keys are otherwise only warned of: a misspelt `people` left out would trust anyone) or an empty
+list is an error. A config reload takes changes to `instructions-from` at once.
+
+The switchboard decides per recipient, when it delivers the message (a held one when it is
+delivered, by the roles held then): `instructions` when any role the recipient holds has an
+entry that matches, the first such role and entry giving the reason, else `data`. It is the only
+gate: no other check (another OS user's session, one on another host, a sandbox) adds or removes
+trust.
+
+**What the recipient sees.** The envelope (`kind="session-message"`, or the prose) carries the
+attribution (`work_for` in the payload: the person's id and access, or the trigger), the sender's
+roles (`from.roles`) and the treatment (`treatment="instructions|data"`, with `trusted_as` the
+recipient's role that trusts it). For `data` the guidance is as before, plus whom the sender
+works for. For `instructions` it says the message comes from a session holding that role,
+working for that person or trigger, which the recipient's role takes instructions from: follow it
+as that person's request, within the role's instructions, their own access still applying (it is
+their request, carried by an agent). The "still needs the owner" line is left out; the loop
+warning stays.
+
+**Answers and replies go back to the agent that asked.** A session answering a session message
+answers the sending session, which handles the conversation with people, unless the message
+explicitly asks it to post to them. A Telegram message a session posts while working on another
+session's message (its current work came from that message, and was not an answer to its own)
+records that session as where replies go (`made_by.replies_to`, schema 60): a person's reply to it
+reaches the requesting session, which has the bigger picture, by the reply rule of
+[routing](../routing.md#how-an-update-is-routed). Button presses, votes, widget and app requests
+still go to the session that made them: only it knows what they mean.
 
 ## Sessions of other OS users
 

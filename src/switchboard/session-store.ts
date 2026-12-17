@@ -504,7 +504,9 @@ export class SessionStore {
   readonly #heldCount;
   readonly #noteMade;
   readonly #madeBy;
+  readonly #repliesTo;
   readonly #forgetMade;
+  readonly #forgetRepliesTo;
   readonly #pruneMade;
   readonly #hold;
   readonly #trimHeld;
@@ -604,11 +606,16 @@ export class SessionStore {
     );
     this.#heldCount = db.prepare("SELECT COUNT(*) AS count FROM held_messages WHERE identity = ?");
     this.#noteMade = db.prepare(`
-      INSERT INTO made_by (key, identity, made_at) VALUES (?, ?, ?)
-      ON CONFLICT (key) DO UPDATE SET identity = excluded.identity, made_at = excluded.made_at
+      INSERT INTO made_by (key, identity, made_at, replies_to) VALUES (?, ?, ?, ?)
+      ON CONFLICT (key) DO UPDATE SET identity = excluded.identity, made_at = excluded.made_at,
+        replies_to = excluded.replies_to
     `);
     this.#madeBy = db.prepare("SELECT identity FROM made_by WHERE key = ?");
+    this.#repliesTo = db.prepare(
+      "SELECT COALESCE(replies_to, identity) AS identity FROM made_by WHERE key = ?",
+    );
     this.#forgetMade = db.prepare("DELETE FROM made_by WHERE identity = ?");
+    this.#forgetRepliesTo = db.prepare("UPDATE made_by SET replies_to = NULL WHERE replies_to = ?");
     this.#pruneMade = db.prepare("DELETE FROM made_by WHERE made_at < ?");
     this.#hold = db.prepare(
       "INSERT INTO held_messages (identity, message, held_at) VALUES (?, ?, ?)",
@@ -635,16 +642,29 @@ export class SessionStore {
     return rows.map((row) => row.message);
   }
 
-  /** Records that the session under `identity` made these (`chat:message`, `poll:<id>`). */
-  noteMade(identity: string, keys: readonly string[], at = Date.now()): void {
+  /**
+   * Records that the session under `identity` made these (`chat:message`,
+   * `poll:<id>`). `repliesTo`: the identity of the session it was working
+   * for (a session message's sender), where replies to them go.
+   */
+  noteMade(identity: string, keys: readonly string[], at = Date.now(), repliesTo?: string): void {
     for (const key of keys) {
-      this.#noteMade.run(key, identity, at);
+      this.#noteMade.run(key, identity, at, repliesTo ?? null);
     }
   }
 
   /** The identity that made a message or poll, if recorded. */
   madeBy(key: string): string | undefined {
     const row = this.#madeBy.get(key) as { identity: string } | undefined;
+    return row?.identity;
+  }
+
+  /**
+   * The identity a reply to a message goes to, if recorded: the session the
+   * one that made it was working for, else the one that made it.
+   */
+  repliesTo(key: string): string | undefined {
+    const row = this.#repliesTo.get(key) as { identity: string } | undefined;
     return row?.identity;
   }
 
@@ -847,6 +867,7 @@ export class SessionStore {
   forgetIdentity(id: string): boolean {
     this.#clearSettings.run(id);
     this.#forgetMade.run(id);
+    this.#forgetRepliesTo.run(id);
     this.#forgetHeld.run(id);
     this.#forgetLeads.run(id);
     this.#forgetRoleWarnings.run(id);

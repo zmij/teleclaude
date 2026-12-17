@@ -113,7 +113,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 59;
+const SCHEMA_VERSION = 60;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -887,6 +887,14 @@ export class MessageStore {
       // 58 → 59: the notes of restarts asked for, delivered by the next switchboard
       // (restart-notes.ts).
       db.exec(RESTART_NOTES_SCHEMA);
+    }
+    if (version < 60) {
+      // 59 → 60: the session a post was made for (docs/design/multi-session.md#trust-between-sessions):
+      // a reply to it goes there.
+      const columns = db.prepare("PRAGMA table_info(made_by)").all() as { name: string }[];
+      if (!columns.some((column) => column.name === "replies_to")) {
+        db.exec("ALTER TABLE made_by ADD COLUMN replies_to TEXT");
+      }
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

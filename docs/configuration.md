@@ -215,6 +215,12 @@ telegram:
         prefer: [capability=xcode, "mode=headless|interactive"] # optional: what they should have (shown in status, not told)
         settings: true # optional: its holders may edit the bot's settings through the extensions' settings tools (github_app_bind and so on); default false
         github-app: designer-bot # optional: one of extensions.github.apps: its holders' GitHub tokens are this App's
+      artist:
+        dispatch: first-available
+        instructions-from: # optional: whose session messages its holders take as instructions (all others are data)
+          - { role: designer, people: [owner, creator] } # holders of designer, working for the owner or a creator
+          - { role: front-desk } # holders of the front desk, working for any person
+          - { role: designer, triggered-by: [github-webhook] } # non-human triggers only when listed
       critic:
         dispatch: all
         response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers) or collect (one combined reply); default each
@@ -268,6 +274,25 @@ A route names a session or a role, never both. The details are in
 holding it, and they and you are told when they attach; a route naming a role this section does
 not define makes the bot's config invalid.
 
+**Trust between sessions.** A message from another session (`session_send`) is data to its
+recipient, unless one of the recipient's roles takes it as instructions: `instructions-from` lists
+`{ role, people, triggered-by }` entries
+([design](design/multi-session.md#trust-between-sessions)). The switchboard stamps each session
+message with whom the sender's current work is for (its attribution: the person whose message,
+press or request started it, with their access to the bot, or the non-human trigger that did) and
+the roles the sender holds, from what it delivered, never from what the sender says. An entry
+matches when the sender holds `role` (`generic`: a sender with no role) and the attribution
+matches: a person whose access is in `people` (`owner`, `creator`, `dm`, `group`, `stranger`;
+someone with DM and group access matches `dm` and `group`), any person when the entry has neither
+`people` nor `triggered-by`, or a trigger whose kind is in `triggered-by`: `github-webhook`,
+`github-poll`, `event-source`, `watch-backlog`, `poll-closed`, `peer-bot` or `telegram-event`. A
+non-human trigger matches only an entry that lists it, and work nothing delivered started
+(`unknown`) matches nothing. The recipient is told the attribution, the sender's roles and how it
+takes the message; as instructions, it follows the message as that person's request, within its
+role's instructions. Roles, access levels and trigger kinds are checked when the config loads, and
+an unknown key in an entry is always an error. This is the only gate between sessions: nothing
+else adds or removes trust.
+
 **Settings and GitHub Apps.** `settings: true` lets the sessions holding the role edit the bot's
 settings through the tools extensions build on the core's settings API (the GitHub extension's
 `github_app_bind`, `github_app_unbind`, `github_repos` and `github_app_bindings`): each edit is
@@ -278,7 +303,8 @@ yet: giving a role `settings: true` is your word. `github-app:` binds one of the
 to the role: `github_token`, `teleclaude git-credential` and `teleclaude github-token` give its
 holders that App's tokens, the first of their roles' Apps installed on the repository, else the
 bot's default App ([GitHub tokens](github-tokens.md#which-app)). A reload takes changes to
-`settings` and `github-app`, and added roles, at once; other changes to roles need a restart.
+`settings`, `github-app` and `instructions-from`, and added roles, at once; other changes to roles
+need a restart.
 
 **Instructions and tools** ([#255](https://github.com/zmij/teleclaude/issues/255)). A session on
 the bot is told the bot-wide `instructions` (a key of the bot, beside `roles:`), then each of its

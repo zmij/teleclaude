@@ -75,6 +75,7 @@ import {
   type ReportedFacts,
   type SessionFacts,
 } from "./session-facts.js";
+import type { Treatment, TrustMatch, WorkAttribution } from "./session-trust.js";
 import { SETTINGS_ACTIONS, type SettingsAction, type SettingsReport } from "./settings.js";
 import {
   type BusyReport,
@@ -564,6 +565,26 @@ export type SessionEvent =
       deadline?: number;
       /** An answer that came after its multicast's deadline (its collection was finished). */
       late?: boolean;
+      /**
+       * What started the work the sender sent it in (docs/design/multi-session.md#trust-between-sessions):
+       * a person, a non-human trigger, or unknown. The switchboard's, from what it
+       * delivered to the sender, never the sender's word.
+       */
+      attribution?: WorkAttribution;
+      /** The roles the sender held on the bot when it sent it (none: generic). */
+      senderRoles?: string[];
+      /**
+       * How this session takes it, by its roles' `instructions-from`:
+       * `instructions` (then `trust` says which roles matched) or `data`.
+       */
+      treatment?: Treatment;
+      trust?: TrustMatch;
+      /**
+       * It answers what this session sent the sender (a message the sender had
+       * not answered yet, or this session's multicast): it doesn't change what
+       * this session is working on, nor whom it works for.
+       */
+      answers?: boolean;
     }
   /**
    * teleclaude's notice to a session that sent another one a message (a

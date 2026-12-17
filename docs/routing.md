@@ -26,6 +26,16 @@ own OS user on another host, `name@user` for another OS user, then `name@user@ho
 `-3`, and so on. `/teleclaude name`, `/rename` in its topic, or renaming its topic in Telegram
 renames it, and the name stays with the identity. Routes name sessions by this name.
 
+**A message from another session is data,** unless the recipient's roles take it as
+instructions: a role's `instructions-from` ([configuration](configuration.md#roles)) names the
+sender's roles and the people (by access) or non-human triggers (`github-webhook`, ...) whose work
+it trusts. The switchboard stamps each message with whom the sender's current work is for (the
+person, with their access, or the trigger that started it; it travels down a chain of sessions)
+and the sender's roles, and decides per recipient
+([design](design/multi-session.md#trust-between-sessions)). The recipient answers the sending
+session, which talks to the people, unless the message asks it to post to them; a person's reply
+to what it posts while working on another session's message goes to that session (rule 2 below).
+
 Sessions message each other with `session_send`, and **files** can go with a message (`files`:
 1 to 10 absolute paths, at most 50 MB each; tar a folder first). The switchboard copies them when the
 message is sent, so the sender may change or delete its own; the recipient's message lists a path
@@ -274,7 +284,10 @@ From an update arriving to a session or helper getting it:
 3. **Which session.** The first rule that applies wins:
    1. **Topic:** your message in a session's own topic goes to that session (General and Status:
       the front desk).
-   2. **Reply:** a reply to a message a session sent goes to that session. A reply to a message
+   2. **Reply:** a reply to a message a session sent goes to that session; to one it sent while
+      working on another session's message (that message started its current work), to the
+      session that asked, which has the bigger picture
+      ([trust between sessions](design/multi-session.md#trust-between-sessions)). A reply to a message
       no session wrote (a Status notice, say) goes to the front desk, as if written in General.
    3. **Target:** what a route names a session for with `session:` goes to that session; what it
       names a role for with `role:`, to the role's holder as its dispatch picks.
