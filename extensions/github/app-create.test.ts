@@ -455,6 +455,7 @@ describe("AppCreator", () => {
           { id: 42, slug: "slave", owner: { login: "zmij", id: 9 }, pem: PEM },
           { status: 201 },
         ),
+      "GET /app": () => Response.json({ id: 42, slug: "slave", owner: { login: "zmij" } }),
       "GET /app/installations": () =>
         Response.json([
           { id: 7, account: { login: "zmij" }, repository_selection: "selected", app_id: 42 },
@@ -464,7 +465,19 @@ describe("AppCreator", () => {
       "GET /installation/repositories": () =>
         Response.json({ repositories: [{ full_name: "zmij/one" }] }),
     });
-    const app = make(github, { publicUrl: "https://example.com/tlc" });
+    const reloads: number[] = [];
+    const minted: string[] = [];
+    const app = make(github, {
+      publicUrl: "https://example.com/tlc",
+      // The bot reads its config again and takes the App: no restart.
+      reload: async () => {
+        reloads.push(1);
+        return { unchanged: false, applied: ["extensions.github"], restart: ["quiet-notices"] };
+      },
+      sessionToken: async (name, repo) => {
+        minted.push(`${name} ${repo}`);
+      },
+    });
     const seen: FlowState[] = [];
     const started = await app.start(
       { name: "slave", presets: [], repos: ["zmij/one", "zmij/two"] },
@@ -475,11 +488,41 @@ describe("AppCreator", () => {
     );
     const state = new URL(started.link as string).searchParams.get("state") as string;
     await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
+    expect(reloads).toEqual([1]);
+    expect(seen.find((s) => s.status === "created")).toMatchObject({
+      app: { loaded: { live: true, restart: [] } },
+    });
+    expect(told).toEqual([]);
     const install = await app.checkInstallation(started.flow);
     expect(install).toEqual({
       installations: [{ id: 7, account: "zmij", repos: ["zmij/one"] }],
       missing: ["zmij/two"],
+      checks: [
+        { ok: true, line: "GitHub knows the App: slave (id 42), owned by zmij." },
+        { ok: true, line: "Installed on zmij (1 repository)." },
+        {
+          ok: false,
+          line: "It doesn't reach zmij/two (it reaches zmij/one): add them to the installation on GitHub.",
+        },
+        { ok: true, line: "The bot mints its tokens for sessions (on zmij/one)." },
+      ],
     });
+    expect(minted.at(-1)).toBe("slave zmij/one");
+    // Nothing that writes: reads, and installation tokens (which GitHub mints on a POST).
+    expect(
+      github.requests
+        .filter((r) => r.method !== "GET")
+        .map((r) => new URL(r.url).pathname)
+        .filter((at) => !at.startsWith("/app-manifests/")),
+    ).toEqual(expect.arrayContaining(["/app/installations/7/access_tokens"]));
+    expect(
+      github.requests.every(
+        (r) =>
+          r.method === "GET" ||
+          r.url.includes("/access_tokens") ||
+          r.url.includes("/app-manifests/"),
+      ),
+    ).toBe(true);
     const calls = github.requests.map(
       (request) => `${request.method} ${new URL(request.url).pathname}`,
     );
@@ -511,6 +554,126 @@ describe("AppCreator", () => {
       installation: { id: 8, app_id: 99, account: { login: "x" }, repository_selection: "all" },
     });
     expect(seen.at(-1)).toMatchObject({ app: { install: { installations: [{ id: 7 }] } } });
+  });
+
+  describe("the read-only checks", () => {
+    async function created(
+      answers: Record<string, () => Response>,
+      more: Partial<AppCreatorDeps> = {},
+    ) {
+      const github = fakeGithub({
+        "POST /app-manifests/c/conversions": () =>
+          Response.json(
+            { id: 42, slug: "slave", owner: { login: "zmij", id: 9 }, pem: PEM },
+            { status: 201 },
+          ),
+        ...answers,
+      });
+      const app = make(github, { publicUrl: "https://example.com/tlc", ...more });
+      const started = await app.start(
+        { name: "slave", presets: [], repos: ["zmij/one"] },
+        () => true,
+      );
+      const state = new URL(started.link as string).searchParams.get("state") as string;
+      await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
+      return { app, flow: started.flow, github };
+    }
+    const knownApp = () => Response.json({ id: 42, slug: "slave", owner: { login: "zmij" } });
+
+    it("pass when the App is installed on every repository asked for", async () => {
+      const { app, flow } = await created({
+        "GET /app": knownApp,
+        "GET /app/installations": () =>
+          Response.json([{ id: 7, account: { login: "zmij" }, repository_selection: "all" }]),
+        "POST /app/installations/7/access_tokens": () =>
+          Response.json({ token: "ghs_fake" }, { status: 201 }),
+        "GET /installation/repositories": () =>
+          Response.json({ repositories: [{ full_name: "zmij/one" }, { full_name: "zmij/x" }] }),
+      });
+      const install = await app.checkInstallation(flow);
+      expect(install.checks).toEqual([
+        { ok: true, line: "GitHub knows the App: slave (id 42), owned by zmij." },
+        { ok: true, line: "Installed on zmij (all its repositories)." },
+        { ok: true, line: "It reaches the repositories asked for: zmij/one." },
+      ]);
+      expect(install.missing).toEqual([]);
+    });
+
+    it("say when the App isn't installed", async () => {
+      const { app, flow } = await created({
+        "GET /app": knownApp,
+        "GET /app/installations": () => Response.json([]),
+      });
+      const install = await app.checkInstallation(flow);
+      expect(install.checks).toEqual([
+        { ok: true, line: "GitHub knows the App: slave (id 42), owned by zmij." },
+        { ok: false, line: "Not installed yet: install it, then press Done." },
+      ]);
+    });
+
+    it("show GitHub's reasons when it refuses", async () => {
+      const { app, flow } = await created({
+        "GET /app": () => Response.json({ message: "Bad credentials" }, { status: 401 }),
+        "GET /app/installations": () =>
+          Response.json([{ id: 7, account: { login: "zmij" }, repository_selection: "selected" }]),
+        "POST /app/installations/7/access_tokens": () =>
+          Response.json({ message: "Resource not accessible" }, { status: 403 }),
+      });
+      const install = await app.checkInstallation(flow);
+      expect(install.checks).toEqual([
+        {
+          ok: false,
+          line: "The App (GET /app): GitHub refused the key for that App ID (401): check the ID and the key.",
+        },
+        {
+          ok: false,
+          line: "Its repositories on zmij: GitHub answered 403: Resource not accessible.",
+        },
+        { ok: true, line: "Installed on zmij (0 repositories)." },
+      ]);
+    });
+
+    it("show GitHub's reason when it can't list the installations", async () => {
+      const listing = await created({
+        "GET /app": () => Response.json({ id: 41, slug: "other", owner: { login: "zmij" } }),
+        "GET /app/installations": () => Response.json({ message: "Server Error" }, { status: 500 }),
+      });
+      const failed = await listing.app.checkInstallation(listing.flow);
+      expect(failed.listed).toBe(false);
+      expect(failed.checks).toEqual([
+        {
+          ok: false,
+          line: "GitHub's App doesn't match: its id is 41, not 42; its slug is other, not slave.",
+        },
+        {
+          ok: false,
+          line: "Its installations (GET /app/installations): GitHub answered 500: Server Error.",
+        },
+      ]);
+    });
+
+    it("say so when the bot couldn't take the App without a restart", async () => {
+      const { app, flow } = await created(
+        { "GET /app": knownApp, "GET /app/installations": () => Response.json([]) },
+        {
+          reload: async () => ({
+            unchanged: false,
+            applied: [],
+            restart: [
+              "sandboxes (profiles added, removed or moved, or sandboxes turned on or off)",
+            ],
+          }),
+        },
+      );
+      const state = app.state(flow);
+      expect(state).toMatchObject({
+        status: "created",
+        app: { loaded: { live: false, restart: [expect.stringContaining("sandboxes")] } },
+      });
+      expect(state?.status === "created" && state.app.lines.join("\n")).toContain(
+        "Restart the bot's switchboard to load it (sandboxes",
+      );
+    });
   });
 
   it("cancels a waiting flow, and messages the owner once the watcher is gone", async () => {

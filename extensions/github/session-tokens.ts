@@ -99,7 +99,7 @@ interface Installation {
 }
 
 export class SessionTokens {
-  readonly #deps: SessionTokensDeps;
+  #deps: SessionTokensDeps;
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
   readonly #keys = new Map<string, KeyObject>();
@@ -118,6 +118,26 @@ export class SessionTokens {
     this.#deps = deps;
     this.#fetch = deps.fetch ?? fetch;
     this.#now = deps.now ?? Date.now;
+  }
+
+  /**
+   * Takes a reloaded config: its Apps, repositories and token source. What was
+   * looked up and minted for the Apps before is forgotten, so a changed App
+   * (a new key) is asked afresh.
+   */
+  update(next: Pick<SessionTokensDeps, "apps" | "repos" | "ownSource">): void {
+    const { ownSource: _ownSource, ...rest } = this.#deps;
+    this.#deps = {
+      ...rest,
+      apps: next.apps,
+      repos: next.repos,
+      ...(next.ownSource !== undefined && { ownSource: next.ownSource }),
+    };
+    this.#keys.clear();
+    this.#installations.clear();
+    this.#tokens.clear();
+    this.#uncovered.clear();
+    this.#gaps.clear();
   }
 
   /** Whether sessions get App tokens (else the bot's own, when it has one). */

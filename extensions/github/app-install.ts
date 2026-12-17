@@ -41,6 +41,16 @@ export interface InstallState {
   installations: InstallationSeen[];
   /** Picked, and on none of the installations. */
   missing: string[];
+  /** The read-only checks of the App (docs/design/github-app-form.md#checking-the-new-app), in order. */
+  checks?: AppCheck[];
+  /** False when GitHub couldn't list the installations (`installations` is what was known before). */
+  listed?: boolean;
+}
+
+/** One read-only check of a created App: passed or not, and a line saying what was seen (or GitHub's reason). */
+export interface AppCheck {
+  ok: boolean;
+  line: string;
 }
 
 /** An installation from GitHub's JSON (`GET /app/installations`, a webhook's `installation`). */

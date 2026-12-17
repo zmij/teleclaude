@@ -123,7 +123,7 @@ interface TokenAnswer {
 }
 
 export class GithubUsers {
-  readonly #deps: GithubUsersDeps;
+  #deps: GithubUsersDeps;
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
   readonly #pending = new Map<string, PendingSignIn>();
@@ -140,6 +140,21 @@ export class GithubUsers {
     this.#deps = deps;
     this.#fetch = deps.fetch ?? fetch;
     this.#now = deps.now ?? Date.now;
+  }
+
+  /**
+   * Takes a reloaded `user-auth` (its sign-in Apps and actions). Its key file
+   * can't change live (the stored sign-ins are encrypted with it): false then,
+   * and nothing changes.
+   */
+  update(config: GithubUsersDeps["config"]): boolean {
+    if (config.keyFile !== this.#deps.config.keyFile) {
+      return false;
+    }
+    this.#deps = { ...this.#deps, config };
+    this.#secrets.clear();
+    this.#canWrite.clear();
+    return true;
   }
 
   /** The write actions apps may offer (`user-auth.actions`). */

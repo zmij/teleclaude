@@ -48,7 +48,7 @@ export interface GithubWebhookDeps {
 }
 
 export class GithubWebhook {
-  readonly #deps: GithubWebhookDeps;
+  #deps: GithubWebhookDeps;
   readonly #now: () => number;
   readonly #seen = new Set<string>();
   #refused = 0;
@@ -106,6 +106,16 @@ export class GithubWebhook {
         { file, reason },
       );
     }
+  }
+
+  /** Takes a reloaded `webhooks.github` and reads its secret again. */
+  async update(config: GithubWebhookConfig | undefined): Promise<void> {
+    const { config: _old, ...rest } = this.#deps;
+    this.#deps = { ...rest, config };
+    this.#secret = undefined;
+    this.#secretError = undefined;
+    this.#warnedNoSecret = false;
+    await this.loadSecret();
   }
 
   /** The endpoint on the bot's listener. */

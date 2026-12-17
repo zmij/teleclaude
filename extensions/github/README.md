@@ -130,12 +130,23 @@ The whole flow runs in the extension, in the switchboard, with no session and no
    owner's account and the repositories picked pre-selected where their ids are known
    (`.../installations/new/permissions?suggested_target_id=<id>&repository_ids[]=<id>`; the
    others are named, to tick by hand), and those a private App can't be installed on (another
-   account's). The switchboard must restart to load the new App. Started from the form, all of this
-   is the form's progress message rather than a message of its own.
-7. Where it was installed: the App's `installation` and `installation_repositories` webhook
-   deliveries, when they reach the bot (a delivery signed with the bot's webhook secret), or, on
-   the form's Done, `GET /app/installations` with the App's JWT and each selected installation's
-   repositories. The repositories picked that it isn't on are named.
+   account's). Started from the form, all of this is the form's progress message rather than a
+   message of its own.
+7. It reads the bot's config again (`sdk.bot.reloadConfig`, the core's reload: the same parser and
+   checks as at start-up), and the extension takes its new section (`onConfigChanged`): the new
+   App's token source and key, the repositories and the webhook secret, at once, without a restart.
+   Only what can't change live takes one, and the owner is told what: the extension's access turned
+   on or off, `user-auth` turned on or off or its key file, a sandbox profile added or removed.
+   The form then offers its Restart button, whose message reads "Restarted ✓" when the switchboard
+   is back.
+8. It checks the App, read only, right away and again on the form's Done and on each
+   `installation` webhook delivery: `GET /app` with its JWT (the id, the slug and the owner as
+   created), `GET /app/installations` (where it is installed), on each installation an installation
+   token and `GET /installation/repositories` (which repositories it reaches, against those
+   picked), and, once the bot loaded the App, a session token for a picked repository, as sessions
+   get one. Each check is a ✓ or ✕ line, with GitHub's reason on a failure. Where it was installed
+   also comes from the App's `installation` and `installation_repositories` webhook deliveries,
+   when they reach the bot (a delivery signed with the bot's webhook secret).
 
 The secrets never reach a log, a reply, the store or a session: the tool, the command and the CLI
 say only the App's name, id, key path and install link.
@@ -230,8 +241,8 @@ and `creators:` are: the bot's section, or its settings file (`settings:`), whic
 own backup and the same checks; if it can't be written, `config.yaml` is put back too. Unticking a
 configured repository asks first; removing takes it out of the target's own list (the bot's
 `extensions.github.repos` for the bot, else the profile's or creator's `repos`). A bot from
-`managed-bots.yaml` is refused: add the App by hand there. There is no reload: restart the
-switchboard (the form's Restart button).
+`managed-bots.yaml` is refused: add the App by hand there. Once written, the config is reloaded
+(see above); an App added by hand is loaded the same way with `/teleclaude reload`.
 
 ### Whom sessions act as
 
