@@ -213,6 +213,8 @@ telegram:
           deny: [WebFetch, "Bash(git push:*)"] # never called
         require: os=darwin # optional: what its holders must have: conditions on their facts and capabilities (a holder without them: you are told)
         prefer: [capability=xcode, "mode=headless|interactive"] # optional: what they should have (shown in status, not told)
+        settings: true # optional: its holders may edit the bot's settings through the extensions' settings tools (github_app_bind and so on); default false
+        github-app: designer-bot # optional: one of extensions.github.apps: its holders' GitHub tokens are this App's
       critic:
         dispatch: all
         response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers) or collect (one combined reply); default each
@@ -265,6 +267,18 @@ A route names a session or a role, never both. The details are in
 [Routing: roles](routing.md#roles). A role you remove from here is dropped from the sessions
 holding it, and they and you are told when they attach; a route naming a role this section does
 not define makes the bot's config invalid.
+
+**Settings and GitHub Apps.** `settings: true` lets the sessions holding the role edit the bot's
+settings through the tools extensions build on the core's settings API (the GitHub extension's
+`github_app_bind`, `github_app_unbind`, `github_repos` and `github_app_bindings`): each edit is
+written to the file that holds the key (`config.yaml` or the bot's settings file), comments kept,
+a backup first, checked by the config's parser before anything is written, then the config is
+reloaded. Sessions without such a role don't get those tools. There is no confirmation from you
+yet: giving a role `settings: true` is your word. `github-app:` binds one of the bot's GitHub Apps
+to the role: `github_token`, `teleclaude git-credential` and `teleclaude github-token` give its
+holders that App's tokens, the first of their roles' Apps installed on the repository, else the
+bot's default App ([GitHub tokens](github-tokens.md#which-app)). A reload takes changes to
+`settings` and `github-app`, and added roles, at once; other changes to roles need a restart.
 
 **Instructions and tools** ([#255](https://github.com/zmij/teleclaude/issues/255)). A session on
 the bot is told the bot-wide `instructions` (a key of the bot, beside `roles:`), then each of its
@@ -361,11 +375,14 @@ A reload picks up:
   extension takes new Apps, repositories, token settings and the webhook secret, but turning its
   access on or off, or its user sign-in, needs a restart. An extension turned on or off needs a
   restart.
+- **Roles**, when no role is removed and the others change only in `settings` and `github-app`
+  (roles may be added): who may edit settings and which App a role acts as apply at once.
 - **Creators and sandboxes**, when the profiles stay the same ones with the same sockets: a
-  profile's or creator's `github-app`, `repos` and other settings apply to the next request.
+  profile's or creator's `roles`, `repos` and other settings apply to the next request (a
+  sandbox session's roles change at once).
   Profiles added, removed or moved, or sandboxes turned on or off, need a restart.
 
-Everything else (the token, roles, commands, groups, watches, the switchboard's own settings and
+Everything else (the token, other changes to roles, commands, groups, watches, the switchboard's own settings and
 so on) is reported as needing a restart. A change that needs one stays reported by later reloads
 until the switchboard restarts.
 
@@ -401,14 +418,17 @@ telegram:
           sandbox: playground,
           instructions-file: ~/.config/teleclaude/creators/alice.md,
         }
-      2002: { name: Bob, sandbox: playground, repos: [me/bob-stuff], github-app: bob-bot }
+      2002: { name: Bob, sandbox: playground, repos: [me/bob-stuff], roles: [bob] } # roles: Bob's sessions hold these too
+    roles: # the roles sandboxes hold are defined here, as any other
+      bob: { dispatch: first-available, github-app: bob-bot }
+      player: { dispatch: all, github-app: playground-bot }
     sandboxes: # optional: the profiles, by name
       playground:
         per: creator # optional: creator (a session per creator) or profile (one shared session); default creator
         chats: [-1001234567890] # optional: groups its sessions may read, post to and be reached in, besides the creator's DM
         instructions-file: ~/.config/teleclaude/sandboxes/playground.md # optional: or instructions: "..."
         repos: [me/shared-projects] # optional: owner/name, for the profile's sessions; per-creator ones are on the creator
-        github-app: playground-bot # optional: the App its github_token mints with; the creator's own wins
+        roles: [player] # optional: roles its sessions hold (with the creator's); defined in roles:, never front-desk
         talks-to: [playground] # optional: profiles its sessions may session_send to; default its own; the front desk always
         owner-terminal: true # optional: its sessions may post to your DM and answer @all; default false
         socket: /run/teleclaude/playground.sock # optional: the link's socket; default in the runtime folder
@@ -432,6 +452,15 @@ telegram:
   connects to it for that profile and nothing more: no user proof, no owner rights. A container
   mounts that socket; a sandbox on another host comes in with `teleclaude relay my_bot --sandbox
   playground` (put it as the forced command of the key in `authorized_keys`).
+- **Roles:** a sandbox session holds the roles its creator's `roles:` and its profile's `roles:`
+  give it (the creator's first), and `front-desk` on a front-desk profile; never the bot's default
+  role, and nobody changes them but the config (`/role` on a sandbox session says so). They are
+  real roles: work routed to them reaches the sandbox, their instructions and tool rules apply,
+  and `sessions` and `/teleclaude status` show them. The sandbox's other limits stay: its chats,
+  peers and repositories. A role with `github-app:` gives its sandbox sessions that App's tokens
+  (for the sandbox's repositories only), and one with `settings: true` gives them the settings
+  tools: only through a role you named here. `github-app:` is no longer taken on a profile or a
+  creator: bind the App to a role and give the role with `roles:`.
 - **Instructions** add up: the bot's (`roles:`), then the profile's, then the creator's.
 - **Before a creator connects:** the bot can't message someone who never opened their private
   chat with it. Until the creator does, their session's terminal is a topic in your DM, named after

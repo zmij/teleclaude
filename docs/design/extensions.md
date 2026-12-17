@@ -90,6 +90,12 @@ Any session attached to the bot may call them. The only gates are the ones every
 passes: `share.users` and `share.trusted` for sessions of other OS users. There is no separate trust
 model for peer sessions ([#258](https://github.com/zmij/teleclaude/issues/258)).
 
+The one exception is **settings tools** (`settings: true` on the tool): they are offered and
+served only to sessions holding a role with `settings: true` ([below](#editing-settings)). The
+caller the handler gets says so (`caller.settings`), with the session's roles (`caller.roles`),
+whether it is a sandbox's (`caller.sandbox`) or the owner's (`caller.owner`), and, for a GitHub
+token asked from a shell outside any session, `caller.outside`.
+
 ### Skills
 
 An extension can add **skills** to the sessions attached to a bot that has it on. They teach a
@@ -210,6 +216,35 @@ An extension without a handler, or one turned on or off, needs a restart. `sdk.c
 the latest section. An extension asks for a reload itself with `bot.reloadConfig()`, for example
 after writing its own section; it answers what was applied (`applied`, the config keys) and what
 still needs a restart (`restart`), and the extension can then offer the restart below.
+
+### Editing settings
+
+An extension may edit the bot's settings through `sdk.settings.edit(by, edits)`, where `by` is the
+calling session (a `Caller`) or `"owner"` for the owner's own action (a form):
+
+- **Who:** a caller is refused unless it holds a role with `settings: true`
+  ([Roles](roles.md#settings-rights-and-github-apps)). There is no confirmation from the owner yet
+  ([#255](https://github.com/zmij/teleclaude/issues/255) holds the trust discussion): the role is
+  the owner's word.
+- **What:** each edit is `{scope, path, value, ifAbsent}`. `own` (the default) is a path in the
+  extension's own section (`extensions.<name>`); `core` is a path in the bot's section that the
+  extension's definition allows in `coreSettings` (patterns, `*` for one key: the GitHub extension
+  has `roles.*.github-app` and `roles.*.dispatch`). A value left out removes the key; `ifAbsent`
+  writes only where the key isn't set.
+- **How:** each key is written to the file that holds it: the bot's section of `config.yaml`, or
+  the bot's settings file when that has the key's top-level name (a new top-level key goes to
+  `config.yaml`). The files are edited as YAML documents, so comments and layout stay. The new
+  texts are checked together, by the config's parser and by the extension's own parser of its new
+  section, before anything is written: a refusal leaves every file alone. A backup of each file is
+  written first, the new text goes in through a private temporary file and a rename, and the file
+  is read back and checked; when one doesn't load, every file is put back. Edits run one at a time
+  (`src/switchboard/settings-edit.ts`).
+- **Then** the core reloads the config, as `bot.reloadConfig()` does, and the outcome says which
+  files were written, their backups, and what the reload applied or needs a restart for. A
+  refusal is a `SettingsRefusal`, whose message is safe to show the session.
+
+`sdk.bot.roles()` lists the bot's roles with their `settings` and `github-app`, as the running
+config has them.
 
 ### A restart that reports back
 

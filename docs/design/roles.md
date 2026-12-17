@@ -150,9 +150,29 @@ roles:
     offline: front-desk # or hold
     instructions-file: ~/.config/teleclaude/roles/designer.md # or instructions: short text
     tools: { allow: [Read], deny: ["Bash(git push:*)"] }
+    settings: true # its holders may use the extensions' settings tools (the settings API)
+    github-app: designer-bot # its holders' GitHub tokens are this App's
   front-desk: # built in; dispatch, offline, instructions and tools may be tuned
     dispatch: one-active
 ```
+
+### Settings rights and GitHub Apps
+
+Two keys make a role carry rights that are the owner's word, so they are deterministic (never a
+role instruction):
+
+- **`settings: true`:** only sessions holding such a role may use the settings API the core gives
+  extensions (`sdk.settings.edit`, [Extensions](extensions.md#editing-settings)), and the tools
+  built on it (`settings: true` on a tool): other sessions don't get those tools, and a call is
+  refused. A sandbox session has the right only through a role its profile's or creator's
+  `roles:` names (below).
+- **`github-app:`** binds one of the bot's GitHub Apps to the role. The GitHub extension mints a
+  session's tokens as its roles' App, in the order it holds them (the first installed on the
+  repository), else the bot's default App; the answer says which and why
+  ([GitHub tokens](../github-tokens.md#which-app)). There is no per-session place for an App.
+
+A reload takes changes to these two keys, and new roles, at once; other changes to `roles:` need
+a restart.
 
 ### Instructions and tools
 
@@ -218,7 +238,13 @@ The owner sets them:
   config: they hold the bot's default role unless their plugin has roles stored for them from an
   earlier command.
 
-The bot config defines roles and the default one; it gives no session a role by name. The runner
+- **In the config, for sandbox sessions:** `roles:` on a sandbox profile and on a creator
+  ([Sandboxes](sandboxes.md#roles-in-sandboxes)). A sandbox session holds exactly those (the
+  creator's, then the profile's): the switchboard imposes them at attach and on a reload, and
+  neither the session nor the owner's command changes them.
+
+The bot config defines roles and the default one; it gives no session a role by name, except a
+sandbox's through its profile and creator. The runner
 config is orthogonal to it: it holds the settings of the sessions the runner hosts, the harness's and
 teleclaude's, roles per bot among them.
 
