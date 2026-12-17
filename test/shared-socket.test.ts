@@ -240,6 +240,10 @@ describe("a shared socket", () => {
     expect(await refusal(alice.request({ type: "resume-polling", sessionId: "a1" }))).toBe(
       "not-shared",
     );
+    // A config reload (/teleclaude reload, the restart tool's reload) is the owner's.
+    expect(await refusal(alice.request({ type: "reload-config", sessionId: "a1" }))).toBe(
+      "not-shared",
+    );
     // The group watch says where the owner's @all fans out: the owner's alone.
     expect(
       await refusal(
