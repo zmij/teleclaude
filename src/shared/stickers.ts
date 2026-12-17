@@ -114,6 +114,8 @@ export interface StickersOutcome {
   sets?: StickerSetView[];
   /** The sent message (op send). */
   messageId?: number;
+  /** Why a sticker that was to reply went without the reply link (op send). */
+  replyFallback?: string;
   /** Notes, such as a picture that was converted to fit. */
   notes?: string[];
 }

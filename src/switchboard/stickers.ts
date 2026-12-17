@@ -46,7 +46,7 @@ import {
 } from "./image.js";
 import type { MediaInfo } from "./media.js";
 import type { StashFormat, StickerSetStore, StickerStashStore } from "./sticker-store.js";
-import type { TelegramPort } from "./telegram.js";
+import { checkReplyLink, type TelegramPort } from "./telegram.js";
 import {
   encodeVideoSticker,
   ffmpegEncoder,
@@ -288,9 +288,21 @@ export class StickerService {
           }),
         })) as { message_id?: number } | undefined;
         const messageId = sent?.message_id;
+        let replyFallback: string | undefined;
+        if (sent !== undefined) {
+          checkReplyLink(sent, action.replyTo, (reason) => {
+            replyFallback = reason;
+          });
+        }
         return {
-          summary: `sent sticker ${action.position} of ${name} to chat ${chatId}`,
+          summary:
+            `sent sticker ${action.position} of ${name} to chat ${chatId}` +
+            (messageId !== undefined ? ` (message #${messageId})` : "") +
+            (action.replyTo !== undefined && replyFallback === undefined
+              ? `, a reply to message #${action.replyTo}`
+              : ""),
           ...(messageId !== undefined && { messageId }),
+          ...(replyFallback !== undefined && { replyFallback }),
         };
       }
     }

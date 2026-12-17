@@ -221,6 +221,8 @@ describe("withInputFiles", () => {
 
 describe("StickerService", () => {
   const OWNER = 41;
+  /** A message that was deleted: a reply to it goes without the link. */
+  const GONE = 404;
   let dir: string;
   let store: MessageStore;
   let calls: { method: string; params: Record<string, unknown> }[];
@@ -262,7 +264,15 @@ describe("StickerService", () => {
             return set;
           }
           if (method === "sendSticker") {
-            return { message_id: 77, sticker: { file_id: "posted-file" } };
+            // Telegram names the replied message only when it linked it (GONE is deleted).
+            const reply = (params.reply_parameters as { message_id: number } | undefined)
+              ?.message_id;
+            return {
+              message_id: 77,
+              sticker: { file_id: "posted-file" },
+              ...(reply !== undefined &&
+                reply !== GONE && { reply_to_message: { message_id: reply } }),
+            };
           }
           if (method === "sendPhoto") {
             return { message_id: 78, photo: [{ file_id: "small" }, { file_id: "large" }] };
@@ -407,8 +417,18 @@ describe("StickerService", () => {
       method: "sendSticker",
       params: { chat_id: -100, sticker: "b", message_thread_id: 3 },
     });
-    expect(sent.messageId).toBe(77);
-    await service.run(
+    expect(sent).toEqual({
+      summary: "sent sticker 1 of cats_by_tbot to chat -100 (message #77)",
+      messageId: 77,
+    });
+    const gone = await service.run(
+      { kind: "pack", op: "send", name: "cats", position: 1, chatId: -100, replyTo: GONE },
+      owner,
+    );
+    expect(gone.messageId).toBe(77);
+    expect(gone.summary).not.toContain("a reply to");
+    expect(gone.replyFallback).toContain(`message ${GONE} is gone`);
+    const replied = await service.run(
       {
         kind: "pack",
         op: "send",
@@ -420,6 +440,10 @@ describe("StickerService", () => {
       },
       owner,
     );
+    expect(replied).toEqual({
+      summary: "sent sticker 0 of cats_by_tbot to chat -100 (message #77), a reply to message #55",
+      messageId: 77,
+    });
     expect(calls.at(-1)).toEqual({
       method: "sendSticker",
       params: {

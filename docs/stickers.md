@@ -51,21 +51,21 @@ Telegram ends every bot set's name in `_by_<bot username>`; give the short name 
 is added. A set belongs to a user: the owner by default, or `user_id` when creating it (that
 person must have started the bot).
 
-| op          | What it does                                                                        |
-| ----------- | ----------------------------------------------------------------------------------- |
-| `create`    | A new set: `title` and 1-50 `stickers`                                              |
-| `add`       | Adds a `sticker` at the end                                                         |
-| `remove`    | Removes the sticker at `position`                                                   |
-| `move`      | Moves the sticker at `position` `to` a new place                                    |
-| `replace`   | Replaces the sticker at `position` with a new `sticker`                             |
-| `emoji`     | Sets the 1-20 `emoji` a sticker stands for                                          |
-| `keywords`  | Sets up to 20 search `keywords`                                                     |
-| `title`     | Renames the set                                                                     |
-| `thumbnail` | Sets the set's thumbnail from `path` (fitted to 100×100), or clears it              |
-| `delete`    | Deletes the set: the owner's call only                                              |
-| `list`      | The sets the bot created, with their links                                          |
-| `info`      | A set's title, link and stickers, each by position and emoji                        |
-| `send`      | Sends the sticker at `position` to `chat_id` (default the latest chat), `thread_id` |
+| op          | What it does                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------- |
+| `create`    | A new set: `title` and 1-50 `stickers`                                                                        |
+| `add`       | Adds a `sticker` at the end                                                                                   |
+| `remove`    | Removes the sticker at `position`                                                                             |
+| `move`      | Moves the sticker at `position` `to` a new place                                                              |
+| `replace`   | Replaces the sticker at `position` with a new `sticker`                                                       |
+| `emoji`     | Sets the 1-20 `emoji` a sticker stands for                                                                    |
+| `keywords`  | Sets up to 20 search `keywords`                                                                               |
+| `title`     | Renames the set                                                                                               |
+| `thumbnail` | Sets the set's thumbnail from `path` (fitted to 100×100), or clears it                                        |
+| `delete`    | Deletes the set: the owner's call only                                                                        |
+| `list`      | The sets the bot created, with their links                                                                    |
+| `info`      | A set's title, link and stickers, each by position and emoji                                                  |
+| `send`      | Sends the sticker at `position` to `chat_id` (default the latest chat), `thread_id`, as a reply to `reply_to` |
 
 A sticker for `create`, `add` and `replace` is `{path}` or `{message_id, chat_id?}`, with optional
 `emoji` (default 🙂) and `keywords`. It can be:
@@ -74,6 +74,10 @@ A sticker for `create`, `add` and `replace` is `{path}` or `{message_id, chat_id
 - any PNG or JPEG, which is fitted to 512 px for you (the result notes it);
 - a GIF or short video, encoded as a video sticker (with ffmpeg);
 - a sticker someone sent, reused as it is. Animated (TGS) stickers can't be added.
+
+`send` answers with the sent message's id. Its `reply_to` is a message id of that chat; without it
+the sticker replies to nothing. If that message is gone, the sticker still goes out, without the
+reply link, and the result says so ([replies](messages.md#replies)).
 
 Positions start at 0, and negative ones count from the end (-1 is the last sticker). The bot keeps
 the names of the sets it created in its store (schema 35), because Telegram has no call to list
