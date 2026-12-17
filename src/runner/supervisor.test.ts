@@ -323,6 +323,9 @@ describe("supervise", () => {
     const child = await h.nextChild();
     expect(child.written).toEqual([userMessage("/teleclaude connect")]);
     expect(child.request.env).toEqual({ TELECLAUDE_RUNNER: "1" });
+    // A spawn's id the runner itself inherited never reaches its session: removed.
+    expect(Object.hasOwn(child.request.env, "TELECLAUDE_SPAWN")).toBe(true);
+    expect(child.request.env.TELECLAUDE_SPAWN).toBeUndefined();
     controller.abort();
     child.exit(0);
     await done;

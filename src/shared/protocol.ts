@@ -89,6 +89,7 @@ import {
   parseSpawnStarted,
   type RunnerExtensionInfo,
   SPAWN_EXTENSION,
+  SPAWN_ID,
   SPAWN_LIFETIMES,
   type SpawnEvent,
   type SpawnLifetime,
@@ -1013,6 +1014,11 @@ type RequestKind =
       busy?: BusyReport;
       /** The models it offers for spawns, by provider (discovered, filtered). */
       models?: ProviderModels[];
+      /**
+       * The spawns it discarded since it started (their ids): the switchboard
+       * drops its records of whom they were for.
+       */
+      endedSpawns?: string[];
     }
   /** A runner's models for spawns changed: only from a runner's link. */
   | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
@@ -1200,6 +1206,12 @@ type RequestKind =
       sessionId: string;
       ifUnattached?: boolean;
       resume?: boolean;
+      /**
+       * The id of the spawn that started the session (TELECLAUDE_SPAWN): only a
+       * key to the switchboard's record of whom the spawn is for; unknown ones
+       * are ignored.
+       */
+      spawn?: string;
       /**
        * The session's identity claim (#225): the id it stored, if any, and what it says about
        * itself. Without one (a plugin from before identities) the switchboard picks or makes one.
@@ -3378,6 +3390,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       ) {
         throw new ProtocolError("spawnProtocol must be a whole number");
       }
+      const ended = record.endedSpawns === undefined ? undefined : spawnIds(record.endedSpawns);
       let parts: RunnerExtensionInfo[] | undefined;
       let report: BusyReport | undefined;
       let offered: ProviderModels[] | undefined;
@@ -3399,6 +3412,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(parts !== undefined && { extensions: parts }),
         ...(report !== undefined && { busy: report }),
         ...(offered !== undefined && { models: offered }),
+        ...(ended !== undefined && ended.length > 0 && { endedSpawns: ended }),
       };
     }
     case "spawn-models": {
@@ -3736,10 +3750,12 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         record.identity === undefined ? undefined : parseIdentityClaim(record.identity);
       const model = record.model === undefined ? undefined : parseModelName(record.model);
       const features = record.features === undefined ? undefined : parseFeatures(record.features);
+      const spawn = record.spawn === undefined ? undefined : spawnIds([record.spawn])[0];
       return {
         id,
         type,
         sessionId,
+        ...(spawn !== undefined && { spawn }),
         ...(model !== undefined && { model }),
         ...(features !== undefined && features.length > 0 && { features }),
         ...(ifUnattached === true && { ifUnattached }),
@@ -5316,6 +5332,18 @@ export interface IdentityClaimInput {
 }
 
 const IDENTITY_TEXT = 512;
+
+/** Spawn ids off the wire (SPAWN_ID), at most a thousand. */
+function spawnIds(value: unknown): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length > 1000 ||
+    !value.every((item) => typeof item === "string" && SPAWN_ID.test(item))
+  ) {
+    throw new ProtocolError("spawn ids must be spawn ids (letters, digits, - and _)");
+  }
+  return value as string[];
+}
 
 function parseIdentityClaim(value: unknown): IdentityClaimInput {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {

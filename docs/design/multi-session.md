@@ -702,12 +702,20 @@ session), what started its current work, from what it delivered to it:
   was delivered nothing that starts work since the switchboard started (its own terminal, say)
   works for **unknown**.
 - **Spawns:** a [spawned](spawning.md) session's first message goes to it from its runner, not
-  through the switchboard, so the switchboard notes whom the spawn was for when the runner
-  answers, by the spawned session's name, and the session's work starts with it when it attaches
-  under that name (at once if it already has; the note lapses after ten minutes). A spawn a
-  session asked for is for whom that session works for then (unknown if it works for nobody
-  known); `/spawn` and the spawn form are the owner's. It lasts until something delivered to the
-  spawned session starts other work.
+  through the switchboard. So when the switchboard carries a spawn it issues the spawn an id and
+  records under it whom the spawn is for: a spawn a session asked for is for whom that session
+  works for then (unknown if nobody known); `/spawn` and the spawn form are the owner's. The id
+  goes to the runner with the spawn (`spawnId`); the runner keeps it in its record of the spawn
+  and starts the session with it in `TELECLAUDE_SPAWN` (a persistent spawn it revives after a
+  restart too), and the session presents it on every attach. When nothing has started the
+  session's work yet (it just started, or the switchboard restarted), its work starts with the
+  attribution recorded under the id. The id is only a key to the switchboard's own record: the
+  session never supplies an attribution, and an id the switchboard has no record of changes
+  nothing. The record is in the bot's store (`spawn_work`), so it outlives a switchboard restart,
+  with the identity of the session that first presented it; it goes when the runner refuses the
+  spawn, when the runner says it discarded the spawn (a transient spawn ends when its runner
+  starts again: the runner lists their ids when it links, `endedSpawns`), and when that
+  session's identity is forgotten. It has no time limit.
 - **A person:** a message is its sender's work: in a chat with several people, the message that
   reached the session (the one that addressed the bot, carried a watched tag or was in a watched
   topic), not the others it refers to; so the owner's "@bot let's do what we discussed" is the

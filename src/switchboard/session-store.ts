@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { parseStoredFacts, type SessionFacts } from "../shared/session-facts.js";
+import { parseWorkAttribution, type WorkAttribution } from "../shared/session-trust.js";
 
 /**
  * The sessions attached to the bot (schema 18): who, when, and how each
@@ -507,6 +508,11 @@ export class SessionStore {
   readonly #repliesTo;
   readonly #forgetMade;
   readonly #forgetRepliesTo;
+  readonly #noteSpawn;
+  readonly #spawnWork;
+  readonly #claimSpawn;
+  readonly #forgetSpawn;
+  readonly #forgetSpawnsOf;
   readonly #pruneMade;
   readonly #hold;
   readonly #trimHeld;
@@ -616,6 +622,17 @@ export class SessionStore {
     );
     this.#forgetMade = db.prepare("DELETE FROM made_by WHERE identity = ?");
     this.#forgetRepliesTo = db.prepare("UPDATE made_by SET replies_to = NULL WHERE replies_to = ?");
+    this.#noteSpawn = db.prepare(`
+      INSERT INTO spawn_work (spawn, attribution, issued_at) VALUES (?, ?, ?)
+      ON CONFLICT (spawn) DO UPDATE SET attribution = excluded.attribution,
+        issued_at = excluded.issued_at, identity = NULL
+    `);
+    this.#spawnWork = db.prepare("SELECT attribution, identity FROM spawn_work WHERE spawn = ?");
+    this.#claimSpawn = db.prepare(
+      "UPDATE spawn_work SET identity = ? WHERE spawn = ? AND identity IS NULL",
+    );
+    this.#forgetSpawn = db.prepare("DELETE FROM spawn_work WHERE spawn = ?");
+    this.#forgetSpawnsOf = db.prepare("DELETE FROM spawn_work WHERE identity = ?");
     this.#pruneMade = db.prepare("DELETE FROM made_by WHERE made_at < ?");
     this.#hold = db.prepare(
       "INSERT INTO held_messages (identity, message, held_at) VALUES (?, ?, ?)",
@@ -666,6 +683,43 @@ export class SessionStore {
   repliesTo(key: string): string | undefined {
     const row = this.#repliesTo.get(key) as { identity: string } | undefined;
     return row?.identity;
+  }
+
+  /** Records whom a spawn is for, by the id the switchboard issued it. */
+  noteSpawn(spawn: string, attribution: WorkAttribution, at = Date.now()): void {
+    this.#noteSpawn.run(spawn, JSON.stringify(attribution), at);
+  }
+
+  /** Whom a spawn is for, and the identity of the session it started once one presented it. */
+  spawnWork(spawn: string): { attribution: WorkAttribution; identity?: string } | undefined {
+    const row = this.#spawnWork.get(spawn) as
+      | { attribution: string; identity: string | null }
+      | undefined;
+    if (row === undefined) {
+      return undefined;
+    }
+    let stored: unknown;
+    try {
+      stored = JSON.parse(row.attribution);
+    } catch {
+      stored = undefined;
+    }
+    return {
+      attribution: parseWorkAttribution(stored),
+      ...(row.identity !== null && { identity: row.identity }),
+    };
+  }
+
+  /** The identity of the session a spawn started, the first time one presents it. */
+  claimSpawn(spawn: string, identity: string): void {
+    this.#claimSpawn.run(identity, spawn);
+  }
+
+  /** Drops spawns' records: they were discarded, or never started. */
+  forgetSpawns(spawns: readonly string[]): void {
+    for (const spawn of spawns) {
+      this.#forgetSpawn.run(spawn);
+    }
   }
 
   /** Forgets what was made before `before` (ms since epoch), with the bot's message retention. */
@@ -868,6 +922,7 @@ export class SessionStore {
     this.#clearSettings.run(id);
     this.#forgetMade.run(id);
     this.#forgetRepliesTo.run(id);
+    this.#forgetSpawnsOf.run(id);
     this.#forgetHeld.run(id);
     this.#forgetLeads.run(id);
     this.#forgetRoleWarnings.run(id);

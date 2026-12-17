@@ -287,8 +287,8 @@ someone with DM and group access matches `dm` and `group`), any person when the 
 `people` (with `triggered-by` or not), or a trigger whose kind is in `triggered-by`: `github-webhook`,
 `github-poll`, `event-source`, `watch-backlog`, `poll-closed`, `peer-bot` or `telegram-event`. A
 non-human trigger matches only an entry that lists it, and work nothing delivered started
-(`unknown`) matches nothing. A spawned session works for whom its spawn was for: the asking
-session's current work, or the owner for `/spawn`. The recipient is told the attribution, the sender's roles and how it
+(`unknown`) matches nothing. A spawned session starts out working for whom its spawn is for: the
+asking session's current work, or the owner for `/spawn` and the spawn form. The recipient is told the attribution, the sender's roles and how it
 takes the message; as instructions, it follows the message as that person's request, within its
 role's instructions. Roles, access levels and trigger kinds are checked when the config loads, and
 an unknown key in an entry is always an error. This is the only gate between sessions: nothing

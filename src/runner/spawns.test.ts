@@ -354,6 +354,15 @@ describe("spawnRecordsOf", () => {
     expect(spawnRecordsOf(undefined)).toEqual([]);
   });
 
+  it("keeps a spawn's id when it is one", () => {
+    expect(
+      spawnRecordsOf([
+        { name: "a", cwd: "/w/a", lifetime: "persistent", spawnId: "w0123456789abcdef" },
+        { name: "b", cwd: "/w/b", lifetime: "persistent", spawnId: "no; rm" },
+      ]).map((record) => record.spawnId),
+    ).toEqual(["w0123456789abcdef", undefined]);
+  });
+
   it("keeps an extension's record, its label, its model and its provider", () => {
     expect(
       spawnRecordsOf([

@@ -95,7 +95,20 @@ export interface SpawnEvent {
   spec: SpawnSpec;
   /** When an answer is refused (ms since epoch). */
   deadline: number;
+  /**
+   * The spawn's id (docs/design/multi-session.md#trust-between-sessions): the
+   * key to the switchboard's own record of whom the spawn is for. The runner
+   * starts the session with it ({@link SPAWN_ID_ENV}) and the session presents
+   * it on attach; it carries no attribution itself. Absent from older switchboards.
+   */
+  spawnId?: string;
 }
+
+/** A spawn's id, as the switchboard issues it and sessions present it. */
+export const SPAWN_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** The environment variable a spawned session's id is in (see {@link SpawnEvent.spawnId}). */
+export const SPAWN_ID_ENV = "TELECLAUDE_SPAWN";
 
 /** What a spawn started: the runner's answer, passed back to the owner. */
 export interface SpawnResult {

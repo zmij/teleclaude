@@ -116,6 +116,21 @@ export function storePath(bot: string, dir = dataDir()): string {
 const SCHEMA_VERSION = 60;
 
 /**
+ * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
+ * by the spawn id the switchboard issued, until the spawn is discarded or its
+ * session's identity forgotten. `attribution` is JSON (WorkAttribution).
+ */
+const SPAWN_WORK_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS spawn_work (
+    spawn TEXT PRIMARY KEY,
+    attribution TEXT NOT NULL,
+    identity TEXT,
+    issued_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS spawn_work_identity ON spawn_work (identity);
+`;
+
+/**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
  * extension keeps them now (extensions/github/user-store.ts).
  */
@@ -895,6 +910,8 @@ export class MessageStore {
       if (!columns.some((column) => column.name === "replies_to")) {
         db.exec("ALTER TABLE made_by ADD COLUMN replies_to TEXT");
       }
+      // And whom each spawn is for, by its id, with the identity of the session it started.
+      db.exec(SPAWN_WORK_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

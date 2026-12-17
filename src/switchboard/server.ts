@@ -873,6 +873,14 @@ export interface SessionRecorder {
   madeBy?(key: string): string | undefined;
   /** The identity a reply to a message goes to: the one it was made for, else its maker. */
   repliesTo?(key: string): string | undefined;
+  /** Records whom a spawn is for, by its id (docs/design/multi-session.md#trust-between-sessions). */
+  noteSpawn?(spawn: string, attribution: WorkAttribution): void;
+  /** Whom a spawn is for, and the identity of the session it started once known. */
+  spawnWork?(spawn: string): { attribution: WorkAttribution; identity?: string } | undefined;
+  /** The identity of the session a spawn started, the first time one presents its id. */
+  claimSpawn?(spawn: string, identity: string): void;
+  /** Drops spawns' records. */
+  forgetSpawns?(spawns: readonly string[]): void;
   settings(identity: string): string | undefined;
   /** The identity the owner last made the front desk (`/frontdesk`), while that choice stands. */
   frontDeskChoice?(): string | undefined;
@@ -1019,10 +1027,6 @@ const MAX_RUNNER_BUTTONS = 256;
 const MAX_CREATED = 1024;
 /** The sessions whose current work is remembered (see #work); the oldest go first. */
 const MAX_WORK = 1024;
-/** How long a spawn's attribution waits for its session to attach. */
-const SPAWNED_WORK_MS = 10 * 60_000;
-/** The spawns whose sessions have not attached yet, at most. */
-const MAX_SPAWNED_WORK = 64;
 /** Events every attached session hears of, not only the front desk. */
 const BROADCAST_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "polling-stopped",
@@ -1543,11 +1547,11 @@ export class SwitchboardServer {
    */
   readonly #work = new Map<string, { attribution: WorkAttribution; requester?: string }>();
   /**
-   * Whom each spawn was for, by the spawned session's name, until that
-   * session attaches: its work starts with it (its first message goes to it
-   * from the runner, not through the switchboard).
+   * Whom each spawn is for, by the spawn id this switchboard issued, while no
+   * store keeps it (the store's `spawn_work` does): `identity` is the session
+   * it started, once one presented the id.
    */
-  readonly #spawnedWork = new Map<string, { attribution: WorkAttribution; at: number }>();
+  readonly #spawnWork = new Map<string, { attribution: WorkAttribution; identity?: string }>();
   /** The session a post was made for (`<chat>:<message>` → identity), while no store keeps it. */
   readonly #madeFor = new Map<string, string>();
   /** The attribution line of each attributed post (`<chat>:<message>`), so an edit keeps it. */
@@ -1725,7 +1729,12 @@ export class SwitchboardServer {
     string,
     {
       connection: ConnectionId;
-      settle: (answer: { started?: Omit<SpawnResult, "runner">; error?: string }) => void;
+      /** `refused`: the runner itself answered that it started nothing. */
+      settle: (answer: {
+        started?: Omit<SpawnResult, "runner">;
+        error?: string;
+        refused?: true;
+      }) => void;
     }
   >();
   /** The channel between extensions' switchboard parts and their runner parts. */
@@ -4708,48 +4717,61 @@ export class SwitchboardServer {
   }
 
   /**
-   * A spawn the runner started: its session's work starts with whom the
-   * spawn was for (docs/design/multi-session.md#trust-between-sessions),
-   * once it attaches under its name; now, if it already has.
+   * Records whom a spawn is for (docs/design/multi-session.md#trust-between-sessions),
+   * under the id issued for it: the spawned session presents the id when it
+   * attaches, and its work starts with this.
    */
-  #noteSpawnedWork(name: string, attribution: WorkAttribution): void {
-    const attached = [...this.#identities].find(
-      ([sessionId, identity]) => identity.name === name && this.#attachments.canSend(sessionId),
-    );
-    if (attached !== undefined && !this.#work.has(attached[0])) {
-      this.#setWork(attached[0], attribution);
-      return;
-    }
-    const now = Date.now();
-    for (const [key, pending] of this.#spawnedWork) {
-      if (now - pending.at > SPAWNED_WORK_MS) {
-        this.#spawnedWork.delete(key);
+  #noteSpawnWork(spawnId: string, attribution: WorkAttribution): void {
+    const store = this.#options.sessions;
+    if (store?.noteSpawn !== undefined) {
+      try {
+        store.noteSpawn(spawnId, attribution);
+        return;
+      } catch (error) {
+        this.#log(`recording whom a spawn is for failed: ${(error as Error).message}`);
       }
     }
-    this.#spawnedWork.delete(name);
-    this.#spawnedWork.set(name, { attribution, at: now });
-    while (this.#spawnedWork.size > MAX_SPAWNED_WORK) {
-      const oldest = this.#spawnedWork.keys().next().value;
-      if (oldest === undefined) {
-        break;
-      }
-      this.#spawnedWork.delete(oldest);
+    this.#spawnWork.set(spawnId, { attribution });
+  }
+
+  /** Drops spawns' records: discarded by their runner, or never started. */
+  #forgetSpawnWork(spawnIds: readonly string[]): void {
+    for (const spawnId of spawnIds) {
+      this.#spawnWork.delete(spawnId);
+    }
+    try {
+      this.#options.sessions?.forgetSpawns?.(spawnIds);
+    } catch (error) {
+      this.#log(`dropping spawns' records failed: ${(error as Error).message}`);
     }
   }
 
-  /** A session attaching under a spawn's name: its work starts with whom the spawn was for. */
-  #takeSpawnedWork(sessionId: string, names: (string | undefined)[]): void {
-    for (const name of names) {
-      const pending = name === undefined ? undefined : this.#spawnedWork.get(name);
-      if (name === undefined || pending === undefined) {
-        continue;
+  /**
+   * A session presenting a spawn id on attach: when the id is one this
+   * switchboard issued and nothing has started the session's work yet, its
+   * work starts with whom the spawn is for. The id is only a key: an unknown
+   * one changes nothing.
+   */
+  #takeSpawnWork(sessionId: string, spawnId: string, identity: string | undefined): void {
+    let found: { attribution: WorkAttribution; identity?: string } | undefined;
+    try {
+      found = this.#options.sessions?.spawnWork?.(spawnId);
+      if (found !== undefined && identity !== undefined && found.identity === undefined) {
+        this.#options.sessions?.claimSpawn?.(spawnId, identity);
       }
-      this.#spawnedWork.delete(name);
-      if (Date.now() - pending.at <= SPAWNED_WORK_MS && !this.#work.has(sessionId)) {
-        this.#setWork(sessionId, pending.attribution);
+    } catch (error) {
+      this.#log(`reading whom a spawn is for failed: ${(error as Error).message}`);
+    }
+    if (found === undefined) {
+      found = this.#spawnWork.get(spawnId);
+      if (found !== undefined && identity !== undefined && found.identity === undefined) {
+        found.identity = identity;
       }
+    }
+    if (found === undefined || this.#work.has(sessionId)) {
       return;
     }
+    this.#setWork(sessionId, found.attribution);
   }
 
   /**
@@ -7522,9 +7544,9 @@ export class SwitchboardServer {
           this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
         }
-        if (!already) {
-          // A session a spawn started: its work is for whom the spawn was.
-          this.#takeSpawnedWork(sessionId, [request.identity?.name, identity?.name]);
+        if (request.spawn !== undefined) {
+          // A session a spawn started: its work is for whom the spawn is, until something else starts it.
+          this.#takeSpawnWork(sessionId, request.spawn, identity?.id);
         }
         // Its roles (docs/design/roles.md): the plugin's copy wins over the stored one.
         const roles = this.#rolesAtAttach(request, identity?.id);
@@ -7677,6 +7699,10 @@ export class SwitchboardServer {
           ...(request.models !== undefined && { models: request.models }),
         });
         this.#checkRunnerCommands();
+        if (request.endedSpawns !== undefined) {
+          // Spawns its runner discarded: whom they were for goes with them.
+          this.#forgetSpawnWork(request.endedSpawns);
+        }
         if (threadId !== undefined) {
           this.#setTopicStatus(threadId, wrapName, "online");
         }
@@ -7899,6 +7925,7 @@ export class SwitchboardServer {
         pending.settle({
           ...(request.started !== undefined && { started: request.started }),
           ...(request.error !== undefined && { error: request.error }),
+          ...(request.started === undefined && { refused: true }),
         });
         this.#write(connection, { type: "response", id, ok: true });
         return;
@@ -7991,6 +8018,12 @@ export class SwitchboardServer {
         if (target !== undefined) {
           try {
             forgotten = this.#options.sessions?.forgetIdentity(target) ?? false;
+            // Whom the spawn that started it was for goes with it (the store's went above).
+            for (const [spawnId, spawn] of this.#spawnWork) {
+              if (spawn.identity === target) {
+                this.#spawnWork.delete(spawnId);
+              }
+            }
           } catch (error) {
             this.#log(`forgetting a session identity failed: ${(error as Error).message}`);
             this.#respond(connection, id, "forget-failed", "could not forget the identity");
@@ -10183,9 +10216,13 @@ export class SwitchboardServer {
       this.#options.spawnAnswerMs ??
       (folder.kind === "extension" ? SPAWN_EXTENSION_ANSWER_MS : SPAWN_ANSWER_MS);
     const spawnId = `s${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+    // The spawn's own id, the key to whom it is for: recorded before the runner can start it.
+    const workId = `w${randomUUID().replaceAll("-", "")}`;
+    this.#noteSpawnWork(workId, attribution);
     const answer = await new Promise<{
       started?: Omit<SpawnResult, "runner">;
       error?: string;
+      refused?: true;
     }>((resolve) => {
       const timer = setTimeout(() => {
         if (this.#spawnRequests.delete(spawnId)) {
@@ -10205,14 +10242,24 @@ export class SwitchboardServer {
       });
       this.#write(target.connection, {
         type: "event",
-        event: { type: "spawn", request: spawnId, spec, deadline: Date.now() + waitMs },
+        event: {
+          type: "spawn",
+          request: spawnId,
+          spec,
+          deadline: Date.now() + waitMs,
+          spawnId: workId,
+        },
       });
     });
+    if (answer.started === undefined && answer.refused === true) {
+      // The runner started nothing: no session will present its id. (One that didn't answer in
+      // time may still start it: its record stays until the runner says it discarded it.)
+      this.#forgetSpawnWork([workId]);
+    }
     if (answer.started === undefined) {
       return { ok: false, reason: answer.error ?? "the runner started nothing" };
     }
     this.#log(`${via} spawned ${answer.started.name} through ${target.name}'s runner`);
-    this.#noteSpawnedWork(answer.started.name, attribution);
     return { ok: true, spawn: { ...answer.started, runner: target.name } };
   }
 

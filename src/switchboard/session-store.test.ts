@@ -262,7 +262,7 @@ describe("SessionStore", () => {
     check.close();
   });
 
-  it("upgrades a schema 59 store: what a post was made for, where replies to it go", () => {
+  it("upgrades a schema 59 store: what a post was made for, where replies go, whom spawns are for", () => {
     const id = attach("s1", "proj (s1)", 1000);
     const requester = attach("s2", "proj (s2)", 1000);
     store.sessions.noteMade(id, ["1001:5"], 2000);
@@ -273,6 +273,7 @@ describe("SessionStore", () => {
       INSERT INTO made_by_old SELECT key, identity, made_at FROM made_by;
       DROP TABLE made_by;
       ALTER TABLE made_by_old RENAME TO made_by;
+      DROP TABLE spawn_work;
       PRAGMA user_version = 59;
     `);
     db.close();
@@ -288,6 +289,18 @@ describe("SessionStore", () => {
     // Forgetting the session it was made for sends replies back to the maker.
     store.sessions.forgetIdentity(requester);
     expect(store.sessions.repliesTo("1001:6")).toBe(id);
+    // Whom a spawn is for, by its id; the session it started claims it once; it goes with it.
+    const owner = { kind: "person", id: 1001, access: "owner" } as const;
+    store.sessions.noteSpawn("w-spawn-one", owner, 4000);
+    expect(store.sessions.spawnWork("w-spawn-one")).toEqual({ attribution: owner });
+    store.sessions.claimSpawn("w-spawn-one", id);
+    store.sessions.claimSpawn("w-spawn-one", requester);
+    expect(store.sessions.spawnWork("w-spawn-one")).toEqual({ attribution: owner, identity: id });
+    store.sessions.noteSpawn("w-spawn-two", { kind: "trigger", trigger: "github-webhook" });
+    store.sessions.forgetSpawns(["w-spawn-two"]);
+    expect(store.sessions.spawnWork("w-spawn-two")).toBeUndefined();
+    store.sessions.forgetIdentity(id);
+    expect(store.sessions.spawnWork("w-spawn-one")).toBeUndefined();
     const check = new DatabaseSync(file, { readOnly: true });
     expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 60 });
     check.close();

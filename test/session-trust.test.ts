@@ -79,6 +79,7 @@ describe("switchboard IPC: trust between sessions", () => {
     id: string,
     roles: string[],
     identity?: string,
+    spawn?: string,
   ): Promise<Session & { bridge: SwitchboardConnection }> {
     const bridge = await SwitchboardConnection.connect(socketPath);
     open.push(bridge);
@@ -90,6 +91,7 @@ describe("switchboard IPC: trust between sessions", () => {
       sessionId: id,
       identity: { name: id, ...(identity !== undefined && { id: identity }) },
       roles,
+      ...(spawn !== undefined && { spawn }),
     });
     return { id, identity: reply.identity?.id ?? "", events, bridge };
   }
@@ -299,34 +301,53 @@ describe("switchboard IPC: trust between sessions", () => {
   });
 
   describe("spawned sessions", () => {
-    async function runnerOf(sessionId: string) {
+    async function runnerOf(sessionId: string, endedSpawns?: string[]) {
       const connection = await SwitchboardConnection.connect(socketPath);
       open.push(connection);
       const events: SessionEvent[] = [];
       connection.onEvent((event) => events.push(event));
-      await connection.request({ type: "runner", sessionId, name: "project" });
+      await connection.request({
+        type: "runner",
+        sessionId,
+        name: "project",
+        ...(endedSpawns !== undefined && { endedSpawns }),
+      });
       return { connection, events };
     }
 
-    async function answerSpawn(
-      hosted: Awaited<ReturnType<typeof runnerOf>>,
-      sessionId: string,
-      name: string,
-    ): Promise<void> {
-      const event = await vi.waitFor(() => {
-        const found = hosted.events.find((e) => e.type === "spawn");
+    type Hosted = Awaited<ReturnType<typeof runnerOf>>;
+
+    /** The runner's `nth` spawn event (from 1). */
+    const spawnEvent = (hosted: Hosted, nth = 1) =>
+      vi.waitFor(() => {
+        const found = hosted.events.filter((e) => e.type === "spawn")[nth - 1];
         expect(found).toBeDefined();
         return found as Extract<SessionEvent, { type: "spawn" }>;
       });
+
+    async function answerSpawn(
+      hosted: Hosted,
+      sessionId: string,
+      event: Extract<SessionEvent, { type: "spawn" }>,
+      name: string,
+    ): Promise<void> {
       await hosted.connection.request({
         type: "spawn-answer",
         sessionId,
         request: event.request,
-        started: { name, folder: `/work/spawns/${name}`, lifetime: "transient" },
+        started: { name, folder: `/work/spawns/${name}`, lifetime: "persistent" },
       });
     }
 
-    it("work for whom the spawning session works for", async () => {
+    /** The attribution of `from`'s next message to artist. */
+    async function sendsAs(from: string, artist: Session): Promise<PeerMessage | undefined> {
+      const before = peerMessages(artist).length;
+      await ctl({ type: "session-send", sessionId: from, to: artist.identity, text: "draw it" });
+      await vi.waitFor(() => expect(peerMessages(artist)).toHaveLength(before + 1));
+      return peerMessages(artist).at(-1);
+    }
+
+    it("work for whom the spawning session works for, by the id they present", async () => {
       const dev = await attach("dev", ["front-desk", "dev"]);
       const artist = await attach("artist", ["artist"]);
       const hosted = await runnerOf("dev");
@@ -337,15 +358,43 @@ describe("switchboard IPC: trust between sessions", () => {
         sessionId: "dev",
         spec: { folder: { kind: "root" }, name: "helper", message: "help" },
       });
-      await answerSpawn(hosted, "dev", "helper");
+      const event = await spawnEvent(hosted);
+      expect(event.spawnId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+      await answerSpawn(hosted, "dev", event, "helper");
       await asked;
-      // The spawned session attaches after the runner answered; nothing delivered to it yet.
-      await attach("helper", ["dev"]);
-      await ctl({ type: "session-send", sessionId: "helper", to: "artist", text: "draw it" });
-      await vi.waitFor(() => expect(peerMessages(artist)).toHaveLength(1));
-      expect(peerMessages(artist)[0]).toMatchObject({
+      // Someone else's work for dev now: the spawn stays the owner's.
+      await server.deliverMessage(groupMessage("@bot and a dog", DM_USER));
+      const helper = await attach("helper", ["dev"], undefined, event.spawnId);
+      expect(await sendsAs("helper", artist)).toMatchObject({
         attribution: { kind: "person", id: OWNER_CHAT, access: "owner" },
         senderRoles: ["dev"],
+        treatment: "instructions",
+      });
+      expect(store.sessions.spawnWork(event.spawnId as string)).toEqual({
+        attribution: { kind: "person", id: OWNER_CHAT, access: "owner" },
+        identity: helper.identity,
+      });
+
+      // A switchboard that restarted reads it from the store when the session attaches again.
+      helper.bridge.close();
+      for (const connection of open.splice(0)) {
+        connection.close();
+      }
+      await server.close();
+      server = new SwitchboardServer({
+        messenger: new Quiet(),
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === GROUP_CHAT,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        sessions: store.sessions,
+        roles: ROLES,
+      });
+      await server.listen(socketPath);
+      const artistAgain = await attach("artist-2", ["artist"], artist.identity);
+      await attach("helper-2", ["dev"], helper.identity, event.spawnId);
+      expect(await sendsAs("helper-2", artistAgain)).toMatchObject({
+        attribution: { kind: "person", id: OWNER_CHAT, access: "owner" },
         treatment: "instructions",
       });
     });
@@ -359,36 +408,89 @@ describe("switchboard IPC: trust between sessions", () => {
         name: "quick",
         message: "be quick",
       });
+      const event = await spawnEvent(hosted);
       // This one attaches before its runner answers.
-      await attach("quick", ["dev"]);
-      await answerSpawn(hosted, "dev", "quick");
+      await attach("quick", ["dev"], undefined, event.spawnId);
+      await answerSpawn(hosted, "dev", event, "quick");
       expect(await asked).toMatchObject({ ok: true });
-      await ctl({ type: "session-send", sessionId: "quick", to: "artist", text: "draw it" });
-      await vi.waitFor(() => expect(peerMessages(artist)).toHaveLength(1));
-      expect(peerMessages(artist)[0]).toMatchObject({
+      expect(await sendsAs("quick", artist)).toMatchObject({
         attribution: { kind: "person", id: OWNER_CHAT, access: "owner" },
         treatment: "instructions",
       });
     });
 
-    it("work for nobody known when the spawning session worked for nobody known", async () => {
-      await attach("dev", ["front-desk", "dev"]);
+    it("ignores an unknown id, and never replaces work something delivered started", async () => {
+      const dev = await attach("dev", ["front-desk", "dev"]);
       const artist = await attach("artist", ["artist"]);
       const hosted = await runnerOf("dev");
-      const asked = ctl({
-        type: "spawn",
-        sessionId: "dev",
-        spec: { folder: { kind: "root" }, name: "stray", message: "go" },
-      });
-      await answerSpawn(hosted, "dev", "stray");
-      await asked;
-      await attach("stray", ["dev"]);
-      await ctl({ type: "session-send", sessionId: "stray", to: "artist", text: "draw" });
-      await vi.waitFor(() => expect(peerMessages(artist)).toHaveLength(1));
-      expect(peerMessages(artist)[0]).toMatchObject({
+      await attach("stray", ["dev"], undefined, "w0000000000000000");
+      expect(await sendsAs("stray", artist)).toMatchObject({
         attribution: { kind: "unknown" },
         treatment: "data",
       });
+
+      // The owner's spawn; the session already works for someone when it presents the id.
+      const asked = server.spawnForOwner(undefined, { folder: { kind: "root" }, name: "busy" });
+      const event = await spawnEvent(hosted);
+      await answerSpawn(hosted, "dev", event, "busy");
+      await asked;
+      const busy = await attach("busy", ["dev"], undefined, event.spawnId);
+      await server.deliverMessage(groupMessage("@bot hi", DM_USER));
+      await vi.waitFor(() => expect(dev.events.some((e) => e.type === "message")).toBe(true));
+      // dev, working for the DM user now, asks busy: busy's work is theirs; presenting the id again
+      // (a re-attach) leaves it so.
+      await ctl({ type: "session-send", sessionId: "dev", to: "busy", text: "do this" });
+      await vi.waitFor(() =>
+        expect(busy.events.some((e) => e.type === "session-message")).toBe(true),
+      );
+      await ctl({
+        type: "attach",
+        sessionId: "busy",
+        spawn: event.spawnId as string,
+        ifUnattached: true,
+      });
+      expect(await sendsAs("busy", artist)).toMatchObject({
+        attribution: { kind: "person", id: DM_USER, access: "dm" },
+        treatment: "data",
+      });
+    });
+
+    it("drops the record when the runner started nothing, or discarded the spawn", async () => {
+      await attach("dev", ["front-desk", "dev"]);
+      const hosted = await runnerOf("dev");
+      const refused = server.spawnForOwner(undefined, { folder: { kind: "root" }, name: "no" });
+      const first = await spawnEvent(hosted);
+      expect(store.sessions.spawnWork(first.spawnId as string)).toBeDefined();
+      await hosted.connection.request({
+        type: "spawn-answer",
+        sessionId: "dev",
+        request: first.request,
+        error: "no room",
+      });
+      expect(await refused).toMatchObject({ ok: false });
+      expect(store.sessions.spawnWork(first.spawnId as string)).toBeUndefined();
+
+      const kept = server.spawnForOwner(undefined, { folder: { kind: "root" }, name: "gone" });
+      const second = await spawnEvent(hosted, 2);
+      await answerSpawn(hosted, "dev", second, "gone");
+      await kept;
+      expect(store.sessions.spawnWork(second.spawnId as string)).toBeDefined();
+      // The runner started again and discarded it (a transient spawn): it says so when it links.
+      await runnerOf("dev", [second.spawnId as string]);
+      expect(store.sessions.spawnWork(second.spawnId as string)).toBeUndefined();
+    });
+
+    it("drops the record when the spawned session's identity is forgotten", async () => {
+      await attach("dev", ["front-desk", "dev"]);
+      const hosted = await runnerOf("dev");
+      const asked = server.spawnForOwner(undefined, { folder: { kind: "root" }, name: "brief" });
+      const event = await spawnEvent(hosted);
+      await answerSpawn(hosted, "dev", event, "brief");
+      await asked;
+      const brief = await attach("brief", ["dev"], undefined, event.spawnId);
+      expect(store.sessions.spawnWork(event.spawnId as string)?.identity).toBe(brief.identity);
+      expect(store.sessions.forgetIdentity(brief.identity)).toBe(true);
+      expect(store.sessions.spawnWork(event.spawnId as string)).toBeUndefined();
     });
   });
 });

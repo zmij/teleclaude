@@ -83,6 +83,46 @@ export interface TrustMatch {
   senderRole: string;
 }
 
+/**
+ * An attribution as the switchboard stored it (a spawn's, as JSON); unknown
+ * when it isn't one, never anything wider.
+ */
+export function parseWorkAttribution(value: unknown): WorkAttribution {
+  if (typeof value !== "object" || value === null) {
+    return { kind: "unknown" };
+  }
+  const record = value as Record<string, unknown>;
+  if (record.kind === "trigger") {
+    const trigger = record.trigger;
+    return (TRIGGER_KINDS as readonly unknown[]).includes(trigger)
+      ? { kind: "trigger", trigger: trigger as TriggerKind }
+      : { kind: "unknown" };
+  }
+  if (record.kind === "person") {
+    const { id, access } = record;
+    if (
+      typeof id !== "number" ||
+      !Number.isSafeInteger(id) ||
+      !(
+        access === "owner" ||
+        access === "dm" ||
+        access === "group" ||
+        access === "both" ||
+        access === "stranger"
+      )
+    ) {
+      return { kind: "unknown" };
+    }
+    return {
+      kind: "person",
+      id,
+      access,
+      ...(record.creator === true && { creator: true as const }),
+    };
+  }
+  return { kind: "unknown" };
+}
+
 /** The access levels a person's attribution matches in `people:`. */
 export function peopleAccessOf(
   attribution: Extract<WorkAttribution, { kind: "person" }>,
