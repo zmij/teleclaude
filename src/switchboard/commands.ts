@@ -136,6 +136,9 @@ export async function answerCommand(
       return "Send /settings in your private chat with me.";
     case "budget_alert":
       return budgetAlertCommand(args, context.store, context.budgetAlertConfigured?.() ?? false);
+    case "restart_switchboard":
+      // The switchboard's app answers it in the owner's private chat; anywhere else, this.
+      return "Send /restart_switchboard in your private chat with me.";
   }
 }
 
@@ -319,6 +322,7 @@ export function helpText(owner: boolean): string {
       "/inline [on [placeholder] | off]: whether people can type @bot in any chat",
       "/budget_alert [on|off]: whether I tell you when a session's usage window fills up",
       "/settings [save]: the settings changed here that override the config; save writes them into it",
+      "/restart_switchboard: restart my switchboard; I say so once it is back",
     );
   }
   return lines.join("\n");

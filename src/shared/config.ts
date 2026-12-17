@@ -990,6 +990,7 @@ export const RESERVED_COMMANDS = [
   "spawn",
   "budget_alert",
   "settings",
+  "restart_switchboard",
 ] as const;
 
 /** A command the switchboard answers itself (its `BOT_COMMANDS` has exactly these). */

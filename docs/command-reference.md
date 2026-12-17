@@ -36,7 +36,8 @@ Without a bot name the commands use the project's bot (see
 [which bot a session uses](configuration.md#test-server-bots-projects-and-the-default-bot)).
 A session can be connected to several bots at once. In a remote-controlled session where the app
 does not list `/teleclaude`, ask the session in plain words ("connect to my bot"): it has tools
-for `connect`, `disconnect`, `restart` and `status`.
+for `connect`, `disconnect`, `restart` and `status`; the `restart` tool's `reload` action is
+`/teleclaude reload`.
 
 ## In a terminal: `teleclaude`
 
@@ -83,6 +84,7 @@ project file that names one has none of its commands loaded).
 | `/github_app [<name> ...]`         | you            | Create a GitHub App for the bot, through a pre-filled form (the GitHub extension; [GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app))        |
 | `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))                                       |
 | `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                         |
+| `/restart_switchboard`             | you            | Restart the bot's switchboard, as `/teleclaude restart` does; the chat says when it is back                                                                 |
 
 The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`
@@ -113,6 +115,15 @@ hence the underscore.)
 that override its config, next to what the config says; `/settings save` asks with a Save button,
 then writes them into the config (a backup first, comments kept) and clears them from the store,
 so the config alone decides. See [Saving runtime settings](configuration.md#saving-runtime-settings).
+
+`/restart_switchboard` restarts the switchboard at once, with no second question, as a form's
+restart button does: it answers "Restarting the switchboard…" in the chat and topic it was sent in,
+and the new switchboard edits that message to "Restarted ✓" with its version (or says why the
+restart failed). The attached sessions' bridges start the new switchboard, as after
+`/teleclaude restart` from another session; with no session attached it starts again on the next
+connect. It is the way for a runner session's owner with no Claude Code terminal. It isn't
+`/restart`: that name is left to sessions and projects, and the runner's `/h_` commands never clash
+with it.
 
 Under the [runner](running-as-a-service.md#the-teleclaude-runner), these are the
 runner's, in the runner session's own chat or topic, and never reach the model (elsewhere they

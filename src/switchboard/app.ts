@@ -139,6 +139,7 @@ import {
   type FormMessageButton,
   type FormPort,
   FormRegistry,
+  RESTARTING_LINE,
 } from "./form-engine.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
@@ -2541,6 +2542,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return;
     }
     if (
+      decision.command === "restart_switchboard" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await restartSwitchboardCommand(message);
+      return;
+    }
+    if (
       decision.command === "spawn" &&
       message.from?.id === bot.ownerId &&
       message.chat.id === bot.ownerId
@@ -4380,6 +4389,31 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       store.restartNotes.drop(id);
       throw error;
     }
+  };
+  /**
+   * `/restart_switchboard`, the owner's: "Restarting…" where it was sent, then
+   * the restart that reports back, as a form's restart button does: that
+   * message reads "Restarted ✓" once the new switchboard is up, or says why
+   * the restart failed. The command is the owner's explicit ask, as the
+   * button is: no second confirmation.
+   */
+  const restartSwitchboardCommand = async (message: TgMessage): Promise<void> => {
+    const chatId = message.chat.id;
+    const threadId = threadOf(message);
+    const messageId = await formSend(chatId, threadId, { html: RESTARTING_LINE });
+    // Not awaited: on success this switchboard stops while the update is still being handled.
+    void restartWithNotice({ kind: "owner" }, "/restart_switchboard", {
+      chatId,
+      ...(threadId !== undefined && { threadId }),
+      messageId,
+    }).catch(async (error: unknown) => {
+      log(`/restart_switchboard failed: ${(error as Error).message}`);
+      await formPort
+        .edit(chatId, messageId, {
+          html: `❌ The restart failed: ${escapeHtml((error as Error).message)}`,
+        })
+        .catch(() => {});
+    });
   };
   // The roles as the switchboard runs them: the start-up ones, or a live reload's.
   let liveRoles = bot.roles ?? DEFAULT_ROLES;

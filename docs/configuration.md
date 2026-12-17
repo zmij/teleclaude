@@ -394,7 +394,9 @@ telemetry: # optional: the switchboard's OpenTelemetry files (never sent anywher
 again, through the same parser and checks as at startup. A config that doesn't parse is refused
 with the reason, and the switchboard keeps the one it has. Otherwise what can change live is
 applied, and the answer says which keys were applied and which still need a restart
-(`/teleclaude restart`). Extensions and command programs ask for the same through their SDKs
+(`/teleclaude restart`). A session asked by the owner in plain words ("reload the bot's config")
+does the same through its `restart` tool's `reload` action, with the same answer. Extensions and
+command programs ask for the same through their SDKs
 (`bot.reloadConfig()`, `tc.reloadConfig()`).
 
 A reload picks up:

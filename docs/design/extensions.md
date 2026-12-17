@@ -262,7 +262,9 @@ new switchboard, once it has started and loaded its extensions, delivers it:
 A note is delivered once, and expires 15 minutes after it was made: a restart that failed or never
 came back leaves nothing behind for a later one. A form's action asks for the same with
 `c.restart(reason, html, data)`: its message shows "Restarting the switchboard…" and then the
-restarted line. Command programs have it as `tc.restart` ([Commands](../commands.md#restarting-and-reloading)).
+restarted line. Command programs have it as `tc.restart` ([Commands](../commands.md#restarting-and-reloading)),
+and the owner as `/restart_switchboard` in their private chat, whose "Restarting the switchboard…"
+answer is the message edited.
 
 ### Health and status
 
