@@ -3362,6 +3362,70 @@ lines.on("line", async (line) => {
         await vi.waitFor(() => expect(messagesTo(events)).toHaveLength(2));
       });
 
+      describe("in a private chat with topics", () => {
+        const inThread = (message: TgMessage, threadId: number): TgMessage => ({
+          ...message,
+          is_topic_message: true,
+          message_thread_id: threadId,
+        });
+        const prompt = (text: string) => telegram.sent.find((one) => one.text === text);
+
+        /** The owner's chat with topics, its General topic made by a first message. */
+        async function withTopics() {
+          telegram.topicsEnabled = true;
+          await restartWithAsk();
+          const events = await attachedSession("a");
+          await telegram.receive(dm(OWNER, "hello"));
+          const general = await vi.waitFor(() => {
+            const thread = store.dmTopics.get(OWNER, "general");
+            expect(thread).toBeDefined();
+            return thread as number;
+          });
+          return { events, general };
+        }
+
+        it("takes a reply in General to a dialogue opened outside every topic", async () => {
+          const { events, general } = await withTopics();
+          // A command outside every topic: Telegram gives it no thread.
+          await telegram.receive(cmd(dm(OWNER, ""), "/ask"));
+          await sentText("ask: name?");
+          expect(prompt("ask: name?")?.threadId).toBe(general);
+          // The reply to the prompt, in General, carries General's thread id.
+          await telegram.receive(inThread(dm(OWNER, "Whiskers"), general));
+          await sentText("got Whiskers step 1 prompt true");
+          expect(prompt("got Whiskers step 1 prompt true")?.threadId).toBe(general);
+          // And /cancel outside every topic ends it: the same place.
+          await telegram.receive(cmd(dm(OWNER, ""), "/cancel"));
+          await sentText(
+            "ask ended cancelled (a dialogue's end run cannot start another one there)",
+          );
+          expect(messagesTo(events).map((event) => event.text)).toEqual(["hello"]);
+        });
+
+        it("keeps a dialogue in the topic it was opened in, wherever the owner wrote last", async () => {
+          const { events, general } = await withTopics();
+          const TOPIC = general + 100;
+          await telegram.receive(inThread(dm(OWNER, "in a session's topic"), TOPIC));
+          // Outside every topic: General's, not the topic the owner last wrote in.
+          await telegram.receive(cmd(dm(OWNER, ""), "/ask"));
+          await sentText("ask: name?");
+          expect(prompt("ask: name?")?.threadId).toBe(general);
+          await telegram.receive(inThread(dm(OWNER, "Tom"), general));
+          await sentText("got Tom step 1 prompt true");
+          // In the topic: asked and answered there.
+          await telegram.receive(inThread(cmd(dm(OWNER, ""), "/ask2"), TOPIC));
+          await sentText("ask2: name?");
+          expect(prompt("ask2: name?")?.threadId).toBe(TOPIC);
+          await telegram.receive(inThread(dm(OWNER, "Felix"), TOPIC));
+          await sentText("got Felix step 1 prompt true");
+          expect(prompt("got Felix step 1 prompt true")?.threadId).toBe(TOPIC);
+          expect(messagesTo(events).map((event) => event.text)).toEqual([
+            "hello",
+            "in a session's topic",
+          ]);
+        });
+      });
+
       it("ends one dialog when another opens at the same place (replaced)", async () => {
         await restartWithAsk();
         await telegram.receive(cmd(dm(OWNER, ""), "/ask"));
