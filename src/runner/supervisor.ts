@@ -94,15 +94,16 @@ export interface SupervisorOptions {
   /** More of claude's environment (undefined removes a variable): Codex's (docs/codex.md). */
   env?: Readonly<Record<string, string | undefined>>;
   /**
-   * The credentials of this launch, asked for at each start (a plan's token from the custodian;
-   * docs/design/credential-custody.md): variables for claude's environment, kept secret. When
-   * it rejects, claude isn't started (never on another login): the supervisor tries again
-   * after the back-off.
+   * What each launch runs with, asked for at each start and awaited: its arguments, its
+   * environment, its credentials, and whether it starts a new conversation (see
+   * {@link LaunchSettings}). When it rejects, claude isn't started (never on another login, say):
+   * the supervisor tries again after the back-off, the stored session kept.
    */
-  credentials?: () => Promise<LaunchCredentials>;
+  launch?: () => Promise<LaunchSettings>;
   /**
-   * Asks for claude to start again now, `--resume`d (a switch to another plan): a running
-   * claude's input ends (the caller picks the moment: a turn boundary), a back-off is cut short.
+   * Asks for claude to start again now (a switch of plans, another model, a restart the owner
+   * asked for): a running claude's input ends (the caller picks the moment: a turn boundary),
+   * a back-off is cut short. The next launch asks {@link launch} again.
    */
   relaunch?: Relaunch;
   /** Added to claude's system prompt (`--append-system-prompt`). */
@@ -137,6 +138,23 @@ export interface SupervisorOptions {
    * the runner answers for; `sandbox` for a sandbox's, which the plugin answers for.
    */
   mark?: string;
+}
+
+/**
+ * What one launch of claude runs with (SupervisorOptions.launch): what it gives replaces the
+ * options' own for this launch; what it leaves out keeps them.
+ */
+export interface LaunchSettings {
+  /** The runner config's arguments (`--model` among them), in place of `configArgs`. */
+  configArgs?: string[];
+  /** The arguments after `--`, in place of `extraArgs`. */
+  extraArgs?: string[];
+  /** More of claude's environment, in place of `env`: the provider's (Codex's, or none). */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** The custody plan's credentials (docs/design/credential-custody.md). */
+  credentials?: LaunchCredentials;
+  /** A new conversation: no `--resume`; the stored session is dropped first. */
+  fresh?: boolean;
 }
 
 /** One launch's credentials (docs/design/credential-custody.md). */
@@ -285,19 +303,24 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
   let backoff: number | undefined;
   let failedResumes = 0;
   while (!options.signal.aborted) {
-    let launch: LaunchCredentials | undefined;
-    if (options.credentials !== undefined) {
+    let launch: LaunchSettings = {};
+    if (options.launch !== undefined) {
       try {
-        launch = await options.credentials();
+        launch = await options.launch();
       } catch (error) {
         // Not a failed resume: the stored session stays.
         backoff = nextBackoff(backoff, 0);
         deps.log(
-          `claude can't start: no credentials: ${(error as Error).message}; trying again in ${Math.round(backoff / 1000)} s`,
+          `claude can't start: ${(error as Error).message}; trying again in ${Math.round(backoff / 1000)} s`,
         );
         await wait(backoff, options, deps);
         continue;
       }
+    }
+    if (launch.fresh === true) {
+      deps.log("starting a new conversation: the stored session is dropped");
+      await deps.writeState({});
+      failedResumes = 0;
     }
     const state = await deps.readState();
     const resume = state.sessionId;
@@ -306,8 +329,8 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
       return;
     }
     if (run.relaunched) {
-      // Asked for (a switch of plans): at once, and not a failure.
-      deps.log("claude stopped to start again (a switch of plans); starting it now");
+      // Asked for (a switch of plans, another model, a restart): at once, and not a failure.
+      deps.log("claude stopped to start again; starting it now");
       continue;
     }
     if (resume !== undefined && run.sessionId === undefined) {
@@ -354,10 +377,11 @@ async function runOnce(
   options: SupervisorOptions,
   deps: SupervisorDeps,
   resume: string | undefined,
-  launch: LaunchCredentials | undefined,
+  settings: LaunchSettings,
 ): Promise<RunOutcome> {
   const startedAt = deps.now();
-  const env: Record<string, string | undefined> = { ...options.env };
+  const launch = settings.credentials;
+  const env: Record<string, string | undefined> = { ...(settings.env ?? options.env) };
   // A spawn's id only for the spawn it names: never one the runner itself inherited.
   if (env[SPAWN_ID_ENV] === undefined) {
     env[SPAWN_ID_ENV] = undefined;
@@ -387,7 +411,15 @@ async function runOnce(
     await options.prepare(known);
   }
   const child = deps.spawn({
-    argv: claudeArgs(options, resume, fresh),
+    argv: claudeArgs(
+      {
+        ...options,
+        ...(settings.configArgs !== undefined && { configArgs: settings.configArgs }),
+        ...(settings.extraArgs !== undefined && { extraArgs: settings.extraArgs }),
+      },
+      resume,
+      fresh,
+    ),
     cwd: options.cwd,
     env,
     ...(launch !== undefined && { secretEnv: launch.secretEnv }),

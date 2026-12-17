@@ -497,11 +497,13 @@ describe("supervise", () => {
       {
         ...base,
         env: { KEEP: "1" },
-        credentials: async () => {
+        launch: async () => {
           asked += 1;
           return {
-            plan: "sfp",
-            secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret(`fake-token-${asked}`) },
+            credentials: {
+              plan: "sfp",
+              secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret(`fake-token-${asked}`) },
+            },
           };
         },
         signal: controller.signal,
@@ -534,12 +536,17 @@ describe("supervise", () => {
     const done = supervise(
       {
         ...base,
-        credentials: async () => {
+        launch: async () => {
           if (failures > 0) {
             failures -= 1;
-            throw new Error("there is no plan sfp");
+            throw new Error("no credentials: there is no plan sfp");
           }
-          return { plan: "sfp", secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret("fake-token") } };
+          return {
+            credentials: {
+              plan: "sfp",
+              secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret("fake-token") },
+            },
+          };
         },
         signal: controller.signal,
       },
@@ -560,7 +567,7 @@ describe("supervise", () => {
   });
 });
 
-describe("relaunching (a switch of plans)", () => {
+describe("relaunching", () => {
   it("starts claude again at once, resumed on the plan chosen by then", async () => {
     const h = harness({ sessionId: "s" });
     const controller = new AbortController();
@@ -571,9 +578,11 @@ describe("relaunching (a switch of plans)", () => {
     const done = supervise(
       {
         ...base,
-        credentials: async () => ({
-          plan,
-          secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret(`fake-${plan}`) },
+        launch: async () => ({
+          credentials: {
+            plan,
+            secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret(`fake-${plan}`) },
+          },
         }),
         relaunch,
         signal: controller.signal,
@@ -608,11 +617,16 @@ describe("relaunching (a switch of plans)", () => {
     const done = supervise(
       {
         ...base,
-        credentials: async () => {
+        launch: async () => {
           if (fail) {
             throw new Error("plan sfp has no token");
           }
-          return { plan: "max2", secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret("fake") } };
+          return {
+            credentials: {
+              plan: "max2",
+              secretEnv: { CLAUDE_CODE_OAUTH_TOKEN: new Secret("fake") },
+            },
+          };
         },
         relaunch,
         signal: controller.signal,
@@ -630,5 +644,98 @@ describe("relaunching (a switch of plans)", () => {
     child.exit(0);
     await done;
     expect(h.children).toHaveLength(1);
+  });
+  it("takes each launch's arguments and environment, and keeps the options' where it gives none", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    const relaunch = new Relaunch();
+    let model: string | undefined;
+    const done = supervise(
+      {
+        ...base,
+        env: { KEEP: "1" },
+        configArgs: ["--model", "opus", "--add-dir", "/x"],
+        extraArgs: ["--debug"],
+        launch: async () =>
+          model === undefined
+            ? {}
+            : {
+                configArgs: ["--add-dir", "/x", "--model", model],
+                extraArgs: [],
+                env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1", ANTHROPIC_MODEL: model },
+              },
+        relaunch,
+        signal: controller.signal,
+      },
+      h.deps,
+    );
+    const first = await h.childAt(0);
+    expect(first.request.argv).toContain("opus");
+    expect(first.request.argv).toContain("--debug");
+    expect(first.request.env.KEEP).toBe("1");
+    expect(first.request.env.ANTHROPIC_BASE_URL).toBeUndefined();
+    first.emit({ type: "system", subtype: "init", session_id: "s" });
+    await h.settle();
+    model = "gpt-5.5";
+    relaunch.request();
+    first.exit(0);
+    const second = await h.childAt(1);
+    const argv = second.request.argv;
+    expect(argv.slice(argv.indexOf("--model"), argv.indexOf("--model") + 2)).toEqual([
+      "--model",
+      "gpt-5.5",
+    ]);
+    expect(argv).not.toContain("opus");
+    expect(argv).not.toContain("--debug");
+    expect(argv.slice(-2)).toEqual(["--resume", "s"]);
+    // The launch's environment replaces the options' own.
+    expect(second.request.env.KEEP).toBeUndefined();
+    expect(second.request.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:1");
+    expect(second.request.env.TELECLAUDE_RUNNER).toBe("1");
+    controller.abort();
+    second.exit(0);
+    await done;
+  });
+
+  it("starts a new conversation on a fresh launch, then goes on with it", async () => {
+    const h = harness({ sessionId: "old" });
+    const controller = new AbortController();
+    const relaunch = new Relaunch();
+    let fresh = false;
+    const done = supervise(
+      {
+        ...base,
+        launch: async () => {
+          const settings = fresh ? { fresh: true } : {};
+          fresh = false;
+          return settings;
+        },
+        relaunch,
+        newSessionId: () => "new",
+        signal: controller.signal,
+      },
+      h.deps,
+    );
+    const first = await h.childAt(0);
+    expect(first.request.argv.slice(-2)).toEqual(["--resume", "old"]);
+    first.emit({ type: "system", subtype: "init", session_id: "old" });
+    await h.settle();
+    fresh = true;
+    relaunch.request();
+    first.exit(0);
+    const second = await h.childAt(1);
+    expect(second.request.argv).not.toContain("--resume");
+    expect(second.request.argv.slice(-2)).toEqual(["--session-id", "new"]);
+    expect(h.state()).toEqual({});
+    second.emit({ type: "system", subtype: "init", session_id: "new" });
+    await h.settle();
+    expect(h.state()).toEqual({ sessionId: "new" });
+    relaunch.request();
+    second.exit(0);
+    const third = await h.childAt(2);
+    expect(third.request.argv.slice(-2)).toEqual(["--resume", "new"]);
+    controller.abort();
+    third.exit(0);
+    await done;
   });
 });

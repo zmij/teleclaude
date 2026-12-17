@@ -299,6 +299,28 @@ config's. The folder from `dir:` is where claude runs, and it keys the runner's 
 launch folder does without one. Inline settings (a mapping) go to `--settings` as JSON. The session
 attaches to every bot the config names; `--bot` picks the runner's own among them.
 
+### Launches
+
+Each start of a session's `claude` is a launch, and what it runs with is asked for at that start
+(`src/runner/launch.ts`, the supervisor's `launch` hook), never fixed when the session begins:
+
+- **its model and provider:** the session's own `--model` (a spawn's, or one the owner picked)
+  replaces the config's and the command line's; without one, theirs stays;
+- **the provider's environment:** Codex's (the proxy's address, its model as claude's main one;
+  [Codex models](../codex.md)), or none of it on Anthropic, with the capabilities and the session's
+  own variables (a spawn's id) over it. A launch's environment replaces the previous one's, so a
+  launch on Anthropic after one on Codex carries none of the proxy's;
+- **a custody plan's credentials,** on Anthropic only, for the plan chosen by then
+  ([credential custody](credential-custody.md));
+- **`--resume` or not:** a launch goes on with the stored conversation, unless it is to start a
+  new one: then the stored session id is dropped first and claude starts with a new one.
+
+A launch that can't be made (no proxy for a Codex model, no credentials) starts nothing: the
+supervisor tries again after its back-off, the stored session kept. Every session can be started
+again at once (`Relaunch`): its claude's input ends at a turn boundary the caller picks, it
+finishes and exits, and the next launch starts without a back-off, on what the session's next
+launch takes by then. A switch of custody plans is one such relaunch.
+
 Relation to what exists:
 
 - **Today's path stays** for interactive and remote-control sessions: the plugin's bridge delivers
