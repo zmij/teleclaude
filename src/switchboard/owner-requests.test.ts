@@ -59,6 +59,33 @@ function buttons(telegram: FakeTelegram) {
 }
 
 describe("OwnerRequests", () => {
+  it("asks in the thread of the owner's DM the session's requests go to (#407)", async () => {
+    const telegram = new FakeTelegram();
+    const asked: string[] = [];
+    const requests = new OwnerRequests({
+      telegram,
+      ownerId: OWNER,
+      log: () => {},
+      ownerThread: async (sessionId) => {
+        asked.push(sessionId);
+        return 42;
+      },
+    });
+    await requests.ask({
+      sessionId: "s1",
+      label: "games",
+      profile: "playground",
+      creator: { id: ALICE, name: "Alice" },
+      text: "May I use me/other?",
+      answer: () => {},
+    });
+    expect(asked).toEqual(["s1"]);
+    expect(telegram.sent[0]).toMatchObject({ chatId: OWNER, options: { threadId: 42 } });
+    // The session is still named; the creator's note has no thread of the owner's.
+    expect(telegram.sent[0]?.text).toContain("Alice's sandbox (playground, games) asks");
+    expect(telegram.sent[1]?.options.threadId).toBeUndefined();
+  });
+
   it("asks the owner and shows the request waiting in the creator's DM", async () => {
     const { telegram, requests, answers } = setup();
     await requests.ask({

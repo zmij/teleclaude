@@ -35,6 +35,11 @@ export interface OwnerRequestsDeps {
   ownerId: number;
   log: (line: string) => void;
   now?: () => number;
+  /**
+   * The thread of the owner's DM a session's requests go to: its own topic
+   * (docs/design/multi-session.md). Undefined: the owner's active topic or General.
+   */
+  ownerThread?: (sessionId: string) => Promise<number | undefined>;
 }
 
 interface Pending {
@@ -85,7 +90,9 @@ export class OwnerRequests {
         : `${ask.creator.name}'s sandbox (${ask.profile}, ${ask.label})`;
     // The sandbox's words, shown as its words: the owner decides on them.
     const text = `🙋 ${who} asks:\n\n${shorten(ask.text)}\n\nAllow it?`;
+    const threadId = await this.#deps.ownerThread?.(ask.sessionId);
     const [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text, {
+      ...(threadId !== undefined && { threadId }),
       replyMarkup: {
         inline_keyboard: [
           [

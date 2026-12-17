@@ -51,6 +51,7 @@ up to 100 at a time.
 When an action needs confirmation, the bot sends you a private message saying exactly what the
 session asks for, with ✅ Confirm and ✖ Cancel. Only your press counts. Nothing happens until you
 confirm; after 10 minutes the request is dropped. The session is told the outcome either way.
+In your private chat with topics, the message goes to the asking session's own topic.
 
 Every action, confirmed or not, is recorded with the session that asked for it and the result.
 

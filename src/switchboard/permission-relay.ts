@@ -44,6 +44,11 @@ export interface PermissionRelayDeps {
    * updated with the outcome; the owner's press alone decides.
    */
   terminal?: (sessionId: string) => number | undefined;
+  /**
+   * The thread of the owner's DM a session's prompts go to: its own topic
+   * (docs/design/multi-session.md). Undefined: the owner's active topic or General.
+   */
+  ownerThread?: (sessionId: string) => Promise<number | undefined>;
 }
 
 interface RelayRequest {
@@ -222,8 +227,10 @@ export class PermissionRelay {
     });
     let messageId: number | undefined;
     try {
+      const threadId = await this.#deps.ownerThread?.(sessionId);
       // Audible: the owner is asked to act.
       [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, question.text, {
+        ...(threadId !== undefined && { threadId }),
         entities: question.entities,
         replyMarkup: {
           inline_keyboard: [

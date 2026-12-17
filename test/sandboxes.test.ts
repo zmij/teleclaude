@@ -1200,6 +1200,26 @@ describe("sandbox links", () => {
       ).toBe("sandbox-refused");
     });
 
+    it("gives a sandbox whose terminal is its creator's a topic for its requests to the owner (#407)", async () => {
+      const front = await attach(ownerSocket, "front");
+      const bob = await attach(sandboxSocket, "b1", { creator: BOB });
+      const identity = bob.reply.identity?.id as string;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(topics.get(identity)).toBeUndefined();
+      expect(server.ownerWalledOff(identity)).toBe(true);
+      // Its requests to the owner get a topic all the same...
+      const threadId = await server.ownerTopicFor("b1");
+      expect(threadId).toBeDefined();
+      expect(topics.get(identity)).toBe(threadId);
+      // ...but the owner's messages there still don't reach it.
+      await server.deliverMessage(inTopic(threadId as number, "hello?"));
+      await vi.waitFor(() => expect(messages(front.events)).toHaveLength(1));
+      expect(messages(bob.events)).toHaveLength(0);
+      // Nor does the sync take the topic as its terminal.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(renamed.some((r) => r.threadId === threadId)).toBe(false);
+    });
+
     it("moves to the creator when they open their chat; the owner is told once, the topic closed", async () => {
       const front = await attach(ownerSocket, "front");
       const alice = await attach(sandboxSocket, "a1", { creator: ALICE });

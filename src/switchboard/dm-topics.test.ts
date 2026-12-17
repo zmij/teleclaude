@@ -135,6 +135,9 @@ describe("DmTopics", () => {
     );
     expect(dmTopicIntro("general", "General", false)).toBe("Messages here go to the bot.");
     expect(dmTopicIntro("status", "Status", true)).toContain("Status:");
+    expect(dmTopicIntro(sessionRole("x"), "alpha", true, undefined, true)).toMatch(
+      /^alpha: this sandbox session's requests to you .* your messages here don't reach it\.$/,
+    );
     expect(dmTopicIntro(sessionRole("x"), "alpha", true)).toBe(
       "alpha: messages here go to this session.",
     );

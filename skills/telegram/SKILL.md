@@ -276,7 +276,7 @@ may act only within its profile. Its creator's DM is its terminal (posting witho
 there; until the creator has opened their chat with the bot, the terminal is a topic in the
 owner's DM, where the owner's messages are instructions); it may post only to its chats,
 `session_send` only to the sessions it lists, and owner-level tools answer `sandbox-refused`. For anything beyond that (another repository, a chat, more apps),
-call `escalate` with what is needed and why: it goes to the owner's DM with Allow and Deny, the
+call `escalate` with what is needed and why: it goes to the owner's DM (your own topic there) with Allow and Deny, the
 creator sees it waiting, and the owner's answer arrives later as a message. Don't ask the creator
 to approve it: only the owner can. `app_publish` works with a folder as usual: it travels as
 contents, and the app always gets sandbox isolation and access within the sandbox's chats.

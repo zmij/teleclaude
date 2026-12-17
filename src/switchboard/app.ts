@@ -686,7 +686,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     // Telegram clients hide a topic with no message in it, so every topic the
     // switchboard creates gets a first message (#225).
     intro: async (chatId, threadId, role, name) => {
-      const text = dmTopicIntro(role, name, chatId === bot.ownerId, server.attachedLabel);
+      const text = dmTopicIntro(
+        role,
+        name,
+        chatId === bot.ownerId,
+        server.attachedLabel,
+        role.startsWith("session:") && server.ownerWalledOff(role.slice("session:".length)),
+      );
       const [messageId] = await deps.telegram.send(chatId, text, { threadId, silent: true });
       if (role === "general" && chatId === bot.ownerId && messageId !== undefined) {
         // Edited to name the new front desk when it moves (#225, step 5).
@@ -4253,6 +4259,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     ownerId: bot.ownerId,
     policy: bot.confirm,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    // A session's confirmation goes to its own topic of the owner's DM.
+    ownerThread: () => server.ownerTopicFor(server.requesterSessionId),
     topics: {
       update: (chatId, threadId, change) => store.updateTopic(chatId, threadId, change),
       forget: (chatId, threadId) => store.forgetTopic(chatId, threadId),
@@ -5884,7 +5892,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       deps.callAs ?? ((token, method, params) => callApiAs(token, bot.environment, method, params)),
     askOwner: (action) => admin.request(undefined, action, sessionBy()),
     sendLink: async (text, button, url) => {
-      await sendText(bot.ownerId, text, undefined, "switchboard", {
+      // A session's request: in its own topic of the owner's DM.
+      const threadId = await server.ownerTopicFor(server.requesterSessionId);
+      await sendText(bot.ownerId, text, threadId, "switchboard", {
         buttons: [[{ text: button, url }]],
       });
     },
@@ -5910,11 +5920,18 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   };
 
   // A sandbox's requests that need the owner (docs/design/sandboxes.md).
-  const ownerRequests = new OwnerRequests({ telegram, ownerId: bot.ownerId, log });
+  const ownerRequests = new OwnerRequests({
+    telegram,
+    ownerId: bot.ownerId,
+    log,
+    ownerThread: (sessionId) => server.ownerTopicFor(sessionId),
+  });
 
   const permissions = new PermissionRelay({
     // A sandbox's prompts show waiting in its creator's DM, too.
     terminal: (sessionId) => server.sandboxTerminal(sessionId),
+    // In the session's own topic of the owner's DM (a subagent's, its parent's).
+    ownerThread: (sessionId) => server.ownerTopicFor(sessionId),
     telegram,
     ownerId: bot.ownerId,
     enabled: bot.permissionRelay,

@@ -57,6 +57,11 @@ export interface AdminDeps {
   log: (line: string) => void;
   now?: () => number;
   confirmTimeoutMs?: number;
+  /**
+   * The thread of the owner's DM a confirmation goes to: the asking session's
+   * own topic (docs/design/multi-session.md). Undefined: the owner's active topic or General.
+   */
+  ownerThread?: () => Promise<number | undefined>;
 }
 
 interface Rights {
@@ -259,8 +264,10 @@ export class AdminService {
       `Confirm within ${Math.round(this.#timeout() / 60000)} minutes, or it is dropped.`;
     let messageId: number | undefined;
     try {
+      const threadId = await this.#deps.ownerThread?.();
       // Always audible: the owner has to act before the timeout.
       [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text, {
+        ...(threadId !== undefined && { threadId }),
         replyMarkup: {
           inline_keyboard: [
             [
