@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path7) {
-      const ctrl = callVisitor(key, node, visitor, path7);
+    function visit_(key, node, visitor, path8) {
+      const ctrl = callVisitor(key, node, visitor, path8);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path7, ctrl);
-        return visit_(key, ctrl, visitor, path7);
+        replaceNode(key, path8, ctrl);
+        return visit_(key, ctrl, visitor, path8);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path7 = Object.freeze(path7.concat(node));
+          path8 = Object.freeze(path8.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path7);
+            const ci = visit_(i, node.items[i], visitor, path8);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path7 = Object.freeze(path7.concat(node));
-          const ck = visit_("key", node.key, visitor, path7);
+          path8 = Object.freeze(path8.concat(node));
+          const ck = visit_("key", node.key, visitor, path8);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path7);
+          const cv = visit_("value", node.value, visitor, path8);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path7) {
-      const ctrl = await callVisitor(key, node, visitor, path7);
+    async function visitAsync_(key, node, visitor, path8) {
+      const ctrl = await callVisitor(key, node, visitor, path8);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path7, ctrl);
-        return visitAsync_(key, ctrl, visitor, path7);
+        replaceNode(key, path8, ctrl);
+        return visitAsync_(key, ctrl, visitor, path8);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path7 = Object.freeze(path7.concat(node));
+          path8 = Object.freeze(path8.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path7);
+            const ci = await visitAsync_(i, node.items[i], visitor, path8);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path7 = Object.freeze(path7.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path7);
+          path8 = Object.freeze(path8.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path8);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path7);
+          const cv = await visitAsync_("value", node.value, visitor, path8);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path7) {
+    function callVisitor(key, node, visitor, path8) {
       if (typeof visitor === "function")
-        return visitor(key, node, path7);
+        return visitor(key, node, path8);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path7);
+        return visitor.Map?.(key, node, path8);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path7);
+        return visitor.Seq?.(key, node, path8);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path7);
+        return visitor.Pair?.(key, node, path8);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path7);
+        return visitor.Scalar?.(key, node, path8);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path7);
+        return visitor.Alias?.(key, node, path8);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path7, node) {
-      const parent = path7[path7.length - 1];
+    function replaceNode(key, path8, node) {
+      const parent = path8[path8.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path7, value2) {
+    function collectionFromPath(schema, path8, value2) {
       let v = value2;
-      for (let i = path7.length - 1; i >= 0; --i) {
-        const k = path7[i];
+      for (let i = path8.length - 1; i >= 0; --i) {
+        const k = path8[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path7) => path7 == null || typeof path7 === "object" && !!path7[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path8) => path8 == null || typeof path8 === "object" && !!path8[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path7, value2) {
-        if (isEmptyPath(path7))
+      addIn(path8, value2) {
+        if (isEmptyPath(path8))
           this.add(value2);
         else {
-          const [key, ...rest] = path7;
+          const [key, ...rest] = path8;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value2);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path7) {
-        const [key, ...rest] = path7;
+      deleteIn(path8) {
+        const [key, ...rest] = path8;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path7, keepScalar) {
-        const [key, ...rest] = path7;
+      getIn(path8, keepScalar) {
+        const [key, ...rest] = path8;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path7) {
-        const [key, ...rest] = path7;
+      hasIn(path8) {
+        const [key, ...rest] = path8;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path7, value2) {
-        const [key, ...rest] = path7;
+      setIn(path8, value2) {
+        const [key, ...rest] = path8;
         if (rest.length === 0) {
           this.set(key, value2);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value2);
       }
       /** Adds a value to the document. */
-      addIn(path7, value2) {
+      addIn(path8, value2) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path7, value2);
+          this.contents.addIn(path8, value2);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path7) {
-        if (Collection.isEmptyPath(path7)) {
+      deleteIn(path8) {
+        if (Collection.isEmptyPath(path8)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path7) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path8) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path7, keepScalar) {
-        if (Collection.isEmptyPath(path7))
+      getIn(path8, keepScalar) {
+        if (Collection.isEmptyPath(path8))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path7, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path8, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path7) {
-        if (Collection.isEmptyPath(path7))
+      hasIn(path8) {
+        if (Collection.isEmptyPath(path8))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path7) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path8) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path7, value2) {
-        if (Collection.isEmptyPath(path7)) {
+      setIn(path8, value2) {
+        if (Collection.isEmptyPath(path8)) {
           this.contents = value2;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path7), value2);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path8), value2);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path7, value2);
+          this.contents.setIn(path8, value2);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path7) => {
+    visit.itemAtPath = (cst, path8) => {
       let item = cst;
-      for (const [field, index] of path7) {
+      for (const [field, index] of path8) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path7) => {
-      const parent = visit.itemAtPath(cst, path7.slice(0, -1));
-      const field = path7[path7.length - 1][0];
+    visit.parentCollection = (cst, path8) => {
+      const parent = visit.itemAtPath(cst, path8.slice(0, -1));
+      const field = path8[path8.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path7, item, visitor) {
-      let ctrl = visitor(item, path7);
+    function _visit(path8, item, visitor) {
+      let ctrl = visitor(item, path8);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path7.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path8.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path7);
+            ctrl = ctrl(item, path8);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path7) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path8) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -7732,7 +7732,14 @@ var KEYS = [
   "slug"
 ];
 var USER_AUTH_KEYS = ["key-file", "actions", "client-id", "client-secret-file"];
-var APP_KEYS = ["name", "app-id", "key", "client-id", "client-secret-file"];
+var APP_KEYS = [
+  "name",
+  "app-id",
+  "key",
+  "client-id",
+  "client-secret-file",
+  "webhook-secret-file"
+];
 var APP_NAME = /^[a-z0-9][a-z0-9-]{0,38}$/;
 var CLIENT_ID = /^[A-Za-z0-9.]{8,64}$/;
 var LEGACY_SIGN_IN_APP = "user-auth";
@@ -7863,7 +7870,19 @@ function parseApp(value2, where, resolvePath2) {
   }
   const keyFile = resolvePath2(key.trim(), `${at}.key`);
   const signIn = parseClient(map2, at, resolvePath2);
-  return { name, appId, keyFile, ...signIn };
+  const hook = map2["webhook-secret-file"];
+  if (hook !== void 0 && hook !== null && (typeof hook !== "string" || hook.trim() === "")) {
+    throw new Error(`${at}.webhook-secret-file must be the path of a file`);
+  }
+  return {
+    name,
+    appId,
+    keyFile,
+    ...signIn,
+    ...typeof hook === "string" && {
+      webhookSecretFile: resolvePath2(hook.trim(), `${at}.webhook-secret-file`)
+    }
+  };
 }
 __name(parseApp, "parseApp");
 function parseClient(map2, where, resolvePath2) {
@@ -7973,10 +7992,10 @@ __name(parseSlug, "parseSlug");
 
 // extensions/github/app-create.ts
 import { createPrivateKey as createPrivateKey2, randomBytes as randomBytes2 } from "node:crypto";
-import { mkdir, readFile as readFile5, rm as rm2 } from "node:fs/promises";
+import { mkdir, readFile as readFile6, rm as rm2 } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir as homedir2 } from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
 import { pathToFileURL } from "node:url";
 
 // extensions/github/app-install.ts
@@ -8028,11 +8047,6 @@ function missingFrom(picked, installations) {
   });
 }
 __name(missingFrom, "missingFrom");
-
-// src/shared/webhooks.ts
-var LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
-var GITHUB_WEBHOOK_PATH = "/webhooks/github";
-var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
 // extensions/github/page.ts
 import { createHash } from "node:crypto";
@@ -8477,135 +8491,10 @@ async function pollGithubReleases(repo, state, http, now, api = GITHUB_API) {
 }
 __name(pollGithubReleases, "pollGithubReleases");
 
-// extensions/github/app-manifest.ts
-var PERMISSION_PRESETS = {
-  sessions: {
-    description: "sessions push, open pull requests and work on issues as the App",
-    permissions: {
-      contents: "write",
-      pull_requests: "write",
-      issues: "write",
-      metadata: "read"
-    }
-  },
-  read: {
-    description: "read-only, for Mini Apps' github routes (repository, issues, pulls, commits)",
-    permissions: {
-      contents: "read",
-      pull_requests: "read",
-      issues: "read",
-      metadata: "read"
-    }
-  },
-  "sign-in": {
-    description: "people sign in through the App inside Mini Apps (github-user routes) and approve pull requests",
-    permissions: { pull_requests: "write", metadata: "read" },
-    signIn: true
-  }
-};
-var DEFAULT_PRESET = "sessions";
-var EVENT_PERMISSION = {
-  issues: "issues",
-  pull_request: "pull_requests",
-  release: "contents"
-};
-var MAX_APP_NAME = 34;
-function presetPermissions(presets) {
-  const permissions = {};
-  let signIn = false;
-  for (const name of presets) {
-    const preset = Object.hasOwn(PERMISSION_PRESETS, name) ? PERMISSION_PRESETS[name] : void 0;
-    if (preset === void 0) {
-      return `no preset ${JSON.stringify(name)} (${Object.keys(PERMISSION_PRESETS).join(", ")})`;
-    }
-    for (const [permission, level] of Object.entries(preset.permissions)) {
-      if (permissions[permission] !== "write") {
-        permissions[permission] = level;
-      }
-    }
-    signIn ||= preset.signIn === true;
-  }
-  return { permissions, signIn };
-}
-__name(presetPermissions, "presetPermissions");
-function buildManifest(input) {
-  const combined = presetPermissions(input.presets.length === 0 ? [DEFAULT_PRESET] : input.presets);
-  if (typeof combined === "string") {
-    throw new Error(combined);
-  }
-  const { permissions, signIn } = combined;
-  const events = GITHUB_WEBHOOK_EVENTS.filter((event) => {
-    const needs = EVENT_PERMISSION[event];
-    return needs !== void 0 && permissions[needs] !== void 0;
-  });
-  const callbacks = signIn ? [...new Set(input.callbackUrls ?? [])] : [];
-  return {
-    name: input.name,
-    url: input.homepage ?? "https://github.com/zmij/teleclaude",
-    ...input.description !== void 0 && { description: input.description },
-    redirect_url: input.redirectUrl,
-    // Installable only on the account that owns it: the bot's own App.
-    public: false,
-    default_permissions: permissions,
-    ...input.publicUrl !== void 0 && events.length > 0 && {
-      hook_attributes: { url: `${input.publicUrl}${GITHUB_WEBHOOK_PATH}`, active: true },
-      default_events: events
-    },
-    ...callbacks.length > 0 && {
-      callback_urls: callbacks.slice(0, 10),
-      request_oauth_on_install: false
-    }
-  };
-}
-__name(buildManifest, "buildManifest");
-function manifestFormAction(org, state) {
-  const base = org === void 0 ? "https://github.com/settings/apps/new" : `https://github.com/organizations/${encodeURIComponent(org)}/settings/apps/new`;
-  return `${base}?state=${encodeURIComponent(state)}`;
-}
-__name(manifestFormAction, "manifestFormAction");
-function installLink(slug) {
-  return `https://github.com/apps/${encodeURIComponent(slug)}/installations/new`;
-}
-__name(installLink, "installLink");
-function manifestPage(manifest, action, nonce, botName) {
-  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src ${STYLE_SRC}; form-action https://github.com; base-uri 'none'`;
-  const body = layoutPage({
-    botName,
-    head: `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
-    body: `<form id="f" method="post" action="${escapeHtml2(action)}"><input type="hidden" name="manifest" value="${escapeHtml2(JSON.stringify(manifest))}"><h1>Create a GitHub App</h1><p>The bot is creating the GitHub App <b class="name">${escapeHtml2(manifest.name)}</b>. GitHub opens next: check the name there and confirm.</p><p class="muted">If GitHub doesn't open by itself, press the button.</p><div class="actions"><button class="btn btn-primary" type="submit">Continue to GitHub</button></div></form>`,
-    scripts: `<script nonce="${nonce}">document.getElementById("f").submit();</script>`
-  });
-  return {
-    body,
-    headers: {
-      "content-security-policy": `${csp}; frame-ancestors 'none'`,
-      "referrer-policy": "no-referrer",
-      "cache-control": "no-store"
-    }
-  };
-}
-__name(manifestPage, "manifestPage");
-function resultPage(botName, title, lines, link, tone = "plain") {
-  const icon = tone === "ok" ? "\u2713" : tone === "error" ? "\u2715" : "";
-  const body = layoutPage({
-    botName,
-    body: `<div class="${tone}"><h1>` + (icon === "" ? "" : `<span class="icon" aria-hidden="true">${icon}</span>`) + `${escapeHtml2(title)}</h1>` + lines.map((line) => `<p>${escapeHtml2(line)}</p>`).join("") + (link === void 0 ? "" : `<div class="actions"><a class="btn btn-primary" href="${escapeHtml2(link.url)}">${escapeHtml2(link.text)}</a></div>`) + `</div>`
-  });
-  return {
-    body,
-    headers: {
-      "content-security-policy": `default-src 'none'; style-src ${STYLE_SRC}; base-uri 'none'; frame-ancestors 'none'`,
-      "referrer-policy": "no-referrer",
-      "cache-control": "no-store"
-    }
-  };
-}
-__name(resultPage, "resultPage");
-
-// extensions/github/config-edit.ts
-var import_yaml4 = __toESM(require_dist(), 1);
-import { readFileSync as readFileSync2 } from "node:fs";
-import { readFile as readFile2 } from "node:fs/promises";
+// extensions/github/webhook.ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import path2 from "node:path";
 
 // src/shared/config.ts
 import { readFileSync, statSync } from "node:fs";
@@ -10403,6 +10292,11 @@ __name(normalizeTag, "normalizeTag");
 // src/shared/topic-watch.ts
 var TOPIC_EVENTS = ["message", "topic-closed", "topic-reopened", "topic-renamed"];
 
+// src/shared/webhooks.ts
+var LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
+var GITHUB_WEBHOOK_PATH = "/webhooks/github";
+var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
+
 // src/shared/welcome.ts
 var WELCOME_LEVELS = ["owner", "allowed", "stranger"];
 var WELCOME_ROUTES = [
@@ -10830,7 +10724,9 @@ var RESERVED_COMMANDS = [
   "role",
   "spawn",
   "budget_alert",
-  "settings"
+  "settings",
+  "reload_config",
+  "restart_switchboard"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -13925,11 +13821,453 @@ function checkRouteRoles(bot, where) {
 }
 __name(checkRouteRoles, "checkRouteRoles");
 
+// extensions/github/webhook.ts
+var REMEMBERED_DELIVERIES = 1e3;
+var GithubWebhook = class {
+  static {
+    __name(this, "GithubWebhook");
+  }
+  #deps;
+  #now;
+  #seen = /* @__PURE__ */ new Set();
+  #refused = 0;
+  #lastDeliveryAt;
+  /** Issue and pull request deliveries handed to the watch. */
+  #accepted = 0;
+  /** Verified deliveries of other event types, by `X-GitHub-Event`. */
+  #ignored = /* @__PURE__ */ new Map();
+  #warnedNoSecret = false;
+  #secret;
+  /** Why the configured secret can't be used, for status. */
+  #secretError;
+  /** The Apps' own webhook secrets, by App name. */
+  #appSecrets = /* @__PURE__ */ new Map();
+  /** Apps whose configured secret file can't be used, for status. */
+  #appSecretErrors = [];
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+  }
+  /**
+   * The secret: inline, or read from `secret-file`, which must be a file only
+   * its owner can read. Its contents never reach a log or status.
+   */
+  async loadSecret() {
+    await this.#loadAppSecrets();
+    const github = this.#deps.config;
+    if (github === void 0) {
+      return;
+    }
+    if (github.secret !== void 0) {
+      this.#secret = github.secret;
+      return;
+    }
+    const file = github.secretFile;
+    try {
+      this.#secret = await readSecretFile(file);
+    } catch (error) {
+      const reason = refusalReason(error);
+      this.#secretError = `secret-file ${file} refused: ${reason}`;
+      this.#deps.log.warn(
+        "webhook.secret_refused",
+        "the webhook secret file can't be used: GitHub deliveries are refused",
+        { file, reason }
+      );
+    }
+  }
+  /**
+   * Each App's own secret: its `webhook-secret-file`, else `<key>.webhook-secret`
+   * next to its key when there is one (where the creation flow writes it). An
+   * App without one takes deliveries on the shared path only.
+   */
+  async #loadAppSecrets() {
+    for (const app of this.#deps.apps ?? []) {
+      const named = app.webhookSecretFile;
+      const file = named ?? besideKey(app.keyFile);
+      if (file === void 0) {
+        continue;
+      }
+      try {
+        this.#appSecrets.set(app.name, await readSecretFile(file));
+      } catch (error) {
+        if (named === void 0 && error.code === "ENOENT") {
+          continue;
+        }
+        const reason = refusalReason(error);
+        this.#appSecretErrors.push(`${app.name}'s webhook secret ${file} refused: ${reason}`);
+        this.#deps.log.warn(
+          "webhook.app_secret_refused",
+          "a GitHub App's webhook secret file can't be used: deliveries on its own path are refused",
+          { app: app.name, file, reason }
+        );
+      }
+    }
+  }
+  /** Takes a reloaded `webhooks.github` and Apps, and reads their secrets again. */
+  async update(config, apps = this.#deps.apps) {
+    const { config: _old, apps: _oldApps, ...rest } = this.#deps;
+    this.#deps = { ...rest, config, ...apps !== void 0 && { apps } };
+    this.#secret = void 0;
+    this.#secretError = void 0;
+    this.#appSecrets = /* @__PURE__ */ new Map();
+    this.#appSecretErrors = [];
+    this.#warnedNoSecret = false;
+    await this.loadSecret();
+  }
+  /** The endpoint on the bot's listener: the shared path, and each App's under it. */
+  endpoint() {
+    return {
+      path: GITHUB_WEBHOOK_PATH,
+      under: true,
+      methods: ["POST"],
+      handle: /* @__PURE__ */ __name(async (request) => this.#handle(request), "handle")
+    };
+  }
+  /** One part of the webhooks status line. */
+  describe() {
+    const parts = [];
+    const apps = this.#appSecrets.size;
+    const refused2 = apps > 0 ? "deliveries on the shared path refused" : "deliveries refused";
+    if (this.#secretError !== void 0) {
+      parts.push(`${this.#secretError}, ${refused2}`);
+    } else if (this.#secret === void 0 && apps === 0) {
+      parts.push("no GitHub secret, deliveries refused");
+    } else if (this.#lastDeliveryAt !== void 0) {
+      const minutes = Math.max(0, Math.round((this.#now() - this.#lastDeliveryAt) / 6e4));
+      parts.push(`last GitHub delivery ${minutes} min ago`);
+    } else {
+      parts.push("no GitHub delivery yet");
+    }
+    if (this.#secret === void 0 && this.#secretError === void 0 && apps > 0) {
+      parts.push(`no bot-wide secret, ${refused2}`);
+    }
+    if (apps > 0) {
+      parts.push(`${apps} ${apps === 1 ? "App" : "Apps"} with a secret for its own path`);
+    }
+    parts.push(...this.#appSecretErrors);
+    if (this.#refused > 0) {
+      parts.push(`${this.#refused} refused (bad signature)`);
+    }
+    if (this.#ignored.size > 0) {
+      const total = [...this.#ignored.values()].reduce((sum, count) => sum + count, 0);
+      const types = [...this.#ignored.keys()].slice(0, 5).join(", ");
+      parts.push(`${total} ignored (${types}): watches take only Issues and Pull requests`);
+      if (this.#accepted === 0) {
+        parts.push("no Issues or Pull requests delivery yet: check the webhook's events on GitHub");
+      }
+    }
+    return `GitHub webhook: ${parts.join("; ")}`;
+  }
+  async #handle(request) {
+    const log = this.#deps.log;
+    const target = this.#target(request.path);
+    if (target === void 0) {
+      return text3(404, "no such App");
+    }
+    const secret = target.secret;
+    if (secret === void 0) {
+      if (target.app !== void 0) {
+        log.warn(
+          "webhook.app_no_secret",
+          "a GitHub delivery came on an App's path, but the App has no usable webhook secret: refused",
+          { app: target.app.name }
+        );
+        return text3(403, "not configured");
+      }
+      if (!this.#warnedNoSecret) {
+        this.#warnedNoSecret = true;
+        log.warn(
+          "webhook.no_secret",
+          "a GitHub delivery came, but there is no usable webhook secret: refused"
+        );
+      }
+      return text3(403, "not configured");
+    }
+    const type = request.headers["content-type"] ?? "";
+    if (!/^application\/json\b/i.test(type)) {
+      return text3(415, "application/json only");
+    }
+    if (!signatureMatches(secret.reveal(), request.body, request.headers["x-hub-signature-256"])) {
+      this.#refused += 1;
+      log.warn("webhook.bad_signature", "a GitHub delivery's signature does not match: refused", {
+        refused: this.#refused,
+        ...target.app !== void 0 && { app: target.app.name }
+      });
+      return text3(401, "bad signature");
+    }
+    if (target.app !== void 0) {
+      const kind = request.headers["x-github-hook-installation-target-type"];
+      const id = request.headers["x-github-hook-installation-target-id"];
+      if (kind === "integration" && id !== void 0 && id !== target.app.appId) {
+        log.warn(
+          "webhook.other_app",
+          "a GitHub delivery on an App's path names another App: refused",
+          { app: target.app.name }
+        );
+        return text3(403, "another App's delivery");
+      }
+    }
+    const event = request.headers["x-github-event"] ?? "";
+    const delivery = request.headers["x-github-delivery"];
+    if (delivery !== void 0 && this.#seen.has(delivery)) {
+      return text3(200, "already delivered");
+    }
+    if (delivery !== void 0) {
+      this.#remember(delivery);
+    }
+    this.#lastDeliveryAt = this.#now();
+    if (event === "ping") {
+      log.info("webhook.ping", "GitHub pinged the webhook");
+      return text3(200, "pong");
+    }
+    const installation = event === "installation" || event === "installation_repositories";
+    if (installation && this.#deps.onInstallation !== void 0) {
+      const onInstallation = this.#deps.onInstallation;
+      let payload2;
+      try {
+        payload2 = JSON.parse(request.body.toString("utf8"));
+      } catch {
+        return text3(400, "unreadable JSON");
+      }
+      return { ...text3(202, "accepted"), after: /* @__PURE__ */ __name(async () => onInstallation(event, payload2), "after") };
+    }
+    if (!GITHUB_WEBHOOK_EVENTS.includes(event)) {
+      this.#ignore(event);
+      return { status: 204 };
+    }
+    let payload;
+    try {
+      payload = JSON.parse(request.body.toString("utf8"));
+    } catch {
+      return text3(400, "unreadable JSON");
+    }
+    this.#accepted += 1;
+    return {
+      ...text3(202, "accepted"),
+      after: /* @__PURE__ */ __name(async () => {
+        log.info("webhook.received", "a GitHub delivery came", { event });
+        await this.#deps.onDelivery(event, payload);
+      }, "after")
+    };
+  }
+  /**
+   * Whose delivery a path is, and the one secret that verifies it: the shared
+   * path's bot-wide secret, or an App's own on its path. Undefined: a path
+   * naming no App of the bot's.
+   */
+  #target(at) {
+    if (at === GITHUB_WEBHOOK_PATH) {
+      return { secret: this.#secret };
+    }
+    const name = at.slice(GITHUB_WEBHOOK_PATH.length + 1);
+    const app = (this.#deps.apps ?? []).find((candidate) => candidate.name === name);
+    return app === void 0 ? void 0 : { app, secret: this.#appSecrets.get(app.name) };
+  }
+  /** Counts a delivery of an event type no watch takes; logs each type once. */
+  #ignore(event) {
+    const name = /^[a-z_]{1,40}$/.test(event) ? event : "unknown";
+    const seen = this.#ignored.get(name);
+    if (seen === void 0 && this.#ignored.size >= 20) {
+      this.#ignored.set("other", (this.#ignored.get("other") ?? 0) + 1);
+      return;
+    }
+    this.#ignored.set(name, (seen ?? 0) + 1);
+    if (seen === void 0) {
+      this.#deps.log.info(
+        "webhook.ignored",
+        "a GitHub delivery of an event no watch takes: ignored (watches take Issues and Pull requests)",
+        { event: name }
+      );
+    }
+  }
+  #remember(delivery) {
+    this.#seen.add(delivery);
+    if (this.#seen.size > REMEMBERED_DELIVERIES) {
+      const oldest = this.#seen.values().next().value;
+      if (oldest !== void 0) {
+        this.#seen.delete(oldest);
+      }
+    }
+  }
+};
+function text3(status, body) {
+  return { status, body: `${body}
+`, contentType: "text/plain; charset=utf-8" };
+}
+__name(text3, "text");
+function appWebhookPath(name) {
+  return `${GITHUB_WEBHOOK_PATH}/${encodeURIComponent(name)}`;
+}
+__name(appWebhookPath, "appWebhookPath");
+function besideKey(keyFile) {
+  return keyFile.endsWith(".pem") ? path2.join(path2.dirname(keyFile), `${path2.basename(keyFile, ".pem")}.webhook-secret`) : void 0;
+}
+__name(besideKey, "besideKey");
+async function readSecretFile(file) {
+  const info = await stat(file);
+  if (!info.isFile()) {
+    throw new Error("it is not a file");
+  }
+  if ((info.mode & 63) !== 0) {
+    throw new Error("group or others can read it; chmod 600 it");
+  }
+  const value2 = (await readFile(file, "utf8")).trim();
+  if (value2.length < 16) {
+    throw new Error("it holds no secret of at least 16 characters");
+  }
+  return new Secret(value2);
+}
+__name(readSecretFile, "readSecretFile");
+function refusalReason(error) {
+  return error.code === "ENOENT" ? "it does not exist" : error.message;
+}
+__name(refusalReason, "refusalReason");
+function signatureMatches(secret, body, header) {
+  if (header === void 0 || !header.startsWith("sha256=")) {
+    return false;
+  }
+  const expected = createHmac("sha256", secret).update(body).digest();
+  const given = Buffer.from(header.slice("sha256=".length), "hex");
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+__name(signatureMatches, "signatureMatches");
+
+// extensions/github/app-manifest.ts
+var PERMISSION_PRESETS = {
+  sessions: {
+    description: "sessions push, open pull requests and work on issues as the App",
+    permissions: {
+      contents: "write",
+      pull_requests: "write",
+      issues: "write",
+      metadata: "read"
+    }
+  },
+  read: {
+    description: "read-only, for Mini Apps' github routes (repository, issues, pulls, commits)",
+    permissions: {
+      contents: "read",
+      pull_requests: "read",
+      issues: "read",
+      metadata: "read"
+    }
+  },
+  "sign-in": {
+    description: "people sign in through the App inside Mini Apps (github-user routes) and approve pull requests",
+    permissions: { pull_requests: "write", metadata: "read" },
+    signIn: true
+  }
+};
+var DEFAULT_PRESET = "sessions";
+var EVENT_PERMISSION = {
+  issues: "issues",
+  pull_request: "pull_requests",
+  release: "contents"
+};
+var MAX_APP_NAME = 34;
+function presetPermissions(presets) {
+  const permissions = {};
+  let signIn = false;
+  for (const name of presets) {
+    const preset = Object.hasOwn(PERMISSION_PRESETS, name) ? PERMISSION_PRESETS[name] : void 0;
+    if (preset === void 0) {
+      return `no preset ${JSON.stringify(name)} (${Object.keys(PERMISSION_PRESETS).join(", ")})`;
+    }
+    for (const [permission, level] of Object.entries(preset.permissions)) {
+      if (permissions[permission] !== "write") {
+        permissions[permission] = level;
+      }
+    }
+    signIn ||= preset.signIn === true;
+  }
+  return { permissions, signIn };
+}
+__name(presetPermissions, "presetPermissions");
+function buildManifest(input) {
+  const combined = presetPermissions(input.presets.length === 0 ? [DEFAULT_PRESET] : input.presets);
+  if (typeof combined === "string") {
+    throw new Error(combined);
+  }
+  const { permissions, signIn } = combined;
+  const events = GITHUB_WEBHOOK_EVENTS.filter((event) => {
+    const needs = EVENT_PERMISSION[event];
+    return needs !== void 0 && permissions[needs] !== void 0;
+  });
+  const callbacks = signIn ? [...new Set(input.callbackUrls ?? [])] : [];
+  return {
+    name: input.name,
+    url: input.homepage ?? "https://github.com/zmij/teleclaude",
+    ...input.description !== void 0 && { description: input.description },
+    redirect_url: input.redirectUrl,
+    // Installable only on the account that owns it: the bot's own App.
+    public: false,
+    default_permissions: permissions,
+    ...input.publicUrl !== void 0 && events.length > 0 && {
+      // Its own path: the listener verifies its deliveries with its own secret.
+      hook_attributes: { url: `${input.publicUrl}${appWebhookPath(input.name)}`, active: true },
+      default_events: events
+    },
+    ...callbacks.length > 0 && {
+      callback_urls: callbacks.slice(0, 10),
+      request_oauth_on_install: false
+    }
+  };
+}
+__name(buildManifest, "buildManifest");
+function manifestFormAction(org, state) {
+  const base = org === void 0 ? "https://github.com/settings/apps/new" : `https://github.com/organizations/${encodeURIComponent(org)}/settings/apps/new`;
+  return `${base}?state=${encodeURIComponent(state)}`;
+}
+__name(manifestFormAction, "manifestFormAction");
+function installLink(slug) {
+  return `https://github.com/apps/${encodeURIComponent(slug)}/installations/new`;
+}
+__name(installLink, "installLink");
+function manifestPage(manifest, action, nonce, botName) {
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src ${STYLE_SRC}; form-action https://github.com; base-uri 'none'`;
+  const body = layoutPage({
+    botName,
+    head: `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
+    body: `<form id="f" method="post" action="${escapeHtml2(action)}"><input type="hidden" name="manifest" value="${escapeHtml2(JSON.stringify(manifest))}"><h1>Create a GitHub App</h1><p>The bot is creating the GitHub App <b class="name">${escapeHtml2(manifest.name)}</b>. GitHub opens next: check the name there and confirm.</p><p class="muted">If GitHub doesn't open by itself, press the button.</p><div class="actions"><button class="btn btn-primary" type="submit">Continue to GitHub</button></div></form>`,
+    scripts: `<script nonce="${nonce}">document.getElementById("f").submit();</script>`
+  });
+  return {
+    body,
+    headers: {
+      "content-security-policy": `${csp}; frame-ancestors 'none'`,
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store"
+    }
+  };
+}
+__name(manifestPage, "manifestPage");
+function resultPage(botName, title, lines, link, tone = "plain") {
+  const icon = tone === "ok" ? "\u2713" : tone === "error" ? "\u2715" : "";
+  const body = layoutPage({
+    botName,
+    body: `<div class="${tone}"><h1>` + (icon === "" ? "" : `<span class="icon" aria-hidden="true">${icon}</span>`) + `${escapeHtml2(title)}</h1>` + lines.map((line) => `<p>${escapeHtml2(line)}</p>`).join("") + (link === void 0 ? "" : `<div class="actions"><a class="btn btn-primary" href="${escapeHtml2(link.url)}">${escapeHtml2(link.text)}</a></div>`) + `</div>`
+  });
+  return {
+    body,
+    headers: {
+      "content-security-policy": `default-src 'none'; style-src ${STYLE_SRC}; base-uri 'none'; frame-ancestors 'none'`,
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store"
+    }
+  };
+}
+__name(resultPage, "resultPage");
+
+// extensions/github/config-edit.ts
+var import_yaml4 = __toESM(require_dist(), 1);
+import { readFileSync as readFileSync2 } from "node:fs";
+import { readFile as readFile3 } from "node:fs/promises";
+
 // src/shared/config-edit.ts
 var import_yaml3 = __toESM(require_dist(), 1);
 import { randomBytes } from "node:crypto";
-import { chmod, open, readFile, rename, rm, stat } from "node:fs/promises";
-import path2 from "node:path";
+import { chmod, open, readFile as readFile2, rename, rm, stat as stat2 } from "node:fs/promises";
+import path3 from "node:path";
 var ConfigEditError = class extends Error {
   static {
     __name(this, "ConfigEditError");
@@ -13940,9 +14278,9 @@ function backupStamp(ms) {
 }
 __name(backupStamp, "backupStamp");
 async function replaceFile(file, text4, mode) {
-  const temp = path2.join(
-    path2.dirname(file),
-    `.${path2.basename(file)}.${randomBytes(6).toString("hex")}.tmp`
+  const temp = path3.join(
+    path3.dirname(file),
+    `.${path3.basename(file)}.${randomBytes(6).toString("hex")}.tmp`
   );
   const handle = await open(temp, "wx", 384);
   try {
@@ -13971,8 +14309,8 @@ async function writeExclusive(file, text4) {
 }
 __name(writeExclusive, "writeExclusive");
 async function readConfigDocument(file) {
-  const original = await readFile(file, "utf8");
-  const info = await stat(file);
+  const original = await readFile2(file, "utf8");
+  const info = await stat2(file);
   const doc = (0, import_yaml3.parseDocument)(original, { keepSourceTokens: false });
   if (doc.errors.length > 0) {
     throw new ConfigEditError(`${file} has YAML errors; fix them first`);
@@ -13996,7 +14334,7 @@ async function writeConfigEdit(input) {
   }
   await replaceFile(file, text4, mode);
   try {
-    input.check(await (input.readBack ?? ((f) => readFile(f, "utf8")))(file));
+    input.check(await (input.readBack ?? ((f) => readFile2(f, "utf8")))(file));
   } catch (error) {
     await replaceFile(file, original, mode);
     throw new ConfigEditError(
@@ -14010,7 +14348,7 @@ __name(writeConfigEdit, "writeConfigEdit");
 // extensions/github/config-edit.ts
 var NEW_ROLE_DISPATCH = "first-available";
 async function configuredAppNames(file, section) {
-  const doc = (0, import_yaml4.parseDocument)(await readFile2(file, "utf8"));
+  const doc = (0, import_yaml4.parseDocument)(await readFile3(file, "utf8"));
   const access2 = accessPath(doc.getIn(section, true), section);
   const apps = doc.getIn([...access2, "apps"], true);
   return (0, import_yaml4.isSeq)(apps) ? apps.items.flatMap((item) => nameOf(item)) : [];
@@ -14038,7 +14376,7 @@ function accessPath(bot, section) {
 }
 __name(accessPath, "accessPath");
 async function readBotSetup(file, section) {
-  const doc = (0, import_yaml4.parseDocument)(await readFile2(file, "utf8"));
+  const doc = (0, import_yaml4.parseDocument)(await readFile3(file, "utf8"));
   const bot = doc.getIn(section, true);
   const access2 = accessPath(bot, section);
   const accessValue = doc.getIn(access2, true)?.toJSON?.();
@@ -14046,7 +14384,7 @@ async function readBotSetup(file, section) {
   let holder = (0, import_yaml4.isMap)(bot) ? bot.toJSON() : {};
   const settings = botSettingsFile(holder, section.join("."), file);
   if (settings !== void 0) {
-    const values = (0, import_yaml4.parseDocument)(await readFile2(settings, "utf8")).toJSON();
+    const values = (0, import_yaml4.parseDocument)(await readFile3(settings, "utf8")).toJSON();
     if (isPlain(values)) {
       holder = { ...holder, ...values };
     }
@@ -14256,7 +14594,7 @@ __name(addGithubApp, "addGithubApp");
 
 // extensions/github/proxy.ts
 import { execFile as execFile2 } from "node:child_process";
-import { readFile as readFile3 } from "node:fs/promises";
+import { readFile as readFile4 } from "node:fs/promises";
 var GITHUB_API2 = "https://api.github.com";
 var FRESH_MS = 3e4;
 var MAX_CACHED = 200;
@@ -14502,7 +14840,7 @@ var GithubProxy = class {
       if (source.kind === "env") {
         raw = (this.#deps.env ?? process.env)[source.name];
       } else if (source.kind === "file") {
-        raw = await (this.#deps.readFile ?? ((file) => readFile3(file, "utf8")))(source.path);
+        raw = await (this.#deps.readFile ?? ((file) => readFile4(file, "utf8")))(source.path);
       } else {
         raw = await (this.#deps.runCommand ?? runTokenCommand)(source.argv);
       }
@@ -14530,8 +14868,8 @@ var GithubProxy = class {
     };
     return secret;
   }
-  #log(event, text4, repo, path7, status) {
-    this.#deps.log?.(event, text4, { repo, path: path7, ...status !== void 0 && { status } });
+  #log(event, text4, repo, path8, status) {
+    this.#deps.log?.(event, text4, { repo, path: path8, ...status !== void 0 && { status } });
   }
 };
 function fail(status, code2, message, headers = {}) {
@@ -14609,7 +14947,7 @@ __name(runTokenCommand, "runTokenCommand");
 
 // extensions/github/session-tokens.ts
 import { createPrivateKey, createSign } from "node:crypto";
-import { readFile as readFile4, stat as stat2 } from "node:fs/promises";
+import { readFile as readFile5, stat as stat3 } from "node:fs/promises";
 function configuredSource(token) {
   return token.kind === "env" ? "token-env" : token.kind === "file" ? "token-file" : "token-command";
 }
@@ -14953,11 +15291,11 @@ var SessionTokens = class {
    * One request as the App (its JWT); undefined on a 404 of an installation
    * lookup. Errors name the App and the status, never the key or a token.
    */
-  async #call(app, path7, method, repo, body) {
+  async #call(app, path8, method, repo, body) {
     const jwt = appJwt(app.appId, await this.#key(app), this.#now());
     let response;
     try {
-      response = await this.#fetch(new URL(path7, GITHUB_API2), {
+      response = await this.#fetch(new URL(path8, GITHUB_API2), {
         method: method ?? "GET",
         redirect: "error",
         signal: AbortSignal.timeout(TIMEOUT_MS2),
@@ -15009,7 +15347,7 @@ var SessionTokens = class {
 async function readPrivateKey(file) {
   let info;
   try {
-    info = await stat2(file);
+    info = await stat3(file);
   } catch {
     throw new Error(`cannot read ${file}`);
   }
@@ -15020,7 +15358,7 @@ async function readPrivateKey(file) {
     throw new Error(`${file} may be read by others; chmod 600 it`);
   }
   try {
-    return createPrivateKey(await readFile4(file));
+    return createPrivateKey(await readFile5(file));
   } catch {
     throw new Error(`${file} is not a PEM private key`);
   }
@@ -15113,7 +15451,7 @@ var AppCreator = class {
   /** Where the key files go: the name check looks for `<slug>.pem` there. */
   get keyDir() {
     const config = this.#deps.config;
-    return this.#deps.keyDir ?? (config === void 0 ? void 0 : path3.dirname(config.file));
+    return this.#deps.keyDir ?? (config === void 0 ? void 0 : path4.dirname(config.file));
   }
   /**
    * Starts a flow; throws a CreateRefusal saying why it can't. `watch` hears
@@ -15234,7 +15572,13 @@ var AppCreator = class {
     this.#deps.log.info("github.app_create.started", "a GitHub App is being created", {
       flow: id,
       mode,
-      app: request.name
+      app: request.name,
+      // The form's choices, as sent (its message keeps only the first text): never a secret.
+      webhook: flow.manifest.hook_attributes !== void 0,
+      purpose: request.presets.join(","),
+      for: request.binding?.kind ?? "bot",
+      owner: request.org === void 0 ? "own-account" : "org",
+      repos: request.repos?.length ?? 0
     });
     if (mode === "manual") {
       void this.#manual(flow);
@@ -15276,7 +15620,7 @@ var AppCreator = class {
     const { keyFile, appId } = flow.created;
     let key;
     try {
-      key = createPrivateKey2(await readFile5(keyFile));
+      key = createPrivateKey2(await readFile6(keyFile));
     } catch (error) {
       throw new Error(
         `the App's key couldn't be read: ${error.code ?? error.message}`
@@ -15558,6 +15902,10 @@ var AppCreator = class {
   async #redirected(query, mode) {
     const flow = this.#waiting(query.get("state"), mode);
     if (flow === void 0) {
+      const repeat = this.#redirectedBefore(query.get("state"), mode);
+      if (repeat !== void 0) {
+        return repeat;
+      }
       this.#deps.log.warn("github.app_create.bad_state", "a redirect came with an unknown state", {
         mode
       });
@@ -15612,6 +15960,53 @@ var AppCreator = class {
         [done.status === "failed" ? done.error : "The App couldn't be set up."],
         void 0,
         "error"
+      )
+    ];
+  }
+  /**
+   * A redirect whose flow already took its code (its state is a secret only
+   * GitHub's redirect carries): the page says where that flow is. Undefined
+   * for a state no flow had.
+   */
+  #redirectedBefore(state, mode) {
+    if (state === null) {
+      return void 0;
+    }
+    const flow = [...this.#flows.values()].find(
+      (candidate) => candidate.state === state && candidate.mode === mode
+    );
+    const status = flow?.status.status;
+    if (flow === void 0 || status !== "working" && status !== "created") {
+      return void 0;
+    }
+    this.#deps.log.info("github.app_create.repeated_redirect", "GitHub's redirect came again", {
+      flow: flow.id,
+      status
+    });
+    if (flow.status.status === "created") {
+      const app = flow.status.app;
+      return [
+        200,
+        resultPage(
+          this.#botName,
+          `Created ${app.name}`,
+          [
+            `The GitHub App ${app.name} (ID ${app.id}) is created and its key is saved.`,
+            "Install it next; the bot has sent the rest to its owner in Telegram."
+          ],
+          { text: `Install ${app.name}`, url: app.installLink },
+          "ok"
+        )
+      ];
+    }
+    return [
+      200,
+      resultPage(
+        this.#botName,
+        "Setting it up",
+        ["The bot got the App from GitHub and is setting it up: the rest comes in Telegram."],
+        void 0,
+        "ok"
       )
     ];
   }
@@ -15759,7 +16154,7 @@ var AppCreator = class {
       return this.#fail(flow, error.message);
     }
     const config = this.#deps.config;
-    const dir = this.#deps.keyDir ?? path3.dirname(config.file);
+    const dir = this.#deps.keyDir ?? path4.dirname(config.file);
     let keyFile;
     let clientSecretFile;
     let webhookSecretFile;
@@ -15792,6 +16187,10 @@ var AppCreator = class {
       ...typeof signIn !== "string" && signIn.signIn && app.clientId !== void 0 && clientSecretFile !== void 0 && {
         "client-id": app.clientId,
         "client-secret-file": tildePath(clientSecretFile)
+      },
+      // Its deliveries are verified with its own secret, whatever the bot-wide one is.
+      ...webhookSecretFile !== void 0 && {
+        "webhook-secret-file": tildePath(webhookSecretFile)
       }
     };
     let edit2;
@@ -15929,8 +16328,14 @@ var AppCreator = class {
       ],
       `Its private key: ${summary.keyFile}.`,
       ...files.clientSecretFile === void 0 ? [] : [`Its client secret: ${files.clientSecretFile}.`],
-      ...files.webhookSecretFile === void 0 ? [] : [
-        files.edit?.webhookSecret === "set" ? `Its webhook secret: ${files.webhookSecretFile}, set as the bot's webhooks.github.secret-file.` : files.edit?.webhookSecret === "kept" ? `Its webhook secret: ${files.webhookSecretFile}. The bot's webhooks.github already has a secret: set the App's webhook secret on GitHub to that one, or point secret-file at this file, or its deliveries are refused.` : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`
+      ...files.webhookSecretFile === void 0 ? (
+        // Only when the manifest asked for a webhook (the form's Webhook on): turned off, nothing
+        // is said. The manual mode never sees the secret: GitHub hands it over only to the code's exchange.
+        flow.manifest.hook_attributes === void 0 || flow.mode === "manual" ? [] : [
+          `The webhook was on in the form, but GitHub's answer has no webhook secret, so the App has no webhook the bot can verify: its events don't reach the bot. To have them, turn its webhook on in the App's settings on GitHub with the URL ${flow.manifest.hook_attributes.url} and a secret, and save that secret in a file only you can read, named in its entry as webhook-secret-file.`
+        ]
+      ) : [
+        files.edit?.webhookSecret === "set" ? `Its webhook secret: ${files.webhookSecretFile}, its webhook-secret-file (its deliveries come to its own path), and set as the bot's webhooks.github.secret-file.` : files.edit?.webhookSecret === "kept" ? `Its webhook secret: ${files.webhookSecretFile}, its webhook-secret-file: its deliveries come to its own path, and the bot verifies them with it.` : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`
       ],
       files.edit !== void 0 ? `Added it to the bot's extensions.github.apps in the config${bound}${flow.request.repos === void 0 || flow.request.repos.length === 0 ? "" : ", with its repositories"} (backup: ${files.edit.backup}${files.edit.settingsBackup === void 0 ? "" : `, and ${files.edit.settingsBackup}`}).${summary.loaded === void 0 ? " Restart the bot's switchboard to load it." : summary.loaded.live ? " The bot loaded it without a restart." : ` Restart the bot's switchboard to load it${summary.loaded.error !== void 0 ? ` (the config couldn't be reloaded: ${summary.loaded.error})` : summary.loaded.restart.length === 0 ? "" : ` (${summary.loaded.restart.join("; ")})`}.`}` : `The config wasn't changed: ${files.editError}. Add it to the bot's extensions.github.apps yourself: ${JSON.stringify(entry)}`,
       repos2.length === 0 ? "The bot lists no repositories (extensions.github.repos): add the ones sessions work on." : `Install it on ${flow.request.repos === void 0 ? "the bot's repositories" : "the repositories picked"}, none of which it is on yet: ${repos2.join(", ")}.`,
@@ -15982,7 +16387,7 @@ var AppCreator = class {
   }
   async #writeForm(flow) {
     const file = this.#deps.dataPath(`new-app-${flow.id}.html`);
-    await mkdir(path3.dirname(file), { recursive: true, mode: 448 });
+    await mkdir(path4.dirname(file), { recursive: true, mode: 448 });
     const nonce = randomBytes2(16).toString("base64");
     const { body } = manifestPage(
       flow.manifest,
@@ -16081,7 +16486,7 @@ async function writeNew(dir, slug, id, ext, text4) {
     names.push(`${slug}-${id}-${n}.${ext}`);
   }
   for (const name of names) {
-    const file = path3.join(dir, name);
+    const file = path4.join(dir, name);
     try {
       await writeExclusive(file, text4);
       return file;
@@ -16096,7 +16501,7 @@ async function writeNew(dir, slug, id, ext, text4) {
 __name(writeNew, "writeNew");
 function tildePath(file) {
   const home = homedir2();
-  return file.startsWith(`${home}${path3.sep}`) ? `~/${path3.relative(home, file)}` : file;
+  return file.startsWith(`${home}${path4.sep}`) ? `~/${path4.relative(home, file)}` : file;
 }
 __name(tildePath, "tildePath");
 function presetHelp() {
@@ -16115,7 +16520,7 @@ __name(githubReason, "githubReason");
 
 // extensions/github/app-name.ts
 import { access } from "node:fs/promises";
-import path4 from "node:path";
+import path5 from "node:path";
 var APP_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 var TIMEOUT_MS4 = 1e4;
 function nameFormProblem(name) {
@@ -16156,7 +16561,7 @@ async function checkLocally(name, deps) {
   if (configured.includes(name)) {
     return { status: "taken", reason: `The bot already has a GitHub App named ${name}.` };
   }
-  const key = path4.join(deps.keyDir, `${name}.pem`);
+  const key = path5.join(deps.keyDir, `${name}.pem`);
   const exists = await access(key).then(
     () => true,
     () => false
@@ -16912,32 +17317,9 @@ Cancelled: no App was created.`);
         };
       case "created": {
         const app = status.app;
-        const install = app.install;
-        const needsRestart = app.configWritten && app.loaded?.live !== true;
-        const installLines = install?.checks !== void 0 ? [
-          "<b>Checks</b>",
-          ...install.checks.map((check3) => `${check3.ok ? "\u2705" : "\u274C"} ${escapeHtml(check3.line)}`)
-        ] : install === void 0 ? [
-          app.repos.length === 0 ? "\u{1F4E6} Install it on the repositories its sessions work on, then press Done." : `\u{1F4E6} Install it: GitHub's page has ${app.unselected.length === app.repos.length ? "the account" : "the repositories"} picked${app.unselected.length > 0 && app.unselected.length < app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")} yourself` : app.unselected.length === app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")}` : ""}. Then press Done.`
-        ] : [
-          install.installations.length === 0 ? "\u{1F4E6} Not installed yet." : `\u2705 Installed on ${install.installations.map(
-            (seen) => `${code(seen.account)} (${seen.repos === "all" ? "all its repositories" : seen.repos.map((repo) => code(repo)).join(", ") || "no repositories"})`
-          ).join(", ")}.`,
-          ...install.missing.length === 0 ? [] : [`Not on: ${install.missing.map((repo) => code(repo)).join(", ")}.`]
-        ];
+        const needsRestart = restartNeeded(app);
         return {
-          html: [
-            head(`Created ${name}`),
-            "",
-            ...app.lines.map((line) => escapeHtml(line)),
-            "",
-            ...installLines,
-            ...state.installError === void 0 ? [] : [`\u26A0\uFE0F Couldn't check the installation: ${escapeHtml(state.installError)}`],
-            ...needsRestart ? [
-              "",
-              `\u{1F504} Restart the switchboard to load it${app.loaded?.error !== void 0 ? ` (the config couldn't be reloaded: ${escapeHtml(app.loaded.error)})` : app.loaded !== void 0 && app.loaded.restart.length > 0 ? ` (${escapeHtml(app.loaded.restart.join("; "))})` : ""}.`
-            ] : []
-          ].join("\n"),
+          html: createdHtml(state, app),
           rows: [
             [
               { text: "\u{1F4E6} Install on GitHub", url: app.installLink },
@@ -17171,9 +17553,49 @@ function requestOf(state) {
   };
 }
 __name(requestOf, "requestOf");
+function restartNeeded(app) {
+  return app.configWritten && app.loaded?.live !== true;
+}
+__name(restartNeeded, "restartNeeded");
+function createdHtml(state, app) {
+  const install = app.install;
+  const installLines = install?.checks !== void 0 ? [
+    "<b>Checks</b>",
+    ...install.checks.map((check2) => `${check2.ok ? "\u2705" : "\u274C"} ${escapeHtml(check2.line)}`)
+  ] : install === void 0 ? [
+    app.repos.length === 0 ? "\u{1F4E6} Install it on the repositories its sessions work on, then press Done." : `\u{1F4E6} Install it: GitHub's page has ${app.unselected.length === app.repos.length ? "the account" : "the repositories"} picked${app.unselected.length > 0 && app.unselected.length < app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")} yourself` : app.unselected.length === app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")}` : ""}. Then press Done.`
+  ] : [
+    install.installations.length === 0 ? "\u{1F4E6} Not installed yet." : `\u2705 Installed on ${install.installations.map(
+      (seen) => `${code(seen.account)} (${seen.repos === "all" ? "all its repositories" : seen.repos.map((repo) => code(repo)).join(", ") || "no repositories"})`
+    ).join(", ")}.`,
+    ...install.missing.length === 0 ? [] : [`Not on: ${install.missing.map((repo) => code(repo)).join(", ")}.`]
+  ];
+  return [
+    head(`Created ${code(state.name ?? "")}`),
+    "",
+    ...app.lines.map((line) => escapeHtml(line)),
+    "",
+    ...installLines,
+    ...state.installError === void 0 ? [] : [`\u26A0\uFE0F Couldn't check the installation: ${escapeHtml(state.installError)}`],
+    ...restartNeeded(app) ? [
+      "",
+      `\u{1F504} Restart the switchboard to load it${app.loaded?.error !== void 0 ? ` (the config couldn't be reloaded: ${escapeHtml(app.loaded.error)})` : app.loaded !== void 0 && app.loaded.restart.length > 0 ? ` (${escapeHtml(app.loaded.restart.join("; "))})` : ""}.`
+    ] : []
+  ].join("\n");
+}
+__name(createdHtml, "createdHtml");
+function createdComplete(state, app) {
+  const install = app.install;
+  return !restartNeeded(app) && state.installError === void 0 && install?.checks !== void 0 && install.installations.length > 0 && install.missing.length === 0 && install.checks.every((check2) => check2.ok);
+}
+__name(createdComplete, "createdComplete");
 function watcher(live) {
   return (flowState) => live.update((ctx) => {
     ctx.state.flowState = flowState;
+    if (flowState.status === "created" && createdComplete(ctx.state, flowState.app)) {
+      ctx.finish(createdHtml(ctx.state, flowState.app));
+      return;
+    }
     if (flowState.status === "expired") {
       const s = ctx.state;
       s.nameState = {
@@ -17948,7 +18370,7 @@ __name(routeFor, "routeFor");
 
 // extensions/github/config.ts
 import { homedir as homedir3 } from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 function parseGithubSection(section, place) {
   const value2 = section ?? {};
   const access2 = value2.access === void 0 ? void 0 : parseGithubAccess(value2.access, value2.accessAt ?? place.where, absolutePath);
@@ -17979,11 +18401,11 @@ function parseGithubSection(section, place) {
 }
 __name(parseGithubSection, "parseGithubSection");
 function absolutePath(file, where) {
-  const expanded = file === "~" || file.startsWith("~/") ? path5.join(homedir3(), file.slice(1)) : file;
-  if (!path5.isAbsolute(expanded)) {
+  const expanded = file === "~" || file.startsWith("~/") ? path6.join(homedir3(), file.slice(1)) : file;
+  if (!path6.isAbsolute(expanded)) {
     throw new Error(`${where}: paths must be absolute or start with ~/`);
   }
-  return path5.resolve(expanded);
+  return path6.resolve(expanded);
 }
 __name(absolutePath, "absolutePath");
 
@@ -18513,8 +18935,8 @@ var OpenItems = class {
     const token = await this.#deps.token(repo).catch(() => void 0);
     const items = [];
     for (let page2 = 1; page2 <= OPEN_ITEMS_MAX / PER_PAGE; page2++) {
-      const path7 = kind === "issue" ? "issues" : "pulls";
-      const url = `${api}/repos/${repo}/${path7}?state=open&sort=updated&direction=desc&per_page=${PER_PAGE}&page=${page2}`;
+      const path8 = kind === "issue" ? "issues" : "pulls";
+      const url = `${api}/repos/${repo}/${path8}?state=open&sort=updated&direction=desc&per_page=${PER_PAGE}&page=${page2}`;
       const cached = this.#urls.get(url);
       const response = await this.#get(url, token, cached?.etag);
       let body;
@@ -19054,10 +19476,10 @@ import {
   createDecipheriv,
   createHash as createHash2,
   randomBytes as randomBytes5,
-  timingSafeEqual
+  timingSafeEqual as timingSafeEqual2
 } from "node:crypto";
-import { mkdir as mkdir2, readFile as readFile6, writeFile } from "node:fs/promises";
-import path6 from "node:path";
+import { mkdir as mkdir2, readFile as readFile7, writeFile } from "node:fs/promises";
+import path7 from "node:path";
 var GITHUB_WEB = "https://github.com";
 var GITHUB_API3 = "https://api.github.com";
 var SIGN_IN_TTL_MS = 10 * 60 * 1e3;
@@ -19724,7 +20146,7 @@ var GithubUsers = class {
       return cached.value;
     }
     try {
-      const raw = (await (this.#deps.readFile ?? readFile6)(app.clientSecretFile)).toString("utf8").trim();
+      const raw = (await (this.#deps.readFile ?? readFile7)(app.clientSecretFile)).toString("utf8").trim();
       if (raw === "" || /\s/.test(raw)) {
         throw Object.assign(new Error("empty"), { name: "Empty" });
       }
@@ -19751,7 +20173,7 @@ var GithubUsers = class {
   }
   async #loadKey() {
     const file = this.#deps.config.keyFile;
-    const read = this.#deps.readFile ?? readFile6;
+    const read = this.#deps.readFile ?? readFile7;
     try {
       const key2 = await read(file);
       if (key2.length !== KEY_BYTES) {
@@ -19799,7 +20221,7 @@ __name(apiHeaders, "apiHeaders");
 function sameText(a, b) {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual(left, right);
+  return left.length === right.length && timingSafeEqual2(left, right);
 }
 __name(sameText, "sameText");
 function seal(key, userId, value2) {
@@ -19829,224 +20251,10 @@ function open2(key, userId, sealed) {
 }
 __name(open2, "open");
 async function createKeyFile(file, key) {
-  await mkdir2(path6.dirname(file), { recursive: true, mode: 448 });
+  await mkdir2(path7.dirname(file), { recursive: true, mode: 448 });
   await writeFile(file, key, { mode: 384, flag: "wx" });
 }
 __name(createKeyFile, "createKeyFile");
-
-// extensions/github/webhook.ts
-import { createHmac, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { readFile as readFile7, stat as stat3 } from "node:fs/promises";
-var REMEMBERED_DELIVERIES = 1e3;
-var GithubWebhook = class {
-  static {
-    __name(this, "GithubWebhook");
-  }
-  #deps;
-  #now;
-  #seen = /* @__PURE__ */ new Set();
-  #refused = 0;
-  #lastDeliveryAt;
-  /** Issue and pull request deliveries handed to the watch. */
-  #accepted = 0;
-  /** Verified deliveries of other event types, by `X-GitHub-Event`. */
-  #ignored = /* @__PURE__ */ new Map();
-  #warnedNoSecret = false;
-  #secret;
-  /** Why the configured secret can't be used, for status. */
-  #secretError;
-  constructor(deps) {
-    this.#deps = deps;
-    this.#now = deps.now ?? Date.now;
-  }
-  /**
-   * The secret: inline, or read from `secret-file`, which must be a file only
-   * its owner can read. Its contents never reach a log or status.
-   */
-  async loadSecret() {
-    const github = this.#deps.config;
-    if (github === void 0) {
-      return;
-    }
-    if (github.secret !== void 0) {
-      this.#secret = github.secret;
-      return;
-    }
-    const file = github.secretFile;
-    try {
-      const info = await stat3(file);
-      if (!info.isFile()) {
-        throw new Error("it is not a file");
-      }
-      if ((info.mode & 63) !== 0) {
-        throw new Error("group or others can read it; chmod 600 it");
-      }
-      const value2 = (await readFile7(file, "utf8")).trim();
-      if (value2.length < 16) {
-        throw new Error("it holds no secret of at least 16 characters");
-      }
-      this.#secret = new Secret(value2);
-    } catch (error) {
-      const reason = error.code === "ENOENT" ? "it does not exist" : error.message;
-      this.#secretError = `secret-file ${file} refused: ${reason}`;
-      this.#deps.log.warn(
-        "webhook.secret_refused",
-        "the webhook secret file can't be used: GitHub deliveries are refused",
-        { file, reason }
-      );
-    }
-  }
-  /** Takes a reloaded `webhooks.github` and reads its secret again. */
-  async update(config) {
-    const { config: _old, ...rest } = this.#deps;
-    this.#deps = { ...rest, config };
-    this.#secret = void 0;
-    this.#secretError = void 0;
-    this.#warnedNoSecret = false;
-    await this.loadSecret();
-  }
-  /** The endpoint on the bot's listener. */
-  endpoint() {
-    return {
-      path: GITHUB_WEBHOOK_PATH,
-      methods: ["POST"],
-      handle: /* @__PURE__ */ __name(async (request) => this.#handle(request), "handle")
-    };
-  }
-  /** One part of the webhooks status line. */
-  describe() {
-    const parts = [];
-    if (this.#secretError !== void 0) {
-      parts.push(`${this.#secretError}, deliveries refused`);
-    } else if (this.#secret === void 0) {
-      parts.push("no GitHub secret, deliveries refused");
-    } else if (this.#lastDeliveryAt !== void 0) {
-      const minutes = Math.max(0, Math.round((this.#now() - this.#lastDeliveryAt) / 6e4));
-      parts.push(`last GitHub delivery ${minutes} min ago`);
-    } else {
-      parts.push("no GitHub delivery yet");
-    }
-    if (this.#refused > 0) {
-      parts.push(`${this.#refused} refused (bad signature)`);
-    }
-    if (this.#ignored.size > 0) {
-      const total = [...this.#ignored.values()].reduce((sum, count) => sum + count, 0);
-      const types = [...this.#ignored.keys()].slice(0, 5).join(", ");
-      parts.push(`${total} ignored (${types}): watches take only Issues and Pull requests`);
-      if (this.#accepted === 0) {
-        parts.push("no Issues or Pull requests delivery yet: check the webhook's events on GitHub");
-      }
-    }
-    return `GitHub webhook: ${parts.join("; ")}`;
-  }
-  async #handle(request) {
-    const log = this.#deps.log;
-    const secret = this.#secret;
-    if (secret === void 0) {
-      if (!this.#warnedNoSecret) {
-        this.#warnedNoSecret = true;
-        log.warn(
-          "webhook.no_secret",
-          "a GitHub delivery came, but there is no usable webhook secret: refused"
-        );
-      }
-      return text3(403, "not configured");
-    }
-    const type = request.headers["content-type"] ?? "";
-    if (!/^application\/json\b/i.test(type)) {
-      return text3(415, "application/json only");
-    }
-    if (!signatureMatches(secret.reveal(), request.body, request.headers["x-hub-signature-256"])) {
-      this.#refused += 1;
-      log.warn("webhook.bad_signature", "a GitHub delivery's signature does not match: refused", {
-        refused: this.#refused
-      });
-      return text3(401, "bad signature");
-    }
-    const event = request.headers["x-github-event"] ?? "";
-    const delivery = request.headers["x-github-delivery"];
-    if (delivery !== void 0 && this.#seen.has(delivery)) {
-      return text3(200, "already delivered");
-    }
-    if (delivery !== void 0) {
-      this.#remember(delivery);
-    }
-    this.#lastDeliveryAt = this.#now();
-    if (event === "ping") {
-      log.info("webhook.ping", "GitHub pinged the webhook");
-      return text3(200, "pong");
-    }
-    const installation = event === "installation" || event === "installation_repositories";
-    if (installation && this.#deps.onInstallation !== void 0) {
-      const onInstallation = this.#deps.onInstallation;
-      let payload2;
-      try {
-        payload2 = JSON.parse(request.body.toString("utf8"));
-      } catch {
-        return text3(400, "unreadable JSON");
-      }
-      return { ...text3(202, "accepted"), after: /* @__PURE__ */ __name(async () => onInstallation(event, payload2), "after") };
-    }
-    if (!GITHUB_WEBHOOK_EVENTS.includes(event)) {
-      this.#ignore(event);
-      return { status: 204 };
-    }
-    let payload;
-    try {
-      payload = JSON.parse(request.body.toString("utf8"));
-    } catch {
-      return text3(400, "unreadable JSON");
-    }
-    this.#accepted += 1;
-    return {
-      ...text3(202, "accepted"),
-      after: /* @__PURE__ */ __name(async () => {
-        log.info("webhook.received", "a GitHub delivery came", { event });
-        await this.#deps.onDelivery(event, payload);
-      }, "after")
-    };
-  }
-  /** Counts a delivery of an event type no watch takes; logs each type once. */
-  #ignore(event) {
-    const name = /^[a-z_]{1,40}$/.test(event) ? event : "unknown";
-    const seen = this.#ignored.get(name);
-    if (seen === void 0 && this.#ignored.size >= 20) {
-      this.#ignored.set("other", (this.#ignored.get("other") ?? 0) + 1);
-      return;
-    }
-    this.#ignored.set(name, (seen ?? 0) + 1);
-    if (seen === void 0) {
-      this.#deps.log.info(
-        "webhook.ignored",
-        "a GitHub delivery of an event no watch takes: ignored (watches take Issues and Pull requests)",
-        { event: name }
-      );
-    }
-  }
-  #remember(delivery) {
-    this.#seen.add(delivery);
-    if (this.#seen.size > REMEMBERED_DELIVERIES) {
-      const oldest = this.#seen.values().next().value;
-      if (oldest !== void 0) {
-        this.#seen.delete(oldest);
-      }
-    }
-  }
-};
-function text3(status, body) {
-  return { status, body: `${body}
-`, contentType: "text/plain; charset=utf-8" };
-}
-__name(text3, "text");
-function signatureMatches(secret, body, header) {
-  if (header === void 0 || !header.startsWith("sha256=")) {
-    return false;
-  }
-  const expected = createHmac("sha256", secret).update(body).digest();
-  const given = Buffer.from(header.slice("sha256=".length), "hex");
-  return given.length === expected.length && timingSafeEqual2(given, expected);
-}
-__name(signatureMatches, "signatureMatches");
 
 // extensions/github/index.ts
 var SWEEP_MS = 10 * 6e4;
@@ -20395,6 +20603,7 @@ function githubExtension(options = {}, handle = {}) {
       });
       const webhook = new GithubWebhook({
         config: config.webhook,
+        apps: config.apps,
         log: sdk.log,
         onDelivery: /* @__PURE__ */ __name((event, payload) => github.handleWebhook(event, payload), "onDelivery"),
         onInstallation: /* @__PURE__ */ __name((event, payload) => made.installationEvent(event, payload), "onInstallation"),
@@ -20431,7 +20640,7 @@ function githubExtension(options = {}, handle = {}) {
           ...config.access !== void 0 && { access: config.access },
           apps: config.apps
         } : next;
-        await webhook.update(config.webhook);
+        await webhook.update(config.webhook, next.apps);
         void tokens?.checkCoverage();
         sdk.log.info("github.reconfigured", "took the reloaded config", {
           apps: config.apps.length,

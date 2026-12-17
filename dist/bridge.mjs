@@ -9966,7 +9966,9 @@ var RESERVED_COMMANDS = [
   "role",
   "spawn",
   "budget_alert",
-  "settings"
+  "settings",
+  "reload_config",
+  "restart_switchboard"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);

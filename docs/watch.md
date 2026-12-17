@@ -308,7 +308,9 @@ watch:
   at least 16 characters, and never appears in a log or in status. `webhooks:` is refused in a
   settings file.
 - **What is accepted:** `POST <base-path>/webhooks/github` with `application/json`, at most 1 MiB,
-  correctly signed. Without a usable secret the answer is `403`, with a wrong or missing signature
+  correctly signed. A GitHub App of the bot's that the bot created delivers to its own path,
+  `<base-path>/webhooks/github/<app name>`, verified with that App's own secret instead
+  ([webhook paths](../extensions/github/README.md#webhook-paths)). Without a usable secret the answer is `403`, with a wrong or missing signature
   `401`. A `ping` is answered `200`. Issue, pull request and release events are answered `202` and handled
   after the answer; other events are answered `204` and ignored. A delivery id seen before (one of
   the last 1000, since the switchboard started) is answered again but not handled twice.

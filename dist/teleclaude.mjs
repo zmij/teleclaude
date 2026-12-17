@@ -11459,7 +11459,9 @@ var RESERVED_COMMANDS = [
   "role",
   "spawn",
   "budget_alert",
-  "settings"
+  "settings",
+  "reload_config",
+  "restart_switchboard"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -19341,7 +19343,7 @@ function keptHere(plugin) {
 }
 __name(keptHere, "keptHere");
 function harnessCommand(message) {
-  const reload = /^\/reload[-_](plugins|skills)(@\w+)?\s*$/i.exec(message.text.trim());
+  const reload = /^\/reload_(plugins|skills)(@\w+)?\s*$/i.exec(message.text.trim());
   if (reload !== null) {
     return { kind: "reload", what: reload[1]?.toLowerCase() === "skills" ? "skills" : "plugins" };
   }
@@ -19415,8 +19417,8 @@ function reloadPrompt(what) {
 __name(reloadPrompt, "reloadPrompt");
 var HARNESS_USAGE = [
   "Harness commands:",
-  "/reload_plugins (or /reload-plugins): reload the session's plugins",
-  "/reload_skills (or /reload-skills): reload its skills",
+  "/reload_plugins: reload the session's plugins",
+  "/reload_skills: reload its skills",
   "/plugin (or /plugins): the plugins, with buttons to manage them",
   "/plugin list: the installed plugins as text",
   "/plugin update [name|all]: update from their marketplaces",

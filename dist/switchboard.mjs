@@ -29746,7 +29746,9 @@ var RESERVED_COMMANDS = [
   "role",
   "spawn",
   "budget_alert",
-  "settings"
+  "settings",
+  "reload_config",
+  "restart_switchboard"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -39389,6 +39391,16 @@ var BOT_COMMANDS = {
   settings: {
     description: "Runtime settings over the config: /settings, /settings save to write them into it",
     ownerOnly: true
+  },
+  // Not /reload: Telegram reads `/reload-plugins` (a runner's) as /reload.
+  reload_config: {
+    description: "Read the bot's config again: what took effect, what needs a restart",
+    ownerOnly: true
+  },
+  // Not /restart: a session's or a project's command may well be called that.
+  restart_switchboard: {
+    description: "Restart the bot's switchboard; I say so here once it is back",
+    ownerOnly: true
   }
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 };
@@ -45376,6 +45388,20 @@ var FormEngine = class {
       )
     );
   }
+  /**
+   * The switchboard stops: the live form ends, its message keeping what it
+   * shows, with a line saying so, and no buttons (a restart forgets forms).
+   */
+  async stop() {
+    const live = this.#live;
+    if (live === void 0) {
+      return;
+    }
+    const line = `<i>The switchboard stopped, and this form with it: send /${this.#definition.name} for a fresh one.</i>`;
+    await this.#retire(live.html === void 0 ? line : `${live.html}
+
+${line}`);
+  }
   // ------------------------------------------------------------------ internals
   #enqueue(live, step) {
     const next = live.queue.then(async () => {
@@ -45408,13 +45434,57 @@ var FormEngine = class {
       return;
     }
     this.#close(live);
-    if (live.promptId !== void 0) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {
-      });
-    }
+    await this.#dropPrompt(live);
     if (live.messageId !== void 0) {
-      await this.#port.edit(live.chatId, live.messageId, { html: line }).catch(() => {
-      });
+      await this.#edit(live, live.messageId, { html: line });
+    }
+  }
+  /** Deletes the prompt of a typed field, if one is out. */
+  async #dropPrompt(live) {
+    if (live.promptId === void 0) {
+      return;
+    }
+    const prompt = live.promptId;
+    live.promptId = void 0;
+    await this.#port.delete(live.chatId, prompt).catch((error2) => {
+      this.#port.log(
+        `deleting the /${this.#definition.name} form's prompt failed: ${error2.message}`
+      );
+    });
+  }
+  /**
+   * Edits a message of the form; when the edit fails, at least its buttons go
+   * (they would be stale). False when the edit failed.
+   */
+  async #edit(live, messageId, message) {
+    try {
+      await this.#port.edit(live.chatId, messageId, message);
+      if (messageId === live.messageId) {
+        live.html = message.html;
+      }
+      return true;
+    } catch (error2) {
+      if (/message is not modified/i.test(error2.message)) {
+        return true;
+      }
+      this.#port.log(
+        `editing the /${this.#definition.name} form failed: ${error2.message}`
+      );
+      await this.#strip(live.chatId, messageId);
+      return false;
+    }
+  }
+  /** Takes the buttons off a message whose edit or delete failed. */
+  async #strip(chatId2, messageId) {
+    try {
+      await this.#port.removeButtons(chatId2, messageId);
+    } catch (error2) {
+      if (/message is not modified/i.test(error2.message)) {
+        return;
+      }
+      this.#port.log(
+        `removing the buttons of the /${this.#definition.name} form failed: ${error2.message}`
+      );
     }
   }
   /** A context for one run: what it asked for is the effect. */
@@ -45491,6 +45561,7 @@ ${text8}`;
         return;
       case "finish":
         this.#close(live);
+        await this.#dropPrompt(live);
         await this.#update(live, { html: effect.value.html });
         return;
       case "restart":
@@ -45505,6 +45576,7 @@ ${text8}`;
   /** Ends the form with "Restarting…", then restarts with a notice to edit it once back. */
   async #restart(live, asked) {
     this.#close(live);
+    await this.#dropPrompt(live);
     const restart = this.#port.restart;
     if (restart === void 0) {
       await this.#update(live, {
@@ -45538,15 +45610,11 @@ ${RESTARTING_LINE}` });
   }
   async #ask(live, field2, error2) {
     if (live.messageId !== void 0 && live.promptId === void 0) {
-      await this.#port.edit(live.chatId, live.messageId, {
+      await this.#edit(live, live.messageId, {
         html: "<i>The form comes back after your answer below.</i>"
-      }).catch(() => {
       });
     }
-    if (live.promptId !== void 0) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {
-      });
-    }
+    await this.#dropPrompt(live);
     const text8 = `${error2 === void 0 ? "" : `\u26A0\uFE0F ${error2}
 
 `}\u270D\uFE0F ${field2.ask}
@@ -45593,15 +45661,17 @@ Reply here, or send /cancel to go back to the form.`;
       this.#port.endDialog(live.dialog);
       live.dialog = void 0;
     }
-    if (live.promptId !== void 0) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {
-      });
-      live.promptId = void 0;
-    }
+    await this.#dropPrompt(live);
     if (live.messageId !== void 0) {
-      await this.#port.delete(live.chatId, live.messageId).catch(() => {
-      });
+      const old = live.messageId;
       live.messageId = void 0;
+      live.html = void 0;
+      await this.#port.delete(live.chatId, old).catch(async (error2) => {
+        this.#port.log(
+          `deleting the /${this.#definition.name} form's message failed: ${error2.message}`
+        );
+        await this.#strip(live.chatId, old);
+      });
     }
     live.awaiting = void 0;
     live.note = note2;
@@ -45644,6 +45714,7 @@ Reply here, or send /cancel to go back to the form.`;
     }
     if ("done" in outcome) {
       this.#close(live);
+      await this.#dropPrompt(live);
       await this.#update(live, { html: outcome.done });
       return;
     }
@@ -45658,20 +45729,9 @@ Reply here, or send /cancel to go back to the form.`;
     await this.#show(live);
   }
   async #update(live, message) {
-    if (live.messageId === void 0) {
+    if (live.messageId === void 0 || !await this.#edit(live, live.messageId, message)) {
       live.messageId = await this.#port.send(live.chatId, live.threadId, message);
-      return;
-    }
-    try {
-      await this.#port.edit(live.chatId, live.messageId, message);
-    } catch (error2) {
-      if (/message is not modified/i.test(error2.message)) {
-        return;
-      }
-      this.#port.log(
-        `editing the /${this.#definition.name} form failed: ${error2.message}`
-      );
-      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
+      live.html = message.html;
     }
   }
   async #show(live) {
@@ -45783,6 +45843,10 @@ var FormRegistry = class {
       }
     }
     return { handled: false };
+  }
+  /** The switchboard stops: every live form ends, its message without buttons. */
+  async stop() {
+    await Promise.all([...this.#engines.values()].map((engine) => engine.stop()));
   }
   /** The engine whose dialogue this is, by the dialogue's command name. */
   forDialog(command) {
@@ -47550,9 +47614,30 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
       return "Send /settings in your private chat with me.";
     case "budget_alert":
       return budgetAlertCommand(args, context.store, context.budgetAlertConfigured?.() ?? false);
+    case "reload_config":
+      return reloadConfigCommand(context.reloadConfig);
+    case "restart_switchboard":
+      return "Send /restart_switchboard in your private chat with me.";
   }
 }
 __name(answerCommand, "answerCommand");
+async function reloadConfigCommand(reload) {
+  if (reload === void 0) {
+    return "This switchboard can't reload its config.";
+  }
+  let outcome;
+  try {
+    outcome = await reload();
+  } catch (error2) {
+    return `Not reloaded, the switchboard keeps the config it has: ${error2.message}`;
+  }
+  const { unchanged, applied, restart } = outcome;
+  return [
+    unchanged ? "The config is as the switchboard runs it." : applied.length === 0 ? "Read the config again: nothing took effect without a restart." : `Read the config again: ${applied.join(", ")} took effect.`,
+    ...restart.length === 0 ? [] : [`Needs a restart of the switchboard: ${restart.join("; ")}.`]
+  ].join("\n");
+}
+__name(reloadConfigCommand, "reloadConfigCommand");
 function budgetAlertCommand(args, store, configured = false) {
   const word = args.trim().toLowerCase();
   if (word === "") {
@@ -47684,7 +47769,9 @@ function helpText(owner) {
       "/usage [today|7d|30d] [model|session|route|day]: tokens sessions spent through the bot",
       "/inline [on [placeholder] | off]: whether people can type @bot in any chat",
       "/budget_alert [on|off]: whether I tell you when a session's usage window fills up",
-      "/settings [save]: the settings changed here that override the config; save writes them into it"
+      "/settings [save]: the settings changed here that override the config; save writes them into it",
+      "/reload_config: read the bot's config again; I say what took effect and what needs a restart",
+      "/restart_switchboard: restart my switchboard; I say so once it is back"
     );
   }
   return lines.join("\n");
@@ -51857,7 +51944,13 @@ var ExtensionHost = class {
   }
   /** The endpoint at a path under the base path, if an extension declared one. */
   endpoint(subPath) {
-    return this.#endpoints.get(subPath)?.definition;
+    const exact = this.#endpoints.get(subPath)?.definition;
+    if (exact !== void 0) {
+      return exact;
+    }
+    const match = /^(\/.+)\/([A-Za-z0-9_-]{1,100})$/.exec(subPath);
+    const parent = match?.[1] === void 0 ? void 0 : this.#endpoints.get(match[1])?.definition;
+    return parent?.under === true ? parent : void 0;
   }
   /** An app route type, if an extension registered it. */
   appRouteType(type) {
@@ -80246,6 +80339,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       await settingsCommand(message, decision.args);
       return;
     }
+    if (decision.command === "restart_switchboard" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
+      await restartSwitchboardCommand(message);
+      return;
+    }
     if (decision.command === "spawn" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
       void spawnCommand(message, decision.args).catch(
         (error2) => log2(`/spawn failed: ${error2.message}`)
@@ -80271,6 +80368,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       build: { label: buildLabel(build), uptimeMs: now() - startedAt },
       botId: identity.id,
       budgetAlertConfigured: /* @__PURE__ */ __name(() => budgetAlertConfigured, "budgetAlertConfigured"),
+      reloadConfig: /* @__PURE__ */ __name(() => reloader.reload(), "reloadConfig"),
       settings: {
         describe: /* @__PURE__ */ __name(() => deps.telegram.describeBot(), "describe"),
         set: /* @__PURE__ */ __name((settings) => deps.telegram.setMySettings(settings), "set"),
@@ -81683,6 +81781,22 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       throw error2;
     }
   }, "restartWithNotice");
+  const restartSwitchboardCommand = /* @__PURE__ */ __name(async (message) => {
+    const chatId2 = message.chat.id;
+    const threadId = threadOf(message);
+    const messageId = await formSend(chatId2, threadId, { html: RESTARTING_LINE });
+    void restartWithNotice({ kind: "owner" }, "/restart_switchboard", {
+      chatId: chatId2,
+      ...threadId !== void 0 && { threadId },
+      messageId
+    }).catch(async (error2) => {
+      log2(`/restart_switchboard failed: ${error2.message}`);
+      await formPort.edit(chatId2, messageId, {
+        html: `\u274C The restart failed: ${escapeHtml2(error2.message)}`
+      }).catch(() => {
+      });
+    });
+  }, "restartSwitchboardCommand");
   let liveRoles = bot.roles ?? DEFAULT_ROLES;
   const reloader = new ConfigReloader({
     current: bot,
@@ -82287,6 +82401,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         }
       );
     }, "edit"),
+    removeButtons: /* @__PURE__ */ __name((chatId2, messageId) => telegram.removeButtons(chatId2, messageId), "removeButtons"),
     prompt: /* @__PURE__ */ __name((chatId2, threadId, text8, placeholder) => formSend(chatId2, threadId, { html: escapeHtml2(text8) }, { placeholder }), "prompt"),
     delete: /* @__PURE__ */ __name(async (chatId2, messageId) => {
       await telegram.callApi("deleteMessage", { chat_id: chatId2, message_id: messageId });
@@ -83763,6 +83878,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       widgets.stop();
       welcome.stop();
       guard.stop();
+      await boundedStop(
+        forms.stop(),
+        FORMS_STOP_MS,
+        (error2) => log2(`ending the open forms failed: ${error2.message}`)
+      );
       await extensions.stop();
       apps2?.stop();
       dialogs.stop();
@@ -83776,6 +83896,19 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   };
 }
 __name(startSwitchboard, "startSwitchboard");
+var FORMS_STOP_MS = 5e3;
+async function boundedStop(step, ms, failed) {
+  let timer;
+  const timeout = new Promise((resolve2) => {
+    timer = setTimeout(resolve2, ms);
+  });
+  try {
+    await Promise.race([step.catch((error2) => failed(error2)), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+__name(boundedStop, "boundedStop");
 function chatTypeOf(chatId2) {
   return chatId2 > 0 ? "private" : String(chatId2).startsWith("-100") ? "supergroup" : "group";
 }
