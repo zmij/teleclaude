@@ -194,6 +194,7 @@ import {
   type ShareDeps,
   SwitchboardServer,
 } from "./server.js";
+import { sessionsForm, spawnVerbPointer } from "./sessions-form.js";
 import { SettingsEditor } from "./settings-edit.js";
 import { parseSpawnPrefill, spawnForm } from "./spawn-form.js";
 import { StatusBoard } from "./status-message.js";
@@ -2208,12 +2209,30 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
     const here =
       threadId === undefined || identity === undefined ? undefined : { identity, threadId };
+    // `/spawn end fix-42` and the like: the sessions are managed in /sessions.
+    const pointer = spawnVerbPointer(args);
+    if (pointer !== undefined) {
+      await answerIn(message, pointer);
+      return;
+    }
     const prefill = parseSpawnPrefill(args);
     await spawnForms.open({
       chatId: message.chat.id,
       threadId,
       input: { here, ...(prefill !== undefined && { prefill }) },
     });
+  };
+
+  /**
+   * `/sessions`, the owner's, in their private chat (docs/design/spawning.md#the-owners-control):
+   * the dialogue that manages the runners' sessions.
+   */
+  const sessionsCommand = async (message: TgMessage, args: string): Promise<void> => {
+    if (args.trim() !== "") {
+      await answerIn(message, "/sessions takes no arguments: it opens the dialogue.");
+      return;
+    }
+    await sessionForms.open({ chatId: message.chat.id, threadId: threadOf(message), input: {} });
   };
 
   /**
@@ -2566,6 +2585,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       // Not awaited: the runner may take seconds to answer, and the chat goes on meanwhile.
       void spawnCommand(message, decision.args).catch((error: unknown) =>
         log(`/spawn failed: ${(error as Error).message}`),
+      );
+      return;
+    }
+    if (
+      decision.command === "sessions" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      // Not awaited: the runners may take seconds to answer.
+      void sessionsCommand(message, decision.args).catch((error: unknown) =>
+        log(`/sessions failed: ${(error as Error).message}`),
       );
       return;
     }
@@ -5196,6 +5226,27 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     formPort,
   );
   forms.add(spawnForms);
+  const sessionForms = new FormEngine(
+    sessionsForm({
+      // The server is made later on: read when the dialogue asks.
+      runners: () => server.spawnFormRunners(undefined).runners,
+      get queries() {
+        return server.spawnQueries;
+      },
+      control: (runner, control) => server.controlSessionOn(runner, control),
+      topicUrl: (runner, name) => {
+        const threadId = server.sessionTopicOn(runner, name);
+        return threadId === undefined
+          ? undefined
+          : topicLink(bot.ownerId, threadId, identity.username);
+      },
+      get host() {
+        return server.spawnHost;
+      },
+    }),
+    formPort,
+  );
+  forms.add(sessionForms);
   /**
    * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,

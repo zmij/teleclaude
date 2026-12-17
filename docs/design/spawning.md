@@ -7,8 +7,9 @@ the channel between extension parts, the choices exchange and the GitHub lists
 continuing a folder's earlier conversation ([step 3](runner-extensions.md#step-3-as-built)).
 In a session's own topic, `/clear`, `/restart_session` and `/model` are built, with stopping
 and starting a session's claude inside the runner ([session control](headless-runner.md#session-control));
-the other cleanup commands (`/spawns`, `/spawn end`, `/spawn clean`) and the fair share of
-the streaming budget are designed, not built
+the owner's `/sessions` dialogue ([The owner's control](#the-owners-control)) is built in place
+of `/spawns` and `/spawn end`; `/spawn clean` and the fair share of the streaming budget are
+designed, not built
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 here are the owner's, from the comments on #266. Builds on [the runner](headless-runner.md),
 [Roles](roles.md) and [Extensions](extensions.md). The **runner**, **runner config**, **bot
@@ -148,6 +149,10 @@ core keeps no Git: without a provider that claims it, a folder is removed only w
 
 Each offers a reply keyboard, so nothing needs typing.
 
+**As built:** the list and End are the owner's `/sessions` dialogue instead
+([The owner's control](#the-owners-control)); `/spawn end` points there. Removing folders
+(`/spawn clean`) is a later step: an ended spawn's folder stays.
+
 ## Clearing a session
 
 The owner can clear any runner session, spawned or not, from Telegram: `/clear` in the session's
@@ -162,14 +167,26 @@ meanwhile going to the new conversation. Beside it, `/restart_session` starts cl
 `provider`), which is its config ([session control](headless-runner.md#session-control)). The runner
 can also stop a session's claude and start it again, `--resume`d: a stopped spawn is kept
 (`stopped` in its state file) and not started when the runner starts again, until it is started;
-its topic stays. Nothing in Telegram stops or starts one yet: the session dialogue will.
+its topic stays. `/sessions` stops and starts one ([The owner's control](#the-owners-control)).
 
 ## The owner's control
 
 The owner manages a runner's sessions, its own and its spawns, from one dialogue rather than typed
 subcommands: Model, Restart, Clear, Stop or Start, and End for a spawn.
 
-**As built (the runner's side):** the switchboard asks a runner over its link, in the choices
+**As built:** `/sessions`, the owner's, in their private chat, is a form on the switchboard's form
+engine (`src/switchboard/sessions-form.ts`, in the style of `/spawn`'s): a line per session under
+its runner (the owner's runners and trusted users' only), its state, lifetime, model and folder; a
+session's panel has Model (a picker of the models the runner reported), Restart, Clear, Stop or
+Start, End (spawns only) and a link to its topic. Clear and End ask first, because the runner's
+`/plugin` menu asks before its destructive actions (Uninstall, removing a marketplace); the other
+actions don't, as the owner's commands don't. Each action asks the runner again for its sessions,
+so the panel shows what it did. `/spawn` followed by a management word (`end`, `stop`, `start`,
+`restart`, `clear`, `model`, `list`, `clean`, `sessions`) points to `/sessions` instead of opening
+the creation form; such a word can't be a spawn's name typed after `/spawn` (the form's Name
+still takes it).
+
+The protocol: the switchboard asks a runner over its link, in the choices
 exchange, behind spawn protocol 5 (a runner that declares less is told to be too old):
 
 - `spawn-query` with `{what: "spawns"}` lists the runner's sessions, its own first:

@@ -241,6 +241,10 @@ export const BOT_COMMANDS = {
       "Start a new session in a runner: /spawn <name> [folder], its first message on the next lines",
     ownerOnly: true,
   },
+  sessions: {
+    description: "Manage the runners' sessions: model, restart, clear, stop or start, end",
+    ownerOnly: true,
+  },
   budget_alert: {
     description: "Tell me when a session's usage window fills up: /budget_alert [on|off]",
     ownerOnly: true,
