@@ -71,6 +71,12 @@ function setup(
     },
     dialog: () => 9,
     endDialog: () => {},
+    removeButtons: async (_c, id) => {
+      const message = messages.get(id);
+      if (message !== undefined) {
+        messages.set(id, { html: message.html });
+      }
+    },
     log: () => {},
     restart: async (reason, notice) => {
       restarts.push({ reason, notice });
@@ -402,6 +408,84 @@ describe("the /github_app form", () => {
     await t.engine.idle();
     expect(t.last().html).toContain("✅ GitHub knows the App: alpha-bot-sessions (id 42).");
     expect(t.last().html).toContain("❌ It doesn't reach zmij/two (it reaches zmij/one).");
+  });
+
+  it("ends the form once the App is installed where asked and every check passed", async () => {
+    const t = setup({ login: "zmij" });
+    await t.open();
+    await t.press("🐙 Create on GitHub");
+    const loaded: CreatedSummary = { ...CREATED, loaded: { live: true, restart: [] } };
+    // Created, not installed yet: the buttons stay (Install, Done, Close).
+    t.watch({
+      status: "created",
+      app: {
+        ...loaded,
+        install: {
+          installations: [],
+          missing: ["zmij/one", "zmij/two"],
+          checks: [{ ok: false, line: "Not installed yet: install it, then press Done." }],
+        },
+      },
+    });
+    await t.engine.idle();
+    expect(t.buttons().map((button) => button.text)).toEqual([
+      "📦 Install on GitHub",
+      "✅ Done",
+      "Close",
+    ]);
+    const stale = t.buttons().find((button) => button.text === "✅ Done")?.data;
+    // Installed on both, every check passed: nothing is left to press.
+    const installs = {
+      installations: [{ id: 7, account: "zmij", repos: ["zmij/one", "zmij/two"] }],
+      missing: [],
+      checks: [
+        { ok: true, line: "GitHub knows the App: alpha-bot-sessions (id 42)." },
+        { ok: true, line: "It reaches the repositories asked for: zmij/one, zmij/two." },
+      ],
+    };
+    t.watch({ status: "created", app: { ...loaded, install: installs } });
+    await t.engine.idle();
+    expect(t.last().rows).toBeUndefined();
+    expect(t.last().html).toContain("Created <code>alpha-bot-sessions</code>");
+    expect(t.last().html).toContain(
+      "✅ It reaches the repositories asked for: zmij/one, zmij/two.",
+    );
+    expect(t.engine.press(stale, 1).toast).toMatch(/out of date/);
+  });
+
+  it("keeps the buttons while a check failed or a restart is still needed", async () => {
+    const installs = {
+      installations: [{ id: 7, account: "zmij", repos: ["zmij/one", "zmij/two"] }],
+      missing: [],
+      checks: [{ ok: true, line: "GitHub knows the App: alpha-bot-sessions (id 42)." }],
+    };
+    {
+      const t = setup({ login: "zmij" });
+      await t.open();
+      await t.press("🐙 Create on GitHub");
+      // Not loaded: the Restart button is still needed.
+      t.watch({ status: "created", app: { ...CREATED, install: installs } });
+      await t.engine.idle();
+      expect(t.buttons().map((button) => button.text)).toContain("🔄 Restart");
+    }
+    {
+      const t = setup({ login: "zmij" });
+      await t.open();
+      await t.press("🐙 Create on GitHub");
+      t.watch({
+        status: "created",
+        app: {
+          ...CREATED,
+          loaded: { live: true, restart: [] },
+          install: {
+            ...installs,
+            checks: [...installs.checks, { ok: false, line: "The bot can't mint its tokens." }],
+          },
+        },
+      });
+      await t.engine.idle();
+      expect(t.buttons().map((button) => button.text)).toContain("✅ Done");
+    }
   });
 
   it("keeps the Restart button, with the reason, when the reload couldn't load it", async () => {

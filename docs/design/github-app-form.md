@@ -178,7 +178,11 @@ One progress message, edited as the flow goes:
 7. **Checked,** read-only: the App, its installations and the repositories it reaches.
 
 Every step that fails says what failed and what is left for the owner to do by hand. The form can
-be opened again from the progress message, with the values it had.
+be opened again from the progress message, with the values it had. Once nothing is left (installed
+on every repository picked, every check passed, loaded without a restart), the form ends by
+itself: the message keeps the summary and loses its buttons. However else a form ends (Close,
+Cancel, a newer form, the switchboard stopping), its buttons go too; where Telegram refuses the
+edit, they are taken off alone.
 
 ## Tools and CLI
 

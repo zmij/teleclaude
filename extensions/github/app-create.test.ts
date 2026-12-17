@@ -155,12 +155,19 @@ describe("AppCreator", () => {
     const back = endpoint(app, CREATED_APP_PATH);
     expect((await back({ state: "wrong", code: "the-code" })).status).toBe(400);
     expect(github.requests).toEqual([]);
-    const done = await back({ state, code: "the-code" });
+    const first = back({ state, code: "the-code" });
+    // The same redirect again while the first is set up (a browser's retry): told so, not refused.
+    const meanwhile = await back({ state, code: "the-code" });
+    expect(meanwhile.status).toBe(200);
+    expect(meanwhile.body).toContain("Setting it up");
+    const done = await first;
     expect(done.status).toBe(200);
     expect(done.body).not.toContain("PRIVATE KEY");
     expect(done.body).toContain("Family &lt;Bot&gt; - GitHub");
-    // Used once: the same redirect again is refused, and GitHub isn't asked again.
-    expect((await back({ state, code: "the-code" })).status).toBe(400);
+    // Used once: the same redirect again is told the App is created, and GitHub isn't asked again.
+    const again = await back({ state, code: "the-code" });
+    expect(again.status).toBe(200);
+    expect(again.body).toContain("Created slave");
     expect(github.requests).toHaveLength(1);
 
     const keys = path.join(dir, "keys");
