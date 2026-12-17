@@ -220,3 +220,32 @@ describe("the choices exchange's parsers", () => {
     ).toThrow(/lifetime/);
   });
 });
+
+describe("answerSpawnQuery: spawns", () => {
+  const deps = (spawns?: SpawnQueryDeps["spawns"]): SpawnQueryDeps => ({
+    providers: () => [],
+    folder: "/w",
+    root: "/w/spawns",
+    lifetime: "persistent",
+    roles: [],
+    model: { provider: "anthropic" },
+    models: () => [],
+    ...(spawns !== undefined && { spawns }),
+    log: () => {},
+  });
+
+  it("lists the runner's sessions for the /sessions dialogue", async () => {
+    const sessions = {
+      sessions: [
+        { name: "main", own: true as const, running: true, provider: "anthropic", folder: "/w" },
+      ],
+    };
+    expect(
+      await answerSpawnQuery(
+        deps(() => sessions),
+        { what: "spawns" },
+      ),
+    ).toEqual(sessions);
+    await expect(answerSpawnQuery(deps(), { what: "spawns" })).rejects.toThrow(/lists no sessions/);
+  });
+});

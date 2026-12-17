@@ -2308,6 +2308,16 @@ export class Conversation {
     return this.#stopped;
   }
 
+  /** A stop the owner asked for waits for the end of the turn. */
+  get stopping(): boolean {
+    return this.#change?.stop === true;
+  }
+
+  /** A claude process runs now (attached, not exited). */
+  get running(): boolean {
+    return this.#write !== undefined;
+  }
+
   /** The session starts stopped: the owner stopped it before the runner's restart. */
   markStopped(): void {
     this.#stopped = true;

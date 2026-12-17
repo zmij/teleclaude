@@ -535,5 +535,87 @@ describe("switchboard IPC: trust between sessions", () => {
       expect(store.sessions.forgetIdentity(brief.identity)).toBe(true);
       expect(store.sessions.spawnWork(event.spawnId as string)).toBeUndefined();
     });
+
+    it("drops the record and closes the topic of a spawn the owner ended", async () => {
+      // A switchboard that closes topics, and knows the spawn's own topic.
+      for (const connection of open.splice(0)) {
+        connection.close();
+      }
+      await server.close();
+      const closed: number[] = [];
+      let briefIdentity: string | undefined;
+      server = new SwitchboardServer({
+        messenger: new Quiet(),
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        sessions: store.sessions,
+        roles: ROLES,
+        sessionTopics: {
+          enable: async () => false,
+          ensure: async () => undefined,
+          known: (identity) => (identity === briefIdentity ? 77 : undefined),
+          identityOf: () => undefined,
+          status: async () => undefined,
+          adopt: () => {},
+        },
+        closeRunnerTopic: async (threadId) => {
+          closed.push(threadId);
+        },
+      });
+      await server.listen(socketPath);
+      await attach("dev", ["front-desk", "dev"]);
+      const connection = await SwitchboardConnection.connect(socketPath);
+      open.push(connection);
+      const events: SessionEvent[] = [];
+      connection.onEvent((event) => events.push(event));
+      await connection.request({
+        type: "runner",
+        sessionId: "dev",
+        name: "project",
+        spawnProtocol: 5,
+      });
+      const hosted = { connection, events };
+      const asked = server.spawnForOwner(undefined, { folder: { kind: "root" }, name: "brief" });
+      const event = await spawnEvent(hosted);
+      await answerSpawn(hosted, "dev", event, "brief");
+      await asked;
+      const brief = await attach("brief", ["dev"], undefined, event.spawnId);
+      briefIdentity = brief.identity;
+      const runner = server.spawnQueryLinks()[0];
+      expect(runner).toBeDefined();
+      const ending = server.controlSessionOn(runner?.identity ?? runner?.hosted ?? "", {
+        name: "brief",
+        action: "end",
+      });
+      const control = await vi.waitFor(() => {
+        const found = events.find((e) => e.type === "spawn-control");
+        expect(found).toBeDefined();
+        return found as Extract<SessionEvent, { type: "spawn-control" }>;
+      });
+      expect(control.control).toEqual({ name: "brief", action: "end" });
+      await connection.request({
+        type: "spawn-query-answer",
+        sessionId: "dev",
+        request: control.request,
+        answer: { ok: true, ended: event.spawnId },
+      });
+      expect(await ending).toEqual({ ok: true, ended: event.spawnId });
+      expect(store.sessions.spawnWork(event.spawnId as string)).toBeUndefined();
+      expect(closed).toEqual([77]);
+    });
+
+    it("tells the owner a runner older than the dialogue is too old", async () => {
+      await attach("dev", ["front-desk", "dev"]);
+      await runnerOf("dev");
+      const runner = server.spawnQueryLinks()[0];
+      expect(
+        await server.controlSessionOn(runner?.identity ?? runner?.hosted ?? "", {
+          name: "brief",
+          action: "stop",
+        }),
+      ).toEqual({ ok: false, reason: "dev's runner is too old for this: update it" });
+    });
   });
 });

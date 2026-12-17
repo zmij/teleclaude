@@ -116,6 +116,9 @@ function github(name: string, worktrees: { id: string; path: string; unavailable
         total: worktrees.length,
       } satisfies ChoicePage;
     }
+    if (query.what !== "resolve") {
+      throw new Error(`unexpected query ${query.what}`);
+    }
     const value = query.id ?? query.text ?? "";
     switch (query.option) {
       case "ongoing":

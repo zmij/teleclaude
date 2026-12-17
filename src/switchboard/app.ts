@@ -6404,6 +6404,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         name,
       });
     },
+    closeRunnerTopic: async (threadId) => {
+      await telegram.callApi("closeForumTopic", {
+        chat_id: bot.ownerId,
+        message_thread_id: threadId,
+      });
+    },
     quietNotices: bot.quietNotices,
     budgetAlerts: () => {
       try {

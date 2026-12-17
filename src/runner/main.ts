@@ -59,7 +59,7 @@ import {
   SPAWN_PROTOCOL,
   type SpawnLifetime,
 } from "../shared/spawn.js";
-import type { SpawnQueryEvent } from "../shared/spawn-query.js";
+import type { SpawnControlEvent, SpawnQueryEvent } from "../shared/spawn-query.js";
 import { connectOverSsh } from "../shared/ssh-relay.js";
 import {
   connectOrStartSwitchboard,
@@ -122,6 +122,7 @@ import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
 import { menuFor } from "./session-commands.js";
 import { settings } from "./settings.js";
 import { join, type ShareDeps, share } from "./share.js";
+import { controlSpawn, listSpawns, type SpawnControlDeps } from "./spawn-control.js";
 import { answerSpawnQuery } from "./spawn-query.js";
 import {
   prepareSpawn,
@@ -834,6 +835,46 @@ async function runRunner(run: RunArgs): Promise<number> {
 
   // The model the config or the command line gives claude: the own session's, until switched.
   const defaultModel = modelOf([...effective.configArgs, ...run.extraArgs]);
+  // The owner's /sessions dialogue (docs/design/spawning.md#the-owners-control).
+  const spawnControl: SpawnControlDeps = {
+    own: { name, cwd },
+    sessions: () => sessions,
+    records: () => records,
+    ...(defaultModel !== undefined && { defaultModel }),
+    defaultProvider: effective.provider ?? "anthropic",
+    // Its record goes and its claude ends; its folder stays (cleaning folders up is not this).
+    end: async (spawn) => {
+      const record = records.find((candidate) => candidate.name === spawn);
+      if (record === undefined) {
+        throw new Error(`this runner has no spawn ${spawn}`);
+      }
+      records = records.filter((candidate) => candidate !== record);
+      await keepRecords();
+      const running = sessions.get(spawn);
+      const removeState = async (): Promise<void> => {
+        spawnStates.delete(spawn);
+        await rm(stateFile(record.cwd, record.name), { force: true }).catch(() => undefined);
+      };
+      if (running === undefined) {
+        await removeState();
+      } else {
+        running.end();
+        // Its claude goes in the background: the answer doesn't wait for it.
+        void running.done.then(removeState);
+      }
+      log(`the owner ended spawn ${spawn}; its folder ${record.cwd} stays`);
+      return record.spawnId;
+    },
+    revive: async (spawn) => {
+      const record = records.find((candidate) => candidate.name === spawn);
+      if (record === undefined || sessions.has(spawn)) {
+        return;
+      }
+      await startSpawn(record);
+      log(`the owner started spawn ${spawn} again`);
+    },
+    log,
+  };
   const common: SessionCommon = {
     claude,
     ...(bot !== undefined && { bot }),
@@ -904,10 +945,12 @@ async function runRunner(run: RunArgs): Promise<number> {
           models: () => catalog.list(),
           conversations: (folder, page) =>
             listConversations(folder, page, { inUse: conversationInUse }),
+          spawns: () => listSpawns(spawnControl),
           log,
         },
         event.query,
       ),
+    onSpawnControl: (event) => controlSpawn(spawnControl, event.control),
     busy: () => busy.report(),
     onBusy: (folders) => busy.setOthers(folders),
     models: () => catalog.list(),
@@ -1302,6 +1345,8 @@ interface SessionCommon {
   onPartCall(event: PartCallEvent): Promise<ChannelAnswer>;
   onPartEvent(event: PartEventEvent): void;
   onSpawnQuery(event: SpawnQueryEvent): Promise<unknown>;
+  /** The owner's control of one of the runner's sessions (the `/sessions` dialogue). */
+  onSpawnControl(event: SpawnControlEvent): Promise<unknown>;
   /** Its busy folders now. */
   busy(): BusyReport;
   /** The other runners' busy folders, as the switchboard tells them. */
@@ -1358,6 +1403,8 @@ interface RunningSession {
   relaunch: Relaunch;
   /** Stops its claude (kept stopped, a restart of the runner too), or starts it again. */
   stopSwitch: StopSwitch;
+  /** Ends it for good (a spawn the owner ended): its claude and its link stop. */
+  end(): void;
   /** Resolves once it stopped and what its last turn left went out. */
   done: Promise<void>;
 }
@@ -1370,6 +1417,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   const { log, debug, state } = spec;
   // The link outlives the supervisor: what the last turn left still reaches the owner.
   const linkController = new AbortController();
+  // The owner ended the session (a spawn): its supervisor stops, the runner's others go on.
+  const ending = new AbortController();
   // The owner's private chat as the session's terminal (#203).
   let conversation: Conversation | undefined;
   const link = new SwitchboardLink(
@@ -1391,6 +1440,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onPartCall: common.onPartCall,
       onPartEvent: common.onPartEvent,
       onSpawnQuery: common.onSpawnQuery,
+      onSpawnControl: common.onSpawnControl,
       busy: common.busy,
       onBusy: common.onBusy,
       endedSpawns: common.endedSpawns,
@@ -1548,6 +1598,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     launch,
     relaunch,
     stopSwitch,
+    end: () => ending.abort(),
     done: Promise.resolve(),
     ...(spec.plans !== undefined && { plans: spec.plans }),
     ...(onPlans && { followSwitch: (from: string, to: string) => talk.followSwitch(from, to) }),
@@ -1619,7 +1670,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           partialMessages: true,
           // Questions and permission requests come to the runner, which asks the owner.
           promptOnStdio: true,
-          signal: common.signal,
+          signal: AbortSignal.any([common.signal, ending.signal]),
         },
         deps,
       );

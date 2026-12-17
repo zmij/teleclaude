@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import type { ChoiceItem, ChoicePage, Resolved } from "../runner-sdk/index.js";
 import {
   type ProviderModels,
+  SPAWN_CONTROL_PROTOCOL,
   SPAWN_QUERY_PROTOCOL,
   SPAWN_RESUME_PROTOCOL,
   type SpawnLifetime,
@@ -22,10 +23,16 @@ import {
 import {
   parseChoicePage,
   parseResolved,
+  parseSpawnControlAnswer,
+  parseSpawnEntries,
   parseSpawnOptions,
   SPAWN_PAGE,
   SPAWN_QUERY_MS,
   SPAWN_RESOLVE_MS,
+  type SpawnControl,
+  type SpawnControlAnswer,
+  type SpawnControlEvent,
+  type SpawnEntry,
   type SpawnOptions,
   type SpawnQuery,
   type SpawnQueryEvent,
@@ -58,7 +65,7 @@ export interface FormRunnerLink extends QueryLink {
 }
 
 export interface SpawnQueriesDeps {
-  write(connection: number, event: SpawnQueryEvent): void;
+  write(connection: number, event: SpawnQueryEvent | SpawnControlEvent): void;
   now?: () => number;
   /** How long `options` and `list`, and `resolve`, wait (tests shorten them). */
   queryMs?: number;
@@ -176,7 +183,11 @@ export class SpawnQueries {
   }
 
   /** Asks a runner; resolves its raw answer, rejects with why there is none. */
-  async #ask(link: QueryLink, query: SpawnQuery, waitMs: number): Promise<unknown> {
+  async #ask(
+    link: QueryLink,
+    query: SpawnQuery | { control: SpawnControl },
+    waitMs: number,
+  ): Promise<unknown> {
     if ((link.spawnProtocol ?? 1) < SPAWN_QUERY_PROTOCOL) {
       throw new Error(`${link.name}'s runner is older and answers no spawn queries`);
     }
@@ -196,12 +207,13 @@ export class SpawnQueries {
           resolve(answer);
         },
       });
-      this.#deps.write(link.connection, {
-        type: "spawn-query",
-        request,
-        query,
-        deadline: this.#now() + waitMs,
-      });
+      const deadline = this.#now() + waitMs;
+      this.#deps.write(
+        link.connection,
+        "control" in query
+          ? { type: "spawn-control", request, control: query.control, deadline }
+          : { type: "spawn-query", request, query, deadline },
+      );
     });
     if (got.error !== undefined) {
       throw new Error(got.error);
@@ -255,6 +267,22 @@ export class SpawnQueries {
     }
     const answer = await this.#ask(link, { what: "sessions", folder, ...page }, this.#queryMs);
     return parseChoicePage(answer, page.limit);
+  }
+
+  /** The runner's sessions, its own first (protocol 5: the `/sessions` dialogue). */
+  async spawns(link: QueryLink): Promise<SpawnEntry[]> {
+    if ((link.spawnProtocol ?? 1) < SPAWN_CONTROL_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is too old to list its sessions: update it`);
+    }
+    return parseSpawnEntries(await this.#ask(link, { what: "spawns" }, this.#queryMs));
+  }
+
+  /** The owner's control of one of a runner's sessions (protocol 5), and what it did. */
+  async control(link: QueryLink, control: SpawnControl): Promise<SpawnControlAnswer> {
+    if ((link.spawnProtocol ?? 1) < SPAWN_CONTROL_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is too old for this: update it`);
+    }
+    return parseSpawnControlAnswer(await this.#ask(link, { control }, this.#queryMs));
   }
 
   get #queryMs(): number {

@@ -171,6 +171,7 @@ import {
   type SpawnResult,
   type SpawnSpec,
 } from "../shared/spawn.js";
+import type { SpawnControl, SpawnControlAnswer } from "../shared/spawn-query.js";
 import type { StickerSource, StickersAction, StickersOutcome } from "../shared/stickers.js";
 import {
   applyTagOverrides,
@@ -665,6 +666,8 @@ export interface SwitchboardServerOptions {
   sessionTopics?: SessionTopics;
   /** Renames a runner session's topic in the owner's chat (its coarse status). */
   renameRunnerTopic?: (threadId: number, name: string) => Promise<void>;
+  /** Closes a runner session's topic in the owner's chat (a spawn the owner ended). */
+  closeRunnerTopic?: (threadId: number) => Promise<void>;
   /** How long a topic status change waits before the rename (default TOPIC_STATUS_DELAY_MS). */
   topicStatusDelayMs?: number;
   /**
@@ -10443,6 +10446,64 @@ export class SwitchboardServer {
       return { ok: false, reason: "that runner is not attached any more", gone: true };
     }
     return this.#carrySpawn(chosen, spec, "the owner", this.#ownerWork());
+  }
+
+  /**
+   * The owner's control of one of a runner's sessions (docs/design/spawning.md#the-owners-control),
+   * carried to the runner `runner` names (linkKey) and waited for. A spawn it ended is dropped
+   * here too: whom it was for (`spawn_work`), and its topic, which is closed.
+   */
+  async controlSessionOn(runner: string, control: SpawnControl): Promise<SpawnControlAnswer> {
+    const link = this.spawnQueryLinks().find((candidate) => linkKey(candidate) === runner);
+    if (link === undefined) {
+      return { ok: false, reason: "that runner is not attached any more" };
+    }
+    let answer: SpawnControlAnswer;
+    try {
+      answer = await this.#queries.control(link, control);
+    } catch (error) {
+      return { ok: false, reason: (error as Error).message.slice(0, 200) };
+    }
+    if (answer.ended !== undefined) {
+      const threadId = this.#spawnTopic(answer.ended);
+      this.#forgetSpawnWork([answer.ended]);
+      if (threadId !== undefined) {
+        await this.#closeTopic(threadId, control.name);
+      }
+    }
+    return answer;
+  }
+
+  /** The owner's-chat topic of the session a spawn id started, if it attached and has one. */
+  #spawnTopic(spawnId: string): number | undefined {
+    let identity: string | undefined;
+    try {
+      identity = this.#options.sessions?.spawnWork?.(spawnId)?.identity;
+    } catch (error) {
+      this.#log(`reading whom a spawn is for failed: ${(error as Error).message}`);
+    }
+    identity ??= this.#spawnWork.get(spawnId)?.identity;
+    if (identity === undefined) {
+      return undefined;
+    }
+    return (
+      this.#options.sessionTopics?.known(identity) ??
+      this.#spawnRunners().find((runner) => runner.identity === identity)?.threadId
+    );
+  }
+
+  /** Closes an ended spawn's topic; a failure is logged, the spawn is ended all the same. */
+  async #closeTopic(threadId: number, name: string): Promise<void> {
+    const close = this.#options.closeRunnerTopic;
+    if (close === undefined) {
+      return;
+    }
+    try {
+      await close(threadId);
+      this.#log(`closed the topic of ended spawn ${name}`);
+    } catch (error) {
+      this.#log(`closing the topic of ended spawn ${name} failed: ${(error as Error).message}`);
+    }
   }
 
   /** This host's name: runners on it are on "this machine" in the spawn form. */

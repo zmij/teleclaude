@@ -392,14 +392,19 @@ describe("Conversation: the owner's session control", () => {
     const { stdin, done, conversation, up, flush, texts } = controlled();
     up();
     await conversation.onOwnerMessage(owner("work"));
+    expect(conversation.running).toBe(true);
     conversation.stop();
+    // What the /sessions dialogue reads: a stop waits for the end of the turn.
+    expect(conversation.stopping).toBe(true);
     await flush();
     expect(texts().at(-1)).toBe("⏹ Stopping the session at the end of the turn.");
     conversation.onOutput(result());
     await flush();
     expect(done).toEqual(["stop"]);
     expect(conversation.stopped).toBe(true);
+    expect(conversation.stopping).toBe(false);
     conversation.detach();
+    expect(conversation.running).toBe(false);
     await conversation.onOwnerMessage(owner("later"));
     await flush();
     expect(texts().at(-1)).toBe(
