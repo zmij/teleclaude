@@ -824,10 +824,13 @@ the file in parts, then delete it.
   switchboard that misbehaves or after teleclaude was updated; only when the person asks.
   `/teleclaude reload` (the owner's) reads the config again and says what applied and what still
   needs a restart; suggest it after the owner edited the config. An owner who has only Telegram
-  (a runner session) sends `/reload_config` to the bot in their private chat instead.
-- The person may ask in plain words ("connect to the bot", "disconnect", "restart it", "status"):
-  the `connect`, `disconnect`, `restart` and `status` tools do what the `/teleclaude` subcommands
-  do. In remote-control sessions the app may not list `/teleclaude` at all, so the tools are the
+  (a runner session) sends `/reload_config` to the bot in their private chat instead. When the
+  owner asks you to reload it, the `restart` tool with `action: "reload"` does the same (no
+  restart) and gives the same answer; only on the owner's request. From Telegram the owner
+  restarts the switchboard with `/restart_switchboard` in their private chat.
+- The person may ask in plain words ("connect to the bot", "disconnect", "restart it", "status",
+  "reload the config"): the `connect`, `disconnect`, `restart` (and its `reload` action) and
+  `status` tools do what the `/teleclaude` subcommands do. In remote-control sessions the app may not list `/teleclaude` at all, so the tools are the
   way to connect there.
 - "Polling stopped": another program polls the same bot. `/teleclaude resume` takes it back once
   the other program has stopped.
