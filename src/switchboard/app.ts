@@ -735,6 +735,23 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     othersKnown: (identity) => dmTopics.hasOtherSession(identity),
   };
   const telegram = dmTopicPort(deps.telegram, dmThreads);
+  /**
+   * A message outside every topic of a private chat with topics is General's,
+   * where the switchboard's own answers go and where Telegram reports the
+   * person's replies there: it takes General's thread id, so one topic is never
+   * two keys (a dialogue opened by a command outside the topics, answered by a
+   * reply in General). Other messages are left as they are.
+   */
+  const withGeneralThread = async (message: TgMessage): Promise<TgMessage> => {
+    if (message.chat.type !== "private" || message.is_topic_message === true) {
+      return message;
+    }
+    const general = dmTopics.known(message.chat.id, "general");
+    if (general === undefined || !(await dmTopics.threaded(message.chat.id))) {
+      return message;
+    }
+    return { ...message, is_topic_message: true, message_thread_id: general };
+  };
   // Metrics and spans; tests that don't care get an in-memory one that writes nothing.
   const telemetry = deps.telemetry ?? new SwitchboardTelemetry();
   /** Spans of admin actions waiting for the owner's confirmation, by action id. */
@@ -3222,9 +3239,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       );
     }
   };
-  const handle = async (received: TgMessage): Promise<void> => {
+  const handle = async (update: TgMessage): Promise<void> => {
     if (bot.setupMode) {
-      return handleSetup(received);
+      return handleSetup(update);
+    }
+    const received = await withGeneralThread(update);
+    if (received.chat.type === "private") {
+      // Noted before a dialogue may take the message: the switchboard's messages
+      // that name no thread follow the owner there (/cancel in a topic).
+      ownerTopic.seen(received.chat.id, received.from?.id, threadOf(received));
     }
     // A document an extension waits for from the owner (a key): deleted from
     // Telegram, never stored, never routed to a session.
