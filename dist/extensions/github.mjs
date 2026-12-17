@@ -8028,6 +8028,55 @@ var LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
 var GITHUB_WEBHOOK_PATH = "/webhooks/github";
 var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
+// extensions/github/page.ts
+import { createHash } from "node:crypto";
+function escapeHtml2(text4) {
+  return text4.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("'", "&#39;");
+}
+__name(escapeHtml2, "escapeHtml");
+var CSS = [
+  ":root{color-scheme:light dark;--bg:#f6f8fa;--canvas:#ffffff;--fg:#1f2328;--muted:#59636e;",
+  "--border:#d1d9e0;--accent:#0969da;--btn:#1f883d;--btn-hover:#1a7f37;--btn-fg:#ffffff;",
+  "--danger:#d1242f;--ok:#1a7f37;--subtle:#f6f8fa}",
+  "@media (prefers-color-scheme:dark){:root{--bg:#010409;--canvas:#0d1117;--fg:#f0f6fc;",
+  "--muted:#9198a1;--border:#3d444d;--accent:#4493f8;--btn:#238636;--btn-hover:#29903b;",
+  "--danger:#f85149;--ok:#3fb950;--subtle:#151b23}}",
+  "*{box-sizing:border-box}",
+  'html,body{margin:0;padding:0}body{background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji";',
+  "-webkit-text-size-adjust:100%;min-height:100vh;display:flex;flex-direction:column;align-items:center}",
+  "header.top{width:100%;background:var(--canvas);border-bottom:1px solid var(--border);padding:12px 16px}",
+  "header.top div{max-width:440px;margin:0 auto;display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;overflow-wrap:anywhere}",
+  ".mark{flex:none;width:28px;height:28px;border-radius:50%;background:var(--subtle);border:1px solid var(--border);",
+  "display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;color:var(--muted)}",
+  "main{width:100%;max-width:440px;padding:24px 16px 16px}",
+  ".card{background:var(--canvas);border:1px solid var(--border);border-radius:6px;padding:24px 20px}",
+  "h1{font-size:20px;font-weight:600;line-height:1.3;margin:0 0 12px;overflow-wrap:anywhere}",
+  "h1 .icon{margin-right:6px}.ok .icon{color:var(--ok)}.error .icon{color:var(--danger)}",
+  ".card *:last-child{margin-bottom:0}p{margin:0 0 12px;overflow-wrap:anywhere}.muted{color:var(--muted);font-size:13px}",
+  "code,b.name{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace;font-size:13px;",
+  "background:var(--subtle);border:1px solid var(--border);border-radius:6px;padding:1px 6px;font-weight:600}b.name{white-space:nowrap}",
+  "a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}",
+  ".actions{display:flex;flex-direction:column;gap:8px;margin-top:20px}",
+  ".btn{display:block;width:100%;text-align:center;font:inherit;font-weight:500;font-size:14px;line-height:20px;",
+  "padding:9px 16px;border-radius:6px;border:1px solid var(--border);background:var(--subtle);color:var(--fg);cursor:pointer;text-decoration:none}",
+  ".btn:hover{text-decoration:none;filter:brightness(0.97)}",
+  ".btn-primary{background:var(--btn);border-color:rgba(31,35,40,.15);color:var(--btn-fg)}",
+  ".btn-primary:hover{background:var(--btn-hover);filter:none}",
+  ".note{margin:8px 0 0;text-align:center}.note:empty{display:none}",
+  "footer{width:100%;max-width:440px;padding:0 16px 24px;text-align:center;color:var(--muted);font-size:12px;overflow-wrap:anywhere}"
+].join("");
+var STYLE_SRC = `'sha256-${createHash("sha256").update(CSS).digest("base64")}'`;
+function pageHeading(botName) {
+  return `${botName} - GitHub`;
+}
+__name(pageHeading, "pageHeading");
+function layoutPage(layout) {
+  const heading = escapeHtml2(pageHeading(layout.botName));
+  const initial = escapeHtml2(Array.from(layout.botName.trim())[0]?.toUpperCase() ?? "?");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">${layout.head ?? ""}<title>${heading}</title><style>${CSS}</style></head><body><header class="top"><div><span class="mark" aria-hidden="true">${initial}</span><span>${heading}</span></div></header><main><div class="card">${layout.body}</div></main><footer>A page of the bot ${escapeHtml2(layout.botName)}, not of GitHub.</footer>${layout.scripts ?? ""}</body></html>`;
+}
+__name(layoutPage, "layoutPage");
+
 // extensions/github/poll.ts
 var GITHUB_API = "https://api.github.com";
 var HTTP_TIMEOUT_MS = 3e4;
@@ -8512,13 +8561,14 @@ function installLink(slug) {
   return `https://github.com/apps/${encodeURIComponent(slug)}/installations/new`;
 }
 __name(installLink, "installLink");
-function escapeHtml2(text4) {
-  return text4.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("'", "&#39;");
-}
-__name(escapeHtml2, "escapeHtml");
-function manifestPage(manifest, action, nonce) {
-  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; form-action https://github.com; base-uri 'none'`;
-  const body = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><title>Create the GitHub App</title></head><body><form id="f" method="post" action="${escapeHtml2(action)}"><input type="hidden" name="manifest" value="${escapeHtml2(JSON.stringify(manifest))}"><p>Creating the GitHub App <b>${escapeHtml2(manifest.name)}</b> on GitHub\u2026</p><button type="submit">Continue to GitHub</button></form><script nonce="${nonce}">document.getElementById("f").submit();</script></body></html>`;
+function manifestPage(manifest, action, nonce, botName) {
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src ${STYLE_SRC}; form-action https://github.com; base-uri 'none'`;
+  const body = layoutPage({
+    botName,
+    head: `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
+    body: `<form id="f" method="post" action="${escapeHtml2(action)}"><input type="hidden" name="manifest" value="${escapeHtml2(JSON.stringify(manifest))}"><h1>Create a GitHub App</h1><p>The bot is creating the GitHub App <b class="name">${escapeHtml2(manifest.name)}</b>. GitHub opens next: check the name there and confirm.</p><p class="muted">If GitHub doesn't open by itself, press the button.</p><div class="actions"><button class="btn btn-primary" type="submit">Continue to GitHub</button></div></form>`,
+    scripts: `<script nonce="${nonce}">document.getElementById("f").submit();</script>`
+  });
   return {
     body,
     headers: {
@@ -8529,12 +8579,16 @@ function manifestPage(manifest, action, nonce) {
   };
 }
 __name(manifestPage, "manifestPage");
-function resultPage(title, lines, link) {
-  const body = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml2(title)}</title></head><body><h1>${escapeHtml2(title)}</h1>` + lines.map((line) => `<p>${escapeHtml2(line)}</p>`).join("") + (link === void 0 ? "" : `<p><a href="${escapeHtml2(link.url)}">${escapeHtml2(link.text)}</a></p>`) + `</body></html>`;
+function resultPage(botName, title, lines, link, tone = "plain") {
+  const icon = tone === "ok" ? "\u2713" : tone === "error" ? "\u2715" : "";
+  const body = layoutPage({
+    botName,
+    body: `<div class="${tone}"><h1>` + (icon === "" ? "" : `<span class="icon" aria-hidden="true">${icon}</span>`) + `${escapeHtml2(title)}</h1>` + lines.map((line) => `<p>${escapeHtml2(line)}</p>`).join("") + (link === void 0 ? "" : `<div class="actions"><a class="btn btn-primary" href="${escapeHtml2(link.url)}">${escapeHtml2(link.text)}</a></div>`) + `</div>`
+  });
   return {
     body,
     headers: {
-      "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "content-security-policy": `default-src 'none'; style-src ${STYLE_SRC}; base-uri 'none'; frame-ancestors 'none'`,
       "referrer-policy": "no-referrer",
       "cache-control": "no-store"
     }
@@ -14625,6 +14679,10 @@ var AppCreator = class {
     this.#fetch = deps.fetch ?? fetch;
     this.#now = deps.now ?? Date.now;
   }
+  /** The bot's name on its pages. */
+  get #botName() {
+    return this.#deps.botName ?? "teleclaude";
+  }
   /** The mode a flow would take: the one named, else the best that can work. */
   modeFor(asked) {
     if (asked !== void 0) {
@@ -14928,7 +14986,18 @@ var AppCreator = class {
         handle: /* @__PURE__ */ __name(async (request) => {
           const flow = this.#waiting(request.query.get("state"), "exposed");
           if (flow === void 0 || flow.status.status !== "waiting") {
-            return page(404, resultPage("Link expired", ["Start creating the App again."]));
+            return page(
+              404,
+              resultPage(
+                this.#botName,
+                "Link expired",
+                [
+                  "This link has expired or was already used. Start creating the App again from Telegram."
+                ],
+                void 0,
+                "error"
+              )
+            );
           }
           if (flow.status.opened !== true) {
             flow.status = { ...flow.status, opened: true };
@@ -14936,7 +15005,10 @@ var AppCreator = class {
           }
           const base = this.#deps.publicUrl;
           const link = `${base}${NEW_APP_PATH}?state=${encodeURIComponent(flow.state)}`;
-          return page(200, openerPage(flow.request.name, link, randomBytes2(16).toString("base64")));
+          return page(
+            200,
+            openerPage(flow.request.name, link, randomBytes2(16).toString("base64"), this.#botName)
+          );
         }, "handle")
       },
       {
@@ -14945,12 +15017,28 @@ var AppCreator = class {
         handle: /* @__PURE__ */ __name(async (request) => {
           const flow = this.#waiting(request.query.get("state"), "exposed");
           if (flow === void 0) {
-            return page(404, resultPage("Link expired", ["Start creating the App again."]));
+            return page(
+              404,
+              resultPage(
+                this.#botName,
+                "Link expired",
+                [
+                  "This link has expired or was already used. Start creating the App again from Telegram."
+                ],
+                void 0,
+                "error"
+              )
+            );
           }
           const nonce = randomBytes2(16).toString("base64");
           return page(
             200,
-            manifestPage(flow.manifest, manifestFormAction(flow.request.org, flow.state), nonce)
+            manifestPage(
+              flow.manifest,
+              manifestFormAction(flow.request.org, flow.state),
+              nonce,
+              this.#botName
+            )
           );
         }, "handle")
       },
@@ -14981,11 +15069,29 @@ var AppCreator = class {
       this.#deps.log.warn("github.app_create.bad_state", "a redirect came with an unknown state", {
         mode
       });
-      return [400, resultPage("Not recognised", ["This link isn't one the bot is waiting for."])];
+      return [
+        400,
+        resultPage(
+          this.#botName,
+          "Link not recognised",
+          ["The bot isn't waiting for this link: it has expired, or was already used."],
+          void 0,
+          "error"
+        )
+      ];
     }
     const code2 = query.get("code");
     if (code2 === null || !CODE.test(code2)) {
-      return [400, resultPage("No code", ["GitHub sent no code back."])];
+      return [
+        400,
+        resultPage(
+          this.#botName,
+          "Nothing from GitHub",
+          ["GitHub sent no code back, so the App couldn't be set up. Start again from Telegram."],
+          void 0,
+          "error"
+        )
+      ];
     }
     flow.status = { status: "working" };
     this.#byState.delete(flow.state);
@@ -14995,19 +15101,26 @@ var AppCreator = class {
       return [
         200,
         resultPage(
+          this.#botName,
           `Created ${done.app.name}`,
           [
-            `The GitHub App ${done.app.name} (id ${done.app.id}) is created and its key saved. The bot told its owner the rest in Telegram.`
+            `The GitHub App ${done.app.name} (ID ${done.app.id}) is created and its key is saved.`,
+            "Install it next; the bot has sent the rest to its owner in Telegram."
           ],
-          { text: `Install ${done.app.name}`, url: done.app.installLink }
+          { text: `Install ${done.app.name}`, url: done.app.installLink },
+          "ok"
         )
       ];
     }
     return [
       500,
-      resultPage("Not finished", [
-        done.status === "failed" ? done.error : "The App couldn't be set up."
-      ])
+      resultPage(
+        this.#botName,
+        "Not finished",
+        [done.status === "failed" ? done.error : "The App couldn't be set up."],
+        void 0,
+        "error"
+      )
     ];
   }
   /** The manual mode: the form to the owner, then the key from them. */
@@ -15355,7 +15468,8 @@ var AppCreator = class {
     const { body } = manifestPage(
       flow.manifest,
       manifestFormAction(flow.request.org, flow.state),
-      nonce
+      nonce,
+      this.#botName
     );
     await writeExclusive(file, body);
     flow.file = file;
@@ -15373,7 +15487,10 @@ var AppCreator = class {
         response.end(content.body);
       }, "answer");
       if (request.method !== "GET" || url.pathname !== "/created") {
-        answer(404, resultPage("Not found", []));
+        answer(
+          404,
+          resultPage(this.#botName, "Not found", ["There is nothing here."], void 0, "error")
+        );
         return;
       }
       void this.#redirected(url.searchParams, "local").then(([status, content]) => {
@@ -15421,10 +15538,14 @@ function ownerOf(owner) {
   };
 }
 __name(ownerOf, "ownerOf");
-function openerPage(name, link, nonce) {
+function openerPage(name, link, nonce, botName) {
   const csp = `default-src 'none'; script-src 'nonce-${nonce}' https://telegram.org; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`;
-  const html = /* @__PURE__ */ __name((text4) => text4.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), "html");
-  const body = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>Open GitHub</title><script src="https://telegram.org/js/telegram-web-app.js" nonce="${nonce}"></script></head><body style="font-family:sans-serif;padding:1em"><p>Creating the GitHub App <b>${html(name)}</b>: GitHub opens in your browser, where you're signed in.</p><p><a id="go" href="${html(link)}" target="_blank" rel="noreferrer">Open GitHub</a></p><p><button id="copy" type="button">Copy the link</button> <span id="note"></span></p><script nonce="${nonce}">const link=${JSON.stringify(link).replaceAll("<", "\\u003c")};const tg=window.Telegram&&window.Telegram.WebApp;const open=()=>{if(tg&&tg.openLink){tg.openLink(link)}else{window.open(link,"_blank","noreferrer")}};if(tg){tg.ready();open()}document.getElementById("go").addEventListener("click",(e)=>{e.preventDefault();open()});document.getElementById("copy").addEventListener("click",()=>{navigator.clipboard.writeText(link).then(()=>{document.getElementById("note").textContent="Copied."},()=>{document.getElementById("note").textContent=link})});</script></body></html>`;
+  const body = layoutPage({
+    botName,
+    head: `<script src="https://telegram.org/js/telegram-web-app.js" nonce="${nonce}"></script>`,
+    body: `<h1>Create a GitHub App</h1><p>The bot is creating the GitHub App <b class="name">${escapeHtml2(name)}</b>.</p><p class="muted">GitHub opens in your browser, where you're signed in. If it doesn't, open it or copy the link.</p><div class="actions"><a class="btn btn-primary" id="go" href="${escapeHtml2(link)}" target="_blank" rel="noreferrer">Open GitHub</a><button class="btn" id="copy" type="button">Copy the link</button></div><p class="muted note" id="note"></p>`,
+    scripts: `<script nonce="${nonce}">const link=${JSON.stringify(link).replaceAll("<", "\\u003c")};const tg=window.Telegram&&window.Telegram.WebApp;const open=()=>{if(tg&&tg.openLink){tg.openLink(link)}else{window.open(link,"_blank","noreferrer")}};if(tg){tg.ready();open()}document.getElementById("go").addEventListener("click",(e)=>{e.preventDefault();open()});document.getElementById("copy").addEventListener("click",()=>{navigator.clipboard.writeText(link).then(()=>{document.getElementById("note").textContent="Copied."},()=>{document.getElementById("note").textContent=link})});</script>`
+  });
   return {
     body,
     headers: {
@@ -16958,7 +17079,7 @@ ${result.url}`}`
   );
 }
 __name(userRoute, "userRoute");
-function callbackPage() {
+function callbackPage(botName) {
   return {
     path: "callback",
     session: false,
@@ -16967,7 +17088,11 @@ function callbackPage() {
       const finish = `${app.mountPath}_tc/github/finish`;
       const nonce = randomBytes3(16).toString("base64");
       const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m"),q=new URLSearchParams(location.search);var body={state:q.get("state")||""};if(q.get("code"))body.code=q.get("code");if(q.get("error"))body.error=q.get("error");try{history.replaceState(null,"",location.pathname);}catch(e){}var home=${JSON.stringify(app.mountPath)};function back(to,reason){location.replace((to||home)+(reason?"#github=failed:"+reason:""));}if(!body.state){back(home,"expired");return;}fetch(${JSON.stringify(finish)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&b.return){back(b.return);}else if(r.status===401){p.textContent="The app's session ended. Open the app again from Telegram and sign in to GitHub once more.";}else{back(b&&b.return,(b&&b.reason)||"github");}});}).catch(function(){p.textContent="Signing in failed; go back to the app and try again.";});})();</script>`;
-      const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml3(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">Signing in to GitHub\u2026</p>${script}`;
+      const body = layoutPage({
+        botName,
+        body: `<h1>Signing in to GitHub</h1><p id="m">Signing in to GitHub\u2026</p><p class="muted">The bot takes you back to ${escapeHtml2(app.title)} in a moment.</p>`,
+        scripts: script
+      });
       return {
         status: 200,
         body,
@@ -17062,13 +17187,6 @@ function returnPathOf(value2, mountPath) {
   return value2;
 }
 __name(returnPathOf, "returnPathOf");
-function escapeHtml3(text4) {
-  return text4.replace(
-    /[&<>"']/g,
-    (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char
-  );
-}
-__name(escapeHtml3, "escapeHtml");
 
 // extensions/github/approve.ts
 var CONFIRM_MS = 3e4;
@@ -18177,7 +18295,7 @@ __name(rowOf, "rowOf");
 import {
   createCipheriv,
   createDecipheriv,
-  createHash,
+  createHash as createHash2,
   randomBytes as randomBytes5,
   timingSafeEqual
 } from "node:crypto";
@@ -18277,7 +18395,7 @@ var GithubUsers = class {
       client_id: githubApp.clientId,
       redirect_uri: input.redirectUri,
       state,
-      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge: createHash2("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256"
     }).toString();
     this.#log("info", "github.signin.started", "a GitHub sign-in started", {
@@ -19162,6 +19280,7 @@ function githubExtension(options = {}, handle = {}) {
     description: "GitHub repository watches and webhooks, Mini App routes, sign-ins and Approve buttons.",
     parseConfig: parseGithubSection,
     activate: /* @__PURE__ */ __name(async (sdk) => {
+      const botName = sdk.bot.displayName ?? sdk.bot.name;
       const config = sdk.config;
       const openUsers = /* @__PURE__ */ __name(() => {
         if (usersDb === void 0) {
@@ -19262,7 +19381,7 @@ function githubExtension(options = {}, handle = {}) {
       };
       sdk.appRoutes.register(githubReadRoute(routeDeps));
       sdk.appRoutes.register(githubUserRoute(routeDeps));
-      sdk.apps.pages.register(callbackPage());
+      sdk.apps.pages.register(callbackPage(botName));
       sdk.apps.pages.register(finishPage(routeDeps));
       const approveRows = /* @__PURE__ */ __name(async (target, link) => {
         const sha = await approve.head(target);
@@ -19410,6 +19529,7 @@ function githubExtension(options = {}, handle = {}) {
       }, "githubGet");
       creator = new AppCreator({
         log: sdk.log,
+        botName,
         ...sdk.bot.config !== void 0 && { config: sdk.bot.config },
         ...sdk.bot.publicUrl !== void 0 && { publicUrl: sdk.bot.publicUrl },
         repos: /* @__PURE__ */ __name(() => access2?.repos ?? [], "repos"),

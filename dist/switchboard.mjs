@@ -48125,7 +48125,11 @@ var Telegram = class {
     if (!me.username) {
       throw new Error("Telegram returned no username for the bot");
     }
-    return { id: me.id, username: me.username };
+    return {
+      id: me.id,
+      username: me.username,
+      ...me.first_name !== "" && { firstName: me.first_name }
+    };
   }
   async downloadFile(fileId, destination) {
     const file = await this.#api.getFile(fileId);
@@ -50230,6 +50234,7 @@ var ExtensionHost = class {
       name,
       bot: {
         name: deps.bot.name,
+        ...deps.bot.displayName !== void 0 && { displayName: deps.bot.displayName },
         ownerId: deps.bot.ownerId,
         hasAccess: /* @__PURE__ */ __name((userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId, "hasAccess"),
         ...deps.bot.publicUrl !== void 0 && { publicUrl: deps.bot.publicUrl },
@@ -79016,6 +79021,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const extensions = new ExtensionHost({
     bot: {
       name: bot.name,
+      displayName: identity.firstName ?? identity.username,
       ownerId: bot.ownerId,
       fileKey: bot.fileKey,
       ...bot.webhooks !== void 0 && bot.apps !== void 0 && { publicUrl: bot.apps.publicUrl },
