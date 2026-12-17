@@ -78,6 +78,11 @@ dialogues or ephemeral messages. It can't push to a model yet, nor restart the s
   went well. Every failure is in the switchboard's log.
 - **Storage and files** are the job's own (`tc.storage`, `tc.invocation.stateDir`), kept across
   runs.
+- **The switchboard's log** (component `jobs`) says at start which jobs it keeps time for
+  (`jobs.loaded`, and `job.scheduled` for each, with its schedule, time zone, chat and the next
+  minute it is due), and has each run: `job.started`, then `job.finished` or `job.failed` with
+  its duration, or `job.skipped` when its last run still goes or this minute's run had started
+  before a restart. The `logs` tool shows them; they never carry what the program sends.
 
 ## Example: a random sticker every hour
 
