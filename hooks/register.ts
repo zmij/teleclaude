@@ -5411,7 +5411,8 @@ export const register: Register = (on, options) => {
       if (typeof value !== "string" || value.trim() === "") {
         return { deny: `teleclaude: ${key} must be a non-empty text` };
       }
-      flags.push(`--${key}=${value.trim()}`);
+      // The new session's name has its own option: --name is this session's own.
+      flags.push(`--${key === "name" ? "spawn-name" : key}=${value.trim()}`);
     }
     if (input.roles !== undefined) {
       if (!Array.isArray(input.roles) || !input.roles.every((role) => typeof role === "string")) {
@@ -7268,7 +7269,7 @@ export const register: Register = (on, options) => {
           "timer",
           "--action=cancel",
           ...(id !== undefined ? [`--timer=${id}`] : []),
-          ...(name !== undefined ? [`--name=${name}`] : []),
+          ...(name !== undefined ? [`--timer-name=${name}`] : []),
         ],
         bot,
       );
