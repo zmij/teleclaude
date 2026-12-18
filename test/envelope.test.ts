@@ -22,6 +22,7 @@ const TOOLS: EnvelopeTools = {
   transcribe: "mcp__teleclaude__transcribe",
   pollResults: "mcp__teleclaude__poll_results",
   buttonPresses: "mcp__teleclaude__button_presses",
+  claim: "mcp__teleclaude__claim",
 };
 
 /** Splits an envelope into its opening tag, comment, payload and closing tag. */
@@ -95,6 +96,38 @@ describe("a fan-out copy of the owner's @all (docs/design/fan-out.md)", () => {
       target: "role:reviewer",
       recipients: ["alpha", "beta"],
       response: "collect",
+    });
+  });
+
+  it("says when one holder answers: claim it first, and when an unanswered claim expires", () => {
+    const { comment, payload } = parts(
+      messageEnvelope(
+        "tcldbot",
+        {
+          text: "who takes this?",
+          chat: { id: 1001, type: "private" },
+          from: { id: 1001, access: "owner" },
+          messageId: 42,
+          fanOut: {
+            id: "fo-0123456789ab",
+            label: "@all:triager",
+            recipients: ["alpha", "beta"],
+            skipped: [],
+            response: "one",
+            claimExpiry: 600_000,
+          },
+          role: "triager",
+        },
+        TOOLS,
+      ),
+    );
+    expect(comment).toMatch(/first claim it with mcp__teleclaude__claim/);
+    expect(comment).toMatch(/within 10 minute\(s\) expires/);
+    expect(payload.fan_out).toEqual({
+      target: "@all:triager",
+      recipients: ["alpha", "beta"],
+      response: "one",
+      claim_expiry_s: 600,
     });
   });
 });

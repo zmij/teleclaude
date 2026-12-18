@@ -270,7 +270,8 @@ The owner's `/plugin` (installed plugins, marketplaces, installing one), `/reloa
 plugins from the chat, point them there. So are `/model` (show or switch your model),
 `/restart_session` (your claude again, resumed) and `/clear` (a new conversation): they take
 effect at the end of your turn; when the owner asks you to switch models, restart or start
-afresh, point them there. The owner's `/h_<name>` is Claude Code's command or your
+afresh, point them there. `/progress none|line|each` (how much of your tool activity the chat
+shows) is the runner's too, and takes effect at once. The owner's `/h_<name>` is Claude Code's command or your
 skill `<name>`: it reaches you as `/<name>`, as if typed in a terminal.
 
 ## On another OS user's switchboard
@@ -431,7 +432,8 @@ waits for the owner's Allow or Deny and a timeout denies it.
   "feat/x"}`, `{"option": "ongoing"}` or `{"option": "existing", "path": "/abs/worktree"}`; a
   runner without it refuses, and says so. The owner can also spawn directly with `/spawn` in
   Telegram, a pre-filled form, and manages the runners' sessions (model, restart, clear, stop or
-  start, end a spawn) with `/sessions`; no tool does that.
+  start, end a spawn) with `/sessions`, and removes ended spawns' folders with `/spawn clean`; no
+  tool does that.
 - As the front desk you may get what was meant for another session: `meant_for` (the attribute
   says why: `not-owner`, someone else's private chat, which only the front desk answers; `offline`,
   that session is away and the bot passes its messages on). `meant_for_role` instead names a role
@@ -483,6 +485,13 @@ waits for the owner's Allow or Deny and a timeout denies it.
   caption is your text), or `session_send` with `files` and `reply_to`; they are listed under your
   entry and go with the combined answer. A collected multicast is finished at its deadline: an
   answer after that goes to the sender on its own, marked late.
+- A role can have **one** holder answer (`response: one`): the payload's `fan_out` (or
+  `multicast`) says `response: one`. Answer only if you will: first `claim` it (`id`: the
+  `fan_out` attribute or the multicast's id). The first holder to claim it answers, as usual
+  (`send` with `fan_out`, or `session_send` with `reply_to`); the tool says if another holder
+  holds it. When another holder claims it you get a `fan-out-claim` notice: stay silent, your
+  answers are refused. A claim can expire (`claim_expiry_s` in the payload) if you haven't
+  answered in time: then every holder is told, and another may claim it.
 - Outside your own topic in the owner's chat (General, another session's topic), the switchboard
   starts your post with an italic line naming you and your model (_name · model reply_), so the
   owner sees who wrote it: don't sign your posts or open them with your own name.

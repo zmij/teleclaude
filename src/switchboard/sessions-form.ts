@@ -136,7 +136,10 @@ function doneText(entry: SpawnEntry, action: SpawnControlAction, model?: string)
     case "model":
       return `🔀 ${name} switches to ${code(model ?? "")}${when(entry)}.`;
     case "end":
-      return `🗑 ${name} ended: its topic is closed, its folder ${code(short(entry.folder))} stays.`;
+      return `🗑 ${name} ended: its topic is closed, its folder ${code(short(entry.folder))} stays; /spawn clean removes it.`;
+    case "clean":
+      // /spawn clean's (clean-form.ts), never this dialogue's.
+      return `🧹 ${name}'s folder is removed.`;
   }
 }
 

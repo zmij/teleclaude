@@ -45,6 +45,7 @@ import {
   userLine,
 } from "./conversion.js";
 import { planButtons } from "./custody.js";
+import { DraftBudget } from "./draft-budget.js";
 import type { PluginCli } from "./harness-commands.js";
 import type { KillOutcome } from "./processes.js";
 import type { MenuEntry } from "./session-commands.js";
@@ -902,6 +903,82 @@ describe("Conversation", () => {
     expect(out.edits).toEqual([]);
   });
 
+  it("/progress shows the display with a button per other one, and nothing reaches claude", async () => {
+    const { out, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(
+      owner("/progress", { command: { name: "progress", args: "" } }),
+    );
+    await conversation.settled();
+    expect(stdin).toEqual([]);
+    const shown = out.sent.at(-1);
+    expect(shown?.text).toMatch(/^Progress: line \(/);
+    expect(shown?.silent).toBe(true);
+    expect(shown?.buttons).toEqual([
+      [
+        { text: "none", label: "progress:none" },
+        { text: "each", label: "progress:each" },
+      ],
+    ]);
+  });
+
+  it("/progress <mode> switches the display for the next turns", async () => {
+    const { out, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(
+      owner("/progress each", { command: { name: "progress", args: "each" } }),
+    );
+    await conversation.settled();
+    expect(stdin).toEqual([]);
+    expect(out.sent.map((m) => m.text)).toEqual(["Progress: each."]);
+    expect(conversation.progress).toBe("each");
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toEqual(["Progress: each.", "📖 a.ts"]);
+    expect(out.edits).toEqual([]);
+  });
+
+  it("/progress mid-turn keeps a shown progress line to the turn's end", async () => {
+    const { out, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("go"));
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    await conversation.settled();
+    await conversation.onOwnerMessage(
+      owner("/progress none", { command: { name: "progress", args: "none" } }),
+    );
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toContain("Progress: none from the next turn.");
+    // The line became its summary, without the Stop button.
+    expect(out.edits.at(-1)?.text).toMatch(/^✓ 1 tool/);
+    expect(out.edits.at(-1)?.removeButtons).toBe(true);
+    const before = out.sent.length;
+    await conversation.onOwnerMessage(owner("again"));
+    conversation.onOutput(assistant(tool("Read", { file_path: "b.ts" })));
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.sent.length).toBe(before);
+  });
+
+  it("a /progress button switches; a wrong mode is explained", async () => {
+    const { out, conversation } = setup("none");
+    conversation.onButtonPress(press(9, "progress:line"));
+    await conversation.settled();
+    expect(conversation.progress).toBe("line");
+    await conversation.onOwnerMessage(
+      owner("/progress loud", { command: { name: "progress", args: "loud" } }),
+    );
+    await conversation.onOwnerMessage(
+      owner("/progress line", { command: { name: "progress", args: "line" } }),
+    );
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toEqual([
+      "Progress: line.",
+      "/progress shows the session's progress display; /progress none|line|each switches.",
+      "Progress is line already.",
+    ]);
+    expect(conversation.progress).toBe("line");
+  });
+
   it("/stop interrupts the current turn and the summary says it stopped", async () => {
     const { out, stdin, conversation } = setup("line");
     await conversation.onOwnerMessage(owner("work"));
@@ -1029,6 +1106,60 @@ describe("Conversation with drafts", () => {
     await conversation.settled();
     // The turn is over: no more drafts.
     expect(out.drafts).toHaveLength(2);
+  });
+
+  it("shares the chat's draft budget with the runner's other sessions", async () => {
+    const clock = new Clock();
+    const budget = new DraftBudget({ now: () => clock.now, setTimer: clock.setTimer });
+    const session = () => {
+      const out = new FakeOut();
+      const conversation = new Conversation(
+        { out, now: () => clock.now, setTimer: clock.setTimer, log: () => {}, debug: () => {} },
+        { progress: "none", drafts: true, draftSlots: budget },
+      );
+      conversation.attach(() => {}, { connecting: false });
+      return { out, conversation };
+    };
+    const a = session();
+    const b = session();
+    await a.conversation.onOwnerMessage(owner("one"));
+    await b.conversation.onOwnerMessage(owner("two"));
+    // Alone, a session drafts at once and then once a second, as without the budget.
+    a.conversation.onOutput(delta("A1"));
+    await a.conversation.settled();
+    expect(a.out.drafts.map((d) => d.text)).toEqual(["A1"]);
+    // Both streaming: the chat's one update a second goes to each in turn.
+    b.conversation.onOutput(delta("B1"));
+    a.conversation.onOutput(delta(" A2"));
+    await b.conversation.settled();
+    expect(b.out.drafts).toEqual([]);
+    clock.advance(DRAFT_INTERVAL_MS);
+    await Promise.all([a.conversation.settled(), b.conversation.settled()]);
+    expect(b.out.drafts.map((d) => d.text)).toEqual(["B1"]);
+    expect(a.out.drafts).toHaveLength(1);
+    b.conversation.onOutput(delta(" B2"));
+    clock.advance(DRAFT_INTERVAL_MS);
+    await Promise.all([a.conversation.settled(), b.conversation.settled()]);
+    expect(a.out.drafts.map((d) => d.text)).toEqual(["A1", "A1 A2"]);
+    expect(b.out.drafts).toHaveLength(1);
+    clock.advance(DRAFT_INTERVAL_MS);
+    await Promise.all([a.conversation.settled(), b.conversation.settled()]);
+    expect(b.out.drafts.map((d) => d.text)).toEqual(["B1", "B1 B2"]);
+    // A finished message is never held back by the budget.
+    a.conversation.onOutput(delta(" A3"));
+    b.conversation.onOutput(assistant(text("B1 B2 done")));
+    b.conversation.onOutput(result());
+    await b.conversation.settled();
+    expect(b.out.sent.map((m) => m.text)).toEqual(["B1 B2 done"]);
+    // b's turn is over: a has the chat's budget to itself again.
+    clock.advance(DRAFT_INTERVAL_MS);
+    await a.conversation.settled();
+    expect(a.out.drafts.map((d) => d.text)).toEqual(["A1", "A1 A2", "A1 A2 A3"]);
+    a.conversation.onOutput(delta(" A4"));
+    clock.advance(DRAFT_INTERVAL_MS);
+    await a.conversation.settled();
+    expect(a.out.drafts.at(-1)?.text).toBe("A1 A2 A3 A4");
+    expect(budget.waiting).toBe(0);
   });
 
   it("follows up with what streamed while a draft was on its way", async () => {

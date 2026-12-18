@@ -4841,6 +4841,7 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
         "require",
         "prefer",
         "response",
+        "claim-expiry",
         "settings",
         "github-app",
         "instructions-from",
@@ -4858,18 +4859,21 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
       throw new ConfigError(`${at}: dispatch must be one of ${ROLE_DISPATCHES.join(", ")}`);
     }
     const response = fields.response;
-    if (response === "one") {
-      throw new ConfigError(
-        `${at}: response: one is not built yet (${ROLE_RESPONSES.join(" or ")})`,
-      );
-    }
     if (
       response !== undefined &&
       response !== null &&
       (typeof response !== "string" || !(ROLE_RESPONSES as readonly string[]).includes(response))
     ) {
-      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(" or ")}`);
+      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(", ")}`);
     }
+    const claimExpiryValue = fields["claim-expiry"];
+    if (claimExpiryValue !== undefined && claimExpiryValue !== null && response !== "one") {
+      throw new ConfigError(`${at}.claim-expiry: only a role with response: one has one`);
+    }
+    const claimExpiry =
+      claimExpiryValue === undefined || claimExpiryValue === null
+        ? undefined
+        : parseShortDuration(claimExpiryValue, `${at}.claim-expiry`);
     const offline = fields.offline;
     if (
       offline !== undefined &&
@@ -4923,6 +4927,8 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
       ...(require !== undefined && { require }),
       ...(prefer !== undefined && { prefer }),
       ...(response === "collect" && { response: "collect" as const }),
+      ...(response === "one" && { response: "one" as const }),
+      ...(claimExpiry !== undefined && { claimExpiry }),
       ...(offline !== undefined && { offline: offline as RoleOffline }),
       ...(pick !== undefined && { pick }),
       ...(instructions !== undefined && { instructions }),

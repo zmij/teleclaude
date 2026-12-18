@@ -248,4 +248,14 @@ describe("answerSpawnQuery: spawns", () => {
     ).toEqual(sessions);
     await expect(answerSpawnQuery(deps(), { what: "spawns" })).rejects.toThrow(/lists no sessions/);
   });
+
+  it("lists the folders ended spawns left for /spawn clean; none without the hook", async () => {
+    const folders = {
+      folders: [{ name: "fix", folder: "/w/spawns/fix", state: "clean" as const }],
+    };
+    expect(
+      await answerSpawnQuery({ ...deps(), leftovers: async () => folders }, { what: "leftovers" }),
+    ).toEqual(folders);
+    expect(await answerSpawnQuery(deps(), { what: "leftovers" })).toEqual({ folders: [] });
+  });
 });

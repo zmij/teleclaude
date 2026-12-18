@@ -15,13 +15,16 @@ import { randomUUID } from "node:crypto";
 import type { ChoiceItem, ChoicePage, Resolved } from "../runner-sdk/index.js";
 import {
   type ProviderModels,
+  SPAWN_CLEAN_PROTOCOL,
   SPAWN_CONTROL_PROTOCOL,
   SPAWN_QUERY_PROTOCOL,
   SPAWN_RESUME_PROTOCOL,
   type SpawnLifetime,
 } from "../shared/spawn.js";
 import {
+  type LeftoverEntry,
   parseChoicePage,
+  parseLeftovers,
   parseResolved,
   parseSpawnControlAnswer,
   parseSpawnEntries,
@@ -279,10 +282,25 @@ export class SpawnQueries {
 
   /** The owner's control of one of a runner's sessions (protocol 5), and what it did. */
   async control(link: QueryLink, control: SpawnControl): Promise<SpawnControlAnswer> {
-    if ((link.spawnProtocol ?? 1) < SPAWN_CONTROL_PROTOCOL) {
+    const needs = control.action === "clean" ? SPAWN_CLEAN_PROTOCOL : SPAWN_CONTROL_PROTOCOL;
+    if ((link.spawnProtocol ?? 1) < needs) {
       throw new Error(`${link.name}'s runner is too old for this: update it`);
     }
-    return parseSpawnControlAnswer(await this.#ask(link, { control }, this.#queryMs));
+    // Removing a worktree runs Git: as long as a resolve may take.
+    const waitMs =
+      control.action === "clean" ? (this.#deps.resolveMs ?? SPAWN_RESOLVE_MS) : this.#queryMs;
+    return parseSpawnControlAnswer(await this.#ask(link, { control }, waitMs));
+  }
+
+  /** The folders a runner's ended spawns left, with how each stands (protocol 6: `/spawn clean`). */
+  async leftovers(link: QueryLink): Promise<LeftoverEntry[]> {
+    if ((link.spawnProtocol ?? 1) < SPAWN_CLEAN_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is too old to clean up folders: update it`);
+    }
+    // Telling each folder's state runs Git: as long as a resolve may take.
+    return parseLeftovers(
+      await this.#ask(link, { what: "leftovers" }, this.#deps.resolveMs ?? SPAWN_RESOLVE_MS),
+    );
   }
 
   get #queryMs(): number {

@@ -135,6 +135,8 @@
 //       --set replaces the session's with the JSON list of {chat, topic, route, ...} on stdin)
 //   node ctl.mjs all-watch --session <id> [--bot <name>] [--action=list|add|remove] [--chat=<id>]
 //       (the groups where the owner's @all fans out; add and remove name a group; owner-only)
+//   node ctl.mjs claim --session <id> [--bot <name>] --target=<fo-…|mc-…>
+//       (claims a fan-out or multicast of a role that answers with one holder)
 //   node ctl.mjs extensions --session <id> [--bot <name>]   (the bot's extensions' tools,
 //       skill text and names; docs/design/extensions.md)
 //   node ctl.mjs extension-call --session <id> [--bot <name>] --tool=<name>  < input (JSON)
@@ -774,6 +776,9 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.who !== undefined && { who: values.who }),
         ...(values.scope !== undefined && { scope: values.scope }),
       } as RequestBody;
+    case "claim":
+      // The switchboard validates the values.
+      return { type: "claim", sessionId, target: values.target ?? "" } as RequestBody;
     case "all-watch": {
       // The switchboard validates the values.
       const chatId = integer("chat", values.chat);

@@ -180,7 +180,8 @@ machine for each connection; it connects to the switchboard and carries the byte
 ([Configuration](configuration.md#shared-bots-and-sessions-over-ssh)).
 
 **Response policy.** A role's `response:`: how its holders answer what reaches all of them, each
-(`each`) or in one combined reply (`collect`) ([Fan-out](design/fan-out.md#response-policies)).
+(`each`), in one combined reply (`collect`), or one holder that claims it (`one`)
+([Fan-out](design/fan-out.md#response-policies)).
 Not the [answer mode](#answer-mode).
 
 **Role.** What a session is for on a bot. The bot config's `roles:` defines them; `front-desk` is

@@ -237,6 +237,8 @@ const RULES: { [K in Request["type"]]: Rule } = {
     const why = context.sendTarget(request.to);
     return why === undefined ? { ok: true, request } : no(why);
   },
+  // A claim on what was sent to it (the switchboard checks it was).
+  claim: allow,
   // Timers: its own only; routed only to whom it may send (checked again when one fires).
   timer: (request: Request & { type: "timer" }, context) => {
     const action = request.action;

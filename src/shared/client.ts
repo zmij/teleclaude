@@ -15,6 +15,7 @@ import {
   type AttachedSessionInfo,
   type BotDefaults,
   type BotsOutcome,
+  type ClaimResult,
   type ContactsResult,
   type DownloadResult,
   type ErrorCode,
@@ -127,6 +128,7 @@ export interface Reply {
   bots?: BotsOutcome;
   inline?: InlineState;
   allWatch?: AllWatchReport;
+  claim?: ClaimResult;
   runtimeSettings?: SettingsReport;
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
@@ -308,6 +310,7 @@ export class SwitchboardConnection {
         ...(message.bots !== undefined && { bots: message.bots }),
         ...(message.inline !== undefined && { inline: message.inline }),
         ...(message.allWatch !== undefined && { allWatch: message.allWatch }),
+        ...(message.claim !== undefined && { claim: message.claim }),
         ...(message.runtimeSettings !== undefined && {
           runtimeSettings: message.runtimeSettings,
         }),

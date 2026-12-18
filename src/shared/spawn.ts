@@ -36,10 +36,11 @@ export const SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
  * request (an extension's folder, a model), 3 also answers the spawn form's
  * queries (`spawn-query`), 4 lists a folder's earlier conversations
  * (`sessions`) and continues one (`resume`), 5 lists the runner's sessions
- * (`spawns`) and takes the owner's control of them (`spawn-control`). The
+ * (`spawns`) and takes the owner's control of them (`spawn-control`), 6 lists the
+ * folders its ended spawns left (`leftovers`) and removes them (`clean`). The
  * switchboard sends none of them to a runner without it.
  */
-export const SPAWN_PROTOCOL = 5;
+export const SPAWN_PROTOCOL = 6;
 /** The protocol that takes the extended request: an extension's folder and a model. */
 export const SPAWN_EXTENDED_PROTOCOL = 2;
 /** The protocol that answers `spawn-query`. */
@@ -48,6 +49,8 @@ export const SPAWN_QUERY_PROTOCOL = 3;
 export const SPAWN_RESUME_PROTOCOL = 4;
 /** The protocol that lists the runner's sessions and takes `spawn-control` (the `/sessions` dialogue). */
 export const SPAWN_CONTROL_PROTOCOL = 5;
+/** The protocol that lists ended spawns' folders and removes them (`/spawn clean`). */
+export const SPAWN_CLEAN_PROTOCOL = 6;
 
 /** A Claude Code conversation's id, as `--resume` takes it. */
 export const SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;

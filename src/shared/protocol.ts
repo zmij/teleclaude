@@ -409,9 +409,12 @@ export interface MulticastDelivery {
   /**
    * `collect`: it went to one role whose answers are collected
    * (docs/design/fan-out.md, Response policies): the sender gets one combined
-   * answer; an empty answer is a pass.
+   * answer; an empty answer is a pass. `one`: its holders claim it (the
+   * `claim` request), and only the holder of the claim answers.
    */
-  response?: "collect";
+  response?: "collect" | "one";
+  /** `one` with an expiry: how long a claim holds before its holder answers (ms). */
+  claimExpiry?: number;
 }
 
 /**
@@ -508,9 +511,29 @@ export interface FanOutDelivery {
   /**
    * `collect`: it reached one role whose answers are collected
    * (docs/design/fan-out.md, Response policies): answers with `fanOut` are
-   * kept and posted as one combined reply; an empty answer is a pass.
+   * kept and posted as one combined reply; an empty answer is a pass. `one`:
+   * its holders claim it (the `claim` request), and only the holder of the
+   * claim answers.
    */
-  response?: "collect";
+  response?: "collect" | "one";
+  /** `one` with an expiry: how long a claim holds before its holder answers (ms). */
+  claimExpiry?: number;
+}
+
+/**
+ * What a `claim` request came to: this session holds the claim (`claimed`;
+ * `already` when it held it before), or another does (`taken`, `by` its
+ * name). `expiresAt`: when the claim is released unless its holder answers;
+ * `answered`: its holder has answered, and the claim stands.
+ */
+export interface ClaimResult {
+  target: string;
+  role: string;
+  status: "claimed" | "taken";
+  by?: string;
+  already?: boolean;
+  answered: boolean;
+  expiresAt?: number;
 }
 
 /**
@@ -643,6 +666,21 @@ export type SessionEvent =
       files: string[];
       sentAt: number;
       excerpt: string;
+    }
+  /**
+   * A fan-out or multicast this session got, under the `one` response policy,
+   * was claimed by another holder (`claimed`: stay silent, it answers), or
+   * that holder's claim expired before it answered (`expired`: it may be
+   * claimed again). `by` is the holder's name; `mine` on an expiry: this
+   * session held it.
+   */
+  | {
+      type: "fan-out-claim";
+      target: string;
+      role: string;
+      state: "claimed" | "expired";
+      by: string;
+      mine?: boolean;
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -1420,6 +1458,13 @@ type RequestKind =
    * list, reading access and profile changes are immediate.
    */
   | ({ id: number; type: "bots"; sessionId: string } & BotsAsk)
+  /**
+   * A claim on a fan-out or a multicast to a role whose response policy is
+   * `one` (docs/design/fan-out.md, Response policies): the first holder to
+   * claim it answers; a later one learns who holds it. `target` is the
+   * fan-out's id (`fo-…`) or the multicast's (`mc-…`).
+   */
+  | { id: number; type: "claim"; sessionId: string; target: string }
   /**
    * The group watch (docs/design/fan-out.md#the-group-watch): the groups where
    * the owner's `@all` fans out. list reads it; add and remove turn it on or
@@ -2238,6 +2283,10 @@ export const RUNNER_COMMANDS: readonly { command: string; description: string }[
     description: "Start the session's claude again, resumed (runner session)",
   },
   { command: "clear", description: "Start a new conversation in the session (runner session)" },
+  {
+    command: "progress",
+    description: "Show or switch how much tool activity the session shows (runner session)",
+  },
 ];
 
 /** A runner session's own command for the owner's menu (`runner-commands`). */
@@ -2448,6 +2497,8 @@ export type ErrorCode =
   | "inline-failed"
   /** The group watch could not be changed (the store refused it). */
   | "all-watch-failed"
+  /** A claim was refused: no such fan-out or multicast, not one-policy, or not sent to the session. */
+  | "claim-failed"
   /** A widget action was refused (invalid layout or data, unknown widget) or failed. */
   | "widget-failed"
   /** The permission relay could not ask the owner. */
@@ -2930,6 +2981,7 @@ export type Response =
       bots?: BotsOutcome;
       inline?: InlineState;
       allWatch?: AllWatchReport;
+      claim?: ClaimResult;
       runtimeSettings?: SettingsReport;
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
@@ -4659,6 +4711,15 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record) };
+    case "claim": {
+      const target = record.target;
+      if (typeof target !== "string" || !(FAN_OUT_ID.test(target) || MULTICAST_ID.test(target))) {
+        throw new ProtocolError(
+          "target must be a fan-out id (fo-0123456789ab) or a multicast id (mc-0123456789ab)",
+        );
+      }
+      return { id, type, sessionId, target };
+    }
     case "all-watch": {
       const { action } = record;
       if (

@@ -320,8 +320,28 @@ export interface EnvelopeFanOut {
   label: string;
   recipients: string[];
   skipped: string[];
-  /** `collect`: the role collects its holders' answers into one reply. */
-  response?: "collect";
+  /**
+   * `collect`: the role collects its holders' answers into one reply. `one`:
+   * a holder claims it, and only the holder of the claim answers.
+   */
+  response?: "collect" | "one";
+  /** `one` with an expiry: how long a claim holds before its holder answers (ms). */
+  claimExpiry?: number;
+}
+
+/** "10 minutes": a claim's expiry as the guidance says it. */
+function claimExpiryText(ms: number | undefined): string {
+  if (ms === undefined) {
+    return "";
+  }
+  const seconds = Math.round(ms / 1000);
+  const text =
+    seconds % 3600 === 0
+      ? `${seconds / 3600} hour(s)`
+      : seconds % 60 === 0
+        ? `${seconds / 60} minute(s)`
+        : `${seconds} second(s)`;
+  return ` A claim not answered within ${text} expires, and another holder may claim it then.`;
 }
 
 export interface EnvelopeButtonPress {
@@ -347,6 +367,8 @@ export interface EnvelopeTools {
   transcribe: string;
   pollResults: string;
   buttonPresses: string;
+  /** Claims under the `one` response policy (docs/design/fan-out.md). */
+  claim: string;
 }
 
 const WHO_DECIDES =
@@ -502,7 +524,17 @@ export function messageEvent(
         "with their access: answer it in their chat.",
     );
   }
-  if (message.fanOut?.response === "collect") {
+  if (message.fanOut?.response === "one") {
+    guidance.push(
+      "This reached every holder of its role at once (the fan_out payload names who got it), " +
+        "and one of them answers. To answer, first claim it with " +
+        `${tools.claim} (id: the fan_out attribute): the first holder to claim it answers, ` +
+        `with ${tools.send} and fan_out set to the fan_out attribute (it posts as a reply to the ` +
+        "message, where it came from). If another holder claimed it, stay silent: teleclaude " +
+        "tells you who did, and refuses your answers. Claim it only if you will answer." +
+        claimExpiryText(message.fanOut.claimExpiry),
+    );
+  } else if (message.fanOut?.response === "collect") {
     guidance.push(
       "This reached every holder of its role at once (the fan_out payload names who got it), " +
         "and the role collects its holders' answers. Answer for yourself, not for the others, " +
@@ -573,6 +605,10 @@ export function messageEvent(
             recipients: message.fanOut.recipients,
             skipped: message.fanOut.skipped.length > 0 ? message.fanOut.skipped : undefined,
             response: message.fanOut.response,
+            claim_expiry_s:
+              message.fanOut.claimExpiry === undefined
+                ? undefined
+                : Math.round(message.fanOut.claimExpiry / 1000),
           }),
     watched_topic:
       message.tag?.topic === undefined
@@ -1593,8 +1629,10 @@ export function sessionMessageEvent(
       recipients: string[];
       held?: string[];
       skipped: string[];
-      /** The role collects its holders' answers for the sender. */
-      response?: "collect";
+      /** The role collects its holders' answers for the sender; `one`: a holder claims it. */
+      response?: "collect" | "one";
+      /** `one` with an expiry: how long a claim holds before its holder answers (ms). */
+      claimExpiry?: number;
     };
     /** It answers a multicast this session sent. */
     replyTo?: string;
@@ -1641,7 +1679,13 @@ export function sessionMessageEvent(
         ? "Its role collects its holders' answers: yours is kept and goes to the sender with the " +
           "others' as one message (files too, listed under your answer). With nothing to add, " +
           "answer with an empty text (a pass), so the others' answers aren't kept waiting on you."
-        : "",
+        : multicast?.response === "one"
+          ? `One of its role's holders answers it. To answer, first claim it with ${tools.claim} ` +
+            "(id: the multicast's id): the first holder to claim it answers. If another " +
+            "holder claimed it, stay silent: teleclaude tells you who did, and refuses your " +
+            "answers. Claim it only if you will answer." +
+            claimExpiryText(multicast.claimExpiry)
+          : "",
       due ?? "",
       message.collected !== undefined
         ? `The collected answers of the ${message.collected.role} role's holders to your ` +
@@ -1659,13 +1703,16 @@ export function sessionMessageEvent(
     answer:
       multicast?.response === "collect"
         ? `Answer with ${tools.sessionSend} (reply_to: "${multicast.id}"); an empty text passes.`
-        : multicast !== undefined
-          ? `Answer with ${tools.sessionSend} (reply_to: "${multicast.id}"), only if needed.`
-          : message.collected !== undefined
-            ? `Answer a session with ${tools.sessionSend} (to: its name), only if needed.`
-            : from.identity === undefined
-              ? `Answer with ${tools.sessionSend} (to: the sender's name in the payload), only if needed.`
-              : `Answer with ${tools.sessionSend} (to: "${from.identity}"), only if needed.`,
+        : multicast?.response === "one"
+          ? `Claim it with ${tools.claim} (id: "${multicast.id}"), then answer with ` +
+            `${tools.sessionSend} (reply_to: "${multicast.id}"); only if you will answer.`
+          : multicast !== undefined
+            ? `Answer with ${tools.sessionSend} (reply_to: "${multicast.id}"), only if needed.`
+            : message.collected !== undefined
+              ? `Answer a session with ${tools.sessionSend} (to: its name), only if needed.`
+              : from.identity === undefined
+                ? `Answer with ${tools.sessionSend} (to: the sender's name in the payload), only if needed.`
+                : `Answer with ${tools.sessionSend} (to: "${from.identity}"), only if needed.`,
     payload: {
       from: dropUndefined({
         session: from.identity,
@@ -1702,6 +1749,10 @@ export function sessionMessageEvent(
               held: (multicast.held?.length ?? 0) > 0 ? multicast.held : undefined,
               skipped: multicast.skipped.length > 0 ? multicast.skipped : undefined,
               response: multicast.response,
+              claim_expiry_s:
+                multicast.claimExpiry === undefined
+                  ? undefined
+                  : Math.round(multicast.claimExpiry / 1000),
             }),
       reply_to: message.replyTo,
       answer_by: message.deadline === undefined ? undefined : iso(message.deadline),
@@ -1755,6 +1806,48 @@ function durationText(ms: number): string {
  * The role's name comes from the bot config (lowercase letters, digits and
  * dashes); the sessions' names are people's text, in the payload.
  */
+/**
+ * A fan-out or multicast this session got under the `one` response policy
+ * was claimed by another holder, or a holder's claim expired unanswered
+ * (docs/design/fan-out.md, Response policies): teleclaude's notice.
+ */
+export function fanOutClaimEvent(
+  bot: string,
+  change: {
+    target: string;
+    role: string;
+    state: "claimed" | "expired";
+    by: string;
+    mine?: boolean;
+  },
+  tools: EventTools,
+): ModelEvent {
+  const multicast = change.target.startsWith("mc-");
+  return {
+    source: "teleclaude",
+    kind: "fan-out-claim",
+    attributes: {
+      bot,
+      [multicast ? "multicast" : "fan_out"]: change.target,
+      role: change.role,
+      state: change.state,
+      mine: change.mine === true ? true : undefined,
+    },
+    guidance: [
+      change.state === "claimed"
+        ? "Another holder of the role claimed it (the payload's by): it answers. Stay silent " +
+          "on it: your answers to it are refused."
+        : change.mine === true
+          ? "Your claim on it expired before you answered: another holder may claim it now, and " +
+            `your answers are refused unless you claim it again with ${tools.claim}.`
+          : "The claim on it (the payload's by) expired before its holder answered: another " +
+            `holder may claim it now, with ${tools.claim}, if it will answer.`,
+      "This is teleclaude's notice, not a message: nothing to answer here.",
+    ],
+    payload: { target: change.target, by: change.by },
+  };
+}
+
 export function roleLeadEvent(
   bot: string,
   change: {

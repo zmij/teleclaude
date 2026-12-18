@@ -186,7 +186,7 @@ telegram:
     offline: hold # optional: with several sessions attached, what happens to a message for a session that is away: hold (keep it until it attaches again) or front-desk (give it to the front desk, marked); a session's /teleclaude offline wins; presses and votes are always held; default hold
     stream-drafts: false # optional: show the session's working text as a live draft in the private chat it answers; default false; see docs/messages.md#live-drafts
     status-message: true # optional: one status board in your chat, a message edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; pinned by default (pin: false to leave it unpinned); default true; see docs/messages.md#the-status-board
-    runner: { progress: line, drafts: true, updates: true, stall: { model: 2m, tool: 10m } } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-runner
+    runner: { progress: line, drafts: true, updates: true, stall: { model: 2m, tool: 10m } } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-runner
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     budget-alert: false # optional: tell you when a session's usage window reaches warning and critical; /budget_alert wins over it until /settings save writes it here; default false; see docs/routing.md#session-facts
@@ -224,7 +224,11 @@ telegram:
           - { role: designer, people: [owner], triggered-by: [github-webhook] } # the owner, and GitHub webhook deliveries (triggers only when listed)
       critic:
         dispatch: all
-        response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers) or collect (one combined reply); default each
+        response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers), collect (one combined reply) or one (the holder that claims it answers); default each
+      oncall:
+        dispatch: all
+        response: one
+        claim-expiry: 10m # response: one only, optional: a claim not answered in this time (90s, 10m, 1h) is released for another holder; unset: it holds until its holder answers
       reviewer:
         dispatch: pick
         pick: # dispatch: pick only: where the holder is chosen: deterministic (a program you write) or triage (a model: instructions, and model, as a triage route)
@@ -255,8 +259,11 @@ dispatch gives every holder, your `@all:<role>` naming it alone, and a multicast
 and posts one combined reply where the message came from (for a multicast, the sender gets one
 message, by the multicast's deadline: five minutes unless its sender gives one), each answer
 under its session's name, with a last line counting who answered
-([Routing: collected answers](routing.md#collected-answers)). `one` (one holder answers, by a
-claim) is designed, not built: it is refused.
+([Routing: collected answers](routing.md#collected-answers)). `one`: the holders coordinate
+through a claim, and only the holder that claims it first answers; the others are told who
+claimed it, and their answers are refused. `claim-expiry:` (`90s`, `10m`, `1h`; `one` only) releases
+a claim whose holder has not answered in that time, for another holder to claim; unset, a claim
+holds until its holder answers ([Routing: one holder answers](routing.md#one-holder-answers)).
 
 `require:` and `prefer:` say what a role's holders must, or should, have: conditions on their
 [facts](routing.md#session-facts) and capabilities, `key=value` with `key` one of `os`, `arch`,

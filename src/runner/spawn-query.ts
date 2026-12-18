@@ -14,7 +14,7 @@ import type {
 } from "../runner-sdk/index.js";
 import type { ProviderModels, SpawnLifetime } from "../shared/spawn.js";
 import { MAX_FOLDER_SPEC } from "../shared/spawn.js";
-import type { SpawnEntry } from "../shared/spawn-query.js";
+import type { LeftoverEntry, SpawnEntry } from "../shared/spawn-query.js";
 import {
   clip,
   MAX_CHOICE_LABEL,
@@ -40,6 +40,8 @@ export interface SpawnQueryDeps {
   conversations?(folder: string, page: { offset: number; limit: number }): Promise<ChoicePage>;
   /** The runner's sessions, its own first (the `/sessions` dialogue; spawn-control.ts). */
   spawns?(): { sessions: SpawnEntry[] };
+  /** The folders its ended spawns left, with how each stands (`/spawn clean`; leftovers.ts). */
+  leftovers?(): Promise<{ folders: LeftoverEntry[] }>;
   log(line: string): void;
 }
 
@@ -163,6 +165,12 @@ export async function answerSpawnQuery(deps: SpawnQueryDeps, value: unknown): Pr
       throw new Error("this runner lists no sessions");
     }
     return deps.spawns();
+  }
+  if (query.what === "leftovers") {
+    if (deps.leftovers === undefined) {
+      return { folders: [] };
+    }
+    return deps.leftovers();
   }
   if (query.what === "sessions") {
     if (deps.conversations === undefined) {

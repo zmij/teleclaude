@@ -87,9 +87,17 @@ import {
   planProblem,
   plansFor,
 } from "./custody.js";
+import { DraftBudget } from "./draft-budget.js";
 import { RunnerExtensions } from "./extensions.js";
 import { githubApp } from "./github-app.js";
 import { type LaunchPlan, launchSettings, modelOf } from "./launch.js";
+import {
+  cleanLeftover,
+  type LeftoverDeps,
+  leftoverOf,
+  leftoversOf,
+  listLeftovers,
+} from "./leftovers.js";
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
 import { migrate, migrateDeps } from "./migrate.js";
 import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
@@ -699,6 +707,48 @@ async function runRunner(run: RunArgs): Promise<number> {
   );
   const keepRecords = (): Promise<void> =>
     state.update({ spawns: records.length === 0 ? undefined : records });
+  // The folders ended spawns left, the runner's (or its providers') own: /spawn clean removes them.
+  let leftovers = leftoversOf(saved.leftovers);
+  const keepLeftovers = (): Promise<void> =>
+    state.update({ leftovers: leftovers.length === 0 ? undefined : leftovers });
+  /** An ended spawn's folder stays: kept for /spawn clean when the runner made it. */
+  const leave = async (record: SpawnRecord): Promise<void> => {
+    const leftover = leftoverOf(record, new Date());
+    if (leftover === undefined) {
+      return;
+    }
+    leftovers = [
+      ...leftovers.filter(
+        (candidate) => !(candidate.name === leftover.name && candidate.cwd === leftover.cwd),
+      ),
+      leftover,
+    ];
+    await keepLeftovers();
+  };
+  const leftoverDeps: LeftoverDeps = {
+    leftovers: () => leftovers,
+    keep: async (next) => {
+      leftovers = next;
+      await keepLeftovers();
+    },
+    inUse: async () => {
+      const used = new Map<string, string>();
+      for (const entry of busy.report().folders) {
+        used.set(entry.folder, entry.name);
+      }
+      // A stopped spawn's folder too: it starts there again.
+      for (const record of records) {
+        const folder = await resolvedFolder(record.cwd);
+        if (!used.has(folder)) {
+          used.set(folder, record.name);
+        }
+      }
+      return used;
+    },
+    files: spawnFiles,
+    folders: spawnFolders,
+    log,
+  };
   // A spawn's first message is the owner's words (they asked for the session), so it goes in as
   // they wrote it.
   // The spawns' state files, by name: which conversation each runs (a spawn can't continue one that runs).
@@ -843,7 +893,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     records: () => records,
     ...(defaultModel !== undefined && { defaultModel }),
     defaultProvider: effective.provider ?? "anthropic",
-    // Its record goes and its claude ends; its folder stays (cleaning folders up is not this).
+    // Its record goes and its claude ends; its folder stays, for /spawn clean when the runner made it.
     end: async (spawn) => {
       const record = records.find((candidate) => candidate.name === spawn);
       if (record === undefined) {
@@ -851,6 +901,7 @@ async function runRunner(run: RunArgs): Promise<number> {
       }
       records = records.filter((candidate) => candidate !== record);
       await keepRecords();
+      await leave(record);
       const running = sessions.get(spawn);
       const removeState = async (): Promise<void> => {
         spawnStates.delete(spawn);
@@ -874,6 +925,7 @@ async function runRunner(run: RunArgs): Promise<number> {
       await startSpawn(record);
       log(`the owner started spawn ${spawn} again`);
     },
+    clean: (control) => cleanLeftover(leftoverDeps, control),
     log,
   };
   const common: SessionCommon = {
@@ -887,6 +939,14 @@ async function runRunner(run: RunArgs): Promise<number> {
     ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
     progress: run.progress ?? target.bot.runner?.progress ?? "line",
     drafts: run.drafts ?? target.bot.runner?.drafts ?? true,
+    // Every session streams into the owner's chat with the bot (each in its topic).
+    draftBudget: new DraftBudget({
+      now: Date.now,
+      setTimer: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return { cancel: () => clearTimeout(timer) };
+      },
+    }),
     stall: stallSettings(run, target.bot.runner?.stall),
     sleep,
     signal: controller.signal,
@@ -947,6 +1007,7 @@ async function runRunner(run: RunArgs): Promise<number> {
           conversations: (folder, page) =>
             listConversations(folder, page, { inUse: conversationInUse }),
           spawns: () => listSpawns(spawnControl),
+          leftovers: () => listLeftovers(leftoverDeps),
           log,
         },
         event.query,
@@ -1049,13 +1110,13 @@ async function runRunner(run: RunArgs): Promise<number> {
     }
     if (what.kind === "remove") {
       log(`transient spawn ${record.name} ended; removing its folder ${record.cwd}`);
-      await what
-        .remove()
-        .catch((error: unknown) =>
-          log(`removing ${record.cwd} failed: ${(error as Error).message}`),
-        );
+      await what.remove().catch(async (error: unknown) => {
+        log(`removing ${record.cwd} failed: ${(error as Error).message}`);
+        await leave(record);
+      });
     } else if (what.kind === "keep") {
       log(`transient spawn ${record.name} ended; its folder ${record.cwd} stays: ${what.why}`);
+      await leave(record);
     }
     await rm(stateFile(record.cwd, record.name), { force: true }).catch(() => undefined);
   }
@@ -1304,6 +1365,8 @@ interface SessionCommon {
   stopTimeoutMs?: number;
   progress: ConstructorParameters<typeof Conversation>[1]["progress"];
   drafts: boolean;
+  /** The owner's chat's draft budget, which the runner's sessions share fairly. */
+  draftBudget: DraftBudget;
   stall: RunnerStall | undefined;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   /** Aborting it stops every session. */
@@ -1538,6 +1601,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     {
       progress: common.progress,
       drafts: common.drafts,
+      draftSlots: common.draftBudget,
       ...(common.stall !== undefined && { stall: common.stall }),
       onWaiting: (waiting) => link.setWaiting(waiting),
       onLimits: (reading) => link.reportLimits(reading),
