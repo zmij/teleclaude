@@ -812,6 +812,85 @@ describe("CodeCommands", () => {
     });
   });
 
+  describe("timers (tc.timers) and timer runs", () => {
+    let timerCalls: { setter: unknown; args: Record<string, unknown> }[];
+
+    beforeEach(() => {
+      timerCalls = [];
+      commands.stop();
+      commands = new CodeCommands({
+        host: {
+          ...host(),
+          timer: (setter, args) => {
+            timerCalls.push({ setter, args });
+            if (args.op === "cancel") {
+              throw new Error("no such timer");
+            }
+            return { summary: "Timer set." };
+          },
+        },
+        storage: store.apps,
+        ownerId: OWNER,
+        stateRoot: path.join(dir, "state"),
+        events: new Logger({ level: "error", sinks: [] }),
+        now: () => now,
+      });
+    });
+
+    it("hands a command's and a job's timer calls to the switchboard, as their program", async () => {
+      const program = await spec(`
+        const set = await call("timer", { op: "set", timer: { in: "1h", data: { n: 1 } } });
+        const gone = await call("timer", { op: "cancel", name: "x" });
+        await call("send", { text: set.result.summary + " | " + gone.error });
+      `);
+      await commands.run("remind", program, call(), target());
+      await commands.job("digest", program, Date.parse("2026-12-17T17:07:00Z"), {
+        user: { id: OWNER, access: "owner" },
+        chat: { id: CHAT, type: "supergroup" },
+        thread: 9,
+      });
+      expect(sent.map((one) => one.text)).toEqual([
+        "Timer set. | no such timer",
+        "Timer set. | no such timer",
+      ]);
+      expect(timerCalls.map((one) => one.setter)).toEqual([
+        { kind: "code", program: "command", name: "remind", chatId: CHAT },
+        { kind: "code", program: "command", name: "remind", chatId: CHAT },
+        { kind: "code", program: "job", name: "digest", chatId: CHAT, threadId: 9 },
+        { kind: "code", program: "job", name: "digest", chatId: CHAT, threadId: 9 },
+      ]);
+      expect(timerCalls[0]?.args).toEqual({ op: "set", timer: { in: "1h", data: { n: 1 } } });
+    });
+
+    it("runs the program again as kind timer, as the owner, with a job run's limits", async () => {
+      const program = await spec(`
+        const buttons = await call("send", { text: "x", buttons: [[{ text: "Go" }]] });
+        await call("send", { text: [inv.kind, inv.user.id, inv.timer.name, inv.timer.data.n, buttons.error].join(" ") });
+      `);
+      const outcome = await commands.timer(
+        { kind: "code", program: "command", name: "remind", chatId: CHAT, threadId: 4 },
+        program,
+        {
+          id: "tm-1",
+          name: "later",
+          data: { n: 7 },
+          scheduled: "2026-12-17T18:00:00.000Z",
+          fired: "2026-12-17T18:00:00.000Z",
+        },
+        "supergroup",
+      );
+      expect(outcome).toMatchObject({ ok: true });
+      expect(sent.map((one) => [one.target.chatId, one.target.threadId, one.text])).toEqual([
+        [
+          CHAT,
+          4,
+          `timer ${OWNER} later 7 buttons is not for timer runs: no person started the run`,
+        ],
+      ]);
+      expect(sent[0]?.target.by).toBe("timer later");
+    });
+  });
+
   describe("dialogs and prompts", () => {
     let dialogs: Dialogs;
     let endings: string[];

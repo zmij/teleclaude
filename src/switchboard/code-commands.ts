@@ -50,6 +50,7 @@ import type { AppStore } from "./app-store.js";
 import type { TopicChoice } from "./command-topics.js";
 import type { Dialog, DialogKey, Dialogs } from "./dialogs.js";
 import { escapeHtml } from "./form-engine.js";
+import type { CodeTimerSetter } from "./timer-store.js";
 
 /**
  * Runs bot commands handled by code (#165): one process per call (a
@@ -122,11 +123,24 @@ const JOB_RUN_CALLS: readonly string[] = [
   "stickers",
   "chatAction",
   "log",
+  "timer",
 ];
 
 /** The name a job's program runs under: its folder, storage and logs (never a command's: those have no dash). */
 export function jobRunName(job: string): string {
   return `job-${job}`;
+}
+
+/** The program a run is of (a job's or a command's, by its run name), as a timer's setter. */
+function timerSetterOf(name: string, target: RunTarget): CodeTimerSetter {
+  const job = name.startsWith("job-");
+  return {
+    kind: "code",
+    program: job ? "job" : "command",
+    name: job ? name.slice("job-".length) : name,
+    chatId: target.chatId,
+    ...(target.threadId !== undefined && { threadId: target.threadId }),
+  };
 }
 
 /** Where a pick run's one answer (a holder's name) goes. */
@@ -159,6 +173,11 @@ export interface CodeCommandsHost {
   restart?: (command: string, reason: string, notice: CommandRestartNotice) => Promise<void>;
   /** Reads the bot's config again (docs/configuration.md#reloading-the-config); none: refused. */
   reloadConfig?: () => Promise<unknown>;
+  /**
+   * A program's timers (`tc.timers`, docs/timers.md#timers-in-code): set,
+   * list, cancel its own; throws why not. None: the switchboard keeps none.
+   */
+  timer?: (setter: CodeTimerSetter, args: Record<string, unknown>) => unknown;
   send(
     target: RunTarget,
     text: string,
@@ -557,6 +576,39 @@ export class CodeCommands {
     );
   }
 
+  /**
+   * A timer a program set fired (docs/timers.md#timers-in-code): the program
+   * runs again, as kind timer, like a job: as the owner, in the chat (and
+   * topic) of the run that set it, with no person behind it.
+   */
+  timer(
+    setter: CodeTimerSetter,
+    spec: CodeCommandSpec,
+    timer: NonNullable<Invocation["timer"]>,
+    chatType: string,
+  ): Promise<RunOutcome> {
+    const runName = setter.program === "job" ? jobRunName(setter.name) : setter.name;
+    return this.run(
+      runName,
+      spec,
+      {
+        kind: "timer",
+        args: "",
+        chat: { id: setter.chatId, type: chatType },
+        ...(setter.threadId !== undefined && { thread: setter.threadId }),
+        user: { id: this.#deps.ownerId, access: "owner" },
+        timer,
+      },
+      {
+        chatId: setter.chatId,
+        threadId: setter.threadId,
+        userId: this.#deps.ownerId,
+        replyToEphemeral: undefined,
+      },
+      { system: true, by: `timer ${timer.name ?? timer.id}` },
+    );
+  }
+
   /** Records a model's answer to a push. Throws with why it can't be. */
   answer(request: string, answer: CommandAnswer, by?: string): string {
     this.#prunePushes();
@@ -904,13 +956,14 @@ export class CodeCommands {
     } else if (call === "pick") {
       throw new CallError("pick is for pick runs (kind pick)");
     }
-    if (invocation.kind === "job") {
+    if (invocation.kind === "job" || invocation.kind === "timer") {
+      const runs = invocation.kind === "job" ? "jobs" : "timer runs";
       if (!JOB_RUN_CALLS.includes(call)) {
-        throw new CallError(`${call} is not for jobs: no person started the run`);
+        throw new CallError(`${call} is not for ${runs}: no person started the run`);
       }
       for (const key of ["buttons", "forceReply", "ephemeral"]) {
         if (args[key] !== undefined && args[key] !== false) {
-          throw new CallError(`${key} is not for jobs: no person started the run`);
+          throw new CallError(`${key} is not for ${runs}: no person started the run`);
         }
       }
     }
@@ -929,6 +982,17 @@ export class CodeCommands {
         }
         try {
           return await this.#deps.host.reloadConfig();
+        } catch (error) {
+          throw new CallError((error as Error).message);
+        }
+      }
+      case "timer": {
+        const timer = this.#deps.host.timer;
+        if (timer === undefined) {
+          throw new CallError("this switchboard keeps no timers");
+        }
+        try {
+          return timer(timerSetterOf(name, target), args);
         } catch (error) {
           throw new CallError((error as Error).message);
         }

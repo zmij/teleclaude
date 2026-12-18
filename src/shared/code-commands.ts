@@ -133,7 +133,8 @@ export type InvocationKind =
   | "dialog-message"
   | "dialog-end"
   | "restarted"
-  | "job";
+  | "job"
+  | "timer";
 
 /**
  * The work a `pick` role's chooser routes: a message (its text and sender are
@@ -215,8 +216,30 @@ export interface Invocation {
   restarted?: RestartedInvocation;
   /** kind job: the scheduled job, and the minute it was due (ISO time). */
   job?: { name: string; scheduled: string };
+  /** kind timer: a timer this program set fired (docs/timers.md#timers-in-code). */
+  timer?: TimerInvocation;
   /** A folder the command may keep files in (created for it, kept across runs). */
   stateDir: string;
+}
+
+/**
+ * A `timer` run's timer: the one the program set, as it set it. `data` is
+ * what the program kept with it (which may hold what people wrote: data).
+ */
+export interface TimerInvocation {
+  id: string;
+  name?: string;
+  note?: string;
+  data?: unknown;
+  /** When it was due and when it fired (ISO times). */
+  scheduled: string;
+  fired: string;
+  /** It fired a minute or more after it was due (the switchboard was down, or the machine asleep). */
+  late?: true;
+  /** A recurring timer: its schedule, and when it fires next (ISO time). */
+  recurring?: { cron: string; timezone?: string; next?: string };
+  /** It was routed to a session or role, and that route is refused now (why): it came back here. */
+  refused?: string;
 }
 
 /** A `restarted` run's restart: the data the command handed over, and the new build. */
@@ -247,6 +270,7 @@ export const WIRE_CALLS = [
   "dialog",
   "restart",
   "reloadConfig",
+  "timer",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];
 

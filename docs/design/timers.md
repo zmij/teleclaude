@@ -1,6 +1,6 @@
 # Timers
 
-Status: steps 1 (session timers) and 2 (action timers) built. The guide is [Timers](../timers.md).
+Status: steps 1 (session timers), 2 (action timers) and 3 (code timers) built. The guide is [Timers](../timers.md).
 
 ## Why
 
@@ -10,7 +10,7 @@ sessions, has a store, and already keeps time for [scheduled jobs](../jobs.md): 
 
 ## Steps
 
-1. **Session timers** (this step): one-shot and recurring timers a session sets, fired back as an
+1. **Session timers**: one-shot and recurring timers a session sets, fired back as an
    event to the session that set it, or where it routed it.
 2. **Action timers**: a timer that carries a fixed action the switchboard does itself when it
    fires (close a poll, send a prepared message, unpin a message), needing no session.
@@ -20,7 +20,7 @@ sessions, has a store, and already keeps time for [scheduled jobs](../jobs.md): 
 ## The store
 
 One table, `timers` (schema 62, `src/switchboard/timer-store.ts`): the id, the setter's key
-(`session:<identity>`), the optional name (unique per setter), when it fires next (`due`), when it
+(`session:<identity>`, or `code:<command|job>:<name>` for a program's), the optional name (unique per setter), when it fires next (`due`), when it
 was set and last fired, and the rest as JSON (`spec`): who set it, when (`at`, or `cron` and
 `timezone`), its note and its route. The later steps add fields to the JSON, not columns.
 
@@ -122,6 +122,27 @@ Checked when the timer is set and again when it fires, with the setter's rights 
   as made by the setter's identity so replies route to it), or the `unpinMessage` option
   (`unpinChatMessage`, and the store forgets the pin). Done, nothing is delivered; refused or
   failed, the setter gets the `timer` event with `do` and `failed`.
+
+## Code timers (step 3)
+
+A program's timer is a runtime job: the store's entry, fired by the same clock, whose handler is
+the program that set it.
+
+- **Setter:** `{kind: "code", program: "command" | "job", name, chatId, threadId}`
+  (`CodeTimerSetter`, key `code:<program>:<name>`), from the run's name (`job-<name>` is a job's)
+  and its chat. The chat is where the timer run goes.
+- **Set:** the `timer` wire call (`WIRE_CALLS`; `{op: set|list|cancel}`), allowed in command,
+  job and timer runs (`JOB_RUN_CALLS`), not inline or pick runs. `code-commands.ts` hands it to
+  the host, `server.codeTimer`, which parses it (`parseCodeTimerSpec`: a session's fields, no
+  `do`, and `data`, JSON up to 16 KiB), resolves a route as for an owner's session (any role the
+  bot defines, any session it knows), and lists and cancels the program's own only.
+- **Fire:** `fireTimer` with no route (or a route refused now) calls the server's `runCodeTimer`
+  option: `app.ts` looks the program up in the config now (`commands().get(name)?.code`, or
+  `jobs.get(name)?.code`, as a restarted run is), and runs it with `codeCommands.timer`: kind
+  `timer`, `invocation.timer` (`TimerInvocation`), as the owner, with the job runs' restrictions.
+  A program the config no longer has loses its timer (`timer.orphaned`), and the owner is told. A
+  routed one goes as a session's does, its event's `setBy` naming the program and carrying
+  `data`.
 
 ## Limits
 

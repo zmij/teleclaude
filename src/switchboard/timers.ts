@@ -11,9 +11,11 @@ import type { Logger } from "../shared/telemetry/logger.js";
 import {
   parseAt,
   parseDelay,
+  setterLabel,
   type TimerDo,
   TimerError,
   type TimerSetSpec,
+  type TimerSetterRef,
   type TimerView,
 } from "../shared/timers.js";
 import {
@@ -46,11 +48,18 @@ function randomId(): string {
 const iso = (time: number): string => new Date(time).toISOString();
 
 /** Where a timer's event goes, in words. */
-export function routeWords(route: TimerRoute | undefined): string {
+export function routeWords(route: TimerRoute | undefined, setter?: TimerSetter): string {
   if (route === undefined) {
-    return "this session";
+    return setter?.kind === "code" ? "this program" : "this session";
   }
   return route.kind === "role" ? `role ${route.role}` : `session ${route.name}`;
+}
+
+/** Who set a timer, as listings and fired timers show it. */
+export function setterRef(setter: TimerSetter): TimerSetterRef {
+  return setter.kind === "session"
+    ? { kind: "session", identity: setter.identity, name: setter.name }
+    : { kind: "code", program: setter.program, name: setter.name };
 }
 
 /** A timer as listings show it. */
@@ -60,15 +69,16 @@ export function timerView(timer: TimerRecord): TimerView {
     id: timer.id,
     ...(timer.name !== undefined && { name: timer.name }),
     ...(spec.note !== undefined && { note: spec.note }),
-    setBy: { kind: "session", identity: spec.by.identity, name: spec.by.name },
+    setBy: setterRef(spec.by),
     setAt: timer.setAt,
     next: timer.due,
     ...("cron" in spec.when && { cron: spec.when.cron }),
     ...("cron" in spec.when &&
       spec.when.timezone !== undefined && { timezone: spec.when.timezone }),
-    route: routeWords(spec.route),
+    route: routeWords(spec.route, spec.by),
     ...(timer.firedAt !== undefined && { firedAt: timer.firedAt }),
     ...(spec.do !== undefined && { do: spec.do }),
+    ...(spec.data !== undefined && { data: spec.data }),
   };
 }
 
@@ -97,6 +107,7 @@ export class Timers {
     spec: TimerSetSpec,
     route?: TimerRoute,
     action?: TimerDo,
+    data?: unknown,
   ): { timer: TimerRecord; replaced?: TimerRecord } {
     const now = this.#now();
     let when: TimerRecord["spec"]["when"];
@@ -135,19 +146,24 @@ export class Timers {
         ...(spec.note !== undefined && { note: spec.note }),
         ...(route !== undefined && { route }),
         ...(action !== undefined && { do: action }),
+        ...(data !== undefined && { data }),
       },
     };
     const replaced = this.#deps.store.put(timer);
-    this.#deps.events.info("timer.set", `timer ${timer.id} set by ${setter.name}`, {
-      timer: timer.id,
-      ...(timer.name !== undefined && { name: timer.name }),
-      setter: timer.setter,
-      due: iso(due),
-      ...("cron" in when && { cron: when.cron }),
-      route: routeWords(route),
-      ...(action !== undefined && { action: action.kind }),
-      ...(replaced !== undefined && { replaced: replaced.id }),
-    });
+    this.#deps.events.info(
+      "timer.set",
+      `timer ${timer.id} set by ${setterLabel(setterRef(setter))}`,
+      {
+        timer: timer.id,
+        ...(timer.name !== undefined && { name: timer.name }),
+        setter: timer.setter,
+        due: iso(due),
+        ...("cron" in when && { cron: when.cron }),
+        route: routeWords(route, setter),
+        ...(action !== undefined && { action: action.kind }),
+        ...(replaced !== undefined && { replaced: replaced.id }),
+      },
+    );
     this.#deps.changed?.();
     return { timer, ...(replaced !== undefined && { replaced }) };
   }

@@ -185,7 +185,10 @@ import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
 import {
   describeDo,
   describeTimer,
+  parseCodeTimerSpec,
+  parseTimerAction,
   routeAsSendTarget,
+  type TimerAction,
   type TimerDo,
   TimerError,
   type TimerEvent,
@@ -272,8 +275,15 @@ import {
 import type { IdentityClaim, IdentityDetails, SessionEnd, StoredRoles } from "./session-store.js";
 import { type FormRunnerLink, linkKey, type QueryLink, SpawnQueries } from "./spawn-query.js";
 import type { SwitchboardTelemetry } from "./telemetry.js";
-import { setterKey, type TimerRecord, type TimerRoute, type TimerSetter } from "./timer-store.js";
-import { type Timers, timerView } from "./timers.js";
+import {
+  type CodeTimerSetter,
+  type SessionTimerSetter,
+  setterKey,
+  type TimerRecord,
+  type TimerRoute,
+  type TimerSetter,
+} from "./timer-store.js";
+import { setterRef, type Timers, timerView } from "./timers.js";
 import { Transfers } from "./transfers.js";
 import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
 import { workStartOf } from "./work-attribution.js";
@@ -821,6 +831,11 @@ export interface SwitchboardServerOptions {
   timers?: Timers;
   /** Unpins a message (an action timer's `unpin`); none: this switchboard can't. */
   unpinMessage?: (chatId: number, messageId: number) => Promise<void>;
+  /**
+   * Runs the program that set a timer again, with the timer (kind timer;
+   * docs/timers.md#timers-in-code); `refused`: why its route was refused.
+   */
+  runCodeTimer?: (timer: TimerRecord, fire: TimerFire, refused?: string) => Promise<void>;
   /**
    * Sends a request-users keyboard (Telegram's user picker) to a private chat
    * for a session; the answer comes back through {@link SwitchboardServer.usersShared}.
@@ -11022,7 +11037,10 @@ export class SwitchboardServer {
    * session itself, a role the bot defines (or the front desk), or a session
    * it names (attached or away, by identity or name); a string says why not.
    */
-  #timerRoute(sessionId: string, route: TimerRouteSpec | undefined): TimerRoute | null | string {
+  #timerRoute(
+    sessionId: string | undefined,
+    route: TimerRouteSpec | undefined,
+  ): TimerRoute | null | string {
     if (route === undefined || route.kind === "self") {
       return null;
     }
@@ -11039,7 +11057,7 @@ export class SwitchboardServer {
     if (found.kind === "ambiguous") {
       return `more than one session is called ${JSON.stringify(route.to)}; name it by identity: ${describeCandidates(found.candidates)}`;
     }
-    if (this.#isSelf(sessionId, found.target)) {
+    if (sessionId !== undefined && this.#isSelf(sessionId, found.target)) {
       return null;
     }
     if (found.target.identity === undefined) {
@@ -11065,14 +11083,24 @@ export class SwitchboardServer {
    */
   fireTimer(timer: TimerRecord, fire: TimerFire): void | Promise<void> {
     const { spec } = timer;
-    if (spec.do !== undefined) {
-      return this.#doTimer(timer, fire, spec.do);
+    const by = spec.by;
+    if (spec.do !== undefined && by.kind === "session") {
+      return this.#doTimer(timer, fire, spec.do, by);
     }
     let route = spec.route;
-    const refused = route === undefined ? undefined : this.#timerRouteProblem(spec.by, route);
+    const refused = route === undefined ? undefined : this.#timerRouteProblem(by, route);
     if (refused !== undefined) {
       this.#log(`timer ${timer.id}: its route is refused now (${refused}); it goes to its setter`);
       route = undefined;
+    }
+    if (route === undefined && by.kind === "code") {
+      // A program's own timer: the program runs again, with no session.
+      const run = this.#options.runCodeTimer;
+      if (run === undefined) {
+        this.#log(`timer ${timer.id}: this switchboard runs no programs; dropped`);
+        return;
+      }
+      return run(timer, fire, refused);
     }
     const event: TimerEvent = {
       ...this.#timerEventOf(timer, fire),
@@ -11082,7 +11110,77 @@ export class SwitchboardServer {
       this.#deliverToRole(event, route.role);
       return;
     }
-    this.#deliverToIdentity(event, route?.kind === "session" ? route.identity : spec.by.identity);
+    if (route?.kind === "session") {
+      this.#deliverToIdentity(event, route.identity);
+      return;
+    }
+    if (by.kind === "session") {
+      this.#deliverToIdentity(event, by.identity);
+    }
+  }
+
+  /**
+   * A program's timers (the command SDK's `tc.timers`;
+   * docs/timers.md#timers-in-code): `op` set, list or cancel, its own only.
+   * Programs are the owner's code: a route may name any role the bot defines
+   * or any session it knows. Throws a TimerError saying why not.
+   */
+  codeTimer(setter: CodeTimerSetter, args: Record<string, unknown>): TimerOutcome {
+    const timers = this.#options.timers;
+    if (timers === undefined) {
+      throw new TimerError("this switchboard keeps no timers");
+    }
+    const own = setterKey(setter);
+    const label = setter.program === "command" ? `/${setter.name}` : `job ${setter.name}`;
+    switch (args.op) {
+      case "set": {
+        const { spec, data } = parseCodeTimerSpec(args.timer);
+        const route = this.#timerRoute(undefined, spec.route);
+        if (typeof route === "string") {
+          throw new TimerError(route);
+        }
+        const set = timers.set(setter, spec, route ?? undefined, undefined, data);
+        const view = timerView(set.timer);
+        return {
+          summary: `Timer set: ${describeTimer(view)}.${set.replaced === undefined ? "" : ` It replaced the timer of that name (${set.replaced.id}).`}`,
+          timer: view,
+          ...(set.replaced !== undefined && { replaced: timerView(set.replaced) }),
+        };
+      }
+      case "list": {
+        const list = timers.list(own).map(timerView);
+        return {
+          summary:
+            list.length === 0
+              ? `${label} has no timers.`
+              : list.map((view) => describeTimer(view)).join("\n"),
+          timers: list,
+        };
+      }
+      case "cancel": {
+        const action = parseTimerAction({
+          kind: "cancel",
+          id: args.id,
+          name: args.name,
+        }) as Extract<TimerAction, { kind: "cancel" }>;
+        const found =
+          action.id !== undefined
+            ? timers.get(action.id)
+            : timers.named(own, action.name as string);
+        if (found === undefined || found.setter !== own) {
+          throw new TimerError(
+            args.id !== undefined
+              ? `${label} has no timer ${String(args.id)}`
+              : `${label} has no timer called ${JSON.stringify(args.name)}`,
+          );
+        }
+        timers.cancel(found, label);
+        const view = timerView(found);
+        return { summary: `Cancelled: ${describeTimer(view)}.`, cancelled: view };
+      }
+      default:
+        throw new TimerError("op must be set, list or cancel");
+    }
   }
 
   /** A timer's event as it fired, routed nowhere yet. */
@@ -11093,7 +11191,7 @@ export class SwitchboardServer {
       id: timer.id,
       ...(timer.name !== undefined && { name: timer.name }),
       ...(spec.note !== undefined && { note: spec.note }),
-      setBy: { kind: "session", identity: spec.by.identity, name: spec.by.name },
+      setBy: setterRef(spec.by),
       setAt: timer.setAt,
       scheduledFor: fire.scheduledFor,
       firedAt: fire.firedAt,
@@ -11105,6 +11203,7 @@ export class SwitchboardServer {
           ...(fire.next !== undefined && { next: fire.next }),
         },
       }),
+      ...(spec.data !== undefined && { data: spec.data }),
     };
   }
 
@@ -11158,7 +11257,7 @@ export class SwitchboardServer {
    * Why an action timer's action is refused now, with its setter's rights
    * now (docs/timers.md#action-timers); undefined when it is not.
    */
-  #timerDoProblem(by: TimerSetter, action: TimerDo): string | undefined {
+  #timerDoProblem(by: SessionTimerSetter, action: TimerDo): string | undefined {
     if (action.kind !== "close-poll") {
       const problem = this.#timerChatProblem(
         action.kind,
@@ -11193,8 +11292,12 @@ export class SwitchboardServer {
    * still reports to the session that made it); refused or failed, the setter
    * gets the timer's event, saying what was not done and why.
    */
-  async #doTimer(timer: TimerRecord, fire: TimerFire, action: TimerDo): Promise<void> {
-    const by = timer.spec.by;
+  async #doTimer(
+    timer: TimerRecord,
+    fire: TimerFire,
+    action: TimerDo,
+    by: SessionTimerSetter,
+  ): Promise<void> {
     let failed = this.#timerDoProblem(by, action);
     if (failed === undefined) {
       try {
@@ -11261,7 +11364,7 @@ export class SwitchboardServer {
         return `the bot no longer defines role ${route.role}`;
       }
     }
-    if (by.sandbox === undefined) {
+    if (by.kind !== "session" || by.sandbox === undefined) {
       return undefined;
     }
     const profile = this.#options.sandboxes?.profiles.get(by.sandbox.profile);

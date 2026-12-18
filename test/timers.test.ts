@@ -7,9 +7,10 @@ import type { PollState } from "../src/shared/polls.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
 import type { TimerAction } from "../src/shared/timers.js";
-import { JobClock } from "../src/switchboard/jobs.js";
+import { JobClock, type TimerFire } from "../src/switchboard/jobs.js";
 import { type Messenger, SwitchboardServer } from "../src/switchboard/server.js";
 import { MessageStore } from "../src/switchboard/store.js";
+import type { CodeTimerSetter, TimerRecord } from "../src/switchboard/timer-store.js";
 import { Timers } from "../src/switchboard/timers.js";
 
 /**
@@ -55,6 +56,7 @@ describe("switchboard IPC: timers", () => {
   let allowed: Set<number>;
   let closed: string[];
   let unpinned: { chatId: number; messageId: number }[];
+  let codeRuns: { timer: TimerRecord; fire: TimerFire; refused?: string }[];
   const poll = (id: string) =>
     ({ id, question: "q", chatId: GROUP, messageId: 5, options: [] }) as never as PollState;
   let now: number;
@@ -120,6 +122,7 @@ describe("switchboard IPC: timers", () => {
     allowed = new Set([OWNER_CHAT, GROUP]);
     closed = [];
     unpinned = [];
+    codeRuns = [];
     wake = undefined;
     const events = new Logger({ level: "debug", sinks: [] }, "jobs");
     clock = new JobClock({
@@ -165,6 +168,9 @@ describe("switchboard IPC: timers", () => {
       },
       unpinMessage: async (chatId: number, messageId: number) => {
         unpinned.push({ chatId, messageId });
+      },
+      runCodeTimer: async (record, fire, refused) => {
+        codeRuns.push({ timer: record, fire, ...(refused !== undefined && { refused }) });
       },
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => allowed.has(chatId),
@@ -364,6 +370,96 @@ describe("switchboard IPC: timers", () => {
         do: { kind: "send", chatId: GROUP },
         failed: expect.stringContaining(`may not post in chat ${GROUP}`),
       });
+    });
+  });
+
+  describe("code timers", () => {
+    const remind: CodeTimerSetter = {
+      kind: "code",
+      program: "command",
+      name: "remind",
+      chatId: GROUP,
+    };
+    const digest: CodeTimerSetter = { kind: "code", program: "job", name: "digest", chatId: 42 };
+
+    it("runs the program that set it again, with the data it kept", async () => {
+      const set = server.codeTimer(remind, {
+        op: "set",
+        timer: { name: "later", in: "2h", data: { text: "water the plants" } },
+      });
+      expect(set.timer).toMatchObject({
+        name: "later",
+        route: "this program",
+        setBy: { kind: "code", program: "command", name: "remind" },
+        data: { text: "water the plants" },
+      });
+      advance(2 * 3_600_000);
+      await vi.waitFor(() => expect(codeRuns).toHaveLength(1));
+      expect(codeRuns[0]?.timer).toMatchObject({
+        name: "later",
+        setter: "code:command:remind",
+        spec: { by: remind, data: { text: "water the plants" } },
+      });
+      expect(codeRuns[0]?.fire).toMatchObject({ scheduledFor: NOON + 2 * 3_600_000, late: false });
+      expect(server.codeTimer(remind, { op: "list" }).timers).toEqual([]);
+    });
+
+    it("lists and cancels a program's own timers only", async () => {
+      server.codeTimer(remind, { op: "set", timer: { name: "a", in: "1h" } });
+      const theirs = server.codeTimer(digest, {
+        op: "set",
+        timer: { name: "a", cron: "0 9 * * *" },
+      });
+      expect(server.codeTimer(remind, { op: "list" }).timers?.map((view) => view.name)).toEqual([
+        "a",
+      ]);
+      expect(() => server.codeTimer(remind, { op: "cancel", id: theirs.timer?.id })).toThrow(
+        `/remind has no timer ${theirs.timer?.id}`,
+      );
+      expect(server.codeTimer(digest, { op: "cancel", name: "a" }).summary).toContain(
+        "Cancelled: a",
+      );
+      expect(() => server.codeTimer(digest, { op: "list" })).not.toThrow();
+      expect(server.codeTimer(digest, { op: "list" }).summary).toBe("job digest has no timers.");
+      // The owner's sessions see a program's timers with the rest.
+      await attach("a", "quiz");
+      const all = await timer("a", { kind: "list", all: true });
+      expect(all.timer?.summary).toContain("set by /remind");
+    });
+
+    it("hands a routed one to a session, naming the program, with its data", async () => {
+      const a = await attach("a", "quiz");
+      server.codeTimer(digest, {
+        op: "set",
+        timer: { in: "1m", note: "summarise", route: "quiz", data: { day: 3 } },
+      });
+      advance(60_000);
+      await vi.waitFor(() => expect(fired(a)).toHaveLength(1));
+      expect(fired(a)[0]).toMatchObject({
+        note: "summarise",
+        setBy: { kind: "code", program: "job", name: "digest" },
+        data: { day: 3 },
+      });
+      expect(codeRuns).toEqual([]);
+    });
+
+    it("refuses an action, a route it can't resolve, and data too large", () => {
+      expect(() =>
+        server.codeTimer(remind, {
+          op: "set",
+          timer: { in: "1m", do: { kind: "unpin", messageId: 3 } },
+        }),
+      ).toThrow("takes no action");
+      expect(() =>
+        server.codeTimer(remind, { op: "set", timer: { in: "1m", route: "nobody" } }),
+      ).toThrow("no session");
+      expect(() =>
+        server.codeTimer(remind, {
+          op: "set",
+          timer: { in: "1m", data: "x".repeat(20_000) },
+        }),
+      ).toThrow("at most 16384 bytes");
+      expect(() => server.codeTimer(remind, { op: "pause" })).toThrow("op must be");
     });
   });
 });

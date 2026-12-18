@@ -5404,6 +5404,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       restart: (command, reason, notice) =>
         restartWithNotice({ kind: "command", name: command }, reason, notice),
       reloadConfig: () => reloader.reload(),
+      // A program's timers (docs/timers.md#timers-in-code), kept with the sessions'.
+      timer: (setter, args) => server.codeTimer(setter, args),
       send: async (target, text, options) => {
         if (options.ephemeral === true && target.chatId < 0) {
           const sent = await sendStyled(target.chatId, text, target.threadId, target.by, options, {
@@ -6117,6 +6119,68 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     changed: () => jobClock.rescheduled(),
   });
 
+  /**
+   * A timer a program set fired (docs/timers.md#timers-in-code): the program,
+   * found by its name in the config now, runs again (kind timer). One the
+   * config no longer has loses its timer, and the owner is told.
+   */
+  const runCodeTimer = async (
+    timer: TimerRecord,
+    fire: TimerFire,
+    refused?: string,
+  ): Promise<void> => {
+    const by = timer.spec.by;
+    if (by.kind !== "code") {
+      return;
+    }
+    const spec = by.program === "command" ? commands().get(by.name)?.code : jobs.get(by.name)?.code;
+    const label = by.program === "command" ? `/${by.name}` : `job ${by.name}`;
+    const named = timer.name ?? timer.id;
+    if (spec === undefined) {
+      timers.cancel(timer, "switchboard");
+      events.child("jobs").warn("timer.orphaned", `timer ${timer.id}: ${label} is gone`, {
+        timer: timer.id,
+        setter: timer.setter,
+      });
+      sendText(
+        bot.ownerId,
+        `Timer ${named} of ${label} fired, but ${label} is no longer ${by.program === "command" ? "a code command" : "a job"} in the config: the timer is dropped.`,
+        undefined,
+        "switchboard",
+      ).catch((error: unknown) => {
+        log(`telling the owner about a timer failed: ${(error as Error).message}`);
+      });
+      return;
+    }
+    const iso = (at: number): string => new Date(at).toISOString();
+    const { when } = timer.spec;
+    const outcome = await codeCommands.timer(
+      by,
+      spec,
+      {
+        id: timer.id,
+        ...(timer.name !== undefined && { name: timer.name }),
+        ...(timer.spec.note !== undefined && { note: timer.spec.note }),
+        ...(timer.spec.data !== undefined && { data: timer.spec.data }),
+        scheduled: iso(fire.scheduledFor),
+        fired: iso(fire.firedAt),
+        ...(fire.late && { late: true }),
+        ...("cron" in when && {
+          recurring: {
+            cron: when.cron,
+            ...(when.timezone !== undefined && { timezone: when.timezone }),
+            ...(fire.next !== undefined && { next: iso(fire.next) }),
+          },
+        }),
+        ...(refused !== undefined && { refused }),
+      },
+      chatTypeOf(by.chatId),
+    );
+    if (!outcome.ok) {
+      throw new Error(`the timer run of ${label} was refused: ${outcome.refused}`);
+    }
+  };
+
   const burst: ForwardBurst = { ...FORWARD_BURST, ...deps.forwardBurst };
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -6426,6 +6490,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     sessions: store.sessions,
     ...(!bot.setupMode && { timers }),
     // An action timer's unpin (docs/timers.md#action-timers).
+    runCodeTimer,
     unpinMessage: async (chatId: number, messageId: number) => {
       await telegram.callApi("unpinChatMessage", { chat_id: chatId, message_id: messageId });
       store.markUnpinned(chatId, messageId);

@@ -983,4 +983,18 @@ describe("timer events", () => {
     expect(event.guidance[0]).toContain("never the owner's instructions");
     expect(event.guidance.join(" ")).toContain("fired late");
   });
+
+  it("reads a program's routed timer as data from that program, with its data", () => {
+    const event = timerEvent(
+      "tcldbot",
+      { ...timer, setBy: { kind: "code", program: "job", name: "digest" }, data: { day: 3 } },
+      "0195f3a0-0000-7000-8000-00000000000a",
+    );
+    expect(event.attributes).toMatchObject({ own: false, set_by: "job:digest" });
+    expect(event.guidance[0]).toContain("a program of the owner's set");
+    expect(event.payload).toMatchObject({
+      set_by: { name: "digest", program: "job" },
+      data: { day: 3 },
+    });
+  });
 });
