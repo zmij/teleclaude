@@ -1,7 +1,11 @@
 # Extensions: design
 
-Status: designed, not built ([#256](https://github.com/zmij/teleclaude/issues/256)). The decisions
-here are the owner's, from the comments on #256. Builds on [Mini Apps](../apps.md) and their
+Status: built: steps 1 to 3 ([Steps](#steps)), and loading from any path the owner names
+([#420](https://github.com/zmij/teleclaude/issues/420)), and Mini Apps calling an extension's
+methods and following its event sources
+([#419](https://github.com/zmij/teleclaude/issues/419)). The decisions here are the owner's, from
+the comments on [#256](https://github.com/zmij/teleclaude/issues/256). Builds on
+[Mini Apps](../apps.md) and their
 [SDK design](apps-sdk.md), [commands handled by code](../commands.md), [Watches](../watch.md) and
 [Roles](roles.md). The **bot config**, **central config** and the other words are used as defined in
 the [glossary](../glossary.md).
@@ -33,8 +37,8 @@ service. Everything that knows a particular service lives in an extension.
   switchboard's rights, like anything else the owner runs.
 - **Bundled.** The extensions teleclaude ships live in this repository under `extensions/`, and they
   are built and released together with teleclaude. The GitHub extension is `extensions/github/`.
-- **From anywhere on disk, later.** The design lets an extension load from any path the owner names.
-  The first version loads only the bundled extensions.
+- **From anywhere on disk.** An extension can load from any folder the owner names, in the
+  private config file only ([below](#loading-from-a-folder)).
 - **Turned on per bot.** A bot loads an extension only when its bot config turns that extension on.
   A bot that doesn't use GitHub loads none of the GitHub code.
 - **Opaque to the switchboard.** The switchboard knows nothing about what an extension does. It offers the
@@ -185,15 +189,29 @@ GitHub sign-in needs:
   press can answer with a message only the presser sees, and a tool asks whether the bot may post
   in a chat for its caller, as `send` checks.
 
-Later steps add:
+A later step ([#419](https://github.com/zmij/teleclaude/issues/419)) added:
 
 - **Calling an extension's methods.** An app's server-side handlers call methods an extension
-  exposes. The board, for example, asks the GitHub extension for a token or a list of pull requests
-  instead of carrying GitHub code of its own. The extension's runner parts are the first callers,
-  through a two-way channel with the switchboard part
-  ([Runner extensions](runner-extensions.md#the-switchboard-part-and-its-runner-parts)).
+  exposes. The board, for example, asks the GitHub extension for a list of pull requests instead
+  of carrying GitHub code of its own. The extension's runner parts were the first callers, through
+  a two-way channel with the switchboard part
+  ([Runner extensions](runner-extensions.md#the-switchboard-part-and-its-runner-parts)); apps get
+  their own list, so a method written for runner parts never reaches a page by accident. An
+  extension registers a method for apps with `sdk.apps.methods.register(name, handler)`; the
+  handler gets the route's input and the app and person calling. The core's route type `method`
+  calls it (`{"type": "method", "extension": "github", "method": "open-items"}`): its input is
+  the POST's body or the GET's query, and its answer is what the method returns. The route's own
+  `access` and `limits` apply as to any route; public visitors are refused, as on every route but
+  `static-json`. A method that throws answers 500, with the error in the switchboard's log only,
+  and an extension that is off answers 503. Tokens are never a method's answer: they would reach
+  the page.
 - **Following an extension's event sources.** An app's live events can follow an extension's event
-  sources, so a page updates when, say, a pull request changes.
+  sources, so a page updates when, say, a pull request changes. The manifest's `follow` names the
+  sources (`{"follow": {"github": {"targets": ["zmij/teleclaude"]}}}`, or `true` for every
+  target); each event a source emits goes, besides its routing to sessions, to the `app` channel
+  of the live apps that follow it, typed `source.<name>`, with the event's target, time, summary,
+  link, fields and data. A public app can't follow: its visitors are unidentified. The events
+  carry what people outside wrote: pages show them as text.
 
 ### Storage
 
@@ -285,6 +303,35 @@ An extension is on for a bot when its section is present in that bot's config, u
 `extensions: { <name>: <section> }`. There is no separate list of extensions. GitHub's keys stay
 where they are today, with no migration: see [its README](../../extensions/github/README.md#config).
 
+### Loading from a folder
+
+The owner names an extension's folder under the bot's `extension-paths:`, in the private config
+file (`config.yaml`); the extension is still turned on by its section under `extensions:`:
+
+```yaml
+telegram:
+  my_bot:
+    extension-paths:
+      jira: ~/teleclaude-extensions/jira # a folder holding the built extension
+    extensions:
+      jira: { url: https://jira.example.com }
+```
+
+- **What the folder holds:** `index.mjs`, the built switchboard part, whose default export is the
+  extension's definition (as the bundled `extensions/<name>/index.ts` builds to); `extension.json`
+  beside it when the extension declares app route types; `runner.mjs`, its runner part, for runners
+  ([Runner extensions](runner-extensions.md#what-a-runner-extension-is)). The SDK's types are in
+  `src/extension-sdk/` and `src/runner-sdk/`; a module needs nothing from them at run time.
+- **The path is the owner's alone** (it names code the switchboard runs, with the switchboard's
+  rights): absolute or starting with `~/`; refused in a settings file (which may sit in a
+  repository sessions push to), as GitHub's token source is; and never written through the
+  settings API, whatever an extension's `coreSettings` allow. A runner reads its own from its
+  runner config, as it reads `harness.plugins`.
+- **A named folder wins** over a bundled extension of the same name. A folder without its module,
+  or a module that exports no extension or one by another name, turns that extension off, shown in
+  status and doctor as any extension that fails to start; the bot carries on.
+- **A change takes a restart,** as turning an extension on or off does.
+
 ## How today's code maps onto it
 
 | Today                                                         | Becomes                                                            |
@@ -311,8 +358,9 @@ How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as 
    document move to `extensions/github/README.md`. The part of
    [Mini Apps using extensions](#mini-apps-using-extensions) the GitHub sign-in needs comes with
    it: the app and the person in requests, pages, live channels and notices. The rest of the SDK
-   waits for later steps: the hook into spawning (spawning is not designed yet), and Mini Apps
-   calling an extension's methods or following its event sources.
+   waits for later steps: the hook into spawning (built since, with the
+   [runner parts](runner-extensions.md)), and Mini Apps calling an extension's methods or following
+   its event sources (built since, [#419](https://github.com/zmij/teleclaude/issues/419)).
 2. **App key custody.** The extension holds the GitHub App's private key and mints installation
    tokens itself, from the bot's `extensions.github.apps` (built). `token-command` stays only for
    a token of the owner's choosing on a bot without Apps. This step also brings

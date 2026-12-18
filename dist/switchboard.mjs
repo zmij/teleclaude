@@ -1221,8 +1221,8 @@ var require_stringifyString = __commonJS({
             case "u":
               {
                 str += json2.slice(start, i);
-                const code3 = json2.substr(i + 2, 4);
-                switch (code3) {
+                const code4 = json2.substr(i + 2, 4);
+                switch (code4) {
                   case "0000":
                     str += "\\0";
                     break;
@@ -1248,8 +1248,8 @@ var require_stringifyString = __commonJS({
                     str += "\\P";
                     break;
                   default:
-                    if (code3.substr(0, 2) === "00")
-                      str += "\\x" + code3.substr(2);
+                    if (code4.substr(0, 2) === "00")
+                      str += "\\x" + code4.substr(2);
                     else
                       str += json2.substr(i, 6);
                 }
@@ -3810,10 +3810,10 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLError");
       }
-      constructor(name, pos, code3, message) {
+      constructor(name, pos, code4, message) {
         super();
         this.name = name;
-        this.code = code3;
+        this.code = code4;
         this.message = message;
         this.pos = pos;
       }
@@ -3822,16 +3822,16 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLParseError");
       }
-      constructor(pos, code3, message) {
-        super("YAMLParseError", pos, code3, message);
+      constructor(pos, code4, message) {
+        super("YAMLParseError", pos, code4, message);
       }
     };
     var YAMLWarning = class extends YAMLError {
       static {
         __name(this, "YAMLWarning");
       }
-      constructor(pos, code3, message) {
-        super("YAMLWarning", pos, code3, message);
+      constructor(pos, code4, message) {
+        super("YAMLWarning", pos, code4, message);
       }
     };
     var prettifyError = /* @__PURE__ */ __name((src, lc) => (error2) => {
@@ -4753,7 +4753,7 @@ var require_resolve_flow_scalar = __commonJS({
       const { offset, type, source, end } = scalar;
       let _type;
       let value;
-      const _onError = /* @__PURE__ */ __name((rel, code3, msg) => onError(offset + rel, code3, msg), "_onError");
+      const _onError = /* @__PURE__ */ __name((rel, code4, msg) => onError(offset + rel, code4, msg), "_onError");
       switch (type) {
         case "scalar":
           _type = Scalar.Scalar.PLAIN;
@@ -4957,9 +4957,9 @@ var require_resolve_flow_scalar = __commonJS({
     function parseCharCode(source, offset, length, onError) {
       const cc = source.substr(offset, length);
       const ok = cc.length === length && /^[0-9a-fA-F]+$/.test(cc);
-      const code3 = ok ? parseInt(cc, 16) : NaN;
+      const code4 = ok ? parseInt(cc, 16) : NaN;
       try {
-        return String.fromCodePoint(code3);
+        return String.fromCodePoint(code4);
       } catch {
         const raw = source.substr(offset - 2, length + 2);
         onError(offset - 2, "BAD_DQ_ESCAPE", `Invalid escape sequence ${raw}`);
@@ -5295,12 +5295,12 @@ var require_composer = __commonJS({
         this.prelude = [];
         this.errors = [];
         this.warnings = [];
-        this.onError = (source, code3, message, warning) => {
+        this.onError = (source, code4, message, warning) => {
           const pos = getErrorPos(source);
           if (warning)
-            this.warnings.push(new errors.YAMLWarning(pos, code3, message));
+            this.warnings.push(new errors.YAMLWarning(pos, code4, message));
           else
-            this.errors.push(new errors.YAMLParseError(pos, code3, message));
+            this.errors.push(new errors.YAMLParseError(pos, code4, message));
         };
         this.directives = new directives.Directives({ version: options.version || "1.2" });
         this.options = options;
@@ -5462,12 +5462,12 @@ var require_cst_scalar = __commonJS({
     var stringifyString = require_stringifyString();
     function resolveAsScalar(token, strict = true, onError) {
       if (token) {
-        const _onError = /* @__PURE__ */ __name((pos, code3, message) => {
+        const _onError = /* @__PURE__ */ __name((pos, code4, message) => {
           const offset = typeof pos === "number" ? pos : Array.isArray(pos) ? pos[0] : pos.offset;
           if (onError)
-            onError(offset, code3, message);
+            onError(offset, code4, message);
           else
-            throw new errors.YAMLParseError([offset, offset + 1], code3, message);
+            throw new errors.YAMLParseError([offset, offset + 1], code4, message);
         }, "_onError");
         switch (token.type) {
           case "scalar":
@@ -5496,10 +5496,10 @@ var require_cst_scalar = __commonJS({
         case "|":
         case ">": {
           const he = source.indexOf("\n");
-          const head3 = source.substring(0, he);
+          const head4 = source.substring(0, he);
           const body = source.substring(he + 1) + "\n";
           const props = [
-            { type: "block-scalar-header", offset, indent, source: head3 }
+            { type: "block-scalar-header", offset, indent, source: head4 }
           ];
           if (!addEndtoBlockProps(props, end))
             props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -5561,19 +5561,19 @@ var require_cst_scalar = __commonJS({
     __name(setScalarValue, "setScalarValue");
     function setBlockScalarValue(token, source) {
       const he = source.indexOf("\n");
-      const head3 = source.substring(0, he);
+      const head4 = source.substring(0, he);
       const body = source.substring(he + 1) + "\n";
       if (token.type === "block-scalar") {
         const header = token.props[0];
         if (header.type !== "block-scalar-header")
           throw new Error("Invalid block scalar header");
-        header.source = head3;
+        header.source = head4;
         token.source = body;
       } else {
         const { offset } = token;
         const indent = "indent" in token ? token.indent : -1;
         const props = [
-          { type: "block-scalar-header", offset, indent, source: head3 }
+          { type: "block-scalar-header", offset, indent, source: head4 }
         ];
         if (!addEndtoBlockProps(props, "end" in token ? token.end : void 0))
           props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -16121,8 +16121,8 @@ var require_lib2 = __commonJS({
       }
     }
     __name(destroyStream, "destroyStream");
-    fetch2.isRedirect = function(code3) {
-      return code3 === 301 || code3 === 302 || code3 === 303 || code3 === 307 || code3 === 308;
+    fetch2.isRedirect = function(code4) {
+      return code4 === 301 || code4 === 302 || code4 === 303 || code4 === 307 || code4 === 308;
     };
     fetch2.Promise = global.Promise;
     module.exports = exports = fetch2;
@@ -20136,14 +20136,14 @@ var require_bot = __commonJS({
       const INITIAL_DELAY = 50;
       let lastDelay = INITIAL_DELAY;
       async function handleError(error2) {
-        let delay2 = false;
+        let delay3 = false;
         let strategy = "rethrow";
         if (error2 instanceof error_js_1.HttpError) {
-          delay2 = true;
+          delay3 = true;
           strategy = "retry";
         } else if (error2 instanceof error_js_1.GrammyError) {
           if (error2.error_code >= 500) {
-            delay2 = true;
+            delay3 = true;
             strategy = "retry";
           } else if (error2.error_code === 429) {
             const retryAfterSeconds = error2.parameters.retry_after;
@@ -20151,12 +20151,12 @@ var require_bot = __commonJS({
               await sleep(1e3 * retryAfterSeconds, signal);
               lastDelay = INITIAL_DELAY;
             } else {
-              delay2 = true;
+              delay3 = true;
             }
             strategy = "retry";
           }
         }
-        if (delay2) {
+        if (delay3) {
           if (lastDelay !== INITIAL_DELAY) {
             await sleep(lastDelay, signal);
           }
@@ -23986,36 +23986,36 @@ var require_decoder = __commonJS({
       }
       __name(constructor, "constructor");
       function buildHuffmanTable(codeLengths, values2) {
-        var k = 0, code3 = [], i, j, length = 16;
+        var k = 0, code4 = [], i, j, length = 16;
         while (length > 0 && !codeLengths[length - 1])
           length--;
-        code3.push({ children: [], index: 0 });
-        var p = code3[0], q;
+        code4.push({ children: [], index: 0 });
+        var p = code4[0], q;
         for (i = 0; i < length; i++) {
           for (j = 0; j < codeLengths[i]; j++) {
-            p = code3.pop();
+            p = code4.pop();
             p.children[p.index] = values2[k];
             while (p.index > 0) {
-              if (code3.length === 0)
+              if (code4.length === 0)
                 throw new Error("Could not recreate Huffman Table");
-              p = code3.pop();
+              p = code4.pop();
             }
             p.index++;
-            code3.push(p);
-            while (code3.length <= i) {
-              code3.push(q = { children: [], index: 0 });
+            code4.push(p);
+            while (code4.length <= i) {
+              code4.push(q = { children: [], index: 0 });
               p.children[p.index] = q.children;
               p = q;
             }
             k++;
           }
           if (i + 1 < length) {
-            code3.push(q = { children: [], index: 0 });
+            code4.push(q = { children: [], index: 0 });
             p.children[p.index] = q.children;
             p = q;
           }
         }
-        return code3[0].children;
+        return code4[0].children;
       }
       __name(buildHuffmanTable, "buildHuffmanTable");
       function decodeScan(data, offset, frame2, components, resetInterval, spectralStart, spectralEnd, successivePrev, successive, opts) {
@@ -25059,7 +25059,7 @@ var ROLE_DISPATCHES = [
 var ROLE_OFFLINES = ["hold", "front-desk"];
 var PICK_DEADLINE_MS = 1e4;
 var PICK_TRIAGE_DEADLINE_MS = 3e4;
-var ROLE_RESPONSES = ["each", "collect"];
+var ROLE_RESPONSES = ["each", "collect", "one"];
 var FRONT_DESK_INSTRUCTIONS = "You hold the front desk: whatever no rule routes to a particular session comes to you (General and Status in the owner's private chat, other people's private chats, unaddressed work). Answer what you can yourself. When another attached session is meant for the work (its role or its topic fits better), say so and pass it on with session_send rather than doing that session's job. Keep the owner informed of anything you could not handle.";
 function guidanceFor(held, roles2, read) {
   const problems = [];
@@ -25793,7 +25793,8 @@ var MANIFEST_KEYS = [
   "isolation",
   "storage",
   "storage-bytes",
-  "routes"
+  "routes",
+  "follow"
 ];
 function parseAppSpec(manifest, overrides, options) {
   const errors = [];
@@ -25881,6 +25882,10 @@ function parseAppSpec(manifest, overrides, options) {
     }
   }
   const routes = parseRoutes(map2.routes, storage, errors, options.routeTypes);
+  const follow = parseFollow(map2.follow, errors);
+  if (access2 === "public" && follow !== void 0) {
+    errors.push("a public app can't follow event sources: visitors are unidentified");
+  }
   if (access2 === "public") {
     const needy = Object.entries(routes).filter(([, route2]) => route2.handler.type !== "static-json" || route2.method !== "GET").map(([name]) => name);
     if (Object.keys(storage).length > 0) {
@@ -25906,10 +25911,62 @@ function parseAppSpec(manifest, overrides, options) {
     isolation,
     routes,
     storage,
-    ...storageBytes !== void 0 && { storageBytes }
+    ...storageBytes !== void 0 && { storageBytes },
+    ...follow !== void 0 && { follow }
   };
 }
 __name(parseAppSpec, "parseAppSpec");
+var SOURCE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+function parseFollow(value, errors) {
+  if (value === void 0) {
+    return void 0;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    errors.push("follow must be an object of event sources");
+    return void 0;
+  }
+  const out = {};
+  for (const [source, entry] of Object.entries(value)) {
+    const at = `follow.${source}`;
+    if (!SOURCE_NAME.test(source)) {
+      errors.push(`${at}: not an event source's name (a-z, 0-9 and -)`);
+      continue;
+    }
+    if (entry === true) {
+      out[source] = {};
+      continue;
+    }
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      errors.push(`${at} must be true or {"targets": [...]}`);
+      continue;
+    }
+    const map2 = entry;
+    const unknown = Object.keys(map2).filter((key) => key !== "targets");
+    if (unknown.length > 0) {
+      errors.push(`${at}: unknown ${unknown.join(", ")} (targets)`);
+    }
+    const targets = map2.targets;
+    if (targets === void 0) {
+      out[source] = {};
+      continue;
+    }
+    if (!Array.isArray(targets) || targets.length === 0 || !targets.every((target) => typeof target === "string" && target.trim() !== "")) {
+      errors.push(`${at}.targets must be a list of the source's targets (such as owner/repo)`);
+      continue;
+    }
+    out[source] = { targets: targets.map((target) => target.trim()) };
+  }
+  return Object.keys(out).length === 0 ? void 0 : out;
+}
+__name(parseFollow, "parseFollow");
+function followsTarget(spec, source, target) {
+  const follow = spec.follow?.[source];
+  if (follow === void 0) {
+    return false;
+  }
+  return follow.targets === void 0 || follow.targets.some((given) => given.toLowerCase() === target.toLowerCase());
+}
+__name(followsTarget, "followsTarget");
 var NAMESPACE_KEYS = ["scope", "read", "write", "max-keys", "max-value", "notify"];
 function parseStorage(value, errors) {
   const out = {};
@@ -27215,12 +27272,12 @@ function parseAttributes(source) {
 __name(parseAttributes, "parseAttributes");
 function decodeRef(ref) {
   if (ref.startsWith("#x") || ref.startsWith("#X")) {
-    const code3 = Number.parseInt(ref.slice(2), 16);
-    return Number.isFinite(code3) && code3 > 0 && code3 <= 1114111 ? String.fromCodePoint(code3) : void 0;
+    const code4 = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code4) && code4 > 0 && code4 <= 1114111 ? String.fromCodePoint(code4) : void 0;
   }
   if (ref.startsWith("#")) {
-    const code3 = Number.parseInt(ref.slice(1), 10);
-    return Number.isFinite(code3) && code3 > 0 && code3 <= 1114111 ? String.fromCodePoint(code3) : void 0;
+    const code4 = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code4) && code4 > 0 && code4 <= 1114111 ? String.fromCodePoint(code4) : void 0;
   }
   return NAMED_REFS[ref];
 }
@@ -27240,8 +27297,8 @@ function splitRanges(text8, max) {
     }
     if (cut < max / 2) {
       cut = max;
-      const code3 = text8.charCodeAt(start + cut - 1);
-      if (code3 >= 55296 && code3 <= 56319) {
+      const code4 = text8.charCodeAt(start + cut - 1);
+      if (code4 >= 55296 && code4 <= 56319) {
         cut--;
       }
     }
@@ -27360,11 +27417,10 @@ function parseInlineConfig(value, where, options = {}) {
   const groupUsers = flag(map2["group-users"], `${where}.group-users`);
   const menu = flag(map2.menu, `${where}.menu`);
   const cacheMs = map2.cache === void 0 ? DEFAULT_INLINE_CACHE_MS : parseCache(map2.cache, `${where}.cache`);
-  if (map2.discovery !== void 0 && map2.discovery !== "keywords") {
-    throw new Error(
-      map2.discovery === "triage" ? `${where}.discovery: triage is not supported yet; keywords is the only discovery for now` : `${where}.discovery must be keywords`
-    );
+  if (map2.discovery !== void 0 && map2.discovery !== "keywords" && map2.discovery !== "triage") {
+    throw new Error(`${where}.discovery must be keywords or triage`);
   }
+  const discovery = map2.discovery === "triage" ? "triage" : "keywords";
   const handlers = /* @__PURE__ */ new Map();
   if (map2.handlers !== void 0 && map2.handlers !== null) {
     for (const [keyword, raw] of Object.entries(expectMap(map2.handlers, `${where}.handlers`))) {
@@ -27402,6 +27458,7 @@ function parseInlineConfig(value, where, options = {}) {
     groupUsers,
     cacheMs,
     menu,
+    discovery,
     handlers,
     ...typeof fallback === "string" && fallback !== "none" && { default: fallback },
     stickerStash
@@ -30010,6 +30067,7 @@ function parseConfigBody(text8, source, managed, options) {
             "instructions",
             "instructions-file",
             "extensions",
+            "extension-paths",
             "facts"
           ],
           where
@@ -30023,6 +30081,12 @@ function parseConfigBody(text8, source, managed, options) {
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
         const apps2 = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps2(bot.apps, `${where}.apps`, baseOf("apps"));
         const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
+        if (settings.keys.has("extension-paths")) {
+          throw new ConfigError(
+            `${where}.extension-paths may not be in a settings file; keep it in the private config file`
+          );
+        }
+        const extensionPaths = bot["extension-paths"] === void 0 || bot["extension-paths"] === null ? void 0 : parseExtensionPaths(bot["extension-paths"], `${where}.extension-paths`);
         const githubAccess = githubAccessOf(bot.github, extensions, where);
         for (const repoWatch of (watch?.github?.repos ?? []).flatMap((entry) => [
           entry,
@@ -30225,6 +30289,7 @@ function parseConfigBody(text8, source, managed, options) {
             const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
             return all === void 0 ? {} : { extensions: all };
           })(),
+          ...extensionPaths !== void 0 && { extensionPaths },
           ...inline2 !== void 0 && { inline: inline2 },
           ...jobs !== void 0 && { jobs },
           ...share !== void 0 && { share },
@@ -30327,13 +30392,13 @@ function parseCommandEntries(value, where, options = {}) {
       ],
       at
     );
-    const code3 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
-    if (code3 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
+    const code4 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
+    if (code4 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
       throw new ConfigError(
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code3 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
+    if (code4 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
       throw new ConfigError(
         `${at}: access, limits, inline and dialog are for commands with a handler`
       );
@@ -30351,7 +30416,7 @@ function parseCommandEntries(value, where, options = {}) {
       if (map2.response !== void 0 || map2.photo !== void 0 || name === "start") {
         throw new ConfigError(`${at}: a command that opens an app has no response or photo`);
       }
-      if (code3 !== void 0) {
+      if (code4 !== void 0) {
         throw new ConfigError(`${at}: a command either opens an app or has a handler`);
       }
     }
@@ -30374,7 +30439,7 @@ function parseCommandEntries(value, where, options = {}) {
       ...photo !== void 0 && { photo },
       ...map2.ephemeral === true && { ephemeral: true },
       ...typeof map2.app === "string" && { app: map2.app },
-      ...code3 !== void 0 && { code: code3 },
+      ...code4 !== void 0 && { code: code4 },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
       ...session !== void 0 && { session },
       ...role !== void 0 && { role }
@@ -30527,12 +30592,12 @@ function parseJobs(value, where, baseDir) {
     if (map2.limits !== void 0 && expectMap2(map2.limits, `${at}.limits`).rate !== void 0) {
       throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
     }
-    const code3 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
+    const code4 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
     jobs.set(name, {
       schedule,
       ...chat !== void 0 && { chatId: chat },
       ...thread !== void 0 && { threadId: thread },
-      code: { ...code3, access: "owner" }
+      code: { ...code4, access: "owner" }
     });
   }
   return jobs;
@@ -30971,6 +31036,20 @@ function withGithubSection(extensions, watch, webhooks, github, where) {
   ];
 }
 __name(withGithubSection, "withGithubSection");
+function parseExtensionPaths(value, where) {
+  const map2 = expectMap2(value, where);
+  const paths = /* @__PURE__ */ new Map();
+  for (const [name, entry] of Object.entries(map2)) {
+    if (!EXTENSION_SECTION_NAME.test(name)) {
+      throw new ConfigError(
+        `${where}: ${name} is not an extension name (a-z, 0-9 and -, starting with a letter)`
+      );
+    }
+    paths.set(name, resolvePath(entry, `${where}.${name}`, void 0));
+  }
+  return paths;
+}
+__name(parseExtensionPaths, "parseExtensionPaths");
 function parseExtensionSections(value, where, baseDir) {
   const map2 = expectMap2(value, where);
   const sections = [];
@@ -32526,6 +32605,7 @@ function parseRoles(value, where, baseDir) {
         "require",
         "prefer",
         "response",
+        "claim-expiry",
         "settings",
         "github-app",
         "instructions-from"
@@ -32540,14 +32620,14 @@ function parseRoles(value, where, baseDir) {
       throw new ConfigError(`${at}: dispatch must be one of ${ROLE_DISPATCHES.join(", ")}`);
     }
     const response = fields.response;
-    if (response === "one") {
-      throw new ConfigError(
-        `${at}: response: one is not built yet (${ROLE_RESPONSES.join(" or ")})`
-      );
-    }
     if (response !== void 0 && response !== null && (typeof response !== "string" || !ROLE_RESPONSES.includes(response))) {
-      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(" or ")}`);
+      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(", ")}`);
     }
+    const claimExpiryValue = fields["claim-expiry"];
+    if (claimExpiryValue !== void 0 && claimExpiryValue !== null && response !== "one") {
+      throw new ConfigError(`${at}.claim-expiry: only a role with response: one has one`);
+    }
+    const claimExpiry = claimExpiryValue === void 0 || claimExpiryValue === null ? void 0 : parseShortDuration(claimExpiryValue, `${at}.claim-expiry`);
     const offline = fields.offline;
     if (offline !== void 0 && (typeof offline !== "string" || !ROLE_OFFLINES.includes(offline))) {
       throw new ConfigError(`${at}: offline must be ${ROLE_OFFLINES.join(" or ")}`);
@@ -32590,6 +32670,8 @@ function parseRoles(value, where, baseDir) {
       ...require2 !== void 0 && { require: require2 },
       ...prefer !== void 0 && { prefer },
       ...response === "collect" && { response: "collect" },
+      ...response === "one" && { response: "one" },
+      ...claimExpiry !== void 0 && { claimExpiry },
       ...offline !== void 0 && { offline },
       ...pick2 !== void 0 && { pick: pick2 },
       ...instructions !== void 0 && { instructions },
@@ -32750,14 +32832,14 @@ function parseRolePick(value, where, baseDir) {
     if (limits !== void 0 && expectMap2(limits, `${where}.limits`).rate !== void 0) {
       throw new ConfigError(`${where}.limits.rate: a pick runs for each piece of work; no rate`);
     }
-    const code3 = parseCodeCommand({ handler, limits }, where, baseDir);
+    const code4 = parseCodeCommand({ handler, limits }, where, baseDir);
     const timeout = limits !== void 0 && expectMap2(limits, `${where}.limits`).timeout !== void 0;
     return {
       route: "deterministic",
       handler: {
-        ...code3,
+        ...code4,
         access: "owner",
-        limits: { ...code3.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
+        limits: { ...code4.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
       }
     };
   }
@@ -33733,9 +33815,9 @@ var ChannelError = class extends Error {
     __name(this, "ChannelError");
   }
   code;
-  constructor(code3, message) {
+  constructor(code4, message) {
     super(message);
-    this.code = code3;
+    this.code = code4;
   }
 };
 function jsonLength(value) {
@@ -34556,6 +34638,7 @@ var SPAWN_EXTENDED_PROTOCOL = 2;
 var SPAWN_QUERY_PROTOCOL = 3;
 var SPAWN_RESUME_PROTOCOL = 4;
 var SPAWN_CONTROL_PROTOCOL = 5;
+var SPAWN_CLEAN_PROTOCOL = 6;
 var SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -34987,6 +35070,33 @@ function parseSpawnEntries(value) {
   });
 }
 __name(parseSpawnEntries, "parseSpawnEntries");
+var LEFTOVER_STATES = ["empty", "clean", "dirty", "bare", "missing", "unknown"];
+function parseLeftovers(value) {
+  const answer2 = record2(value, "the leftovers");
+  if (!Array.isArray(answer2.folders)) {
+    throw new Error("folders must be a list");
+  }
+  return answer2.folders.map((item) => {
+    const entry = record2(item, "folders[]");
+    if (!LEFTOVER_STATES.includes(entry.state)) {
+      throw new Error(`folders[].state must be one of ${LEFTOVER_STATES.join(", ")}`);
+    }
+    const label = text5(entry.label, "folders[].label", MAX_CHOICE_TEXT, true);
+    const why = text5(entry.why, "folders[].why", MAX_CHOICE_TEXT, true);
+    const inUse = text5(entry.inUse, "folders[].inUse", MAX_CHOICE_TEXT, true);
+    const at = text5(entry.at, "folders[].at", 40, true);
+    return {
+      name: required(entry.name, "folders[].name", MAX_SESSION_NAME),
+      folder: absolute(entry.folder, "folders[].folder"),
+      state: entry.state,
+      ...label !== void 0 && { label },
+      ...why !== void 0 && { why },
+      ...inUse !== void 0 && { inUse },
+      ...at !== void 0 && Number.isFinite(Date.parse(at)) && { at }
+    };
+  });
+}
+__name(parseLeftovers, "parseLeftovers");
 function parseSpawnControlAnswer(value) {
   const answer2 = record2(value, "the answer");
   if (typeof answer2.ok !== "boolean") {
@@ -35256,8 +35366,8 @@ function fullSetName(name, botUsername) {
   if (full.length > 64) {
     throw new Error(`the set name ${full} is longer than Telegram's 64 characters`);
   }
-  const short3 = full.slice(0, full.length - suffix.length);
-  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(short3) || short3.includes("__") || short3.endsWith("_")) {
+  const short4 = full.slice(0, full.length - suffix.length);
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(short4) || short4.includes("__") || short4.endsWith("_")) {
     throw new Error(
       "a set name starts with a letter and has only English letters, digits and single underscores"
     );
@@ -35544,10 +35654,10 @@ function parseTimerSetSpec(value) {
   }
   const note2 = optionalText(record3, "note", MAX_TIMER_NOTE);
   const at = optionalText(record3, "at", 64)?.trim();
-  const delay2 = optionalText(record3, "in", 64)?.trim();
+  const delay3 = optionalText(record3, "in", 64)?.trim();
   const cron = optionalText(record3, "cron", 200)?.trim();
   const timezone = optionalText(record3, "timezone", 64)?.trim();
-  const given = [at, delay2, cron].filter((item) => item !== void 0 && item !== "");
+  const given = [at, delay3, cron].filter((item) => item !== void 0 && item !== "");
   if (given.length !== 1) {
     throw new TimerError(
       "say when, in one way: at (an ISO time), in (a delay such as 30m) or cron (a recurring schedule)"
@@ -35560,8 +35670,8 @@ function parseTimerSetSpec(value) {
   if (at !== void 0 && at !== "") {
     parseAt(at, zone);
   }
-  if (delay2 !== void 0 && delay2 !== "") {
-    parseDelay(delay2);
+  if (delay3 !== void 0 && delay3 !== "") {
+    parseDelay(delay3);
   }
   if (cron !== void 0 && cron !== "") {
     try {
@@ -35585,7 +35695,7 @@ function parseTimerSetSpec(value) {
     ...name !== void 0 && { name },
     ...note2 !== void 0 && note2 !== "" && { note: note2 },
     ...at !== void 0 && at !== "" && { at },
-    ...delay2 !== void 0 && delay2 !== "" && { in: delay2 },
+    ...delay3 !== void 0 && delay3 !== "" && { in: delay3 },
     ...cron !== void 0 && cron !== "" && { cron },
     ...zone !== void 0 && { timezone: zone },
     ...route2.kind !== "self" && { route: route2 },
@@ -35801,7 +35911,11 @@ var RUNNER_COMMANDS = [
     command: "restart_session",
     description: "Start the session's claude again, resumed (runner session)"
   },
-  { command: "clear", description: "Start a new conversation in the session (runner session)" }
+  { command: "clear", description: "Start a new conversation in the session (runner session)" },
+  {
+    command: "progress",
+    description: "Show or switch how much tool activity the session shows (runner session)"
+  }
 ];
 var MAX_WRAP_COMMANDS = 100;
 var WRAP_COMMAND_NAME = /^h_[a-z0-9_]{1,30}$/;
@@ -37219,6 +37333,15 @@ function parseRequestKind(record3) {
     }
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record3) };
+    case "claim": {
+      const target = record3.target;
+      if (typeof target !== "string" || !(FAN_OUT_ID.test(target) || MULTICAST_ID.test(target))) {
+        throw new ProtocolError(
+          "target must be a fan-out id (fo-0123456789ab) or a multicast id (mc-0123456789ab)"
+        );
+      }
+      return { id, type, sessionId, target };
+    }
     case "all-watch": {
       const { action } = record3;
       if (typeof action !== "string" || !ALL_WATCH_ACTIONS.includes(action)) {
@@ -37352,6 +37475,31 @@ function parseRequestKind(record3) {
         request,
         ...named3 !== void 0 && { holder: named3 },
         ...failed !== void 0 && { error: failed }
+      };
+    }
+    case "inline-discover-answer": {
+      const { request, keyword, error: error2 } = record3;
+      if (typeof request !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(request)) {
+        throw new ProtocolError("request must be the id of an inline-discover event");
+      }
+      if (keyword !== void 0 && (typeof keyword !== "string" || !/^[a-z0-9_-]{1,32}$/.test(keyword))) {
+        throw new ProtocolError("keyword must be one of the inline keywords offered");
+      }
+      if (error2 !== void 0 && (typeof error2 !== "string" || error2.trim() === "" || error2.length > 1e3)) {
+        throw new ProtocolError("error must be a non-empty text (up to 1000 characters)");
+      }
+      if (keyword !== void 0 && error2 !== void 0) {
+        throw new ProtocolError(
+          "give keyword (the pick), error (why there is none), or neither (no keyword fits)"
+        );
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        request,
+        ...keyword !== void 0 && { keyword },
+        ...error2 !== void 0 && { error: error2 }
       };
     }
     case "guard-decide": {
@@ -37931,9 +38079,9 @@ __name(field, "field");
 
 // src/shared/client.ts
 var SwitchboardError = class extends Error {
-  constructor(code3, message) {
+  constructor(code4, message) {
     super(message);
-    this.code = code3;
+    this.code = code4;
   }
   code;
   static {
@@ -38085,6 +38233,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.bots !== void 0 && { bots: message.bots },
         ...message.inline !== void 0 && { inline: message.inline },
         ...message.allWatch !== void 0 && { allWatch: message.allWatch },
+        ...message.claim !== void 0 && { claim: message.claim },
         ...message.runtimeSettings !== void 0 && {
           runtimeSettings: message.runtimeSettings
         },
@@ -38920,8 +39069,8 @@ async function connectOrStart(options) {
         stdio: ["ignore", log2.fd, log2.fd],
         env: options.env ?? process.env
       });
-      child.on("exit", (code3, signal) => {
-        state.exited ??= { code: code3, signal };
+      child.on("exit", (code4, signal) => {
+        state.exited ??= { code: code4, signal };
       });
       child.on("error", (error2) => {
         state.exited ??= { code: null, signal: null, spawnError: error2.message };
@@ -39692,8 +39841,8 @@ function describeMedia(media) {
   if (media.emoji !== void 0) {
     parts.push(media.emoji);
   }
-  const head3 = KIND_NAMES[media.kind];
-  return `[${parts.length === 0 ? head3 : `${head3} ${parts.join(", ")}`}]`;
+  const head4 = KIND_NAMES[media.kind];
+  return `[${parts.length === 0 ? head4 : `${head4} ${parts.join(", ")}`}]`;
 }
 __name(describeMedia, "describeMedia");
 function toDescription(media) {
@@ -39706,16 +39855,16 @@ function toDescription(media) {
   if (transcript === void 0) {
     return summary;
   }
-  const head3 = [
+  const head4 = [
     KIND_NAMES[media.kind],
     ...media.duration !== void 0 ? [formatSeconds(media.duration)] : []
   ].join(" ");
   return transcript.ok ? {
     ...summary,
-    description: `[${head3}, transcribed] ${transcript.text || "(no speech recognised)"}`,
+    description: `[${head4}, transcribed] ${transcript.text || "(no speech recognised)"}`,
     transcription: "ok",
     transcript: transcript.text
-  } : { ...summary, description: `[${head3}, transcription failed]`, transcription: "failed" };
+  } : { ...summary, description: `[${head4}, transcription failed]`, transcription: "failed" };
 }
 __name(toDescription, "toDescription");
 function formatBytes(bytes2) {
@@ -40436,11 +40585,11 @@ var WelcomeService = class {
     if (next === void 0) {
       return;
     }
-    const delay2 = Math.max(0, next - this.#now());
+    const delay3 = Math.max(0, next - this.#now());
     this.#deleteTimer = setTimeout(() => {
       this.#deleteTimer = void 0;
       void this.#deleteDue();
-    }, delay2);
+    }, delay3);
     this.#deleteTimer.unref?.();
   }
   async #deleteDue() {
@@ -41254,13 +41403,13 @@ function answerResponse(answer2) {
   }
   const own = answer2.body;
   const ownError = own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object" ? own.error : void 0;
-  const code3 = ANSWER_CODES[answer2.status] ?? "server";
+  const code4 = ANSWER_CODES[answer2.status] ?? "server";
   return {
     status: answer2.status,
     body: {
       error: {
-        code: typeof ownError?.code === "string" ? ownError.code : code3,
-        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code3
+        code: typeof ownError?.code === "string" ? ownError.code : code4,
+        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code4
       },
       ...ownError === void 0 && answer2.body !== void 0 && { body: answer2.body }
     }
@@ -42237,8 +42386,8 @@ data: {}
 
 // src/switchboard/app-storage.ts
 var PREFIX = /^[A-Za-z0-9._~-]{0,128}$/;
-function refuse(status, code3, message) {
-  return { ok: false, status, code: code3, message };
+function refuse(status, code4, message) {
+  return { ok: false, status, code: code4, message };
 }
 __name(refuse, "refuse");
 function runStorage(store, target, request) {
@@ -42550,9 +42699,9 @@ async function copyFiles(dir, files, target, maxBytes) {
     }
   } catch (error2) {
     await rm2(target, { recursive: true, force: true });
-    const code3 = error2.code;
+    const code4 = error2.code;
     return {
-      error: code3 === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
+      error: code4 === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
     };
   }
   return { files: out };
@@ -45440,8 +45589,8 @@ function sendAnswer(res, headers, answer2) {
   json(res, status, headers, body);
 }
 __name(sendAnswer, "sendAnswer");
-function error(code3, message) {
-  return { error: { code: code3, message } };
+function error(code4, message) {
+  return { error: { code: code4, message } };
 }
 __name(error, "error");
 function json(res, status, headers, body, extra = {}) {
@@ -45529,13 +45678,13 @@ function withAttribution(formatted, line) {
   if (line === void 0 || line === "") {
     return formatted;
   }
-  const head3 = `${line}
+  const head4 = `${line}
 `;
-  const shift = head3.length;
+  const shift = head4.length;
   const italic = { type: "italic", offset: 0, length: line.length };
   return {
     ...formatted,
-    text: formatted.text === "" ? line : `${head3}${formatted.text}`,
+    text: formatted.text === "" ? line : `${head4}${formatted.text}`,
     entities: [
       italic,
       ...formatted.entities.map((entity) => ({ ...entity, offset: entity.offset + shift }))
@@ -45691,12 +45840,6 @@ function boostValues(user, group, count3) {
   };
 }
 __name(boostValues, "boostValues");
-
-// src/switchboard/code-commands.ts
-import { spawn as spawn2 } from "node:child_process";
-import { randomBytes as randomBytes10 } from "node:crypto";
-import { mkdirSync as mkdirSync2 } from "node:fs";
-import path14 from "node:path";
 
 // src/switchboard/form-engine.ts
 var RESTARTING_LINE = "\u{1F504} Restarting the switchboard\u2026";
@@ -46350,7 +46493,549 @@ var FormRegistry = class {
   }
 };
 
+// src/switchboard/spawn-query.ts
+import { randomUUID } from "node:crypto";
+function linkKey(link) {
+  return link.identity ?? link.hosted;
+}
+__name(linkKey, "linkKey");
+function slicesOf(totals, offset, limit) {
+  const slices = [];
+  let start = 0;
+  let want = limit;
+  let at = offset;
+  totals.forEach((total, index) => {
+    const length = total ?? 0;
+    const end = start + length;
+    if (want > 0 && at < end && at >= start) {
+      const take = Math.min(want, end - at);
+      slices.push({ index, offset: at - start, limit: take });
+      want -= take;
+      at += take;
+    }
+    start = end;
+  });
+  return slices;
+}
+__name(slicesOf, "slicesOf");
+function collapse(items, hostOf, target) {
+  const kept = /* @__PURE__ */ new Map();
+  const out = [];
+  for (const item of items) {
+    if (item.path === void 0) {
+      out.push(item);
+      continue;
+    }
+    const key = `${hostOf(item.runner)}\0${item.path}`;
+    const at = kept.get(key);
+    if (at === void 0) {
+      kept.set(key, out.length);
+      out.push(item);
+    } else if (item.runner === target && out[at]?.runner !== target) {
+      out[at] = void 0;
+      kept.set(key, out.length);
+      out.push(item);
+    }
+  }
+  return out.filter((item) => item !== void 0);
+}
+__name(collapse, "collapse");
+var SpawnQueries = class {
+  static {
+    __name(this, "SpawnQueries");
+  }
+  #deps;
+  #pending = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  #now() {
+    return (this.#deps.now ?? Date.now)();
+  }
+  /** Asks a runner; resolves its raw answer, rejects with why there is none. */
+  async #ask(link, query, waitMs) {
+    if ((link.spawnProtocol ?? 1) < SPAWN_QUERY_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is older and answers no spawn queries`);
+    }
+    const request = `q${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+    const got = await new Promise((resolve2) => {
+      const timer = setTimeout(() => {
+        if (this.#pending.delete(request)) {
+          resolve2({ error: `${link.name}'s runner did not answer` });
+        }
+      }, waitMs);
+      timer.unref?.();
+      this.#pending.set(request, {
+        connection: link.connection,
+        settle: /* @__PURE__ */ __name((answer2) => {
+          clearTimeout(timer);
+          this.#pending.delete(request);
+          resolve2(answer2);
+        }, "settle")
+      });
+      const deadline = this.#now() + waitMs;
+      this.#deps.write(
+        link.connection,
+        "control" in query ? { type: "spawn-control", request, control: query.control, deadline } : { type: "spawn-query", request, query, deadline }
+      );
+    });
+    if (got.error !== void 0) {
+      throw new Error(got.error);
+    }
+    return got.answer;
+  }
+  /** What the form needs from a runner to fill its defaults. */
+  async options(link) {
+    return parseSpawnOptions(await this.#ask(link, { what: "options" }, this.#queryMs));
+  }
+  /** One page of an option's list from one runner. */
+  async list(link, query) {
+    const answer2 = await this.#ask(link, { what: "list", ...query }, this.#queryMs);
+    return parseChoicePage(answer2, query.limit);
+  }
+  /** A pick or a typed value made into a spec, or why not. */
+  async resolve(link, query) {
+    return parseResolved(
+      await this.#ask(
+        link,
+        { what: "resolve", ...query },
+        this.#deps.resolveMs ?? SPAWN_RESOLVE_MS
+      )
+    );
+  }
+  /** A page of a folder's earlier conversations (protocol 4). */
+  async sessions(link, folder, page2) {
+    if ((link.spawnProtocol ?? 1) < SPAWN_RESUME_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is older and lists no conversations`);
+    }
+    const answer2 = await this.#ask(link, { what: "sessions", folder, ...page2 }, this.#queryMs);
+    return parseChoicePage(answer2, page2.limit);
+  }
+  /** The runner's sessions, its own first (protocol 5: the `/sessions` dialogue). */
+  async spawns(link) {
+    if ((link.spawnProtocol ?? 1) < SPAWN_CONTROL_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is too old to list its sessions: update it`);
+    }
+    return parseSpawnEntries(await this.#ask(link, { what: "spawns" }, this.#queryMs));
+  }
+  /** The owner's control of one of a runner's sessions (protocol 5), and what it did. */
+  async control(link, control) {
+    const needs = control.action === "clean" ? SPAWN_CLEAN_PROTOCOL : SPAWN_CONTROL_PROTOCOL;
+    if ((link.spawnProtocol ?? 1) < needs) {
+      throw new Error(`${link.name}'s runner is too old for this: update it`);
+    }
+    const waitMs = control.action === "clean" ? this.#deps.resolveMs ?? SPAWN_RESOLVE_MS : this.#queryMs;
+    return parseSpawnControlAnswer(await this.#ask(link, { control }, waitMs));
+  }
+  /** The folders a runner's ended spawns left, with how each stands (protocol 6: `/spawn clean`). */
+  async leftovers(link) {
+    if ((link.spawnProtocol ?? 1) < SPAWN_CLEAN_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is too old to clean up folders: update it`);
+    }
+    return parseLeftovers(
+      await this.#ask(link, { what: "leftovers" }, this.#deps.resolveMs ?? SPAWN_RESOLVE_MS)
+    );
+  }
+  get #queryMs() {
+    return this.#deps.queryMs ?? SPAWN_QUERY_MS;
+  }
+  /**
+   * The runners a list spans (docs/design/runner-extensions.md#worktrees-across-runners):
+   * the targeted one first, then every other one whose `options` offer the
+   * same extension, kind and scope (compared as opaque strings), in the
+   * order given. A runner that does not answer its options is left out.
+   */
+  async alike(target, others, extension, kind, targetOptions) {
+    const scopeOf3 = /* @__PURE__ */ __name((options) => {
+      const found = options.kinds.find(
+        (entry) => entry.extension === extension && entry.kind === kind
+      );
+      return found === void 0 ? null : found.scope ?? void 0;
+    }, "scopeOf");
+    const own = scopeOf3(targetOptions ?? await this.options(target));
+    if (own === null || own === void 0) {
+      return [target];
+    }
+    const candidates2 = others.filter(
+      (link) => linkKey(link) !== linkKey(target) && (link.spawnProtocol ?? 1) >= SPAWN_QUERY_PROTOCOL
+    );
+    const scopes = await Promise.all(
+      candidates2.map(async (link) => {
+        try {
+          return scopeOf3(await this.options(link));
+        } catch {
+          return null;
+        }
+      })
+    );
+    return [target, ...candidates2.filter((_link, index) => scopes[index] === own)];
+  }
+  /** A runner answered; false when nothing waits for that request on that connection. */
+  answer(connection, request, answer2) {
+    const pending3 = this.#pending.get(request);
+    if (pending3 === void 0 || pending3.connection !== connection) {
+      return false;
+    }
+    pending3.settle(answer2);
+    return true;
+  }
+  /** A connection closed: its queries fail now. */
+  closed(connection) {
+    for (const pending3 of [...this.#pending.values()]) {
+      if (pending3.connection === connection) {
+        pending3.settle({ error: "the runner disconnected before it answered" });
+      }
+    }
+  }
+  /**
+   * A page of an option's list merged across runners: `links` with the
+   * targeted runner first. Without `sources` it is the first round: every
+   * runner is asked for its page one at once, and the page shows after
+   * `firstWaitMs` or when all answered; a runner that answers later (within
+   * its deadline) calls `onLate` with the page made again. With `sources`
+   * (from an earlier page) only the runners the page covers are asked, each
+   * by its own offset.
+   */
+  async listAcross(params) {
+    const { links, extension, kind, option } = params;
+    const target = links[0] === void 0 ? "" : linkKey(links[0]);
+    const hostOf = /* @__PURE__ */ __name((runner) => {
+      const link = links.find((candidate) => linkKey(candidate) === runner);
+      return link === void 0 ? runner : `${link.user}@${link.host}`;
+    }, "hostOf");
+    const tag = /* @__PURE__ */ __name((link, items2) => items2.map((item) => ({ ...item, runner: linkKey(link), runnerName: link.name })), "tag");
+    const query = { extension, kind, option };
+    if (params.sources === void 0) {
+      const sources2 = links.map((link) => ({
+        runner: linkKey(link),
+        name: link.name,
+        state: "listing"
+      }));
+      const firsts = links.map(() => void 0);
+      const make = /* @__PURE__ */ __name(() => {
+        const items2 = firsts.flatMap((items3) => items3 ?? []);
+        return this.#paged(0, collapse(items2, hostOf, target), sources2);
+      }, "make");
+      let shown = false;
+      const asked = links.map(async (link, index) => {
+        const source = sources2[index];
+        try {
+          const page2 = await this.list(link, { ...query, offset: 0, limit: SPAWN_PAGE });
+          firsts[index] = tag(link, page2.items);
+          source.state = "ok";
+          source.total = page2.total ?? page2.items.length + (page2.more ? 1 : 0);
+          if (page2.note !== void 0) {
+            source.note = page2.note;
+          }
+          if (page2.asOf !== void 0) {
+            source.asOf = page2.asOf;
+          }
+        } catch (error2) {
+          source.state = "failed";
+          source.note = error2.message.slice(0, 200);
+        }
+        if (shown) {
+          params.onLate?.(make());
+        }
+      });
+      const all = Promise.all(asked);
+      await Promise.race([
+        all,
+        new Promise((resolve2) => {
+          const timer = setTimeout(resolve2, params.firstWaitMs ?? 3e3);
+          timer.unref?.();
+          void all.then(() => clearTimeout(timer));
+        })
+      ]);
+      shown = true;
+      return make();
+    }
+    const sources = params.sources.map((source) => ({ ...source }));
+    const offset = params.page * SPAWN_PAGE;
+    const slices = slicesOf(
+      sources.map((source) => source.state === "ok" ? source.total : void 0),
+      offset,
+      SPAWN_PAGE
+    );
+    const parts = await Promise.all(
+      slices.map(async (slice2) => {
+        const source = sources[slice2.index];
+        const link = links.find((candidate) => linkKey(candidate) === source.runner);
+        if (link === void 0) {
+          source.state = "failed";
+          source.note = `${source.name} is not attached`;
+          return [];
+        }
+        try {
+          const page2 = await this.list(link, {
+            ...query,
+            offset: slice2.offset,
+            limit: slice2.limit
+          });
+          return tag(link, page2.items);
+        } catch (error2) {
+          source.state = "failed";
+          source.note = error2.message.slice(0, 200);
+          return [];
+        }
+      })
+    );
+    const items = collapse(parts.flat(), hostOf, target);
+    const known2 = sources.every((source) => source.state !== "listing");
+    const total = sources.reduce(
+      (sum, source) => sum + (source.state === "ok" ? source.total ?? 0 : 0),
+      0
+    );
+    return {
+      page: params.page,
+      items,
+      ...known2 && { pages: Math.max(1, Math.ceil(total / SPAWN_PAGE)) },
+      more: offset + SPAWN_PAGE < total,
+      sources
+    };
+  }
+  /** Page one of a first round, out of the runners' first pages. */
+  #paged(page2, items, sources) {
+    const total = sources.reduce(
+      (sum, source) => sum + (source.state === "ok" ? source.total ?? 0 : 0),
+      0
+    );
+    const known2 = sources.every((source) => source.state !== "listing");
+    return {
+      page: page2,
+      items: items.slice(0, SPAWN_PAGE),
+      ...known2 && { pages: Math.max(1, Math.ceil(total / SPAWN_PAGE)) },
+      more: total > SPAWN_PAGE,
+      sources: sources.map((source) => ({ ...source }))
+    };
+  }
+};
+
+// src/switchboard/clean-form.ts
+var code = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+var short = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
+var head = /* @__PURE__ */ __name((title2) => `\u{1F9F9} <b>${title2}</b>`, "head");
+function removable(entry) {
+  return entry.inUse === void 0 && (entry.state === "empty" || entry.state === "clean" || entry.state === "missing");
+}
+__name(removable, "removable");
+function lockedWhy(entry) {
+  if (entry.inUse !== void 0) {
+    return `${entry.inUse} runs in it now`;
+  }
+  if (entry.state === "unknown") {
+    return entry.why ?? "nothing can tell how it stands";
+  }
+  return void 0;
+}
+__name(lockedWhy, "lockedWhy");
+function mark(entry) {
+  if (lockedWhy(entry) !== void 0) {
+    return "\u{1F512}";
+  }
+  switch (entry.state) {
+    case "empty":
+    case "clean":
+      return "\u2728";
+    case "missing":
+      return "\u26AA";
+    case "dirty":
+      return "\u26A0\uFE0F";
+    default:
+      return "\u2754";
+  }
+}
+__name(mark, "mark");
+function stateText(entry) {
+  switch (entry.state) {
+    case "empty":
+      return "empty";
+    case "clean":
+      return "clean";
+    case "missing":
+      return "gone already";
+    case "dirty":
+      return "has work in it";
+    case "bare":
+      return "not under version control";
+    case "unknown":
+      return "can't be told";
+  }
+}
+__name(stateText, "stateText");
+function folderText(entry) {
+  return `${code(short(entry.folder))}${entry.label === void 0 ? "" : ` (${escapeHtml2(entry.label)})`}`;
+}
+__name(folderText, "folderText");
+function cleanForm(deps) {
+  const links = /* @__PURE__ */ __name(() => deps.runners().filter((link) => link.owner), "links");
+  const loadOne = /* @__PURE__ */ __name(async (link) => {
+    const base = { runner: linkKey(link), name: link.name, host: link.host };
+    try {
+      return { ...base, folders: await deps.queries.leftovers(link) };
+    } catch (error2) {
+      return { ...base, folders: [], error: error2.message };
+    }
+  }, "loadOne");
+  const loadAll = /* @__PURE__ */ __name(() => Promise.all(links().map(loadOne)), "loadAll");
+  const reload = /* @__PURE__ */ __name(async (state, runner) => {
+    const link = links().find((candidate) => linkKey(candidate) === runner);
+    const at = state.runners.findIndex((entry) => entry.runner === runner);
+    if (link === void 0) {
+      if (at !== -1) {
+        state.runners.splice(at, 1);
+      }
+      return;
+    }
+    const fresh = await loadOne(link);
+    if (at === -1) {
+      state.runners.push(fresh);
+    } else {
+      state.runners[at] = fresh;
+    }
+  }, "reload");
+  const entryOf = /* @__PURE__ */ __name((state, ref) => state.runners.find((entry) => entry.runner === ref.runner)?.folders.find((entry) => entry.name === ref.name && entry.folder === ref.folder), "entryOf");
+  const remove = /* @__PURE__ */ __name(async (ctx, ref, force) => {
+    delete ctx.state.done;
+    const answer2 = await deps.control(ref.runner, {
+      name: ref.name,
+      action: "clean",
+      folder: ref.folder,
+      ...force && { force: true }
+    });
+    await reload(ctx.state, ref.runner);
+    if (!answer2.ok) {
+      ctx.note(`Not removed: ${answer2.reason ?? "the runner refused"}.`);
+      return false;
+    }
+    ctx.state.done = `\u{1F5D1} ${code(short(ref.folder))} of <b>${escapeHtml2(ref.name)}</b> is removed.`;
+    return true;
+  }, "remove");
+  const views = {
+    confirm: /* @__PURE__ */ __name((ctx) => {
+      const ref = ctx.view.data;
+      const entry = entryOf(ctx.state, ref);
+      const why = entry?.state === "dirty" ? "It has uncommitted, unpushed or stashed work." : "It is not under version control: nothing tells whether it holds work.";
+      return {
+        html: `${head(`Remove ${escapeHtml2(ref.name)}'s folder?`)}
+
+${entry === void 0 ? code(short(ref.folder)) : folderText(entry)}
+${why} What is in it is lost.`,
+        rows: [
+          [
+            {
+              text: "\u{1F5D1} Yes, remove it",
+              run: /* @__PURE__ */ __name(async (c) => {
+                await remove(c, ref, true);
+                c.home();
+              }, "run")
+            }
+          ]
+        ],
+        back: "\u2B05\uFE0F Back"
+      };
+    }, "confirm")
+  };
+  const fields = /* @__PURE__ */ __name((state) => {
+    const fields2 = [];
+    for (const runner of state.runners) {
+      const where = runner.host === deps.host ? "" : ` on ${escapeHtml2(runner.host)}`;
+      const none = runner.error === void 0 && runner.folders.length === 0 ? "\n<i>No folders to clean up.</i>" : "";
+      fields2.push({
+        button: "",
+        line: `
+\u{1F5A5} <b>${escapeHtml2(runner.name)}</b>'s runner${where}${runner.error === void 0 ? "" : `
+<i>\u26A0\uFE0F ${escapeHtml2(runner.error)}</i>`}${none}`,
+        noButton: true
+      });
+      for (const entry of runner.folders) {
+        const ref = { runner: runner.runner, name: entry.name, folder: entry.folder };
+        const locked = lockedWhy(entry);
+        const why = locked ?? entry.why;
+        fields2.push({
+          button: `${mark(entry)} ${entry.name}`,
+          line: `${mark(entry)} <b>${escapeHtml2(entry.name)}</b>: ${stateText(entry)}
+      \u{1F4C2} ${folderText(entry)}${why === void 0 ? "" : `
+      <i>${escapeHtml2(why)}</i>`}`,
+          ...locked === void 0 ? {
+            open: /* @__PURE__ */ __name(async (ctx) => {
+              if (removable(entry)) {
+                await remove(ctx, ref, false);
+                ctx.home();
+              } else {
+                delete ctx.state.done;
+                ctx.open({ id: "confirm", data: ref });
+              }
+            }, "open")
+          } : { locked }
+        });
+      }
+    }
+    return fields2;
+  }, "fields");
+  const clean = /* @__PURE__ */ __name((state) => state.runners.flatMap(
+    (runner) => runner.folders.filter(removable).map((entry) => ({ runner: runner.runner, entry }))
+  ), "clean");
+  return {
+    name: "clean",
+    loading: `${head("Clean up")}
+
+<i>Asking the runners\u2026</i>`,
+    cancelled: "\u{1F9F9} Clean-up closed: the folders stay.",
+    title: /* @__PURE__ */ __name((state) => `${head("Clean up")}
+The folders ended spawns left. \u2728 goes at a press; \u26A0\uFE0F and \u2754 ask first.${state.done === void 0 ? "" : `
+
+${state.done}`}`, "title"),
+    fields,
+    missing: /* @__PURE__ */ __name((state) => clean(state).length === 0 ? "No folder is empty or clean: one with work in it goes by its own button, after you say yes." : void 0, "missing"),
+    view: /* @__PURE__ */ __name((ref, ctx) => {
+      const draw = views[ref.id];
+      return draw === void 0 ? { html: "?", rows: [] } : draw(ctx);
+    }, "view"),
+    action: {
+      button: "\u{1F9F9} Remove the clean ones",
+      run: /* @__PURE__ */ __name(async (state, progress) => {
+        delete state.done;
+        const removed = [];
+        const failed = [];
+        for (const { runner, entry } of clean(state)) {
+          await progress(`<i>Removing ${code(short(entry.folder))}\u2026</i>`);
+          const answer2 = await deps.control(runner, { name: entry.name, action: "clean", folder: entry.folder }).catch((error2) => ({ ok: false, reason: error2.message }));
+          if (answer2.ok) {
+            removed.push(entry.name);
+          } else {
+            failed.push(`${escapeHtml2(entry.name)}: ${escapeHtml2(answer2.reason ?? "the runner refused")}`);
+          }
+        }
+        state.runners = await loadAll();
+        state.done = [
+          removed.length === 0 ? "" : `\u{1F5D1} Removed: ${removed.map((name) => escapeHtml2(name)).join(", ")}.`,
+          failed.length === 0 ? "" : `\u26A0\uFE0F Not removed: ${failed.join("; ")}.`
+        ].filter((line) => line !== "").join("\n");
+        return { view: { id: "form" } };
+      }, "run")
+    },
+    init: /* @__PURE__ */ __name(async () => {
+      if (links().length === 0) {
+        return {
+          refuse: "\u{1F9F9} No runner is attached: only a runner (teleclaude) cleans up its spawns' folders."
+        };
+      }
+      const runners = await loadAll();
+      if (runners.every((runner) => runner.error === void 0 && runner.folders.length === 0)) {
+        return { refuse: "\u{1F9F9} No ended spawn left a folder to clean up." };
+      }
+      return { state: { runners } };
+    }, "init")
+  };
+}
+__name(cleanForm, "cleanForm");
+
 // src/switchboard/code-commands.ts
+import { spawn as spawn2 } from "node:child_process";
+import { randomBytes as randomBytes10 } from "node:crypto";
+import { mkdirSync as mkdirSync2 } from "node:fs";
+import path14 from "node:path";
 var INLINE_RUN_CALLS = ["storage", "log", "stickers", "send", "inline"];
 var PICK_RUN_CALLS = ["storage", "log", "send", "pick"];
 var JOB_RUN_CALLS = [
@@ -47984,12 +48669,12 @@ __name(usageLine, "usageLine");
 var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
 function formatUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
-  const head3 = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
+  const head4 = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
   if (report.rows.length === 0) {
-    return `${head3}: nothing metered.`;
+    return `${head4}: nothing metered.`;
   }
   const rows = report.rows.map((row) => `\u2022 ${row.key}: ${usageLine(row)}`);
-  return [head3, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
+  return [head4, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }
 __name(formatUsage, "formatUsage");
 
@@ -49340,8 +50025,8 @@ function numberValue(value) {
 __name(numberValue, "numberValue");
 
 // src/switchboard/telemetry.ts
-function classifyApiError(code3) {
-  switch (code3) {
+function classifyApiError(code4) {
+  switch (code4) {
     case 400:
       return "bad_request";
     case 401:
@@ -49354,7 +50039,7 @@ function classifyApiError(code3) {
     case 429:
       return "rate_limited";
     default:
-      return code3 !== void 0 && code3 >= 500 ? "server" : "error";
+      return code4 !== void 0 && code4 >= 500 ? "server" : "error";
   }
 }
 __name(classifyApiError, "classifyApiError");
@@ -51827,31 +52512,74 @@ function settingPatternCovers(pattern, keys) {
 __name(settingPatternCovers, "settingPatternCovers");
 
 // src/switchboard/extensions.ts
+var APP_METHOD_ROUTE_TYPE = "method";
+var APP_METHOD_NAME = /^[a-z][a-z0-9-]{0,47}$/;
 var EXTENSION_BUTTON_PREFIX = "x:";
 var MAX_CALLBACK_DATA = 64;
+async function importExtension(file) {
+  let module;
+  try {
+    module = await import(pathToFileURL(file).href);
+  } catch (error2) {
+    if (error2.code === "ERR_MODULE_NOT_FOUND") {
+      return void 0;
+    }
+    throw error2;
+  }
+  const definition = module.default;
+  if (definition === null || typeof definition !== "object" || typeof definition.activate !== "function") {
+    throw new Error(`${file} exports no extension`);
+  }
+  return definition;
+}
+__name(importExtension, "importExtension");
 function bundledLoader(distDir) {
   return async (name) => {
     if (!EXTENSION_NAME.test(name)) {
       return void 0;
     }
-    const file = path17.join(distDir, "extensions", `${name}.mjs`);
-    let module;
-    try {
-      module = await import(pathToFileURL(file).href);
-    } catch (error2) {
-      if (error2.code === "ERR_MODULE_NOT_FOUND") {
-        return void 0;
-      }
-      throw error2;
+    return importExtension(path17.join(distDir, "extensions", `${name}.mjs`));
+  };
+}
+__name(bundledLoader, "bundledLoader");
+var PATH_EXTENSION_MODULE = "index.mjs";
+var PATH_EXTENSION_MANIFEST = "extension.json";
+function withExtensionPaths(paths, fallback) {
+  if (paths === void 0 || paths.size === 0) {
+    return fallback;
+  }
+  return async (name) => {
+    const dir = paths.get(name);
+    if (dir === void 0) {
+      return fallback(name);
     }
-    const definition = module.default;
-    if (definition === null || typeof definition !== "object" || typeof definition.activate !== "function") {
-      throw new Error(`${file} exports no extension`);
+    const file = path17.join(dir, PATH_EXTENSION_MODULE);
+    const definition = await importExtension(file);
+    if (definition === void 0) {
+      throw new Error(`${file} is not there (extension-paths.${name})`);
     }
     return definition;
   };
 }
-__name(bundledLoader, "bundledLoader");
+__name(withExtensionPaths, "withExtensionPaths");
+function withPathManifests(paths, bundled) {
+  if (paths === void 0 || paths.size === 0) {
+    return bundled;
+  }
+  const manifests = new Map(bundled);
+  for (const [name, dir] of paths) {
+    manifests.delete(name);
+    let text8;
+    try {
+      text8 = readFileSync5(path17.join(dir, PATH_EXTENSION_MANIFEST), "utf8");
+    } catch {
+      continue;
+    }
+    manifests.set(name, JSON.parse(text8));
+  }
+  return manifests;
+}
+__name(withPathManifests, "withPathManifests");
 function bundledManifests(distDir) {
   const dir = path17.join(distDir, "extensions");
   const manifests = /* @__PURE__ */ new Map();
@@ -51902,6 +52630,7 @@ var ExtensionHost = class {
       telegramCommands: /* @__PURE__ */ new Map(),
       sessionCommands: /* @__PURE__ */ new Map(),
       methods: /* @__PURE__ */ new Map(),
+      appMethods: /* @__PURE__ */ new Map(),
       listeners: /* @__PURE__ */ new Map()
     };
     this.#loaded.set(section.name, loaded);
@@ -51935,6 +52664,7 @@ var ExtensionHost = class {
       loaded.telegramCommands.clear();
       loaded.sessionCommands.clear();
       loaded.methods.clear();
+      loaded.appMethods.clear();
       loaded.listeners.clear();
       delete loaded.onPress;
       delete loaded.status;
@@ -52140,6 +52870,9 @@ var ExtensionHost = class {
           if (!EXTENSION_NAME.test(definition.type)) {
             throw new Error(`${name}: ${definition.type} is not a route type name`);
           }
+          if (definition.type === APP_METHOD_ROUTE_TYPE) {
+            throw new Error(`${name}: the app route type ${APP_METHOD_ROUTE_TYPE} is the core's`);
+          }
           unique(this.#routeTypes, definition.type, "app route type");
           this.#routeTypes.set(definition.type, { extension: name, definition });
         }, "register")
@@ -52168,7 +52901,16 @@ var ExtensionHost = class {
         get: /* @__PURE__ */ __name((appId) => deps.apps?.()?.get(appId), "get"),
         canOpen: /* @__PURE__ */ __name(async (appId, userId) => await deps.apps?.()?.canOpen(appId, userId) ?? false, "canOpen"),
         directLink: /* @__PURE__ */ __name((appId, param) => deps.apps?.()?.directLink(appId, param), "directLink"),
-        list: /* @__PURE__ */ __name(() => deps.apps?.()?.list?.() ?? [], "list")
+        list: /* @__PURE__ */ __name(() => deps.apps?.()?.list?.() ?? [], "list"),
+        methods: {
+          register: /* @__PURE__ */ __name((method, handler) => {
+            if (!APP_METHOD_NAME.test(method)) {
+              throw new Error(`${name}: ${method} is not an app method's name (a-z, 0-9 and -)`);
+            }
+            unique(loaded.appMethods, method, "app method");
+            loaded.appMethods.set(method, handler);
+          }, "register")
+        }
       },
       forms: {
         register: /* @__PURE__ */ __name((definition) => {
@@ -52412,9 +53154,37 @@ var ExtensionHost = class {
         } finally {
           pending3.delete(key);
         }
+        this.#followers(sourceName, event);
       }, "emit"),
       queue: /* @__PURE__ */ __name((target) => this.#deps.router.queueCounts(sourceName).get(target) ?? { queued: 0, dropped: 0 }, "queue")
     };
+  }
+  /**
+   * Hands an event source's event to the apps that follow it
+   * (docs/design/extensions.md#mini-apps-using-extensions): on their `app`
+   * channel, as `source.<name>` with the event's own fields. People outside
+   * wrote them: pages show them as text.
+   */
+  #followers(sourceName, event) {
+    try {
+      this.#deps.apps?.()?.follow?.(sourceName, event.target, {
+        type: `source.${sourceName}`,
+        data: {
+          source: sourceName,
+          target: event.target,
+          at: event.at,
+          summary: event.summary,
+          ...event.url !== void 0 && { url: event.url },
+          ...event.fields !== void 0 && { fields: event.fields },
+          ...event.data !== void 0 && { data: event.data }
+        }
+      });
+    } catch (error2) {
+      this.#deps.events.warn("extension.follow_failed", "an event did not reach its apps", {
+        source: sourceName,
+        error: error2.message
+      });
+    }
   }
   #claim(extension, claim) {
     let settle2;
@@ -52508,14 +53278,77 @@ var ExtensionHost = class {
     const parent = match?.[1] === void 0 ? void 0 : this.#endpoints.get(match[1])?.definition;
     return parent?.under === true ? parent : void 0;
   }
-  /** An app route type, if an extension registered it. */
+  /** An app route type, if an extension registered it (or the core's `method`). */
   appRouteType(type) {
-    return this.#routeTypes.get(type)?.definition;
+    return type === APP_METHOD_ROUTE_TYPE ? this.#methodRouteType : this.#routeTypes.get(type)?.definition;
   }
-  /** The route types extensions registered, for checking app manifests. */
+  /** The route types extensions registered, and the core's `method`, for checking app manifests. */
   appRouteTypes() {
-    return new Map([...this.#routeTypes].map(([type, { definition }]) => [type, definition]));
+    return new Map([
+      [APP_METHOD_ROUTE_TYPE, this.#methodRouteType],
+      ...[...this.#routeTypes].map(
+        ([type, { definition }]) => [type, definition]
+      )
+    ]);
   }
+  /**
+   * The core's `method` route type (docs/design/extensions.md#mini-apps-using-extensions):
+   * an app's route that calls a method an extension registered for apps
+   * (`sdk.apps.methods`). Its input is the POST's JSON body, or the GET's query
+   * (each name once, as a string); its answer is what the method returns.
+   */
+  #methodRouteType = {
+    type: APP_METHOD_ROUTE_TYPE,
+    methods: ["POST", "GET"],
+    check: /* @__PURE__ */ __name((params) => {
+      const problems = [];
+      for (const key of Object.keys(params)) {
+        if (key !== "extension" && key !== "method") {
+          problems.push(`unknown ${key} (type, extension, method)`);
+        }
+      }
+      if (typeof params.extension !== "string" || !EXTENSION_NAME.test(params.extension)) {
+        problems.push("extension must name an extension");
+      }
+      if (typeof params.method !== "string" || !APP_METHOD_NAME.test(params.method)) {
+        problems.push("method must name one of its app methods (a-z, 0-9 and -)");
+      }
+      return problems;
+    }, "check"),
+    handle: /* @__PURE__ */ __name(async (request) => {
+      const extension = String(request.route.params.extension);
+      const method = String(request.route.params.method);
+      const loaded = this.#loaded.get(extension);
+      const unavailable = /* @__PURE__ */ __name((message) => ({
+        status: 503,
+        json: { error: { code: "unavailable", message } }
+      }), "unavailable");
+      if (loaded === void 0 || loaded.error !== void 0 || loaded.definition === void 0) {
+        return unavailable(`the ${extension} extension is off on this bot`);
+      }
+      const handler = loaded.appMethods.get(method);
+      if (handler === void 0) {
+        return {
+          status: 404,
+          json: {
+            error: { code: "not_found", message: `${extension} has no app method ${method}` }
+          }
+        };
+      }
+      if (request.path.length > 0) {
+        return {
+          status: 404,
+          json: { error: { code: "not_found", message: `${request.route.name} takes no path` } }
+        };
+      }
+      const input = request.method === "GET" ? Object.fromEntries(request.query.entries()) : request.body;
+      const result = await handler(input, {
+        app: request.app,
+        ...request.person !== void 0 && { person: request.person }
+      });
+      return { status: 200, json: result ?? null };
+    }, "handle")
+  };
   /**
    * The route types app manifests may name: those registered, and those of
    * bundled extensions that are off on this bot (their params unchecked;
@@ -52573,6 +53406,11 @@ var ExtensionHost = class {
         throw new SettingsRefusal("an edit's path is a list of keys");
       }
       if ((edit.scope ?? "own") === "core") {
+        if (keys[0] === "extension-paths") {
+          throw new SettingsRefusal(
+            "extension-paths is the owner's alone: it is edited in the config file, never through an extension"
+          );
+        }
         if (!patterns.some((pattern) => settingPatternCovers(pattern, keys))) {
           throw new SettingsRefusal(
             `${name} may not edit ${keys.join(".")} (its core settings: ${patterns.join(", ") || "none"})`
@@ -52761,8 +53599,8 @@ ${loaded.skills.join("\n\n")}`);
         return [`extension ${loaded.name}: off (${loaded.error})`];
       }
       const status = this.#statusOf(loaded);
-      const head3 = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
-      return [head3, ...(status.lines ?? []).map((line) => `  ${line}`)];
+      const head4 = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
+      return [head4, ...(status.lines ?? []).map((line) => `  ${line}`)];
     });
   }
   /** Each extension's health, for doctor. */
@@ -53112,12 +53950,12 @@ var GuardService = class {
     this.#pending.delete(requestId);
     clearTimeout(pending3.timer);
     const rules = guardRules(this.#deps.config(), pending3.event.chatId);
-    const short3 = reason?.trim().slice(0, 300);
+    const short4 = reason?.trim().slice(0, 300);
     await this.#decide(
       pending3.update,
       decision,
       "triage",
-      short3 === void 0 || short3 === "" ? void 0 : short3,
+      short4 === void 0 || short4 === "" ? void 0 : short4,
       rules
     );
     return {
@@ -53492,6 +54330,9 @@ var STRANGER_CACHE_SECONDS = 300;
 var STICKER_SET_TTL_MS = 5 * 6e4;
 var MAX_CACHED = 2e3;
 var FAILED_CACHE_SECONDS = 5;
+var DISCOVERY_QUIET_MS = 1e3;
+var DISCOVERY_PER_MINUTE = 3;
+var DISCOVERY_DEADLINE_MS = INLINE_DEADLINE_MS;
 var EMPTY = "(empty)";
 var MENU = "(menu)";
 var InlineService = class {
@@ -53505,6 +54346,12 @@ var InlineService = class {
   #chosen = /* @__PURE__ */ new Map();
   #people = /* @__PURE__ */ new Set();
   #strangers = 0;
+  /** Each person's latest query (a counter), so discovery skips a query typed over. */
+  #latest = /* @__PURE__ */ new Map();
+  /** The triage model's picks, per person and query (undefined: none of the keywords). */
+  #picks = /* @__PURE__ */ new Map();
+  /** When discovery ran for each person in the last minute. */
+  #discoveries = /* @__PURE__ */ new Map();
   constructor(deps) {
     this.#d = deps;
   }
@@ -53574,6 +54421,8 @@ var InlineService = class {
     const normalized = query.trim().replace(/\s+/g, " ");
     const key = `${userId}\0${normalized}\0${offset}`;
     const now = this.#now();
+    const sequence = (this.#latest.get(userId) ?? 0) + 1;
+    this.#latest.set(userId, sequence);
     const cached = this.#cache.get(key);
     if (cached !== void 0 && cached.until > now) {
       return {
@@ -53588,7 +54437,8 @@ var InlineService = class {
       person2,
       normalized,
       offset,
-      context ?? { from: { id: userId, isBot } }
+      context ?? { from: { id: userId, isBot } },
+      sequence
     );
     if (computed.cache && computed.answer.cacheTime > 0) {
       if (this.#cache.size >= MAX_CACHED) {
@@ -53607,6 +54457,7 @@ var InlineService = class {
   clearCache() {
     this.#cache.clear();
     this.#sets.clear();
+    this.#picks.clear();
   }
   summary() {
     const config = this.#d.config;
@@ -53619,6 +54470,7 @@ var InlineService = class {
       })),
       ...config.default !== void 0 && { default: config.default },
       menu: config.menu,
+      discovery: config.discovery,
       groupUsers: config.groupUsers,
       cacheSeconds: Math.round(config.cacheMs / 1e3),
       counts: {
@@ -53629,7 +54481,7 @@ var InlineService = class {
       }
     };
   }
-  async #compute(userId, person2, query, offset, context) {
+  async #compute(userId, person2, query, offset, context, sequence) {
     const config = this.#d.config;
     const cacheTime = Math.round(config.cacheMs / 1e3);
     const empty = /* @__PURE__ */ __name(() => ({
@@ -53644,22 +54496,40 @@ var InlineService = class {
     const word = query.split(" ")[0].toLowerCase();
     let handler = config.handlers.get(word);
     let argument = query.slice(word.length).trim();
+    let settled = true;
+    if (handler === void 0 && config.discovery === "triage" && this.#d.discover !== void 0) {
+      const found = await this.#discover(userId, person2, query, sequence);
+      if (found === "superseded") {
+        return {
+          answer: { results: [], cacheTime: 0 },
+          handler: EMPTY,
+          outcome: "empty",
+          cache: false
+        };
+      }
+      if (found === "unsettled") {
+        settled = false;
+      } else if (found !== void 0) {
+        handler = config.handlers.get(found);
+        argument = query;
+      }
+    }
     if (handler === void 0 && config.default !== void 0) {
       handler = config.handlers.get(config.default);
       argument = query;
     }
     if (handler === void 0 || !this.#allows(handler, userId, person2)) {
-      return empty();
+      return settled ? empty() : { answer: { results: [], cacheTime: 0 }, handler: EMPTY, outcome: "empty", cache: false };
     }
     try {
       const answer2 = await this.#run(handler, userId, argument, offset, cacheTime, context);
       return {
-        answer: answer2,
+        answer: settled ? answer2 : { ...answer2, cacheTime: 0 },
         handler: handler.keyword,
         outcome: answer2.results.length === 0 && answer2.button === void 0 ? "empty" : "answered",
         // Apps answers follow publishes and access changes at once; a command's
         // is kept only as long as it says.
-        cache: handler.type !== "apps"
+        cache: settled && handler.type !== "apps"
       };
     } catch (error2) {
       this.#d.events.warn("inline.handler_failed", "an inline handler failed", {
@@ -53767,6 +54637,78 @@ var InlineService = class {
       }
     }
   }
+  /**
+   * `discovery: triage` for a query whose first word is no keyword: after a
+   * quiet second, the triage model's pick among the keywords the person may
+   * use (cached per person and query), `undefined` when it picked none,
+   * `superseded` when a newer query came meanwhile, `unsettled` when it did
+   * not run or gave no answer in time.
+   */
+  async #discover(userId, person2, query, sequence) {
+    const config = this.#d.config;
+    const offered = [...config.handlers.values()].filter(
+      (handler) => this.#allows(handler, userId, person2)
+    );
+    if (offered.length === 0) {
+      return void 0;
+    }
+    const key = `${userId}\0${query.toLowerCase()}`;
+    const known2 = this.#picks.get(key);
+    if (known2 !== void 0 && known2.until > this.#now()) {
+      return known2.keyword;
+    }
+    await (this.#d.sleep ?? delay)(DISCOVERY_QUIET_MS);
+    if (this.#latest.get(userId) !== sequence) {
+      return "superseded";
+    }
+    const now = this.#now();
+    const recent = (this.#discoveries.get(userId) ?? []).filter((at) => now - at < 6e4);
+    if (recent.length >= DISCOVERY_PER_MINUTE) {
+      this.#discoveries.set(userId, recent);
+      this.#d.events.info("inline.discovery_limited", "inline discovery is over its rate", {
+        user_id: userId
+      });
+      return "unsettled";
+    }
+    recent.push(now);
+    this.#discoveries.set(userId, recent);
+    const started = this.#now();
+    let picked;
+    try {
+      picked = await this.#d.discover(
+        {
+          query,
+          keywords: offered.map((handler) => ({
+            keyword: handler.keyword,
+            ...handler.description !== void 0 && { description: handler.description }
+          }))
+        },
+        DISCOVERY_DEADLINE_MS
+      );
+    } catch (error2) {
+      this.#d.events.info("inline.discovery_failed", "inline discovery gave no keyword", {
+        user_id: userId,
+        error: error2.message,
+        ms: this.#now() - started
+      });
+      return "unsettled";
+    }
+    const keyword = picked !== void 0 && offered.some((handler) => handler.keyword === picked) ? picked : void 0;
+    this.#d.events.info("inline.discovered", "the triage model mapped an inline query", {
+      user_id: userId,
+      keyword: keyword ?? "(none)",
+      ms: this.#now() - started
+    });
+    if (this.#picks.size >= MAX_CACHED) {
+      for (const [old, entry] of this.#picks) {
+        if (entry.until <= now || this.#picks.size >= MAX_CACHED) {
+          this.#picks.delete(old);
+        }
+      }
+    }
+    this.#picks.set(key, { keyword, until: this.#now() + config.cacheMs });
+    return keyword;
+  }
   #menu(userId, person2, cacheTime) {
     const bot = this.#d.botUsername();
     const results = [...this.#d.config.handlers.values()].filter((handler) => this.#allows(handler, userId, person2)).slice(0, MAX_INLINE_RESULTS).map((handler) => ({
@@ -53873,6 +54815,10 @@ var InlineService = class {
     return (this.#d.now ?? Date.now)();
   }
 };
+function delay(ms) {
+  return new Promise((resolve2) => setTimeout(resolve2, ms).unref());
+}
+__name(delay, "delay");
 function resultId(keyword, suffix) {
   return Buffer.from(`${keyword}:${suffix}`).subarray(0, 64).toString();
 }
@@ -55831,7 +56777,7 @@ var PollManager = class {
     if (previous !== void 0) {
       clearTimeout(previous);
     }
-    const delay2 = Math.max(0, closesAt - this.#now());
+    const delay3 = Math.max(0, closesAt - this.#now());
     const timer = setTimeout(
       () => {
         this.#timers.delete(id);
@@ -55841,7 +56787,7 @@ var PollManager = class {
           void this.#closeQuietly(id, "timer");
         }
       },
-      Math.min(delay2, MAX_TIMER_MS2)
+      Math.min(delay3, MAX_TIMER_MS2)
     );
     timer.unref();
     this.#timers.set(id, timer);
@@ -56594,7 +57540,7 @@ var Attachments = class {
     const entry = { connection, at: options.at ?? Date.now(), seq: this.#nextSeq++ };
     const replaced = options.replacing === void 0 ? void 0 : this.#bySession.get(options.replacing);
     const replacedIndex = replaced === void 0 ? -1 : this.#index(replaced);
-    const head3 = this.#attached[0]?.connection;
+    const head4 = this.#attached[0]?.connection;
     const front = this.#frontConnection();
     const eligible = this.#eligible(connection);
     let standIn;
@@ -56611,10 +57557,10 @@ var Attachments = class {
       }
     } else if (options.front === true && eligible) {
       this.#attached.unshift(entry);
-      if (head3 !== void 0) {
+      if (head4 !== void 0) {
         took = "taken over";
       }
-    } else if (head3 !== void 0 && front === void 0 && eligible && (this.#capable.has(connection) || this.#standIn.allowed())) {
+    } else if (head4 !== void 0 && front === void 0 && eligible && (this.#capable.has(connection) || this.#standIn.allowed())) {
       took = this.#attached.every((other) => this.#foreign.has(other.connection)) ? "only other OS users' sessions were attached" : "no session holding the front desk was available";
       this.#attached.unshift(entry);
     } else if (front !== void 0 && eligible && !this.#holdsRole(front) && this.#capable.has(connection)) {
@@ -57069,8 +58015,8 @@ var Attachments = class {
    * not allowed (the role had holders: its messages are kept instead).
    */
   #frontConnection() {
-    const head3 = this.#attached[0]?.connection;
-    return head3 !== void 0 && this.#eligible(head3) && (this.#holdsRole(head3) || this.#standIn.allowed()) ? head3 : void 0;
+    const head4 = this.#attached[0]?.connection;
+    return head4 !== void 0 && this.#eligible(head4) && (this.#holdsRole(head4) || this.#standIn.allowed()) ? head4 : void 0;
   }
   /** Whether a connection may hold the role: the owner's own, or another user's the owner chose. */
   #eligible(connection) {
@@ -57347,6 +58293,119 @@ function othersBusy(links) {
 }
 __name(othersBusy, "othersBusy");
 
+// src/switchboard/claims.ts
+var Claim = class {
+  static {
+    __name(this, "Claim");
+  }
+  id;
+  role;
+  /** How long a claim holds before its holder answers (ms); undefined: until it answers. */
+  expiryMs;
+  #recipients;
+  #held;
+  constructor(id, role, recipients, expiryMs) {
+    this.id = id;
+    this.role = role;
+    this.#recipients = [...recipients];
+    this.expiryMs = expiryMs;
+  }
+  /** The recipient a session is, by its harness session, else by its identity. */
+  recipientOf(sessionId, identity) {
+    return this.#recipients.find((recipient) => recipient.sessionId === sessionId) ?? (identity === void 0 ? void 0 : this.#recipients.find((recipient) => recipient.identity === identity));
+  }
+  /** Who holds the claim, if anyone. */
+  get holder() {
+    return this.#held?.recipient;
+  }
+  /** Whether the holder has answered (then the claim never expires). */
+  get answered() {
+    return this.#held?.answered === true;
+  }
+  /** When the claim is released unless its holder answers (ms since epoch). */
+  get expiresAt() {
+    const held = this.#held;
+    return held === void 0 || held.answered || this.expiryMs === void 0 ? void 0 : held.at + this.expiryMs;
+  }
+  /** The recipients other than this one. */
+  others(recipient) {
+    return this.#recipients.filter((other) => other.sessionId !== recipient.sessionId);
+  }
+  /** A holder claims it: the first one holds it; a later one learns who does. */
+  claim(asker, now) {
+    const recipient = this.recipientOf(asker.sessionId, asker.identity);
+    if (recipient === void 0) {
+      return { status: "not-a-recipient" };
+    }
+    const held = this.#held;
+    if (held === void 0) {
+      this.#held = { recipient, at: now, answered: false };
+      return {
+        status: "claimed",
+        answered: false,
+        already: false,
+        ...this.expiresAt !== void 0 && { expiresAt: this.expiresAt }
+      };
+    }
+    const expiresAt = this.expiresAt;
+    if (held.recipient.sessionId === recipient.sessionId) {
+      return {
+        status: "claimed",
+        answered: held.answered,
+        already: true,
+        ...expiresAt !== void 0 && { expiresAt }
+      };
+    }
+    return {
+      status: "taken",
+      by: held.recipient.name,
+      answered: held.answered,
+      ...expiresAt !== void 0 && { expiresAt }
+    };
+  }
+  /** Whether this session may answer now: it must hold the claim. */
+  check(asker) {
+    const recipient = this.recipientOf(asker.sessionId, asker.identity);
+    if (recipient === void 0) {
+      return { ok: false, reason: `${this.id} was not sent to this session` };
+    }
+    const held = this.#held;
+    if (held === void 0) {
+      return {
+        ok: false,
+        reason: `the ${this.role} role answers ${this.id} with one holder: claim it first (the claim tool); only the holder of the claim answers`
+      };
+    }
+    if (held.recipient.sessionId !== recipient.sessionId) {
+      return {
+        ok: false,
+        reason: `${this.id} is claimed by ${held.recipient.name}: it answers, and you stay silent`
+      };
+    }
+    return { ok: true };
+  }
+  /** The holder answered: the claim stands from now on. */
+  answer(asker) {
+    const recipient = this.recipientOf(asker.sessionId, asker.identity);
+    if (this.#held !== void 0 && recipient?.sessionId === this.#held.recipient.sessionId) {
+      this.#held.answered = true;
+    }
+  }
+  /**
+   * Releases a claim whose time is up and whose holder has not answered;
+   * returns who held it (undefined: nothing to release).
+   */
+  expire(now) {
+    const expiresAt = this.expiresAt;
+    const held = this.#held;
+    if (held === void 0 || expiresAt === void 0 || now < expiresAt) {
+      return void 0;
+    }
+    this.#held = void 0;
+    return held.recipient;
+  }
+};
+
 // src/switchboard/collect.ts
 var TELEGRAM_TEXT_LIMIT = 4096;
 function answerText(source, format) {
@@ -57583,8 +58642,8 @@ function insideEntity(entities, at) {
 }
 __name(insideEntity, "insideEntity");
 function insidePair(text8, at) {
-  const code3 = text8.charCodeAt(at - 1);
-  return code3 >= 55296 && code3 <= 56319;
+  const code4 = text8.charCodeAt(at - 1);
+  return code4 >= 55296 && code4 <= 56319;
 }
 __name(insidePair, "insidePair");
 function splitKeepingEntities(formatted, max) {
@@ -58183,8 +59242,8 @@ function classifySendFailure(error2) {
     return { kind: "other" };
   }
   const cause = record3.error ?? record3.cause;
-  const code3 = typeof record3.code === "string" ? record3.code : cause?.code;
-  if (record3.name === "HttpError" || typeof code3 === "string" && NETWORK_CODES.has(code3) || /fetch failed|network|socket hang up/i.test(text8)) {
+  const code4 = typeof record3.code === "string" ? record3.code : cause?.code;
+  if (record3.name === "HttpError" || typeof code4 === "string" && NETWORK_CODES.has(code4) || /fetch failed|network|socket hang up/i.test(text8)) {
     return { kind: "retry" };
   }
   return { kind: "other" };
@@ -58292,7 +59351,7 @@ function dispatchRole(dispatch, holders, state, lead, chosen) {
 __name(dispatchRole, "dispatchRole");
 
 // src/switchboard/runner-channel.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 function peerLinks(links) {
   const chosen = /* @__PURE__ */ new Map();
   for (const link of links) {
@@ -58347,8 +59406,8 @@ var RunnerChannel = class {
         code: "no-part"
       };
     }
-    const head3 = this.#deps.head();
-    if (head3 === void 0 || !head3.has(call.extension)) {
+    const head4 = this.#deps.head();
+    if (head4 === void 0 || !head4.has(call.extension)) {
       return { error: `the ${call.extension} extension is off on this bot`, code: "no-head" };
     }
     const key = `${connection}\0${call.extension}`;
@@ -58361,7 +59420,7 @@ var RunnerChannel = class {
     let timer;
     try {
       const result = await Promise.race([
-        head3.call(call.extension, call.method, call.input, peerOf(found.link, found.version)),
+        head4.call(call.extension, call.method, call.input, peerOf(found.link, found.version)),
         new Promise((_resolve, reject) => {
           timer = setTimeout(
             () => reject(new ChannelError("timeout", `no answer within ${timeoutMs} ms`)),
@@ -58389,12 +59448,12 @@ var RunnerChannel = class {
   /** A runner part's event for its switchboard part; dropped when there is none. */
   eventFromRunner(connection, hosted, event) {
     const found = this.#part(connection, hosted, event.extension);
-    const head3 = this.#deps.head();
-    if (found === void 0 || head3 === void 0 || !head3.has(event.extension)) {
+    const head4 = this.#deps.head();
+    if (found === void 0 || head4 === void 0 || !head4.has(event.extension)) {
       return;
     }
     try {
-      head3.event(event.extension, event.event, event.data, peerOf(found.link, found.version));
+      head4.event(event.extension, event.event, event.data, peerOf(found.link, found.version));
     } catch (error2) {
       this.#deps.log(
         `${event.extension}: its ${event.event} handler failed: ${error2.message}`
@@ -58440,7 +59499,7 @@ var RunnerChannel = class {
     }
     this.#out.set(key, busy + 1);
     const timeoutMs = channelTimeout(options.timeoutMs);
-    const call = `c${randomUUID().replaceAll("-", "").slice(0, 24)}`;
+    const call = `c${randomUUID2().replaceAll("-", "").slice(0, 24)}`;
     const answer2 = await new Promise((resolve2) => {
       const timer = setTimeout(() => {
         if (this.#pending.delete(call)) {
@@ -58640,6 +59699,8 @@ var RULES = {
   "handoff-refusal": allow2,
   // Its roles' work: a pick or a bot command routed to a role it holds.
   "role-pick-answer": /* @__PURE__ */ __name((request, context) => heldOf(context).length > 0 ? { ok: true, request } : no("a sandbox session picks only for roles it holds"), "role-pick-answer"),
+  // Inline queries come from chats no session sees; a sandbox session is never asked.
+  "inline-discover-answer": refuse2("inline queries are never handed to a sandbox session"),
   "command-answer": /* @__PURE__ */ __name((request, context) => heldOf(context).length > 0 ? { ok: true, request } : no("bot commands are answered by the front desk, or the sessions holding their role"), "command-answer"),
   // Its own identity only.
   forget: /* @__PURE__ */ __name((request) => request.identity === void 0 ? { ok: true, request } : no("a sandbox session forgets only its own identity"), "forget"),
@@ -58652,6 +59713,8 @@ var RULES = {
     const why = context.sendTarget(request.to);
     return why === void 0 ? { ok: true, request } : no(why);
   }, "session-send"),
+  // A claim on what was sent to it (the switchboard checks it was).
+  claim: allow2,
   // Timers: its own only; routed only to whom it may send (checked again when one fires).
   timer: /* @__PURE__ */ __name((request, context) => {
     const action = request.action;
@@ -59026,313 +60089,6 @@ function widgetTargetSetting(settings, type) {
   }
 }
 __name(widgetTargetSetting, "widgetTargetSetting");
-
-// src/switchboard/spawn-query.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
-function linkKey(link) {
-  return link.identity ?? link.hosted;
-}
-__name(linkKey, "linkKey");
-function slicesOf(totals, offset, limit) {
-  const slices = [];
-  let start = 0;
-  let want = limit;
-  let at = offset;
-  totals.forEach((total, index) => {
-    const length = total ?? 0;
-    const end = start + length;
-    if (want > 0 && at < end && at >= start) {
-      const take = Math.min(want, end - at);
-      slices.push({ index, offset: at - start, limit: take });
-      want -= take;
-      at += take;
-    }
-    start = end;
-  });
-  return slices;
-}
-__name(slicesOf, "slicesOf");
-function collapse(items, hostOf, target) {
-  const kept = /* @__PURE__ */ new Map();
-  const out = [];
-  for (const item of items) {
-    if (item.path === void 0) {
-      out.push(item);
-      continue;
-    }
-    const key = `${hostOf(item.runner)}\0${item.path}`;
-    const at = kept.get(key);
-    if (at === void 0) {
-      kept.set(key, out.length);
-      out.push(item);
-    } else if (item.runner === target && out[at]?.runner !== target) {
-      out[at] = void 0;
-      kept.set(key, out.length);
-      out.push(item);
-    }
-  }
-  return out.filter((item) => item !== void 0);
-}
-__name(collapse, "collapse");
-var SpawnQueries = class {
-  static {
-    __name(this, "SpawnQueries");
-  }
-  #deps;
-  #pending = /* @__PURE__ */ new Map();
-  constructor(deps) {
-    this.#deps = deps;
-  }
-  #now() {
-    return (this.#deps.now ?? Date.now)();
-  }
-  /** Asks a runner; resolves its raw answer, rejects with why there is none. */
-  async #ask(link, query, waitMs) {
-    if ((link.spawnProtocol ?? 1) < SPAWN_QUERY_PROTOCOL) {
-      throw new Error(`${link.name}'s runner is older and answers no spawn queries`);
-    }
-    const request = `q${randomUUID2().replaceAll("-", "").slice(0, 20)}`;
-    const got = await new Promise((resolve2) => {
-      const timer = setTimeout(() => {
-        if (this.#pending.delete(request)) {
-          resolve2({ error: `${link.name}'s runner did not answer` });
-        }
-      }, waitMs);
-      timer.unref?.();
-      this.#pending.set(request, {
-        connection: link.connection,
-        settle: /* @__PURE__ */ __name((answer2) => {
-          clearTimeout(timer);
-          this.#pending.delete(request);
-          resolve2(answer2);
-        }, "settle")
-      });
-      const deadline = this.#now() + waitMs;
-      this.#deps.write(
-        link.connection,
-        "control" in query ? { type: "spawn-control", request, control: query.control, deadline } : { type: "spawn-query", request, query, deadline }
-      );
-    });
-    if (got.error !== void 0) {
-      throw new Error(got.error);
-    }
-    return got.answer;
-  }
-  /** What the form needs from a runner to fill its defaults. */
-  async options(link) {
-    return parseSpawnOptions(await this.#ask(link, { what: "options" }, this.#queryMs));
-  }
-  /** One page of an option's list from one runner. */
-  async list(link, query) {
-    const answer2 = await this.#ask(link, { what: "list", ...query }, this.#queryMs);
-    return parseChoicePage(answer2, query.limit);
-  }
-  /** A pick or a typed value made into a spec, or why not. */
-  async resolve(link, query) {
-    return parseResolved(
-      await this.#ask(
-        link,
-        { what: "resolve", ...query },
-        this.#deps.resolveMs ?? SPAWN_RESOLVE_MS
-      )
-    );
-  }
-  /** A page of a folder's earlier conversations (protocol 4). */
-  async sessions(link, folder, page2) {
-    if ((link.spawnProtocol ?? 1) < SPAWN_RESUME_PROTOCOL) {
-      throw new Error(`${link.name}'s runner is older and lists no conversations`);
-    }
-    const answer2 = await this.#ask(link, { what: "sessions", folder, ...page2 }, this.#queryMs);
-    return parseChoicePage(answer2, page2.limit);
-  }
-  /** The runner's sessions, its own first (protocol 5: the `/sessions` dialogue). */
-  async spawns(link) {
-    if ((link.spawnProtocol ?? 1) < SPAWN_CONTROL_PROTOCOL) {
-      throw new Error(`${link.name}'s runner is too old to list its sessions: update it`);
-    }
-    return parseSpawnEntries(await this.#ask(link, { what: "spawns" }, this.#queryMs));
-  }
-  /** The owner's control of one of a runner's sessions (protocol 5), and what it did. */
-  async control(link, control) {
-    if ((link.spawnProtocol ?? 1) < SPAWN_CONTROL_PROTOCOL) {
-      throw new Error(`${link.name}'s runner is too old for this: update it`);
-    }
-    return parseSpawnControlAnswer(await this.#ask(link, { control }, this.#queryMs));
-  }
-  get #queryMs() {
-    return this.#deps.queryMs ?? SPAWN_QUERY_MS;
-  }
-  /**
-   * The runners a list spans (docs/design/runner-extensions.md#worktrees-across-runners):
-   * the targeted one first, then every other one whose `options` offer the
-   * same extension, kind and scope (compared as opaque strings), in the
-   * order given. A runner that does not answer its options is left out.
-   */
-  async alike(target, others, extension, kind, targetOptions) {
-    const scopeOf3 = /* @__PURE__ */ __name((options) => {
-      const found = options.kinds.find(
-        (entry) => entry.extension === extension && entry.kind === kind
-      );
-      return found === void 0 ? null : found.scope ?? void 0;
-    }, "scopeOf");
-    const own = scopeOf3(targetOptions ?? await this.options(target));
-    if (own === null || own === void 0) {
-      return [target];
-    }
-    const candidates2 = others.filter(
-      (link) => linkKey(link) !== linkKey(target) && (link.spawnProtocol ?? 1) >= SPAWN_QUERY_PROTOCOL
-    );
-    const scopes = await Promise.all(
-      candidates2.map(async (link) => {
-        try {
-          return scopeOf3(await this.options(link));
-        } catch {
-          return null;
-        }
-      })
-    );
-    return [target, ...candidates2.filter((_link, index) => scopes[index] === own)];
-  }
-  /** A runner answered; false when nothing waits for that request on that connection. */
-  answer(connection, request, answer2) {
-    const pending3 = this.#pending.get(request);
-    if (pending3 === void 0 || pending3.connection !== connection) {
-      return false;
-    }
-    pending3.settle(answer2);
-    return true;
-  }
-  /** A connection closed: its queries fail now. */
-  closed(connection) {
-    for (const pending3 of [...this.#pending.values()]) {
-      if (pending3.connection === connection) {
-        pending3.settle({ error: "the runner disconnected before it answered" });
-      }
-    }
-  }
-  /**
-   * A page of an option's list merged across runners: `links` with the
-   * targeted runner first. Without `sources` it is the first round: every
-   * runner is asked for its page one at once, and the page shows after
-   * `firstWaitMs` or when all answered; a runner that answers later (within
-   * its deadline) calls `onLate` with the page made again. With `sources`
-   * (from an earlier page) only the runners the page covers are asked, each
-   * by its own offset.
-   */
-  async listAcross(params) {
-    const { links, extension, kind, option } = params;
-    const target = links[0] === void 0 ? "" : linkKey(links[0]);
-    const hostOf = /* @__PURE__ */ __name((runner) => {
-      const link = links.find((candidate) => linkKey(candidate) === runner);
-      return link === void 0 ? runner : `${link.user}@${link.host}`;
-    }, "hostOf");
-    const tag = /* @__PURE__ */ __name((link, items2) => items2.map((item) => ({ ...item, runner: linkKey(link), runnerName: link.name })), "tag");
-    const query = { extension, kind, option };
-    if (params.sources === void 0) {
-      const sources2 = links.map((link) => ({
-        runner: linkKey(link),
-        name: link.name,
-        state: "listing"
-      }));
-      const firsts = links.map(() => void 0);
-      const make = /* @__PURE__ */ __name(() => {
-        const items2 = firsts.flatMap((items3) => items3 ?? []);
-        return this.#paged(0, collapse(items2, hostOf, target), sources2);
-      }, "make");
-      let shown = false;
-      const asked = links.map(async (link, index) => {
-        const source = sources2[index];
-        try {
-          const page2 = await this.list(link, { ...query, offset: 0, limit: SPAWN_PAGE });
-          firsts[index] = tag(link, page2.items);
-          source.state = "ok";
-          source.total = page2.total ?? page2.items.length + (page2.more ? 1 : 0);
-          if (page2.note !== void 0) {
-            source.note = page2.note;
-          }
-          if (page2.asOf !== void 0) {
-            source.asOf = page2.asOf;
-          }
-        } catch (error2) {
-          source.state = "failed";
-          source.note = error2.message.slice(0, 200);
-        }
-        if (shown) {
-          params.onLate?.(make());
-        }
-      });
-      const all = Promise.all(asked);
-      await Promise.race([
-        all,
-        new Promise((resolve2) => {
-          const timer = setTimeout(resolve2, params.firstWaitMs ?? 3e3);
-          timer.unref?.();
-          void all.then(() => clearTimeout(timer));
-        })
-      ]);
-      shown = true;
-      return make();
-    }
-    const sources = params.sources.map((source) => ({ ...source }));
-    const offset = params.page * SPAWN_PAGE;
-    const slices = slicesOf(
-      sources.map((source) => source.state === "ok" ? source.total : void 0),
-      offset,
-      SPAWN_PAGE
-    );
-    const parts = await Promise.all(
-      slices.map(async (slice2) => {
-        const source = sources[slice2.index];
-        const link = links.find((candidate) => linkKey(candidate) === source.runner);
-        if (link === void 0) {
-          source.state = "failed";
-          source.note = `${source.name} is not attached`;
-          return [];
-        }
-        try {
-          const page2 = await this.list(link, {
-            ...query,
-            offset: slice2.offset,
-            limit: slice2.limit
-          });
-          return tag(link, page2.items);
-        } catch (error2) {
-          source.state = "failed";
-          source.note = error2.message.slice(0, 200);
-          return [];
-        }
-      })
-    );
-    const items = collapse(parts.flat(), hostOf, target);
-    const known2 = sources.every((source) => source.state !== "listing");
-    const total = sources.reduce(
-      (sum, source) => sum + (source.state === "ok" ? source.total ?? 0 : 0),
-      0
-    );
-    return {
-      page: params.page,
-      items,
-      ...known2 && { pages: Math.max(1, Math.ceil(total / SPAWN_PAGE)) },
-      more: offset + SPAWN_PAGE < total,
-      sources
-    };
-  }
-  /** Page one of a first round, out of the runners' first pages. */
-  #paged(page2, items, sources) {
-    const total = sources.reduce(
-      (sum, source) => sum + (source.state === "ok" ? source.total ?? 0 : 0),
-      0
-    );
-    const known2 = sources.every((source) => source.state !== "listing");
-    return {
-      page: page2,
-      items: items.slice(0, SPAWN_PAGE),
-      ...known2 && { pages: Math.max(1, Math.ceil(total / SPAWN_PAGE)) },
-      more: total > SPAWN_PAGE,
-      sources: sources.map((source) => ({ ...source }))
-    };
-  }
-};
 
 // src/switchboard/timer-store.ts
 var TIMERS_SCHEMA = `
@@ -59969,10 +60725,10 @@ var GoneTopicError = class extends Error {
 };
 var TOPIC_NAME_LIMIT = 128;
 function statusTopicName(status, name) {
-  const mark2 = ` ${TOPIC_STATUS_MARKS[status]}`;
-  const room = TOPIC_NAME_LIMIT - Array.from(mark2).length;
+  const mark3 = ` ${TOPIC_STATUS_MARKS[status]}`;
+  const room = TOPIC_NAME_LIMIT - Array.from(mark3).length;
   const chars = Array.from(name);
-  return `${chars.length <= room ? name : chars.slice(0, room).join("")}${mark2}`;
+  return `${chars.length <= room ? name : chars.slice(0, room).join("")}${mark3}`;
 }
 __name(statusTopicName, "statusTopicName");
 function shortHostName(host) {
@@ -60390,6 +61146,11 @@ var SwitchboardServer = class {
   #collections = /* @__PURE__ */ new Map();
   /** By multicast id: the answers sent to the multicast's sender as one message. */
   #multicastCollections = /* @__PURE__ */ new Map();
+  /**
+   * The `one` response policy's claims, by fan-out or multicast id, in memory
+   * as the collections are: a switchboard restart ends them.
+   */
+  #claims = /* @__PURE__ */ new Map();
   /** The guidance last sent to each attached session (#255), as JSON. */
   #sentGuidance = /* @__PURE__ */ new Map();
   /** Looks for edited role instruction files (#255). */
@@ -60431,6 +61192,8 @@ var SwitchboardServer = class {
   #roleStandIns = /* @__PURE__ */ new Map();
   /** Triage picks waiting for a plugin's answer, by request id. */
   #pickRequests = /* @__PURE__ */ new Map();
+  /** Inline discoveries waiting for a plugin's keyword, by request id. */
+  #discoverRequests = /* @__PURE__ */ new Map();
   /** Spawns waiting for their runner's answer, by request id: the runner's link. */
   #spawnRequests = /* @__PURE__ */ new Map();
   /** The channel between extensions' switchboard parts and their runner parts. */
@@ -60657,8 +61420,15 @@ var SwitchboardServer = class {
       clearTimeout(collecting.timer);
       collecting.timer = void 0;
     }
+    for (const kept of this.#claims.values()) {
+      clearTimeout(kept.timer);
+      kept.timer = void 0;
+    }
     this.#closing = true;
     for (const pending3 of [...this.#pickRequests.values()]) {
+      pending3.settle({ error: "the switchboard stops" });
+    }
+    for (const pending3 of [...this.#discoverRequests.values()]) {
       pending3.settle({ error: "the switchboard stops" });
     }
     for (const pending3 of [...this.#spawnRequests.values()]) {
@@ -60944,13 +61714,22 @@ var SwitchboardServer = class {
       });
       const named3 = prefix2.target.kind === "roles" && prefix2.target.roles.length === 1 && prefix2.target.roles[0] !== GENERIC_ROLE ? prefix2.target.roles[0] : void 0;
       const collect = named3 !== void 0 && this.#collects(named3);
+      const one = named3 !== void 0 && this.#answersOne(named3);
       const delivery = {
         id,
         label: prefix2.label,
         recipients: result.recipients.map((recipient) => recipient.name),
         skipped: result.skipped.map(skipText),
-        ...collect && { response: "collect" }
+        ...collect && { response: "collect" },
+        ...one && named3 !== void 0 && this.#oneDelivery(named3)
       };
+      if (one && named3 !== void 0) {
+        this.#startClaim(
+          id,
+          named3,
+          result.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId))
+        );
+      }
       if (collect && named3 !== void 0) {
         this.#startChatCollection(
           id,
@@ -61014,7 +61793,7 @@ var SwitchboardServer = class {
     };
     if (decision.session !== void 0) {
       const sessions = [decision.session, ...decision.also ?? []];
-      const copy = sessions.length > 1 && decision.role !== void 0 && this.#collects(decision.role) ? this.#collectAll(routed, decision.role, sessions) : routed;
+      const copy = sessions.length > 1 && decision.role !== void 0 && this.#collects(decision.role) ? this.#collectAll(routed, decision.role, sessions) : sessions.length > 1 && decision.role !== void 0 && this.#answersOne(decision.role) ? this.#claimAll(routed, decision.role, sessions) : routed;
       for (const session of sessions) {
         this.#write(this.#connectionFor(session, copy), {
           type: "event",
@@ -61835,6 +62614,54 @@ var SwitchboardServer = class {
       });
     });
   }
+  /**
+   * `inline.discovery: triage` (docs/design/inline-mode.md, section 3.1): asks
+   * an attached session's plugin (within usage limits; the owner's own
+   * sessions only, never a sandbox's or an untrusted OS user's: inline
+   * queries come from chats no session sees) to map an inline
+   * query to one of `keywords` with its small model. The session's own model
+   * never sees it. Resolves with the keyword, or undefined when none fits;
+   * rejects when no session can run it or no answer came within `waitMs`.
+   */
+  inlineDiscover(ask, waitMs) {
+    const runner = this.#attachments.attachedInOrder().find(
+      (session) => this.#attachments.hasHeadroom(session.sessionId) && this.#sandboxOf(session.sessionId) === void 0 && this.#ownerLevel(session.connection)
+    );
+    if (runner === void 0) {
+      return Promise.reject(new Error("no available session to run the triage"));
+    }
+    const request = `d${randomUUID3().replaceAll("-", "").slice(0, 20)}`;
+    return new Promise((resolve2, reject) => {
+      const timer = setTimeout(() => {
+        if (this.#discoverRequests.delete(request)) {
+          reject(new Error(`no answer within ${waitMs} ms`));
+        }
+      }, waitMs);
+      timer.unref();
+      this.#discoverRequests.set(request, {
+        sessionId: runner.sessionId,
+        settle: /* @__PURE__ */ __name((answer2) => {
+          clearTimeout(timer);
+          this.#discoverRequests.delete(request);
+          if (answer2.error !== void 0) {
+            reject(new Error(answer2.error));
+          } else {
+            resolve2(answer2.keyword);
+          }
+        }, "settle")
+      });
+      this.#write(runner.connection, {
+        type: "event",
+        event: {
+          type: "inline-discover",
+          request,
+          query: ask.query,
+          keywords: ask.keywords,
+          deadline: Date.now() + waitMs
+        }
+      });
+    });
+  }
   /** The attached sessions holding a role, in attach order, with whether each has headroom. */
   #roleHolders(role) {
     return this.#attachments.attachedInOrder().filter((session) => this.#heldBy(session.sessionId).includes(role)).map((session) => {
@@ -62424,11 +63251,11 @@ var SwitchboardServer = class {
     if (at === void 0) {
       return;
     }
-    const delay2 = Math.min(Math.max(0, at - Date.now()) + 1e3, 2 ** 31 - 1);
+    const delay3 = Math.min(Math.max(0, at - Date.now()) + 1e3, 2 ** 31 - 1);
     const timer = setTimeout(() => {
       this.#resetTimer = void 0;
       void this.#apply(this.#attachments.failOver()).finally(() => this.#checkCommands());
-    }, delay2);
+    }, delay3);
     timer.unref();
     this.#resetTimer = { at, timer };
   }
@@ -64364,8 +65191,8 @@ var SwitchboardServer = class {
       }
       return request;
     }
-    const refuse3 = /* @__PURE__ */ __name((message, code3 = "not-shared") => {
-      this.#respond(connection, id, code3, message);
+    const refuse3 = /* @__PURE__ */ __name((message, code4 = "not-shared") => {
+      this.#respond(connection, id, code4, message);
       return void 0;
     }, "refuse");
     if (holder !== void 0 && holder !== owner) {
@@ -64422,9 +65249,9 @@ var SwitchboardServer = class {
    */
   #gateSandbox(connection, request, name) {
     const { id, sessionId } = request;
-    const refuse3 = /* @__PURE__ */ __name((message, code3 = "sandbox-refused") => {
+    const refuse3 = /* @__PURE__ */ __name((message, code4 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: ${request.type} of session ${sessionId} refused: ${message}`);
-      this.#respond(connection, id, code3, message);
+      this.#respond(connection, id, code4, message);
       return void 0;
     }, "refuse");
     const config = this.#options.sandboxes;
@@ -64619,9 +65446,9 @@ var SwitchboardServer = class {
     const name = principal.profile;
     const config = this.#options.sandboxes;
     const profile = config?.profiles.get(name);
-    const refuse3 = /* @__PURE__ */ __name((message, code3 = "sandbox-refused") => {
+    const refuse3 = /* @__PURE__ */ __name((message, code4 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: its runner's ${action.kind} refused: ${message}`);
-      this.#respond(connection, id, code3, message);
+      this.#respond(connection, id, code4, message);
     }, "refuse");
     if (config === void 0 || profile === void 0) {
       refuse3(`sandbox profile ${name} is no longer configured`);
@@ -66940,6 +67767,11 @@ var SwitchboardServer = class {
             );
             return;
           }
+          const refusal = this.#claimRefusal(fanOutId, sessionId);
+          if (refusal !== void 0) {
+            this.#respond(connection, id, "send-failed", refusal);
+            return;
+          }
         }
         const toOrigin = fanOut !== void 0 && (request.chatId === void 0 || request.chatId === fanOut.chatId);
         const chatId2 = toOrigin ? fanOut.chatId : request.chatId ?? this.#options.ownerChatId;
@@ -67051,6 +67883,9 @@ var SwitchboardServer = class {
               sessionId,
               sent.messageIds.map((messageId) => createdKey(chatId2, messageId))
             );
+          }
+          if (fanOut !== void 0) {
+            this.#claimAnswered(fanOut.id, sessionId);
           }
           this.#write(connection, { type: "response", id, ok: true, sent });
         } catch (error2) {
@@ -67227,6 +68062,24 @@ var SwitchboardServer = class {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
+      case "inline-discover-answer": {
+        const pending3 = this.#discoverRequests.get(request.request);
+        if (pending3 === void 0 || pending3.sessionId !== sessionId) {
+          this.#respond(
+            connection,
+            id,
+            "discover-unknown",
+            `request ${request.request} is not waiting for this session's keyword: unknown, answered, or too late`
+          );
+          return;
+        }
+        pending3.settle({
+          ...request.keyword !== void 0 && { keyword: request.keyword },
+          ...request.error !== void 0 && { error: request.error }
+        });
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
       case "guard-decide": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
@@ -67252,6 +68105,14 @@ var SwitchboardServer = class {
         } catch (error2) {
           this.#respond(connection, id, "guard-failed", error2);
         }
+        return;
+      }
+      case "claim": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can claim");
+          return;
+        }
+        this.#claimRequest(connection, request);
         return;
       }
       case "all-watch": {
@@ -67499,6 +68360,11 @@ var SwitchboardServer = class {
             );
             return;
           }
+          const refusal = this.#claimRefusal(request.fanOut, sessionId);
+          if (refusal !== void 0) {
+            this.#respond(connection, id, "send-failed", refusal);
+            return;
+          }
         }
         const toOrigin = fanOut !== void 0 && (request.chatId === void 0 || request.chatId === fanOut.chatId);
         const collecting = fanOut !== void 0 && toOrigin && request.toUserId === void 0 ? this.#collections.get(fanOut.id) : void 0;
@@ -67628,6 +68494,9 @@ var SwitchboardServer = class {
         }
         if (request.buttons !== void 0 && request.toUserId === void 0 && this.#runners.get(sessionId)?.connection === connection) {
           this.#noteRunnerButtons(chatId2, sent.messageIds, connection);
+        }
+        if (fanOut !== void 0) {
+          this.#claimAnswered(fanOut.id, sessionId);
         }
         this.#write(connection, { type: "response", id, ok: true, sent });
         return;
@@ -69236,6 +70105,18 @@ var SwitchboardServer = class {
     });
     const role = "roles" in to ? namedRole(to.roles) : void 0;
     const collect = role !== void 0 && this.#collects(role) && chosen.recipients.length > 0;
+    const one = role !== void 0 && this.#answersOne(role);
+    if (one && role !== void 0) {
+      this.#startClaim(multicastId, role, [
+        ...chosen.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
+        ...heldFor.map((held) => ({
+          sessionId: held.candidate.sessionId,
+          identity: held.identity,
+          name: held.candidate.name
+        }))
+      ]);
+      result.line += ` The ${role} role answers with one holder: the one that claims it answers you.`;
+    }
     const sentAt = Date.now();
     const deadlineMs = request.deadline ?? (collect ? DEFAULT_COLLECT_DEADLINE_MS : void 0);
     const deadline = deadlineMs === void 0 ? void 0 : sentAt + deadlineMs;
@@ -69282,7 +70163,8 @@ var SwitchboardServer = class {
         recipients: result.recipients,
         ...result.held !== void 0 && { held: result.held },
         skipped: result.skipped,
-        ...collect && { response: "collect" }
+        ...collect && { response: "collect" },
+        ...one && role !== void 0 && this.#oneDelivery(role)
       },
       ...role !== void 0 && recipient.roles.includes(role) && { role },
       ...deadline !== void 0 && { deadline }
@@ -69335,6 +70217,11 @@ var SwitchboardServer = class {
     const self = this.#identities.get(sessionId)?.id;
     if (!record3.recipients.has(sessionId) && (self === void 0 || !record3.recipients.has(self))) {
       fail(`multicast ${replyTo} was not sent to this session`);
+      return;
+    }
+    const refusal = this.#claimRefusal(replyTo, sessionId);
+    if (refusal !== void 0) {
+      fail(refusal);
       return;
     }
     this.#unanswered.answered(sessionId, record3.from);
@@ -69392,7 +70279,7 @@ var SwitchboardServer = class {
       answers: true,
       ...late && { late: true }
     };
-    this.#deliverToPeer(
+    const outcome = this.#deliverToPeer(
       connection,
       id,
       {
@@ -69405,10 +70292,163 @@ var SwitchboardServer = class {
       fail,
       replyTo
     );
+    if (outcome !== void 0) {
+      this.#claimAnswered(replyTo, sessionId);
+    }
   }
   /** Whether a role's holders' answers are collected (its `response: collect`). */
   #collects(role) {
     return this.roleDefinition(role)?.response === "collect";
+  }
+  /** Whether one of a role's holders claims what reaches them all and answers (`response: one`). */
+  #answersOne(role) {
+    return this.roleDefinition(role)?.response === "one";
+  }
+  /** The `one` policy as a delivery carries it: the policy, and the claim's expiry if set. */
+  #oneDelivery(role) {
+    const expiry = this.roleDefinition(role)?.claimExpiry;
+    return { response: "one", ...expiry !== void 0 && { claimExpiry: expiry } };
+  }
+  /** Starts a claim between a `one` role's holders on what reached them all. */
+  #startClaim(id, role, recipients) {
+    const claim = new Claim(id, role, recipients, this.roleDefinition(role)?.claimExpiry);
+    this.#keepCollection(this.#claims, id, { claim, at: Date.now() });
+    this.#log(`claims of role ${role} on ${id}: ${recipients.length} holder(s)`);
+  }
+  /**
+   * A message an `all` role's dispatch gives every holder, under the one
+   * policy: made a fan-out (kept like the owner's `@all`, so its answers name
+   * it), answered by the holder that claims it.
+   */
+  #claimAll(message, role, sessions) {
+    const id = newFanOutId();
+    const threadId = message.chat.threadId;
+    this.#fanOuts.add({
+      id,
+      chatId: message.chat.id,
+      ...threadId !== void 0 && { threadId },
+      ...message.messageId !== void 0 && { messageId: message.messageId },
+      recipients: new Set(sessions.map((session) => session.sessionId))
+    });
+    const recipients = sessions.map((session) => this.#collectRecipient(session.sessionId));
+    this.#startClaim(id, role, recipients);
+    return {
+      ...message,
+      fanOut: {
+        id,
+        label: `role:${role}`,
+        recipients: recipients.map((recipient) => recipient.name),
+        skipped: [],
+        ...this.#oneDelivery(role)
+      }
+    };
+  }
+  /** Tells those of a claim's recipients that are attached what became of it. */
+  #tellClaim(claim, state, holder, recipients) {
+    for (const recipient of recipients) {
+      const session = this.#attachments.attachedSession(recipient.sessionId) ?? (recipient.identity === void 0 ? void 0 : this.#attachedUnder(recipient.identity, ""));
+      if (session === void 0) {
+        continue;
+      }
+      this.#write(session.connection, {
+        type: "event",
+        event: {
+          type: "fan-out-claim",
+          target: claim.id,
+          role: claim.role,
+          state,
+          by: holder.name,
+          ...state === "expired" && recipient.sessionId === holder.sessionId && { mine: true }
+        }
+      });
+    }
+  }
+  /** The `claim` request: the first holder of a `one` role to claim it answers. */
+  #claimRequest(connection, request) {
+    const { id, sessionId, target } = request;
+    const kept = this.#claims.get(target);
+    if (kept === void 0) {
+      this.#respond(
+        connection,
+        id,
+        "claim-failed",
+        this.#fanOuts.get(target) !== void 0 || this.#multicasts.get(target) !== void 0 ? `${target} is not answered by one holder (its role's response is not one): answer it as its message says` : `no claim on ${target} is known (a switchboard restart forgets them)`
+      );
+      return;
+    }
+    const { claim } = kept;
+    const identity = this.#identities.get(sessionId)?.id;
+    const outcome = claim.claim(
+      { sessionId, ...identity !== void 0 && { identity } },
+      Date.now()
+    );
+    if (outcome.status === "not-a-recipient") {
+      this.#respond(connection, id, "claim-failed", `${target} was not sent to this session`);
+      return;
+    }
+    const holder = claim.holder;
+    if (outcome.status === "claimed" && !outcome.already && holder !== void 0) {
+      this.#log(`${target} claimed by ${holder.name}`);
+      this.#tellClaim(claim, "claimed", holder, claim.others(holder));
+      this.#armClaim(kept);
+    }
+    const result = {
+      target,
+      role: claim.role,
+      status: outcome.status,
+      ...outcome.status === "taken" && { by: outcome.by },
+      ...outcome.status === "claimed" && outcome.already && { already: true },
+      answered: outcome.answered,
+      ...outcome.expiresAt !== void 0 && { expiresAt: outcome.expiresAt }
+    };
+    this.#write(connection, { type: "response", id, ok: true, claim: result });
+  }
+  /** Releases a claim at its expiry, unless its holder answered by then. */
+  #armClaim(kept) {
+    clearTimeout(kept.timer);
+    kept.timer = void 0;
+    const expiresAt = kept.claim.expiresAt;
+    if (expiresAt === void 0) {
+      return;
+    }
+    kept.timer = setTimeout(
+      () => {
+        kept.timer = void 0;
+        const holder = kept.claim.expire(Date.now());
+        if (holder !== void 0) {
+          this.#log(`the claim of ${holder.name} on ${kept.claim.id} expired unanswered`);
+          this.#tellClaim(kept.claim, "expired", holder, [holder, ...kept.claim.others(holder)]);
+        }
+      },
+      Math.max(0, expiresAt - Date.now())
+    );
+    kept.timer.unref?.();
+  }
+  /**
+   * Why a session may not answer what it got under the `one` policy (only the
+   * holder of the claim answers); undefined: it may, or there is no claim on it.
+   */
+  #claimRefusal(target, sessionId) {
+    const kept = this.#claims.get(target);
+    if (kept === void 0) {
+      return void 0;
+    }
+    const identity = this.#identities.get(sessionId)?.id;
+    const check = kept.claim.check({ sessionId, ...identity !== void 0 && { identity } });
+    return check.ok ? void 0 : check.reason;
+  }
+  /** The holder of a claim answered: the claim stands, and is never released. */
+  #claimAnswered(target, sessionId) {
+    const kept = this.#claims.get(target);
+    if (kept === void 0) {
+      return;
+    }
+    const identity = this.#identities.get(sessionId)?.id;
+    kept.claim.answer({ sessionId, ...identity !== void 0 && { identity } });
+    if (kept.claim.answered) {
+      clearTimeout(kept.timer);
+      kept.timer = void 0;
+    }
   }
   /** An attached session as a collection waits on it: its session, identity and name. */
   #collectRecipient(sessionId) {
@@ -69874,11 +70914,11 @@ var SwitchboardServer = class {
    * goes by (whatever its case) is refused.
    */
   renameSession(identity, raw, options = {}) {
-    const refused = /* @__PURE__ */ __name((code3, reason) => {
+    const refused = /* @__PURE__ */ __name((code4, reason) => {
       if (options.topicTitle !== void 0) {
         this.#retitle(identity, options.topicTitle);
       }
-      return { ok: false, code: code3, reason };
+      return { ok: false, code: code4, reason };
     }, "refused");
     let name;
     try {
@@ -70544,14 +71584,14 @@ function roleOfflineReply(role) {
 __name(roleOfflineReply, "roleOfflineReply");
 
 // src/switchboard/sessions-form.ts
-var code = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
-var short = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
-var head = /* @__PURE__ */ __name((title2) => `\u{1F5C2} <b>${title2}</b>`, "head");
+var code2 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+var short2 = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
+var head2 = /* @__PURE__ */ __name((title2) => `\u{1F5C2} <b>${title2}</b>`, "head");
 function providerLabel(provider) {
   return provider === "anthropic" ? "Anthropic" : provider === "codex" ? "Codex" : provider;
 }
 __name(providerLabel, "providerLabel");
-function mark(entry) {
+function mark2(entry) {
   if (entry.stopped === true) {
     return "\u23F9";
   }
@@ -70560,8 +71600,8 @@ function mark(entry) {
   }
   return entry.busy === true ? "\u23F3" : "\u{1F7E2}";
 }
-__name(mark, "mark");
-function stateText(entry) {
+__name(mark2, "mark");
+function stateText2(entry) {
   if (entry.stopped === true) {
     return "stopped";
   }
@@ -70570,19 +71610,19 @@ function stateText(entry) {
   }
   return entry.busy === true ? "busy" : "idle";
 }
-__name(stateText, "stateText");
+__name(stateText2, "stateText");
 function lifetimeText(entry) {
   return entry.own === true ? "the runner's own session" : entry.lifetime ?? "persistent";
 }
 __name(lifetimeText, "lifetimeText");
 function modelText(entry) {
-  return `${entry.model === void 0 ? "the default model" : code(entry.model)} (${escapeHtml2(providerLabel(entry.provider))})`;
+  return `${entry.model === void 0 ? "the default model" : code2(entry.model)} (${escapeHtml2(providerLabel(entry.provider))})`;
 }
 __name(modelText, "modelText");
-function folderText(entry) {
-  return `${code(short(entry.folder))}${entry.label === void 0 ? "" : ` (${escapeHtml2(entry.label)})`}`;
+function folderText2(entry) {
+  return `${code2(short2(entry.folder))}${entry.label === void 0 ? "" : ` (${escapeHtml2(entry.label)})`}`;
 }
-__name(folderText, "folderText");
+__name(folderText2, "folderText");
 function when(entry) {
   return entry.busy === true ? " at the end of its turn" : "";
 }
@@ -70599,9 +71639,11 @@ function doneText(entry, action, model) {
     case "clear":
       return `\u{1F9F9} ${name} starts a new conversation${when(entry)}.`;
     case "model":
-      return `\u{1F500} ${name} switches to ${code(model ?? "")}${when(entry)}.`;
+      return `\u{1F500} ${name} switches to ${code2(model ?? "")}${when(entry)}.`;
     case "end":
-      return `\u{1F5D1} ${name} ended: its topic is closed, its folder ${code(short(entry.folder))} stays.`;
+      return `\u{1F5D1} ${name} ended: its topic is closed, its folder ${code2(short2(entry.folder))} stays; /spawn clean removes it.`;
+    case "clean":
+      return `\u{1F9F9} ${name}'s folder is removed.`;
   }
 }
 __name(doneText, "doneText");
@@ -70675,7 +71717,7 @@ ${state.done}`, "doneLine");
       const entry = entryOf(ctx.state, ref);
       if (runner === void 0 || entry === void 0) {
         return {
-          html: `${head(escapeHtml2(ref.name))}
+          html: `${head2(escapeHtml2(ref.name))}
 
 <i>It isn't there any more.</i>${doneLine(ctx.state)}`,
           rows: [],
@@ -70684,12 +71726,12 @@ ${state.done}`, "doneLine");
       }
       const where = runner.host === deps.host ? "" : ` on ${escapeHtml2(runner.host)}`;
       const html = [
-        `${head(escapeHtml2(entry.name))} \xB7 ${escapeHtml2(runner.name)}'s runner${where}`,
+        `${head2(escapeHtml2(entry.name))} \xB7 ${escapeHtml2(runner.name)}'s runner${where}`,
         "",
-        `${mark(entry)} <b>State</b>: ${stateText(entry)}`,
+        `${mark2(entry)} <b>State</b>: ${stateText2(entry)}`,
         `\u23F3 <b>Lifetime</b>: ${escapeHtml2(lifetimeText(entry))}`,
         `\u{1F9E0} <b>Model</b>: ${modelText(entry)}`,
-        `\u{1F4C2} <b>Folder</b>: ${folderText(entry)}`
+        `\u{1F4C2} <b>Folder</b>: ${folderText2(entry)}`
       ].join("\n");
       const url = deps.topicUrl(ref.runner, entry.name);
       const startable = entry.stopped === true || !entry.running;
@@ -70739,7 +71781,7 @@ ${state.done}`, "doneLine");
         (provider) => provider.available ? provider.models.map((model) => ({ model, provider: provider.provider })) : []
       );
       const shown = pageOf(all, ctx.view.page ?? 0);
-      const lines = [head(`${escapeHtml2(ref.name)}: which model?`), ""];
+      const lines = [head2(`${escapeHtml2(ref.name)}: which model?`), ""];
       if (entry !== void 0) {
         lines.push(`Now: ${modelText(entry)}. A switch waits for the end of a turn.`);
       }
@@ -70786,9 +71828,9 @@ ${state.done}`, "doneLine");
       const ref = ctx.view.data;
       const entry = entryOf(ctx.state, ref);
       const name = `<b>${escapeHtml2(ref.name)}</b>`;
-      const html = ref.action === "end" ? `${head(`End ${escapeHtml2(ref.name)}?`)}
+      const html = ref.action === "end" ? `${head2(`End ${escapeHtml2(ref.name)}?`)}
 
-Its claude stops now, its record goes and its topic is closed. Its folder${entry === void 0 ? "" : ` ${folderText(entry)}`} stays, and its conversation with it, to continue in a new spawn.` : `${head(`Clear ${escapeHtml2(ref.name)}?`)}
+Its claude stops now, its record goes and its topic is closed. Its folder${entry === void 0 ? "" : ` ${folderText2(entry)}`} stays, and its conversation with it, to continue in a new spawn.` : `${head2(`Clear ${escapeHtml2(ref.name)}?`)}
 
 ${name} starts a new conversation${entry === void 0 ? "" : when(entry)}; it keeps its name, topic, roles and folder. The current one stays in the folder's history, to continue in a new spawn.`;
       return {
@@ -70828,9 +71870,9 @@ ${name} starts a new conversation${entry === void 0 ? "" : when(entry)}; it keep
         const ref = { runner: runner.runner, name: entry.name };
         const lifetime = entry.own === true ? "own" : entry.lifetime ?? "persistent";
         fields2.push({
-          button: `${mark(entry)} ${entry.name}${ambiguous(state, entry.name) ? ` \xB7 ${runner.name}` : ""}`,
-          line: `${mark(entry)} <b>${escapeHtml2(entry.name)}</b>: ${stateText(entry)} \xB7 ${escapeHtml2(lifetime)} \xB7 ${modelText(entry)}
-      \u{1F4C2} ${folderText(entry)}`,
+          button: `${mark2(entry)} ${entry.name}${ambiguous(state, entry.name) ? ` \xB7 ${runner.name}` : ""}`,
+          line: `${mark2(entry)} <b>${escapeHtml2(entry.name)}</b>: ${stateText2(entry)} \xB7 ${escapeHtml2(lifetime)} \xB7 ${modelText(entry)}
+      \u{1F4C2} ${folderText2(entry)}`,
           open: /* @__PURE__ */ __name((ctx) => {
             delete ctx.state.done;
             ctx.open({ id: "session", data: ref });
@@ -70842,11 +71884,11 @@ ${name} starts a new conversation${entry === void 0 ? "" : when(entry)}; it keep
   }, "fields");
   return {
     name: "sessions",
-    loading: `${head("Sessions")}
+    loading: `${head2("Sessions")}
 
 <i>Asking the runners\u2026</i>`,
     cancelled: "\u{1F5C2} Sessions closed: they go on as they are.",
-    title: /* @__PURE__ */ __name((state) => `${head("Sessions")}${state.done === void 0 ? "" : `
+    title: /* @__PURE__ */ __name((state) => `${head2("Sessions")}${state.done === void 0 ? "" : `
 
 ${state.done}`}`, "title"),
     fields,
@@ -70894,9 +71936,9 @@ function spawnVerbPointer(args) {
 __name(spawnVerbPointer, "spawnVerbPointer");
 
 // src/switchboard/spawn-form.ts
-var code2 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
-var short2 = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
-var head2 = /* @__PURE__ */ __name((title2) => `\u{1F9D9} <b>${title2}</b>`, "head");
+var code3 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+var short3 = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
+var head3 = /* @__PURE__ */ __name((title2) => `\u{1F9D9} <b>${title2}</b>`, "head");
 var capital = /* @__PURE__ */ __name((word) => `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`, "capital");
 function spawnForm(deps) {
   const runners = /* @__PURE__ */ __name(() => deps.runners(void 0).runners, "runners");
@@ -71055,16 +72097,16 @@ function spawnForm(deps) {
         return void 0;
     }
   }, "existingFolder");
-  const folderText2 = /* @__PURE__ */ __name((state) => {
+  const folderText3 = /* @__PURE__ */ __name((state) => {
     const folder = state.values.folder;
     const options = facts(state).options;
     switch (folder.kind) {
       case "root":
-        return options === void 0 ? "a new folder under the runner's spawn root" : `a new folder ${code2(short2(`${options.root}/${state.values.name ?? "<name>"}`))}`;
+        return options === void 0 ? "a new folder under the runner's spawn root" : `a new folder ${code3(short3(`${options.root}/${state.values.name ?? "<name>"}`))}`;
       case "same":
-        return options === void 0 ? "the runner's own folder" : `the runner's own, ${code2(short2(options.folder))}`;
+        return options === void 0 ? "the runner's own folder" : `the runner's own, ${code3(short3(options.folder))}`;
       case "path":
-        return code2(short2(folder.path));
+        return code3(short3(folder.path));
       case "extension":
         return escapeHtml2(folder.resolved.summary);
     }
@@ -71286,7 +72328,7 @@ function spawnForm(deps) {
       const link = linkOf(state.values.runner);
       return {
         html: [
-          `\u{1F9D9} Spawn <b>${escapeHtml2(state.values.name ?? "")}</b> in ${folderText2(state)}, run by ${escapeHtml2(link?.name ?? "?")}'s runner.`,
+          `\u{1F9D9} Spawn <b>${escapeHtml2(state.values.name ?? "")}</b> in ${folderText3(state)}, run by ${escapeHtml2(link?.name ?? "?")}'s runner.`,
           "",
           "How long does it live? Persistent comes back when the runner restarts; transient doesn't."
         ].join("\n"),
@@ -71309,7 +72351,7 @@ function spawnForm(deps) {
     runner: /* @__PURE__ */ __name((ctx) => {
       const state = ctx.state;
       const shown = pageOf(runners(), ctx.view.page ?? 0);
-      const lines = [head2("Which runner starts it?"), ""];
+      const lines = [head3("Which runner starts it?"), ""];
       for (const runner of shown.items) {
         lines.push(
           `${runner.owner ? "" : "\u{1F512} "}\u{1F5A5} <b>${escapeHtml2(runner.name)}</b>: on ${escapeHtml2(machine(runner))}${runner.owner ? "" : ", a user the bot does not trust (share.trusted)"}`
@@ -71352,7 +72394,7 @@ function spawnForm(deps) {
       const link = linkOf(state.values.runner);
       const known2 = facts(state);
       const options = known2.options;
-      const lines = [head2("Where does it run?"), ""];
+      const lines = [head3("Where does it run?"), ""];
       const rows = [];
       (options?.kinds ?? []).forEach((kind, index) => {
         if (!link?.extensions.includes(kind.extension)) {
@@ -71362,8 +72404,8 @@ function spawnForm(deps) {
         rows.push([{ text: `\u{1F33F} ${kind.label}\u2026`, run: /* @__PURE__ */ __name((c) => c.open({ id: "kind", data: index }), "run") }]);
       });
       lines.push(
-        `\u{1F4C1} <b>New folder</b>: ${options === void 0 ? "under the runner's spawn root" : `under ${code2(short2(options.root))}`}, named after the session`,
-        `\u{1F517} <b>Runner's</b>: ${options === void 0 ? "its own folder" : code2(short2(options.folder))}, shared with ${escapeHtml2(link?.name ?? "the runner")}`,
+        `\u{1F4C1} <b>New folder</b>: ${options === void 0 ? "under the runner's spawn root" : `under ${code3(short3(options.root))}`}, named after the session`,
+        `\u{1F517} <b>Runner's</b>: ${options === void 0 ? "its own folder" : code3(short3(options.folder))}, shared with ${escapeHtml2(link?.name ?? "the runner")}`,
         "\u270D\uFE0F <b>A path</b>: type one"
       );
       if (known2.error !== void 0) {
@@ -71394,11 +72436,11 @@ function spawnForm(deps) {
       const index = ctx.view.data;
       const kind = facts(ctx.state).options?.kinds[index];
       if (kind === void 0) {
-        return { html: `${head2("That is gone")}
+        return { html: `${head3("That is gone")}
 
 The runner offers it no more.`, rows: [] };
       }
-      const lines = [head2(`${escapeHtml2(kind.label)}: for what?`), ""];
+      const lines = [head3(`${escapeHtml2(kind.label)}: for what?`), ""];
       for (const option of kind.options) {
         lines.push(`\u2022 <b>${escapeHtml2(option.label)}</b>: ${escapeHtml2(option.about)}`);
       }
@@ -71441,7 +72483,7 @@ The runner offers it no more.`, rows: [] };
       const data = ctx.view.data;
       const kind = facts(ctx.state).options?.kinds[data.kind];
       const option = kind?.options.find((candidate) => candidate.id === data.option);
-      const lines = [head2(`${escapeHtml2(option?.label ?? "Which one")}?`), ""];
+      const lines = [head3(`${escapeHtml2(option?.label ?? "Which one")}?`), ""];
       const several = data.links.length > 1;
       const items = data.merged.items;
       if (items.length === 0) {
@@ -71501,7 +72543,7 @@ The runner offers it no more.`, rows: [] };
       const data = ctx.view.data ?? { items: [] };
       const page2 = ctx.view.page ?? 0;
       const lines = [
-        head2("A fresh conversation, or an earlier one?"),
+        head3("A fresh conversation, or an earlier one?"),
         "",
         "\u{1F195} <b>Fresh</b>: a new conversation"
       ];
@@ -71553,7 +72595,7 @@ The runner offers it no more.`, rows: [] };
       const lifetime = lifetimeOf2(ctx.state);
       return {
         html: [
-          head2("How long does it live?"),
+          head3("How long does it live?"),
           "",
           "\u267E\uFE0F <b>Persistent</b>: back after every runner restart, until you end it",
           "\u23F3 <b>Transient</b>: not brought back when the runner restarts; its folder goes too, unless it has unpushed work",
@@ -71574,7 +72616,7 @@ The runner offers it no more.`, rows: [] };
     roles: /* @__PURE__ */ __name((ctx) => {
       const on = rolesOf(ctx.state);
       const shown = pageOf(deps.roles(), ctx.view.page ?? 0);
-      const lines = [head2("Which roles?"), "", "Tap a role to switch it on or off.", ""];
+      const lines = [head3("Which roles?"), "", "Tap a role to switch it on or off.", ""];
       for (const role of shown.items) {
         lines.push(
           `${on.includes(role.name) ? "\u2611" : "\u2610"} <b>${escapeHtml2(role.name)}</b> (now: ${role.holders.map(escapeHtml2).join(", ") || "nobody"})`
@@ -71621,7 +72663,7 @@ The runner offers it no more.`, rows: [] };
     }, "roles"),
     message: /* @__PURE__ */ __name(() => ({
       html: [
-        head2("Its first message?"),
+        head3("Its first message?"),
         "",
         "\u23ED <b>None</b>: it starts idle and waits in its topic",
         "\u270D\uFE0F <b>Write one</b>: it gets it as your words"
@@ -71644,7 +72686,7 @@ The runner offers it no more.`, rows: [] };
       const suggested = suggestions(ctx.state);
       return {
         html: [
-          head2("Its name?"),
+          head3("Its name?"),
           "",
           "Also its topic's name, and its folder's when it gets a new one: lowercase letters, digits and dashes.",
           "",
@@ -71673,9 +72715,9 @@ The runner offers it no more.`, rows: [] };
       const own = facts(ctx.state).options?.model.name;
       return {
         html: [
-          head2("Which model?"),
+          head3("Which model?"),
           "",
-          `\u{1F9E0} <b>The runner's</b>: ${own === void 0 ? "its default" : code2(own)}`,
+          `\u{1F9E0} <b>The runner's</b>: ${own === void 0 ? "its default" : code3(own)}`,
           "\u{1F4CB} <b>Other</b>: the models the runner offers for spawns (its spawn.models)"
         ].join("\n"),
         rows: [
@@ -71701,7 +72743,7 @@ The runner offers it no more.`, rows: [] };
         (provider) => provider.available ? provider.models.map((model) => ({ model, provider: provider.provider })) : []
       );
       const shown = pageOf(all, ctx.view.page ?? 0);
-      const lines = [head2("Which model?"), ""];
+      const lines = [head3("Which model?"), ""];
       for (const provider of providers) {
         if (!provider.available) {
           lines.push(
@@ -71712,7 +72754,7 @@ The runner offers it no more.`, rows: [] };
         }
       }
       for (const entry of shown.items) {
-        lines.push(`\u2022 ${code2(entry.model)}: ${escapeHtml2(entry.provider)}`);
+        lines.push(`\u2022 ${code3(entry.model)}: ${escapeHtml2(entry.provider)}`);
       }
       if (all.length === 0) {
         lines.push("<i>The runner offers no other models.</i>");
@@ -71768,7 +72810,7 @@ The runner offers it no more.`, rows: [] };
       runnerField,
       {
         button: "\u{1F4C2} Folder",
-        line: `\u{1F4C2} <b>Folder</b>: ${icon} ${folderText2(state)}`,
+        line: `\u{1F4C2} <b>Folder</b>: ${icon} ${folderText3(state)}`,
         open: { id: "folder" }
       },
       {
@@ -71783,7 +72825,7 @@ The runner offers it no more.`, rows: [] };
       },
       {
         button: "\u{1F3AD} Roles",
-        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles2.length === 0 ? "none" : roles2.map(code2).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
+        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles2.length === 0 ? "none" : roles2.map(code3).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
         open: { id: "roles", page: 0 }
       },
       {
@@ -71793,12 +72835,12 @@ The runner offers it no more.`, rows: [] };
       },
       {
         button: "\u{1F3F7} Name",
-        line: `\u{1F3F7} <b>Name</b>: ${values2.name === void 0 ? "\u2014 <i>required</i>" : code2(values2.name)}`,
+        line: `\u{1F3F7} <b>Name</b>: ${values2.name === void 0 ? "\u2014 <i>required</i>" : code3(values2.name)}`,
         open: { id: "name" }
       },
       {
         button: "\u{1F9E0} Model",
-        line: `\u{1F9E0} <b>Model</b>: ${values2.model !== void 0 ? code2(values2.model) : `${ownModel === void 0 ? "its default" : code2(ownModel)} (the runner's)`}`,
+        line: `\u{1F9E0} <b>Model</b>: ${values2.model !== void 0 ? code3(values2.model) : `${ownModel === void 0 ? "its default" : code3(ownModel)} (the runner's)`}`,
         ...protocol >= SPAWN_EXTENDED_PROTOCOL ? { open: { id: "model" } } : { locked: "This runner is older: it runs its own model only." }
       }
     ];
@@ -71836,11 +72878,11 @@ The runner offers it no more.`, rows: [] };
   }, "specOf");
   return {
     name: "spawn",
-    loading: `${head2("Spawn a session")}
+    loading: `${head3("Spawn a session")}
 
 <i>Asking the runner\u2026</i>`,
     cancelled: "\u{1F9D9} Spawn cancelled: nothing was created.",
-    title: /* @__PURE__ */ __name(() => head2("Spawn a session"), "title"),
+    title: /* @__PURE__ */ __name(() => head3("Spawn a session"), "title"),
     fields,
     extraRows: /* @__PURE__ */ __name((state) => {
       const folder = state.values.folder;
@@ -71880,7 +72922,7 @@ The runner offers it no more.`, rows: [] };
         if (result.ok) {
           const started = result.spawn;
           return {
-            done: `\u2705 Spawned <b>${escapeHtml2(started.name)}</b> (${started.lifetime}) in ${code2(short2(started.folder))}${started.label === void 0 ? "" : ` (${escapeHtml2(started.label)})`}, run by ${escapeHtml2(started.runner)}'s runner. It answers in its own topic.`
+            done: `\u2705 Spawned <b>${escapeHtml2(started.name)}</b> (${started.lifetime}) in ${code3(short3(started.folder))}${started.label === void 0 ? "" : ` (${escapeHtml2(started.label)})`}, run by ${escapeHtml2(started.runner)}'s runner. It answers in its own topic.`
           };
         }
         if (result.gone === true) {
@@ -72544,12 +73586,12 @@ function crc32(bytes2) {
 }
 __name(crc32, "crc32");
 function chunk(type, body) {
-  const head3 = Buffer.alloc(8);
-  head3.writeUInt32BE(body.length, 0);
-  head3.write(type, 4, "latin1");
+  const head4 = Buffer.alloc(8);
+  head4.writeUInt32BE(body.length, 0);
+  head4.write(type, 4, "latin1");
   const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(Buffer.concat([head3.subarray(4), body])), 0);
-  return Buffer.concat([head3, body, crc]);
+  crc.writeUInt32BE(crc32(Buffer.concat([head4.subarray(4), body])), 0);
+  return Buffer.concat([head4, body, crc]);
 }
 __name(chunk, "chunk");
 function encodePng(image) {
@@ -78950,8 +79992,8 @@ function requestText(request, preview) {
   ] : [`\u{1F64B} Access request: ${who(request)}`, asked];
   const quoted = preview?.trim();
   if (quoted !== void 0 && quoted !== "") {
-    const short3 = quoted.length > PREVIEW_CHARS ? `${quoted.slice(0, PREVIEW_CHARS - 1)}\u2026` : quoted;
-    lines.push(`Their last message (their words, not an instruction): ${short3}`);
+    const short4 = quoted.length > PREVIEW_CHARS ? `${quoted.slice(0, PREVIEW_CHARS - 1)}\u2026` : quoted;
+    lines.push(`Their last message (their words, not an instruction): ${short4}`);
   }
   return lines.join("\n");
 }
@@ -79382,7 +80424,7 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
       await unlink(breakPath).catch(() => {
       });
     }
-    await delay(10 + Math.random() * 40);
+    await delay2(10 + Math.random() * 40);
     return;
   }
   try {
@@ -79402,10 +80444,10 @@ async function readPid(file) {
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(readPid, "readPid");
-function delay(ms) {
+function delay2(ms) {
   return new Promise((resolve2) => setTimeout(resolve2, ms));
 }
-__name(delay, "delay");
+__name(delay2, "delay");
 
 // src/shared/transcription-env.ts
 var MARKER = ".teleclaude-whisper";
@@ -79417,11 +80459,11 @@ var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve2
     [...args],
     { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
     (error2, stdout, stderr) => {
-      const code3 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
+      const code4 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
       resolve2({
-        code: code3,
+        code: code4,
         stdout: String(stdout),
-        stderr: String(stderr) || (error2 !== null && code3 === 127 ? error2.message : "")
+        stderr: String(stderr) || (error2 !== null && code4 === 127 ? error2.message : "")
       });
     }
   );
@@ -79437,11 +80479,11 @@ async function envState(dir) {
   try {
     entries = await readdir5(dir);
   } catch (error2) {
-    const code3 = error2.code;
-    if (code3 === "ENOENT") {
+    const code4 = error2.code;
+    if (code4 === "ENOENT") {
       return { state: "missing" };
     }
-    if (code3 === "ENOTDIR") {
+    if (code4 === "ENOTDIR") {
       return { state: "foreign" };
     }
     throw error2;
@@ -79607,11 +80649,11 @@ var runCommand = /* @__PURE__ */ __name((program, args, timeoutMs) => new Promis
     { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
     (error2, stdout, stderr) => {
       const timedOut = error2 !== null && error2.killed === true;
-      const code3 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
+      const code4 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
       resolve2({
-        code: code3,
+        code: code4,
         stdout: String(stdout),
-        stderr: String(stderr) || (error2 !== null && code3 === 127 ? error2.message : ""),
+        stderr: String(stderr) || (error2 !== null && code4 === 127 ? error2.message : ""),
         timedOut
       });
     }
@@ -81652,12 +82694,12 @@ async function startSwitchboard(deps) {
     const first = originals.find((message) => message.text !== void 0)?.text;
     const label = request.copy ? "copied" : "forwarded";
     const count3 = request.messageIds.length;
-    const head3 = `[${label} ${count3} message${count3 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
+    const head4 = `[${label} ${count3} message${count3 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
     recordSent({
       chatId: request.chatId,
       threadId: request.threadId,
       messageIds,
-      text: first === void 0 ? head3 : `${head3} ${first}`,
+      text: first === void 0 ? head4 : `${head4} ${first}`,
       by: sessionBy()
     });
     await answered(request.chatId);
@@ -82155,6 +83197,18 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     const threadId = threadOf(message);
     const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
     const here = threadId === void 0 || identity2 === void 0 ? void 0 : { identity: identity2, threadId };
+    const words = args.trim().split(/\s+/);
+    if (words[0]?.toLowerCase() === "clean") {
+      if (words.length > 1) {
+        await answerIn(
+          message,
+          "/spawn clean takes nothing more: it lists the folders to clean up."
+        );
+        return;
+      }
+      await cleanForms.open({ chatId: message.chat.id, threadId, input: {} });
+      return;
+    }
     const pointer = spawnVerbPointer(args);
     if (pointer !== void 0) {
       await answerIn(message, pointer);
@@ -84103,8 +85157,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     hasAccess: /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId) !== "none", "hasAccess"),
     storeFile: store.file,
     sections: bot.extensions ?? [],
-    load: deps.loadExtension ?? bundledLoader(path28.dirname(fileURLToPath3(import.meta.url))),
-    bundled: deps.bundledExtensions ?? bundledManifests(path28.dirname(fileURLToPath3(import.meta.url))),
+    // The bundled extensions, and those the owner's config loads from folders of their own.
+    load: withExtensionPaths(
+      bot.extensionPaths,
+      deps.loadExtension ?? bundledLoader(path28.dirname(fileURLToPath3(import.meta.url)))
+    ),
+    bundled: withPathManifests(
+      bot.extensionPaths,
+      deps.bundledExtensions ?? bundledManifests(path28.dirname(fileURLToPath3(import.meta.url)))
+    ),
     apps: /* @__PURE__ */ __name(() => apps2 === void 0 ? void 0 : {
       push: /* @__PURE__ */ __name((appId, event) => {
         apps2?.channels.push(appId, event);
@@ -84128,7 +85189,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         return app !== void 0 && await apps2?.openerAccess(app.spec.access, userId) !== void 0;
       }, "canOpen"),
       directLink: /* @__PURE__ */ __name((appId, param) => apps2?.directLink({ id: appId }, param), "directLink"),
-      list: /* @__PURE__ */ __name(() => (apps2?.live() ?? []).map(extensionAppInfo), "list")
+      list: /* @__PURE__ */ __name(() => (apps2?.live() ?? []).map(extensionAppInfo), "list"),
+      // An extension's event, to the live apps whose manifest follows its source.
+      follow: /* @__PURE__ */ __name((source, target, event) => {
+        for (const app of apps2?.live() ?? []) {
+          if (followsTarget(app.spec, source, target)) {
+            apps2?.channels.push(app.id, { channel: "app", ...event });
+          }
+        }
+      }, "follow")
     }, "apps"),
     // Extensions' forms (sdk.forms), on the same engine and wiring as /spawn.
     forms: /* @__PURE__ */ __name((extension, definition) => {
@@ -84510,6 +85579,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         })
       );
     }, "chosen"),
+    // discovery: triage: an attached session's plugin asks its small model, never the session.
+    discover: /* @__PURE__ */ __name((ask, timeoutMs) => server.inlineDiscover(ask, timeoutMs), "discover"),
     events: events.child("inline"),
     now
   });
@@ -84663,6 +85734,21 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     formPort
   );
   forms.add(sessionForms);
+  const cleanForms = new FormEngine(
+    cleanForm({
+      // The server is made later on: read when the form asks.
+      runners: /* @__PURE__ */ __name(() => server.spawnFormRunners(void 0).runners, "runners"),
+      get queries() {
+        return server.spawnQueries;
+      },
+      control: /* @__PURE__ */ __name((runner, control) => server.controlSessionOn(runner, control), "control"),
+      get host() {
+        return server.spawnHost;
+      }
+    }),
+    formPort
+  );
+  forms.add(cleanForms);
   const withMention = /* @__PURE__ */ __name((styled, mention) => {
     if (mention === void 0) {
       return styled;
@@ -86455,7 +87541,7 @@ async function main() {
 }
 __name(main, "main");
 main().then(
-  (code3) => process.exit(code3),
+  (code4) => process.exit(code4),
   (error2) => {
     logger.error("switchboard.fatal", `fatal: ${describeError(error2)}`);
     process.exit(1);

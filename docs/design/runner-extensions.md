@@ -61,7 +61,21 @@ with the capability.
 - **Bundled into the runner.** The build bundles every `extensions/*/runner.ts` into
   `dist/teleclaude.mjs`, the runner's bundle. A runner part imports only the runner SDK and pure
   shared helpers, never its switchboard part's modules, so the runner stays small and the two sides meet only
-  over the link. Loading from other paths comes later, as for switchboard parts.
+  over the link.
+- **Or from a folder the owner names** ([#420](https://github.com/zmij/teleclaude/issues/420)):
+  the runner config's `extension-paths:` maps an extension's name to a folder, whose built
+  `runner.mjs` is loaded instead of a bundled part of that name, as a switchboard part loads from
+  the bot config's ([Extensions](extensions.md#loading-from-a-folder)). A relative folder resolves
+  against the runner config's own, as `harness.plugins` does. A folder without the module, or a
+  module exporting no part or one by another name, turns only that extension off, logged at start.
+
+  ```yaml
+  # .teleclaude.yaml
+  extension-paths:
+    jira: ~/teleclaude-extensions/jira # holds runner.mjs
+  extensions:
+    jira: {}
+  ```
 - **Turned on per runner.** A runner activates a part only when its runner config has the
   extension's section, under `extensions:` as in the bot config:
 
@@ -312,7 +326,9 @@ both ways          {type: "part-event", extension, event, data}  (a request one 
   sees it.
 
 This is the "calling an extension's methods" item that [Extensions](extensions.md#mini-apps-using-extensions)
-plans for Mini Apps, brought forward with runner parts as its first callers, and two-way.
+plans for Mini Apps, brought forward with runner parts as its first callers, and two-way. Mini Apps
+got it since ([#419](https://github.com/zmij/teleclaude/issues/419)), from a list of their own
+(`sdk.apps.methods`): a method registered for runner parts is never an app's.
 
 ### How the GitHub extension uses it
 

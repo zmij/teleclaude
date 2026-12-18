@@ -8531,7 +8531,7 @@ var ROLE_DISPATCHES = [
 ];
 var ROLE_OFFLINES = ["hold", "front-desk"];
 var PICK_DEADLINE_MS = 1e4;
-var ROLE_RESPONSES = ["each", "collect"];
+var ROLE_RESPONSES = ["each", "collect", "one"];
 var FRONT_DESK_DEFINITION = { dispatch: "one-active" };
 var DEFAULT_ROLES = {
   default: GENERIC_ROLE,
@@ -9465,11 +9465,10 @@ function parseInlineConfig(value2, where, options = {}) {
   const groupUsers = flag(map2["group-users"], `${where}.group-users`);
   const menu = flag(map2.menu, `${where}.menu`);
   const cacheMs = map2.cache === void 0 ? DEFAULT_INLINE_CACHE_MS : parseCache(map2.cache, `${where}.cache`);
-  if (map2.discovery !== void 0 && map2.discovery !== "keywords") {
-    throw new Error(
-      map2.discovery === "triage" ? `${where}.discovery: triage is not supported yet; keywords is the only discovery for now` : `${where}.discovery must be keywords`
-    );
+  if (map2.discovery !== void 0 && map2.discovery !== "keywords" && map2.discovery !== "triage") {
+    throw new Error(`${where}.discovery must be keywords or triage`);
   }
+  const discovery = map2.discovery === "triage" ? "triage" : "keywords";
   const handlers = /* @__PURE__ */ new Map();
   if (map2.handlers !== void 0 && map2.handlers !== null) {
     for (const [keyword, raw] of Object.entries(expectMap(map2.handlers, `${where}.handlers`))) {
@@ -9507,6 +9506,7 @@ function parseInlineConfig(value2, where, options = {}) {
     groupUsers,
     cacheMs,
     menu,
+    discovery,
     handlers,
     ...typeof fallback === "string" && fallback !== "none" && { default: fallback },
     stickerStash
@@ -10928,6 +10928,7 @@ function parseConfigBody(text4, source, managed, options) {
             "instructions",
             "instructions-file",
             "extensions",
+            "extension-paths",
             "facts"
           ],
           where
@@ -10941,6 +10942,12 @@ function parseConfigBody(text4, source, managed, options) {
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
         const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps3(bot.apps, `${where}.apps`, baseOf("apps"));
         const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
+        if (settings.keys.has("extension-paths")) {
+          throw new ConfigError(
+            `${where}.extension-paths may not be in a settings file; keep it in the private config file`
+          );
+        }
+        const extensionPaths = bot["extension-paths"] === void 0 || bot["extension-paths"] === null ? void 0 : parseExtensionPaths(bot["extension-paths"], `${where}.extension-paths`);
         const githubAccess = githubAccessOf(bot.github, extensions, where);
         for (const repoWatch of (watch?.github?.repos ?? []).flatMap((entry) => [
           entry,
@@ -11143,6 +11150,7 @@ function parseConfigBody(text4, source, managed, options) {
             const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
             return all === void 0 ? {} : { extensions: all };
           })(),
+          ...extensionPaths !== void 0 && { extensionPaths },
           ...inline2 !== void 0 && { inline: inline2 },
           ...jobs !== void 0 && { jobs },
           ...share !== void 0 && { share },
@@ -11884,6 +11892,20 @@ function withGithubSection(extensions, watch, webhooks, github, where) {
   ];
 }
 __name(withGithubSection, "withGithubSection");
+function parseExtensionPaths(value2, where) {
+  const map2 = expectMap2(value2, where);
+  const paths = /* @__PURE__ */ new Map();
+  for (const [name, entry] of Object.entries(map2)) {
+    if (!EXTENSION_SECTION_NAME.test(name)) {
+      throw new ConfigError(
+        `${where}: ${name} is not an extension name (a-z, 0-9 and -, starting with a letter)`
+      );
+    }
+    paths.set(name, resolvePath(entry, `${where}.${name}`, void 0));
+  }
+  return paths;
+}
+__name(parseExtensionPaths, "parseExtensionPaths");
 function parseExtensionSections(value2, where, baseDir) {
   const map2 = expectMap2(value2, where);
   const sections = [];
@@ -13439,6 +13461,7 @@ function parseRoles(value2, where, baseDir) {
         "require",
         "prefer",
         "response",
+        "claim-expiry",
         "settings",
         "github-app",
         "instructions-from"
@@ -13453,14 +13476,14 @@ function parseRoles(value2, where, baseDir) {
       throw new ConfigError(`${at}: dispatch must be one of ${ROLE_DISPATCHES.join(", ")}`);
     }
     const response = fields.response;
-    if (response === "one") {
-      throw new ConfigError(
-        `${at}: response: one is not built yet (${ROLE_RESPONSES.join(" or ")})`
-      );
-    }
     if (response !== void 0 && response !== null && (typeof response !== "string" || !ROLE_RESPONSES.includes(response))) {
-      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(" or ")}`);
+      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(", ")}`);
     }
+    const claimExpiryValue = fields["claim-expiry"];
+    if (claimExpiryValue !== void 0 && claimExpiryValue !== null && response !== "one") {
+      throw new ConfigError(`${at}.claim-expiry: only a role with response: one has one`);
+    }
+    const claimExpiry = claimExpiryValue === void 0 || claimExpiryValue === null ? void 0 : parseShortDuration(claimExpiryValue, `${at}.claim-expiry`);
     const offline = fields.offline;
     if (offline !== void 0 && (typeof offline !== "string" || !ROLE_OFFLINES.includes(offline))) {
       throw new ConfigError(`${at}: offline must be ${ROLE_OFFLINES.join(" or ")}`);
@@ -13503,6 +13526,8 @@ function parseRoles(value2, where, baseDir) {
       ...require2 !== void 0 && { require: require2 },
       ...prefer !== void 0 && { prefer },
       ...response === "collect" && { response: "collect" },
+      ...response === "one" && { response: "one" },
+      ...claimExpiry !== void 0 && { claimExpiry },
       ...offline !== void 0 && { offline },
       ...pick !== void 0 && { pick },
       ...instructions !== void 0 && { instructions },
@@ -20696,11 +20721,13 @@ function registerSpawnMethods(sdk, repos2, slug, options, token) {
       throw new Error(`${repo} is not in the bot's extensions.github.repos`);
     }
   }, "allowed");
-  sdk.methods.register("open-items", async (input) => {
+  const openItems = /* @__PURE__ */ __name(async (input) => {
     const asked = parseOpenItemsInput(input);
     allowed(asked.repo);
     return items.page(asked.repo, asked.kind, asked.offset, asked.limit);
-  });
+  }, "openItems");
+  sdk.methods.register("open-items", openItems);
+  sdk.apps.methods.register("open-items", openItems);
   sdk.methods.register("issue-branch", async (input) => {
     const asked = parseIssueBranchInput(input);
     allowed(asked.repo);
