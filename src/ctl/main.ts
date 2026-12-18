@@ -77,7 +77,7 @@
 //       a private chat only; the picked users come back as a users-shared event)
 //   node ctl.mjs timer --session <id> [--bot <name>] --action=set|list|cancel
 //       (set: the timer as JSON on stdin: {"at"|"in"|"cron","timezone","name","note","route"};
-//       list: --all for every timer (the owner's sessions); cancel: --timer=<id> or --name=<name>)
+//       list: --all for every timer (the owner's sessions); cancel: --timer=<id> or --timer-name=<name>)
 //   node ctl.mjs reactions-subscribe|reactions-unsubscribe --session <id> [--bot <name>] [--chat <id>]
 //       [--message <id>]   (no --message: every message in the chat)
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
@@ -381,8 +381,12 @@ const options = {
   // github-token: the repository (owner/name) and, optionally, which of the bot's GitHub Apps.
   repo: { type: "string" },
   "github-app": { type: "string" },
-  // timer: the timer to cancel (its id), and list's every timer on the bot.
+  // timer: the timer to cancel (its id or its name), and list's every timer on the bot.
+  // Not --name: that is the session's own name, which the plugin passes on every request.
   timer: { type: "string" },
+  "timer-name": { type: "string" },
+  // spawn: the new session's name (not --name, the asking session's own).
+  "spawn-name": { type: "string" },
   all: { type: "boolean" },
 } as const satisfies ParseArgsConfig["options"];
 
@@ -1143,7 +1147,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
           kind,
           ...(values.all === true && { all: true }),
           ...(values.timer !== undefined && { id: values.timer }),
-          ...(values.name !== undefined && { name: values.name }),
+          ...(values["timer-name"] !== undefined && { name: values["timer-name"] }),
         }),
       };
     }
@@ -1250,7 +1254,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.runner !== undefined && { runner: values.runner }),
         spec: parseSpawnSpec({
           folder,
-          ...(values.name !== undefined && { name: values.name }),
+          ...(values["spawn-name"] !== undefined && { name: values["spawn-name"] }),
           ...(values.roles !== undefined && { roles: parseRoleList(values.roles) }),
           ...(message.trim() !== "" && { message }),
           ...(values.lifetime !== undefined && { lifetime: values.lifetime }),
