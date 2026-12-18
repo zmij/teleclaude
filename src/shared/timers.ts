@@ -26,6 +26,20 @@ export type TimerRouteSpec =
   | { kind: "session"; to: string }
   | { kind: "role"; role: string };
 
+/** The most text an action timer sends (Telegram's limit for one message). */
+export const MAX_TIMER_TEXT = 4096;
+
+/**
+ * What an action timer has the switchboard do itself when it fires, with no
+ * session (docs/timers.md#action-timers): close a poll, send a prepared
+ * message, unpin a message. A chat left out is filled in when it is set
+ * (the setter's default chat), so a stored action always names its chat.
+ */
+export type TimerDo =
+  | { kind: "close-poll"; pollId: string }
+  | { kind: "send"; text: string; chatId?: number; threadId?: number; silent?: boolean }
+  | { kind: "unpin"; messageId: number; chatId?: number };
+
 /** A timer to set, as a session asks for it. Exactly one of `at`, `in` and `cron`. */
 export interface TimerSetSpec {
   name?: string;
@@ -40,6 +54,8 @@ export interface TimerSetSpec {
   timezone?: string;
   /** Where its event goes (see {@link TimerRouteSpec}); unset: the session that set it. */
   route?: TimerRouteSpec;
+  /** An action timer: what the switchboard does itself when it fires (no event then). */
+  do?: TimerDo;
 }
 
 /** What a `timer` request asks. */
@@ -74,6 +90,8 @@ export interface TimerView {
   route: string;
   /** When a recurring timer last fired. */
   firedAt?: number;
+  /** An action timer's action. */
+  do?: TimerDo;
 }
 
 /** The answer to a `timer` request. */
@@ -112,6 +130,9 @@ export interface TimerEvent {
   held?: boolean;
   /** It could not go where its setter routed it (why): it came back to the setter instead. */
   refused?: string;
+  /** An action timer whose action was refused or failed: the action, and why. */
+  do?: TimerDo;
+  failed?: string;
 }
 
 const UNITS: Record<string, number> = {
@@ -306,7 +327,89 @@ const SET_FIELDS: ReadonlySet<string> = new Set([
   "cron",
   "timezone",
   "route",
+  "do",
 ]);
+
+function integerOf(record: Record<string, unknown>, key: string): number | undefined {
+  const value = record[key];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    throw new TimerError(`${key} must be an integer`);
+  }
+  return value;
+}
+
+/** An action timer's action: close-poll, send or unpin (`close_poll` too). */
+export function parseTimerDo(value: unknown): TimerDo {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TimerError("do is an object: {kind: close-poll|send|unpin, ...}");
+  }
+  const record = value as Record<string, unknown>;
+  const kind = typeof record.kind === "string" ? record.kind.replaceAll("_", "-") : undefined;
+  const fields: Record<string, readonly string[]> = {
+    "close-poll": ["kind", "pollId"],
+    send: ["kind", "text", "chatId", "threadId", "silent"],
+    unpin: ["kind", "messageId", "chatId"],
+  };
+  const allowed = kind === undefined ? undefined : fields[kind];
+  if (allowed === undefined) {
+    throw new TimerError("do's kind must be close-poll, send or unpin");
+  }
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) {
+      throw new TimerError(`do ${kind} has no field ${JSON.stringify(key)}`);
+    }
+  }
+  const chatId = integerOf(record, "chatId");
+  const chat = chatId === undefined ? {} : { chatId };
+  switch (kind) {
+    case "close-poll": {
+      const pollId = optionalText(record, "pollId", 128)?.trim();
+      if (pollId === undefined || pollId === "") {
+        throw new TimerError("do close-poll names the poll (pollId)");
+      }
+      return { kind, pollId };
+    }
+    case "send": {
+      const text = optionalText(record, "text", MAX_TIMER_TEXT);
+      if (text === undefined || text.trim() === "") {
+        throw new TimerError("do send needs the text to send");
+      }
+      const threadId = integerOf(record, "threadId");
+      if (record.silent !== undefined && typeof record.silent !== "boolean") {
+        throw new TimerError("silent must be true or false");
+      }
+      return {
+        kind,
+        text,
+        ...chat,
+        ...(threadId !== undefined && { threadId }),
+        ...(record.silent === true && { silent: true }),
+      };
+    }
+    default: {
+      const messageId = integerOf(record, "messageId");
+      if (messageId === undefined || messageId <= 0) {
+        throw new TimerError("do unpin names the message (messageId)");
+      }
+      return { kind: "unpin", messageId, ...chat };
+    }
+  }
+}
+
+/** An action in words, for listings: "close poll 5", "send to chat 42", "unpin 7 in chat 42". */
+export function describeDo(action: TimerDo): string {
+  switch (action.kind) {
+    case "close-poll":
+      return `close poll ${action.pollId}`;
+    case "send":
+      return `send a message to chat ${action.chatId ?? "(default)"}${action.threadId === undefined ? "" : `, topic ${action.threadId}`}`;
+    default:
+      return `unpin message ${action.messageId} in chat ${action.chatId ?? "(default)"}`;
+  }
+}
 
 /** A timer to set, validated: its times read, its schedule parsed, its route named. */
 export function parseTimerSetSpec(value: unknown): TimerSetSpec {
@@ -359,6 +462,11 @@ export function parseTimerSetSpec(value: unknown): TimerSetSpec {
     }
   }
   const route = parseTimerRoute(record.route);
+  const action =
+    record.do === undefined || record.do === null ? undefined : parseTimerDo(record.do);
+  if (action !== undefined && route.kind !== "self") {
+    throw new TimerError("an action timer is done by the switchboard itself: it takes no route");
+  }
   return {
     ...(name !== undefined && { name }),
     ...(note !== undefined && note !== "" && { note }),
@@ -367,6 +475,7 @@ export function parseTimerSetSpec(value: unknown): TimerSetSpec {
     ...(cron !== undefined && cron !== "" && { cron }),
     ...(zone !== undefined && { timezone: zone }),
     ...(route.kind !== "self" && { route }),
+    ...(action !== undefined && { do: action }),
   };
 }
 
@@ -424,6 +533,11 @@ export function describeTimer(view: TimerView, options: { setter?: boolean } = {
       ? `at ${timerTime(view.next)}`
       : `every "${view.cron}"${view.timezone === undefined ? "" : ` ${view.timezone}`}, next ${timerTime(view.next)}`;
   const by = options.setter === true ? `, set by ${view.setBy.name}` : "";
-  const to = view.route === "this session" ? "" : `, for ${view.route}`;
+  const to =
+    view.do !== undefined
+      ? `, then ${describeDo(view.do)}`
+      : view.route === "this session"
+        ? ""
+        : `, for ${view.route}`;
   return `${label}: ${when}${to}${by}`;
 }

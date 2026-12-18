@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shared/client.js";
+import type { PollState } from "../src/shared/polls.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
 import type { TimerAction } from "../src/shared/timers.js";
@@ -20,9 +21,18 @@ import { Timers } from "../src/switchboard/timers.js";
 const OWNER_CHAT = 1001;
 const NOON = Date.UTC(2026, 11, 18, 12, 0);
 
+const GROUP = -100777;
+
 class Quiet implements Messenger {
-  async send(): Promise<number[]> {
-    return [1];
+  readonly sent: { chatId: number; text: string; threadId?: number; from: string }[] = [];
+  async send(
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    from: string,
+  ): Promise<number[]> {
+    this.sent.push({ chatId, text, ...(threadId !== undefined && { threadId }), from });
+    return [900 + this.sent.length];
   }
 }
 
@@ -41,6 +51,12 @@ describe("switchboard IPC: timers", () => {
   let server: SwitchboardServer;
   let timers: Timers;
   let clock: JobClock;
+  let messenger: Quiet;
+  let allowed: Set<number>;
+  let closed: string[];
+  let unpinned: { chatId: number; messageId: number }[];
+  const poll = (id: string) =>
+    ({ id, question: "q", chatId: GROUP, messageId: 5, options: [] }) as never as PollState;
   let now: number;
   let wake: (() => void) | undefined;
   const open: SwitchboardConnection[] = [];
@@ -100,6 +116,10 @@ describe("switchboard IPC: timers", () => {
     socketPath = path.join(dir, "bot.sock");
     store = MessageStore.open(path.join(dir, "bot.sqlite"));
     now = NOON;
+    messenger = new Quiet();
+    allowed = new Set([OWNER_CHAT, GROUP]);
+    closed = [];
+    unpinned = [];
     wake = undefined;
     const events = new Logger({ level: "debug", sinks: [] }, "jobs");
     clock = new JobClock({
@@ -126,9 +146,28 @@ describe("switchboard IPC: timers", () => {
       changed: () => clock.rescheduled(),
     });
     server = new SwitchboardServer({
-      messenger: new Quiet(),
+      messenger,
+      polls: {
+        create: async () => {
+          throw new Error("not here");
+        },
+        close: async (pollId: string) => {
+          closed.push(pollId);
+          return { ...poll(pollId), closedAt: now };
+        },
+        results: (pollId: string) => {
+          if (!pollId.startsWith("p")) {
+            throw new Error("no such poll");
+          }
+          return poll(pollId);
+        },
+        list: () => [],
+      },
+      unpinMessage: async (chatId: number, messageId: number) => {
+        unpinned.push({ chatId, messageId });
+      },
       ownerChatId: OWNER_CHAT,
-      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      canSendTo: (chatId) => allowed.has(chatId),
       idleTimeoutMs: 60_000,
       onIdle: () => {},
       sessions: store.sessions,
@@ -253,5 +292,78 @@ describe("switchboard IPC: timers", () => {
     const passed = await refusal(timer("a", { kind: "set", spec: { at: "2020-01-01T00:00Z" } }));
     expect(passed.code).toBe("timer-failed");
     expect(passed.message).toContain("has passed");
+  });
+
+  describe("action timers", () => {
+    it("sends a prepared message itself when it fires, with no session told", async () => {
+      const a = await attach("a", "quiz");
+      const set = await timer("a", {
+        kind: "set",
+        spec: {
+          in: "10m",
+          do: { kind: "send", text: "Scores at 21:00!", chatId: GROUP, threadId: 4 },
+        },
+      });
+      expect(set.timer?.summary).toContain(`then send a message to chat ${GROUP}, topic 4`);
+      advance(10 * 60_000);
+      const inGroup = () => messenger.sent.filter((sent) => sent.chatId === GROUP);
+      await vi.waitFor(() => expect(inGroup()).toHaveLength(1));
+      expect(inGroup()[0]).toEqual({
+        chatId: GROUP,
+        text: "Scores at 21:00!",
+        threadId: 4,
+        from: "switchboard",
+      });
+      // A reply to it goes to the session that prepared it.
+      const id = 900 + messenger.sent.indexOf(inGroup()[0] as never) + 1;
+      expect(store.sessions.madeBy(`${GROUP}:${id}`)).toBe(a.identity);
+      expect(fired(a)).toEqual([]);
+    });
+
+    it("closes a poll and unpins a message; the owner's chat by default", async () => {
+      await attach("a", "quiz");
+      await timer("a", {
+        kind: "set",
+        spec: { in: "1m", do: { kind: "close-poll", pollId: "p1" } },
+      });
+      await timer("a", { kind: "set", spec: { in: "2m", do: { kind: "unpin", messageId: 12 } } });
+      advance(60_000);
+      await vi.waitFor(() => expect(closed).toEqual(["p1"]));
+      advance(60_000);
+      await vi.waitFor(() => expect(unpinned).toEqual([{ chatId: OWNER_CHAT, messageId: 12 }]));
+    });
+
+    it("refuses at set time what the session may not do", async () => {
+      await attach("a", "quiz");
+      const chat = await refusal(
+        timer("a", {
+          kind: "set",
+          spec: { in: "1m", do: { kind: "send", text: "x", chatId: 42 } },
+        }),
+      );
+      expect(chat.message).toContain("may not post in chat 42");
+      const unknown = await refusal(
+        timer("a", { kind: "set", spec: { in: "1m", do: { kind: "close-poll", pollId: "x9" } } }),
+      );
+      expect(unknown.message).toBe("no poll x9 on this bot");
+    });
+
+    it("checks again when it fires, and tells the setter what was not done", async () => {
+      const a = await attach("a", "quiz");
+      await timer("a", {
+        kind: "set",
+        spec: { in: "1m", name: "scores", do: { kind: "send", text: "Scores", chatId: GROUP } },
+      });
+      // The bot left the group meanwhile.
+      allowed.delete(GROUP);
+      advance(60_000);
+      await vi.waitFor(() => expect(fired(a)).toHaveLength(1));
+      expect(messenger.sent.filter((sent) => sent.chatId === GROUP)).toEqual([]);
+      expect(fired(a)[0]).toMatchObject({
+        name: "scores",
+        do: { kind: "send", chatId: GROUP },
+        failed: expect.stringContaining(`may not post in chat ${GROUP}`),
+      });
+    });
   });
 });

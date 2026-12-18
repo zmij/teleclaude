@@ -1,11 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { TimerDo } from "../shared/timers.js";
 
 /**
  * Schema 62: the timers sessions set (docs/timers.md), kept until they fire
  * (a one-shot) or are cancelled (a recurring one). Each row is the setter's
  * key, the optional name it gave (unique per setter: setting it again
  * replaces the timer), when it fires next, and the rest as JSON (`spec`):
- * who set it, when, its note and its route, so later kinds of timers need
+ * who set it, when, its note, its route and its action, so later kinds of timers need
  * no new columns.
  */
 export const TIMERS_SCHEMA = `
@@ -42,6 +43,8 @@ export interface TimerSpec {
   when: { at: number } | { cron: string; timezone?: string };
   note?: string;
   route?: TimerRoute;
+  /** An action timer's action, its chat filled in when it was set. */
+  do?: TimerDo;
 }
 
 export interface TimerRecord {

@@ -183,8 +183,10 @@ import {
 import type { MetricData } from "../shared/telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
 import {
+  describeDo,
   describeTimer,
   routeAsSendTarget,
+  type TimerDo,
   TimerError,
   type TimerEvent,
   type TimerOutcome,
@@ -256,6 +258,7 @@ import {
   GITHUB_TOKEN_TOOL,
   type SandboxContext,
   sandboxRunnerProfile,
+  sandboxTimerDo,
   sandboxVerdict,
 } from "./sandbox-policy.js";
 import { describeCandidates, type PeerTarget, resolvePeer } from "./session-messages.js";
@@ -816,6 +819,8 @@ export interface SwitchboardServerOptions {
   };
   /** The timers sessions set (docs/timers.md); none: this switchboard keeps no timers. */
   timers?: Timers;
+  /** Unpins a message (an action timer's `unpin`); none: this switchboard can't. */
+  unpinMessage?: (chatId: number, messageId: number) => Promise<void>;
   /**
    * Sends a request-users keyboard (Telegram's user picker) to a private chat
    * for a session; the answer comes back through {@link SwitchboardServer.usersShared}.
@@ -6541,22 +6546,12 @@ export class SwitchboardServer {
     if (paths !== undefined) {
       return refuse(paths);
     }
-    const connected = this.#creatorConnected(profile, creator);
-    const context: SandboxContext = {
+    const context = this.#sandboxContext(
       config,
       profile,
       creator,
-      creatorConnected: connected,
-      ownerTerminal: profile.ownerTerminal || !connected,
-      ownerId: this.#options.ownerChatId,
-      sendTarget: (to) => this.#sandboxSendProblem(profile, to),
-      madePoll: (pollId) => this.#created.get(`poll:${pollId}`) === sessionId,
-      roleApps: this.#rolesAppsOf(sandboxRoles(config, profile, creator)),
-      settings: sandboxRoles(config, profile, creator).some(
-        (role) => this.#rolesConfig.defined.get(role)?.settings === true,
-      ),
-      settingsTool: (tool) => this.#options.extensions?.settingsTool?.(tool) === true,
-    };
+      (pollId) => this.#created.get(`poll:${pollId}`) === sessionId,
+    );
     const verdict = sandboxVerdict(request, context);
     if (!verdict.ok) {
       return refuse(verdict.reason);
@@ -6593,6 +6588,31 @@ export class SwitchboardServer {
         this.#rolesConfig.defined.has(role),
       ),
       identity: { ...rest, ...(presented !== undefined && { id: presented }), user },
+    };
+  }
+
+  /** What a sandbox session's requests are decided by (sandbox-policy.ts), as things are now. */
+  #sandboxContext(
+    config: SandboxesConfig,
+    profile: SandboxProfile,
+    creator: number | undefined,
+    madePoll: (pollId: string) => boolean,
+  ): SandboxContext {
+    const connected = this.#creatorConnected(profile, creator);
+    return {
+      config,
+      profile,
+      creator,
+      creatorConnected: connected,
+      ownerTerminal: profile.ownerTerminal || !connected,
+      ownerId: this.#options.ownerChatId,
+      sendTarget: (to) => this.#sandboxSendProblem(profile, to),
+      madePoll,
+      roleApps: this.#rolesAppsOf(sandboxRoles(config, profile, creator)),
+      settings: sandboxRoles(config, profile, creator).some(
+        (role) => this.#rolesConfig.defined.get(role)?.settings === true,
+      ),
+      settingsTool: (tool) => this.#options.extensions?.settingsTool?.(tool) === true,
     };
   }
 
@@ -10933,8 +10953,13 @@ export class SwitchboardServer {
           fail(route);
           return;
         }
+        const todo = action.spec.do === undefined ? undefined : this.#timerDo(action.spec.do);
+        if (typeof todo === "string") {
+          fail(todo);
+          return;
+        }
         try {
-          const set = timers.set(setter, action.spec, route ?? undefined);
+          const set = timers.set(setter, action.spec, route ?? undefined, todo);
           const view = timerView(set.timer);
           answer({
             summary: `Timer set: ${describeTimer(view)}.${set.replaced === undefined ? "" : ` It replaced the timer of that name (${set.replaced.id}).`}`,
@@ -11035,10 +11060,14 @@ export class SwitchboardServer {
    * A timer fired (docs/timers.md): its event goes where its setter routed
    * it, checked again with the setter's rights now (a sandbox's profile, a
    * role the bot still defines); refused, it comes back to the setter, saying
-   * why. A session away has it held until it attaches again.
+   * why. A session away has it held until it attaches again. An action
+   * timer's action is done here instead (#doTimer).
    */
-  fireTimer(timer: TimerRecord, fire: TimerFire): void {
+  fireTimer(timer: TimerRecord, fire: TimerFire): void | Promise<void> {
     const { spec } = timer;
+    if (spec.do !== undefined) {
+      return this.#doTimer(timer, fire, spec.do);
+    }
     let route = spec.route;
     const refused = route === undefined ? undefined : this.#timerRouteProblem(spec.by, route);
     if (refused !== undefined) {
@@ -11046,6 +11075,20 @@ export class SwitchboardServer {
       route = undefined;
     }
     const event: TimerEvent = {
+      ...this.#timerEventOf(timer, fire),
+      ...(refused !== undefined && { refused }),
+    };
+    if (route?.kind === "role") {
+      this.#deliverToRole(event, route.role);
+      return;
+    }
+    this.#deliverToIdentity(event, route?.kind === "session" ? route.identity : spec.by.identity);
+  }
+
+  /** A timer's event as it fired, routed nowhere yet. */
+  #timerEventOf(timer: TimerRecord, fire: TimerFire): TimerEvent {
+    const { spec } = timer;
+    return {
       type: "timer",
       id: timer.id,
       ...(timer.name !== undefined && { name: timer.name }),
@@ -11062,19 +11105,153 @@ export class SwitchboardServer {
           ...(fire.next !== undefined && { next: fire.next }),
         },
       }),
-      ...(refused !== undefined && { refused }),
     };
-    if (route?.kind === "role") {
-      this.#deliverToRole(event, route.role);
-      return;
-    }
-    const identity = route?.kind === "session" ? route.identity : spec.by.identity;
+  }
+
+  /** An event for the session under an identity: now while attached, else held for it. */
+  #deliverToIdentity(event: TimerEvent, identity: string): void {
     const live = this.#attachedUnder(identity, "");
     if (live !== undefined) {
       this.#write(live.connection, { type: "event", event });
       return;
     }
     this.#hold(identity, { heldEvent: { ...event, held: true } });
+  }
+
+  /**
+   * An action timer's action, as its session asks it: allowed with this
+   * session's rights (a sandbox's were checked by its policy first, which
+   * filled in its chat), its chat filled in (the owner's by default); a
+   * string says why not.
+   */
+  #timerDo(action: TimerDo): TimerDo | string {
+    if (action.kind === "close-poll") {
+      const polls = this.#options.polls;
+      if (polls === undefined) {
+        return "this switchboard does not run polls";
+      }
+      let poll: PollState;
+      try {
+        poll = polls.results(action.pollId);
+      } catch {
+        return `no poll ${action.pollId} on this bot`;
+      }
+      return poll.closedAt === undefined ? action : `poll ${action.pollId} is closed already`;
+    }
+    const chatId = action.chatId ?? this.#options.ownerChatId;
+    const problem = this.#timerChatProblem(action.kind, chatId);
+    return problem ?? { ...action, chatId };
+  }
+
+  /** Why an action timer may not post (or unpin) in a chat now; undefined when it may. */
+  #timerChatProblem(kind: "send" | "unpin", chatId: number): string | undefined {
+    if (!this.#options.canSendTo(chatId)) {
+      return `the bot may not post in chat ${chatId}: only the owner's chat, chats where an allowed user addressed it, and groups it is in`;
+    }
+    if (kind === "unpin" && this.#options.unpinMessage === undefined) {
+      return "this switchboard can't unpin messages";
+    }
+    return undefined;
+  }
+
+  /**
+   * Why an action timer's action is refused now, with its setter's rights
+   * now (docs/timers.md#action-timers); undefined when it is not.
+   */
+  #timerDoProblem(by: TimerSetter, action: TimerDo): string | undefined {
+    if (action.kind !== "close-poll") {
+      const problem = this.#timerChatProblem(
+        action.kind,
+        action.chatId ?? this.#options.ownerChatId,
+      );
+      if (problem !== undefined) {
+        return problem;
+      }
+    }
+    if (by.sandbox === undefined) {
+      return undefined;
+    }
+    const config = this.#options.sandboxes;
+    const profile = config?.profiles.get(by.sandbox.profile);
+    if (config === undefined || profile === undefined) {
+      return `sandbox profile ${by.sandbox.profile} is no longer configured`;
+    }
+    const context = this.#sandboxContext(config, profile, by.sandbox.creator, (pollId) => {
+      try {
+        return this.#options.sessions?.madeBy?.(`poll:${pollId}`) === by.identity;
+      } catch {
+        return false;
+      }
+    });
+    const verdict = sandboxTimerDo(action, context);
+    return verdict.ok ? undefined : verdict.reason;
+  }
+
+  /**
+   * An action timer fired: the switchboard does its action, with its
+   * setter's rights now. Done, nothing goes to any session (a closed poll
+   * still reports to the session that made it); refused or failed, the setter
+   * gets the timer's event, saying what was not done and why.
+   */
+  async #doTimer(timer: TimerRecord, fire: TimerFire, action: TimerDo): Promise<void> {
+    const by = timer.spec.by;
+    let failed = this.#timerDoProblem(by, action);
+    if (failed === undefined) {
+      try {
+        await this.#runTimerDo(action, by.identity);
+        this.#log(`timer ${timer.id}: ${describeDo(action)}: done`);
+        return;
+      } catch (error) {
+        failed = (error as Error).message;
+      }
+    }
+    this.#log(`timer ${timer.id}: ${describeDo(action)}: not done (${failed}); its setter is told`);
+    this.#deliverToIdentity(
+      { ...this.#timerEventOf(timer, fire), do: action, failed },
+      by.identity,
+    );
+  }
+
+  /** Does an action timer's action; throws what went wrong. */
+  async #runTimerDo(action: TimerDo, identity: string): Promise<void> {
+    switch (action.kind) {
+      case "close-poll": {
+        const polls = this.#options.polls;
+        if (polls === undefined) {
+          throw new Error("this switchboard does not run polls");
+        }
+        await polls.close(action.pollId);
+        return;
+      }
+      case "send": {
+        const chatId = action.chatId ?? this.#options.ownerChatId;
+        const messageIds = await this.#options.messenger.send(
+          chatId,
+          action.text,
+          action.threadId,
+          "switchboard",
+          action.silent === true ? { silent: true } : undefined,
+        );
+        // A reply to it goes to the session that prepared it.
+        try {
+          this.#options.sessions?.noteMade?.(
+            identity,
+            messageIds.map((messageId) => createdKey(chatId, messageId)),
+          );
+        } catch (error) {
+          this.#log(`recording a timer's message failed: ${(error as Error).message}`);
+        }
+        return;
+      }
+      case "unpin": {
+        const unpin = this.#options.unpinMessage;
+        if (unpin === undefined) {
+          throw new Error("this switchboard can't unpin messages");
+        }
+        await unpin(action.chatId ?? this.#options.ownerChatId, action.messageId);
+        return;
+      }
+    }
   }
 
   /** Why a timer's route is refused now, with its setter's rights now; undefined when it is not. */

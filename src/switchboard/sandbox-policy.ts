@@ -7,7 +7,7 @@ import {
   sandboxRepos,
   sandboxRoles,
 } from "../shared/sandboxes.js";
-import { routeAsSendTarget } from "../shared/timers.js";
+import { routeAsSendTarget, type TimerDo } from "../shared/timers.js";
 
 /**
  * What a sandbox link may ask (docs/design/sandboxes.md, "What a sandbox
@@ -242,10 +242,19 @@ const RULES: { [K in Request["type"]]: Rule } = {
     if (action.kind === "list" && action.all === true) {
       return no("a sandbox session lists only its own timers");
     }
-    if (action.kind !== "set" || action.spec.route === undefined) {
+    if (action.kind !== "set") {
       return { ok: true, request };
     }
-    if (action.spec.route.kind === "self") {
+    if (action.spec.do !== undefined) {
+      const done = sandboxTimerDo(action.spec.do, context);
+      return done.ok
+        ? {
+            ok: true,
+            request: { ...request, action: { ...action, spec: { ...action.spec, do: done.do } } },
+          }
+        : done;
+    }
+    if (action.spec.route === undefined || action.spec.route.kind === "self") {
       return { ok: true, request };
     }
     const why = context.sendTarget(routeAsSendTarget(action.spec.route));
@@ -352,6 +361,31 @@ const RULES: { [K in Request["type"]]: Rule } = {
           ),
   apps: (request: Request & { type: "apps" }, context) => apps(request, context),
 };
+
+/**
+ * What an action timer of a sandbox session's may do, when it is set and
+ * again when it fires (docs/timers.md#action-timers): post or unpin only in
+ * the chats it posts in (its creator's DM by default), close only its own
+ * polls. Returns the action with its chat filled in.
+ */
+export function sandboxTimerDo(
+  action: TimerDo,
+  context: SandboxContext,
+): { ok: true; do: TimerDo } | { ok: false; reason: string } {
+  if (action.kind === "close-poll") {
+    return context.madePoll(action.pollId)
+      ? { ok: true, do: action }
+      : { ok: false, reason: "a sandbox session closes only its own polls" };
+  }
+  const chatId = action.chatId ?? defaultChat(context);
+  if (chatId === undefined) {
+    return { ok: false, reason: NAME_A_CHAT };
+  }
+  if (!postable(chatId, context)) {
+    return { ok: false, reason: outside(chatId, context) };
+  }
+  return { ok: true, do: { ...action, chatId } };
+}
 
 function githubToken(
   request: Request & { type: "extension-call" },

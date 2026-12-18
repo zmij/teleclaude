@@ -244,6 +244,22 @@ describe("the sandbox policy", () => {
     expect(verdict({ type: "timer", action: { kind: "cancel", name: "x" } }).ok).toBe(true);
   });
 
+  it("sets action timers only in its chats, and on its own polls", () => {
+    const set = (action: unknown) =>
+      verdict({ type: "timer", action: { kind: "set", spec: { in: "5m", do: action } } });
+    // Its creator's DM by default, filled in.
+    expect(set({ kind: "send", text: "hi" })).toMatchObject({
+      ok: true,
+      request: { action: { spec: { do: { kind: "send", text: "hi", chatId: ALICE } } } },
+    });
+    expect(set({ kind: "unpin", messageId: 3, chatId: OWNER })).toMatchObject({ ok: false });
+    expect(set({ kind: "close-poll", pollId: "mine" }).ok).toBe(true);
+    expect(set({ kind: "close-poll", pollId: "theirs" })).toEqual({
+      ok: false,
+      reason: "a sandbox session closes only its own polls",
+    });
+  });
+
   it("gets GitHub tokens only for its repositories, naming no App but its roles'", () => {
     const token = (input: unknown, ctx?: SandboxContext) =>
       verdict({ type: "extension-call", tool: "github_token", input }, ctx);

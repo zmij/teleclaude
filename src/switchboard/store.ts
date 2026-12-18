@@ -1367,6 +1367,17 @@ export class MessageStore {
     this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text, at, row);
   }
 
+  /** A message the bot unpinned: no longer pinned as far as the store knows. */
+  markUnpinned(chatId: number, messageId: number): void {
+    this.#db
+      .prepare(
+        `UPDATE messages SET pinned_at = NULL, pinned_by = NULL, pinned_by_username = NULL,
+           pin_source = NULL
+         WHERE chat_id = ? AND message_id = ?`,
+      )
+      .run(chatId, messageId);
+  }
+
   /**
    * A status message Telegram no longer lets the bot edit: an ordinary switchboard
    * message again, and no longer pinned as far as the store knows.
