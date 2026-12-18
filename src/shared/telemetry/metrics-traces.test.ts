@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { classifyApiError, SwitchboardTelemetry } from "../../switchboard/telemetry.js";
+import {
+  classifyApiError,
+  SwitchboardTelemetry,
+  triggerMetricAttributes,
+  triggerSpanAttributes,
+} from "../../switchboard/telemetry.js";
 import { encodeMetricsLine, MetricsRegistry, renderPrometheus } from "./metrics.js";
 import { encodeSpanLine, type SpanRecord, Tracer } from "./traces.js";
 
@@ -178,6 +183,46 @@ describe("SwitchboardTelemetry", () => {
     const metrics = JSON.parse(lines[0] as string).resourceMetrics[0].scopeMetrics[0].metrics;
     expect(metrics.map((m: { name: string }) => m.name)).toContain("teleclaude.messages.routed");
     telemetry.close();
+  });
+});
+
+describe("trigger attributes", () => {
+  const creator = { kind: "creator", user: 7, chatId: -100, threadId: 4 } as const;
+
+  it("keep the metrics bounded: the kind, a bounded name, people's ids only when allowed", () => {
+    expect(triggerMetricAttributes(creator, false)).toEqual({ "teleclaude.trigger": "creator" });
+    expect(triggerMetricAttributes(creator, true)).toEqual({
+      "teleclaude.trigger": "creator",
+      "teleclaude.trigger.user": "7",
+    });
+    expect(triggerMetricAttributes({ kind: "watch", id: "github:o/r" }, false)).toEqual({
+      "teleclaude.trigger": "watch",
+      "teleclaude.trigger.name": "github:o/r",
+    });
+    // A timer's id, a multicast's target and a peer bot's id grow without bound.
+    expect(triggerMetricAttributes({ kind: "timer", id: "tm-0a" }, true)).toEqual({
+      "teleclaude.trigger": "timer",
+    });
+    expect(triggerMetricAttributes({ kind: "peer-bot", id: "99" }, true)).toEqual({
+      "teleclaude.trigger": "peer-bot",
+    });
+  });
+
+  it("put ids on spans, and people, chats and topics only when allowed", () => {
+    expect(triggerSpanAttributes(creator, false)).toEqual({ "teleclaude.trigger": "creator" });
+    expect(triggerSpanAttributes(creator, true)).toEqual({
+      "teleclaude.trigger": "creator",
+      "teleclaude.trigger.user": "7",
+      "teleclaude.trigger.chat_id": -100,
+      "teleclaude.trigger.thread_id": 4,
+    });
+    expect(triggerSpanAttributes({ kind: "timer", id: "tm-0a" }, false)).toEqual({
+      "teleclaude.trigger": "timer",
+      "teleclaude.trigger.id": "tm-0a",
+    });
+    expect(triggerSpanAttributes({ kind: "peer-bot", id: "99" }, false)).toEqual({
+      "teleclaude.trigger": "peer-bot",
+    });
   });
 });
 

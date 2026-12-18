@@ -739,6 +739,12 @@ export interface TelemetryConfig {
   logLevel: "debug" | "info" | "warn" | "error";
   /** Log people's display names (first and last name); usernames and group names are always logged. */
   includeNames: boolean;
+  /**
+   * Put people's Telegram ids, and the chats and topics work came from, on the
+   * token metrics and the metered requests' spans (docs/metering.md#opentelemetry);
+   * off by default.
+   */
+  includeUserIds: boolean;
   /** Rotate the log file past this many bytes. */
   logMaxBytes: number;
   /** How many rotated files to keep besides the current one. */
@@ -754,6 +760,7 @@ export interface TelemetryConfig {
 export const DEFAULT_TELEMETRY: TelemetryConfig = {
   logLevel: "info",
   includeNames: false,
+  includeUserIds: false,
   logMaxBytes: 5 * 1024 * 1024,
   logFiles: 3,
   metrics: true,
@@ -806,6 +813,7 @@ function parseTelemetry(value: unknown, base: TelemetryConfig, where: string): T
       "dir",
       "log-level",
       "include-names",
+      "include-user-ids",
       "log-max-size",
       "log-files",
       "metrics",
@@ -839,6 +847,12 @@ function parseTelemetry(value: unknown, base: TelemetryConfig, where: string): T
       throw new ConfigError(`${where}.include-names must be true or false`);
     }
     out.includeNames = map["include-names"];
+  }
+  if (map["include-user-ids"] !== undefined) {
+    if (typeof map["include-user-ids"] !== "boolean") {
+      throw new ConfigError(`${where}.include-user-ids must be true or false`);
+    }
+    out.includeUserIds = map["include-user-ids"];
   }
   if (map["log-max-size"] !== undefined) {
     out.logMaxBytes = parseSize(map["log-max-size"], `${where}.log-max-size`);

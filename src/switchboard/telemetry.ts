@@ -19,6 +19,11 @@ import {
 } from "../shared/telemetry/metrics.js";
 import type { Attributes, Scope } from "../shared/telemetry/otlp.js";
 import { Tracer } from "../shared/telemetry/traces.js";
+import {
+  UNKNOWN_TRIGGER,
+  type UsageTrigger,
+  type UsageTriggerKind,
+} from "../shared/usage-trigger.js";
 
 /** How a Bot API call ended, for metrics. */
 export type ApiOutcome =
@@ -81,6 +86,62 @@ export interface Observations {
 export interface SwitchboardTelemetryOptions {
   tracer?: Tracer;
   now?: () => number;
+  /** People's ids, and chats and topics, on the token metrics and spans (`include-user-ids`). */
+  includeUserIds?: boolean;
+}
+
+/**
+ * The trigger kinds whose id is bounded by the config or the sessions (a role,
+ * a watch, an app, a command, a session's name, the runner's work, what
+ * Telegram reported): on the token metrics as `teleclaude.trigger.name`. A
+ * timer's id, a multicast's target and a peer bot's id are not.
+ */
+const NAMED_TRIGGERS: ReadonlySet<UsageTriggerKind> = new Set([
+  "role",
+  "watch",
+  "app",
+  "command",
+  "session",
+  "runner",
+  "telegram",
+]);
+
+/**
+ * What started a meter's work as metric attributes: its kind always; its
+ * name where bounded; the person behind it only with `include-user-ids`.
+ */
+export function triggerMetricAttributes(
+  trigger: UsageTrigger,
+  includeUserIds: boolean,
+): Record<string, string> {
+  return {
+    "teleclaude.trigger": trigger.kind,
+    ...(trigger.id !== undefined &&
+      NAMED_TRIGGERS.has(trigger.kind) && { "teleclaude.trigger.name": trigger.id }),
+    ...(includeUserIds &&
+      trigger.user !== undefined && { "teleclaude.trigger.user": String(trigger.user) }),
+  };
+}
+
+/**
+ * What started a meter's work as span attributes: its kind and id (a peer
+ * bot's id only with `include-user-ids`); the person, chat and topic only
+ * with `include-user-ids` (a private chat's id is its person's).
+ */
+export function triggerSpanAttributes(
+  trigger: UsageTrigger,
+  includeUserIds: boolean,
+): Record<string, string | number> {
+  const id = trigger.kind === "peer-bot" && !includeUserIds ? undefined : trigger.id;
+  return {
+    "teleclaude.trigger": trigger.kind,
+    ...(id !== undefined && { "teleclaude.trigger.id": id }),
+    ...(includeUserIds && {
+      ...(trigger.user !== undefined && { "teleclaude.trigger.user": String(trigger.user) }),
+      ...(trigger.chatId !== undefined && { "teleclaude.trigger.chat_id": trigger.chatId }),
+      ...(trigger.threadId !== undefined && { "teleclaude.trigger.thread_id": trigger.threadId }),
+    }),
+  };
 }
 
 export class SwitchboardTelemetry {
@@ -88,6 +149,7 @@ export class SwitchboardTelemetry {
   readonly tracer: Tracer;
   readonly startedAt: number;
   readonly #now: () => number;
+  readonly #includeUserIds: boolean;
   #observations: Observations = {};
   readonly #loopDelay = monitorEventLoopDelay({ resolution: 20 });
   #timer: NodeJS.Timeout | undefined;
@@ -125,6 +187,7 @@ export class SwitchboardTelemetry {
 
   constructor(options: SwitchboardTelemetryOptions = {}) {
     this.#now = options.now ?? Date.now;
+    this.#includeUserIds = options.includeUserIds === true;
     this.startedAt = this.#now();
     this.tracer = options.tracer ?? new Tracer({ enabled: false });
     this.#loopDelay.enable();
@@ -484,10 +547,23 @@ export class SwitchboardTelemetry {
   /**
    * A session's meter: its tokens per model on the GenAI usage counters
    * (strictly positive measurements only, as the conventions ask), and the
-   * request itself. The modality is `unknown`: usage reports don't split it.
+   * request itself, with what started its work; that goes on the request's
+   * span too (the span current when it is recorded). The modality is
+   * `unknown`: usage reports don't split it.
    */
-  metered(meter: Meter, session: string, message: boolean): void {
-    this.#metered.add(1, { "teleclaude.route": meter.route, "teleclaude.message": message });
+  metered(
+    meter: Meter,
+    session: string,
+    message: boolean,
+    trigger: UsageTrigger = UNKNOWN_TRIGGER,
+  ): void {
+    const triggered = triggerMetricAttributes(trigger, this.#includeUserIds);
+    this.tracer.current?.setAttributes(triggerSpanAttributes(trigger, this.#includeUserIds));
+    this.#metered.add(1, {
+      "teleclaude.route": meter.route,
+      "teleclaude.message": message,
+      "teleclaude.trigger": trigger.kind,
+    });
     for (const model of meter.models) {
       const attributes = {
         "gen_ai.operation.name": "chat",
@@ -496,6 +572,7 @@ export class SwitchboardTelemetry {
         "gen_ai.response.model": model.model,
         "teleclaude.session": session,
         "teleclaude.route": meter.route,
+        ...triggered,
       };
       const counts: [Counter, number][] = [
         [this.#tokens.input, model.input + model.cacheRead + model.cacheWrite],

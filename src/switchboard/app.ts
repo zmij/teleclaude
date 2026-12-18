@@ -6927,7 +6927,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     meter: (sessionId, attachedLabel, meter, message, trigger) => {
       const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);
       store.usage.add(meter, { id: sessionId, label }, message, Date.now(), trigger);
-      telemetry.metered(meter, label, message);
+      telemetry.metered(meter, label, message, trigger);
     },
     usage: (range, by) =>
       labelUsers(store.usage.report(range, by), userNamer(store.grants(), bot.ownerId)),

@@ -8613,6 +8613,8 @@ lines.on("line", async (line) => {
         "gen_ai.usage.output_tokens": 200,
         "gen_ai.usage.cache_read.input_tokens": 5000,
         "teleclaude.route": "agent",
+        // Nothing delivered started it.
+        "teleclaude.trigger": "unknown",
       });
 
       const reply = await request({ type: "usage", sessionId: "ctl", range: "7d", by: "route" });
@@ -8659,6 +8661,14 @@ lines.on("line", async (line) => {
         ["", 10],
         [`Friend (@friend, ${FRIEND})`, 10],
       ]);
+
+      // On the token counters by kind; no person's id unless include-user-ids allows it.
+      const output = "gen_ai.client.inference.usage.output_tokens";
+      expect(value(output, { "teleclaude.trigger": "owner" })).toBe(20);
+      expect(value(output, { "teleclaude.trigger": "user" })).toBe(10);
+      expect(value("teleclaude.meters", { "teleclaude.trigger": "unknown" })).toBe(1);
+      const points = telemetry.snapshot().find((metric) => metric.name === output)?.points ?? [];
+      expect(points.some((point) => "teleclaude.trigger.user" in point.attributes)).toBe(false);
     });
   });
 

@@ -2434,6 +2434,7 @@ describe("telemetry", () => {
     expect(parseConfig(bot()).bots.get("a")?.telemetry).toEqual({
       logLevel: "info",
       includeNames: false,
+      includeUserIds: false,
       logMaxBytes: 5 * 1024 * 1024,
       logFiles: 3,
       metrics: true,
@@ -2445,7 +2446,7 @@ describe("telemetry", () => {
   it("takes top-level settings and per-bot overrides key by key", () => {
     const config = parseConfig(
       bot(
-        "    telemetry:\n      log-level: debug\n      traces: true\n",
+        "    telemetry:\n      log-level: debug\n      traces: true\n      include-user-ids: true\n",
         "telemetry:\n  dir: ~/otel\n  include-names: true\n  log-max-size: 1MiB\n  log-files: 5\n  metrics-interval: 2min\n",
       ),
     );
@@ -2453,6 +2454,7 @@ describe("telemetry", () => {
       dir: path.join(homedir(), "otel"),
       logLevel: "debug",
       includeNames: true,
+      includeUserIds: true,
       logMaxBytes: 1024 * 1024,
       logFiles: 5,
       metrics: true,
@@ -2472,6 +2474,9 @@ describe("telemetry", () => {
     );
     expect(() => parseConfig(bot("", "telemetry:\n  dir: relative/path\n"))).toThrow(/absolute/);
     expect(() => parseConfig(bot("", "telemetry:\n  traces: yes\n"))).toThrow(/true or false/);
+    expect(() => parseConfig(bot("", "telemetry:\n  include-user-ids: 1\n"))).toThrow(
+      /include-user-ids must be true or false/,
+    );
     expect(() => parseConfig(bot("", "telemetry:\n  metrics-interval: 1s\n"))).toThrow(
       /5s to 60min/,
     );

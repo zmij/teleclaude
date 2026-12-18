@@ -395,6 +395,7 @@ telemetry: # optional: the switchboard's OpenTelemetry files (never sent anywher
   dir: ~/.local/state/teleclaude/otel # default (macOS: ~/Library/Logs/teleclaude/otel)
   log-level: info # debug | info | warn | error (or TELECLAUDE_LOG_LEVEL); detail, not content
   include-names: false # log people's display names (usernames and group names are always logged)
+  include-user-ids: false # people's Telegram ids (and chats, topics) on token metrics and spans (docs/metering.md)
   log-max-size: 5MiB # rotate past this size
   log-files: 3 # rotated files kept besides the current one (logs, metrics, traces)
   metrics: true # write <bot>.metrics.jsonl; false turns the file off

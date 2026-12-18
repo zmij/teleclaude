@@ -164,6 +164,7 @@ async function main(): Promise<number> {
   const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.fileKey)) : undefined;
   const redactor = logger;
   const metrics = new SwitchboardTelemetry({
+    includeUserIds: telemetry.includeUserIds,
     tracer: new Tracer({
       enabled: tracesFile !== undefined,
       redact: (text) => redactor.redact(text),
