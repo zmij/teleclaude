@@ -95,6 +95,10 @@ configured `repos` only):
   only `^[a-z0-9]+(-[a-z0-9]+){0,4}$` up to 30 characters taken, cached per issue and title), else
   the title's first words.
 
+Mini Apps get `open-items` too, through a `method` route
+([Routes](../../docs/apps.md#routes)): a board lists a repository's open pull requests without
+GitHub code of its own.
+
 Without them (the extension off on the bot, an older switchboard) the runner part takes issues and
 pull requests by number, and an issue's branch is `feat/<number>`.
 

@@ -201,6 +201,8 @@ Handler types:
   handlers".
 - **`triage`**, **`delegate`**, **`agent`**: a model answers, with `instructions` (or
   `instructions-file`, a file in the app folder) and `model`. See "Model routes".
+- **`method`**: a method an extension offers apps: `{ "type": "method", "extension": "github",
+  "method": "open-items" }` ([Extensions](extensions.md#mini-apps-using-extensions)).
 - **`external`** (later, [#70](https://github.com/zmij/teleclaude/issues/70)): `{ "type": "external",
   "handler": "<name>" }`, naming a handler declared in the private config, never a command. Refused
   until #70 lands.

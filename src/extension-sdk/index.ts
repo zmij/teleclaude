@@ -207,6 +207,18 @@ export interface ExtensionSdk<C = unknown> {
     directLink: (appId: string, param?: string) => string | undefined;
     /** The bot's apps that are live (not discarded). */
     list: () => AppInfo[];
+    /**
+     * Methods apps' routes may call (docs/design/extensions.md#mini-apps-using-extensions):
+     * a route `{"type": "method", "extension": <this one>, "method": <name>}` in
+     * app.json hands its request's input to the handler, and answers with what it
+     * returns, as JSON. The input is what a person's page sent (untrusted:
+     * validate it); `call` says which app and who. A throw answers 500, its
+     * message only in the log. Separate from `methods` (what runner parts call):
+     * an app reaches only what is registered here.
+     */
+    methods: {
+      register: (name: string, handler: AppMethodHandler) => void;
+    };
   };
   /**
    * Pre-filled forms in the owner's private chat, on the switchboard's form
@@ -627,6 +639,19 @@ export interface AppPageRequest {
   /** With `session`: who asks. */
   person?: AppPerson;
 }
+
+/** Which app calls an extension's app method, and who asks through it. */
+export interface AppMethodCall {
+  app: AppContext;
+  /** The person whose page called (apps' method routes are never open to public visitors). */
+  person?: AppPerson;
+}
+
+/**
+ * An app method: the input (a POST's JSON body, or a GET's query as strings),
+ * and the call; its result goes back to the page as JSON.
+ */
+export type AppMethodHandler = (input: unknown, call: AppMethodCall) => Promise<unknown>;
 
 /** An event for an app's live channels. */
 export interface AppPushEvent {

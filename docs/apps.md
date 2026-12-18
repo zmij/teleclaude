@@ -377,6 +377,8 @@ An optional `app.json` in the folder:
 - `isolation`: `path` (the default) or `sandbox`: see [Sandboxed apps](#sandboxed-apps).
 - `storage`, `storage-bytes`: see [Storage](#storage).
 - `routes`: see [Routes](#routes).
+- `follow`: the extensions' event sources the app's live events follow: see
+  [Following an extension's events](#following-an-extensions-events).
 
 A publish is refused with every reason listed: unknown fields, a bad id or mount, a missing entry,
 a file outside the folder or a symlink it lists, a refused CSP origin, too many files or bytes, a
@@ -461,7 +463,12 @@ Named routes, the app's **app endpoints** (the manifest's `routes`), at `<mount>
   `ns`. The key comes from the path (`api/vote/red`), else the body's `key` (`POST`) or `?key=`
   (`GET`); `value`, `by`, `prefix` and `limit` from the body or the query. The namespace's `read`
   and `write` rights apply on top of the route's access. `triage`, `delegate` and `agent`: see
-  [Model routes](#model-routes).
+  [Model routes](#model-routes). `method` calls a method an extension offers apps:
+  `{"type": "method", "extension": "github", "method": "open-items"}`. Its input is the POST's
+  JSON body, or the GET's query; its answer is what the method returns (500 if the method fails,
+  with the reason in the switchboard's log; 503 when the extension is off). The GitHub extension
+  offers `open-items` (POST `{repo, kind: issue | pr, offset, limit}`: a page of a configured
+  repository's open issues or pull requests, as its runner parts get it).
 - `access`: narrows who may call it, never widens the app's: `app` (default, whoever may open the
   app), `owner`, or a list of user ids (the owner always may).
 - `limits`: `body` (default 64KiB, at most 1MiB), `rate` per person (`60/min` by default, `6/min`
@@ -838,6 +845,22 @@ client library opens it). Each event has an `id`, a `channel`, a `type` and JSON
 
 Event data from `app_push` is the session's; `storage` and `answer` events carry what people
 wrote: pages show it as text, never as HTML.
+
+### Following an extension's events
+
+An app's `follow` names extensions' event sources (a [watch](watch.md)'s sources, such as
+`github`); each event such a source emits also goes to the app's `app` channel while the app is
+live:
+
+```json
+{ "follow": { "github": { "targets": ["zmij/teleclaude"] } } }
+```
+
+`true` instead of `{targets}` follows every target of the source; targets match without regard to
+case. The event's `type` is `source.<name>` (`source.github`), its data `{source, target, at,
+summary, url?, fields?, data?}`, as the source emitted it. A source the bot doesn't have is
+accepted: its events never come. A public app can't follow (its visitors are unidentified). The
+events carry what people outside wrote: show them as text.
 
 ## Bot commands that open an app
 

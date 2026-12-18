@@ -157,6 +157,7 @@ describe("ExtensionHost", () => {
   let posts: { chatId: number; text: string; extra: unknown }[];
   let sent: { chatId: number; text: string; options: SendOptions }[];
   let attached: boolean;
+  let followed: { source: string; target: string; type: string; data: unknown }[];
 
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-ext-"));
@@ -166,6 +167,7 @@ describe("ExtensionHost", () => {
     posts = [];
     sent = [];
     attached = true;
+    followed = [];
     probe.presses.length = 0;
   });
 
@@ -212,10 +214,97 @@ describe("ExtensionHost", () => {
           return [1];
         },
       },
+      apps: () => ({
+        push: () => {},
+        notify: async () => {},
+        get: () => undefined,
+        canOpen: async () => false,
+        directLink: () => undefined,
+        follow: (source, target, event) => followed.push({ source, target, ...event }),
+      }),
     });
     await extensions.start();
     return { extensions, router };
   }
+
+  const APP = {
+    id: "board",
+    title: "Board",
+    mountPath: "/tlc/board/",
+    url: "https://example.test/tlc/board/",
+    isolation: "path" as const,
+  };
+
+  function methodRequest(params: Record<string, unknown>, method: "GET" | "POST", body?: unknown) {
+    return {
+      app: APP,
+      route: { name: "call", params },
+      method,
+      path: [],
+      query: new URLSearchParams("repo=a/b&kind=pr"),
+      headers: {},
+      ...(body !== undefined && { body }),
+      person: { userId: 1001 },
+    };
+  }
+
+  it("calls an extension's app methods through the core's method route type", async () => {
+    const { extensions } = await host({ probe: {} });
+    const type = extensions.appRouteType("method");
+    expect(type?.methods).toEqual(["POST", "GET"]);
+    expect(extensions.knownRouteTypes().has("method")).toBe(true);
+    expect(type?.check({ extension: "probe", method: "echo" })).toEqual([]);
+    expect(type?.check({ extension: "Probe", method: "echo", extra: 1 })).toEqual([
+      "unknown extra (type, extension, method)",
+      "extension must name an extension",
+    ]);
+    // POST: the JSON body is the input; the caller says which app and who.
+    expect(
+      await type?.handle(methodRequest({ extension: "probe", method: "echo" }, "POST", { n: 1 })),
+    ).toEqual({ status: 200, json: { input: { n: 1 }, app: "board", user: 1001 } });
+    // GET: the query, as strings.
+    expect(
+      await type?.handle(methodRequest({ extension: "probe", method: "echo" }, "GET")),
+    ).toMatchObject({ status: 200, json: { input: { repo: "a/b", kind: "pr" } } });
+    expect(
+      await type?.handle(methodRequest({ extension: "probe", method: "nope" }, "POST")),
+    ).toMatchObject({ status: 404 });
+    expect(
+      await type?.handle(methodRequest({ extension: "sleepy", method: "echo" }, "POST")),
+    ).toMatchObject({ status: 503 });
+    // A throw is the route's failure (the server answers 500, the detail only in its log).
+    await expect(
+      type?.handle(methodRequest({ extension: "probe", method: "broken" }, "POST")),
+    ).rejects.toThrow("inside detail");
+    await extensions.stop();
+  });
+
+  it("hands its source's events to the apps that follow the source", async () => {
+    const { extensions } = await host({ probe: {} });
+    await probe.feed?.emit({
+      target: "watched",
+      at: 1000,
+      summary: "a thing happened",
+      url: "https://example.test/1",
+      data: { number: 1 },
+    });
+    expect(followed).toEqual([
+      {
+        source: "probe-feed",
+        target: "watched",
+        type: "source.probe-feed",
+        data: {
+          source: "probe-feed",
+          target: "watched",
+          at: 1000,
+          summary: "a thing happened",
+          url: "https://example.test/1",
+          data: { number: 1 },
+        },
+      },
+    ]);
+    await extensions.stop();
+  });
 
   it("offers tools, skill, commands, endpoints and route types once on", async () => {
     const { extensions } = await host({ probe: { greeting: "hi" } });

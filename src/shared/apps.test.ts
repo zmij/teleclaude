@@ -5,6 +5,7 @@ import {
   checkFilePath,
   checkMount,
   checkStorageKey,
+  followsTarget,
   matchesPattern,
   mountsOverlap,
   normalizeSpec,
@@ -153,6 +154,36 @@ describe("parseAppSpec", () => {
     expect(errors).toMatch(/external handlers/);
     expect(errors).toMatch(/route names/);
     expect(errors).toMatch(/expires must be between/);
+  });
+
+  it("reads follow: the event sources its live events follow, all targets or some", () => {
+    const spec = parseAppSpec(
+      { follow: { github: { targets: ["zmij/teleclaude"] }, "probe-feed": true } },
+      {},
+      options,
+    ) as AppSpec;
+    expect(spec.follow).toEqual({ github: { targets: ["zmij/teleclaude"] }, "probe-feed": {} });
+    expect(followsTarget(spec, "github", "Zmij/Teleclaude")).toBe(true);
+    expect(followsTarget(spec, "github", "zmij/other")).toBe(false);
+    expect(followsTarget(spec, "probe-feed", "anything")).toBe(true);
+    expect(followsTarget(spec, "nope", "x")).toBe(false);
+    const bad = parseAppSpec(
+      { follow: { Bad: true, github: { targets: [] }, x: { targets: ["a"], what: 1 } } },
+      {},
+      options,
+    );
+    expect("errors" in bad && bad.errors).toEqual([
+      "follow.Bad: not an event source's name (a-z, 0-9 and -)",
+      "follow.github.targets must be a list of the source's targets (such as owner/repo)",
+      "follow.x: unknown what (targets)",
+    ]);
+    expect(
+      parseAppSpec(
+        { access: "public", follow: { github: true } },
+        {},
+        { ...options, allowPublic: true },
+      ),
+    ).toEqual({ errors: ["a public app can't follow event sources: visitors are unidentified"] });
   });
 
   it("refuses public for sessions, takes it for the config", () => {

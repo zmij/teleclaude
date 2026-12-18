@@ -602,7 +602,9 @@ testing checklist, and two worked examples. The loop in short:
 1. Write the files into a folder of their own (`index.html` plus scripts, styles, images, JSON;
    no build step needed). An optional `app.json` names it, sets `title`, `access`, `expires`,
    extra CSP origins, `storage` namespaces and `routes` (`static-json`, `storage` operations,
-   model routes answered by `triage`, `delegate` or you, and `github` / `github-user` routes).
+   model routes answered by `triage`, `delegate` or you, `github` / `github-user` routes, and
+   `method` routes calling a method an extension offers apps), and `follow`, the extensions' event
+   sources (such as `github`) whose events reach the app's live `app` channel.
 2. `app_publish` with the folder's absolute path (and `id`, `mount` such as `/proto/cats/`, or
    `command` to give it a bot command). It copies the files: change them later and publish again.
    The result lists skipped files and every reason a publish is refused.

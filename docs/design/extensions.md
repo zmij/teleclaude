@@ -1,8 +1,8 @@
 # Extensions: design
 
 Status: built: steps 1 to 3 ([Steps](#steps)), and loading from any path the owner names
-([#420](https://github.com/zmij/teleclaude/issues/420)); Mini Apps calling an extension's methods
-and following its event sources are designed, not built
+([#420](https://github.com/zmij/teleclaude/issues/420)), and Mini Apps calling an extension's
+methods and following its event sources
 ([#419](https://github.com/zmij/teleclaude/issues/419)). The decisions here are the owner's, from
 the comments on [#256](https://github.com/zmij/teleclaude/issues/256). Builds on
 [Mini Apps](../apps.md) and their
@@ -189,15 +189,29 @@ GitHub sign-in needs:
   press can answer with a message only the presser sees, and a tool asks whether the bot may post
   in a chat for its caller, as `send` checks.
 
-Later steps add:
+A later step ([#419](https://github.com/zmij/teleclaude/issues/419)) added:
 
 - **Calling an extension's methods.** An app's server-side handlers call methods an extension
-  exposes. The board, for example, asks the GitHub extension for a token or a list of pull requests
-  instead of carrying GitHub code of its own. The extension's runner parts are the first callers,
-  through a two-way channel with the switchboard part
-  ([Runner extensions](runner-extensions.md#the-switchboard-part-and-its-runner-parts)).
+  exposes. The board, for example, asks the GitHub extension for a list of pull requests instead
+  of carrying GitHub code of its own. The extension's runner parts were the first callers, through
+  a two-way channel with the switchboard part
+  ([Runner extensions](runner-extensions.md#the-switchboard-part-and-its-runner-parts)); apps get
+  their own list, so a method written for runner parts never reaches a page by accident. An
+  extension registers a method for apps with `sdk.apps.methods.register(name, handler)`; the
+  handler gets the route's input and the app and person calling. The core's route type `method`
+  calls it (`{"type": "method", "extension": "github", "method": "open-items"}`): its input is
+  the POST's body or the GET's query, and its answer is what the method returns. The route's own
+  `access` and `limits` apply as to any route; public visitors are refused, as on every route but
+  `static-json`. A method that throws answers 500, with the error in the switchboard's log only,
+  and an extension that is off answers 503. Tokens are never a method's answer: they would reach
+  the page.
 - **Following an extension's event sources.** An app's live events can follow an extension's event
-  sources, so a page updates when, say, a pull request changes.
+  sources, so a page updates when, say, a pull request changes. The manifest's `follow` names the
+  sources (`{"follow": {"github": {"targets": ["zmij/teleclaude"]}}}`, or `true` for every
+  target); each event a source emits goes, besides its routing to sessions, to the `app` channel
+  of the live apps that follow it, typed `source.<name>`, with the event's target, time, summary,
+  link, fields and data. A public app can't follow: its visitors are unidentified. The events
+  carry what people outside wrote: pages show them as text.
 
 ### Storage
 
@@ -346,7 +360,7 @@ How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as 
    it: the app and the person in requests, pages, live channels and notices. The rest of the SDK
    waits for later steps: the hook into spawning (built since, with the
    [runner parts](runner-extensions.md)), and Mini Apps calling an extension's methods or following
-   its event sources.
+   its event sources (built since, [#419](https://github.com/zmij/teleclaude/issues/419)).
 2. **App key custody.** The extension holds the GitHub App's private key and mints installation
    tokens itself, from the bot's `extensions.github.apps` (built). `token-command` stays only for
    a token of the owner's choosing on a bot without Apps. This step also brings
