@@ -4,9 +4,11 @@
  * or a switch to one), `/restart_session` (claude again, `--resume`d), `/clear` (a new
  * conversation), and stopping and starting its claude. Each takes effect at the end of the
  * turn. The conversation (conversion.ts) decides when; the runner does it through
- * {@link SessionControl}.
+ * {@link SessionControl}. `/progress` (how much tool activity the session shows) is the
+ * conversation's own: it needs nothing of the runner.
  */
 
+import { RUNNER_PROGRESS, type RunnerProgress } from "../shared/config.js";
 import type { ProviderModels } from "../shared/spawn.js";
 import type { AskButton } from "./asks.js";
 
@@ -143,4 +145,49 @@ function pickable(
           .map((model) => ({ provider: entry.provider, model }))
       : [],
   );
+}
+
+/** What each progress display shows, for `/progress`. */
+const PROGRESS_ABOUT: Readonly<Record<RunnerProgress, string>> = {
+  none: "no tool activity",
+  line: "one line per turn, edited as tools run",
+  each: "a message for each batch of tool calls",
+};
+
+/** The label of the button that switches the progress display to `mode`. */
+export function progressLabel(mode: RunnerProgress): string {
+  return `progress:${mode}`;
+}
+
+/** Whether `value` names a progress display: `none`, `line` or `each`. */
+export function isRunnerProgress(value: string | undefined): value is RunnerProgress {
+  return value !== undefined && (RUNNER_PROGRESS as readonly string[]).includes(value);
+}
+
+/** The progress display a `/progress` button's label names, if it is one. */
+export function progressOfLabel(label: string): RunnerProgress | undefined {
+  const mode = /^progress:([a-z]+)$/.exec(label)?.[1];
+  return isRunnerProgress(mode) ? mode : undefined;
+}
+
+/** What `/progress` shows: the session's progress display, and the others to switch to. */
+export function progressText(current: RunnerProgress): string {
+  const others = RUNNER_PROGRESS.filter((mode) => mode !== current).map(
+    (mode) => `${mode}: ${PROGRESS_ABOUT[mode]}`,
+  );
+  return [
+    `Progress: ${current} (${PROGRESS_ABOUT[current]}).`,
+    ...others,
+    "/progress none|line|each switches; it holds until the runner restarts.",
+  ].join("\n");
+}
+
+/** The buttons under `/progress`: one per other display. */
+export function progressButtons(current: RunnerProgress): AskButton[][] {
+  return [
+    RUNNER_PROGRESS.filter((mode) => mode !== current).map((mode) => ({
+      text: mode,
+      label: progressLabel(mode),
+    })),
+  ];
 }

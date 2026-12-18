@@ -156,6 +156,8 @@ are ordinary commands):
 | `/model <name>`                                               | Switch the session to that model at the end of the turn, kept for its next starts (see below)                                                                    |
 | `/restart_session`                                            | Start the session's claude again at the end of the turn, resumed: the conversation goes on                                                                       |
 | `/clear`                                                      | Start a new conversation at the end of the turn; the session keeps its name, topic, roles and folder                                                             |
+| `/progress`                                                   | How much tool activity the session shows (`none`, `line` or `each`), a button per other one (sent silently)                                                      |
+| `/progress none\|line\|each`                                  | Switch it now, until the runner restarts; a turn that already showed tool activity keeps its display to its end                                                  |
 | `/reload_plugins`                                             | Reload the session's plugins: Claude Code's own command, after the current turn                                                                                  |
 | `/reload_skills`                                              | Reload its skills, the same way                                                                                                                                  |
 | `/plugin` (or `/plugins`)                                     | The plugins as a menu: each one's page has Update, Enable or Disable, Uninstall, Reload and Back; Marketplaces browses each marketplace's plugins to install one |
@@ -170,7 +172,7 @@ are ordinary commands):
 | `/plugin marketplace update [name\|all]`                      | Update one marketplace, or all of them                                                                                                                           |
 
 While a runner runs, the bot's `/` menu in your private chat lists `/plugin`, `/reload_plugins`,
-`/reload_skills`, `/model`, `/restart_session` and `/clear` (after the other commands, and never in
+`/reload_skills`, `/model`, `/restart_session`, `/clear` and `/progress` (after the other commands, and never in
 place of one of the same name); they leave the menu when no runner runs. The menu is the chat's, so they show in every topic of it, but
 only the runner session's topic takes them.
 
