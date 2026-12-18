@@ -8,6 +8,7 @@ import type { SessionEvent } from "../src/shared/protocol.js";
 import { DEFAULT_ROLES, type RolesConfig } from "../src/shared/roles.js";
 import type { SandboxesConfig, SandboxProfile } from "../src/shared/sandboxes.js";
 import { connectToBot } from "../src/shared/switchboard.js";
+import { PermissionRelay } from "../src/switchboard/permission-relay.js";
 import {
   type IncomingMessage,
   type Messenger,
@@ -1126,6 +1127,131 @@ describe("sandbox links", () => {
           }),
         ),
       ).toBe("sandbox-refused");
+    });
+  });
+
+  describe("a session's permission prompts, from its runner", () => {
+    it("go to the owner in the session's topic, the creator seeing one wait; only the owner decides", async () => {
+      const sent: {
+        chatId: number;
+        text: string;
+        threadId?: number;
+        messageId: number;
+        allow?: string;
+      }[] = [];
+      const edits: { chat_id: number; text: string }[] = [];
+      const answered: string[] = [];
+      const topics = new Map<string, number>();
+      const sessionTopics: SessionTopics = {
+        enable: async () => true,
+        ensure: async (identity) => {
+          if (!topics.has(identity)) {
+            topics.set(identity, 700 + topics.size);
+          }
+          return topics.get(identity);
+        },
+        known: (identity) => topics.get(identity),
+        identityOf: (threadId) => [...topics].find(([, thread]) => thread === threadId)?.[0],
+        status: async () => undefined,
+        adopt: (identity, threadId) => {
+          topics.set(identity, threadId);
+        },
+      };
+      let nextMessage = 50;
+      const relay: PermissionRelay = new PermissionRelay({
+        telegram: {
+          send: async (chatId, text, options) => {
+            const messageId = nextMessage++;
+            const markup = options?.replyMarkup as
+              | { inline_keyboard: { callback_data: string }[][] }
+              | undefined;
+            const allow = markup?.inline_keyboard[0]?.[0]?.callback_data;
+            sent.push({
+              chatId,
+              text,
+              ...(options?.threadId !== undefined && { threadId: options.threadId }),
+              messageId,
+              ...(allow !== undefined && { allow }),
+            });
+            return [messageId];
+          },
+          answerCallback: async (_id, text) => {
+            answered.push(text ?? "");
+          },
+          removeButtons: async () => {},
+          callApi: async (_method, params) => {
+            edits.push(params as { chat_id: number; text: string });
+            return true as never;
+          },
+        },
+        ownerId: OWNER,
+        // Off for the bot: a sandbox's prompts still go to the owner.
+        enabled: false,
+        timeoutMs: 60_000,
+        log: () => {},
+        terminal: (sessionId) => server.sandboxTerminal(sessionId),
+        ownerThread: (sessionId) => server.ownerTopicFor(sessionId),
+      });
+      await server.close();
+      await start(sandboxes(), {
+        sessionTopics,
+        permission: (sessionId, label, action, options) =>
+          relay.handle(sessionId, label, action, options),
+      });
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const runner = await runnerOf(sandboxSocket);
+      const permission = (session: string, action: unknown): Promise<Reply> =>
+        runner.request({
+          type: "sandbox-runner",
+          sessionId: "runner",
+          action: { kind: "permission", session, action },
+        } as never);
+      const asked = await permission("a1", { kind: "ask", tool: "Bash", preview: "git push" });
+      expect(asked.permission?.kind).toBe("asked");
+      const requestId = asked.permission?.kind === "asked" ? asked.permission.requestId : 0;
+      const question = sent.find((m) => m.chatId === OWNER);
+      expect(question?.text).toContain("a1: Bash");
+      expect(question?.text).toContain("Only your answer counts");
+      expect(question?.threadId).toBe(topics.get(alice.reply.identity?.id as string));
+      expect(sent.find((m) => m.chatId === ALICE)?.text).toBe(
+        "⏳ Waiting for the owner's approval: Bash",
+      );
+      expect(question?.allow).toMatch(new RegExp(`^p:${requestId}:`));
+      const press = (from: number) =>
+        relay.onPress({
+          id: `press-${from}`,
+          from: { id: from },
+          data: question?.allow,
+          message: { message_id: question?.messageId ?? 0, chat: { id: OWNER } },
+        } as never);
+      // The creator's press decides nothing.
+      await press(ALICE);
+      expect(answered).toEqual(["Only the bot's owner can answer this."]);
+      const waiting = await permission("a1", { kind: "wait", requestId, waitMs: 0 });
+      expect(waiting.permission).toEqual({ kind: "state", requestId, state: "pending" });
+      await press(OWNER);
+      const decided = await permission("a1", { kind: "wait", requestId, waitMs: 0 });
+      expect(decided.permission).toEqual({ kind: "state", requestId, state: "allowed" });
+      expect(
+        edits.some((e) => e.chat_id === ALICE && e.text.startsWith("✅ Allowed by the owner")),
+      ).toBe(true);
+      // Only for a session this runner named, and only from the runner that claimed the profile.
+      expect(
+        await refusal(permission("unknown", { kind: "ask", tool: "Bash", preview: "x" })),
+      ).toBe("sandbox-refused");
+      expect(
+        await refusal(
+          alice.connection.request({
+            type: "sandbox-runner",
+            sessionId: "a1",
+            action: {
+              kind: "permission",
+              session: "a1",
+              action: { kind: "wait", requestId, waitMs: 0 },
+            },
+          }),
+        ),
+      ).toBe("unauthorized");
     });
   });
 

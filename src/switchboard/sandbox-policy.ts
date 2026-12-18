@@ -151,7 +151,8 @@ const RULES: { [K in Request["type"]]: Rule } = {
   extensions: allow,
   "hand-off": allow,
   "hand-off-fetch": allow,
-  // Its permission prompts go to the owner (and its creator's terminal shows them waiting).
+  // Its permission prompts go to the owner (and its creator's terminal shows them waiting):
+  // its runner relays them (sandbox-runner); the plugin's own relay stands aside for it.
   permission: allow,
   "owner-request": allow,
   // Known by its socket: a sandbox link proves and names nothing.

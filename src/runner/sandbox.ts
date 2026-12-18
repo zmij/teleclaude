@@ -22,6 +22,7 @@ import type { RequestBody, SandboxRunnerAction, SandboxRunnerProfile } from "../
 import { sandboxSessionName } from "../shared/sandboxes.js";
 import { OAUTH_TOKEN_ENV } from "./custody.js";
 import { allowed } from "./models.js";
+import { SandboxPermissions } from "./sandbox-permissions.js";
 import {
   connectCommand,
   type LaunchSettings,
@@ -205,8 +206,9 @@ export function repoFolders(repos: readonly string[]): Map<string, string> {
 
 /**
  * claude's arguments for a profile's sessions: the plugin, the model, and the permissions:
- * in a container (`container: true`), no prompts; otherwise the harness's own sandbox on,
- * commands kept in it, and prompts on (the plugin relays them to the owner).
+ * in a container (`container: true`), no prompts; otherwise auto mode with the harness's own
+ * sandbox on and commands kept in it. What auto mode still leaves to a person comes to the
+ * runner (`--permission-prompt-tool stdio`, set by the supervisor), which puts it to the owner.
  */
 export function sandboxClaudeArgs(
   profile: SandboxRunnerProfile,
@@ -222,7 +224,7 @@ export function sandboxClaudeArgs(
       ? ["--permission-mode", "bypassPermissions"]
       : [
           "--permission-mode",
-          "default",
+          "auto",
           "--settings",
           JSON.stringify({ sandbox: { enabled: true, allowUnsandboxedCommands: false } }),
         ]),
@@ -617,6 +619,17 @@ export class SandboxRunner {
       await this.#link.name(session, creator?.id, signal);
       slot.session = session;
     };
+    // Its permission prompts, to the owner over the link (a container's sessions ask none).
+    const permissions = profile.container
+      ? undefined
+      : new SandboxPermissions({
+          ask: (action, askSignal) => this.#link.ask(action, askSignal),
+          respond: (line) => write?.(line),
+          session: () => slot.session,
+          log,
+          debug: deps.debug,
+          signal,
+        });
     const plan = profile.plan;
     const supervisorOptions: SupervisorOptions = {
       claude: options.claude,
@@ -664,6 +677,7 @@ export class SandboxRunner {
       }),
       appendSystemPrompt: SANDBOX_PROMPT,
       configArgs: sandboxClaudeArgs(profile, options.pluginDir, at.addDirs),
+      ...(permissions !== undefined && { promptOnStdio: true }),
       ...(options.stopTimeoutMs !== undefined && { stopTimeoutMs: options.stopTimeoutMs }),
       signal,
       newSessionId: () => deps.newId(),
@@ -693,6 +707,10 @@ export class SandboxRunner {
           write = writer;
           launches += 1;
         },
+        exited: () => {
+          write = undefined;
+          permissions?.dropAll();
+        },
         session: (session) => {
           if (session === expected) {
             return;
@@ -707,6 +725,18 @@ export class SandboxRunner {
           );
         },
         output: (record) => {
+          if (permissions !== undefined && record.type === "control_request") {
+            permissions.onControlRequest(record);
+            return;
+          }
+          if (
+            permissions !== undefined &&
+            record.type === "control_cancel_request" &&
+            typeof record.request_id === "string"
+          ) {
+            permissions.onCancel(record.request_id);
+            return;
+          }
           const session = slot.session;
           if (record.type === "result" && session !== undefined) {
             report({ kind: "report", session, turn: true });
