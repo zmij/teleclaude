@@ -51,9 +51,9 @@ The shape is ready for it; what it would take:
 ## Single-use links
 
 `OneShotLinkStore` (`src/switchboard/one-shot-links.ts`, the store's table `one_shot_links`, schema
-65): a token's SHA-256, its kind, the person it is for, where it was sent, the identity of the
-session that asked, a label, the kind's own settings as JSON, when it was made and when it
-expires, and its state:
+65, with the button's message added at 66): a token's SHA-256, its kind, the person it is for,
+where it was sent, the identity of the session that asked, a label, the kind's own settings as
+JSON, when it was made and when it expires, the message that carries its button, and its state:
 
 - `open`: it can be used;
 - `busy`: a use is under way (`claim` is one `UPDATE ... WHERE state = 'open' AND expires_at > now`,
@@ -78,6 +78,23 @@ acts as that person, which is why it is only ever sent to them.
 
 `return_url` is the exception: the session gets the URL, and the event then says the sender is
 unknown (`handedBack`).
+
+### The button once used
+
+Sending a link records which message carries its button (`placed`: the chat and message id, or
+the group and ephemeral id; with a long text, the last part, which is where the button goes). Once
+a use succeeds, after the link is marked used and the session told, `Drops` calls `markUsed`
+without waiting for it: `editMessageText`, or `editEphemeralMessageText` for an ephemeral, with
+the new text ("<label> — uploaded: <name> (<size>)." or "<label> — received.") and an empty
+keyboard; the edit is recorded in the message's history, by `switchboard`. A failure is a warning
+(`links.unmark_failed`, with the link's short hash), never a failed use. A failed use leaves the
+button, since the link is open again.
+
+Expired links keep their buttons. Removing those would take a sweep on the prune timer over links
+that expired unused and still have a message (`state = 'open' AND expires_at <= now`, with
+`sent_chat_id` set), the same edit with "<label> — expired.", and a mark (a column, or clearing
+the `sent_*` columns) so each is edited once. Ephemeral messages may no longer be editable by then;
+those failures would be warnings too.
 
 Links are minted at most 10 per person an hour (the owner 30), counted in the table.
 

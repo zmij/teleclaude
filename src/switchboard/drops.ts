@@ -29,6 +29,7 @@ import { formatBytes } from "./media.js";
 import {
   hashLinkToken,
   LINK_TOKEN,
+  type LinkPlace,
   newLinkToken,
   type OneShotLink,
   type OneShotLinkStore,
@@ -75,14 +76,28 @@ export interface DropsDeps {
   ownerId: number;
   /** Whether a person may use a link made for them: as for an app whose access lists them. */
   mayUse: (userId: number) => Promise<boolean>;
-  /** Sends the button: the person's private chat, or ephemerally in a group (apps' entry links). */
-  sendLink: (link: LinkDelivery) => Promise<string>;
+  /**
+   * Sends the button: the person's private chat, or ephemerally in a group
+   * (apps' entry links). Says where, and which message carries the button.
+   */
+  sendLink: (link: LinkDelivery) => Promise<LinkSent>;
+  /**
+   * Takes the button off the message that carried a link once it is used, and
+   * replaces its text. Failures are logged; they never fail the use.
+   */
+  markUsed?: (place: LinkPlace, text: string) => Promise<void>;
   /** A person's name and access, for the event (display data only). */
   sender: (userId: number) => { name?: string; username?: string; access?: string };
   /** Tells the session under an identity (held while it is away). */
   notify: (identity: string | undefined, event: OneShotLinkEvent) => void;
   events: Logger;
   now?: () => number;
+}
+
+/** Where a link's button went: said to the session, and the message, if it is known. */
+export interface LinkSent {
+  where: string;
+  place?: LinkPlace;
 }
 
 /** An answer to the page's script, as JSON. Never carries a secret. */
@@ -198,9 +213,9 @@ export class Drops {
         url,
       };
     }
-    let where: string;
+    let sent: LinkSent;
     try {
-      where = await this.#deps.sendLink({
+      sent = await this.#deps.sendLink({
         userId,
         ...(spec.chatId !== undefined && spec.chatId < 0 && { chatId: spec.chatId }),
         ...(spec.threadId !== undefined && { threadId: spec.threadId }),
@@ -215,6 +230,10 @@ export class Drops {
     } catch (error) {
       this.#deps.store.remove(hash);
       throw new Error(`the link could not be sent: ${(error as Error).message}`);
+    }
+    const { where } = sent;
+    if (sent.place !== undefined) {
+      this.#deps.store.placed(hash, sent.place);
     }
     this.#deps.events.info("links.sent", "a one-shot link was sent", {
       kind: spec.kind,
@@ -374,6 +393,24 @@ export class Drops {
     return undefined;
   }
 
+  /**
+   * The link was used: its button comes off the message that carried it, and
+   * the text says so (the label and what came, never the token or a value).
+   * Not awaited by the use; a failure is a warning.
+   */
+  #markUsed(hash: string, link: OneShotLink, text: string): void {
+    const markUsed = this.#deps.markUsed;
+    if (link.sent === undefined || markUsed === undefined) {
+      return;
+    }
+    markUsed(link.sent, text).catch((error: unknown) => {
+      this.#deps.events.warn("links.unmark_failed", "the used link's button could not be removed", {
+        link: hash.slice(0, 8),
+        error: (error as Error).message,
+      });
+    });
+  }
+
   #told(link: OneShotLink): {
     label: string;
     user: { id: number; name?: string; username?: string; access?: string };
@@ -438,6 +475,7 @@ export class Drops {
         path: final,
         at: this.#now(),
       });
+      this.#markUsed(hash, link, `${link.label} — uploaded: ${name} (${formatBytes(size)}).`);
       return answerJson(200, { ok: true, name, size });
     } catch (error) {
       await rm(folder, { recursive: true, force: true }).catch(() => undefined);
@@ -500,6 +538,7 @@ export class Drops {
         ...(replaced && { replaced: true }),
         at: this.#now(),
       });
+      this.#markUsed(hash, link, `${link.label} — received.`);
       return answerJson(200, { ok: true });
     } catch (error) {
       this.#deps.store.release(hash);

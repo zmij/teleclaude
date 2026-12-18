@@ -44,7 +44,11 @@ import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { handoffPath, writeHandoff } from "./handoff.js";
 import { JOB_RUNS_SCHEMA, JobStore } from "./job-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
-import { ONE_SHOT_LINKS_SCHEMA, OneShotLinkStore } from "./one-shot-links.js";
+import {
+  ONE_SHOT_LINKS_SCHEMA,
+  ONE_SHOT_LINKS_SENT_STEP,
+  OneShotLinkStore,
+} from "./one-shot-links.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { PRIVATE_CHATS_BACKFILL, PRIVATE_CHATS_SCHEMA, PrivateChatStore } from "./private-chats.js";
 import { RESTART_NOTES_SCHEMA, RestartNoteStore } from "./restart-notes.js";
@@ -117,7 +121,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 65;
+const SCHEMA_VERSION = 66;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -997,6 +1001,15 @@ export class MessageStore {
     if (version < 65) {
       // 64 → 65: single-use upload and secret links (one-shot-links.ts).
       db.exec(ONE_SHOT_LINKS_SCHEMA);
+    }
+    if (version < 66) {
+      // 65 → 66: where a one-shot link's button went, to take it off once used.
+      const linkColumns = db.prepare("PRAGMA table_info(one_shot_links)").all() as {
+        name: string;
+      }[];
+      if (!linkColumns.some((column) => column.name === "sent_chat_id")) {
+        db.exec(`BEGIN; ${ONE_SHOT_LINKS_SENT_STEP} COMMIT;`);
+      }
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

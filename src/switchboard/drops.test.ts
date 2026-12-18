@@ -13,7 +13,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../shared/config.js";
 import {
   type OneShotLinkEvent,
@@ -26,6 +26,7 @@ import type { LogRecord } from "../shared/telemetry/otlp.js";
 import type { LinkDelivery } from "./apps-service.js";
 import { Drops } from "./drops.js";
 import { HttpRoutes } from "./http-routes.js";
+import type { LinkPlace } from "./one-shot-links.js";
 import { MessageStore } from "./store.js";
 import { WebhookServer } from "./webhook-server.js";
 
@@ -41,6 +42,8 @@ describe("one-shot links", () => {
   let drops: Drops;
   let sent: LinkDelivery[];
   let told: { identity: string | undefined; event: OneShotLinkEvent }[];
+  let used: { place: LinkPlace; text: string }[];
+  let markFails: boolean;
   let records: LogRecord[];
   let allowed: Set<number>;
   let clock: number;
@@ -51,6 +54,8 @@ describe("one-shot links", () => {
     await mkdir(path.join(dir, "allowed"));
     sent = [];
     told = [];
+    used = [];
+    markFails = false;
     records = [];
     allowed = new Set([OWNER, FRIEND]);
     clock = Date.now();
@@ -64,7 +69,19 @@ describe("one-shot links", () => {
       mayUse: async (userId) => allowed.has(userId),
       sendLink: async (link) => {
         sent.push(link);
-        return "in their private chat";
+        return {
+          where: "in their private chat",
+          place:
+            link.chatId === undefined
+              ? { chatId: link.userId, messageId: 100 + sent.length }
+              : { chatId: link.chatId, ephemeralId: 900 + sent.length, receiverId: link.userId },
+        };
+      },
+      markUsed: async (place, text) => {
+        if (markFails) {
+          throw new Error("message to edit not found");
+        }
+        used.push({ place, text });
       },
       sender: (userId) => ({ name: `user ${userId}`, access: userId === OWNER ? "owner" : "dm" }),
       notify: (identity, event) => told.push({ identity, event }),
@@ -241,6 +258,54 @@ describe("one-shot links", () => {
     expect(told[0]?.event.handedBack).toBe(true);
   });
 
+  it("takes the button off once the file came, saying it was uploaded", async () => {
+    const url = await mint();
+    const token = url.split("/").pop() as string;
+    expect(used).toEqual([]);
+    expect((await upload(url, "x".repeat(10), "big.log")).status).toBe(200);
+    await vi.waitFor(() => expect(used).toHaveLength(1));
+    expect(used[0]).toEqual({
+      place: { chatId: FRIEND, messageId: 101 },
+      text: "the logs — uploaded: big.log (10 B).",
+    });
+    expect(used[0]?.text).not.toContain(token);
+  });
+
+  it("takes an ephemeral button off too, and nothing on a failed use", async () => {
+    allowed.add(FRIEND);
+    const url = await mint({ chatId: -500 });
+    expect((await upload(url, "x".repeat(2000))).status).toBe(413);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(used).toEqual([]);
+    expect((await upload(url, "ok")).status).toBe(200);
+    await vi.waitFor(() => expect(used).toHaveLength(1));
+    expect(used[0]?.place).toEqual({ chatId: -500, ephemeralId: 901, receiverId: FRIEND });
+  });
+
+  it("keeps the upload when the button can't be removed, and only warns", async () => {
+    markFails = true;
+    const url = await mint();
+    const token = url.split("/").pop() as string;
+    expect((await upload(url, "data")).status).toBe(200);
+    expect(told).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(records.some((record) => record.event === "links.unmark_failed")).toBe(true),
+    );
+    const warned = records.find((r) => r.event === "links.unmark_failed");
+    expect(warned?.level).toBe("warn");
+    expect(JSON.stringify(records)).not.toContain(token);
+  });
+
+  it("has no button to remove when the URL was handed back", async () => {
+    const outcome = await drops.mint(
+      parseOneShotLinkSpec({ kind: "upload", label: "x", returnUrl: true }),
+      "identity-1",
+    );
+    expect((await upload((outcome.url as string).replace(PUBLIC, base), "data")).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(used).toEqual([]);
+  });
+
   it("forgets a link that could not be sent", async () => {
     const failing = new Drops({
       store: store.oneShotLinks,
@@ -336,13 +401,20 @@ describe("one-shot links", () => {
     expect((await readdir(path.dirname(file))).filter((name) => name.endsWith(".tmp"))).toEqual([]);
     expect((await sendSecret(url, "again")).status).toBe(409);
     expect(await readFile(file, "utf8")).toBe(SECRET);
+    // The button comes off, once; the text says it was received.
+    await vi.waitFor(() => expect(used).toHaveLength(1));
+    expect(used[0]).toEqual({
+      place: { chatId: FRIEND, messageId: 101 },
+      text: "OpenAI key — received.",
+    });
 
     // The value is nowhere but the file: not in the logs, the event, the reply, the
-    // message sent, nor the store.
+    // message sent or edited, nor the store.
     const everywhere = [
       JSON.stringify(records),
       JSON.stringify(told),
       JSON.stringify(sent),
+      JSON.stringify(used),
       summary,
       answerText,
     ].join("\n");
@@ -430,6 +502,40 @@ describe("one-shot links", () => {
 });
 
 describe("the one-shot links table", () => {
+  it("upgrades a schema 65 store with where the buttons went", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-links-store-"));
+    const file = path.join(dir, "bot.sqlite");
+    try {
+      MessageStore.open(file).close();
+      const db = new DatabaseSync(file);
+      db.exec(`
+        ALTER TABLE one_shot_links DROP COLUMN sent_chat_id;
+        ALTER TABLE one_shot_links DROP COLUMN sent_message_id;
+        ALTER TABLE one_shot_links DROP COLUMN sent_ephemeral_id;
+        INSERT INTO one_shot_links (token_hash, kind, user_id, label, spec, created_at, expires_at, state)
+          VALUES ('old', 'upload', 1, 'x', '{}', 1, 2, 'open');
+        PRAGMA user_version = 65;
+      `);
+      db.close();
+      const store = MessageStore.open(file);
+      expect(store.oneShotLinks.get("old")?.sent).toBeUndefined();
+      store.oneShotLinks.placed("old", { chatId: 1, messageId: 7 });
+      expect(store.oneShotLinks.get("old")?.sent).toEqual({ chatId: 1, messageId: 7 });
+      store.oneShotLinks.placed("old", { chatId: -5, ephemeralId: 9, receiverId: 1 });
+      expect(store.oneShotLinks.get("old")?.sent).toEqual({
+        chatId: -5,
+        ephemeralId: 9,
+        receiverId: 1,
+      });
+      store.close();
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 66 });
+      check.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("upgrades a schema 64 store", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-links-store-"));
     const file = path.join(dir, "bot.sqlite");
@@ -453,7 +559,7 @@ describe("the one-shot links table", () => {
       });
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 65 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 66 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

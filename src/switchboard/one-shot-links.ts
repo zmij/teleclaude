@@ -14,7 +14,7 @@ import type { DatabaseSync } from "node:sqlite";
  * link answers 409 and an expired one 410 rather than 404.
  */
 
-/** Schema 64: the one-shot links (a step after the baseline, in store.ts). */
+/** Schema 65: the one-shot links (a step after the baseline, in store.ts). */
 export const ONE_SHOT_LINKS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS one_shot_links (
     token_hash  TEXT    PRIMARY KEY,
@@ -32,7 +32,22 @@ export const ONE_SHOT_LINKS_SCHEMA = `
   CREATE INDEX IF NOT EXISTS one_shot_links_by_expiry ON one_shot_links (expires_at);
 `;
 
+/**
+ * Schema 66: where a link's button went (the message to take it off once the
+ * link is used). A link handed back to the session has none.
+ */
+export const ONE_SHOT_LINKS_SENT_STEP = `
+  ALTER TABLE one_shot_links ADD COLUMN sent_chat_id INTEGER;
+  ALTER TABLE one_shot_links ADD COLUMN sent_message_id INTEGER;
+  ALTER TABLE one_shot_links ADD COLUMN sent_ephemeral_id INTEGER;
+`;
+
 export type OneShotKind = "upload" | "secret";
+
+/** The message that carries a link's button: a message id, or an ephemeral id in a group. */
+export type LinkPlace =
+  | { chatId: number; messageId: number }
+  | { chatId: number; ephemeralId: number; receiverId: number };
 
 export interface OneShotLink {
   kind: OneShotKind;
@@ -45,6 +60,8 @@ export interface OneShotLink {
   expiresAt: number;
   state: "open" | "busy" | "used";
   usedAt?: number;
+  /** Where its button went (none when the URL was handed back). */
+  sent?: LinkPlace;
 }
 
 /** A token's stored hash. */
@@ -76,6 +93,9 @@ interface Row {
   expires_at: number;
   state: string;
   used_at: number | null;
+  sent_chat_id: number | null;
+  sent_message_id: number | null;
+  sent_ephemeral_id: number | null;
 }
 
 export class OneShotLinkStore {
@@ -106,7 +126,9 @@ export class OneShotLinkStore {
   get(hash: string): OneShotLink | undefined {
     const row = this.#db
       .prepare(
-        "SELECT kind, user_id, chat_id, identity, label, spec, created_at, expires_at, state, used_at FROM one_shot_links WHERE token_hash = ?",
+        `SELECT kind, user_id, chat_id, identity, label, spec, created_at, expires_at, state, used_at,
+                sent_chat_id, sent_message_id, sent_ephemeral_id
+         FROM one_shot_links WHERE token_hash = ?`,
       )
       .get(hash) as Row | undefined;
     if (row === undefined) {
@@ -132,7 +154,33 @@ export class OneShotLinkStore {
       expiresAt: row.expires_at,
       state: row.state === "used" ? "used" : row.state === "busy" ? "busy" : "open",
       ...(row.used_at !== null && { usedAt: row.used_at }),
+      ...(row.sent_chat_id !== null &&
+        row.sent_ephemeral_id !== null && {
+          sent: {
+            chatId: row.sent_chat_id,
+            ephemeralId: row.sent_ephemeral_id,
+            receiverId: row.user_id,
+          },
+        }),
+      ...(row.sent_chat_id !== null &&
+        row.sent_message_id !== null && {
+          sent: { chatId: row.sent_chat_id, messageId: row.sent_message_id },
+        }),
     };
+  }
+
+  /** Records where the link's button went. */
+  placed(hash: string, place: LinkPlace): void {
+    this.#db
+      .prepare(
+        "UPDATE one_shot_links SET sent_chat_id = ?, sent_message_id = ?, sent_ephemeral_id = ? WHERE token_hash = ?",
+      )
+      .run(
+        place.chatId,
+        "messageId" in place ? place.messageId : null,
+        "ephemeralId" in place ? place.ephemeralId : null,
+        hash,
+      );
   }
 
   /** Takes an open, unexpired link for a use: whether this caller got it. */
