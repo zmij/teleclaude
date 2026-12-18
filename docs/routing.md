@@ -189,7 +189,8 @@ changes who gets the work.
   - `all`: every holder gets a copy (messages and watch events; a request that needs one answer,
     such as a widget request, an app request, a welcome or a guard request, goes to the first).
     With `response: collect`, their answers to a message come as one reply
-    ([collected answers](#collected-answers)).
+    ([collected answers](#collected-answers)); with `response: one`, the holder that claims it
+    answers ([one holder answers](#one-holder-answers)).
   - `first-available`: the first holder (in the order they attached) with usage left.
   - `round-robin`: the holders with usage left take turns.
   - `pick`: the role's `pick:` says where the holder is chosen among those with usage left:
@@ -597,6 +598,25 @@ every holder (two or more), your `@all:<role>` naming it alone, and a multicast 
   `each`: there is no one role whose policy applies. A message an `all` role gives one holder only,
   or that was kept and released later, is answered as usual.
 
+### One holder answers
+
+A role with `response: one` ([configuration](configuration.md#roles)) has one of its holders
+answer what reaches all of them (the same messages as [collected answers](#collected-answers)):
+the holders coordinate through a **claim** ([design](design/fan-out.md#response-policies)).
+
+- Each holder gets the message with its id (`fan_out`, or the multicast's id) and is told one
+  holder answers. A holder that will answer claims it first (the `claim` tool); the first to
+  claim it holds the claim.
+- The other holders are told "claimed by alpha" and stay silent: their answers to it are refused.
+  A later claim is answered with who holds it.
+- The holder of the claim answers as under `each`: in the chat the message came from, as a reply
+  to it (or to a multicast's sender). An answer before any claim is refused too.
+- **Expiry:** with `claim-expiry:` on the role (`90s`, `10m`, `1h`), a claim whose holder has not
+  answered by then is released: every holder is told, and another may claim it. Once its holder
+  answered, the claim stands. Without `claim-expiry:` a claim holds until its holder answers.
+- The claims are kept in memory, as collections are (a week, at most 1000): a switchboard restart
+  ends them, and an answer then goes out as under `each`.
+
 ### Who wrote it
 
 With several sessions posting in your private chat, the switchboard starts each post a session makes
@@ -637,8 +657,6 @@ telegram:
 
 Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 
-- **Fan-out's `one` response policy:** one holder answers, by a claim
-  ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
 - **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.

@@ -1,9 +1,10 @@
 # Fan-out, multicast and response policies: design
 
-Status: steps 1 to 5 built (fan-out in the owner's private chat, attribution, multicast between
-sessions, the `each` and `collect` response policies, the group watch); step 6 designed, not built
+Status: built: steps 1 to 6 (fan-out in the owner's private chat, attribution, multicast between
+sessions, the `each` and `collect` response policies, the group watch, and `one` with `claim`)
 ([#262](https://github.com/zmij/teleclaude/issues/262),
-[#279](https://github.com/zmij/teleclaude/issues/279)). The decisions here are the owner's, from
+[#279](https://github.com/zmij/teleclaude/issues/279),
+[#418](https://github.com/zmij/teleclaude/issues/418)). The decisions here are the owner's, from
 the comments on #262 and the review of this design. Builds on [Roles](roles.md) and
 [Routing](../routing.md). The **owner**, **role**, **dispatch**, **generic** and the other words
 are used as defined in the [glossary](../glossary.md).
@@ -135,7 +136,7 @@ dispatch sends, `@all:<role>` naming it, and a multicast to it.
 roles:
   reviewer:
     dispatch: all
-    response: collect # each (the default) or collect; one later
+    response: collect # each (the default), collect or one
 ```
 
 - **`each`** (the default): every holder answers, as above. This is how `all` dispatch works today.
@@ -160,10 +161,19 @@ roles:
     schema change. A switchboard restart ends the collections: the combined reply keeps what it had,
     and an answer naming a fan-out the switchboard no longer knows is posted on its own, where the
     message came from, with its attribution.
-- **`one`** (later): the holders coordinate and one answers, through a **claim**. The first holder
+- **`one`:** the holders coordinate and one answers, through a **claim**. The first holder
   to call `claim` on the fan-out answers; the others get "claimed by X" and stay silent. A claim
   expires if the holder doesn't answer within a time the owner sets, and another holder may claim
   it.
+  - The time is the role's `claim-expiry:` (`90s`, `10m`, `1h`). Unset, a claim holds until its
+    holder answers: no expiry is made up.
+  - Only the holder of the claim answers: an answer before any claim, or from another holder, is
+    refused, saying who holds it. Once the holder answered, the claim stands past its expiry.
+  - "Claimed by X" reaches the other holders as a notice when the claim is taken; a later
+    `claim` answers with who holds it. When a claim expires, every holder is told, the one that
+    held it too.
+  - Kept in memory, as the collections are: a switchboard restart ends the claims, and an answer
+    then goes out as under `each`.
 
 Bare `@all`, `@all:<a>,<b>` (several roles) and a multicast to a list of sessions answer as
 `each`: there is no one role whose policy applies. A fan-out's text can still ask for a summary; a
@@ -310,7 +320,15 @@ After the `pick` choosers land, since both touch routing in `src/switchboard/ser
    getChatMember), in the `all-watch` result and `status`, and tells the owner (notice kind
    `all-watch`, silent) of those not told yet, kept in `bot_settings`
    (`all-watch-unreadable-told`).
-6. **Later:** `one` with `claim`.
+6. **`one` with `claim`.** _Built:_ `response: one` and `claim-expiry:` on roles;
+   `src/switchboard/claims.ts` (a claim: who holds it, whether it answered, its expiry; pure); in
+   `src/switchboard/server.ts`, `#fanOut` (one `one` role named), `#claimAll` (an `all` dispatch to
+   two or more holders, made a fan-out as `#collectAll` does) and `#multicast` (a multicast to one
+   `one` role, those it is held for included) start a claim; the `claim` request (a tool for
+   sessions) takes it, tells the other attached holders with a `fan-out-claim` event, and arms
+   the expiry timer; `send`, `send-media` and `#multicastAnswer` refuse an answer from any but
+   the holder of the claim, and a delivered answer marks the claim answered. Claims are kept in
+   memory, for a week and at most 1000.
 
 ## Open questions
 

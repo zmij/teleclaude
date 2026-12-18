@@ -484,6 +484,13 @@ waits for the owner's Allow or Deny and a timeout denies it.
   caption is your text), or `session_send` with `files` and `reply_to`; they are listed under your
   entry and go with the combined answer. A collected multicast is finished at its deadline: an
   answer after that goes to the sender on its own, marked late.
+- A role can have **one** holder answer (`response: one`): the payload's `fan_out` (or
+  `multicast`) says `response: one`. Answer only if you will: first `claim` it (`id`: the
+  `fan_out` attribute or the multicast's id). The first holder to claim it answers, as usual
+  (`send` with `fan_out`, or `session_send` with `reply_to`); the tool says if another holder
+  holds it. When another holder claims it you get a `fan-out-claim` notice: stay silent, your
+  answers are refused. A claim can expire (`claim_expiry_s` in the payload) if you haven't
+  answered in time: then every holder is told, and another may claim it.
 - Outside your own topic in the owner's chat (General, another session's topic), the switchboard
   starts your post with an italic line naming you and your model (_name · model reply_), so the
   owner sees who wrote it: don't sign your posts or open them with your own name.
