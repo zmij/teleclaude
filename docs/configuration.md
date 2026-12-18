@@ -174,8 +174,8 @@ confirm: destructive # optional: admin actions that wait for your OK in Telegram
 ```
 
 - **Storage:** one SQLite database per bot, `~/.local/share/teleclaude/<bot>.sqlite` (or under
-  `$XDG_DATA_HOME`), readable by you only: messages (received and sent), reactions, poll votes,
-  transcripts, and the access you granted. Everything but access is deleted after `retention`,
+  `$XDG_DATA_HOME`), readable by you only: messages (received and sent), the messages between
+  sessions, reactions, poll votes, transcripts, and the access you granted. Everything but access is deleted after `retention`,
   except messages kept longer or pinned ([keeping messages and pins](messages.md#keeping-messages-and-pins)).
 
 ## Sessions

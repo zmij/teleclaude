@@ -332,8 +332,8 @@ export interface ExtensionSdk<C = unknown> {
    * The bot's stored history, read back (docs/design/extensions.md#reading-the-stored-history):
    * for an extension that keeps knowledge of what the bot saw before it was on.
    * The same messages `observe` reports, as the store kept them (within the
-   * bot's retention): from people with access, and the bot's own. Messages
-   * between sessions are never stored, so they are not here. Untrusted data.
+   * bot's retention): from people with access, and the bot's own; and the
+   * messages between sessions (`sessionMessages`). Untrusted data.
    */
   readonly history: {
     /**
@@ -342,6 +342,12 @@ export interface ExtensionSdk<C = unknown> {
      * last one's `cursor` for the next page.
      */
     messages: (query: StoredMessagesQuery) => StoredMessage[];
+    /**
+     * Stored messages between sessions (`session_send`), conversation by
+     * conversation (the sessions a message is between), each in time order,
+     * from after `after`: pass the last one's `cursor` for the next page.
+     */
+    sessionMessages: (query: StoredSessionMessagesQuery) => StoredSessionMessageView[];
   };
   readonly helpers: {
     /**
@@ -572,8 +578,51 @@ export interface StoredMessage {
   via: "addressed" | "watch" | "other" | "own";
   /** One of the bot's own: the switchboard's (or an extension's) notice, not a session's message. */
   switchboard?: boolean;
+  /** One of the bot's own, sent for a session: that session (recorded from schema 64 on). */
+  session?: ObservedSession;
   /** It was forwarded: someone else's words. */
   forwarded?: boolean;
+}
+
+/** Where a read of the stored session messages is: after this message. */
+export interface StoredSessionCursor {
+  /** The sessions it is between, as one key. */
+  conversation: string;
+  at: number;
+  /** The store's own order. */
+  seq: number;
+}
+
+export interface StoredSessionMessagesQuery {
+  /** Sent at or after (ms since epoch). */
+  since?: number;
+  /** Sent at or before. */
+  until?: number;
+  after?: StoredSessionCursor;
+  /** At most this many (up to 1000). */
+  limit: number;
+}
+
+/** A stored message between sessions, as `sdk.history.sessionMessages` reads it back. */
+export interface StoredSessionMessageView {
+  cursor: StoredSessionCursor;
+  /**
+   * The sessions it is between, as one key: the sender and `role:<names>` for
+   * a message to roles, else the sender and its recipients, sorted, joined by `|`.
+   */
+  conversation: string;
+  at: number;
+  from: ObservedSession;
+  /** The sessions it reached or is held for. */
+  to: ObservedSession[];
+  /** The roles it was sent to, if any. */
+  roles?: string[];
+  /** It answers this multicast. */
+  replyTo?: string;
+  /** The text (untrusted: a peer's words). */
+  text: string;
+  /** What the sender said it is about, as it wrote it (unchecked: check it). */
+  concerns?: unknown[];
 }
 
 /** A helper's answer: a text and/or JSON data (untrusted: check it). */

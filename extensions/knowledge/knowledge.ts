@@ -14,6 +14,8 @@ import type {
   SendOptions,
   StoredMessage,
   StoredMessagesQuery,
+  StoredSessionMessagesQuery,
+  StoredSessionMessageView,
   TelegramCommandRun,
   ToolResult,
 } from "../../src/extension-sdk/index.js";
@@ -38,6 +40,12 @@ import {
   extractorData,
   type Proposal,
 } from "./extractor.js";
+import {
+  agentConversation,
+  sessionMessageParties,
+  sessionParty,
+  storedSessionMessageId,
+} from "./sessions.js";
 
 /**
  * The knowledge extension at work (docs/knowledge.md): it notes what the bot
@@ -67,6 +75,8 @@ export interface KnowledgeDeps {
   ) => Promise<void>;
   /** Reads the bot's stored messages (the backfill). */
   history: (query: StoredMessagesQuery) => StoredMessage[];
+  /** Reads the stored messages between sessions (the backfill of `agent`). */
+  sessionHistory?: (query: StoredSessionMessagesQuery) => StoredSessionMessageView[];
   button: (text: string, data: string) => ExtensionButton;
   /** Writes an adopted kind into the bot's config (rejects when it can't). */
   writeKind: (project: string, kind: string, config: KindConfig) => Promise<void>;
@@ -102,6 +112,8 @@ export interface Pending {
   label: string;
   text: string;
   at: number;
+  /** Others the message is between (a session message's recipients and roles). */
+  parties?: Party[];
 }
 
 interface Batch {
@@ -137,14 +149,6 @@ export function chatConversation(chatId: number, threadId?: number): string {
   return `chat:${chatId}:${threadId ?? 0}`;
 }
 
-function sessionParty(session: ObservedSession): Party {
-  return {
-    kind: "session",
-    id: session.identity,
-    ...(session.name !== undefined && { name: session.name }),
-  };
-}
-
 function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -175,6 +179,16 @@ export class Knowledge {
       host: {
         config: () => this.#config,
         projectOfChat: (chatId) => this.projectOfChat(chatId),
+        projectOfSession: (identity) => this.#projectOfSession(identity),
+        given: (project, conversation, message) =>
+          this.#given(project, conversation, {
+            from: message.from,
+            to: message.to,
+            ...(message.roles !== undefined && { roles: message.roles }),
+            concerns: message.concerns,
+            id: storedSessionMessageId(message),
+            at: message.at,
+          }),
         vocabularySize: (project) => this.vocabulary(project).size,
         conversationOf: chatConversation,
         extract: (project, conversation, messages) =>
@@ -183,6 +197,7 @@ export class Knowledge {
         earliest: () => deps.registry.earliest(),
       },
       history: deps.history,
+      ...(deps.sessionHistory !== undefined && { sessionHistory: deps.sessionHistory }),
       storage: deps.storage,
       owner: deps.owner,
       send: deps.send,
@@ -371,51 +386,18 @@ export class Knowledge {
   }
 
   #onSessionMessage(event: Extract<ObservedEvent, { type: "session-message" }>): void {
+    this.backfill.noteLive(event.at);
     const project = this.#projectOfSession(event.from.identity);
     if (project === undefined) {
       return;
     }
-    const conversation =
-      event.roles !== undefined && event.roles.length > 0
-        ? `agent:${event.from.identity}|role:${[...event.roles].sort().join(",")}`
-        : `agent:${[event.from.identity, ...event.to.map((to) => to.identity)].sort().join("|")}`;
-    const parties: Party[] = [
-      sessionParty(event.from),
-      ...event.to.map(sessionParty),
-      ...(event.roles ?? []).map((role) => ({ kind: "role", id: role })),
-    ];
+    const conversation = agentConversation(event.from, event.to, event.roles);
     const id = `session:${event.from.identity}@${event.at}`;
     this.#onConversation(project.name, conversation, event.from);
     for (const to of event.to) {
       this.#onConversation(project.name, conversation, to);
     }
-    // The sender's own word on what it is about: taken as given.
-    const vocabulary = this.vocabulary(project.name);
-    let refused = 0;
-    for (const entry of event.concerns ?? []) {
-      try {
-        const concern = checkConcern(entry);
-        if (!vocabulary.has(concern.kind)) {
-          refused += 1;
-          continue;
-        }
-        this.#register(project.name, conversation, concern, {
-          origin: "given",
-          session: event.from.identity,
-          parties,
-          messages: [id],
-          at: event.at,
-        });
-      } catch {
-        refused += 1;
-      }
-    }
-    if (refused > 0) {
-      this.#deps.log.info("knowledge.given_refused", "concerns a session gave were refused", {
-        project: project.name,
-        refused,
-      });
-    }
+    this.#given(project.name, conversation, { ...event, id });
     if (project.collect.has("agent") || project.collect.has("all")) {
       this.#collect(project.name, conversation, {
         id,
@@ -423,6 +405,51 @@ export class Knowledge {
         label: `session ${event.from.name ?? event.from.identity}`,
         text: event.text,
         at: event.at,
+      });
+    }
+  }
+
+  /** A session message's own word on what it is about: taken as given. */
+  #given(
+    project: string,
+    conversation: string,
+    message: {
+      from: ObservedSession;
+      to: readonly ObservedSession[];
+      roles?: readonly string[] | undefined;
+      concerns?: readonly unknown[] | undefined;
+      id: string;
+      at: number;
+    },
+  ): void {
+    if (message.concerns === undefined || message.concerns.length === 0) {
+      return;
+    }
+    const parties = sessionMessageParties(message.from, message.to, message.roles);
+    const vocabulary = this.vocabulary(project);
+    let refused = 0;
+    for (const entry of message.concerns) {
+      try {
+        const concern = checkConcern(entry);
+        if (!vocabulary.has(concern.kind)) {
+          refused += 1;
+          continue;
+        }
+        this.#register(project, conversation, concern, {
+          origin: "given",
+          session: message.from.identity,
+          parties,
+          messages: [message.id],
+          at: message.at,
+        });
+      } catch {
+        refused += 1;
+      }
+    }
+    if (refused > 0) {
+      this.#deps.log.info("knowledge.given_refused", "concerns a session gave were refused", {
+        project,
+        refused,
       });
     }
   }
@@ -584,7 +611,7 @@ export class Knowledge {
     const of = (refs: readonly string[]) => {
       const from = refs.map((ref) => byRef.get(ref)).filter((m): m is Pending => m !== undefined);
       const parties = new Map<string, Party>();
-      for (const party of [...from.map((m) => m.party), ...sessions]) {
+      for (const party of [...from.flatMap((m) => [m.party, ...(m.parties ?? [])]), ...sessions]) {
         if (!(party.kind === "bot" && party.id === "self")) {
           parties.set(partyKey(party), party);
         }

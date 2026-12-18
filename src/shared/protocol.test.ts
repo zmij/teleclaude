@@ -1141,6 +1141,35 @@ describe("history ranges", () => {
     ).toThrow(ProtocolError);
   });
 
+  it("accepts session-history with a range and a session to narrow to", () => {
+    expect(
+      parseRequest({
+        id: 4,
+        type: "session-history",
+        sessionId: "s",
+        range: { kind: "last", count: 5 },
+        with: " qa ",
+      }),
+    ).toEqual({
+      id: 4,
+      type: "session-history",
+      sessionId: "s",
+      range: { kind: "last", count: 5 },
+      with: "qa",
+    });
+    for (const bad of ["", 7, "x".repeat(201)]) {
+      expect(() =>
+        parseRequest({
+          id: 5,
+          type: "session-history",
+          sessionId: "s",
+          range: { kind: "last", count: 5 },
+          with: bad,
+        }),
+      ).toThrow(ProtocolError);
+    }
+  });
+
   it("refuses empty, oversized or non-integer id lists", () => {
     expect(() => history({ kind: "list", ids: [] })).toThrow(ProtocolError);
     expect(() => history({ kind: "list", ids: [1.5] })).toThrow(ProtocolError);
