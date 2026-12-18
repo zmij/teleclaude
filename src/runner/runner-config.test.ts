@@ -65,6 +65,7 @@ describe("parseRunnerConfig", () => {
       effort: "high",
       bots: new Map([["my_bot", { roles: ["designer", "reviewer"] }]]),
       extensions: new Map(),
+      extensionPaths: new Map(),
       spawnModels: new Map(),
     });
   });
@@ -82,12 +83,14 @@ describe("parseRunnerConfig", () => {
       ...empty,
       bots: new Map(),
       extensions: new Map(),
+      extensionPaths: new Map(),
       spawnModels: new Map(),
     });
     expect(parse("# nothing\n")).toEqual({
       ...empty,
       bots: new Map(),
       extensions: new Map(),
+      extensionPaths: new Map(),
       spawnModels: new Map(),
     });
     expect(parse("teleclaude: { bots: { a: , b: {} } }\nspawn:\n").bots).toEqual(
@@ -260,6 +263,7 @@ describe("effectiveRun", () => {
       spawn: { root: "/spawns", lifetime: "persistent", models: new Map() },
       provider: "anthropic",
       extensions: new Map(),
+      extensionPaths: new Map(),
     });
     expect(effectiveRun(run(), undefined, "/work/launch")).toEqual({
       cwd: "/work/launch",
@@ -269,6 +273,7 @@ describe("effectiveRun", () => {
       spawn: { root: "/work/spawns", lifetime: "persistent", models: new Map() },
       provider: "anthropic",
       extensions: new Map(),
+      extensionPaths: new Map(),
     });
   });
 
@@ -341,6 +346,21 @@ describe("effectiveRun", () => {
     expect(parse("extensions:").extensions).toEqual(new Map());
   });
 
+  it("reads extension-paths: the folders runner parts load from, relative to the file", () => {
+    const config = parse(
+      "extension-paths:\n  mine: parts/mine\n  home: ~/ext/home\n  abs: /opt/x\n",
+    );
+    expect(config.extensionPaths).toEqual(
+      new Map([
+        ["mine", "/etc/wrap/parts/mine"],
+        ["home", "/home/u/ext/home"],
+        ["abs", "/opt/x"],
+      ]),
+    );
+    expect(effectiveRun(run(), config, "/l").extensionPaths).toBe(config.extensionPaths);
+    expect(() => parse("extension-paths: { Bad_Name: /x }")).toThrow(/is not an extension's name/);
+  });
+
   it("takes the config's folder, claude, bot, roles and claude arguments", () => {
     expect(effectiveRun(run(), parse(FULL), "/launch")).toEqual({
       cwd: "/etc/src/project",
@@ -379,6 +399,7 @@ describe("effectiveRun", () => {
       provider: "anthropic",
       model: "opus",
       extensions: new Map(),
+      extensionPaths: new Map(),
     });
   });
 

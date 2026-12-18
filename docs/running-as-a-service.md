@@ -317,6 +317,8 @@ extensions: # the extensions whose runner parts this runner runs (below); none w
     checkout: ~/src/project # the repository worktrees come from; default: the session's folder
     branch: "{type}/{number}-{slug}" # an issue's new branch; {number} is required
     bot: my_bot # optional: whose GitHub extension lists issues and PRs; only the runner's own bot is reachable
+extension-paths: # optional: runner parts of your own, loaded from a folder instead of a bundled part (below)
+  jira: ~/teleclaude-extensions/jira # holds the built runner.mjs; relative paths from this file's folder
 teleclaude:
   bots: # the bots to attach to, and the session's roles on each
     my_bot: { roles: [designer] } # the first is the runner's own: its owner's chat is the terminal
@@ -459,7 +461,9 @@ grouped by provider, for the spawn form.
 Some extensions have a part that runs in the runner, on its machine and as its OS user
 ([design](design/runner-extensions.md)). A runner runs a part only when its runner config has
 the extension's section under `extensions:`; a mistake in a section turns only that extension off,
-said in the runner's log at start.
+said in the runner's log at start. A part of your own loads from a folder that the runner config's
+`extension-paths:` names (`name: ~/folder`, holding the built `runner.mjs`; relative to the config
+file's folder), instead of a bundled part of that name.
 
 **GitHub** (`extensions.github`) makes Git worktrees for spawned sessions, in the checkout (the
 session's folder, or `checkout:`), at `<spawn.root>/<name>`. A session asks for one with its

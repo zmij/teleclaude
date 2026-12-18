@@ -670,6 +670,7 @@ async function runRunner(run: RunArgs): Promise<number> {
   // The extensions' runner parts the config turns on (docs/design/runner-extensions.md).
   const extensions = await RunnerExtensions.start({
     parts: RUNNER_PARTS,
+    paths: effective.extensionPaths,
     sections: effective.extensions,
     runner: {
       name,

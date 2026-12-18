@@ -686,6 +686,8 @@ telegram:
         # (docs/apps.md#using-an-example-folder-as-it-is):
         #   manifest: { routes: { github: { handler: { repo: owner/repo } } } } # a JSON merge patch over its app.json
         #   files: { config.json: { repo: owner/repo } } # JSON files served over or next to the folder's
+    extension-paths: # optional, config.yaml only (never a settings file): extensions loaded from a folder of yours instead of the bundled ones; each is still turned on by its section under extensions:
+      jira: ~/teleclaude-extensions/jira # an absolute (or ~/) folder holding the built index.mjs (and extension.json, if it declares app route types); see docs/design/extensions.md#loading-from-a-folder
     extensions:
       github: # optional, config.yaml only (never a settings file): GitHub for apps' read-only github routes and for sessions (github_token, teleclaude git-credential); see docs/apps.md#github-routes and docs/github-tokens.md
         apps: # the GitHub Apps bound to this bot (the one place an App is described); a token source below is then optional; /github_app (or teleclaude github-app create) creates one and adds it here itself

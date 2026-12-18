@@ -130,6 +130,8 @@ import {
   ExtensionHost,
   type ExtensionLoader,
   extensionKeyboard,
+  withExtensionPaths,
+  withPathManifests,
 } from "./extensions.js";
 import { parseFanOut } from "./fan-out.js";
 import {
@@ -4701,9 +4703,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",
     storeFile: store.file,
     sections: bot.extensions ?? [],
-    load: deps.loadExtension ?? bundledLoader(path.dirname(fileURLToPath(import.meta.url))),
-    bundled:
+    // The bundled extensions, and those the owner's config loads from folders of their own.
+    load: withExtensionPaths(
+      bot.extensionPaths,
+      deps.loadExtension ?? bundledLoader(path.dirname(fileURLToPath(import.meta.url))),
+    ),
+    bundled: withPathManifests(
+      bot.extensionPaths,
       deps.bundledExtensions ?? bundledManifests(path.dirname(fileURLToPath(import.meta.url))),
+    ),
     apps: () =>
       apps === undefined
         ? undefined

@@ -1,4 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type {
   FolderProvider,
@@ -140,6 +143,66 @@ describe("RunnerExtensions", () => {
       .sort();
     expect(RUNNER_PARTS.map((part) => part.name).sort()).toEqual(folders);
     expect(folders).toContain("github");
+  });
+});
+
+describe("RunnerExtensions: parts from a folder the owner names (extension-paths)", () => {
+  it("loads a named part from its folder's runner.mjs instead of the bundled one", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-runner-part-"));
+    try {
+      await mkdir(path.join(dir, "mine"));
+      await writeFile(
+        path.join(dir, "mine", "runner.mjs"),
+        'export default { name: "mine", version: 7, activate() {} };\n',
+      );
+      let bundledRan = false;
+      const bundled: RunnerExtensionDefinition<unknown> = {
+        name: "mine",
+        version: 1,
+        activate: () => {
+          bundledRan = true;
+        },
+      };
+      const d = deps([bundled], { mine: {} });
+      const extensions = await RunnerExtensions.start({
+        ...d,
+        paths: new Map([["mine", path.join(dir, "mine")]]),
+      });
+      expect(extensions.list()).toEqual([{ name: "mine", version: 7 }]);
+      expect(bundledRan).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("turns a part off whose folder has no module, a wrong export or another name", async () => {
+    const modules: Record<string, unknown> = {
+      "/ext/wrong/runner.mjs": 42,
+      "/ext/other/runner.mjs": { name: "else", version: 1, activate: () => {} },
+    };
+    const d = deps([], { gone: {}, wrong: {}, other: {} });
+    const extensions = await RunnerExtensions.start({
+      ...d,
+      paths: new Map([
+        ["gone", "/ext/gone"],
+        ["wrong", "/ext/wrong"],
+        ["other", "/ext/other"],
+      ]),
+      importPart: async (file) => {
+        if (!(file in modules)) {
+          throw Object.assign(new Error("not found"), { code: "ERR_MODULE_NOT_FOUND" });
+        }
+        return modules[file];
+      },
+    });
+    expect(extensions.list()).toEqual([]);
+    expect(extensions.failed.get("gone")).toBe(
+      "/ext/gone/runner.mjs is not there (extension-paths.gone)",
+    );
+    expect(extensions.failed.get("wrong")).toBe("/ext/wrong/runner.mjs exports no runner part");
+    expect(extensions.failed.get("other")).toBe(
+      "the runner part in /ext/other/runner.mjs is named else",
+    );
   });
 });
 

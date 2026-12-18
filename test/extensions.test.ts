@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,6 +14,8 @@ import {
   type BundledManifest,
   ExtensionHost,
   extensionKeyboard,
+  withExtensionPaths,
+  withPathManifests,
 } from "../src/switchboard/extensions.js";
 import { MessageStore } from "../src/switchboard/store.js";
 import probeExtension, { probe } from "./fixtures/extensions/probe.js";
@@ -43,6 +45,78 @@ telegram:
 
   it("refuses a name that is not an extension's", () => {
     expect(() => parseExtensionSections({ "Bad Name": {} }, "x.extensions")).toThrow(ConfigError);
+  });
+});
+
+describe("extensions from a folder the owner names (extension-paths)", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-ext-path-"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("loads a named extension from its folder's index.mjs, the others as before", async () => {
+    const folder = path.join(dir, "mine");
+    await mkdir(folder);
+    await writeFile(
+      path.join(folder, "index.mjs"),
+      'export default { name: "mine", activate() {} };\n',
+    );
+    const bundled: string[] = [];
+    const load = withExtensionPaths(new Map([["mine", folder]]), async (name) => {
+      bundled.push(name);
+      return undefined;
+    });
+    expect((await load("mine"))?.name).toBe("mine");
+    expect(await load("other")).toBeUndefined();
+    expect(bundled).toEqual(["other"]);
+  });
+
+  it("refuses a folder without its module, or one exporting no extension", async () => {
+    const empty = path.join(dir, "empty");
+    const wrong = path.join(dir, "wrong");
+    await mkdir(empty);
+    await mkdir(wrong);
+    await writeFile(path.join(wrong, "index.mjs"), "export default 42;\n");
+    const load = withExtensionPaths(
+      new Map([
+        ["empty", empty],
+        ["wrong", wrong],
+      ]),
+      async () => probeExtension as unknown as ExtensionDefinition,
+    );
+    await expect(load("empty")).rejects.toThrow(
+      /index\.mjs is not there \(extension-paths\.empty\)/,
+    );
+    await expect(load("wrong")).rejects.toThrow(/exports no extension/);
+  });
+
+  it("reads a named folder's route types over a bundled extension's", async () => {
+    const folder = path.join(dir, "probe");
+    await mkdir(folder);
+    await writeFile(
+      path.join(folder, "extension.json"),
+      JSON.stringify({ routeTypes: { mine: { methods: ["GET"] } } }),
+    );
+    const bundled = new Map<string, BundledManifest>([
+      ["probe", { routeTypes: { probe: {} } }],
+      ["github", { routeTypes: { github: {} } }],
+    ]);
+    const manifests = withPathManifests(
+      new Map([
+        ["probe", folder],
+        ["bare", path.join(dir, "bare")],
+      ]),
+      bundled,
+    );
+    expect(manifests.get("probe")).toEqual({ routeTypes: { mine: { methods: ["GET"] } } });
+    expect(manifests.get("github")).toEqual({ routeTypes: { github: {} } });
+    expect(manifests.has("bare")).toBe(false);
+    expect(withPathManifests(undefined, bundled)).toBe(bundled);
   });
 });
 
@@ -551,6 +625,12 @@ describe("ExtensionHost: the settings API (docs/design/extensions.md#editing-set
     await expect(sdk.settings.edit(ADMIN, [{ path: ["limit"], value: "many" }])).rejects.toThrow(
       /limit must be a number/,
     );
+    // Where extensions load from is the owner's alone, whatever an extension declares.
+    await expect(
+      sdk.settings.edit("owner", [
+        { scope: "core", path: ["extension-paths", "keeper"], value: "/tmp/x" },
+      ]),
+    ).rejects.toThrow(/extension-paths is the owner's alone/);
     expect(written).toEqual([]);
     expect(reloads()).toBe(0);
     await host.stop();

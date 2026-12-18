@@ -82,32 +82,100 @@ const MAX_CALLBACK_DATA = 64;
 /** Loads an extension's module by name; undefined when there is none by that name. */
 export type ExtensionLoader = (name: string) => Promise<ExtensionDefinition | undefined>;
 
+/**
+ * An extension's module, its default export checked to be an extension;
+ * undefined when the file is not there.
+ */
+async function importExtension(file: string): Promise<ExtensionDefinition | undefined> {
+  let module: { default?: unknown };
+  try {
+    module = (await import(pathToFileURL(file).href)) as { default?: unknown };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND") {
+      return undefined;
+    }
+    throw error;
+  }
+  const definition = module.default;
+  if (
+    definition === null ||
+    typeof definition !== "object" ||
+    typeof (definition as ExtensionDefinition).activate !== "function"
+  ) {
+    throw new Error(`${file} exports no extension`);
+  }
+  return definition as ExtensionDefinition;
+}
+
 /** The bundled extensions: dist/extensions/<name>.mjs next to the switchboard's bundle. */
 export function bundledLoader(distDir: string): ExtensionLoader {
   return async (name) => {
     if (!EXTENSION_NAME.test(name)) {
       return undefined;
     }
-    const file = path.join(distDir, "extensions", `${name}.mjs`);
-    let module: { default?: unknown };
-    try {
-      module = (await import(pathToFileURL(file).href)) as { default?: unknown };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND") {
-        return undefined;
-      }
-      throw error;
-    }
-    const definition = module.default;
-    if (
-      definition === null ||
-      typeof definition !== "object" ||
-      typeof (definition as ExtensionDefinition).activate !== "function"
-    ) {
-      throw new Error(`${file} exports no extension`);
-    }
-    return definition as ExtensionDefinition;
+    return importExtension(path.join(distDir, "extensions", `${name}.mjs`));
   };
+}
+
+/**
+ * The module of an extension loaded from a folder the owner names
+ * (`extension-paths:`): `<folder>/index.mjs`, built, as the bundled ones are.
+ */
+export const PATH_EXTENSION_MODULE = "index.mjs";
+/** What such a folder declares beside its module, as a bundled extension's `extension.json`. */
+export const PATH_EXTENSION_MANIFEST = "extension.json";
+
+/**
+ * Loads the extensions the owner's `extension-paths:` names from their
+ * folders, and every other one as `fallback` does (the bundled ones). A
+ * named folder wins over a bundled extension of the same name; one whose
+ * module is missing is an error, never a quiet fall back to the bundled one.
+ */
+export function withExtensionPaths(
+  paths: ReadonlyMap<string, string> | undefined,
+  fallback: ExtensionLoader,
+): ExtensionLoader {
+  if (paths === undefined || paths.size === 0) {
+    return fallback;
+  }
+  return async (name) => {
+    const dir = paths.get(name);
+    if (dir === undefined) {
+      return fallback(name);
+    }
+    const file = path.join(dir, PATH_EXTENSION_MODULE);
+    const definition = await importExtension(file);
+    if (definition === undefined) {
+      throw new Error(`${file} is not there (extension-paths.${name})`);
+    }
+    return definition;
+  };
+}
+
+/**
+ * The bundled manifests, with those of the folders `extension-paths:` names
+ * (`<folder>/extension.json`, when there is one) over them: a named folder's
+ * route types are its own, even where a bundled extension has the name.
+ */
+export function withPathManifests(
+  paths: ReadonlyMap<string, string> | undefined,
+  bundled: ReadonlyMap<string, BundledManifest>,
+): ReadonlyMap<string, BundledManifest> {
+  if (paths === undefined || paths.size === 0) {
+    return bundled;
+  }
+  const manifests = new Map(bundled);
+  for (const [name, dir] of paths) {
+    manifests.delete(name);
+    let text: string;
+    try {
+      text = readFileSync(path.join(dir, PATH_EXTENSION_MANIFEST), "utf8");
+    } catch {
+      continue; // none: it declares no route types
+    }
+    manifests.set(name, JSON.parse(text) as BundledManifest);
+  }
+  return manifests;
 }
 
 /**
@@ -1069,6 +1137,12 @@ export class ExtensionHost {
         throw new SettingsRefusal("an edit's path is a list of keys");
       }
       if ((edit.scope ?? "own") === "core") {
+        // Where extensions load from names code the switchboard runs: the owner's word alone.
+        if (keys[0] === "extension-paths") {
+          throw new SettingsRefusal(
+            "extension-paths is the owner's alone: it is edited in the config file, never through an extension",
+          );
+        }
         if (!patterns.some((pattern) => settingPatternCovers(pattern, keys))) {
           throw new SettingsRefusal(
             `${name} may not edit ${keys.join(".")} (its core settings: ${patterns.join(", ") || "none"})`,
