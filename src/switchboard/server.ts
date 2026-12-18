@@ -80,6 +80,8 @@ import {
   type PinInfo,
   type PinsAction,
   parseRequest,
+  type QueueAction,
+  type QueuedMessageRef,
   type ReloadResult,
   type ReplyChoice,
   type ReplyToOption,
@@ -884,6 +886,15 @@ export interface SwitchboardServerOptions {
    */
   redactOwnerMessage?: (messageId: number, threadId: number | undefined) => Promise<boolean>;
   /**
+   * Queued messages (#214): marks and buttons for the messages a session
+   * holds while in a turn, and the check before it gives them to the model.
+   * Holders are {@link queueHolder}'s.
+   */
+  queueMarks?: {
+    hold(holder: string, refs: readonly QueuedMessageRef[]): Promise<void>;
+    release(holder: string, refs: readonly QueuedMessageRef[]): Promise<QueuedMessageRef[]>;
+  };
+  /**
    * Called when the front desk (the oldest attached session) changes: its
    * label and session id, or undefined when none is attached.
    */
@@ -1664,6 +1675,11 @@ export class SwitchboardServer {
     string,
     { message: IncomingMessage; role: string; at: number; timer: ReturnType<typeof setTimeout> }
   >();
+  /**
+   * Which session each message (`chat:message`) was handed to, newest last,
+   * bounded: a queued message's holder must be the session that got it (#214).
+   */
+  readonly #handedTo = new Map<string, string>();
   /**
    * The latest message handed to each session in each place (`<chat>:<thread>`),
    * for the default reply (docs/messages.md#replies): its id (none when it was
@@ -5039,6 +5055,67 @@ export class SwitchboardServer {
       : { ...rest, treatment: "data" };
   }
 
+  /** Notes which session a message was handed to (see #handedTo). */
+  #noteHanded(chatId: number, messageId: number, sessionId: string): void {
+    const key = `${chatId}:${messageId}`;
+    this.#handedTo.delete(key);
+    this.#handedTo.set(key, sessionId);
+    while (this.#handedTo.size > MAX_HANDED_MESSAGES) {
+      const oldest = this.#handedTo.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#handedTo.delete(oldest);
+    }
+  }
+
+  /** The session a message was handed to, while it is remembered. */
+  handedTo(chatId: number, messageId: number): string | undefined {
+    return this.#handedTo.get(`${chatId}:${messageId}`);
+  }
+
+  /**
+   * Tells the session holding a queued message of a press on its buttons
+   * (#214): its runner when it holds it, else its bridge. False when neither
+   * is connected.
+   */
+  tellQueueAction(
+    holder: string,
+    action: QueueAction,
+    ref: { chatId: number; messageId: number },
+  ): boolean {
+    return this.#toHolder(holder, {
+      type: "queue-action",
+      action,
+      chatId: ref.chatId,
+      messageId: ref.messageId,
+    });
+  }
+
+  /**
+   * An edit of a message a session got (#214): to the holder while it is
+   * queued (`holder`, {@link queueHolder}'s), else to the session's plugin.
+   * False when it can't be reached.
+   */
+  deliverEdit(
+    to: { holder: string } | { sessionId: string },
+    event: Extract<SessionEvent, { type: "message-edit" }>,
+  ): boolean {
+    return this.#toHolder("holder" in to ? to.holder : queueHolder(to.sessionId, "plugin"), event);
+  }
+
+  #toHolder(holder: string, event: SessionEvent): boolean {
+    const [sessionId, via] = splitQueueHolder(holder);
+    const runner = this.#runners.get(sessionId);
+    const connection =
+      via === "runner" ? runner?.connection : this.#attachments.bySession(sessionId)?.connection;
+    if (connection === undefined || !this.#connections.has(connection)) {
+      return false;
+    }
+    this.#write(connection, { type: "event", event });
+    return true;
+  }
+
   /** Notes where a message was handed to a session (see #deliveredTo). */
   #noteDelivered(connection: ConnectionId, event: RoutedEvent): void {
     const messages =
@@ -5073,6 +5150,9 @@ export class SwitchboardServer {
         at: Date.now(),
         posted: false,
       });
+      if (message.messageId !== undefined && message.ephemeral === undefined) {
+        this.#noteHanded(message.chat.id, message.messageId, sessionId);
+      }
     }
     while (latest.size > MAX_DELIVERED_PLACES) {
       const oldest = latest.keys().next().value;
@@ -8731,6 +8811,43 @@ export class SwitchboardServer {
         this.#storeFacts(sessionId);
         this.#checkRoleFit(sessionId);
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "queue": {
+        // The session's runner over its link, or its plugin (through ctl) while attached.
+        const viaRunner = this.#runners.get(sessionId)?.connection === connection;
+        if (!viaRunner && !this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        const marks = this.#options.queueMarks;
+        // Only messages handed to this session: another's are not its to mark.
+        const own = request.messages.filter(
+          (ref) => this.handedTo(ref.chatId, ref.messageId) === sessionId,
+        );
+        const holder = queueHolder(sessionId, viaRunner ? "runner" : "plugin");
+        if (request.action === "hold") {
+          if (marks !== undefined && own.length > 0) {
+            await marks.hold(holder, own);
+          }
+          this.#write(connection, { type: "response", id, ok: true });
+          return;
+        }
+        // A message the switchboard knows nothing of (it restarted) goes through,
+        // unmarked: holding back a message is worse than a missed mark.
+        const others = request.messages.filter((ref) => !own.includes(ref));
+        const released = [
+          ...(marks === undefined ? own : await marks.release(holder, own)),
+          ...others,
+        ];
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          queue: {
+            released: released.map((ref) => ({ chatId: ref.chatId, messageId: ref.messageId })),
+          },
+        });
         return;
       }
       case "session-facts": {
@@ -13895,6 +14012,20 @@ function withDefaultChat(action: StickersAction, chatId: number): StickersAction
 /**
 /** The places a session was handed messages in that it keeps (see #deliveredTo). */
 const MAX_DELIVERED_PLACES = 64;
+
+/** How many messages the switchboard remembers the receiving session of (see #handedTo). */
+const MAX_HANDED_MESSAGES = 2000;
+
+/** A queued message's holder (#214): the session, and whether its runner or its plugin holds it. */
+export function queueHolder(sessionId: string, via: "runner" | "plugin"): string {
+  return `${via}:${sessionId}`;
+}
+
+function splitQueueHolder(holder: string): [string, "runner" | "plugin"] {
+  const at = holder.indexOf(":");
+  const via = holder.slice(0, at) === "runner" ? "runner" : "plugin";
+  return [holder.slice(at + 1), via];
+}
 
 /**
  * How long after a message was handed to a session its answers there reply

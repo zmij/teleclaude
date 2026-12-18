@@ -137,6 +137,8 @@ export interface TgMessage extends TgMedia {
   from?: TgUser | undefined;
   text?: string | undefined;
   caption?: string | undefined;
+  /** When it was last edited (seconds since epoch), on an `edited_message`. */
+  edit_date?: number | undefined;
   entities?: TgEntity[] | undefined;
   caption_entities?: TgEntity[] | undefined;
 }

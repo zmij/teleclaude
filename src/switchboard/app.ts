@@ -123,6 +123,7 @@ import {
 import { ConfigReloader, sameValue } from "./config-reload.js";
 import { type Dialog, type DialogKey, Dialogs, dialogView } from "./dialogs.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
+import { EditRelay } from "./edits.js";
 import { EventRouter } from "./event-router.js";
 import {
   type BundledManifest,
@@ -167,6 +168,7 @@ import { OwnerTopic } from "./owner-topic.js";
 import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
+import { type ChatReactionList, QueueMarks } from "./queue-marks.js";
 import { deliverRestartNotes, type RestartNotice, type RestartRequester } from "./restart-notes.js";
 import {
   addressedCommand,
@@ -584,6 +586,9 @@ export const STALE_SETTLE_MS = 2_000;
 
 /** Messages arriving later than this are delivered with their age. */
 export const LATE_DELIVERY_MS = 60_000;
+
+/** At most this many edited messages wait for their edit to be passed on (`deliver-edits`). */
+const MAX_EDITS_WAITING = 500;
 
 /** What a chat is told when messages arrived too late to act on. */
 export function staleNotice(count: number): string {
@@ -1917,6 +1922,82 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       log(`setting a reaction in chat ${chatId} failed: ${(error as Error).message}`);
     }
   };
+
+  // Queued messages (#214, docs/design/queued-messages.md): the marks and buttons of
+  // messages a session holds while in a turn.
+  const queueMarks = new QueueMarks({
+    ownerId: bot.ownerId,
+    react: async (chatId, messageId, reaction) => {
+      await telegram.react(chatId, messageId, reaction);
+      store.setBotReaction(chatId, messageId, reaction, true);
+    },
+    chatReactions: async (chatId) => {
+      const chat = (await telegram.callApi("getChat", { chat_id: chatId })) as {
+        available_reactions?: ChatReactionList;
+      };
+      return chat.available_reactions;
+    },
+    describeCustomEmoji: (ids) => telegram.describeCustomEmoji(ids),
+    postButtons: async (ref, text, keyboard, ephemeralTo) => {
+      const replyMarkup = { inline_keyboard: keyboard };
+      if (ephemeralTo !== undefined) {
+        try {
+          const [id] = await telegram.send(ref.chatId, text, {
+            threadId: ref.threadId,
+            silent: true,
+            replyMarkup,
+            ephemeral: { receiverId: ephemeralTo },
+          });
+          if (id !== undefined) {
+            return { messageId: id, ephemeralTo };
+          }
+        } catch (error) {
+          // A bot that is not an administrator may not (after 15 s): in the chat instead.
+          log(`the queued buttons could not go ephemerally: ${(error as Error).message}`);
+        }
+      }
+      const [id] = await telegram.send(ref.chatId, text, {
+        threadId: ref.threadId,
+        silent: true,
+        replyTo: ref.messageId,
+        replyMarkup,
+      });
+      if (id === undefined) {
+        throw new Error("Telegram returned no message id");
+      }
+      return { messageId: id };
+    },
+    deleteButtons: async (chatId, message) => {
+      await (message.ephemeralTo !== undefined
+        ? telegram.callApi("deleteEphemeralMessage", {
+            chat_id: chatId,
+            receiver_user_id: message.ephemeralTo,
+            ephemeral_message_id: message.messageId,
+          })
+        : telegram.callApi("deleteMessage", { chat_id: chatId, message_id: message.messageId }));
+    },
+    delivered: async (ref) => {
+      typing.start(ref.chatId, ref.threadId);
+      await setReaction(ref.chatId, ref.messageId, DELIVERED_REACTION, true);
+    },
+    tell: (holder, action, ref) => server.tellQueueAction(holder, action, ref),
+    now,
+    log,
+  });
+
+  /** A press on a queued message's Send now or Cancel; returns whether it was one. */
+  const onQueuePress = (press: CallbackPress): Promise<boolean> =>
+    queueMarks.onPress({
+      data: press.data ?? "",
+      from: press.from.id,
+      answer: async (text) => {
+        try {
+          await telegram.answerCallback(press.id, text);
+        } catch (error) {
+          log(`answering a queued message's button failed: ${(error as Error).message}`);
+        }
+      },
+    });
 
   // Custom emoji lookups in flight, so each id is asked for once at a time.
   const lookups = new Map<string, Promise<void>>();
@@ -4344,6 +4425,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           // every other press as usual.
           if (
             !(await admin.onPress(press)) &&
+            !(await onQueuePress(press)) &&
             !(await onFrontDeskPress(press)) &&
             !(await onFormPress(press)) &&
             !(await onSettingsPress(press)) &&
@@ -6031,25 +6113,106 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    */
   const onEdited = async (message: TgMessage): Promise<void> => {
     const from = message.from;
-    if (from === undefined || message.text === undefined || message.message_id <= 0) {
+    const text = message.text ?? message.caption;
+    if (from === undefined || text === undefined || message.message_id <= 0) {
       return;
     }
     const open = dialogs.takenBy(message.chat.id, message.message_id);
-    if (
-      open === undefined ||
-      open.userId !== from.id ||
-      forms.forDialog(open.command) !== undefined
-    ) {
-      // A form takes no edits: its answer was taken when it came.
+    if (open !== undefined) {
+      if (
+        message.text === undefined ||
+        open.userId !== from.id ||
+        forms.forDialog(open.command) !== undefined
+      ) {
+        // A form takes no edits: its answer was taken when it came.
+        return;
+      }
+      const spec = dialogSpec(open, message, from.id);
+      if (spec === undefined) {
+        return;
+      }
+      store.recordDialogEdit(message.chat.id, message.message_id, message.text);
+      runDialogMessage(message, open, spec, true);
       return;
     }
-    const spec = dialogSpec(open, message, from.id);
-    if (spec === undefined) {
-      return;
+    // Any other kept message: its new text is stored (#214), and passed on by `deliver-edits`.
+    const editedAt = (message.edit_date ?? Math.floor(now() / 1000)) * 1000;
+    const previous = store.recordReceivedEdit(
+      message.chat.id,
+      message.message_id,
+      text,
+      `user:${from.id}`,
+      editedAt,
+    );
+    const key = `${message.chat.id}:${message.message_id}`;
+    editedMessages.delete(key);
+    editedMessages.set(key, message);
+    while (editedMessages.size > MAX_EDITS_WAITING) {
+      const oldest = editedMessages.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      editedMessages.delete(oldest);
     }
-    store.recordDialogEdit(message.chat.id, message.message_id, message.text);
-    runDialogMessage(message, open, spec, true);
+    const outcome = await edits.onEdit({
+      chatId: message.chat.id,
+      messageId: message.message_id,
+      sentAt: message.date * 1000,
+      fromId: from.id,
+      forwarded: message.forward_origin !== undefined,
+      text,
+      previous,
+    });
+    if (outcome !== "debounced") {
+      // Stored only, or handed to its holder already.
+      editedMessages.delete(key);
+    }
+    events.debug("message.edited", "a message was edited", {
+      chat_id: message.chat.id,
+      outcome,
+    });
   };
+
+  /** The latest edited version of each message whose edit may still be passed on. */
+  const editedMessages = new Map<string, TgMessage>();
+  /** The message as it is now, built as for its delivery (without the original's lateness). */
+  const editPayload = async (chatId: number, messageId: number, text: string) => {
+    const key = `${chatId}:${messageId}`;
+    const edited = editedMessages.get(key);
+    editedMessages.delete(key);
+    if (edited === undefined || edited.chat.type === "channel") {
+      return undefined;
+    }
+    const { age: _age, ...payload } = await incoming(edited, text, {});
+    return payload;
+  };
+  const edits = new EditRelay({
+    config: () => bot.deliverEdits,
+    allowed: isAllowed,
+    queuedBy: (chatId, messageId) => queueMarks.holderOf(chatId, messageId),
+    handedTo: (chatId, messageId) => server.handedTo(chatId, messageId),
+    replaceQueued: async (holder, edit) => {
+      const message = await editPayload(edit.chatId, edit.messageId, edit.text);
+      return (
+        message !== undefined &&
+        server.deliverEdit({ holder }, { type: "message-edit", message, queued: true })
+      );
+    },
+    deliver: async (sessionId, edit, previous, model) => {
+      const message = await editPayload(edit.chatId, edit.messageId, edit.text);
+      return (
+        message !== undefined &&
+        server.deliverEdit({ sessionId }, { type: "message-edit", message, previous, model })
+      );
+    },
+    now,
+    setTimer: (ms, run) => {
+      const timer = setTimeout(run, ms);
+      timer.unref?.();
+      return { cancel: () => clearTimeout(timer) };
+    },
+    log,
+  });
 
   // Webhooks (webhooks:): GitHub's deliveries for the watches with source: webhook, and the apps.
   const webhooks =
@@ -7106,6 +7269,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();
     },
+    queueMarks,
     redactOwnerMessage: async (messageId, threadId) => {
       // The store first: once its text is blank, no history shows it, even if Telegram refuses.
       if (!store.eraseText(bot.ownerId, messageId, bot.ownerId, threadId)) {
@@ -7307,6 +7471,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       admin.stopAll();
       permissions.stopAll();
       widgets.stop();
+      edits.stop();
       welcome.stop();
       guard.stop();
       // Open forms lose their buttons (a restart forgets them); a slow Telegram doesn't hold the stop.

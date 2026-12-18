@@ -145,6 +145,8 @@ const RULES: { [K in Request["type"]]: Rule } = {
   health: allow,
   "bot-settings": allow,
   "session-model": allow,
+  // Only messages handed to the session itself (the switchboard checks): its own queue.
+  queue: allow,
   "session-facts": allow,
   rename: allow,
   settings: allow,

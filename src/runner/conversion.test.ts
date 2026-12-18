@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FakeCli, PLUGINS } from "../../test/fixtures/fake-plugin-cli.js";
 import type { BudgetFact } from "../shared/budget.js";
 import type { RunnerProgress } from "../shared/config.js";
+import type { QueuedMessageRef } from "../shared/protocol.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import {
   apiErrorOf,
@@ -2970,5 +2971,133 @@ describe("Conversation: recaps for briefs (#409)", () => {
     expect(briefArgs).toEqual(["on"]);
     expect(out.sent.at(-1)?.text).toBe("brief on");
     expect(stdin.filter((line) => line.includes("brief"))).toEqual([]);
+  });
+});
+
+describe("queued messages (#214)", () => {
+  /** Telegram with the switchboard's queue marks: holds recorded, releases answered. */
+  class QueueOut extends FakeOut {
+    readonly holds: QueuedMessageRef[] = [];
+    readonly releases: QueuedMessageRef[][] = [];
+    /** The message ids the switchboard says were cancelled. */
+    readonly cancelled = new Set<number>();
+    /** Whether the switchboard answers releases. */
+    reachable = true;
+
+    async queueHold(ref: QueuedMessageRef): Promise<void> {
+      this.holds.push(ref);
+    }
+
+    async queueRelease(refs: QueuedMessageRef[]): Promise<QueuedMessageRef[] | undefined> {
+      this.releases.push(refs);
+      return this.reachable ? refs.filter((ref) => !this.cancelled.has(ref.messageId)) : undefined;
+    }
+  }
+
+  function queueSetup(state?: Partial<ConversationState>) {
+    const out = new QueueOut();
+    const stdin: string[] = [];
+    const saved: ConversationState[] = [];
+    const conversation = new Conversation(
+      {
+        out,
+        now: () => 0,
+        setTimer: () => ({ cancel() {} }),
+        log: () => {},
+        debug: () => {},
+        persist: (value) => saved.push(value),
+      },
+      { progress: "none", drafts: false },
+    );
+    if (state !== undefined) {
+      conversation.restore(state);
+    }
+    conversation.attach((line) => stdin.push(line), { connecting: false });
+    return { out, stdin, saved, conversation };
+  }
+
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("marks only a message that has to wait, and asks before it goes", async () => {
+    const { out, stdin, conversation } = queueSetup();
+    await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
+    await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
+    expect(out.holds).toEqual([{ chatId: 7, messageId: 2, fromId: 7 }]);
+    conversation.onOutput(result());
+    await flush();
+    expect(out.releases).toEqual([[{ chatId: 7, messageId: 2, fromId: 7 }]]);
+    expect(stdin).toEqual([userLine("one"), userLine("two")]);
+  });
+
+  it("drops a message cancelled meanwhile and goes on with the next", async () => {
+    const { out, stdin, conversation } = queueSetup();
+    await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
+    await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
+    await conversation.onOwnerMessage(owner("three", { messageId: 3 }));
+    // The press reached the switchboard, but not (yet) the runner.
+    out.cancelled.add(2);
+    conversation.onOutput(result());
+    await flush();
+    expect(stdin).toEqual([userLine("one"), userLine("three")]);
+  });
+
+  it("drops a message on Cancel", async () => {
+    const { stdin, conversation, saved } = queueSetup();
+    await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
+    await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
+    conversation.onQueueAction("cancel", 7, 2);
+    expect(conversation.queued).toBe(0);
+    expect(saved.at(-1)?.queue).toEqual([]);
+    conversation.onOutput(result());
+    await flush();
+    expect(stdin).toEqual([userLine("one")]);
+  });
+
+  it("on Send now, interrupts the turn and puts the message first", async () => {
+    const { stdin, conversation } = queueSetup();
+    await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
+    await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
+    await conversation.onOwnerMessage(owner("three", { messageId: 3 }));
+    conversation.onQueueAction("send-now", 7, 3);
+    expect(stdin.at(-1)).toMatch(/"subtype":"interrupt"/);
+    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    await flush();
+    expect(stdin.at(-1)).toBe(userLine("three"));
+  });
+
+  it("lets a message through when the switchboard can't be asked", async () => {
+    const { out, stdin, conversation } = queueSetup();
+    out.reachable = false;
+    await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
+    await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
+    conversation.onOutput(result());
+    await flush();
+    expect(stdin).toEqual([userLine("one"), userLine("two")]);
+  });
+
+  it("sends a waiting message as its sender edited it", async () => {
+    const { stdin, conversation } = queueSetup();
+    await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
+    await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
+    conversation.onQueuedEdit(owner("two, edited", { messageId: 2 }));
+    conversation.onQueuedEdit(owner("not waiting", { messageId: 9 }));
+    conversation.onOutput(result());
+    await flush();
+    expect(stdin).toEqual([userLine("one"), userLine("two, edited")]);
+  });
+
+  it("keeps a marked message's ids across a restart, and asks before it goes", async () => {
+    const first = queueSetup();
+    await first.conversation.onOwnerMessage(owner("one", { messageId: 1 }));
+    await first.conversation.onOwnerMessage(owner("two", { messageId: 2 }));
+    const left = first.saved.at(-1);
+    expect(left?.queue).toEqual([{ text: "two", ref: { chatId: 7, messageId: 2, fromId: 7 } }]);
+    const state = conversationStateOf(JSON.parse(JSON.stringify({ queue: left?.queue })));
+    const second = queueSetup(state);
+    second.out.cancelled.add(2);
+    second.conversation.onOutput(result());
+    await flush();
+    expect(second.out.releases).toHaveLength(1);
+    expect(second.stdin).toEqual([]);
   });
 });

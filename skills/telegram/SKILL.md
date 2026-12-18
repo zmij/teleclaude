@@ -22,6 +22,17 @@ person told you). Handle it as they describe, or say it is not supported. To add
 the person asks, see "Your own Telegram commands" in
 [docs/command-reference.md](../../docs/command-reference.md#your-own-telegram-commands).
 
+Messages that come while you are in a turn wait for it to end. Their senders see them marked
+queued (⏳ or ✍) with Send now and Cancel: a cancelled one never reaches you, and Send now
+interrupts your turn. When the turn ends, the ones still waiting reach you together in one prompt
+("N Telegram messages that came while you were busy"), oldest first: read them all before acting,
+since a later one may change or take back an earlier one.
+
+Where the bot's owner turned on `deliver-edits`, a waiting message goes as its sender last edited
+it, and an edit of a message you already got may reach you again, marked as an edit of that
+message id (only when it changes the meaning). Act only on what the edit changes; don't redo the
+rest, and if the earlier version already led you to do something the edit takes back, say so.
+
 ### Structured envelope
 
 Everything teleclaude hands a model (you, a helper agent or a triage model) arrives as (the

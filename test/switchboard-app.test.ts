@@ -38,6 +38,13 @@ import {
   startSwitchboard,
 } from "../src/switchboard/app.js";
 import { RESTARTING_LINE } from "../src/switchboard/form-engine.js";
+import {
+  ANSWER_CANCEL,
+  ANSWER_DELIVERED,
+  ANSWER_NOT_YOURS,
+  FALLBACK_MARK,
+  QUEUED_TEXT,
+} from "../src/switchboard/queue-marks.js";
 import { REFUSAL, type TgMessage } from "../src/switchboard/routing.js";
 import { NO_SESSION_REPLY, REPLY_WINDOW_MS } from "../src/switchboard/server.js";
 import { MessageStore } from "../src/switchboard/store.js";
@@ -1887,6 +1894,163 @@ describe("switchboard with Telegram, store and sessions", () => {
         .history({ chatId: OWNER, range: { kind: "last", count: 20 }, limit: 20 })
         .messages.some((m) => m.text?.includes("sk-FAKE-secret")),
     ).toBe(false);
+  });
+
+  it("marks a message the session holds, and lets the sender or the owner cancel it (#214)", async () => {
+    const events = await attachedSession("a");
+    const first = dm(OWNER, "do this");
+    await telegram.receive(first);
+    await vi.waitFor(() => expect(events.some((event) => event.type === "message")).toBe(true));
+    const ref = { chatId: OWNER, messageId: first.message_id, fromId: OWNER };
+
+    // Only messages handed to the session itself.
+    const stranger = { chatId: OWNER, messageId: first.message_id + 50, fromId: OWNER };
+    await request({ type: "queue", sessionId: "a", action: "hold", messages: [stranger] });
+    expect(telegram.sent.some((sent) => sent.text === QUEUED_TEXT)).toBe(false);
+
+    await request({ type: "queue", sessionId: "a", action: "hold", messages: [ref] });
+    expect(telegram.reactions.at(-1)).toEqual({
+      chatId: OWNER,
+      messageId: first.message_id,
+      emoji: FALLBACK_MARK,
+    });
+    const buttons = telegram.sent.at(-1);
+    expect(buttons).toMatchObject({ chatId: OWNER, text: QUEUED_TEXT, replyTo: first.message_id });
+    expect(telegram.silent.at(-1)).toBe(true);
+    const buttonsId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+    const press = (from: number, data: string) =>
+      telegram.press({
+        id: `cb-${from}-${data}`,
+        from: { id: from, first_name: "x" },
+        message: { message_id: buttonsId, chat: { id: OWNER } },
+        data,
+      });
+
+    await press(FRIEND, `qm:c:${OWNER}:${first.message_id}`);
+    expect(telegram.answered.at(-1)?.text).toBe(ANSWER_NOT_YOURS);
+    await press(OWNER, `qm:c:${OWNER}:${first.message_id}`);
+    expect(telegram.answered.at(-1)?.text).toBe(ANSWER_CANCEL);
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toEqual({
+        type: "queue-action",
+        action: "cancel",
+        chatId: OWNER,
+        messageId: first.message_id,
+      }),
+    );
+    expect(telegram.apiCalls).toContainEqual({
+      method: "deleteMessage",
+      params: { chat_id: OWNER, message_id: buttonsId },
+    });
+    const released = await request({
+      type: "queue",
+      sessionId: "a",
+      action: "release",
+      messages: [ref],
+    });
+    expect(released.queue).toEqual({ released: [] });
+
+    // Another, released: 👀 on it, its buttons gone, and a late press told so.
+    const second = dm(OWNER, "and this");
+    await telegram.receive(second);
+    const secondRef = { chatId: OWNER, messageId: second.message_id, fromId: OWNER };
+    await request({ type: "queue", sessionId: "a", action: "hold", messages: [secondRef] });
+    const reply = await request({
+      type: "queue",
+      sessionId: "a",
+      action: "release",
+      messages: [secondRef],
+    });
+    expect(reply.queue).toEqual({
+      released: [{ chatId: OWNER, messageId: second.message_id }],
+    });
+    expect(telegram.reactions.at(-1)).toEqual({
+      chatId: OWNER,
+      messageId: second.message_id,
+      emoji: "👀",
+    });
+    await press(OWNER, `qm:n:${OWNER}:${second.message_id}`);
+    expect(telegram.answered.at(-1)?.text).toBe(ANSWER_DELIVERED);
+  });
+
+  it("stores a person's edit, but passes none on without deliver-edits (#214)", async () => {
+    const events = await attachedSession("a");
+    const first = { ...dm(OWNER, "meet at 5"), date: Math.floor(Date.now() / 1000) };
+    await telegram.receive(first);
+    await vi.waitFor(() => expect(events.some((event) => event.type === "message")).toBe(true));
+    await telegram.edit({ ...first, text: "meet at 6", edit_date: first.date + 1 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(events.some((event) => event.type === "message-edit")).toBe(false);
+    const history = store.history({ chatId: OWNER, range: { kind: "last", count: 5 }, limit: 5 });
+    expect(history.messages.find((one) => one.id === first.message_id)).toMatchObject({
+      text: "meet at 6",
+      edited: true,
+    });
+  });
+
+  describe("with deliver-edits (#214)", () => {
+    beforeEach(async () => {
+      await switchboard.stop();
+      switchboard = await startSwitchboard({
+        bot: { ...bot, deliverEdits: { debounceMs: 150, model: "haiku" } },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    });
+
+    const fresh = (text: string): TgMessage => ({
+      ...dm(OWNER, text),
+      date: Math.floor(Date.now() / 1000),
+    });
+
+    it("passes a delivered message's last edit on after the debounce, with the text it had", async () => {
+      const events = await attachedSession("a");
+      const first = fresh("meet at 5");
+      await telegram.receive(first);
+      await vi.waitFor(() => expect(events.some((event) => event.type === "message")).toBe(true));
+      await telegram.edit({ ...first, text: "meet at 6" });
+      await telegram.edit({ ...first, text: "meet at 7" });
+      expect(events.some((event) => event.type === "message-edit")).toBe(false);
+      await vi.waitFor(() =>
+        expect(events.filter((event) => event.type === "message-edit")).toHaveLength(1),
+      );
+      expect(events.find((event) => event.type === "message-edit")).toMatchObject({
+        type: "message-edit",
+        message: { messageId: first.message_id, text: "meet at 7" },
+        previous: "meet at 5",
+        model: "haiku",
+      });
+
+      // Forwarded words are someone else's: stored only.
+      const forwarded = {
+        ...fresh("their words"),
+        forward_origin: { type: "hidden_user", sender_user_name: "x", date: 1 },
+      } as TgMessage;
+      await telegram.receive(forwarded);
+      await telegram.edit({ ...forwarded, text: "their other words" });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(events.filter((event) => event.type === "message-edit")).toHaveLength(1);
+    });
+
+    it("gives an edit of a queued message to its holder at once", async () => {
+      const events = await attachedSession("a");
+      const first = fresh("do this");
+      await telegram.receive(first);
+      await vi.waitFor(() => expect(events.some((event) => event.type === "message")).toBe(true));
+      const ref = { chatId: OWNER, messageId: first.message_id, fromId: OWNER };
+      await request({ type: "queue", sessionId: "a", action: "hold", messages: [ref] });
+      await telegram.edit({ ...first, text: "do that" });
+      await vi.waitFor(() =>
+        expect(events.find((event) => event.type === "message-edit")).toMatchObject({
+          message: { messageId: first.message_id, text: "do that" },
+          queued: true,
+        }),
+      );
+    });
   });
 
   it("refuses project commands that clash with teleclaude's own", async () => {

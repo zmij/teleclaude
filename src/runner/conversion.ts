@@ -11,7 +11,12 @@
 import type { BudgetFact } from "../shared/budget.js";
 import { clockText } from "../shared/clock.js";
 import type { RunnerProgress } from "../shared/config.js";
-import type { LimitWindow, SessionEvent } from "../shared/protocol.js";
+import type {
+  LimitWindow,
+  QueueAction,
+  QueuedMessageRef,
+  SessionEvent,
+} from "../shared/protocol.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
 import { RECAP_COMMAND } from "./briefs.js";
 import { nextPlan, planButtons, planText } from "./custody.js";
@@ -95,6 +100,17 @@ export interface TelegramOut extends AskOut {
    * from the switchboard's store; resolves false when that failed.
    */
   redact?(messageId: number): Promise<boolean>;
+  /**
+   * Queued messages (#214): the owner's message waits for the running turn;
+   * the switchboard marks it and offers Send now and Cancel. Failures are logged.
+   */
+  queueHold?(ref: QueuedMessageRef): Promise<void>;
+  /**
+   * The waiting message is about to go to claude: resolves with the ones that
+   * may (empty: it was cancelled), or undefined when the switchboard could not
+   * be asked (it goes anyway).
+   */
+  queueRelease?(refs: QueuedMessageRef[]): Promise<QueuedMessageRef[] | undefined>;
 }
 
 export interface Timer {
@@ -201,10 +217,60 @@ export interface TurnRecord {
 export interface ConversationState {
   /** A turn that runs, or one a restart cut and the owner hasn't decided about yet. */
   turn?: TurnRecord;
-  /** The owner's messages waiting for claude. */
-  queue: string[];
+  /**
+   * The owner's messages waiting for claude: a plain text, or with the
+   * Telegram message it came from when it was marked queued (#214).
+   */
+  queue: SavedPrompt[];
   /** Background commands and agents the session started (their progress lines; the latest). */
   background: string[];
+}
+
+/** A prompt waiting for claude; `ref` names the owner's Telegram message it came from (#214). */
+export interface QueuedPrompt {
+  text: string;
+  ref?: QueuedMessageRef;
+}
+
+/** A waiting prompt as the state file keeps it: plain text when it has no message. */
+export type SavedPrompt = string | { text: string; ref: QueuedMessageRef };
+
+function savedPrompt(prompt: QueuedPrompt): SavedPrompt {
+  return prompt.ref === undefined ? prompt.text : { text: prompt.text, ref: prompt.ref };
+}
+
+function queuedPrompt(saved: SavedPrompt): QueuedPrompt {
+  return typeof saved === "string" ? { text: saved } : { text: saved.text, ref: saved.ref };
+}
+
+/** A saved prompt from the state file, as far as it is sound. */
+function savedPromptOf(value: unknown): SavedPrompt | undefined {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (value === null || typeof value !== "object") {
+    return undefined;
+  }
+  const raw = value as { text?: unknown; ref?: unknown };
+  const ref = raw.ref as Record<string, unknown> | null | undefined;
+  if (
+    typeof raw.text !== "string" ||
+    ref === null ||
+    typeof ref !== "object" ||
+    !Number.isSafeInteger(ref.chatId) ||
+    !Number.isSafeInteger(ref.messageId)
+  ) {
+    return typeof raw.text === "string" ? raw.text : undefined;
+  }
+  return {
+    text: raw.text,
+    ref: {
+      chatId: ref.chatId as number,
+      messageId: ref.messageId as number,
+      ...(Number.isSafeInteger(ref.threadId) && { threadId: ref.threadId as number }),
+      ...(Number.isSafeInteger(ref.fromId) && { fromId: ref.fromId as number }),
+    },
+  };
 }
 
 export type OwnerMessage = Extract<SessionEvent, { type: "message" }>;
@@ -504,7 +570,9 @@ export function conversationStateOf(value: unknown): Partial<ConversationState> 
   const strings = (list: unknown): string[] =>
     Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
   const out: Partial<ConversationState> = {
-    queue: strings(raw.queue),
+    queue: Array.isArray(raw.queue)
+      ? raw.queue.map(savedPromptOf).filter((prompt): prompt is SavedPrompt => prompt !== undefined)
+      : [],
     background: strings(raw.background),
   };
   const turn = raw.turn as Record<string, unknown> | null | undefined;
@@ -839,7 +907,11 @@ export class Conversation {
   /** A user message went to stdin and its turn has not ended yet. */
   #submitted = false;
   #muteNext = false;
-  readonly #queue: string[] = [];
+  readonly #queue: QueuedPrompt[] = [];
+  /** The waiting prompts the switchboard was told of (marked queued, #214), and that telling. */
+  readonly #holds = new WeakMap<QueuedPrompt, Promise<void>>();
+  /** A waiting prompt is being checked with the switchboard before it goes (#214). */
+  #releasing = false;
   /** Telegram calls, one at a time, in order. */
   #chain: Promise<void> = Promise.resolve();
   #nextRequest = 1;
@@ -1013,7 +1085,14 @@ export class Conversation {
    * the owner is asked about once claude is up.
    */
   restore(state: Partial<ConversationState>): void {
-    this.#queue.push(...(state.queue ?? []).slice(0, MAX_QUEUED));
+    for (const saved of (state.queue ?? []).slice(0, MAX_QUEUED)) {
+      const prompt = queuedPrompt(saved);
+      this.#queue.push(prompt);
+      if (prompt.ref !== undefined) {
+        // Marked queued by the previous run: the switchboard is asked before it goes.
+        this.#holds.set(prompt, Promise.resolve());
+      }
+    }
     this.#background = [...(state.background ?? [])].slice(-MAX_BACKGROUND);
     if (state.turn !== undefined) {
       this.#cut = { ...state.turn, lines: [...state.turn.lines] };
@@ -1491,7 +1570,17 @@ export class Conversation {
       // The answer to the question waiting for the owner.
       return;
     }
-    this.#take(prompt);
+    this.#take(
+      prompt,
+      message.messageId === undefined || message.ephemeral !== undefined
+        ? undefined
+        : {
+            chatId: message.chat.id,
+            messageId: message.messageId,
+            ...(message.chat.threadId !== undefined && { threadId: message.chat.threadId }),
+            fromId: message.from.id,
+          },
+    );
   }
 
   /**
@@ -1513,8 +1602,12 @@ export class Conversation {
     })();
   }
 
-  /** A prompt for claude: queued, and written once it is free. */
-  #take(prompt: string): void {
+  /**
+   * A prompt for claude: queued, and written once it is free. One from the
+   * owner's message (`ref`) that has to wait is marked queued, with Send now
+   * and Cancel (#214).
+   */
+  #take(prompt: string, ref?: QueuedMessageRef): void {
     if (this.#queue.length >= MAX_QUEUED) {
       this.#enqueue(async () => {
         await this.#deps.out.send(
@@ -1524,8 +1617,77 @@ export class Conversation {
       });
       return;
     }
-    this.#queue.push(prompt);
+    const entry: QueuedPrompt = { text: prompt, ...(ref !== undefined && { ref }) };
+    this.#queue.push(entry);
     this.#save();
+    this.#route();
+    const hold = this.#deps.out.queueHold?.bind(this.#deps.out);
+    if (entry.ref !== undefined && hold !== undefined && this.#queue.includes(entry)) {
+      // It waits: the switchboard marks it, and is asked before it goes.
+      this.#holds.set(entry, hold(entry.ref));
+      this.#save();
+    }
+  }
+
+  /**
+   * A press on a waiting message's buttons (#214): Cancel drops it; Send now
+   * puts it first and interrupts the running turn, so it goes next.
+   */
+  onQueueAction(action: QueueAction, chatId: number, messageId: number): void {
+    const index = this.#queue.findIndex(
+      (entry) => entry.ref?.chatId === chatId && entry.ref.messageId === messageId,
+    );
+    const entry = this.#queue[index];
+    if (entry === undefined) {
+      return;
+    }
+    this.#queue.splice(index, 1);
+    if (action === "cancel") {
+      this.#holds.delete(entry);
+      this.#deps.log("the owner cancelled a waiting message");
+      this.#save();
+      return;
+    }
+    this.#queue.unshift(entry);
+    this.#save();
+    if (this.#write !== undefined && (this.#turn !== undefined || this.#submitted)) {
+      if (this.#turn !== undefined) {
+        this.#turn.interrupted = true;
+      }
+      this.#deps.log("interrupting the current turn (Send now)");
+      this.#write(interruptLine(`teleclaude-stop-${this.#nextRequest++}`));
+      this.#asks.stopAll();
+      return;
+    }
+    this.#pump();
+  }
+
+  /**
+   * The owner edited a message still waiting (#214, `deliver-edits`): it goes
+   * as it is now. One that went to claude already is not this (its plugin
+   * hears of the edit).
+   */
+  onQueuedEdit(message: OwnerMessage): void {
+    const entry = this.#queue.find(
+      (prompt) =>
+        prompt.ref !== undefined &&
+        prompt.ref.chatId === message.chat.id &&
+        prompt.ref.messageId === message.messageId,
+    );
+    if (entry === undefined) {
+      return;
+    }
+    const text = ownerPrompt(message, undefined);
+    if (text.trim() === "") {
+      return;
+    }
+    entry.text = text;
+    this.#deps.log("the owner edited a waiting message: it goes as edited");
+    this.#save();
+  }
+
+  /** Where a prompt just queued goes on from: the session's state decides. */
+  #route(): void {
     if (this.#stopped) {
       const waiting = this.#queue.length;
       this.#notify(
@@ -1772,14 +1934,46 @@ export class Conversation {
       // The owner's change of the session goes first; a stopped session takes nothing.
       this.#change !== undefined ||
       this.#applying !== undefined ||
-      this.#stopped
+      this.#stopped ||
+      this.#releasing
     ) {
       return;
     }
-    const next = this.#queue.shift();
-    if (next === undefined) {
+    const head = this.#queue[0];
+    if (head === undefined) {
       return;
     }
+    const held = this.#holds.get(head);
+    const release = this.#deps.out.queueRelease?.bind(this.#deps.out);
+    if (held !== undefined && head.ref !== undefined && release !== undefined) {
+      // Marked queued: the switchboard says whether it was cancelled meanwhile (#214).
+      this.#releasing = true;
+      const ref = head.ref;
+      void (async () => {
+        let released: QueuedMessageRef[] | undefined;
+        try {
+          await held;
+          released = await release([ref]);
+        } catch (error) {
+          // Not asked: it goes, rather than wait for good.
+          this.#deps.log(`checking a waiting message failed: ${(error as Error).message}`);
+        } finally {
+          this.#releasing = false;
+          this.#holds.delete(head);
+        }
+        if (released !== undefined && released.length === 0) {
+          const index = this.#queue.indexOf(head);
+          if (index !== -1) {
+            this.#queue.splice(index, 1);
+            this.#save();
+          }
+        }
+        this.#pump();
+      })();
+      return;
+    }
+    this.#queue.shift();
+    const next = head.text;
     this.#submitted = true;
     this.#inflight = { at: this.#deps.now(), prompt: next };
     this.#save();
@@ -1823,7 +2017,10 @@ export class Conversation {
     const turn = this.#cut ?? this.#record();
     this.#deps.persist?.({
       ...(turn !== undefined && { turn }),
-      queue: [...this.#queue],
+      // A message keeps its ids only while marked queued: the next run asks before it goes.
+      queue: this.#queue.map((prompt) =>
+        this.#holds.has(prompt) ? savedPrompt(prompt) : prompt.text,
+      ),
       background: [...this.#background],
     });
   }
@@ -1901,7 +2098,7 @@ export class Conversation {
     this.#offer = undefined;
     const dropped = choice === "drop" ? this.#queue.length : 0;
     if (choice === "continue") {
-      this.#queue.unshift(cut.prompt ?? restartPrompt(cut.cut, this.#background));
+      this.#queue.unshift({ text: cut.prompt ?? restartPrompt(cut.cut, this.#background) });
     } else {
       this.#queue.length = 0;
     }
@@ -2029,7 +2226,7 @@ export class Conversation {
     this.#checkStalls();
     if (turn?.interrupted === true && this.#continueAfterStop) {
       // The owner stopped a stalled turn to go on with it.
-      this.#queue.unshift(STALL_CONTINUE_PROMPT);
+      this.#queue.unshift({ text: STALL_CONTINUE_PROMPT });
     }
     this.#continueAfterStop = false;
     this.#save();
@@ -2088,7 +2285,7 @@ export class Conversation {
     if (kind === "rate_limit" && this.#usageLimit !== undefined && this.#switching !== undefined) {
       // The plan ran out while a switch waited for the turn's end: it goes on on the new one.
       this.#usageLimit = undefined;
-      this.#queue.unshift(PLAN_CONTINUE_PROMPT);
+      this.#queue.unshift({ text: PLAN_CONTINUE_PROMPT });
       this.#save();
       return;
     }
@@ -2254,7 +2451,9 @@ export class Conversation {
     this.#liftedEarly = how === "available";
     if (how !== "cancel") {
       this.#usageLimit = undefined;
-      this.#queue.unshift(how === "switch" ? PLAN_CONTINUE_PROMPT : LIMIT_CONTINUE_PROMPT);
+      this.#queue.unshift({
+        text: how === "switch" ? PLAN_CONTINUE_PROMPT : LIMIT_CONTINUE_PROMPT,
+      });
       this.#save();
     }
     this.#deps.log(`the usage-limit pause ended (${how})`);

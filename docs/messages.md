@@ -23,6 +23,57 @@ attached, which session gets a message is explained in [Routing](routing.md).
 
 Messages reach the session between turns, never in the middle of one.
 
+### While the session is busy
+
+A message that comes while the session is in a turn waits for the turn to end, and you can see it
+and take it back:
+
+- **The mark:** it gets a ⏳ reaction where the chat allows one (a custom ⏳ emoji in the group's
+  allowed reactions), otherwise ✍. When the session takes it, the mark turns into 👀, as for any
+  delivered message. You may see 👀 for a moment before the mark: the bot learns the session is
+  busy only once it has handed the message over.
+- **The buttons:** a silent message under it offers **Send now** and **Cancel**. In a group only
+  you see it where Telegram allows (an ephemeral message; a bot that is not an administrator can
+  do that only within 15 seconds), otherwise it is a quiet reply in the chat. Only the message's
+  sender and the bot's owner can press them.
+  - **Cancel** drops the message: the session never sees it. The mark goes, and so does the
+    button message.
+  - **Send now** interrupts the session's current turn, and the message goes at once.
+  - A press after the message was delivered answers "Already delivered".
+- **Several waiting messages** each get their own mark and buttons. In an ordinary session they
+  reach Claude together when the turn ends, oldest first, minus the cancelled ones; under
+  `teleclaude run`, the owner's messages go one turn at a time, as before.
+
+This works in every kind of session: plugin sessions, runner sessions (`teleclaude run`) and
+sandboxes. Ephemeral messages wait the same way, but take no mark and get no buttons. See
+[the design](design/queued-messages.md).
+
+### Edited messages
+
+The bot keeps every edit of a message it stored: history shows the current text, marked edited,
+and the earlier versions stay in the edit history until the message is deleted by retention. By
+default that is all: the session is not told.
+
+With `deliver-edits` on for the bot ([configuration](configuration.md#messages-and-storage)), edits
+reach the session too:
+
+- **A message still waiting** (the session is busy, the message is marked queued) goes as edited:
+  the session gets the latest text when the turn ends, and never the old one.
+- **A message the session already got** reaches the same session again as an edit, once the
+  message has been left alone for the debounce (30 seconds by default; `debounce:`): only the last
+  edit of a burst counts, and an edit back to the text the session got is dropped. Before it
+  interrupts anyone, a small model (`model:`, `haiku` by default) compares the two versions, and
+  the edit is passed on only if it changes the meaning; fixed typos and rewording are not. If the
+  model can't be asked, the edit is passed on.
+- **Stored only:** edits of forwarded messages (someone else's words), of messages over a day old
+  or no longer kept, of messages no session got, and edits by people without access.
+
+```yaml
+telegram:
+  my_bot:
+    deliver-edits: true # or: { debounce: 1m, model: haiku }
+```
+
 ## Answers
 
 - Claude answers in the chat, and the thread or forum topic, the message came from; in a group,

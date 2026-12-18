@@ -34,6 +34,7 @@ import {
   type OwnMessageOutcome,
   type PinsResult,
   parseServerMessage,
+  type QueueResult,
   type ReloadResult,
   type RequestBody,
   type RolesResult,
@@ -77,6 +78,8 @@ export interface Reply {
   status?: StatusResult;
   /** The sessions attached to the bot, front desk first (`sessions`). */
   sessions?: AttachedSessionInfo[];
+  /** What a queue release let through (#214). */
+  queue?: QueueResult;
   /** What a session-send did. */
   sessionSend?: SessionSendResult;
   /** A hand-off's files (`hand-off`). */
@@ -269,6 +272,7 @@ export class SwitchboardConnection {
         ...(message.status !== undefined && { status: message.status }),
         ...(message.sessions !== undefined && { sessions: message.sessions }),
         ...(message.sessionSend !== undefined && { sessionSend: message.sessionSend }),
+        ...(message.queue !== undefined && { queue: message.queue }),
         ...(message.handOff !== undefined && { handOff: message.handOff }),
         ...(message.handoff !== undefined && { handoff: message.handoff }),
         ...(message.handedOff !== undefined && { handedOff: message.handedOff }),
