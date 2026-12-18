@@ -38,6 +38,13 @@ import {
   startSwitchboard,
 } from "../src/switchboard/app.js";
 import { RESTARTING_LINE } from "../src/switchboard/form-engine.js";
+import {
+  ANSWER_CANCEL,
+  ANSWER_DELIVERED,
+  ANSWER_NOT_YOURS,
+  FALLBACK_MARK,
+  QUEUED_TEXT,
+} from "../src/switchboard/queue-marks.js";
 import { REFUSAL, type TgMessage } from "../src/switchboard/routing.js";
 import { NO_SESSION_REPLY, REPLY_WINDOW_MS } from "../src/switchboard/server.js";
 import { MessageStore } from "../src/switchboard/store.js";
@@ -1875,6 +1882,83 @@ describe("switchboard with Telegram, store and sessions", () => {
         .history({ chatId: OWNER, range: { kind: "last", count: 20 }, limit: 20 })
         .messages.some((m) => m.text?.includes("sk-FAKE-secret")),
     ).toBe(false);
+  });
+
+  it("marks a message the session holds, and lets the sender or the owner cancel it (#214)", async () => {
+    const events = await attachedSession("a");
+    const first = dm(OWNER, "do this");
+    await telegram.receive(first);
+    await vi.waitFor(() => expect(events.some((event) => event.type === "message")).toBe(true));
+    const ref = { chatId: OWNER, messageId: first.message_id, fromId: OWNER };
+
+    // Only messages handed to the session itself.
+    const stranger = { chatId: OWNER, messageId: first.message_id + 50, fromId: OWNER };
+    await request({ type: "queue", sessionId: "a", action: "hold", messages: [stranger] });
+    expect(telegram.sent.some((sent) => sent.text === QUEUED_TEXT)).toBe(false);
+
+    await request({ type: "queue", sessionId: "a", action: "hold", messages: [ref] });
+    expect(telegram.reactions.at(-1)).toEqual({
+      chatId: OWNER,
+      messageId: first.message_id,
+      emoji: FALLBACK_MARK,
+    });
+    const buttons = telegram.sent.at(-1);
+    expect(buttons).toMatchObject({ chatId: OWNER, text: QUEUED_TEXT, replyTo: first.message_id });
+    expect(telegram.silent.at(-1)).toBe(true);
+    const buttonsId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+    const press = (from: number, data: string) =>
+      telegram.press({
+        id: `cb-${from}-${data}`,
+        from: { id: from, first_name: "x" },
+        message: { message_id: buttonsId, chat: { id: OWNER } },
+        data,
+      });
+
+    await press(FRIEND, `qm:c:${OWNER}:${first.message_id}`);
+    expect(telegram.answered.at(-1)?.text).toBe(ANSWER_NOT_YOURS);
+    await press(OWNER, `qm:c:${OWNER}:${first.message_id}`);
+    expect(telegram.answered.at(-1)?.text).toBe(ANSWER_CANCEL);
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toEqual({
+        type: "queue-action",
+        action: "cancel",
+        chatId: OWNER,
+        messageId: first.message_id,
+      }),
+    );
+    expect(telegram.apiCalls).toContainEqual({
+      method: "deleteMessage",
+      params: { chat_id: OWNER, message_id: buttonsId },
+    });
+    const released = await request({
+      type: "queue",
+      sessionId: "a",
+      action: "release",
+      messages: [ref],
+    });
+    expect(released.queue).toEqual({ released: [] });
+
+    // Another, released: 👀 on it, its buttons gone, and a late press told so.
+    const second = dm(OWNER, "and this");
+    await telegram.receive(second);
+    const secondRef = { chatId: OWNER, messageId: second.message_id, fromId: OWNER };
+    await request({ type: "queue", sessionId: "a", action: "hold", messages: [secondRef] });
+    const reply = await request({
+      type: "queue",
+      sessionId: "a",
+      action: "release",
+      messages: [secondRef],
+    });
+    expect(reply.queue).toEqual({
+      released: [{ chatId: OWNER, messageId: second.message_id }],
+    });
+    expect(telegram.reactions.at(-1)).toEqual({
+      chatId: OWNER,
+      messageId: second.message_id,
+      emoji: "👀",
+    });
+    await press(OWNER, `qm:n:${OWNER}:${second.message_id}`);
+    expect(telegram.answered.at(-1)?.text).toBe(ANSWER_DELIVERED);
   });
 
   it("refuses project commands that clash with teleclaude's own", async () => {

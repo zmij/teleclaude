@@ -549,6 +549,23 @@ export interface DmDelivery {
   key: string;
 }
 
+/** A message a session holds while it is in a turn (#214). */
+export interface QueuedMessageRef {
+  chatId: number;
+  messageId: number;
+  threadId?: number;
+  /** Who sent it: they (and the owner) may press its Send now and Cancel. */
+  fromId?: number;
+}
+
+/** What a press on a queued message's buttons asks of the session holding it. */
+export type QueueAction = "cancel" | "send-now";
+
+/** A queue release's answer: of the messages it named, the ones not cancelled. */
+export interface QueueResult {
+  released: { chatId: number; messageId: number }[];
+}
+
 export type SessionEvent =
   | { type: "attached" }
   /**
@@ -580,6 +597,12 @@ export type SessionEvent =
   | { type: "detached"; reason: DetachReason; by?: string }
   /** A Telegram message for the attached session; `command` marks a Telegram bot command. */
   | ({ type: "message" } & MessagePayload)
+  /**
+   * A press on a queued message's buttons (#214): `cancel`, drop it (it never
+   * reaches the model); `send-now`, interrupt the running turn and deliver it.
+   * Only to the session (plugin or runner) that holds it.
+   */
+  | { type: "queue-action"; action: QueueAction; chatId: number; messageId: number }
   /**
    * Messages held for this session while it was away (or handed to it by
    * the owner), delivered together in one go (#225): they may contradict or
@@ -1339,6 +1362,21 @@ type RequestKind =
     }
   /** The attached session's model changed (or is reported late): for the attribution of its posts. */
   | { id: number; type: "session-model"; sessionId: string; model: string }
+  /**
+   * Queued messages (#214, docs/design/queued-messages.md): the session (its
+   * plugin or its runner) holds messages it was handed while it was in a turn
+   * (`hold`: the switchboard marks them and offers Send now and Cancel), or
+   * is about to give them to the model (`release`: the answer's `queue` lists
+   * the ones not cancelled meanwhile, which get 👀). Only messages handed to
+   * this session.
+   */
+  | {
+      id: number;
+      type: "queue";
+      sessionId: string;
+      action: "hold" | "release";
+      messages: QueuedMessageRef[];
+    }
   /**
    * The session's periodic facts (load, free disk, its directory's size), from
    * its bridge, over the connection that registered it.
@@ -2972,6 +3010,8 @@ export type Response =
       sessions?: AttachedSessionInfo[];
       /** On a session-send: delivered or held. */
       sessionSend?: SessionSendResult;
+      /** On a queue release: the messages that may go to the model (not cancelled). */
+      queue?: QueueResult;
       /** On a hand-off request: its files. */
       handOff?: HandOffInfo;
       handoff?: HandoffResult;
@@ -3942,6 +3982,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "session-model":
       return { id, type, sessionId, model: parseModelName(record.model) };
+    case "queue": {
+      const action = record.action;
+      if (action !== "hold" && action !== "release") {
+        throw new ProtocolError("action must be hold or release");
+      }
+      return { id, type, sessionId, action, messages: parseQueuedMessages(record.messages) };
+    }
     case "session-facts":
       try {
         return { id, type, sessionId, facts: parsePeriodicFacts(record.facts) };
@@ -4953,6 +5000,38 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
 }
 
 /** Validates a decoded value as a message from the switchboard. Throws {@link ProtocolError}. */
+/** The most messages one `queue` request names. */
+export const MAX_QUEUE_REFS = 100;
+
+/** A `queue` request's messages: chat and message ids, with the thread and sender when known. */
+export function parseQueuedMessages(value: unknown): QueuedMessageRef[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_QUEUE_REFS) {
+    throw new ProtocolError(`messages must be a list of 1 to ${MAX_QUEUE_REFS} messages`);
+  }
+  return value.map((item: unknown) => {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      throw new ProtocolError("each message must be an object");
+    }
+    const ref = item as Record<string, unknown>;
+    const chatId = ref.chatId;
+    const messageId = ref.messageId;
+    if (typeof chatId !== "number" || !Number.isSafeInteger(chatId) || chatId === 0) {
+      throw new ProtocolError("chatId must be a chat id");
+    }
+    if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
+      throw new ProtocolError("messageId must be a positive integer");
+    }
+    const threadId = optionalInteger(ref, "threadId");
+    const fromId = optionalInteger(ref, "fromId");
+    return {
+      chatId,
+      messageId,
+      ...(threadId !== undefined && { threadId }),
+      ...(fromId !== undefined && { fromId }),
+    };
+  });
+}
+
 export function parseServerMessage(value: unknown): ServerMessage {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("message must be an object");

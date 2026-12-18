@@ -5,7 +5,9 @@
 The bot puts 👀 on each message it delivers to the session (seen, being handled), and turns it into
 👌 once the session answers in that chat. A reaction the session sets itself is left alone.
 Forwarded messages get 👀 too, and 👌 once Claude has read them (see
-[Messages](messages.md#forwarded-messages-an-unread-inbox)).
+[Messages](messages.md#forwarded-messages-an-unread-inbox)). A message waiting for the session's
+current turn to end is marked ⏳ (a custom emoji, where the chat allows one) or ✍ until it is
+delivered (see [Messages](messages.md#while-the-session-is-busy)).
 
 ## Set by Claude
 

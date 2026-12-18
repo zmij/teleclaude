@@ -1817,6 +1817,30 @@ describe("meters", () => {
   });
 });
 
+describe("parseRequest: queue", () => {
+  it("takes hold or release and the messages' ids", () => {
+    const base = { id: 1, type: "queue", sessionId: "s", action: "hold" };
+    const messages = [
+      { chatId: -100, messageId: 7, threadId: 3, fromId: 42 },
+      { chatId: 5, messageId: 8 },
+    ];
+    expect(parseRequest({ ...base, messages })).toEqual({ ...base, messages });
+    expect(parseRequest({ ...base, action: "release", messages })).toEqual({
+      ...base,
+      action: "release",
+      messages,
+    });
+    expect(() => parseRequest({ ...base, action: "drop", messages })).toThrow(/hold or release/);
+    expect(() => parseRequest({ ...base, messages: [] })).toThrow(/messages must be/);
+    expect(() => parseRequest({ ...base, messages: [{ chatId: 5, messageId: 0 }] })).toThrow(
+      /messageId/,
+    );
+    expect(() => parseRequest({ ...base, messages: [{ chatId: "5", messageId: 1 }] })).toThrow(
+      /chatId/,
+    );
+  });
+});
+
 describe("parseRequest: handoff-message", () => {
   it("takes the message's chat and id, and a role's name", () => {
     const base = { id: 1, type: "handoff-message", sessionId: "s", chatId: -100, messageId: 7 };
