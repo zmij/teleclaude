@@ -124,6 +124,7 @@ describe("switchboard IPC: multicast between sessions (fan-out step 3)", () => {
       idleTimeoutMs: 60_000,
       onIdle: () => {},
       sessions: store.sessions,
+      sessionMessages: store.sessionMessages,
       roles: ROLES,
       handOffsDir: path.join(dir, "hand-offs"),
     });
@@ -206,6 +207,45 @@ describe("switchboard IPC: multicast between sessions (fan-out step 3)", () => {
     });
     expect(answer.sessionSend).toMatchObject({ status: "delivered", replyTo: multicast?.id });
     await vi.waitFor(() => expect(messages(a)).toHaveLength(1));
+    // Both are stored: the multicast as it was addressed, with whom it reached and is held
+    // for, and the answer to its sender (docs/design/multi-session.md#messages-between-sessions).
+    const stored = await ctl({
+      type: "session-history",
+      sessionId: "a",
+      range: { kind: "last", count: 10 },
+    });
+    expect(stored.sessionHistory?.messages).toMatchObject([
+      {
+        from: { identity: a.identity, name: "lead" },
+        to: [
+          { identity: b.identity, name: "alpha" },
+          { identity: c.identity, name: "beta" },
+          { identity: e.identity, name: "delta", held: true },
+        ],
+        target: "role:coder",
+        multicast: multicast?.id,
+        text: "who has the auth bug?",
+      },
+      {
+        from: { identity: e.identity, name: "delta" },
+        to: [{ identity: a.identity, name: "lead" }],
+        target: `answer to ${multicast?.id}`,
+        replyTo: multicast?.id,
+        text: "mine",
+        trigger: { kind: "role", id: "coder" },
+      },
+    ]);
+    // gamma neither sent nor got either; as one of the owner's sessions it reads them all.
+    const theirs = await ctl({
+      type: "session-history",
+      sessionId: "d",
+      range: { kind: "last", count: 10 },
+      with: "delta",
+    });
+    expect(theirs.sessionHistory?.messages.map((m) => m.text)).toEqual([
+      "who has the auth bug?",
+      "mine",
+    ]);
   });
 
   it("tells a multicast's sender nothing of its own when a recipient runs out of usage", async () => {

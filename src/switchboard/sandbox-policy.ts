@@ -234,6 +234,8 @@ const RULES: { [K in Request["type"]]: Rule } = {
       : no("a sandbox session forgets only its own identity"),
   // The sessions list is filtered by the switchboard to those it may talk to.
   sessions: allow,
+  // The switchboard reads a sandbox session only what it sent or received.
+  "session-history": allow,
   "session-send": (request: Request & { type: "session-send" }, context) => {
     if (request.to === undefined) {
       // An answer to a multicast it got: back to that multicast's sender only.

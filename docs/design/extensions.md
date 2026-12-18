@@ -185,11 +185,14 @@ people with access and the bot's own, never a stranger's, an ephemeral or a dele
 reads conversation by conversation (a chat, then its topic or thread), each in time order, a page
 at a time after a cursor, optionally since or until a time and within or outside a list of chats.
 Each message says whether it was for the bot, a watch took it, neither, or it is the bot's own
-(and then whether it is the switchboard's notice rather than a session's message). The store
-doesn't keep whether a sender is a bot, so a peer bot's messages are left out unless it was given
-access as a person is.
-Messages between sessions are never stored, so they are not there. It is the same untrusted data
-as `observe`'s.
+(and then whether it is the switchboard's notice rather than a session's message, or else which
+session it was sent for). The store doesn't keep whether a sender is a bot, so a peer bot's
+messages are left out unless it was given access as a person is.
+`history.sessionMessages(query)` reads the stored messages between sessions the same way:
+conversation by conversation (the sessions a message is between: its sender and the roles it went
+to, else its sender and recipients), each in time order, after a cursor, since or until a time;
+each with its sender, recipients, roles, the multicast it answers and its `concerns`. It is the
+same untrusted data as `observe`'s.
 
 An extension that reports progress edits its own message: `telegram.edit(chat, message, text)`,
 with its buttons (none removes them).
