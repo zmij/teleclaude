@@ -3,8 +3,10 @@
  * `@bot <query>` answers in any chat (docs/design/inline-mode.md, #184). The
  * first word of a query picks a handler by keyword; handlers answer from the
  * config (`static`), the bot's Mini Apps (`apps`), a sticker pack the bot
- * owns (`stickers`), or a command handled by code (`command`), without a model. Errors are plain Errors, so the
- * config parser raises its own kind.
+ * owns (`stickers`), or a command handled by code (`command`), without a model.
+ * With `discovery: triage`, a query whose first word is no keyword is mapped to
+ * one by the small triage model; never by the main session. Errors are plain
+ * Errors, so the config parser raises its own kind.
  */
 
 import { type Formatted, formatText, TEXT_FORMATS, type TextFormat } from "./format.js";
@@ -52,6 +54,26 @@ export type StickerStash = "owner" | { chatId: number };
 
 export type InlineHandlerType = InlineHandler["type"];
 
+/** How a query finds its handler: its first word alone, or the triage model for unknown words. */
+export type InlineDiscovery = "keywords" | "triage";
+
+/**
+ * An inline query whose first word is no keyword, for an attached session's
+ * plugin to map to one of the keywords with a small model (`discovery:
+ * triage`), answered with `inline-discover-answer` before the deadline. Never
+ * shown to the session's model: the query is what someone typed, data.
+ */
+export interface InlineDiscoverEvent {
+  type: "inline-discover";
+  request: string;
+  /** What the person typed (untrusted). */
+  query: string;
+  /** The keywords the person may use, with their descriptions. */
+  keywords: { keyword: string; description?: string }[];
+  /** When an answer is refused (ms since epoch). */
+  deadline: number;
+}
+
 export interface InlineConfig {
   /** The input hint after `@bot`; applied at start-up when given. */
   placeholder?: string;
@@ -63,6 +85,8 @@ export interface InlineConfig {
   cacheMs: number;
   /** Answer the empty query with the keyword menu (default no). */
   menu: boolean;
+  /** `triage`: the triage model maps a query whose first word is no keyword to one (default `keywords`). */
+  discovery: InlineDiscovery;
   /** Handlers by keyword (lower case), in config order. */
   handlers: Map<string, InlineHandler>;
   /** The handler for queries whose first word is no keyword; undefined: an empty answer. */
@@ -132,13 +156,10 @@ export function parseInlineConfig(
   const menu = flag(map.menu, `${where}.menu`);
   const cacheMs =
     map.cache === undefined ? DEFAULT_INLINE_CACHE_MS : parseCache(map.cache, `${where}.cache`);
-  if (map.discovery !== undefined && map.discovery !== "keywords") {
-    throw new Error(
-      map.discovery === "triage"
-        ? `${where}.discovery: triage is not supported yet; keywords is the only discovery for now`
-        : `${where}.discovery must be keywords`,
-    );
+  if (map.discovery !== undefined && map.discovery !== "keywords" && map.discovery !== "triage") {
+    throw new Error(`${where}.discovery must be keywords or triage`);
   }
+  const discovery: InlineDiscovery = map.discovery === "triage" ? "triage" : "keywords";
   const handlers = new Map<string, InlineHandler>();
   if (map.handlers !== undefined && map.handlers !== null) {
     for (const [keyword, raw] of Object.entries(expectMap(map.handlers, `${where}.handlers`))) {
@@ -177,6 +198,7 @@ export function parseInlineConfig(
     groupUsers,
     cacheMs,
     menu,
+    discovery,
     handlers,
     ...(typeof fallback === "string" && fallback !== "none" && { default: fallback }),
     stickerStash,

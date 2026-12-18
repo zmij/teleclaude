@@ -1855,6 +1855,18 @@ describe("parseRequest: history peek", () => {
   });
 });
 
+describe("parseRequest: inline-discover-answer", () => {
+  it("takes a keyword, an error, or neither (none fits), never both", () => {
+    const base = { id: 1, type: "inline-discover-answer", sessionId: "s", request: "d123" };
+    expect(parseRequest({ ...base, keyword: "cat" })).toEqual({ ...base, keyword: "cat" });
+    expect(parseRequest({ ...base, error: "no answer" })).toEqual({ ...base, error: "no answer" });
+    expect(parseRequest(base)).toEqual(base);
+    expect(() => parseRequest({ ...base, keyword: "cat", error: "b" })).toThrow(/give keyword/);
+    expect(() => parseRequest({ ...base, keyword: "Not A Keyword" })).toThrow(/keyword/);
+    expect(() => parseRequest({ ...base, request: "../x" })).toThrow(/request/);
+  });
+});
+
 describe("parseRequest: role-pick-answer", () => {
   it("takes a holder or an error, never both or neither", () => {
     const base = { id: 1, type: "role-pick-answer", sessionId: "s", request: "p123" };

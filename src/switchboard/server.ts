@@ -1845,6 +1845,11 @@ export class SwitchboardServer {
     string,
     { sessionId: string; settle: (answer: { holder?: string; error?: string }) => void }
   >();
+  /** Inline discoveries waiting for a plugin's keyword, by request id. */
+  readonly #discoverRequests = new Map<
+    string,
+    { sessionId: string; settle: (answer: { keyword?: string; error?: string }) => void }
+  >();
   /** Spawns waiting for their runner's answer, by request id: the runner's link. */
   readonly #spawnRequests = new Map<
     string,
@@ -2113,6 +2118,9 @@ export class SwitchboardServer {
     // No renames while shutting down: the runners' connections drop with the switchboard.
     this.#closing = true;
     for (const pending of [...this.#pickRequests.values()]) {
+      pending.settle({ error: "the switchboard stops" });
+    }
+    for (const pending of [...this.#discoverRequests.values()]) {
       pending.settle({ error: "the switchboard stops" });
     }
     for (const pending of [...this.#spawnRequests.values()]) {
@@ -3522,6 +3530,63 @@ export class SwitchboardServer {
           ...pick,
           instructions,
           ...(model !== undefined && { model }),
+          deadline: Date.now() + waitMs,
+        },
+      });
+    });
+  }
+
+  /**
+   * `inline.discovery: triage` (docs/design/inline-mode.md, section 3.1): asks
+   * an attached session's plugin (within usage limits; the owner's own
+   * sessions only, never a sandbox's or an untrusted OS user's: inline
+   * queries come from chats no session sees) to map an inline
+   * query to one of `keywords` with its small model. The session's own model
+   * never sees it. Resolves with the keyword, or undefined when none fits;
+   * rejects when no session can run it or no answer came within `waitMs`.
+   */
+  inlineDiscover(
+    ask: { query: string; keywords: { keyword: string; description?: string }[] },
+    waitMs: number,
+  ): Promise<string | undefined> {
+    const runner = this.#attachments
+      .attachedInOrder()
+      .find(
+        (session) =>
+          this.#attachments.hasHeadroom(session.sessionId) &&
+          this.#sandboxOf(session.sessionId) === undefined &&
+          this.#ownerLevel(session.connection),
+      );
+    if (runner === undefined) {
+      return Promise.reject(new Error("no available session to run the triage"));
+    }
+    const request = `d${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+    return new Promise<string | undefined>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.#discoverRequests.delete(request)) {
+          reject(new Error(`no answer within ${waitMs} ms`));
+        }
+      }, waitMs);
+      timer.unref();
+      this.#discoverRequests.set(request, {
+        sessionId: runner.sessionId,
+        settle: (answer) => {
+          clearTimeout(timer);
+          this.#discoverRequests.delete(request);
+          if (answer.error !== undefined) {
+            reject(new Error(answer.error));
+          } else {
+            resolve(answer.keyword);
+          }
+        },
+      });
+      this.#write(runner.connection, {
+        type: "event",
+        event: {
+          type: "inline-discover",
+          request,
+          query: ask.query,
+          keywords: ask.keywords,
           deadline: Date.now() + waitMs,
         },
       });
@@ -9685,6 +9750,24 @@ export class SwitchboardServer {
         }
         pending.settle({
           ...(request.holder !== undefined && { holder: request.holder }),
+          ...(request.error !== undefined && { error: request.error }),
+        });
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "inline-discover-answer": {
+        const pending = this.#discoverRequests.get(request.request);
+        if (pending === undefined || pending.sessionId !== sessionId) {
+          this.#respond(
+            connection,
+            id,
+            "discover-unknown",
+            `request ${request.request} is not waiting for this session's keyword: unknown, answered, or too late`,
+          );
+          return;
+        }
+        pending.settle({
+          ...(request.keyword !== undefined && { keyword: request.keyword }),
           ...(request.error !== undefined && { error: request.error }),
         });
         this.#write(connection, { type: "response", id, ok: true });

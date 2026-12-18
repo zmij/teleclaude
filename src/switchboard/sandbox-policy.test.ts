@@ -90,6 +90,7 @@ describe("the sandbox policy", () => {
     "runner-commands",
     "lead",
     "role-pick-answer",
+    "inline-discover-answer",
     "command-answer",
     "auth-challenge",
     "auth-prove",

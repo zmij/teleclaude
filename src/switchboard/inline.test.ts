@@ -54,6 +54,8 @@ function setup(
     level?: "info" | "debug";
     command?: InlineDeps["command"];
     chosen?: InlineDeps["chosen"];
+    discover?: InlineDeps["discover"];
+    sleep?: InlineDeps["sleep"];
   } = {},
 ) {
   let clock = 1_000_000;
@@ -84,6 +86,8 @@ function setup(
     },
     ...(options.command !== undefined && { command: options.command }),
     ...(options.chosen !== undefined && { chosen: options.chosen }),
+    ...(options.discover !== undefined && { discover: options.discover }),
+    sleep: options.sleep ?? (async () => {}),
     events: new Logger({ level: options.level ?? "info", sinks: [(r) => records.push(r)] }),
     now: () => clock,
   });
@@ -432,6 +436,128 @@ describe("InlineService", () => {
         },
       ]);
       expect(t.service.summary().counts.chosen).toEqual({ cat: 2 });
+    });
+  });
+
+  describe("discovery: triage", () => {
+    const TRIAGE = { ...CONFIG, discovery: "triage" };
+    type Ask = Parameters<NonNullable<InlineDeps["discover"]>>[0];
+
+    it("maps an unknown first word to a keyword the person may use, the query as its argument", async () => {
+      const asks: { ask: Ask; timeoutMs: number }[] = [];
+      const t = setup(TRIAGE, {
+        discover: async (ask, timeoutMs) => {
+          asks.push({ ask, timeoutMs });
+          return "link";
+        },
+      });
+      await t.query(PAL, "repository please");
+      // "repository please" filters the static results by the whole query: none match it.
+      expect(t.answers[0]?.answer).toEqual({ results: [], cacheTime: 30 });
+      await t.query(PAL, "docs");
+      expect(ids(t.answers[1]?.answer)).toEqual(["link:1"]);
+      // The person's keywords only: not the owner's, nor others' lists.
+      expect(asks[0]?.ask.keywords).toEqual([
+        { keyword: "link", description: "Links" },
+        { keyword: "pals" },
+        { keyword: "app" },
+        { keyword: "cat" },
+      ]);
+      expect(asks[0]?.ask.query).toBe("repository please");
+      expect(asks[0]?.timeoutMs).toBe(2500);
+      expect(t.service.summary().discovery).toBe("triage");
+      expect(JSON.stringify(t.records)).not.toContain("repository please");
+    });
+
+    it("never asks for a keyword that matches, and keeps keywords alone without triage", async () => {
+      let asked = 0;
+      const discover = async () => {
+        asked++;
+        return "link";
+      };
+      const t = setup(TRIAGE, { discover });
+      await t.query(PAL, "link");
+      expect(asked).toBe(0);
+      const plain = setup(CONFIG, { discover });
+      await plain.query(PAL, "docs");
+      expect(asked).toBe(0);
+      expect(plain.answers[0]?.answer.results).toEqual([]);
+    });
+
+    it("refuses a keyword it did not offer, and caches the pick per person and query", async () => {
+      let asked = 0;
+      const t = setup(TRIAGE, {
+        discover: async () => {
+          asked++;
+          return "secret";
+        },
+      });
+      await t.query(PAL, "owner stuff");
+      expect(t.answers[0]?.answer.results).toEqual([]);
+      t.tick(31_000);
+      await t.query(PAL, "owner stuff");
+      expect(asked).toBe(2);
+      await t.query(PAL, "owner   STUFF");
+      // Our answer cache misses (another normalized text), the pick cache doesn't.
+      expect(asked).toBe(2);
+    });
+
+    it("skips a query typed over during the quiet second", async () => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let asked = 0;
+      let first = true;
+      const t = setup(TRIAGE, {
+        discover: async () => {
+          asked++;
+          return "link";
+        },
+        sleep: async () => {
+          if (first) {
+            first = false;
+            await gate;
+          }
+        },
+      });
+      const typing = t.query(PAL, "doc");
+      await t.query(PAL, "docs");
+      release();
+      await typing;
+      expect(asked).toBe(1);
+      // "docs" answered first, from its pick; "doc" empty and kept nowhere.
+      expect(ids(t.answers[0]?.answer)).toEqual(["link:1"]);
+      expect(t.answers[1]?.answer).toEqual({ results: [], cacheTime: 0 });
+    });
+
+    it("runs a few times a minute per person; over that, or on failure, answers unmatched, uncached", async () => {
+      let asked = 0;
+      const t = setup(
+        { ...TRIAGE, default: "link" },
+        {
+          discover: async (ask) => {
+            asked++;
+            if (ask.query === "boom") {
+              throw new Error("no available session to run the triage");
+            }
+            return undefined;
+          },
+        },
+      );
+      await t.query(PAL, "boom");
+      // The default handler answers, but not for long: next time may find a keyword.
+      expect(t.answers[0]?.answer.cacheTime).toBe(0);
+      await t.query(PAL, "one");
+      await t.query(PAL, "two");
+      expect(t.answers[2]?.answer.cacheTime).toBe(30);
+      await t.query(PAL, "three");
+      expect(asked).toBe(3);
+      expect(t.answers[3]?.answer.cacheTime).toBe(0);
+      expect(t.records.some((r) => r.event === "inline.discovery_limited")).toBe(true);
+      t.tick(61_000);
+      await t.query(PAL, "four");
+      expect(asked).toBe(4);
     });
   });
 });

@@ -157,8 +157,8 @@ projects:
     ],
     [
       "a bad inline block",
-      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    inline:\n      discovery: triage\n      handlers:\n        x: { type: static, results: [{ title: t, text: t }] }`,
-      /telegram\.a\.inline\.discovery: triage is not supported yet/,
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    inline:\n      discovery: model\n      handlers:\n        x: { type: static, results: [{ title: t, text: t }] }`,
+      /telegram\.a\.inline\.discovery must be keywords or triage/,
     ],
     [
       "a project mapped to an unknown bot",
