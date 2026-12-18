@@ -1442,7 +1442,7 @@ const HELP = [
   "  /teleclaude forget [bot]        detach it and drop its identity with the bot, and all it held",
   "  /teleclaude status [bot]        the bot, its polling, the attached sessions, transcription",
   "  /teleclaude resume [bot]        resume polling after another program took the bot",
-  "  /teleclaude restart [bot]       restart the bot's switchboard (after updating teleclaude, or when it misbehaves) and attach again",
+  "  /teleclaude restart [bot]       restart the bot's switchboard (after updating teleclaude, or when it misbehaves); an attached session attaches again, others stay detached",
   "  /teleclaude reload [bot]        read the bot's config again: extensions' sections and sandboxes change at once; it says what needs a restart",
   "  /teleclaude delegate [bot] [off|triage|delegate|delegate+triage]   let helpers answer routine messages",
   "  /teleclaude undelegate [bot]    take the messages back",
@@ -4533,8 +4533,8 @@ export const register: Register = (on, options) => {
       await $.tool.register({
         name: "restart",
         description:
-          "Restart a teleclaude bot's switchboard and attach this session again (the same as " +
-          "/teleclaude restart): after an update, or when the switchboard misbehaves. Only when the " +
+          "Restart a teleclaude bot's switchboard (the same as /teleclaude restart); a session " +
+          "attached to the bot attaches again, one that is not stays detached: after an update, or when the switchboard misbehaves. Only when the " +
           "person asks. action reload instead reads the bot's config again without a restart (the " +
           "same as /teleclaude reload) and says what took effect and what still needs a restart; " +
           "only when the bot's owner asks for it.",
@@ -11496,6 +11496,9 @@ async function reloadBot($: EngineInterface, bot: string): Promise<string> {
 
 async function restartBot($: EngineInterface, bot: string): Promise<string> {
   const state = stateOf(bot);
+  if (!state.attached) {
+    return restartDetached($, bot);
+  }
   state.restarting = true;
   // The restart attaches by itself: nothing waits for the bridge any more.
   state.attachWhenReady = undefined;
@@ -11561,6 +11564,34 @@ async function restartBot($: EngineInterface, bot: string): Promise<string> {
   } finally {
     state.restarting = false;
   }
+}
+
+/**
+ * Restarts the switchboard of a bot this session is not attached to, and leaves
+ * the session detached: restarting is not attaching. The sessions attached
+ * there start the new switchboard and attach again by themselves.
+ */
+async function restartDetached($: EngineInterface, bot: string): Promise<string> {
+  const stopped = await ctl($, ["restart"], bot);
+  if (!stopped.ok) {
+    return failure(stopped);
+  }
+  const lines = [
+    `Restarted ${bot}${restartDetail(stopped)}. This session is not attached to ${bot}, so it stays detached.`,
+  ];
+  // The attached sessions' bridges start the new switchboard; wait for one.
+  for (let waited = 0; waited <= READY_TIMEOUT_MS; waited += 1000) {
+    const status = await ctl($, ["status"], bot);
+    if (status.ok && status.status?.pid !== undefined) {
+      lines.push(`New switchboard: pid ${status.status.pid}.`);
+      return lines.join("\n");
+    }
+    await $.clock.sleep(1000);
+  }
+  lines.push(
+    `No new switchboard came up: no session attached to ${bot} started one. It starts when a session connects (/teleclaude connect ${bot}).`,
+  );
+  return lines.join("\n");
 }
 
 /** How the old switchboard went, for the restart reply. */
