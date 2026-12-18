@@ -74,7 +74,7 @@ import {
 } from "./envelope";
 import { PendingFrontDeskNotices, staleFrontDeskNotice } from "./front-desk-notice";
 import { type LimitWindow, limitsReport, limitWindows, usageLimitReset } from "./limits";
-import { type Meter, MeterPool, meterArgs } from "./meter";
+import { type Meter, MeterPool, type MeterWork, meterArgs } from "./meter";
 import {
   type Guidance,
   guidanceText,
@@ -1671,6 +1671,8 @@ const triageMeters = new Map<string, MeterPool>();
  */
 let turnBot: string | undefined;
 let turnSentBot: string | undefined;
+/** The main loop's turn is the runner's own recap (#409): metered as the runner's work. */
+let turnWork: MeterWork | undefined;
 /** Prompts handed to the main session, waiting for the turn that runs them. */
 const meterPrompts: { bot: string; prompt: string }[] = [];
 /** At most this many prompts waiting for their turn. */
@@ -2809,7 +2811,9 @@ export const register: Register = (on, options) => {
           "Read-only: the tokens sessions spent through a teleclaude bot (on its messages, by " +
           "the main session, triage and delegate helpers), from the bot's daily roll-up: today, " +
           "the last 7 or 30 days (UTC), grouped by model, session, route or day. Measured by " +
-          "the plugin from the engine's usage reports; no message content.",
+          "the plugin from the engine's usage reports; no message content. By trigger: what " +
+          "started the work (owner, user, creator, role, timer, watch, app, command, runner, ...); " +
+          "by user: the person behind it.",
         inputSchema: {
           type: "object",
           properties: {
@@ -2817,7 +2821,7 @@ export const register: Register = (on, options) => {
             range: { type: "string", enum: ["today", "7d", "30d"], description: "Default today." },
             by: {
               type: "string",
-              enum: ["model", "session", "route", "day"],
+              enum: ["model", "session", "route", "day", "trigger", "user"],
               description: "Default model.",
             },
           },
@@ -8649,7 +8653,8 @@ async function editChangesMeaning(
   if (!result.isAnswered) {
     return undefined;
   }
-  triageMeter(bot).add({ ...result.usage, model });
+  // Metered on its own, as the edit's work (docs/metering.md#what-started-it).
+  meterSideWork($, bot, { ...result.usage, model }, "message-edit");
   const match = /\{[\s\S]*\}/.exec(result.text);
   if (match === null) {
     return undefined;
@@ -11358,12 +11363,22 @@ function meterPrompt(bot: string, prompt: string): void {
 /** A main-loop turn starts: which bot's message started it, if any. */
 function startMeteredTurn(text: string): void {
   turnSentBot = undefined;
+  turnWork = undefined;
   const index = meterPrompts.findIndex((pending) => promptMatches(text, pending.prompt));
   turnBot = index < 0 ? undefined : meterPrompts[index]?.bot;
   if (index >= 0) {
     meterPrompts.splice(0, index + 1);
+  } else if (wrappedSession && text.trim() === RECAP_PROMPT) {
+    // The runner's recap for the session's brief: metered to the bot it serves, as its work.
+    turnBot = lastChat?.bot ?? botIdentities.keys().next().value;
+    if (turnBot !== undefined) {
+      turnWork = "recap";
+    }
   }
 }
+
+/** What the runner writes for a session's brief (src/runner/briefs.ts RECAP_COMMAND). */
+const RECAP_PROMPT = "/recap";
 
 /**
  * A turn ended: what its loop spent since its last metered request goes to
@@ -11375,10 +11390,12 @@ function endMeteredTurn($: EngineInterface, agentId: string | undefined): void {
   if (agentId === undefined) {
     const bot = turnSentBot ?? turnBot;
     const meter = mainMeter.drain();
+    const work = turnWork;
     turnBot = undefined;
     turnSentBot = undefined;
+    turnWork = undefined;
     if (bot !== undefined) {
-      sendMeter($, bot, meter);
+      sendMeter($, bot, meter, work);
     }
     return;
   }
@@ -11391,17 +11408,38 @@ function endMeteredTurn($: EngineInterface, agentId: string | undefined): void {
   }
 }
 
-/** Reports a meter with no message (fire and forget). */
-function sendMeter($: EngineInterface, bot: string, meter: Meter | undefined): void {
+/** Reports a meter with no message (fire and forget); `work`: the side work it was for. */
+function sendMeter(
+  $: EngineInterface,
+  bot: string,
+  meter: Meter | undefined,
+  work?: MeterWork,
+): void {
   if (meter === undefined) {
     return;
   }
-  void ctl($, ["meter", ...meterArgs(meter)], bot);
+  void ctl($, ["meter", ...meterArgs(work === undefined ? meter : { ...meter, work })], bot);
+}
+
+/**
+ * A small model's tokens for side work (an edit judged, an inline pick, a role
+ * pick), reported at once on their own, apart from triage's pool, so they go
+ * down to that work (docs/metering.md#what-started-it).
+ */
+function meterSideWork(
+  $: EngineInterface,
+  bot: string,
+  usage: Parameters<MeterPool["add"]>[0],
+  work: MeterWork,
+): void {
+  const pool = new MeterPool("triage");
+  pool.add(usage);
+  sendMeter($, bot, pool.drain(), work);
 }
 
 /** Triage's tokens for a bot that sent nothing: reported on their own. */
-function flushTriageMeter($: EngineInterface, bot: string): void {
-  sendMeter($, bot, triageMeters.get(bot)?.drain());
+function flushTriageMeter($: EngineInterface, bot: string, work?: MeterWork): void {
+  sendMeter($, bot, triageMeters.get(bot)?.drain(), work);
 }
 
 /**
@@ -14999,8 +15037,7 @@ async function routeInlineDiscover(
     await answer({ error: `the model gave no answer (${result.reason})` });
     return;
   }
-  triageMeter(bot).add({ ...result.usage, model });
-  flushTriageMeter($, bot);
+  meterSideWork($, bot, { ...result.usage, model }, "inline-discover");
   const match = /\{[\s\S]*\}/.exec(result.text);
   let keyword: unknown;
   try {
@@ -15063,8 +15100,7 @@ async function routeRolePick($: EngineInterface, bot: string, event: RolePickEve
     await answer({ error: `the model gave no answer (${result.reason})` });
     return;
   }
-  triageMeter(bot).add({ ...result.usage, model });
-  flushTriageMeter($, bot);
+  meterSideWork($, bot, { ...result.usage, model }, "role-pick");
   const match = /\{[\s\S]*\}/.exec(result.text);
   let holder: unknown;
   try {

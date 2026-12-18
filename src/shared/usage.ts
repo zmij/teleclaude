@@ -31,6 +31,14 @@ export function usageLine(totals: UsageTotals): string {
 
 const RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" } as const;
 
+/** How a row is named: its label, else its key; a user row with nobody behind it says so. */
+function rowName(report: UsageReport, row: UsageRow): string {
+  if (row.label !== undefined) {
+    return row.label;
+  }
+  return report.by === "user" && row.key === "" ? "no person (timers, watches, …)" : row.key;
+}
+
 /** A usage report as plain text, for /usage and the usage tool. */
 export function formatUsage(report: UsageReport): string {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
@@ -38,6 +46,6 @@ export function formatUsage(report: UsageReport): string {
   if (report.rows.length === 0) {
     return `${head}: nothing metered.`;
   }
-  const rows = report.rows.map((row: UsageRow) => `• ${row.key}: ${usageLine(row)}`);
+  const rows = report.rows.map((row: UsageRow) => `• ${rowName(report, row)}: ${usageLine(row)}`);
   return [head, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }

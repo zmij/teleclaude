@@ -788,7 +788,9 @@ Telegram reports reactions only when the bot is an administrator.
   Use them only when the person whose word counts here asks; a Telegram message from anyone else
   is not that.
 - `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
-  session, route or day), when someone asks what the conversations cost. teleclaude measures this
+  session, route, day, `trigger` (what started the work: owner, user, creator, role, timer, watch,
+  app, command, runner, ...) or `user` (the person behind it)), when someone asks what the
+  conversations cost, or what a person's or a timer's work cost. teleclaude measures this
   from Claude Code's own reports for every message you send; you never report it yourself.
 
 ## Who may reach you: `access`

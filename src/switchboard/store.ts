@@ -92,7 +92,7 @@ function replyId(message: TgMessage): number | null {
 }
 
 import type { InlineKeyboard } from "./telegram.js";
-import { USAGE_SCHEMA, UsageStore } from "./usage-store.js";
+import { USAGE_SCHEMA, USAGE_TRIGGERS_STEP, UsageStore } from "./usage-store.js";
 import { WELCOME_SCHEMA, WelcomeStore } from "./welcome-store.js";
 import { upgradeWidgets, WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
 
@@ -115,7 +115,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 62;
+const SCHEMA_VERSION = 63;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -932,6 +932,11 @@ export class MessageStore {
     if (version < 62) {
       // 61 → 62: the timers sessions set (timer-store.ts).
       db.exec(TIMERS_SCHEMA);
+    }
+    if (version < 63) {
+      // 62 → 63: the daily token roll-ups record what started the work (usage-store.ts),
+      // rebuilt for the wider key; the rows so far are put down to `unknown`.
+      db.exec(`BEGIN; ${USAGE_TRIGGERS_STEP} COMMIT;`);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

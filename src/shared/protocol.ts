@@ -123,6 +123,7 @@ import {
   type TopicWatchSessionEvent,
   topicKey,
 } from "./topic-watch.js";
+import { METER_WORKS, type MeterWork } from "./usage-trigger.js";
 import {
   parseUsersRequestSpec,
   type SharedUserRef,
@@ -2440,6 +2441,8 @@ export interface MeterModel {
 export interface Meter {
   route: MeterRoute;
   models: MeterModel[];
+  /** Side work the plugin metered on its own (usage-trigger.ts), to attribute it right. */
+  work?: MeterWork;
 }
 
 /** At most this many models in one meter. */
@@ -2451,9 +2454,16 @@ export const MAX_METER_TOKENS = 1e12;
 export type UsageRange = "today" | "7d" | "30d";
 export const USAGE_RANGES: readonly UsageRange[] = ["today", "7d", "30d"];
 
-/** How a usage report groups its rows. */
-export type UsageBy = "model" | "session" | "route" | "day";
-export const USAGE_BYS: readonly UsageBy[] = ["model", "session", "route", "day"];
+/** How a usage report groups its rows (`trigger`: by trigger kind; `user`: by the person behind it). */
+export type UsageBy = "model" | "session" | "route" | "day" | "trigger" | "user";
+export const USAGE_BYS: readonly UsageBy[] = [
+  "model",
+  "session",
+  "route",
+  "day",
+  "trigger",
+  "user",
+];
 
 export interface UsageTotals {
   input: number;
@@ -2465,8 +2475,13 @@ export interface UsageTotals {
 }
 
 export interface UsageRow extends UsageTotals {
-  /** The model, session label, route or day (YYYY-MM-DD) the row is for. */
+  /**
+   * The model, session label, route, day (YYYY-MM-DD), trigger kind or user
+   * (a Telegram id; empty: no person behind it) the row is for.
+   */
   key: string;
+  /** How the row is shown, when not its key (a person's name). */
+  label?: string;
 }
 
 /** The bot's token roll-up over a range. */
@@ -3512,9 +3527,14 @@ export function parseMeter(value: unknown): Meter {
   if (!Array.isArray(models) || models.length === 0 || models.length > MAX_METER_MODELS) {
     throw new ProtocolError(`meter.models must list 1 to ${MAX_METER_MODELS} models`);
   }
+  const { work } = value as { work?: unknown };
+  if (work !== undefined && !(METER_WORKS as readonly unknown[]).includes(work)) {
+    throw new ProtocolError(`meter.work must be one of ${METER_WORKS.join(", ")}`);
+  }
   return {
     route: route as MeterRoute,
     models: models.map((entry, index) => parseMeterModel(entry, index)),
+    ...(work !== undefined && { work: work as MeterWork }),
   };
 }
 

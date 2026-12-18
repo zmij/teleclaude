@@ -7,13 +7,12 @@ import type {
   UsageRow,
   UsageTotals,
 } from "../shared/protocol.js";
+import { UNKNOWN_TRIGGER, type UsageTrigger } from "../shared/usage-trigger.js";
 
 /**
- * Daily token roll-ups (schema 25): what each session spent through the bot,
- * per UTC day, model and route, as the plugin metered it. One row per
- * (day, session, model, route); `messages` counts the metered messages a row's
- * model was the main model of (each message once). The store is per bot, so
- * the bot is implicit. No message content.
+ * Daily token roll-ups as schema 25 made them: what each session spent through
+ * the bot, per UTC day, model and route. The old upgrade steps create it; step
+ * 63 rebuilds it as {@link USAGE_TRIGGERS_STEP} has it. Never edited.
  */
 export const USAGE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS usage_daily (
@@ -29,6 +28,44 @@ export const USAGE_SCHEMA = `
     messages      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day, session_id, model, route)
   );
+`;
+
+/**
+ * Daily token roll-ups (schema 63): what each session spent through the bot,
+ * as the plugin metered it, per UTC day, model, route and what started the
+ * work (docs/metering.md#what-started-it): the trigger's kind and id, the
+ * person behind it (`user_id`, 0: none), and the chat and topic it came from
+ * (0: none). `messages` counts the metered messages a row's model was the
+ * main model of (each message once). The store is per bot, so the bot is
+ * implicit. No message content. Rows from before it are put down to `unknown`.
+ */
+export const USAGE_TRIGGERS_STEP = `
+  CREATE TABLE usage_daily_attributed (
+    day           TEXT    NOT NULL,     -- UTC, YYYY-MM-DD
+    session_id    TEXT    NOT NULL,
+    session_label TEXT    NOT NULL,
+    model         TEXT    NOT NULL,
+    route         TEXT    NOT NULL,     -- agent, triage, delegate
+    trigger_kind  TEXT    NOT NULL DEFAULT 'unknown',
+    trigger_id    TEXT    NOT NULL DEFAULT '',
+    user_id       INTEGER NOT NULL DEFAULT 0,
+    chat_id       INTEGER NOT NULL DEFAULT 0,
+    thread_id     INTEGER NOT NULL DEFAULT 0,
+    input         INTEGER NOT NULL DEFAULT 0,
+    output        INTEGER NOT NULL DEFAULT 0,
+    cache_read    INTEGER NOT NULL DEFAULT 0,
+    cache_write   INTEGER NOT NULL DEFAULT 0,
+    messages      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, session_id, model, route, trigger_kind, trigger_id, user_id, chat_id,
+                 thread_id)
+  );
+  INSERT INTO usage_daily_attributed (day, session_id, session_label, model, route,
+                                      input, output, cache_read, cache_write, messages)
+    SELECT day, session_id, session_label, model, route,
+           input, output, cache_read, cache_write, messages
+      FROM usage_daily;
+  DROP TABLE usage_daily;
+  ALTER TABLE usage_daily_attributed RENAME TO usage_daily;
 `;
 
 /** The UTC day (YYYY-MM-DD) of a time in ms. */
@@ -63,7 +100,47 @@ const COLUMN: Record<UsageBy, string> = {
   session: "session_label",
   route: "route",
   day: "day",
+  trigger: "trigger_kind",
+  user: "CASE WHEN user_id = 0 THEN '' ELSE CAST(user_id AS TEXT) END",
 };
+
+/**
+ * Names people for a user report: the owner as such, people with access by
+ * the name and username their grant keeps (`Ann (@ann, 123)`); others not.
+ */
+export function userNamer(
+  grants: readonly { userId: number; name?: string; username?: string }[],
+  ownerId: number,
+): (userId: number) => string | undefined {
+  const named = new Map<number, string>();
+  for (const grant of grants) {
+    const handle = grant.username ? `@${grant.username}, ` : "";
+    if (grant.name) {
+      named.set(grant.userId, `${grant.name} (${handle}${grant.userId})`);
+    } else if (grant.username) {
+      named.set(grant.userId, `@${grant.username} (${grant.userId})`);
+    }
+  }
+  return (userId) => (userId === ownerId ? `owner (${userId})` : named.get(userId));
+}
+
+/** A user report's rows named: each person's id with their name where known. */
+export function labelUsers(
+  report: UsageReport,
+  nameOf: (userId: number) => string | undefined,
+): UsageReport {
+  if (report.by !== "user") {
+    return report;
+  }
+  return {
+    ...report,
+    rows: report.rows.map((row) => {
+      const id = Number(row.key);
+      const name = row.key === "" || !Number.isSafeInteger(id) ? undefined : nameOf(id);
+      return name === undefined ? row : { ...row, label: name };
+    }),
+  };
+}
 
 export class UsageStore {
   readonly #db: DatabaseSync;
@@ -73,9 +150,11 @@ export class UsageStore {
     this.#db = db;
     this.#add = db.prepare(`
       INSERT INTO usage_daily (day, session_id, session_label, model, route,
+                               trigger_kind, trigger_id, user_id, chat_id, thread_id,
                                input, output, cache_read, cache_write, messages)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (day, session_id, model, route) DO UPDATE SET
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (day, session_id, model, route, trigger_kind, trigger_id, user_id, chat_id,
+                   thread_id) DO UPDATE SET
         session_label = excluded.session_label,
         input = input + excluded.input,
         output = output + excluded.output,
@@ -86,14 +165,16 @@ export class UsageStore {
   }
 
   /**
-   * Adds a meter to its day's roll-up. `message`: the meter came with a
-   * message (a send, edit, poll, ...), counted once, under its main model.
+   * Adds a meter to its day's roll-up, under what started its work. `message`:
+   * the meter came with a message (a send, edit, poll, ...), counted once,
+   * under its main model.
    */
   add(
     meter: Meter,
     session: { id: string; label: string },
     message: boolean,
     now = Date.now(),
+    trigger: UsageTrigger = UNKNOWN_TRIGGER,
   ): void {
     const day = utcDay(now);
     let unmarked = message ? mainModel(meter) : undefined;
@@ -109,6 +190,11 @@ export class UsageStore {
         session.label,
         model.model,
         meter.route,
+        trigger.kind,
+        trigger.id ?? "",
+        trigger.user ?? 0,
+        trigger.chatId ?? 0,
+        trigger.threadId ?? 0,
         model.input,
         model.output,
         model.cacheRead,

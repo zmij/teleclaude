@@ -8620,6 +8620,46 @@ lines.on("line", async (line) => {
         expect.objectContaining({ key: "agent", output: 600, messages: 2 }),
       ]);
     });
+
+    it("puts usage down to what started the work: held messages start nothing until released", async () => {
+      await restartWithTelemetry(false);
+      store.grant({ id: FRIEND, name: "Friend", username: "friend" }, "dm");
+      const events = await attachedSession("a");
+      const messages = () =>
+        events.filter(
+          (event): event is Extract<SessionEvent, { type: "message" }> => event.type === "message",
+        );
+      const meter = {
+        route: "agent" as const,
+        models: [{ model: "claude-opus-5-5", input: 1, output: 10, cacheRead: 0, cacheWrite: 0 }],
+      };
+      // Nothing delivered yet: the session's own terminal.
+      await request({ type: "meter", sessionId: "a", meter });
+      await telegram.receive(dm(OWNER, "do it"));
+      await vi.waitFor(() => expect(messages()).toHaveLength(1));
+      await request({ type: "send", sessionId: "a", text: "on it", chatId: OWNER, meter });
+      await telegram.receive(dm(FRIEND, "me too"));
+      await vi.waitFor(() => expect(messages()).toHaveLength(2));
+      const ref = { chatId: FRIEND, messageId: messages()[1]?.messageId as number };
+      // The session is in the owner's turn: it holds the friend's message, and the turn goes on.
+      await request({ type: "queue", sessionId: "a", action: "hold", messages: [ref] });
+      await request({ type: "meter", sessionId: "a", meter });
+      await request({ type: "queue", sessionId: "a", action: "release", messages: [ref] });
+      await request({ type: "send", sessionId: "a", text: "hi", chatId: FRIEND, meter });
+
+      const byTrigger = store.usage.report("today", "trigger");
+      expect(byTrigger.rows.map((row) => [row.key, row.output])).toEqual([
+        ["owner", 20],
+        ["unknown", 10],
+        ["user", 10],
+      ]);
+      const reply = await request({ type: "usage", sessionId: "ctl", range: "today", by: "user" });
+      expect(reply.usage?.rows.map((row) => [row.label ?? row.key, row.output])).toEqual([
+        [`owner (${OWNER})`, 20],
+        ["", 10],
+        [`Friend (@friend, ${FRIEND})`, 10],
+      ]);
+    });
   });
 
   describe("widgets", () => {

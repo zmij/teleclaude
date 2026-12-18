@@ -1766,6 +1766,16 @@ describe("meters", () => {
     expect(() => parseRequest({ id: 3, type: "meter", sessionId: "s" })).toThrow(ProtocolError);
   });
 
+  it("keeps the side work a meter names", () => {
+    expect(
+      parseMeter({ route: "triage", models: [{ model: "haiku" }], work: "role-pick" }),
+    ).toEqual({
+      route: "triage",
+      models: [{ model: "haiku", input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }],
+      work: "role-pick",
+    });
+  });
+
   it("fills missing counts with zero", () => {
     expect(parseMeter({ route: "triage", models: [{ model: "haiku", output: 5 }] })).toEqual({
       route: "triage",
@@ -1786,6 +1796,7 @@ describe("meters", () => {
     ["a fractional count", { route: "agent", models: [{ model: "m", output: 1.5 }] }],
     ["an absurd count", { route: "agent", models: [{ model: "m", output: 1e13 }] }],
     ["a string count", { route: "agent", models: [{ model: "m", output: "5" }] }],
+    ["an unknown side work", { route: "triage", models: [{ model: "m" }], work: "chat" }],
   ])("refuses %s", (_what, value) => {
     expect(() => parseMeter(value)).toThrow(ProtocolError);
     expect(() =>
