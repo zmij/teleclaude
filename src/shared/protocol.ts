@@ -130,7 +130,7 @@ import {
   type TopicWatchSessionEvent,
   topicKey,
 } from "./topic-watch.js";
-import { METER_WORKS, type MeterWork } from "./usage-trigger.js";
+import { METER_WORKS, type MeterWork, type UsageTrigger } from "./usage-trigger.js";
 import {
   parseUsersRequestSpec,
   type SharedUserRef,
@@ -1824,6 +1824,19 @@ type RequestKind =
       /** Marks nothing read: a look at the conversation (a triage model's), not a reading. */
       peek?: boolean;
     }
+  /**
+   * Stored messages between the bot's sessions (`session_send`), for the
+   * attached session: those it sent or received; the owner's own sessions'
+   * read all of them. `with` narrows to those a session (by name or
+   * identity) sent or received. The instructions' ranges mean the latest few.
+   */
+  | {
+      id: number;
+      type: "session-history";
+      sessionId: string;
+      range: HistoryRange;
+      with?: string;
+    }
   /** Like history, but only counts: no text, marks nothing read, never waits. */
   | {
       id: number;
@@ -2371,6 +2384,39 @@ export interface HistoryResult {
   messages: HistoryMessage[];
   /** More messages matched than were returned; the oldest were left out. */
   truncated: boolean;
+}
+
+/** A stored message between sessions, as session-history returns it (the sender's words: data). */
+export interface SessionHistoryMessage {
+  /** The store's id, which ids ranges name. */
+  id: number;
+  at: number;
+  from: { identity: string; name: string };
+  /** The sessions it reached, or is held for (`held`). */
+  to: { identity: string; name: string; held?: boolean }[];
+  /** What it was sent to, in words: a session, `role:<name>`, a list, or `answer to <multicast>`. */
+  target: string;
+  /** It was a multicast: its id. */
+  multicast?: string;
+  /** It answers this multicast. */
+  replyTo?: string;
+  text: string;
+  /** Its files, by name (the hand-off keeps them for a week). */
+  files?: { name: string; size: number }[];
+  /** What the sender said it is about (unchecked). */
+  concerns?: unknown[];
+  /** Whom the sender's work was for when it sent it (the switchboard's, not the sender's word). */
+  attribution?: WorkAttribution;
+  /** What started the sender's work. */
+  trigger?: UsageTrigger;
+}
+
+export interface SessionHistoryResult {
+  messages: SessionHistoryMessage[];
+  /** More messages matched than were returned; the oldest were left out. */
+  truncated: boolean;
+  /** `own`: what this session sent or received; `all`: every session's (the owner's sessions). */
+  scope: "own" | "all";
 }
 
 /** Telegram allows this many commands in a menu. */
@@ -3096,6 +3142,7 @@ export type Response =
       /** On an info request from an attached session: its own facts (docs/design/session-metadata.md). */
       sessionFacts?: { name: string; facts: SessionFacts };
       history?: HistoryResult;
+      sessionHistory?: SessionHistoryResult;
       count?: HistoryCount;
       kept?: KeepResult;
       pins?: PinsResult;
@@ -4475,6 +4522,22 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       return { id, type, sessionId, pollId: field(record, "pollId", 64) };
     case "polls":
       return { id, type, sessionId, ...(record.open === true && { open: true }) };
+    case "session-history": {
+      const withSession = record.with;
+      if (
+        withSession !== undefined &&
+        (typeof withSession !== "string" || withSession.trim() === "" || withSession.length > 200)
+      ) {
+        throw new ProtocolError("with must be a session's name or identity");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        range: parseHistoryRange(record.range),
+        ...(withSession !== undefined && { with: withSession.trim() }),
+      };
+    }
     case "history":
     case "history-count": {
       const chatId = optionalInteger(record, "chatId");

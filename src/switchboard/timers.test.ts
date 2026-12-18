@@ -254,7 +254,7 @@ describe("timers", () => {
     clock.set(POC, { in: "5m", name: "x" });
     expect(clock.list()).toHaveLength(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 64 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 65 });
     check.close();
   });
 });

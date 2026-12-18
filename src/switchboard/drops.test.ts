@@ -430,13 +430,13 @@ describe("one-shot links", () => {
 });
 
 describe("the one-shot links table", () => {
-  it("upgrades a schema 63 store", async () => {
+  it("upgrades a schema 64 store", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-links-store-"));
     const file = path.join(dir, "bot.sqlite");
     try {
       MessageStore.open(file).close();
       const db = new DatabaseSync(file);
-      db.exec("DROP TABLE one_shot_links; PRAGMA user_version = 63");
+      db.exec("DROP TABLE one_shot_links; PRAGMA user_version = 64");
       db.close();
       const store = MessageStore.open(file);
       store.oneShotLinks.add("hash", {
@@ -453,7 +453,7 @@ describe("the one-shot links table", () => {
       });
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 64 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 65 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

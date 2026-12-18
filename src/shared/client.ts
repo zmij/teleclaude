@@ -44,6 +44,7 @@ import {
   type SandboxRunnerResult,
   type SendOutcome,
   type SessionEvent,
+  type SessionHistoryResult,
   type SessionSendResult,
   type SharedPrincipal,
   type StatusResult,
@@ -108,6 +109,7 @@ export interface Reply {
   /** On an info request from an attached session: its own facts. */
   sessionFacts?: { name: string; facts: SessionFacts };
   history?: HistoryResult;
+  sessionHistory?: SessionHistoryResult;
   count?: HistoryCount;
   kept?: KeepResult;
   pins?: PinsResult;
@@ -293,6 +295,7 @@ export class SwitchboardConnection {
         ...(message.info !== undefined && { info: message.info }),
         ...(message.sessionFacts !== undefined && { sessionFacts: message.sessionFacts }),
         ...(message.history !== undefined && { history: message.history }),
+        ...(message.sessionHistory !== undefined && { sessionHistory: message.sessionHistory }),
         ...(message.count !== undefined && { count: message.count }),
         ...(message.kept !== undefined && { kept: message.kept }),
         ...(message.pins !== undefined && { pins: message.pins }),

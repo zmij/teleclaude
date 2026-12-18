@@ -104,6 +104,7 @@ import {
   type SendOutcome,
   type ServerMessage,
   type SessionEvent,
+  type SessionHistoryMessage,
   type SessionSendTarget,
   type StatusResult,
   type TagDelivery,
@@ -274,6 +275,12 @@ import {
   sandboxTimerDo,
   sandboxVerdict,
 } from "./sandbox-policy.js";
+import type {
+  SessionMessageRecord,
+  SessionMessageTarget,
+  StoredSessionMessage,
+  StoredSessionRecipient,
+} from "./session-message-store.js";
 import { describeCandidates, type PeerTarget, resolvePeer } from "./session-messages.js";
 import {
   decideRoute,
@@ -845,6 +852,17 @@ export interface SwitchboardServerOptions {
   history?: (query: HistoryLookup) => Promise<{ messages: HistoryMessage[]; truncated: boolean }>;
   /** Counts what a history request would return, unread forwards apart; marks nothing read. */
   historyCount?: (query: HistoryLookup) => { total: number; unread: number };
+  /**
+   * The messages between sessions (docs/design/multi-session.md#messages-between-sessions):
+   * each session_send is stored, and read back by session-history. None: not stored.
+   */
+  sessionMessages?: {
+    record(message: SessionMessageRecord): void;
+    read(query: { range: HistoryRange; party?: string; with?: string }): {
+      messages: StoredSessionMessage[];
+      truncated: boolean;
+    };
+  };
   /** Keeps messages and manages known pins. */
   retention?: RetentionHandlers;
   /** Answers contacts requests from the message store. */
@@ -1410,6 +1428,32 @@ const SANDBOX_POSTS: ReadonlySet<string> = new Set([
   "react",
   "session-send",
 ]);
+
+/** A stored session message as session-history returns it: what it was sent to, in words. */
+function sessionHistoryMessage(message: StoredSessionMessage): SessionHistoryMessage {
+  const target = message.target;
+  return {
+    id: message.id,
+    at: message.at,
+    from: message.from,
+    to: message.to,
+    target:
+      target.kind === "session"
+        ? target.name
+        : target.kind === "roles"
+          ? `role:${target.roles.join(",")}`
+          : target.kind === "sessions"
+            ? target.names.join(", ")
+            : `answer to ${target.multicast}`,
+    ...(message.multicast !== undefined && { multicast: message.multicast }),
+    ...(message.replyTo !== undefined && { replyTo: message.replyTo }),
+    text: message.text,
+    ...(message.files !== undefined && { files: message.files }),
+    ...(message.concerns !== undefined && { concerns: message.concerns }),
+    ...(message.attribution !== undefined && { attribution: message.attribution }),
+    ...(message.trigger !== undefined && { trigger: message.trigger }),
+  };
+}
 
 /** A sandbox runner's claim in words: the profile, and the creator it claimed alone. */
 function claimLabel(claim: { profile: string; creator?: number }): string {
@@ -9551,6 +9595,9 @@ export class SwitchboardServer {
         }
         return;
       }
+      case "session-history":
+        this.#sessionHistory(connection, request);
+        return;
       case "history":
       case "history-count": {
         if (!this.#attachments.canSend(sessionId)) {
@@ -11480,16 +11527,19 @@ export class SwitchboardServer {
     if (outcome === undefined) {
       return;
     }
+    const recipient = {
+      identity: found.target.identity ?? found.target.sessionId ?? found.target.name,
+      name: found.target.name,
+    };
+    this.#storeSessionMessage(sessionId, request, event, {
+      to: [{ ...recipient, ...(outcome.delivered === undefined && { held: true }) }],
+      target: { kind: "session", name: found.target.name },
+    });
     this.#options.observe?.({
       type: "session-message",
       at: event.sentAt,
       from: this.#observedSession(sessionId),
-      to: [
-        {
-          identity: found.target.identity ?? found.target.sessionId ?? found.target.name,
-          name: found.target.name,
-        },
-      ],
+      to: [recipient],
       text: request.text,
       ...(request.concerns !== undefined && { concerns: request.concerns }),
     });
@@ -12587,14 +12637,38 @@ export class SwitchboardServer {
       target,
       ...("roles" in to && { roles: to.roles }),
     });
+    const reachedNow = chosen.recipients.map((recipient) =>
+      this.#observedSession(recipient.sessionId),
+    );
+    const heldParties = heldFor.map((held) => ({
+      identity: held.identity,
+      name: held.candidate.name,
+    }));
+    const multicastAt = Date.now();
+    this.#storeSessionMessage(
+      sessionId,
+      request,
+      { sentAt: multicastAt, ...handOff },
+      {
+        to: [
+          ...reachedNow.map((party) => ({
+            identity: party.identity,
+            name: party.name ?? party.identity,
+          })),
+          ...heldParties.map((party) => ({ ...party, held: true })),
+        ],
+        target:
+          "roles" in to
+            ? { kind: "roles", roles: [...to.roles] }
+            : { kind: "sessions", names: target.split(", ") },
+        multicast: multicastId,
+      },
+    );
     this.#options.observe?.({
       type: "session-message",
-      at: Date.now(),
+      at: multicastAt,
       from: this.#observedSession(sessionId),
-      to: [
-        ...chosen.recipients.map((recipient) => this.#observedSession(recipient.sessionId)),
-        ...heldFor.map((held) => ({ identity: held.identity, name: held.candidate.name })),
-      ],
+      to: [...reachedNow, ...heldParties],
       ...("roles" in to && { roles: [...to.roles] }),
       text: request.text,
       ...(request.concerns !== undefined && { concerns: request.concerns }),
@@ -12766,6 +12840,15 @@ export class SwitchboardServer {
           formatted: { text: request.text, entities: [] },
           ...(names !== undefined && { files: names }),
         });
+        this.#storeSessionMessage(
+          sessionId,
+          request,
+          { sentAt: Date.now(), ...copied },
+          {
+            to: [this.#multicastSenderParty(record.from)],
+            target: { kind: "answer", multicast: replyTo },
+          },
+        );
         const collected = collecting.collection.progressLine();
         this.#write(connection, {
           type: "response",
@@ -12820,6 +12903,120 @@ export class SwitchboardServer {
     );
     if (outcome !== undefined) {
       this.#claimAnswered(replyTo, sessionId);
+      this.#storeSessionMessage(sessionId, request, event, {
+        to: [
+          {
+            ...this.#multicastSenderParty(record.from),
+            ...(outcome.delivered === undefined && { held: true }),
+          },
+        ],
+        target: { kind: "answer", multicast: replyTo },
+      });
+    }
+  }
+
+  /** A multicast's sender, as a stored session message names its recipient. */
+  #multicastSenderParty(from: { sessionId: string; identity?: string; name: string }): {
+    identity: string;
+    name: string;
+  } {
+    return { identity: from.identity ?? from.sessionId, name: from.name };
+  }
+
+  /**
+   * Stores a session message (docs/design/multi-session.md#messages-between-sessions):
+   * the sender (as observed events name it), the sessions it reached or is
+   * held for, what it was addressed to, its text, its files by name, its
+   * `concerns`, and whom and what the sender's work was for. A failure is
+   * logged: the message went all the same.
+   */
+  #storeSessionMessage(
+    sessionId: string,
+    request: Extract<Request, { type: "session-send" }>,
+    sent: { sentAt: number; handOff?: string | undefined; files?: HandOffFile[] | undefined },
+    how: {
+      to: StoredSessionRecipient[];
+      target: SessionMessageTarget;
+      multicast?: string;
+    },
+  ): void {
+    const store = this.#options.sessionMessages;
+    if (store === undefined) {
+      return;
+    }
+    try {
+      const from = this.#observedSession(sessionId);
+      store.record({
+        at: sent.sentAt,
+        from: { identity: from.identity, name: from.name ?? from.identity },
+        to: how.to,
+        target: how.target,
+        ...(how.multicast !== undefined && { multicast: how.multicast }),
+        ...(request.replyTo !== undefined && { replyTo: request.replyTo }),
+        text: request.text,
+        ...(sent.files !== undefined &&
+          sent.files.length > 0 && {
+            files: sent.files.map((file) => ({ name: file.name, size: file.size })),
+          }),
+        ...(sent.handOff !== undefined && { handOff: sent.handOff }),
+        ...(request.concerns !== undefined && { concerns: request.concerns }),
+        attribution: this.#senderStamp(sessionId).attribution,
+        trigger: this.#usageTriggers.of(sessionId),
+      });
+    } catch (error) {
+      this.#log(`storing a session message failed: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Reads stored session messages back (session-history): an attached
+   * session reads what it sent or received; the owner's own sessions (local
+   * ones) read every session's. Sessions of other OS users and sandboxes read
+   * their own only.
+   */
+  #sessionHistory(
+    connection: ConnectionId,
+    request: Extract<Request, { type: "session-history" }>,
+  ): void {
+    const { id, sessionId } = request;
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(
+        connection,
+        id,
+        "not-attached",
+        "only the attached session can read the messages between sessions",
+      );
+      return;
+    }
+    const store = this.#options.sessionMessages;
+    if (store === undefined) {
+      this.#respond(
+        connection,
+        id,
+        "history-failed",
+        "this switchboard keeps no messages between sessions",
+      );
+      return;
+    }
+    const all = this.#principalOf(connection).kind === "local";
+    try {
+      const page = store.read({
+        range: request.range,
+        ...(!all && { party: this.#observedSession(sessionId).identity }),
+        ...(request.with !== undefined && { with: request.with }),
+      });
+      this.#write(connection, {
+        type: "response",
+        id,
+        ok: true,
+        sessionHistory: {
+          messages: page.messages.map(sessionHistoryMessage),
+          truncated: page.truncated,
+          scope: all ? "all" : "own",
+        },
+      });
+    } catch (error) {
+      this.#respond(connection, id, "history-failed", error as Error);
     }
   }
 

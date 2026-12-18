@@ -139,12 +139,15 @@ that is. A project with no kinds yet is told so: the model could only propose ki
 
 - **What it reads:** the stored messages of the project's chats, taken by the project's `collect`
   as the live path takes them: `addressed` (messages for the bot, and the sessions' answers in the
-  chats), `watch`, or `all`. The switchboard's own notices are left out. Messages between sessions
-  (`agent`) are never stored, only held while their recipient is away, so they can't be read
-  back; the answer says so.
-- **How:** one conversation (a chat's topic or thread) at a time, its messages in time order,
-  in batches of 30, through the same extractor, vocabulary and checks as the live path. The
-  parties are the messages' senders. Everything is noted at the messages' own times: a concern is
+  chats), `watch`, or `all`. The switchboard's own notices are left out. Then, for a project that
+  collects `agent` (or `all`), the stored messages between sessions: each belongs to the project
+  its sender works in now, as on the live path (the project of the conversation it was last on,
+  else `default`), and what it said it is about (`concerns`) is registered as given.
+- **How:** one conversation (a chat's topic or thread, or the sessions a message is between) at a
+  time, its messages in time order, in batches of 30, through the same extractor, vocabulary and
+  checks as the live path. The parties are the messages' senders: for the bot's own messages, the
+  session it sent them for (recorded with them since schema 64; older ones are the bot's), and for
+  a message between sessions its recipients and the roles it went to as well. Everything is noted at the messages' own times: a concern is
   first and last seen when its messages were sent, and the lifetimes run as they would have then
   (a `30d` risk from two months ago is ended, an `until-closed` concern of a conversation idle
   for longer than `idle-after` too).

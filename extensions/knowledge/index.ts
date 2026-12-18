@@ -96,6 +96,7 @@ export function knowledgeExtension(
         edit: (chatId, messageId, text, editOptions) =>
           sdk.telegram.edit(chatId, messageId, text, editOptions),
         history: (query) => sdk.history.messages(query),
+        sessionHistory: (query) => sdk.history.sessionMessages(query),
         button: (text, data) => sdk.buttons.callback(text, data),
         writeKind: async (project, kind, kindConfig) => {
           await sdk.settings.edit("owner", [

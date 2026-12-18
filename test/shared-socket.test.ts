@@ -76,6 +76,7 @@ describe("a shared socket", () => {
       onIdle: () => {},
       onShutdown: () => {},
       sessions: store.sessions,
+      sessionMessages: store.sessionMessages,
       transfersDir: dir,
       groupsOf: async () => aliceGroups,
       botSettings: () => ({ delegate: { mode: "triage", triage: { model: "haiku" } } }),
@@ -649,6 +650,44 @@ describe("a shared socket", () => {
         from: { identity: mine.identity?.id, name: "main", user: "owner" },
       }),
     );
+  });
+
+  it("reads alice's session only the messages it sent or received; the owner's read all", async () => {
+    const owner = await SwitchboardConnection.connect(privateSocket);
+    open.push(owner);
+    await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+    await owner.request({ type: "attach", sessionId: "own", identity: { name: "main" } });
+    const other = await SwitchboardConnection.connect(privateSocket);
+    open.push(other);
+    await other.request({ type: "register", sessionId: "own2", label: "owner-proj" });
+    await other.request({ type: "attach", sessionId: "own2", identity: { name: "second" } });
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    await alice.request({ type: "attach", sessionId: "a1", identity: { name: "helper" } });
+    await alice.request({ type: "session-send", sessionId: "a1", to: "main", text: "done" });
+    await owner.request({ type: "session-send", sessionId: "own", to: "helper", text: "thanks" });
+    await owner.request({ type: "session-send", sessionId: "own", to: "second", text: "ours" });
+    const range = { kind: "last" as const, count: 10 };
+    const hers = await alice.request({ type: "session-history", sessionId: "a1", range });
+    expect(hers.sessionHistory?.scope).toBe("own");
+    expect(hers.sessionHistory?.messages.map((m) => m.text)).toEqual(["done", "thanks"]);
+    expect(hers.sessionHistory?.messages[0]).toMatchObject({
+      from: { name: "helper" },
+      to: [{ name: "main" }],
+      target: "main",
+      attribution: { kind: "unknown" },
+    });
+    // Naming another session narrows her own; it never widens them.
+    const narrowed = await alice.request({
+      type: "session-history",
+      sessionId: "a1",
+      range,
+      with: "second",
+    });
+    expect(narrowed.sessionHistory?.messages).toEqual([]);
+    const all = await owner.request({ type: "session-history", sessionId: "own", range });
+    expect(all.sessionHistory?.scope).toBe("all");
+    expect(all.sessionHistory?.messages.map((m) => m.text)).toEqual(["done", "thanks", "ours"]);
   });
 
   it("names alice's session after her when its name is taken, and lets her rename it (#231)", async () => {

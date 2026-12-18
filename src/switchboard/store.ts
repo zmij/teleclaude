@@ -59,6 +59,7 @@ import {
   serviceText,
   type TgMessage,
 } from "./routing.js";
+import { SESSION_MESSAGES_SCHEMA, SessionMessageStore } from "./session-message-store.js";
 import {
   HELD_MESSAGES_SCHEMA,
   IDENTITY_SETTINGS_SCHEMA,
@@ -116,7 +117,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 64;
+const SCHEMA_VERSION = 65;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -540,6 +541,8 @@ export interface StoredRow {
   replyTo?: number;
   /** For the bot's own: who sent it (switchboard, or for whom). */
   sentBy?: string;
+  /** For the bot's own sent for a session: that session (schema 64 on). */
+  session?: { identity: string; name?: string };
 }
 
 /** Which messages keep changes: a history query, optionally narrowed to one ephemeral message. */
@@ -675,6 +678,8 @@ export interface SentMessage {
   text: string;
   /** Who sent it: `session <label>`, or `switchboard`. */
   by: string;
+  /** The session it was sent for, when a session's request sent it: its identity and name. */
+  session?: { identity: string; name?: string | undefined } | undefined;
   /** Set when sent ephemerally: `messageIds` are then ephemeral ids, seen only by this user. */
   ephemeralTo?: number | undefined;
   /** The message it replies to, when Telegram linked the reply. */
@@ -816,6 +821,8 @@ export class MessageStore {
   readonly privateChats: PrivateChatStore;
   /** The notes of restarts asked for, until the next switchboard delivers them. */
   readonly restartNotes: RestartNoteStore;
+  /** The messages between sessions (`session_send`), within the bot's retention. */
+  readonly sessionMessages: SessionMessageStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -850,6 +857,7 @@ export class MessageStore {
     this.dialogs = new DialogStore(db);
     this.privateChats = new PrivateChatStore(db);
     this.restartNotes = new RestartNoteStore(db);
+    this.sessionMessages = new SessionMessageStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -975,7 +983,19 @@ export class MessageStore {
       db.exec(`BEGIN; ${USAGE_TRIGGERS_STEP} COMMIT;`);
     }
     if (version < 64) {
-      // 63 → 64: single-use upload and secret links (one-shot-links.ts).
+      // 63 → 64: the messages between sessions (session-message-store.ts), and the
+      // session that sent each of the bot's own messages (its identity and name).
+      db.exec(SESSION_MESSAGES_SCHEMA);
+      const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+      if (!columns.some((column) => column.name === "sent_by_identity")) {
+        db.exec(`
+          ALTER TABLE messages ADD COLUMN sent_by_identity TEXT;
+          ALTER TABLE messages ADD COLUMN sent_by_name TEXT;
+        `);
+      }
+    }
+    if (version < 65) {
+      // 64 → 65: single-use upload and secret links (one-shot-links.ts).
       db.exec(ONE_SHOT_LINKS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -1334,8 +1354,10 @@ export class MessageStore {
         sent.ephemeralTo ?? null,
       );
       this.#db
-        .prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()")
-        .run(sent.by);
+        .prepare(
+          "UPDATE messages SET sent_by = ?, sent_by_identity = ?, sent_by_name = ? WHERE id = last_insert_rowid()",
+        )
+        .run(sent.by, sent.session?.identity ?? null, sent.session?.name ?? null);
       if (sent.media !== undefined) {
         this.#saveMedia(Number(result.lastInsertRowid), sent.media);
       }
@@ -2244,7 +2266,8 @@ export class MessageStore {
     const rows = this.#db
       .prepare(
         `SELECT m.id, m.chat_id, m.chat_type, m.thread_id, m.message_id, m.sent_at, m.sender_id,
-                m.sender_name, m.text, m.action, m.forward_from, m.reply_to, m.sent_by
+                m.sender_name, m.text, m.action, m.forward_from, m.reply_to, m.sent_by,
+                m.sent_by_identity, m.sent_by_name
          FROM messages m WHERE ${where.join(" AND ")}
          ORDER BY m.chat_id, coalesce(m.thread_id, 0), m.sent_at, m.id LIMIT ?`,
       )
@@ -2262,6 +2285,8 @@ export class MessageStore {
       forward_from: string | null;
       reply_to: number | null;
       sent_by: string | null;
+      sent_by_identity: string | null;
+      sent_by_name: string | null;
     }[];
     return rows.map((row) => ({
       seq: row.id,
@@ -2277,6 +2302,12 @@ export class MessageStore {
       ...(row.forward_from !== null && { forwarded: true }),
       ...(row.reply_to !== null && { replyTo: row.reply_to }),
       ...(row.sent_by !== null && { sentBy: row.sent_by }),
+      ...(row.sent_by_identity !== null && {
+        session: {
+          identity: row.sent_by_identity,
+          ...(row.sent_by_name !== null && { name: row.sent_by_name }),
+        },
+      }),
     }));
   }
 
@@ -2639,6 +2670,7 @@ export class MessageStore {
     this.admin.pruneBefore(before);
     this.sessions.pruneMadeBefore(before);
     this.fanOuts.pruneBefore(before);
+    this.sessionMessages.pruneBefore(before);
     return Number(result.changes);
   }
 
