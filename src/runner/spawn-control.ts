@@ -11,6 +11,7 @@ import {
   clip,
   MAX_CHOICE_TEXT,
   parseSpawnControl,
+  type SpawnControl,
   type SpawnControlAnswer,
   type SpawnEntry,
 } from "../shared/spawn-query.js";
@@ -56,6 +57,8 @@ export interface SpawnControlDeps {
   end(name: string): Promise<string | undefined>;
   /** Starts a recorded spawn that isn't running (it couldn't start); rejects with why not. */
   revive(name: string): Promise<void>;
+  /** Removes the folder an ended spawn left (`/spawn clean`; leftovers.ts). */
+  clean?(control: SpawnControl): Promise<SpawnControlAnswer>;
   log(line: string): void;
 }
 
@@ -114,6 +117,12 @@ export async function controlSpawn(
 ): Promise<SpawnControlAnswer> {
   const control = parseSpawnControl(value);
   const { name, action } = control;
+  if (action === "clean") {
+    // An ended spawn's folder: no session of the runner's.
+    return deps.clean === undefined
+      ? { ok: false, reason: "this runner cleans up no folders" }
+      : deps.clean(control);
+  }
   const own = name === deps.own.name;
   const record = own ? undefined : deps.records().find((candidate) => candidate.name === name);
   if (!own && record === undefined) {

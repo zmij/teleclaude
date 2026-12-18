@@ -105,6 +105,7 @@ import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { withAttribution } from "./attribution.js";
 import { BoostService } from "./boosts.js";
+import { cleanForm } from "./clean-form.js";
 import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
 import {
@@ -2212,6 +2213,19 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
     const here =
       threadId === undefined || identity === undefined ? undefined : { identity, threadId };
+    const words = args.trim().split(/\s+/);
+    if (words[0]?.toLowerCase() === "clean") {
+      // The folders ended spawns left (docs/design/spawning.md#cleanup).
+      if (words.length > 1) {
+        await answerIn(
+          message,
+          "/spawn clean takes nothing more: it lists the folders to clean up.",
+        );
+        return;
+      }
+      await cleanForms.open({ chatId: message.chat.id, threadId, input: {} });
+      return;
+    }
     // `/spawn end fix-42` and the like: the sessions are managed in /sessions.
     const pointer = spawnVerbPointer(args);
     if (pointer !== undefined) {
@@ -5360,6 +5374,21 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     formPort,
   );
   forms.add(sessionForms);
+  const cleanForms = new FormEngine(
+    cleanForm({
+      // The server is made later on: read when the form asks.
+      runners: () => server.spawnFormRunners(undefined).runners,
+      get queries() {
+        return server.spawnQueries;
+      },
+      control: (runner, control) => server.controlSessionOn(runner, control),
+      get host() {
+        return server.spawnHost;
+      },
+    }),
+    formPort,
+  );
+  forms.add(cleanForms);
   /**
    * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,

@@ -82,6 +82,7 @@ project file that names one has none of its commands loaded).
 | `/handoff <to>`                    | you            | Hand an away session's queue to another session  ([Routing](routing.md#offline-and-limited-sessions))                                                                                    |
 | `/spawn [<name> [folder]]`         | you            | Start a new session in a runner, through a pre-filled form ([Running as a service](running-as-a-service.md#spawned-sessions))                                                            |
 | `/sessions`                        | you            | Manage the runners' sessions: each one's state, Model, Restart, Clear, Stop or Start, End for a spawn, its topic ([Running as a service](running-as-a-service.md#managing-the-sessions)) |
+| `/spawn clean`                     | you            | Remove the folders ended spawns left; a dirty or bare one asks first ([Running as a service](running-as-a-service.md#cleaning-up-spawns-folders))                                        |
 | `/github_app [<name> ...]`         | you            | Create a GitHub App for the bot, through a pre-filled form (the GitHub extension; [GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app))                                     |
 | `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))                                                                    |
 | `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                                                      |
@@ -97,8 +98,9 @@ change it; in a runner session's own topic that session's runner is chosen. `/sp
 [folder]` with a clear request (the folder a new one when left out, `.` for the runner's own, or an
 absolute path) only asks how long it lives; otherwise it opens the form with a note on what needs
 you. Lines after the first are the new session's first message. `/spawn` followed by a word that
-manages sessions (`end`, `stop`, `start`, `restart`, `clear`, `model`, `list`, `clean`,
-`sessions`) opens no form: it points to `/sessions`.
+manages sessions (`end`, `stop`, `start`, `restart`, `clear`, `model`, `list`, `sessions`) opens
+no form: it points to `/sessions`. `/spawn clean` is the one such word with a dialogue of its own
+(below).
 
 `/sessions` lists each runner's own session and its spawns (the runners of trusted users too):
 state (🟢 idle, ⏳ busy, ⏹ stopped, ⚪ not running), lifetime, model and folder. A session's button
@@ -107,6 +109,14 @@ or ▶️ Start, 🗑 End (spawns only) and 💬 Topic. Clear and End ask first,
 menu does before an uninstall. Model, Restart, Clear and Stop happen at the end of the session's
 turn, said in its topic; End ends a spawn at once, closes its topic and keeps its folder. A runner
 older than the dialogue is listed as too old.
+
+`/spawn clean` lists, for each runner, the folders its ended spawns left (an ended spawn's, or a
+transient spawn's kept when the runner restarted; only folders the runner or its extension made):
+✨ empty or clean, ⚪ gone already, ⚠️ with uncommitted, unpushed or stashed work, ❔ not under
+version control, 🔒 one a session runs in or one only an extension that is off can tell. A ✨ or ⚪
+folder's button removes it at once, and 🧹 Remove the clean ones removes them all; a ⚠️ or ❔ one asks
+first. A worktree is removed by the extension that made it, which keeps one with uncommitted changes
+(Git refuses) and an unmerged branch.
 
 `/github_app` (the GitHub extension's) opens a form with every field of the new GitHub App filled
 in: its name (checked before you leave Telegram), its owner, its purpose, whom it is for (the bot,

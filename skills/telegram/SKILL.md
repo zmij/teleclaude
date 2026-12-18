@@ -431,7 +431,8 @@ waits for the owner's Allow or Deny and a timeout denies it.
   "feat/x"}`, `{"option": "ongoing"}` or `{"option": "existing", "path": "/abs/worktree"}`; a
   runner without it refuses, and says so. The owner can also spawn directly with `/spawn` in
   Telegram, a pre-filled form, and manages the runners' sessions (model, restart, clear, stop or
-  start, end a spawn) with `/sessions`; no tool does that.
+  start, end a spawn) with `/sessions`, and removes ended spawns' folders with `/spawn clean`; no
+  tool does that.
 - As the front desk you may get what was meant for another session: `meant_for` (the attribute
   says why: `not-owner`, someone else's private chat, which only the front desk answers; `offline`,
   that session is away and the bot passes its messages on). `meant_for_role` instead names a role

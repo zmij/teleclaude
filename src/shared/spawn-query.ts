@@ -41,6 +41,8 @@ export type SpawnQuery =
   | { what: "options" }
   /** The runner's sessions: its own and its spawns (protocol 5; the `/sessions` dialogue). */
   | { what: "spawns" }
+  /** The folders its ended spawns left, with how each stands (protocol 6; `/spawn clean`). */
+  | { what: "leftovers" }
   /** A folder's earlier conversations, the most recent first (protocol 4). */
   | { what: "sessions"; folder: string; offset: number; limit: number }
   | {
@@ -155,12 +157,15 @@ export function parseSpawnQuery(value: unknown): SpawnQuery {
   if (query.what === "spawns") {
     return { what: "spawns" };
   }
+  if (query.what === "leftovers") {
+    return { what: "leftovers" };
+  }
   if (query.what === "sessions") {
     const { offset, limit } = pageBounds(query);
     return { what: "sessions", folder: absolute(query.folder, "query.folder"), offset, limit };
   }
   if (query.what !== "list" && query.what !== "resolve") {
-    throw new Error("query.what must be options, spawns, sessions, list or resolve");
+    throw new Error("query.what must be options, spawns, leftovers, sessions, list or resolve");
   }
   const { extension, kind, option } = query;
   if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -413,17 +418,80 @@ export function parseSpawnEntries(value: unknown): SpawnEntry[] {
   });
 }
 
-/** What the owner can do to a runner's session from the `/sessions` dialogue. */
-export const SPAWN_CONTROL_ACTIONS = ["end", "stop", "start", "restart", "clear", "model"] as const;
+/**
+ * What the owner can do to a runner's session from the `/sessions` dialogue, and `clean`: remove
+ * the folder an ended spawn left (`/spawn clean`, protocol 6).
+ */
+export const SPAWN_CONTROL_ACTIONS = [
+  "end",
+  "stop",
+  "start",
+  "restart",
+  "clear",
+  "model",
+  "clean",
+] as const;
 export type SpawnControlAction = (typeof SPAWN_CONTROL_ACTIONS)[number];
 
 /** The owner's control of one of a runner's sessions (protocol 5). */
 export interface SpawnControl {
-  /** The session's name: the runner's own, or a spawn's. */
+  /** The session's name: the runner's own, or a spawn's (`clean`: the ended spawn's). */
   name: string;
   action: SpawnControlAction;
   /** The model to switch to (`model` only). */
   model?: string;
+  /** `clean` only: the folder to remove, as the `leftovers` answer listed it. */
+  folder?: string;
+  /** `clean` only: the owner confirmed removing a dirty or bare folder. */
+  force?: true;
+}
+
+/** How a leftover folder stands: a provider's or the core's {@link FolderState}, or unknown. */
+export const LEFTOVER_STATES = ["empty", "clean", "dirty", "bare", "missing", "unknown"] as const;
+export type LeftoverState = (typeof LEFTOVER_STATES)[number];
+
+/** The folder an ended spawn left, as a `leftovers` answer lists it (protocol 6). */
+export interface LeftoverEntry {
+  /** The ended spawn's name. */
+  name: string;
+  /** Its folder: absolute, on the runner's host. */
+  folder: string;
+  /** What its folder provider called it ("worktree on feat/292"). */
+  label?: string;
+  state: LeftoverState;
+  /** Why it is `unknown`, or why it can't be removed now. */
+  why?: string;
+  /** A session runs in it now: it can't be removed. */
+  inUse?: string;
+  /** When the spawn ended (ISO). */
+  at?: string;
+}
+
+/** A `leftovers` answer, checked. */
+export function parseLeftovers(value: unknown): LeftoverEntry[] {
+  const answer = record(value, "the leftovers");
+  if (!Array.isArray(answer.folders)) {
+    throw new Error("folders must be a list");
+  }
+  return answer.folders.map((item): LeftoverEntry => {
+    const entry = record(item, "folders[]");
+    if (!(LEFTOVER_STATES as readonly unknown[]).includes(entry.state)) {
+      throw new Error(`folders[].state must be one of ${LEFTOVER_STATES.join(", ")}`);
+    }
+    const label = text(entry.label, "folders[].label", MAX_CHOICE_TEXT, true);
+    const why = text(entry.why, "folders[].why", MAX_CHOICE_TEXT, true);
+    const inUse = text(entry.inUse, "folders[].inUse", MAX_CHOICE_TEXT, true);
+    const at = text(entry.at, "folders[].at", 40, true);
+    return {
+      name: required(entry.name, "folders[].name", MAX_SESSION_NAME),
+      folder: absolute(entry.folder, "folders[].folder"),
+      state: entry.state as LeftoverState,
+      ...(label !== undefined && { label }),
+      ...(why !== undefined && { why }),
+      ...(inUse !== undefined && { inUse }),
+      ...(at !== undefined && Number.isFinite(Date.parse(at)) && { at }),
+    };
+  });
 }
 
 /** The switchboard → runner event; answered with `spawn-query-answer`, as the queries are. */
@@ -461,6 +529,20 @@ export function parseSpawnControl(value: unknown): SpawnControl {
   }
   if (control.model !== undefined) {
     throw new Error("control.model goes only with the model action");
+  }
+  if (action === "clean") {
+    if (control.force !== undefined && control.force !== true) {
+      throw new Error("control.force must be true when given");
+    }
+    return {
+      name,
+      action,
+      folder: absolute(control.folder, "control.folder"),
+      ...(control.force === true && { force: true as const }),
+    };
+  }
+  if (control.folder !== undefined || control.force !== undefined) {
+    throw new Error("control.folder and control.force go only with the clean action");
   }
   return { name, action: action as SpawnControlAction };
 }
