@@ -375,12 +375,18 @@ export class Drops {
       const max = Number(link.spec.maxBytes) || this.maxUploadBytes;
       const answer =
         link.kind === "secret"
-          ? secretPage({ label: link.label, maxBytes: SECRET_MAX_BYTES, expiresText })
+          ? secretPage({
+              label: link.label,
+              maxBytes: SECRET_MAX_BYTES,
+              expiresText,
+              expiresAt: link.expiresAt,
+            })
           : uploadPage({
               label: link.label,
               maxBytes: max,
               maxText: formatBytes(max),
               expiresText,
+              expiresAt: link.expiresAt,
             });
       return request.method === "HEAD" ? { ...answer, body: "" } : answer;
     }
