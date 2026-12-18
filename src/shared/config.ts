@@ -56,6 +56,7 @@ import {
 } from "./guard.js";
 import { INLINE_KEYWORD, type InlineConfig, parseInlineConfig } from "./inline.js";
 import { WELCOME_SOURCE_KEYS, type WelcomeSourceKey } from "./join-source.js";
+import { MAX_UPLOAD_MAX_BYTES, type OneShotLinksConfig } from "./one-shot-links.js";
 import { isReactionEmoji } from "./reactions.js";
 import {
   DEFAULT_ROLES,
@@ -4385,7 +4386,30 @@ const APPS_KEYS = [
   "unused-after",
   "direct-link",
   "permanent",
+  "links",
 ];
+const LINKS_KEYS = ["upload-max-size", "keep-uploads"];
+
+/** `apps.links:`: the one-shot upload (and secret) links' settings (docs/one-shot-links.md). */
+function parseLinksConfig(value: unknown, where: string): OneShotLinksConfig {
+  if (value === undefined || value === null) {
+    return {};
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, LINKS_KEYS, where);
+  const config: OneShotLinksConfig = {};
+  if (map["upload-max-size"] !== undefined) {
+    const bytes = parseBytes(map["upload-max-size"]);
+    if (bytes === undefined || bytes > MAX_UPLOAD_MAX_BYTES) {
+      throw new ConfigError(`${where}.upload-max-size must be a size such as 2GiB (at most 20GiB)`);
+    }
+    config.uploadMaxBytes = bytes;
+  }
+  if (map["keep-uploads"] !== undefined) {
+    config.keepUploadsMs = parseDuration(map["keep-uploads"], `${where}.keep-uploads`);
+  }
+  return config;
+}
 const PERMANENT_APP_KEYS = ["mount", "dir", "title", "access", "manifest", "files"];
 
 /** Manifest fields a permanent app's own keys set: its `manifest:` patch may not. */
@@ -4551,6 +4575,8 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
     unusedAfterMs,
     ...(typeof directLink === "string" && { directLink }),
     permanent,
+    ...(map.links !== undefined &&
+      map.links !== null && { links: parseLinksConfig(map.links, `${where}.links`) }),
   };
 }
 

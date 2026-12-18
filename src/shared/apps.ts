@@ -6,6 +6,7 @@
  * See docs/apps.md (and the design, docs/design/apps-sdk.md).
  */
 
+import type { OneShotLinksConfig } from "./one-shot-links.js";
 import { parseRouteRole, parseRouteSession } from "./routes.js";
 
 /** Who may open an app (apart from the owner, who always may). */
@@ -205,6 +206,8 @@ export interface AppsConfig {
    */
   directLink?: string;
   permanent: PermanentAppConfig[];
+  /** One-shot upload and secret links (`links:`, docs/one-shot-links.md); defaults when absent. */
+  links?: OneShotLinksConfig;
 }
 
 /** A BotFather Mini App short name. */

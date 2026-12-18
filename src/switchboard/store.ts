@@ -44,6 +44,7 @@ import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { handoffPath, writeHandoff } from "./handoff.js";
 import { JOB_RUNS_SCHEMA, JobStore } from "./job-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
+import { ONE_SHOT_LINKS_SCHEMA, OneShotLinkStore } from "./one-shot-links.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { PRIVATE_CHATS_BACKFILL, PRIVATE_CHATS_SCHEMA, PrivateChatStore } from "./private-chats.js";
 import { RESTART_NOTES_SCHEMA, RestartNoteStore } from "./restart-notes.js";
@@ -115,7 +116,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 63;
+const SCHEMA_VERSION = 64;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -798,6 +799,8 @@ export class MessageStore {
   readonly jobs: JobStore;
   /** The timers sessions set (docs/timers.md). */
   readonly timers: TimerStore;
+  /** Single-use links: uploads and secrets (one-shot-links.ts). */
+  readonly oneShotLinks: OneShotLinkStore;
   readonly stickerStash: StickerStashStore;
   /** The owner's fan-outs (`@all`): where their answers go. */
   readonly fanOuts: FanOutStore;
@@ -838,6 +841,7 @@ export class MessageStore {
     this.stickers = new StickerSetStore(db);
     this.jobs = new JobStore(db);
     this.timers = new TimerStore(db);
+    this.oneShotLinks = new OneShotLinkStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
     this.settings = new BotSettingsStore(db);
@@ -969,6 +973,10 @@ export class MessageStore {
       // 62 → 63: the daily token roll-ups record what started the work (usage-store.ts),
       // rebuilt for the wider key; the rows so far are put down to `unknown`.
       db.exec(`BEGIN; ${USAGE_TRIGGERS_STEP} COMMIT;`);
+    }
+    if (version < 64) {
+      // 63 → 64: single-use upload and secret links (one-shot-links.ts).
+      db.exec(ONE_SHOT_LINKS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

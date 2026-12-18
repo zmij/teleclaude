@@ -49,6 +49,7 @@ import {
   type TgEntity,
 } from "../shared/format.js";
 import { describeJoinSource } from "../shared/join-source.js";
+import type { OneShotLinkSpec } from "../shared/one-shot-links.js";
 import { botPaths } from "../shared/paths.js";
 import type {
   ButtonsOption,
@@ -127,6 +128,7 @@ import {
 import { ConfigReloader, sameValue } from "./config-reload.js";
 import { type Dialog, type DialogKey, Dialogs, dialogView } from "./dialogs.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
+import { Drops } from "./drops.js";
 import { EditRelay } from "./edits.js";
 import { EventRouter } from "./event-router.js";
 import {
@@ -153,6 +155,7 @@ import {
 } from "./form-engine.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
+import { HttpRoutes } from "./http-routes.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { type InlineApp, InlineService } from "./inline.js";
 import { JobClock, type TimerFire } from "./jobs.js";
@@ -684,6 +687,8 @@ export interface SwitchboardDeps {
   extensionDataDir?: string;
   /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
   appsDir?: string;
+  /** Where files that come through upload links land (default: the data dir's uploads/<bot>). */
+  uploadsDir?: string;
   /** Where code commands keep their files (tests use a temp dir; default the data dir's commands/<bot>). */
   commandsDir?: string;
   /** Where files handed between sessions are kept (tests use a temp dir; default the data dir's hand-offs/<bot>). */
@@ -5362,6 +5367,39 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     });
   }
   const appsHttp = apps === undefined ? undefined : new AppsHttp(apps);
+  // The listener's own routes (http-routes.ts): the one-shot links' pages, on the apps' public URL.
+  const httpRoutes = new HttpRoutes();
+  const drops =
+    apps === undefined || bot.apps === undefined
+      ? undefined
+      : new Drops({
+          store: store.oneShotLinks,
+          publicUrl: bot.apps.publicUrl,
+          ...(bot.apps.links !== undefined && { config: bot.apps.links }),
+          uploadsDir: deps.uploadsDir ?? path.join(dataDir(), "uploads", bot.fileKey),
+          ownerId: bot.ownerId,
+          // As an app whose access lists only this person would decide.
+          mayUse: async (userId) =>
+            (await (apps as AppsService).openerAccess(
+              { users: [userId], dm: false, group: false, chats: [] },
+              userId,
+            )) !== undefined,
+          sendLink: sendAppLink,
+          sender: (userId) => {
+            const known = (apps as AppsService).nameOf(userId);
+            return {
+              ...(known?.firstName !== undefined && { name: known.firstName }),
+              ...(known?.username !== undefined && { username: known.username }),
+              access: store.accessOf(userId, bot.ownerId),
+            };
+          },
+          notify: (identity, event) => server.deliverToIdentity(event, identity),
+          events: events.child("links"),
+          now,
+        });
+  if (drops !== undefined) {
+    httpRoutes.register("core", drops.route());
+  }
   // Inline mode (inline:): answers @bot queries from any chat, from the config alone.
   const inlineConfig = bot.inline;
   const inline =
@@ -6294,6 +6332,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           config: bot.webhooks,
           events: events.child("webhook"),
           endpoint: (sub) => extensions.endpoint(sub),
+          routes: httpRoutes,
+          ...(apps !== undefined && {
+            appHolds: (sub: string) =>
+              (apps as AppsService).live().some((app) => sub.startsWith(app.mount)),
+          }),
           ...(appsHttp !== undefined && {
             apps: (req, res, sub) => appsHttp.handle(req, res, sub),
           }),
@@ -6481,7 +6524,18 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
   };
   prune();
-  const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
+  const pruneLinks = (): void => {
+    drops?.prune().catch((error: unknown) => {
+      events.warn("links.prune_failed", "cleaning up one-shot links failed", {
+        error: (error as Error).message,
+      });
+    });
+  };
+  pruneLinks();
+  const pruneTimer = setInterval(() => {
+    prune();
+    pruneLinks();
+  }, PRUNE_INTERVAL_MS);
   pruneTimer.unref();
 
   // Scheduled jobs (docs/jobs.md): programs of the owner's, run by the clock. None in setup mode.
@@ -6932,6 +6986,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     ...(bot.roles !== undefined && { roles: bot.roles }),
     ...(bot.dms !== undefined && { dmSession: (userId: number) => dmSession(bot.dms, userId) }),
     configuredTargets: () => configuredTargets(bot),
+    ...(drops !== undefined && {
+      oneShotLinks: {
+        mint: (spec: OneShotLinkSpec, identity: string | undefined) => drops.mint(spec, identity),
+      },
+    }),
     handOffsDir: deps.handOffsDir ?? path.join(dataDir(), "hand-offs", bot.fileKey),
     // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).
     botSettings: () => ({

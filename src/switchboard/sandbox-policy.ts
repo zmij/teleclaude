@@ -177,6 +177,8 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "all-watch": refuse(`all-watch ${OWNER_ONLY}`),
   "runtime-settings": refuse(`runtime-settings ${OWNER_ONLY}`),
   usage: refuse(`usage ${OWNER_ONLY}`),
+  // The file lands in the owner's folders, which a sandbox can't read.
+  "one-shot-link": refuse("one-shot links are for the owner's own sessions, not sandboxes"),
   metrics: refuse(`metrics ${OWNER_ONLY}`),
   info: refuse(`info ${OWNER_ONLY}`),
   stickers: refuse(`stickers ${OWNER_ONLY}: the bot's sticker packs are the owner's`),

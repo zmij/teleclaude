@@ -83,6 +83,12 @@ with the secret in its config section. The GitHub extension keeps today's path,
 `<base-path>/webhooks/github`, so no webhook on GitHub has to change, and adds each App's
 `<base-path>/webhooks/github/<app>`, verified with that App's own secret.
 
+`/health` and everything under `/_tc/` are teleclaude's own, and an endpoint there is refused; where
+an app's mount holds a path, the app is served there, not an endpoint. The core's own routes, the
+one-shot links' pages among them, are kept in the same kind of registry and may stream their
+bodies ([one-shot-links.md](one-shot-links.md#routes-on-the-listener)); extensions' endpoints read
+theirs whole, for now.
+
 ### Session tools
 
 An extension registers **extension tools** for sessions. Each has a name, a description and an input
