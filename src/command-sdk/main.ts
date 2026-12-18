@@ -56,6 +56,17 @@
  *     restarted: async (tc) => { ... },  // tc.invocation.restarted: { data, version, reason }
  *   });
  *
+ * A command or a job may set timers (docs/timers.md#timers-in-code): when one
+ * fires, the program runs again as kind `timer`, with no person and no
+ * session, and the data it kept with it:
+ *
+ *   await run({
+ *     command: async (tc) => {
+ *       await tc.timers.set({ name: "nudge", in: "2h", data: { chat: tc.invocation.chat?.id } });
+ *     },
+ *     timer: async (tc) => { ... },  // tc.invocation.timer: { id, name, data, scheduled, late }
+ *   });
+ *
  * It speaks the wire protocol in docs/commands.md over the process's own
  * standard input and output, so a handler must not print anything else to
  * standard output: log with `tc.log` or to standard error.
@@ -74,7 +85,9 @@ import type {
   PickWork,
   PushTarget,
   RestartedInvocation,
+  TimerInvocation,
 } from "../shared/code-commands.js";
+import type { TimerOutcome, TimerView } from "../shared/timers.js";
 
 export type {
   ChatAction,
@@ -89,7 +102,37 @@ export type {
   PickWork,
   PushTarget,
   RestartedInvocation,
+  TimerInvocation,
+  TimerOutcome,
+  TimerView,
 };
+
+/**
+ * A timer a program sets (docs/timers.md#timers-in-code): when, in one way
+ * (`at`, `in` or `cron`), and what it keeps with it. Setting a name again
+ * replaces the program's timer of that name.
+ */
+export interface TimerOptions {
+  name?: string;
+  /** An ISO 8601 time; without an offset, the wall clock of `timezone` (else the host's). */
+  at?: string;
+  /** A delay: 90s, 30m, 2h, 1d, 1w, or several (1h30m). */
+  in?: string;
+  /** A 5-field cron expression: recurring, until cancelled. */
+  cron?: string;
+  /** An IANA time zone for `cron` and an `at` without an offset. */
+  timezone?: string;
+  /** Words it carries: shown in listings, and to a session it is routed to. */
+  note?: string;
+  /**
+   * Where it goes when it fires: unset, this program runs again (kind timer);
+   * or to a session (its identity or name), a role (`role:<name>`) or
+   * `front-desk`, as a timer event.
+   */
+  route?: string;
+  /** Any JSON up to 16 KB, handed back when it fires (`invocation.timer.data`). */
+  data?: unknown;
+}
 
 /**
  * A button under a posted inline result: a link, or `switchInline`, which
@@ -321,6 +364,15 @@ export interface Client {
    * Fails, keeping the running config, when the new one doesn't load.
    */
   reloadConfig(): Promise<ReloadOutcome>;
+  /**
+   * This program's timers (docs/timers.md#timers-in-code): set one, list
+   * them, cancel one by its id or name. Not for inline or pick runs.
+   */
+  timers: {
+    set(timer: TimerOptions): Promise<TimerOutcome>;
+    list(): Promise<TimerOutcome>;
+    cancel(timer: { id: string } | { name: string }): Promise<TimerOutcome>;
+  };
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
   /** Stops listening to the switchboard, so the process can end. */
@@ -457,6 +509,11 @@ export function connect(
         await call("restart", options);
       },
       reloadConfig: () => call("reloadConfig") as Promise<ReloadOutcome>,
+      timers: {
+        set: (timer) => call("timer", { op: "set", timer }) as Promise<TimerOutcome>,
+        list: () => call("timer", { op: "list" }) as Promise<TimerOutcome>,
+        cancel: (timer) => call("timer", { op: "cancel", ...timer }) as Promise<TimerOutcome>,
+      },
       call,
       close: () => {
         closed = true;
@@ -501,6 +558,8 @@ export interface Handlers {
   restarted?: Handler;
   /** A scheduled job is due (`invocation.job`: its name and the minute; docs/jobs.md). */
   job?: Handler;
+  /** A timer this program set fired (`invocation.timer`: its id, name, data; docs/timers.md#timers-in-code). */
+  timer?: Handler;
 }
 
 const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
@@ -513,6 +572,7 @@ const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
   "dialog-end": "dialogEnd",
   restarted: "restarted",
   job: "job",
+  timer: "timer",
 };
 
 /**

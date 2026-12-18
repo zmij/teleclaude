@@ -5,7 +5,8 @@ quiz polls", "every evening at 20:30, post the scores". The switchboard keeps it
 store, so it outlives the session's restarts and its own. A timer a session sets in its own
 process (a `sleep`, a background job) dies with the session; one set through teleclaude does not.
 
-Sessions set them with the `timer` tool. Nothing to configure.
+Sessions set them with the `timer` tool; [code commands and jobs](#timers-in-code) with the
+command SDK. Nothing to configure.
 
 ## Kinds
 
@@ -64,6 +65,47 @@ action is not done, and the setter is told.
 A recurring action timer does its action at each of its times: a daily reminder posted to a group,
 say.
 
+## Timers in code
+
+A [code command](commands.md) or a [scheduled job](jobs.md) sets timers with `tc.timers` in the
+command SDK:
+
+- `tc.timers.set({name, at | in | cron, timezone, note, route, data})`: as a session's, plus
+  `data` (any JSON up to 16 KiB) kept with the timer. No `do`: the program does its own work.
+- `tc.timers.list()`: the program's own timers.
+- `tc.timers.cancel({id})` or `tc.timers.cancel({name})`: one of its own.
+
+When it fires, **the program runs again**, as a job does: kind `timer`, as you, with no person
+behind it and no session needed, in the chat (and topic) of the run that set it.
+`tc.invocation.timer` has its `id`, `name`, `note`, `data`, `scheduled` and `fired` (ISO times),
+`late` when it was, and for a recurring one `recurring` (`cron`, `timezone`, `next`). A run of
+kind `timer` may make the calls a job may ([What a job may do](jobs.md#what-a-job-may-do)), and set
+more timers. The program is looked up by its name in the config when the timer fires: one you
+removed from the config by then loses the timer, and the bot tells you.
+
+```js
+await run({
+  command: async (tc) => {
+    await tc.timers.set({ name: "reminder", in: "2h", data: { text: tc.invocation.args } });
+    await tc.reply("I'll remind you in two hours.");
+  },
+  timer: async (tc) => {
+    await tc.send(`Reminder: ${tc.invocation.timer.data.text}`);
+  },
+});
+```
+
+A program's timer can be **routed** instead (`route`, as above): to a session, a role or the front
+desk, which gets the timer's message, with the note and data, set by the program (`/name` or
+`job name`). Your programs are yours: their route may name any role the bot defines or any session
+it knows. A route refused when it fires (the role is no longer defined) runs the program again
+instead, with `refused` saying why. Its note and data may carry what people wrote: the session
+reads them as data.
+
+A program's timers are kept under its name (the command's, or the job's), so its runs share them:
+a name set again by any run replaces the timer. `/timers` and the owner's sessions see them with
+everyone else's.
+
 ## Missed fires
 
 The switchboard runs only while it is up: it usually starts with the first session and exits a
@@ -78,8 +120,8 @@ whether it still applies.
 
 ## Who may set them
 
-Every attached session, [sandbox](sandboxes.md) sessions included. There are no limits on how
-many or how far ahead (up to ten years).
+Every attached session, [sandbox](sandboxes.md) sessions included, and your
+[programs](#timers-in-code). There are no limits on how many or how far ahead (up to ten years).
 
 - A session lists and cancels its own timers.
 - The owner's sessions (your own, and those of [trusted OS users](multi-user-and-hosts.md)) can

@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { TimerDo } from "../shared/timers.js";
 
 /**
- * Schema 62: the timers sessions set (docs/timers.md), kept until they fire
+ * Schema 62: the timers sessions and programs set (docs/timers.md), kept until they fire
  * (a one-shot) or are cancelled (a recurring one). Each row is the setter's
  * key, the optional name it gave (unique per setter: setting it again
  * replaces the timer), when it fires next, and the rest as JSON (`spec`):
@@ -12,7 +12,7 @@ import type { TimerDo } from "../shared/timers.js";
 export const TIMERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS timers (
     id        TEXT PRIMARY KEY,
-    setter    TEXT NOT NULL,     -- whose it is: session:<identity>
+    setter    TEXT NOT NULL,     -- whose it is: session:<identity>, code:command|job:<name>
     name      TEXT,              -- unique per setter, when given
     due       INTEGER NOT NULL,  -- ms since epoch: when it fires next
     set_at    INTEGER NOT NULL,
@@ -23,14 +23,29 @@ export const TIMERS_SCHEMA = `
   CREATE INDEX IF NOT EXISTS timers_by_due ON timers (due);
 `;
 
-/** Who set a timer: a session, by its identity. */
-export interface TimerSetter {
+/** Who set a timer: a session, by its identity, or a program of the owner's. */
+export type TimerSetter = SessionTimerSetter | CodeTimerSetter;
+
+export interface SessionTimerSetter {
   kind: "session";
   identity: string;
   /** Its name when it set the timer, for listings and the fired event. */
   name: string;
   /** A sandbox session's profile and creator: its rights are checked again when the timer fires. */
   sandbox?: { profile: string; creator?: number };
+}
+
+/**
+ * A code command or a scheduled job (docs/timers.md#timers-in-code), by its
+ * name: when its timer fires, it runs again (kind timer), in the chat (and
+ * topic) of the run that set it.
+ */
+export interface CodeTimerSetter {
+  kind: "code";
+  program: "command" | "job";
+  name: string;
+  chatId: number;
+  threadId?: number;
 }
 
 /** Where a timer's event goes, resolved when it was set (unset: its setter). */
@@ -45,6 +60,8 @@ export interface TimerSpec {
   route?: TimerRoute;
   /** An action timer's action, its chat filled in when it was set. */
   do?: TimerDo;
+  /** What a program kept with its timer (JSON). */
+  data?: unknown;
 }
 
 export interface TimerRecord {
@@ -60,7 +77,9 @@ export interface TimerRecord {
 
 /** The key a setter's timers are kept under. */
 export function setterKey(setter: TimerSetter): string {
-  return `session:${setter.identity}`;
+  return setter.kind === "session"
+    ? `session:${setter.identity}`
+    : `code:${setter.program}:${setter.name}`;
 }
 
 interface TimerRow {

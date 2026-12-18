@@ -66,13 +66,31 @@ export type TimerAction =
   /** By id, or by the name the session gave it. */
   | { kind: "cancel"; id?: string; name?: string };
 
-/** Who set a timer, as listings and fired timers show it. */
-export interface TimerSetterRef {
-  kind: "session";
-  /** The session's identity. */
-  identity: string;
-  name: string;
+/** Who set a timer, as listings and fired timers show it: a session, or a program of the owner's. */
+export type TimerSetterRef =
+  | {
+      kind: "session";
+      /** The session's identity. */
+      identity: string;
+      name: string;
+    }
+  | {
+      kind: "code";
+      /** A code command (by its name) or a scheduled job (by its name). */
+      program: "command" | "job";
+      name: string;
+    };
+
+/** Who set a timer, in words: the session's name, `/command` or `job <name>`. */
+export function setterLabel(setter: TimerSetterRef): string {
+  if (setter.kind === "session") {
+    return setter.name;
+  }
+  return setter.program === "command" ? `/${setter.name}` : `job ${setter.name}`;
 }
+
+/** The most a program keeps with a timer (`data`, as JSON): 16 KB. */
+export const MAX_TIMER_DATA = 16_384;
 
 /** A timer as a listing shows it. */
 export interface TimerView {
@@ -86,12 +104,14 @@ export interface TimerView {
   /** A recurring timer's schedule. */
   cron?: string;
   timezone?: string;
-  /** Where its event goes, in words: "this session", "session poc", "role coder". */
+  /** Where its event goes, in words: "this session" ("this program" for a program's), "session poc", "role coder". */
   route: string;
   /** When a recurring timer last fired. */
   firedAt?: number;
   /** An action timer's action. */
   do?: TimerDo;
+  /** What a program kept with its timer. */
+  data?: unknown;
 }
 
 /** The answer to a `timer` request. */
@@ -133,6 +153,8 @@ export interface TimerEvent {
   /** An action timer whose action was refused or failed: the action, and why. */
   do?: TimerDo;
   failed?: string;
+  /** What the program that set it kept with it (its data; may hold what people wrote). */
+  data?: unknown;
 }
 
 const UNITS: Record<string, number> = {
@@ -489,6 +511,40 @@ export function routeAsSendTarget(
   return route.kind === "role" ? { roles: [route.role] } : route.to;
 }
 
+/**
+ * A timer a program sets (the command SDK's `tc.timers.set`): a session's
+ * fields, but no action (the program does its work when the timer runs it
+ * again), and `data` it keeps with it, any JSON up to 16 KB.
+ */
+export function parseCodeTimerSpec(value: unknown): { spec: TimerSetSpec; data?: unknown } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TimerError("a timer to set is an object: {at|in|cron, name, note, route, data}");
+  }
+  const { data, ...rest } = value as Record<string, unknown>;
+  if (rest.do !== undefined) {
+    throw new TimerError(
+      "a program's timer takes no action (do): the program does its work when the timer runs it again",
+    );
+  }
+  const spec = parseTimerSetSpec(rest);
+  if (data === undefined) {
+    return { spec };
+  }
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(data);
+  } catch {
+    json = undefined;
+  }
+  if (json === undefined) {
+    throw new TimerError("data must be a JSON value");
+  }
+  if (Buffer.byteLength(json) > MAX_TIMER_DATA) {
+    throw new TimerError(`data must be at most ${MAX_TIMER_DATA} bytes as JSON`);
+  }
+  return { spec, data: JSON.parse(json) as unknown };
+}
+
 /** A `timer` request's action. */
 export function parseTimerAction(value: unknown): TimerAction {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -532,11 +588,11 @@ export function describeTimer(view: TimerView, options: { setter?: boolean } = {
     view.cron === undefined
       ? `at ${timerTime(view.next)}`
       : `every "${view.cron}"${view.timezone === undefined ? "" : ` ${view.timezone}`}, next ${timerTime(view.next)}`;
-  const by = options.setter === true ? `, set by ${view.setBy.name}` : "";
+  const by = options.setter === true ? `, set by ${setterLabel(view.setBy)}` : "";
   const to =
     view.do !== undefined
       ? `, then ${describeDo(view.do)}`
-      : view.route === "this session"
+      : view.route === "this session" || view.route === "this program"
         ? ""
         : `, for ${view.route}`;
   return `${label}: ${when}${to}${by}`;

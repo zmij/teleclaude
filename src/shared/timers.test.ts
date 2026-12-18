@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   describeTimer,
   parseAt,
+  parseCodeTimerSpec,
   parseDelay,
   parseTimerAction,
   parseTimerDo,
   parseTimerRoute,
   parseTimerSetSpec,
   routeAsSendTarget,
+  setterLabel,
   TimerError,
 } from "./timers.js";
 
@@ -198,5 +200,31 @@ describe("action timers' actions", () => {
         do: { kind: "unpin", messageId: 7, chatId: -100 },
       }),
     ).toBe("tm-0123456789: at 2026-12-24T19:30:00Z, then unpin message 7 in chat -100");
+  });
+});
+
+describe("a program's timers", () => {
+  it("takes a session's fields and data, but no action", () => {
+    expect(parseCodeTimerSpec({ in: "1h", name: "x", data: { n: [1, 2] } })).toEqual({
+      spec: { in: "1h", name: "x" },
+      data: { n: [1, 2] },
+    });
+    expect(parseCodeTimerSpec({ cron: "0 9 * * *", route: "role:coder" })).toEqual({
+      spec: { cron: "0 9 * * *", route: { kind: "role", role: "coder" } },
+    });
+    expect(() => parseCodeTimerSpec({ in: "1h", do: { kind: "unpin", messageId: 1 } })).toThrow(
+      TimerError,
+    );
+    expect(() => parseCodeTimerSpec({ in: "1h", data: "x".repeat(16_384) })).toThrow(
+      /at most 16384 bytes/,
+    );
+    expect(() => parseCodeTimerSpec({ in: "1h", data: () => 1 })).toThrow(/a JSON value/);
+    expect(() => parseCodeTimerSpec("1h")).toThrow(TimerError);
+  });
+
+  it("names its setter as a command or a job", () => {
+    expect(setterLabel({ kind: "code", program: "command", name: "remind" })).toBe("/remind");
+    expect(setterLabel({ kind: "code", program: "job", name: "digest" })).toBe("job digest");
+    expect(setterLabel({ kind: "session", identity: "id", name: "poc" })).toBe("poc");
   });
 });

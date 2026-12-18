@@ -5592,12 +5592,18 @@ lines.on("line", async (line) => {
 
     const dueCall = `{ id: 1, call: "send", args: { text: "due " + inv.job.scheduled } }`;
 
-    async function restartWithJob(now: number, jobs = true, call = dueCall): Promise<void> {
+    async function restartWithJob(
+      now: number,
+      jobs = true,
+      call = dueCall,
+      program?: string,
+    ): Promise<void> {
       const jobDir = path.join(dir, "job");
       await mkdir(jobDir, { recursive: true });
       await writeFile(
         path.join(jobDir, "job.mjs"),
-        `process.stdin.once("data", (line) => {
+        program ??
+          `process.stdin.once("data", (line) => {
           const inv = JSON.parse(String(line));
           console.log(JSON.stringify(${call}));
           process.stdin.once("data", () => process.exit(0));
@@ -5693,6 +5699,67 @@ lines.on("line", async (line) => {
         fromBot: expect.stringContaining("hourly"),
         media: { kind: "sticker", emoji: "🐈" },
       });
+    });
+
+    /** A job that sets a timer (`timer`: its spec) when scheduled, and posts when it fires. */
+    const timerJob = (timer: string) => `
+      import { createInterface } from "node:readline";
+      const lines = createInterface({ input: process.stdin });
+      let inv;
+      let answer;
+      const call = (name, args) =>
+        new Promise((resolve) => {
+          answer = resolve;
+          console.log(JSON.stringify({ id: 1, call: name, args }));
+        });
+      lines.on("line", (line) => {
+        const message = JSON.parse(line);
+        if (inv === undefined) {
+          inv = message;
+          void start();
+        } else {
+          answer(message);
+        }
+      });
+      async function start() {
+        if (inv.kind === "job") {
+          const set = await call("timer", { op: "set", timer: ${timer} });
+          await call("send", { text: "set " + (set.ok ? set.result.timer.name : set.error) });
+        } else {
+          await call("send", { text: "timer " + inv.timer.name + " " + inv.timer.data.n + " " + inv.chat.id + " " + inv.thread });
+        }
+        process.exit(0);
+      }`;
+    const said = (prefix: string) =>
+      telegram.sent.filter((one) => one.text.startsWith(prefix)).map((one) => one.text);
+
+    it("runs a job again when a timer it set fires, with the data it kept", async () => {
+      await restartWithJob(
+        at,
+        true,
+        dueCall,
+        timerJob(`{ name: "soon", at: inv.job.scheduled, data: { n: 5 } }`),
+      );
+      await vi.waitFor(() => expect(said("timer ")).toHaveLength(1), { timeout: 10_000 });
+      expect(said("set ")).toEqual(["set soon"]);
+      expect(said("timer ")).toEqual([`timer soon 5 ${GROUP} 9`]);
+      expect(store.timers.count()).toBe(0);
+    });
+
+    it("drops a timer whose job is gone from the config, and tells the owner", async () => {
+      await restartWithJob(
+        at,
+        true,
+        dueCall,
+        timerJob(`{ name: "later", in: "1h", data: { n: 1 } }`),
+      );
+      await vi.waitFor(() => expect(said("set ")).toEqual(["set later"]), { timeout: 10_000 });
+      expect(store.timers.count()).toBe(1);
+      await restartWithJob(at + 2 * 3_600_000, false);
+      await vi.waitFor(() => expect(said("Timer later")).toHaveLength(1), { timeout: 10_000 });
+      expect(said("Timer later")[0]).toContain("job hourly is no longer a job in the config");
+      expect(telegram.sent.find((one) => one.text.startsWith("Timer later"))?.chatId).toBe(OWNER);
+      expect(store.timers.count()).toBe(0);
     });
 
     it("exits on idle as before when there are no jobs", async () => {
