@@ -3,11 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parseSchedule } from "../shared/schedule.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { TimerError } from "../shared/timers.js";
+import { JobClock, type TimerFire } from "./jobs.js";
 import { MessageStore } from "./store.js";
 import type { TimerRecord, TimerSetter } from "./timer-store.js";
-import { type TimerFire, Timers } from "./timers.js";
+import { Timers } from "./timers.js";
 
 const POC: TimerSetter = { kind: "session", identity: "id-poc", name: "poc" };
 const DESIGN: TimerSetter = { kind: "session", identity: "id-design", name: "design" };
@@ -25,14 +27,24 @@ describe("timers", () => {
   let sleeps: number[];
   let ids: number;
 
-  const timers = (): Timers =>
-    new Timers({
-      store: store.timers,
-      events: new Logger({ level: "debug", sinks: [] }, "timers"),
+  /**
+   * Timers on the jobs clock (no config jobs), as the switchboard has them:
+   * `start` and `stop` are the clock's.
+   */
+  const timers = (
+    fire: (timer: TimerRecord, fire: TimerFire) => void = (timer, fire) => {
+      fired.push({ timer, fire });
+    },
+  ): Timers & { start: () => void; stop: () => void } => {
+    const events = new Logger({ level: "debug", sinks: [] }, "jobs");
+    const clock = new JobClock({
+      jobs: new Map(),
+      run: async () => ({ ok: true }) as never,
+      runs: { lastRun: () => undefined, started: () => {} },
+      tellOwner: () => {},
+      events,
       now: () => now,
-      fire: (timer, fire) => {
-        fired.push({ timer, fire });
-      },
+      timers: { store: store.timers, fire },
       setTimer: (ms, callback) => {
         sleeps.push(ms);
         wake = callback;
@@ -42,8 +54,16 @@ describe("timers", () => {
           }
         };
       },
+    });
+    const kept = new Timers({
+      store: store.timers,
+      events,
+      now: () => now,
+      changed: () => clock.rescheduled(),
       newId: () => `tm-${String(++ids).padStart(10, "0")}`,
     });
+    return Object.assign(kept, { start: () => clock.start(), stop: () => clock.stop() });
+  };
 
   /** Moves the clock to `at` and wakes the timer it set, as the system timer would. */
   const advance = (at: number): void => {
@@ -161,23 +181,67 @@ describe("timers", () => {
   });
 
   it("keeps time after a delivery fails", () => {
-    const clock = new Timers({
-      store: store.timers,
-      events: new Logger({ level: "debug", sinks: [] }, "timers"),
-      now: () => now,
-      fire: () => {
-        throw new Error("no session");
-      },
-      setTimer: (_ms, callback) => {
-        wake = callback;
-        return () => {};
-      },
+    const clock = timers(() => {
+      throw new Error("no session");
     });
     clock.start();
     clock.set(POC, { cron: "* * * * *", timezone: "UTC" });
     advance(NOON);
     expect(clock.list()).toHaveLength(1);
     expect(wake).toBeDefined();
+  });
+
+  it("shares one clock with the config's jobs: each wakes it on time", async () => {
+    const runs: number[] = [];
+    const clock = new JobClock({
+      jobs: new Map([["minutely", { schedule: parseSchedule("* * * * *", "UTC") }]]),
+      run: async (_name, scheduled) => {
+        runs.push(scheduled);
+        return { ok: true } as never;
+      },
+      runs: { lastRun: () => undefined, started: () => {} },
+      tellOwner: () => {},
+      events: new Logger({ level: "debug", sinks: [] }, "jobs"),
+      now: () => now,
+      timers: {
+        store: store.timers,
+        fire: (timer, fire) => {
+          fired.push({ timer, fire });
+        },
+      },
+      setTimer: (ms, callback) => {
+        sleeps.push(ms);
+        wake = callback;
+        return () => {
+          if (wake === callback) {
+            wake = undefined;
+          }
+        };
+      },
+    });
+    const kept = new Timers({
+      store: store.timers,
+      events: new Logger({ level: "debug", sinks: [] }, "jobs"),
+      now: () => now,
+      changed: () => clock.rescheduled(),
+    });
+    now = NOON + 10_000;
+    clock.start();
+    // The next minute for the job.
+    expect(sleeps.at(-1)).toBe(50_000);
+    kept.set(POC, { in: "20s" });
+    // Sooner: the timer.
+    expect(sleeps.at(-1)).toBe(20_000);
+    advance(NOON + 30_000);
+    expect(fired).toHaveLength(1);
+    // The job's run of this minute, at start (docs/jobs.md), and no other yet.
+    expect(runs).toEqual([NOON]);
+    expect(sleeps.at(-1)).toBe(30_000);
+    // Its first run has ended.
+    await new Promise((resolve) => setImmediate(resolve));
+    advance(NOON + MINUTE);
+    expect(runs).toEqual([NOON, NOON + MINUTE]);
+    clock.stop();
   });
 
   it("upgrades a schema 61 store", () => {

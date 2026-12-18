@@ -238,6 +238,7 @@ import {
   HandOffs,
 } from "./hand-offs.js";
 import { ago } from "./health.js";
+import type { TimerFire } from "./jobs.js";
 import { clockText, readingOf, untilText } from "./limits.js";
 import {
   Multicasts,
@@ -269,7 +270,7 @@ import type { IdentityClaim, IdentityDetails, SessionEnd, StoredRoles } from "./
 import { type FormRunnerLink, linkKey, type QueryLink, SpawnQueries } from "./spawn-query.js";
 import type { SwitchboardTelemetry } from "./telemetry.js";
 import { setterKey, type TimerRecord, type TimerRoute, type TimerSetter } from "./timer-store.js";
-import { type TimerFire, type Timers, timerView } from "./timers.js";
+import { type Timers, timerView } from "./timers.js";
 import { Transfers } from "./transfers.js";
 import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
 import { workStartOf } from "./work-attribution.js";

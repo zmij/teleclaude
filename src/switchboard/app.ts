@@ -146,7 +146,7 @@ import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { type InlineApp, InlineService } from "./inline.js";
-import { JobClock } from "./jobs.js";
+import { JobClock, type TimerFire } from "./jobs.js";
 import { KeptBoard } from "./kept-board.js";
 import {
   applyManagedAction,
@@ -223,6 +223,7 @@ import {
   type TelegramPort,
 } from "./telegram.js";
 import { SwitchboardTelemetry } from "./telemetry.js";
+import type { TimerRecord } from "./timer-store.js";
 import { Timers, timerView } from "./timers.js";
 import { asTopicDelivery, matchTopic, TopicQueue } from "./topic-watch.js";
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
@@ -6086,6 +6087,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     runs: store.jobs,
     now,
     events: events.child("jobs"),
+    // Timers sessions set (docs/timers.md): the same clock fires them; the server delivers them.
+    ...(!bot.setupMode && {
+      timers: {
+        store: store.timers,
+        fire: (timer: TimerRecord, fire: TimerFire) => server.fireTimer(timer, fire),
+      },
+    }),
     tellOwner: (text) => {
       sendText(bot.ownerId, text, undefined, "switchboard").catch((error: unknown) => {
         log(`telling the owner about a job failed: ${(error as Error).message}`);
@@ -6101,15 +6109,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       });
     },
   });
-  jobClock.start();
-
-  // Timers sessions set (docs/timers.md): kept in the store, fired by the server. Started
-  // once the server is there to deliver them; none fire in setup mode.
+  // Timers sessions set, listed and cancelled (docs/timers.md); none in setup mode.
   const timers = new Timers({
     store: store.timers,
     now,
-    events: events.child("timers"),
-    fire: (timer, fire) => server.fireTimer(timer, fire),
+    events: events.child("jobs"),
+    changed: () => jobClock.rescheduled(),
   });
 
   const burst: ForwardBurst = { ...FORWARD_BURST, ...deps.forwardBurst };
@@ -6983,10 +6988,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   membership.backfill(store.groupsWithoutMembership()).catch((error: unknown) => {
     log(`learning group memberships failed: ${(error as Error).message}`);
   });
-  // What was due while the switchboard was down fires now, once each, marked late.
-  if (!bot.setupMode) {
-    timers.start();
-  }
+  // Started once the server is there to deliver timers: what came due while the switchboard
+  // was down fires now, once each, marked late.
+  jobClock.start();
   // Never blocks start-up: a missing environment installs in the background.
   transcription.start().catch((error: unknown) => {
     log(`transcription: ${(error as Error).message}`);
@@ -6998,7 +7002,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     async stop() {
       clearInterval(pruneTimer);
       jobClock.stop();
-      timers.stop();
       clearInterval(alertTimer);
       loopDelay.disable();
       for (const span of adminSpans.values()) {

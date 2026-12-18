@@ -6,6 +6,7 @@ import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shar
 import type { SessionEvent } from "../src/shared/protocol.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
 import type { TimerAction } from "../src/shared/timers.js";
+import { JobClock } from "../src/switchboard/jobs.js";
 import { type Messenger, SwitchboardServer } from "../src/switchboard/server.js";
 import { MessageStore } from "../src/switchboard/store.js";
 import { Timers } from "../src/switchboard/timers.js";
@@ -39,6 +40,7 @@ describe("switchboard IPC: timers", () => {
   let store: MessageStore;
   let server: SwitchboardServer;
   let timers: Timers;
+  let clock: JobClock;
   let now: number;
   let wake: (() => void) | undefined;
   const open: SwitchboardConnection[] = [];
@@ -99,11 +101,15 @@ describe("switchboard IPC: timers", () => {
     store = MessageStore.open(path.join(dir, "bot.sqlite"));
     now = NOON;
     wake = undefined;
-    timers = new Timers({
-      store: store.timers,
-      events: new Logger({ level: "debug", sinks: [] }, "timers"),
+    const events = new Logger({ level: "debug", sinks: [] }, "jobs");
+    clock = new JobClock({
+      jobs: new Map(),
+      run: async () => ({ ok: true }) as never,
+      runs: { lastRun: () => undefined, started: () => {} },
+      tellOwner: () => {},
+      events,
       now: () => now,
-      fire: (record, fire) => server.fireTimer(record, fire),
+      timers: { store: store.timers, fire: (record, fire) => server.fireTimer(record, fire) },
       setTimer: (_ms, callback) => {
         wake = callback;
         return () => {
@@ -112,6 +118,12 @@ describe("switchboard IPC: timers", () => {
           }
         };
       },
+    });
+    timers = new Timers({
+      store: store.timers,
+      events,
+      now: () => now,
+      changed: () => clock.rescheduled(),
     });
     server = new SwitchboardServer({
       messenger: new Quiet(),
@@ -124,11 +136,11 @@ describe("switchboard IPC: timers", () => {
       timers,
     });
     await server.listen(socketPath);
-    timers.start();
+    clock.start();
   });
 
   afterEach(async () => {
-    timers.stop();
+    clock.stop();
     for (const connection of open.splice(0)) {
       connection.close();
     }

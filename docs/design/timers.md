@@ -26,9 +26,17 @@ was set and last fired, and the rest as JSON (`spec`): who set it, when (`at`, o
 
 ## The clock
 
-`Timers` (`src/switchboard/timers.ts`) sleeps until the soonest `due`, at most an hour at a time,
-and on waking fires every timer due by then, the earliest first. Setting or cancelling a timer
-wakes it to sleep again for the new soonest.
+There is one clock, the scheduled jobs' (`JobClock`, `src/switchboard/jobs.ts`), and it has two
+sources: the config's `jobs:` (as before) and the timers in the store. With config jobs it wakes at
+each minute, as before; with timers it also wakes when the soonest is due (`next()` of the store,
+at most an hour ahead, to look again), and fires every timer due by then, the earliest first.
+`Timers` (`src/switchboard/timers.ts`) only sets, lists and cancels them in the store, and tells
+the clock (`rescheduled`) so it sleeps until the new soonest. The store's `due`, `next` and
+`remove` follow welcome's durable deletes (`welcome.ts`, `scheduleDelete`). A one-shot can't be a
+config job's minute match: it fires at its own time, to the second.
+
+"When it last fired" has one home per source: `job_runs` for config jobs (unchanged), the timer's
+own row (`due`, `fired_at`) for timers.
 
 Each fire is written to the store before it is delivered: a one-shot is removed, a recurring one
 advanced to its next minute (`nextDue` from the minute after now). A crash between the two loses
@@ -41,6 +49,8 @@ after they were due). The alternatives were firing nothing (a promise silently b
 missed occurrence (a burst of stale work); one late fire lets the session decide.
 
 The switchboard stays up while it keeps timers, as it does for jobs (its idle exit is skipped).
+The clock logs under its component, `jobs`: `timers.loaded` and `timer.fired` beside `job.*`, and
+`Timers` logs `timer.set` and `timer.cancelled` there too.
 
 ## Requests
 

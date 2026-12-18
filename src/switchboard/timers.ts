@@ -1,19 +1,9 @@
 /**
- * The timers sessions set (docs/timers.md, docs/design/timers.md): kept in
- * the store, so they outlive a session's restart and the switchboard's; the
- * clock sleeps until the soonest is due and fires it.
- *
- * - A one-shot fires once and is gone; a recurring one (cron) fires at each
- *   minute its schedule names, until cancelled.
- * - Missed while the switchboard was down (or the machine asleep): each
- *   timer fires once when it is back, marked late; a recurring one once, not
- *   once per missed minute, and then keeps its schedule from now.
- * - Each fire is written to the store before it is delivered: a crash in
- *   between loses that fire rather than repeating it.
- *
- * Its log records (component `timers`): `timers.loaded` at start, then
- * `timer.set`, `timer.cancelled` and `timer.fired`. They name the timer and
- * its setter, never its note.
+ * The timers sessions set (docs/timers.md, docs/design/timers.md): setting,
+ * listing and cancelling them in the store. The jobs clock (jobs.ts) fires
+ * them, beside the config's scheduled jobs; this tells it when what it keeps
+ * changed. Records under the clock's component (`jobs`): `timer.set` and
+ * `timer.cancelled`, naming the timer and its setter, never its note.
  */
 
 import { nextDue, parseSchedule } from "../shared/schedule.js";
@@ -34,37 +24,16 @@ import {
 } from "./timer-store.js";
 
 const MINUTE_MS = 60_000;
-/** A timer that fires this long after it was due or later is late. */
-export const LATE_MS = MINUTE_MS;
-/** The clock wakes at least this often, so a far timer or a changed clock is never missed. */
-const MAX_SLEEP_MS = 60 * MINUTE_MS;
-
-/** How a timer fired. */
-export interface TimerFire {
-  scheduledFor: number;
-  firedAt: number;
-  late: boolean;
-  /** A recurring timer: when it fires next (none: its schedule has no more). */
-  next?: number;
-}
 
 export interface TimersDeps {
   store: TimerStore;
-  /** Delivers a timer that fired; the store already has it advanced or removed. */
-  fire: (timer: TimerRecord, fire: TimerFire) => void | Promise<void>;
-  /** Where its records go: the switchboard's logger, component `timers`. */
+  /** Where its records go: the switchboard's logger, component `jobs`. */
   events: Logger;
+  /** Tells the clock the timers changed (jobs.ts `rescheduled`). */
+  changed?: () => void;
   now?: () => number;
-  /** Calls `wake` after `ms`; returns what cancels it. */
-  setTimer?: (ms: number, wake: () => void) => () => void;
   /** A new timer's id. */
   newId?: () => string;
-}
-
-function systemTimer(ms: number, wake: () => void): () => void {
-  const timer = setTimeout(wake, ms);
-  timer.unref();
-  return () => clearTimeout(timer);
 }
 
 function randomId(): string {
@@ -104,36 +73,10 @@ export function timerView(timer: TimerRecord): TimerView {
 export class Timers {
   readonly #deps: TimersDeps;
   readonly #now: () => number;
-  #cancel: (() => void) | undefined;
-  #started = false;
-  #stopped = false;
-  #waking = false;
 
   constructor(deps: TimersDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
-  }
-
-  /** Fires what is due (what was missed while down, once each, late), then keeps time. */
-  start(): void {
-    this.#started = true;
-    const timers = this.#deps.store.list();
-    const next = this.#deps.store.next();
-    this.#deps.events.info(
-      "timers.loaded",
-      timers.length === 0 ? "no timers" : `${timers.length} timer(s) kept`,
-      {
-        timers: timers.length,
-        ...(next !== undefined && { next_due: iso(next) }),
-      },
-    );
-    this.#wake();
-  }
-
-  stop(): void {
-    this.#stopped = true;
-    this.#cancel?.();
-    this.#cancel = undefined;
   }
 
   /** How many timers are kept. */
@@ -199,7 +142,7 @@ export class Timers {
       route: routeWords(route),
       ...(replaced !== undefined && { replaced: replaced.id }),
     });
-    this.#rearm();
+    this.#deps.changed?.();
     return { timer, ...(replaced !== undefined && { replaced }) };
   }
 
@@ -227,98 +170,8 @@ export class Timers {
         setter: timer.setter,
         by,
       });
-      this.#rearm();
+      this.#deps.changed?.();
     }
     return removed;
-  }
-
-  #rearm(): void {
-    if (!this.#started || this.#stopped || this.#waking) {
-      return;
-    }
-    this.#cancel?.();
-    this.#cancel = undefined;
-    this.#sleep();
-  }
-
-  #sleep(): void {
-    if (this.#stopped) {
-      return;
-    }
-    const next = this.#deps.store.next();
-    if (next === undefined) {
-      return;
-    }
-    const wait = Math.min(Math.max(next - this.#now(), 0), MAX_SLEEP_MS);
-    this.#cancel = (this.#deps.setTimer ?? systemTimer)(wait, () => {
-      this.#cancel = undefined;
-      this.#wake();
-    });
-  }
-
-  #wake(): void {
-    if (this.#stopped) {
-      return;
-    }
-    this.#waking = true;
-    try {
-      const now = this.#now();
-      for (const timer of this.#deps.store.due(now)) {
-        this.#fire(timer, now);
-      }
-    } catch (error) {
-      this.#deps.events.error("timers.failed", `firing timers failed: ${(error as Error).message}`);
-    } finally {
-      this.#waking = false;
-    }
-    this.#sleep();
-  }
-
-  #fire(timer: TimerRecord, now: number): void {
-    const { when } = timer.spec;
-    let next: number | undefined;
-    if ("cron" in when) {
-      // From the minute after this one: never twice in a minute, never each missed one.
-      const schedule = parseSchedule(when.cron, when.timezone);
-      next = nextDue(schedule, (Math.floor(now / MINUTE_MS) + 1) * MINUTE_MS);
-      if (next === undefined) {
-        this.#deps.store.remove(timer.id);
-      } else {
-        this.#deps.store.advance(timer.id, next, now);
-      }
-    } else {
-      this.#deps.store.remove(timer.id);
-    }
-    const late = now - timer.due >= LATE_MS;
-    this.#deps.events.info("timer.fired", `timer ${timer.id} fired${late ? ", late" : ""}`, {
-      timer: timer.id,
-      ...(timer.name !== undefined && { name: timer.name }),
-      setter: timer.setter,
-      scheduled: iso(timer.due),
-      ...(late && { late: true }),
-      ...(next !== undefined && { next_due: iso(next) }),
-    });
-    const fire: TimerFire = {
-      scheduledFor: timer.due,
-      firedAt: now,
-      late,
-      ...(next !== undefined && { next }),
-    };
-    try {
-      const done = this.#deps.fire(timer, fire);
-      if (done instanceof Promise) {
-        done.catch((error: unknown) => this.#failed(timer, error));
-      }
-    } catch (error) {
-      this.#failed(timer, error);
-    }
-  }
-
-  #failed(timer: TimerRecord, error: unknown): void {
-    this.#deps.events.warn(
-      "timer.failed",
-      `delivering timer ${timer.id} failed: ${(error as Error).message}`,
-      { timer: timer.id, setter: timer.setter },
-    );
   }
 }

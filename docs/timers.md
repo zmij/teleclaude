@@ -71,7 +71,7 @@ button to cancel it.
 
 ## The switchboard's log
 
-Component `timers`: `timers.loaded` at start (how many, and when the next is due), `timer.set`,
+Component `jobs`, the same clock as [scheduled jobs](jobs.md): `timers.loaded` at start (how many, and when the next is due), `timer.set`,
 `timer.cancelled` and `timer.fired` (with `late` when it was), each with the timer's id, name and
 setter, never its note. The `logs` tool shows them.
 
