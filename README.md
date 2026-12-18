@@ -102,6 +102,8 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
   [Commands handled by code](docs/commands.md).
 - **Scheduled jobs:** your programs, run by the clock, with no session and no tokens.
   [Scheduled jobs](docs/jobs.md).
+- **Timers:** one-shot and recurring timers sessions set, kept by the switchboard across
+  restarts. [Timers](docs/timers.md).
 - **Mini Apps:** small web apps a session publishes in one call, with storage and model routes.
   [Mini Apps](docs/apps.md).
 - **Widgets:** small HTML pages in messages that a session creates, updates and answers.

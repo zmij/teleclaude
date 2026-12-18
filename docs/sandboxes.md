@@ -84,7 +84,15 @@ roles are the profile's and the creator's `roles:`). What it does:
   Creators can't switch models (they have no `/model`).
 - **Permissions:** with `container: true`, sessions run with `bypassPermissions` (the container is
   the boundary; the harness refuses that as root, so the image runs as an ordinary user). Without
-  it, the harness's own sandbox is on, and permission prompts come to your DM with Allow and Deny.
+  it, they run in auto mode (`--permission-mode auto`) with the harness's own sandbox on (commands
+  stay in it): auto mode lets routine work through, such as edits in the session's folder, and
+  turns down what its classifier finds risky, which the session is told, with the reason, and goes
+  on without. What auto mode still leaves to a person comes to you: the runner takes the prompt
+  (`--permission-prompt-tool stdio`) and the switchboard asks you in the session's own topic of
+  your DM, with Allow and Deny, while the creator's DM shows that one waits. Only your press
+  decides; nothing the creator writes or presses does. A prompt you don't answer within the bot's
+  `permission-relay-timeout` is denied, so the session goes on instead of hanging. This needs no
+  `permission-relay` on the bot.
 - **Answers:** sessions answer with the teleclaude tools, in the creator's chat and the profile's
   chats; they have no terminal in your chat (but [before a creator connects](#before-a-creator-connects)).
 - **Apps:** `app_publish` works from a sandbox: the folder goes as contents (each file uploaded
@@ -113,6 +121,18 @@ profile; otherwise it is marked as moved, and your messages there no longer reac
 Requests that need you (escalations, permission prompts) still come to you, in the session's own
 topic in your DM: the switchboard makes one for them (again, if you deleted it), though your
 messages there no longer reach the session.
+
+## Linux hosts
+
+The harness's sandbox runs commands under bubblewrap, which needs an unprivileged user namespace.
+Ubuntu (23.10 and later) restricts those through AppArmor
+(`kernel.apparmor_restrict_unprivileged_userns=1`): bubblewrap can't start its nested namespace,
+and every command the session runs fails. The fix is the AppArmor profile for bubblewrap from
+Claude Code's [sandbox troubleshooting](https://code.claude.com/docs/en/sandbox-troubleshooting):
+a profile named `bwrap` for `/usr/bin/bwrap`, with `flags=(unconfined)` and `userns,`. Ubuntu's
+own `bwrap-userns-restrict` profile defines a profile of the same name, so move it out of
+`/etc/apparmor.d` first, then load the new one. Or run the profile's runner in a container
+(`container: true`).
 
 ## Health
 

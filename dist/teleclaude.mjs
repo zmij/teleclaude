@@ -11462,7 +11462,8 @@ var RESERVED_COMMANDS = [
   "budget_alert",
   "settings",
   "reload_config",
-  "restart_switchboard"
+  "restart_switchboard",
+  "timers"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -14774,6 +14775,10 @@ function failure(error) {
 }
 __name(failure, "failure");
 
+// src/shared/permission.ts
+var MAX_PREVIEW_LENGTH = 4e3;
+var MAX_WAIT_MS = 25e3;
+
 // src/shared/session-facts.ts
 var MAX_CAPABILITIES = 32;
 var CAPABILITY_NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
@@ -15079,6 +15084,9 @@ function parseSpawnControl(value) {
 }
 __name(parseSpawnControl, "parseSpawnControl");
 
+// src/shared/timers.ts
+var MAX_AHEAD_MS = 10 * 366 * 864e5;
+
 // src/shared/protocol.ts
 var LIMITS = {
   sessionId: 256,
@@ -15288,6 +15296,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.usersRequest !== void 0 && { usersRequest: message.usersRequest },
+        ...message.timer !== void 0 && { timer: message.timer },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },
@@ -27239,6 +27248,176 @@ __name(pipeBoth, "pipeBoth");
 
 // src/runner/sandbox.ts
 import path20 from "node:path";
+
+// src/runner/sandbox-permissions.ts
+var WAIT_STEP_MS = Math.min(2e4, MAX_WAIT_MS);
+var MAX_FAILURES = 3;
+var DENIALS = {
+  denied: "The owner denied this in Telegram.",
+  "timed-out": "The owner did not answer in time, so it was denied.",
+  closed: "The request to the owner was closed before an answer, so it was denied.",
+  unknown: "The switchboard forgot the request (it restarted), so it was denied.",
+  failed: "The owner could not be asked, so it was denied."
+};
+function permissionPreview(request) {
+  const input = request.input !== null && typeof request.input === "object" ? request.input : {};
+  const str = /* @__PURE__ */ __name((key) => typeof input[key] === "string" && input[key].trim() !== "" ? input[key] : void 0, "str");
+  let preview = str("command") ?? str("file_path") ?? str("notebook_path") ?? str("url") ?? str("path") ?? (() => {
+    try {
+      return Object.keys(input).length === 0 ? "" : JSON.stringify(input);
+    } catch {
+      return "";
+    }
+  })();
+  if (typeof request.blocked_path === "string" && request.blocked_path !== "") {
+    preview += `
+Outside the allowed folders: ${request.blocked_path}`;
+  }
+  return preview.length > MAX_PREVIEW_LENGTH ? `${preview.slice(0, MAX_PREVIEW_LENGTH - 1)}\u2026` : preview;
+}
+__name(permissionPreview, "permissionPreview");
+var SandboxPermissions = class {
+  static {
+    __name(this, "SandboxPermissions");
+  }
+  #deps;
+  /** By claude's request id. */
+  #pending = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Whether a request waits for the owner. */
+  get waiting() {
+    return this.#pending.size > 0;
+  }
+  /** A control request from claude's stdout. */
+  onControlRequest(record4) {
+    const requestId = record4.request_id;
+    const request = record4.request;
+    if (typeof requestId !== "string" || request === null || typeof request !== "object") {
+      this.#deps.log("a malformed control request from claude; ignored");
+      return;
+    }
+    const body = request;
+    if (body.subtype !== "can_use_tool") {
+      this.#deps.debug(`control request ${String(body.subtype)}: not handled`);
+      this.#deps.respond(controlError(requestId, "not handled by the teleclaude sandbox runner"));
+      return;
+    }
+    const tool = typeof body.tool_name === "string" ? body.tool_name.trim() : "";
+    if (body.tool_name === "AskUserQuestion") {
+      this.#deny(requestId, "Ask in the chat with the teleclaude tools, not with AskUserQuestion.");
+      return;
+    }
+    const session = this.#deps.session();
+    if (tool === "" || session === void 0) {
+      this.#deny(requestId, DENIALS.failed);
+      return;
+    }
+    const input = body.input !== null && typeof body.input === "object" ? body.input : {};
+    const controller = new AbortController();
+    const pending = { session, controller };
+    this.#pending.set(requestId, pending);
+    this.#deps.log(`a permission request for the owner (${tool})`);
+    void this.#relay(requestId, pending, tool.slice(0, 200), permissionPreview(body), input);
+  }
+  /** claude no longer needs an answer (the turn was interrupted). */
+  onCancel(requestId) {
+    const pending = this.#pending.get(requestId);
+    if (pending !== void 0) {
+      this.#giveUp(requestId, pending, "cancelled");
+    }
+  }
+  /** claude exited: nothing it asked can be answered any more. */
+  dropAll() {
+    for (const [requestId, pending] of [...this.#pending]) {
+      this.#giveUp(requestId, pending, "ended");
+    }
+  }
+  #giveUp(requestId, pending, reason) {
+    this.#pending.delete(requestId);
+    pending.givenUp = reason;
+    pending.controller.abort();
+    this.#close(pending, reason);
+  }
+  async #relay(requestId, pending, tool, preview, input) {
+    const signal = AbortSignal.any([this.#deps.signal, pending.controller.signal]);
+    const ask = /* @__PURE__ */ __name((action) => this.#deps.ask({ kind: "permission", session: pending.session, action }, signal), "ask");
+    let state;
+    try {
+      const asked = (await ask({ kind: "ask", tool, preview })).permission;
+      if (asked?.kind !== "asked") {
+        throw new Error(asked?.kind === "off" ? asked.reason : "the switchboard did not ask");
+      }
+      pending.relayId = asked.requestId;
+      if (pending.givenUp !== void 0) {
+        this.#close(pending, pending.givenUp);
+        return;
+      }
+      state = "pending";
+      let failures = 0;
+      while (state === "pending" && !signal.aborted) {
+        try {
+          const waited = (await ask({ kind: "wait", requestId: asked.requestId, waitMs: WAIT_STEP_MS })).permission;
+          state = waited?.kind === "state" ? waited.state : "unknown";
+          failures = 0;
+        } catch (error) {
+          if (signal.aborted) {
+            break;
+          }
+          failures += 1;
+          this.#deps.debug(`waiting on the owner failed: ${error.message}`);
+          if (failures >= MAX_FAILURES) {
+            state = "failed";
+          }
+        }
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        this.#deps.log(`asking the owner about a permission failed: ${error.message}`);
+      }
+      state = "failed";
+    }
+    if (pending.givenUp !== void 0) {
+      return;
+    }
+    this.#pending.delete(requestId);
+    if (state === "allowed") {
+      this.#deps.log("the owner allowed it");
+      this.#deps.respond(controlResponse(requestId, { behavior: "allow", updatedInput: input }));
+      return;
+    }
+    if (state === "pending") {
+      this.#close(pending, "ended");
+      state = "closed";
+    } else if (state === "failed") {
+      this.#close(pending, "ended");
+    }
+    this.#deps.log(`the permission request ended: ${state}`);
+    this.#deny(requestId, DENIALS[state]);
+  }
+  #deny(requestId, message) {
+    this.#deps.respond(controlResponse(requestId, { behavior: "deny", message }));
+  }
+  /** Closes the switchboard's request, when there is one; its outcome is then the switchboard's. */
+  #close(pending, reason) {
+    if (pending.relayId === void 0) {
+      return;
+    }
+    this.#deps.ask(
+      {
+        kind: "permission",
+        session: pending.session,
+        action: { kind: "close", requestId: pending.relayId, reason }
+      },
+      this.#deps.signal
+    ).catch((error) => {
+      this.#deps.debug(`closing a permission request failed: ${error.message}`);
+    });
+  }
+};
+
+// src/runner/sandbox.ts
 var RUNNER_SESSION = "sandbox-runner";
 var LINK_RETRY_MS = [1e3, 2e3, 5e3, 1e4, 3e4];
 var SANDBOX_DENIED_HARNESS_TOOLS = ["AskUserQuestion"];
@@ -27300,7 +27479,7 @@ function sandboxClaudeArgs(profile, pluginDir, addDirs = []) {
     ...profile.model !== void 0 ? ["--model", profile.model] : [],
     ...profile.container ? ["--permission-mode", "bypassPermissions"] : [
       "--permission-mode",
-      "default",
+      "auto",
       "--settings",
       JSON.stringify({ sandbox: { enabled: true, allowUnsandboxedCommands: false } })
     ],
@@ -27633,6 +27812,14 @@ var SandboxRunner = class {
       await this.#link.name(session, creator?.id, signal);
       slot.session = session;
     }, "name");
+    const permissions = profile.container ? void 0 : new SandboxPermissions({
+      ask: /* @__PURE__ */ __name((action, askSignal) => this.#link.ask(action, askSignal), "ask"),
+      respond: /* @__PURE__ */ __name((line) => write?.(line), "respond"),
+      session: /* @__PURE__ */ __name(() => slot.session, "session"),
+      log: log2,
+      debug: deps.debug,
+      signal
+    });
     const plan = profile.plan;
     const supervisorOptions = {
       claude: options.claude,
@@ -27676,6 +27863,7 @@ var SandboxRunner = class {
       },
       appendSystemPrompt: SANDBOX_PROMPT,
       configArgs: sandboxClaudeArgs(profile, options.pluginDir, at.addDirs),
+      ...permissions !== void 0 && { promptOnStdio: true },
       ...options.stopTimeoutMs !== void 0 && { stopTimeoutMs: options.stopTimeoutMs },
       signal,
       newSessionId: /* @__PURE__ */ __name(() => deps.newId(), "newSessionId"),
@@ -27702,6 +27890,10 @@ var SandboxRunner = class {
           write = writer;
           launches += 1;
         }, "started"),
+        exited: /* @__PURE__ */ __name(() => {
+          write = void 0;
+          permissions?.dropAll();
+        }, "exited"),
         session: /* @__PURE__ */ __name((session) => {
           if (session === expected) {
             return;
@@ -27713,6 +27905,14 @@ var SandboxRunner = class {
           );
         }, "session"),
         output: /* @__PURE__ */ __name((record4) => {
+          if (permissions !== void 0 && record4.type === "control_request") {
+            permissions.onControlRequest(record4);
+            return;
+          }
+          if (permissions !== void 0 && record4.type === "control_cancel_request" && typeof record4.request_id === "string") {
+            permissions.onCancel(record4.request_id);
+            return;
+          }
           const session = slot.session;
           if (record4.type === "result" && session !== void 0) {
             report({ kind: "report", session, turn: true });

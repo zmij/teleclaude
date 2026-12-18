@@ -174,6 +174,7 @@ The switchboard enforces every limit below on the link, per request.
 | History, contacts, topics      | only the profile's chats; contacts lists only that chat's members                                                                                                                    |
 | Download, transcribe           | only messages in those chats                                                                                                                                                         |
 | `session_send`                 | only to the front desk and the sandboxes its profile `talks-to` (its own profile's by default); to the owner only through escalation                                                 |
+| Timers                         | its own; routed only where `session_send` may go, checked again when one fires ([Timers](timers.md#rights))                                                                          |
 | Apps                           | publish, with `sandbox` isolation forced, access no wider than the profile's chats and creators; a quota of apps and size per profile                                                |
 | GitHub                         | tokens only for the profile's repositories (its shared ones and its creator's), as its roles' App (else the bot's default App), never another, never the bot's configured token      |
 | Spawn                          | none                                                                                                                                                                                 |
@@ -227,10 +228,12 @@ The built-in part says:
 
 ### Escalation and oversight
 
-- **Permission prompts.** If the profile keeps the harness's prompts on, they go to the owner
-  through [permission relay](../permission-relay.md), never to the creator; the creator's terminal
-  shows that one is waiting. Inside a container a
-  profile normally runs with prompts off, and escalation is the next point.
+- **Permission prompts.** Outside a container, a session runs in auto mode, and what auto mode
+  leaves to a person goes to the owner, never to the creator: the session's runner takes the
+  prompt on stdio and passes it over the sandbox link to the switchboard's
+  [permission relay](../permission-relay.md), which asks the owner in the session's own topic of
+  their DM; the creator's terminal shows that one is waiting. Only the owner's press decides.
+  Inside a container a profile runs with prompts off, and escalation is the next point.
 - **`escalate`** sends the owner a question from the sandbox, in their DM, with the creator and
   the context, and Allow/Deny or free-text answers. The answer goes back to the sandbox as the
   owner's instructions. A sandbox escalates when its instructions say to, and when a request needs
@@ -296,8 +299,8 @@ spawns, restarts and resumes one session per creator. Normally the runner runs i
   Plans of the creators' own are a [follow-up](#follow-ups).
 - **Permissions inside:** `bypassPermissions` is acceptable, since the container is the boundary.
   Without a container, the runner turns on the harness's own sandbox (bubblewrap on Linux,
-  Seatbelt on macOS), with writes only inside the creator's folder, and keeps permission prompts
-  on, relayed to the owner.
+  Seatbelt on macOS), with writes only inside the creator's folder, runs the session in auto
+  mode, and relays what auto mode still asks to the owner.
 
 ### Apps and pages
 
@@ -384,10 +387,22 @@ workspace: /workspace # a folder per creator under it
   other. The compose example has a service per creator.
 - **No terminal.** A sandbox runner takes no topic in the owner's DM (the runner's terminal
   requests stay refused); creators reach their sessions through their DMs, as in step 1. Its
-  sessions run with `TELECLAUDE_RUNNER=sandbox`, so the plugin relays their permission prompts to
-  the owner, and `AskUserQuestion` is disallowed.
-- **`container: true`** on the profile picks `bypassPermissions`; without it the harness's sandbox
-  is on (`sandbox.enabled`, no unsandboxed commands) with the working folder as its root.
+  sessions run with `TELECLAUDE_RUNNER=sandbox`, and `AskUserQuestion` is disallowed.
+- **Permission prompts** come to the runner: a session outside a container runs with
+  `--permission-prompt-tool stdio`, as the owner's runner sessions do (a headless harness without
+  a prompt tool denies every prompt at once, and the plugin's `PermissionRequest` relay hangs on
+  two opt-in switches and gives the prompt back to an app a headless session doesn't have). The
+  runner sends each `can_use_tool` request over the link (`sandbox-runner` `permission`: `ask`,
+  `wait`, `close`), for a session it named and that is attached; the switchboard puts it to the
+  owner through the permission relay whether or not the bot has `permission-relay` on, in the
+  session's topic of the owner's DM, the creator's DM showing it waiting. The runner answers claude
+  with the owner's Allow or Deny; a timeout, a closed or forgotten request, or a link it can't
+  reach is a denial with its reason. A cancelled request is closed. The plugin's relay stands
+  aside for these sessions, so one place asks. The link can't answer a request: only the owner's
+  press on its buttons does.
+- **`container: true`** on the profile picks `bypassPermissions`; without it auto mode
+  (`--permission-mode auto`), with the harness's sandbox on (`sandbox.enabled`, no unsandboxed
+  commands) and the working folder as its root.
 - **Models:** `models` needs `model`. The runner starts sessions with `--model` and stops one whose
   init reports a model `models` refuses; creators have no `/model`. The plan's token is in the
   container, so this binds the runner, not a hostile program beside it.

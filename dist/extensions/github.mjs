@@ -10727,7 +10727,8 @@ var RESERVED_COMMANDS = [
   "budget_alert",
   "settings",
   "reload_config",
-  "restart_switchboard"
+  "restart_switchboard",
+  "timers"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);

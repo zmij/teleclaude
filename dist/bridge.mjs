@@ -9969,7 +9969,8 @@ var RESERVED_COMMANDS = [
   "budget_alert",
   "settings",
   "reload_config",
-  "restart_switchboard"
+  "restart_switchboard",
+  "timers"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -13531,6 +13532,9 @@ function latest(values2) {
 }
 __name(latest, "latest");
 
+// src/shared/timers.ts
+var MAX_AHEAD_MS = 10 * 366 * 864e5;
+
 // src/shared/protocol.ts
 var LIMITS = {
   sessionId: 256,
@@ -13739,6 +13743,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.usersRequest !== void 0 && { usersRequest: message.usersRequest },
+        ...message.timer !== void 0 && { timer: message.timer },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },

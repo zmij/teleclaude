@@ -64,9 +64,14 @@ login (on Linux also at boot, with lingering on).
 
 ## What a job may do
 
-`send`, `edit`, `react`, `media`, `delete`, `history`, `stickers`, `chatAction`, `storage` and
-`log`, as a command does ([the SDK](commands.md)), in the job's own chat, and
+`send`, `edit`, `react`, `media`, `delete`, `history`, `stickers`, `chatAction`, `storage`,
+`log` and `timers`, as a command does ([the SDK](commands.md)), in the job's own chat, and
 `tc.owner.send` to you. `tc.invocation.job` has its `name` and `scheduled`, the minute it was due.
+
+A job can set [timers](timers.md#timers-in-code) of its own (`tc.timers.set`), for work that comes
+at a time its schedule doesn't name: a follow-up an hour after this run, say. When one fires, the
+job's program runs again with kind `timer` (`tc.invocation.timer`, with the data it kept), with the
+same rights as a scheduled run.
 
 No person started the run, so it has no buttons (but links can go in the text), prompts,
 dialogues or ephemeral messages. It can't push to a model yet, nor restart the switchboard.
@@ -82,7 +87,9 @@ dialogues or ephemeral messages. It can't push to a model yet, nor restart the s
   (`jobs.loaded`, and `job.scheduled` for each, with its schedule, time zone, chat and the next
   minute it is due), and has each run: `job.started`, then `job.finished` or `job.failed` with
   its duration, or `job.skipped` when its last run still goes or this minute's run had started
-  before a restart. The `logs` tool shows them; they never carry what the program sends.
+  before a restart. The `logs` tool shows them; they never carry what the program sends. The same
+  clock fires the [timers](timers.md) sessions and programs set: their records (`timer.*`) are
+  here too.
 
 ## Example: a random sticker every hour
 

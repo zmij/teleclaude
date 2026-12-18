@@ -98,7 +98,7 @@ of standard error go to the switchboard's log when a run fails.
 - `kind`: `command`, or `button` when someone pressed a button a run of this command sent, or
   `inline` / `inline-chosen` (see [Answering inline](#answering-inline)), or `pick` (see
   [Choosing a role's holder](#choosing-a-roles-holder)), or `dialog-message` / `dialog-end` (see
-  [Dialogues](#dialogues));
+  [Dialogues](#dialogues)), or `timer` (see [Timers](#timers));
 - `command`, and `args` (the text after the command);
 - `chat` (`id`, `type`, `title`; absent for inline runs), `thread`, `message` (the command's message, or the message
   under which the button was pressed), `ephemeral`, `replyTo` (the message the command replied to);
@@ -110,6 +110,7 @@ of standard error go to the switchboard's log when a run fails.
   the end run also its `reason`; see [Dialogues](#dialogues);
 - `inline`, for inline runs: `query` (after the keyword), `offset` and `chatType` (kind
   `inline`), `result` and `inlineMessageId` (kind `inline-chosen`);
+- `timer`, for a timer run: the timer that fired (see [Timers](#timers));
 - `stateDir`: a folder of the command's own (mode 0700) for files such as caches. It is also in
   `TELECLAUDE_STATE_DIR`, and the command's name in `TELECLAUDE_COMMAND`.
 
@@ -147,6 +148,7 @@ Everything a run does stays in the chat (and thread) it was run in.
   report an error (see below).
 - `dialog.start({state, timeout})`, `dialog.set(state)`, `dialog.end()`: see
   [Dialogues](#dialogues).
+- `timers.set/list/cancel`: the command's timers, see [Timers](#timers).
 - `log(text)`: a line in the switchboard's log (event `commands.log`, up to 2000 characters), which
   the owner reads with `/teleclaude logs`; it is not sent to Telegram. To tell the owner there,
   use `owner.send`.
@@ -396,6 +398,29 @@ if (restart.length > 0) {
 }
 ```
 
+### Timers
+
+`tc.timers.set({name, at | in | cron, timezone, note, route, data})` keeps a timer in the
+switchboard's store; when it fires, the command runs again with kind `timer`, as the owner, with no
+person behind it, in the chat (and topic) of the run that set it. `tc.invocation.timer` has its
+`id`, `name`, `note`, `data` (any JSON up to 16 KiB the run kept with it), `scheduled`, `fired`,
+`late` and `recurring`. A timer run may make the calls a [job](jobs.md#what-a-job-may-do) may: no
+buttons, prompts or dialogues. `tc.timers.list()` and `tc.timers.cancel({id} or {name})` see the
+command's own timers only. A `route` hands the timer to a session or role instead, as a timer
+message. Each answers `{summary, timer, replaced, cancelled, timers}`. Not for inline or pick runs.
+[Timers](timers.md#timers-in-code) has the rest.
+
+```js
+await run({
+  command: async (tc) => {
+    await tc.timers.set({ name: "close", in: "30m", data: { message: tc.invocation.message } });
+  },
+  timer: async (tc) => {
+    await tc.edit(tc.invocation.timer.data.message, { removeButtons: true });
+  },
+});
+```
+
 ## Choosing a role's holder
 
 A [role](configuration.md#roles) with `dispatch: pick` and `pick: { route: deterministic }` names
@@ -613,7 +638,8 @@ can be written in any language:
    Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `storage`, `history`, `stickers`,
    `chatAction` (`{action, durationMs}` or `{stop: true}`), `log`, `inline`
    (`{op: "answer", results, cacheTime, nextOffset}`), `pick` (`{holder}`, pick runs only) and
-   `dialog` (`{op: "start", state, timeout}`, `{op: "set", state}` or `{op: "end"}`), `restart`
+   `dialog` (`{op: "start", state, timeout}`, `{op: "set", state}` or `{op: "end"}`), `timer`
+   (`{op: "set", timer}`, `{op: "list"}`, `{op: "cancel", id | name}`), `restart`
    and `reloadConfig` (owner's runs only);
    `owner.send` is `send` with
    `to: "owner"`. Their arguments are the SDK's, with the message id as `message` (`messages` for

@@ -118,6 +118,11 @@ function connect(input = process.stdin, output = process.stdout) {
         await call("restart", options);
       }, "restart"),
       reloadConfig: /* @__PURE__ */ __name(() => call("reloadConfig"), "reloadConfig"),
+      timers: {
+        set: /* @__PURE__ */ __name((timer) => call("timer", { op: "set", timer }), "set"),
+        list: /* @__PURE__ */ __name(() => call("timer", { op: "list" }), "list"),
+        cancel: /* @__PURE__ */ __name((timer) => call("timer", { op: "cancel", ...timer }), "cancel")
+      },
       call,
       close: /* @__PURE__ */ __name(() => {
         closed = true;
@@ -140,7 +145,8 @@ var HANDLER_OF = {
   "dialog-message": "dialogMessage",
   "dialog-end": "dialogEnd",
   restarted: "restarted",
-  job: "job"
+  job: "job",
+  timer: "timer"
 };
 async function dispatch(client, handler) {
   if (typeof handler === "function") {

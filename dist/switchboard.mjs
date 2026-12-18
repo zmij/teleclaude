@@ -16343,13 +16343,13 @@ var require_payload = __commonJS({
     }
     __name(createFormDataPayload, "createFormDataPayload");
     function createBoundary() {
-      return "----------" + randomId(32);
+      return "----------" + randomId2(32);
     }
     __name(createBoundary, "createBoundary");
-    function randomId(length = 16) {
+    function randomId2(length = 16) {
       return Array.from(Array(length)).map(() => Math.random().toString(36)[2] || 0).join("");
     }
-    __name(randomId, "randomId");
+    __name(randomId2, "randomId");
     var enc = new TextEncoder();
     async function* payloadToMultipartItr(payload, boundary) {
       const files = collectFiles(payload);
@@ -16385,7 +16385,7 @@ var require_payload = __commonJS({
         if (Array.isArray(v))
           return v.flatMap((p) => collectFiles(p));
         else if (v instanceof types_js_1.InputFile) {
-          const id = randomId();
+          const id = randomId2();
           Object.assign(v, { toJSON: /* @__PURE__ */ __name(() => `attach://${id}`, "toJSON") });
           const origin = k === "media" && "type" in value && typeof value.type === "string" ? value.type : k;
           return { id, origin, file: v };
@@ -26788,7 +26788,8 @@ var WIRE_CALLS = [
   "pick",
   "dialog",
   "restart",
-  "reloadConfig"
+  "reloadConfig",
+  "timer"
 ];
 var PUSH_TARGETS = ["triage", "delegate", "agent"];
 var CODE_BUTTON_PREFIX = "cmd:";
@@ -29749,7 +29750,8 @@ var RESERVED_COMMANDS = [
   "budget_alert",
   "settings",
   "reload_config",
-  "restart_switchboard"
+  "restart_switchboard",
+  "timers"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -35268,6 +35270,405 @@ function setUrl(name) {
 }
 __name(setUrl, "setUrl");
 
+// src/shared/timers.ts
+var TimerError = class extends Error {
+  static {
+    __name(this, "TimerError");
+  }
+};
+var MAX_TIMER_NAME = 64;
+var MAX_TIMER_NOTE = 4e3;
+var MAX_TIMER_TEXT = 4096;
+function setterLabel(setter) {
+  if (setter.kind === "session") {
+    return setter.name;
+  }
+  return setter.program === "command" ? `/${setter.name}` : `job ${setter.name}`;
+}
+__name(setterLabel, "setterLabel");
+var MAX_TIMER_DATA = 16384;
+var UNITS = {
+  s: 1e3,
+  m: 6e4,
+  h: 36e5,
+  d: 864e5,
+  w: 6048e5
+};
+var MAX_AHEAD_MS = 10 * 366 * 864e5;
+function parseDelay(text8) {
+  const compact = text8.trim().toLowerCase().replaceAll(" ", "");
+  if (!/^(\d{1,9}[smhdw])+$/.test(compact)) {
+    throw new TimerError(
+      `"${text8}" is not a delay: a number and a unit (s, m, h, d, w), such as 90s, 30m, 2h, 1d or 1h30m`
+    );
+  }
+  let total = 0;
+  for (const [, amount, unit] of compact.matchAll(/(\d+)([smhdw])/g)) {
+    total += Number(amount) * UNITS[unit];
+  }
+  if (total <= 0) {
+    throw new TimerError(`"${text8}" is no delay at all`);
+  }
+  if (total > MAX_AHEAD_MS) {
+    throw new TimerError(`"${text8}" is more than ten years ahead`);
+  }
+  return total;
+}
+__name(parseDelay, "parseDelay");
+var ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?(Z|[+-]\d{2}:?\d{2})?$/i;
+function zoneOffset(timezone, at) {
+  const parts = new Map(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric"
+    }).formatToParts(at).map((part2) => [part2.type, Number(part2.value)])
+  );
+  const wall = Date.UTC(
+    parts.get("year"),
+    parts.get("month") - 1,
+    parts.get("day"),
+    parts.get("hour"),
+    parts.get("minute"),
+    parts.get("second")
+  );
+  return wall - Math.floor(at / 1e3) * 1e3;
+}
+__name(zoneOffset, "zoneOffset");
+function parseAt(text8, timezone) {
+  const match = ISO_TIME.exec(text8.trim());
+  if (match === null) {
+    throw new TimerError(
+      `"${text8}" is not an ISO 8601 time such as 2026-12-24T20:30, 2026-12-24T20:30:00+01:00 or 2026-12-24T19:30Z`
+    );
+  }
+  const [, year, month, day, hour, minute, second, fraction, offset] = match;
+  const fields = [
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour),
+    Number(minute),
+    Number(second ?? 0),
+    Number((fraction ?? "0").padEnd(3, "0"))
+  ];
+  const utc = Date.UTC(...fields);
+  const check = new Date(utc);
+  if (check.getUTCMonth() !== fields[1] || check.getUTCDate() !== fields[2] || fields[3] > 23 || fields[4] > 59 || fields[5] > 59) {
+    throw new TimerError(`"${text8}" names a time that doesn't exist`);
+  }
+  if (offset !== void 0) {
+    if (offset.toUpperCase() === "Z") {
+      return utc;
+    }
+    const sign = offset.startsWith("-") ? -1 : 1;
+    const digits = offset.slice(1).replace(":", "");
+    const minutes2 = Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2));
+    return utc - sign * minutes2 * 6e4;
+  }
+  if (timezone === void 0) {
+    return new Date(...fields).getTime();
+  }
+  const first = utc - zoneOffset(timezone, utc);
+  return utc - zoneOffset(timezone, first);
+}
+__name(parseAt, "parseAt");
+function checkTimezone(timezone) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+  } catch {
+    throw new TimerError(`"${timezone}" is not a time zone such as Europe/Paris or UTC`);
+  }
+}
+__name(checkTimezone, "checkTimezone");
+function parseTimerRoute(value) {
+  if (value === void 0 || value === null) {
+    return { kind: "self" };
+  }
+  if (typeof value === "object" && !Array.isArray(value)) {
+    const record3 = value;
+    if (record3.kind === "self") {
+      return { kind: "self" };
+    }
+    if (record3.kind === "role" && typeof record3.role === "string") {
+      return parseTimerRoute(`role:${record3.role}`);
+    }
+    if (record3.kind === "session" && typeof record3.to === "string") {
+      return parseTimerRoute(record3.to);
+    }
+  }
+  if (typeof value !== "string" || value.length > 128) {
+    throw new TimerError(
+      "route names a session (its identity or name), a role (role:<name>), front-desk or self"
+    );
+  }
+  const wanted = value.trim();
+  if (wanted === "" || wanted.toLowerCase() === "self") {
+    return { kind: "self" };
+  }
+  if (wanted.toLowerCase() === FRONT_DESK_ROLE) {
+    return { kind: "role", role: FRONT_DESK_ROLE };
+  }
+  const role = /^role:(.*)$/i.exec(wanted);
+  if (role === null) {
+    return { kind: "session", to: wanted };
+  }
+  const name = (role[1] ?? "").trim().toLowerCase();
+  if (name.includes(",")) {
+    throw new TimerError("a timer's route names one role (role:coder)");
+  }
+  if (name === GENERIC_ROLE || !ROLE_NAME.test(name)) {
+    throw new TimerError(`${JSON.stringify(name)} is not a role's name`);
+  }
+  return { kind: "role", role: name };
+}
+__name(parseTimerRoute, "parseTimerRoute");
+function optionalText(record3, key, max) {
+  const value = record3[key];
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "string" || value.length > max) {
+    throw new TimerError(`${key} must be text of at most ${max} characters`);
+  }
+  return value;
+}
+__name(optionalText, "optionalText");
+var SET_FIELDS = /* @__PURE__ */ new Set([
+  "name",
+  "note",
+  "at",
+  "in",
+  "cron",
+  "timezone",
+  "route",
+  "do"
+]);
+function integerOf(record3, key) {
+  const value = record3[key];
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    throw new TimerError(`${key} must be an integer`);
+  }
+  return value;
+}
+__name(integerOf, "integerOf");
+function parseTimerDo(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TimerError("do is an object: {kind: close-poll|send|unpin, ...}");
+  }
+  const record3 = value;
+  const kind = typeof record3.kind === "string" ? record3.kind.replaceAll("_", "-") : void 0;
+  const fields = {
+    "close-poll": ["kind", "pollId"],
+    send: ["kind", "text", "chatId", "threadId", "silent"],
+    unpin: ["kind", "messageId", "chatId"]
+  };
+  const allowed = kind === void 0 ? void 0 : fields[kind];
+  if (allowed === void 0) {
+    throw new TimerError("do's kind must be close-poll, send or unpin");
+  }
+  for (const key of Object.keys(record3)) {
+    if (!allowed.includes(key)) {
+      throw new TimerError(`do ${kind} has no field ${JSON.stringify(key)}`);
+    }
+  }
+  const chatId2 = integerOf(record3, "chatId");
+  const chat = chatId2 === void 0 ? {} : { chatId: chatId2 };
+  switch (kind) {
+    case "close-poll": {
+      const pollId = optionalText(record3, "pollId", 128)?.trim();
+      if (pollId === void 0 || pollId === "") {
+        throw new TimerError("do close-poll names the poll (pollId)");
+      }
+      return { kind, pollId };
+    }
+    case "send": {
+      const text8 = optionalText(record3, "text", MAX_TIMER_TEXT);
+      if (text8 === void 0 || text8.trim() === "") {
+        throw new TimerError("do send needs the text to send");
+      }
+      const threadId = integerOf(record3, "threadId");
+      if (record3.silent !== void 0 && typeof record3.silent !== "boolean") {
+        throw new TimerError("silent must be true or false");
+      }
+      return {
+        kind,
+        text: text8,
+        ...chat,
+        ...threadId !== void 0 && { threadId },
+        ...record3.silent === true && { silent: true }
+      };
+    }
+    default: {
+      const messageId = integerOf(record3, "messageId");
+      if (messageId === void 0 || messageId <= 0) {
+        throw new TimerError("do unpin names the message (messageId)");
+      }
+      return { kind: "unpin", messageId, ...chat };
+    }
+  }
+}
+__name(parseTimerDo, "parseTimerDo");
+function describeDo(action) {
+  switch (action.kind) {
+    case "close-poll":
+      return `close poll ${action.pollId}`;
+    case "send":
+      return `send a message to chat ${action.chatId ?? "(default)"}${action.threadId === void 0 ? "" : `, topic ${action.threadId}`}`;
+    default:
+      return `unpin message ${action.messageId} in chat ${action.chatId ?? "(default)"}`;
+  }
+}
+__name(describeDo, "describeDo");
+function parseTimerSetSpec(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TimerError("a timer to set is an object: {at|in|cron, name, note, route}");
+  }
+  const record3 = value;
+  for (const key of Object.keys(record3)) {
+    if (!SET_FIELDS.has(key)) {
+      throw new TimerError(`a timer has no field ${JSON.stringify(key)}`);
+    }
+  }
+  const name = optionalText(record3, "name", MAX_TIMER_NAME)?.trim();
+  if (name !== void 0 && (name === "" || /[\p{Cc}]/u.test(name))) {
+    throw new TimerError("a timer's name is one line of text");
+  }
+  const note2 = optionalText(record3, "note", MAX_TIMER_NOTE);
+  const at = optionalText(record3, "at", 64)?.trim();
+  const delay2 = optionalText(record3, "in", 64)?.trim();
+  const cron = optionalText(record3, "cron", 200)?.trim();
+  const timezone = optionalText(record3, "timezone", 64)?.trim();
+  const given = [at, delay2, cron].filter((item) => item !== void 0 && item !== "");
+  if (given.length !== 1) {
+    throw new TimerError(
+      "say when, in one way: at (an ISO time), in (a delay such as 30m) or cron (a recurring schedule)"
+    );
+  }
+  if (timezone !== void 0 && timezone !== "") {
+    checkTimezone(timezone);
+  }
+  const zone = timezone === "" ? void 0 : timezone;
+  if (at !== void 0 && at !== "") {
+    parseAt(at, zone);
+  }
+  if (delay2 !== void 0 && delay2 !== "") {
+    parseDelay(delay2);
+  }
+  if (cron !== void 0 && cron !== "") {
+    try {
+      const schedule = parseSchedule(cron, zone);
+      if (nextDue(schedule, Date.now()) === void 0) {
+        throw new TimerError(`"${cron}" never comes`);
+      }
+    } catch (error2) {
+      if (error2 instanceof ScheduleError) {
+        throw new TimerError(error2.message);
+      }
+      throw error2;
+    }
+  }
+  const route2 = parseTimerRoute(record3.route);
+  const action = record3.do === void 0 || record3.do === null ? void 0 : parseTimerDo(record3.do);
+  if (action !== void 0 && route2.kind !== "self") {
+    throw new TimerError("an action timer is done by the switchboard itself: it takes no route");
+  }
+  return {
+    ...name !== void 0 && { name },
+    ...note2 !== void 0 && note2 !== "" && { note: note2 },
+    ...at !== void 0 && at !== "" && { at },
+    ...delay2 !== void 0 && delay2 !== "" && { in: delay2 },
+    ...cron !== void 0 && cron !== "" && { cron },
+    ...zone !== void 0 && { timezone: zone },
+    ...route2.kind !== "self" && { route: route2 },
+    ...action !== void 0 && { do: action }
+  };
+}
+__name(parseTimerSetSpec, "parseTimerSetSpec");
+function routeAsSendTarget(route2) {
+  return route2.kind === "role" ? { roles: [route2.role] } : route2.to;
+}
+__name(routeAsSendTarget, "routeAsSendTarget");
+function parseCodeTimerSpec(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TimerError("a timer to set is an object: {at|in|cron, name, note, route, data}");
+  }
+  const { data, ...rest } = value;
+  if (rest.do !== void 0) {
+    throw new TimerError(
+      "a program's timer takes no action (do): the program does its work when the timer runs it again"
+    );
+  }
+  const spec = parseTimerSetSpec(rest);
+  if (data === void 0) {
+    return { spec };
+  }
+  let json2;
+  try {
+    json2 = JSON.stringify(data);
+  } catch {
+    json2 = void 0;
+  }
+  if (json2 === void 0) {
+    throw new TimerError("data must be a JSON value");
+  }
+  if (Buffer.byteLength(json2) > MAX_TIMER_DATA) {
+    throw new TimerError(`data must be at most ${MAX_TIMER_DATA} bytes as JSON`);
+  }
+  return { spec, data: JSON.parse(json2) };
+}
+__name(parseCodeTimerSpec, "parseCodeTimerSpec");
+function parseTimerAction(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TimerError("action must be an object with kind set, list or cancel");
+  }
+  const record3 = value;
+  switch (record3.kind) {
+    case "set":
+      return { kind: "set", spec: parseTimerSetSpec(record3.spec) };
+    case "list":
+      if (record3.all !== void 0 && typeof record3.all !== "boolean") {
+        throw new TimerError("all must be true or false");
+      }
+      return { kind: "list", ...record3.all === true && { all: true } };
+    case "cancel": {
+      const id = optionalText(record3, "id", 64)?.trim();
+      const name = optionalText(record3, "name", MAX_TIMER_NAME)?.trim();
+      if ((id === void 0 || id === "") === (name === void 0 || name === "")) {
+        throw new TimerError("name the timer to cancel: its id or its name, one of them");
+      }
+      return {
+        kind: "cancel",
+        ...id !== void 0 && id !== "" && { id },
+        ...name !== void 0 && name !== "" && { name }
+      };
+    }
+    default:
+      throw new TimerError("action's kind must be set, list or cancel");
+  }
+}
+__name(parseTimerAction, "parseTimerAction");
+function timerTime(at) {
+  return new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+__name(timerTime, "timerTime");
+function describeTimer(view, options = {}) {
+  const label = view.name === void 0 ? view.id : `${view.name} (${view.id})`;
+  const when3 = view.cron === void 0 ? `at ${timerTime(view.next)}` : `every "${view.cron}"${view.timezone === void 0 ? "" : ` ${view.timezone}`}, next ${timerTime(view.next)}`;
+  const by = options.setter === true ? `, set by ${setterLabel(view.setBy)}` : "";
+  const to = view.do !== void 0 ? `, then ${describeDo(view.do)}` : view.route === "this session" || view.route === "this program" ? "" : `, for ${view.route}`;
+  return `${label}: ${when3}${to}${by}`;
+}
+__name(describeTimer, "describeTimer");
+
 // src/shared/user-requests.ts
 var MAX_USERS_QUANTITY = 10;
 var MAX_USERS_REQUEST_TEXT = 4096;
@@ -35279,7 +35680,7 @@ var UsersRequestError = class extends Error {
   name = "UsersRequestError";
 };
 var KEYS2 = /* @__PURE__ */ new Set(["text", "button", "quantity", "bots", "premium", "name", "username"]);
-function optionalText(record3, key, max) {
+function optionalText2(record3, key, max) {
   const value = record3[key];
   if (value === void 0) {
     return void 0;
@@ -35292,7 +35693,7 @@ function optionalText(record3, key, max) {
   }
   return value;
 }
-__name(optionalText, "optionalText");
+__name(optionalText2, "optionalText");
 function optionalFlag(record3, key) {
   const value = record3[key];
   if (value !== void 0 && typeof value !== "boolean") {
@@ -35313,8 +35714,8 @@ function parseUsersRequestSpec(value) {
   if (unknown.length > 0) {
     throw new UsersRequestError(`unknown field ${unknown.join(", ")}`);
   }
-  const text8 = optionalText(record3, "text", MAX_USERS_REQUEST_TEXT);
-  const button = optionalText(record3, "button", MAX_USERS_BUTTON_TEXT);
+  const text8 = optionalText2(record3, "text", MAX_USERS_REQUEST_TEXT);
+  const button = optionalText2(record3, "button", MAX_USERS_BUTTON_TEXT);
   const quantity = record3.quantity;
   if (quantity !== void 0 && (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_USERS_QUANTITY)) {
     throw new UsersRequestError(`quantity must be a whole number from 1 to ${MAX_USERS_QUANTITY}`);
@@ -36749,6 +37150,15 @@ function parseRequestKind(record3) {
         throw error2;
       }
     }
+    case "timer":
+      try {
+        return { id, type, sessionId, action: parseTimerAction(record3.action) };
+      } catch (error2) {
+        if (error2 instanceof TimerError) {
+          throw new ProtocolError(error2.message);
+        }
+        throw error2;
+      }
     case "sandbox-runner":
       return { id, type, sessionId, action: parseSandboxRunnerAction(record3.action) };
     case "permission": {
@@ -37405,9 +37815,22 @@ function parseSandboxRunnerAction(value) {
         session: field(record3, "session", LIMITS.sessionId),
         model: parseModelName(record3.model)
       };
+    case "permission":
+      try {
+        return {
+          kind: "permission",
+          session: field(record3, "session", LIMITS.sessionId),
+          action: parsePermissionAction(record3.action)
+        };
+      } catch (error2) {
+        if (error2 instanceof PermissionActionError) {
+          throw new ProtocolError(error2.message);
+        }
+        throw error2;
+      }
     default:
       throw new ProtocolError(
-        "action.kind must be claim, session, credentials, token, report or model-refused"
+        "action.kind must be claim, session, credentials, token, report, model-refused or permission"
       );
   }
 }
@@ -37675,6 +38098,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.usersRequest !== void 0 && { usersRequest: message.usersRequest },
+        ...message.timer !== void 0 && { timer: message.timer },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },
@@ -39461,6 +39885,10 @@ var BOT_COMMANDS = {
   // Not /restart: a session's or a project's command may well be called that.
   restart_switchboard: {
     description: "Restart the bot's switchboard; I say so here once it is back",
+    ownerOnly: true
+  },
+  timers: {
+    description: "Every timer sessions set, with a button to cancel each",
     ownerOnly: true
   }
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
@@ -45935,12 +46363,24 @@ var JOB_RUN_CALLS = [
   "history",
   "stickers",
   "chatAction",
-  "log"
+  "log",
+  "timer"
 ];
 function jobRunName(job) {
   return `job-${job}`;
 }
 __name(jobRunName, "jobRunName");
+function timerSetterOf(name, target) {
+  const job = name.startsWith("job-");
+  return {
+    kind: "code",
+    program: job ? "job" : "command",
+    name: job ? name.slice("job-".length) : name,
+    chatId: target.chatId,
+    ...target.threadId !== void 0 && { threadId: target.threadId }
+  };
+}
+__name(timerSetterOf, "timerSetterOf");
 function pickRunName(role) {
   return `pick-${role}`;
 }
@@ -46201,6 +46641,33 @@ var CodeCommands = class {
         replyToEphemeral: void 0
       },
       { system: true, by: `job ${job}` }
+    );
+  }
+  /**
+   * A timer a program set fired (docs/timers.md#timers-in-code): the program
+   * runs again, as kind timer, like a job: as the owner, in the chat (and
+   * topic) of the run that set it, with no person behind it.
+   */
+  timer(setter, spec, timer, chatType) {
+    const runName = setter.program === "job" ? jobRunName(setter.name) : setter.name;
+    return this.run(
+      runName,
+      spec,
+      {
+        kind: "timer",
+        args: "",
+        chat: { id: setter.chatId, type: chatType },
+        ...setter.threadId !== void 0 && { thread: setter.threadId },
+        user: { id: this.#deps.ownerId, access: "owner" },
+        timer
+      },
+      {
+        chatId: setter.chatId,
+        threadId: setter.threadId,
+        userId: this.#deps.ownerId,
+        replyToEphemeral: void 0
+      },
+      { system: true, by: `timer ${timer.name ?? timer.id}` }
     );
   }
   /** Records a model's answer to a push. Throws with why it can't be. */
@@ -46483,13 +46950,14 @@ var CodeCommands = class {
     } else if (call === "pick") {
       throw new CallError("pick is for pick runs (kind pick)");
     }
-    if (invocation.kind === "job") {
+    if (invocation.kind === "job" || invocation.kind === "timer") {
+      const runs = invocation.kind === "job" ? "jobs" : "timer runs";
       if (!JOB_RUN_CALLS.includes(call)) {
-        throw new CallError(`${call} is not for jobs: no person started the run`);
+        throw new CallError(`${call} is not for ${runs}: no person started the run`);
       }
       for (const key of ["buttons", "forceReply", "ephemeral"]) {
         if (args[key] !== void 0 && args[key] !== false) {
-          throw new CallError(`${key} is not for jobs: no person started the run`);
+          throw new CallError(`${key} is not for ${runs}: no person started the run`);
         }
       }
     }
@@ -46505,6 +46973,17 @@ var CodeCommands = class {
         }
         try {
           return await this.#deps.host.reloadConfig();
+        } catch (error2) {
+          throw new CallError(error2.message);
+        }
+      }
+      case "timer": {
+        const timer = this.#deps.host.timer;
+        if (timer === void 0) {
+          throw new CallError("this switchboard keeps no timers");
+        }
+        try {
+          return timer(timerSetterOf(name, target), args);
         } catch (error2) {
           throw new CallError(error2.message);
         }
@@ -47683,6 +48162,8 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
       return reloadConfigCommand(context.reloadConfig);
     case "restart_switchboard":
       return "Send /restart_switchboard in your private chat with me.";
+    case "timers":
+      return "Send /timers in your private chat with me.";
   }
 }
 __name(answerCommand, "answerCommand");
@@ -47838,7 +48319,8 @@ function helpText(owner) {
       "/settings [save]: the settings changed here that override the config; save writes them into it",
       "/reload_config: read the bot's config again; I say what took effect and what needs a restart",
       "/sessions: the runners' sessions; change one's model, restart, clear, stop or start it, or end a spawn",
-      "/restart_switchboard: restart my switchboard; I say so once it is back"
+      "/restart_switchboard: restart my switchboard; I say so once it is back",
+      "/timers: every timer sessions set, with a button to cancel each"
     );
   }
   return lines.join("\n");
@@ -53403,6 +53885,8 @@ __name(handlerOf, "handlerOf");
 
 // src/switchboard/jobs.ts
 var MINUTE_MS2 = 6e4;
+var LATE_MS = MINUTE_MS2;
+var MAX_SLEEP_MS = 60 * MINUTE_MS2;
 function systemTimer(ms, wake) {
   const timer = setTimeout(wake, ms);
   timer.unref();
@@ -53422,17 +53906,39 @@ var JobClock = class {
   /** The last minute looked at, so a timer that fires early looks at none twice. */
   #seen = 0;
   #cancel;
+  #started = false;
   #stopped = false;
+  #waking = false;
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
   }
   /** Runs what is due in this minute and hasn't run yet, then keeps time. */
   start() {
+    this.#started = true;
     this.#logLoaded();
-    if (this.#deps.jobs.size > 0) {
+    const timers = this.#deps.timers;
+    if (timers !== void 0) {
+      const count3 = timers.store.count();
+      const next = timers.store.next();
+      this.#deps.events.info(
+        "timers.loaded",
+        count3 === 0 ? "no timers" : `${count3} timer(s) kept`,
+        { timers: count3, ...next !== void 0 && { next_due: iso(next) } }
+      );
+    }
+    if (this.#deps.jobs.size > 0 || timers !== void 0) {
       this.#wake();
     }
+  }
+  /** A timer was set or cancelled: sleep again, until the soonest of what is kept now. */
+  rescheduled() {
+    if (!this.#started || this.#stopped || this.#waking) {
+      return;
+    }
+    this.#cancel?.();
+    this.#cancel = void 0;
+    this.#sleep();
   }
   stop() {
     this.#stopped = true;
@@ -53464,8 +53970,22 @@ var JobClock = class {
       return;
     }
     const now = this.#now();
-    const next = (Math.floor(now / MINUTE_MS2) + 1) * MINUTE_MS2;
-    this.#cancel = (this.#deps.setTimer ?? systemTimer)(next - now, () => this.#wake());
+    let wait;
+    if (this.#deps.jobs.size > 0) {
+      wait = (Math.floor(now / MINUTE_MS2) + 1) * MINUTE_MS2 - now;
+    }
+    const due = this.#deps.timers?.store.next();
+    if (due !== void 0) {
+      const until = Math.min(Math.max(due - now, 0), MAX_SLEEP_MS);
+      wait = wait === void 0 ? until : Math.min(wait, until);
+    }
+    if (wait === void 0) {
+      return;
+    }
+    this.#cancel = (this.#deps.setTimer ?? systemTimer)(wait, () => {
+      this.#cancel = void 0;
+      this.#wake();
+    });
   }
   #wake() {
     if (this.#stopped) {
@@ -53490,7 +54010,76 @@ var JobClock = class {
         void this.#run(name, due);
       }
     }
+    this.#fireTimers();
     this.#sleep();
+  }
+  /** Fires every timer due by now, the earliest first. */
+  #fireTimers() {
+    const timers = this.#deps.timers;
+    if (timers === void 0) {
+      return;
+    }
+    this.#waking = true;
+    try {
+      const now = this.#now();
+      for (const timer of timers.store.due(now)) {
+        this.#fireTimer(timers, timer, now);
+      }
+    } catch (error2) {
+      this.#deps.events.error("timers.failed", `firing timers failed: ${error2.message}`);
+    } finally {
+      this.#waking = false;
+    }
+  }
+  #fireTimer(timers, timer, now) {
+    const { when: when3 } = timer.spec;
+    let next;
+    if ("cron" in when3) {
+      const schedule = parseSchedule(when3.cron, when3.timezone);
+      next = nextDue(schedule, (Math.floor(now / MINUTE_MS2) + 1) * MINUTE_MS2);
+      if (next === void 0) {
+        timers.store.remove(timer.id);
+      } else {
+        timers.store.advance(timer.id, next, now);
+      }
+    } else {
+      timers.store.remove(timer.id);
+    }
+    const late = now - timer.due >= LATE_MS;
+    this.#deps.events.info("timer.fired", `timer ${timer.id} fired${late ? ", late" : ""}`, {
+      timer: timer.id,
+      ...timer.name !== void 0 && { name: timer.name },
+      setter: timer.setter,
+      scheduled: iso(timer.due),
+      ...late && { late: true },
+      ...next !== void 0 && { next_due: iso(next) }
+    });
+    const fire = {
+      scheduledFor: timer.due,
+      firedAt: now,
+      late,
+      ...next !== void 0 && { next }
+    };
+    const failed = /* @__PURE__ */ __name((error2) => this.#deps.events.warn(
+      "timer.failed",
+      `delivering timer ${timer.id} failed: ${error2.message}`,
+      { timer: timer.id, setter: timer.setter }
+    ), "failed");
+    try {
+      const done = timers.fire(timer, fire);
+      if (done instanceof Promise) {
+        done.catch(failed);
+      } else if (done) {
+        this.#deps.events.info("timer.skipped", `timer ${timer.id} skipped: ${done.skipped}`, {
+          timer: timer.id,
+          setter: timer.setter,
+          scheduled: iso(timer.due),
+          reason: done.skipped
+        });
+      }
+    } catch (error2) {
+      failed(error2);
+    }
   }
   async #run(name, scheduled) {
     if (this.#running.has(name)) {
@@ -54593,6 +55182,10 @@ var VERDICTS = {
   "closed-cancelled": "\u2716 Cancelled in the app",
   "closed-ended": "No longer waiting: the session detached or ended"
 };
+var SANDBOX_VERDICTS = {
+  "timed-out": "\u231B Timed out; denied",
+  "closed-cancelled": "\u2716 Cancelled: the session stopped waiting"
+};
 var TERMINAL_VERDICTS = {
   allowed: "\u2705 Allowed by the owner",
   denied: "\u274C Denied by the owner",
@@ -54670,10 +55263,10 @@ var PermissionRelay = class {
     this.#requests.clear();
   }
   /** Handles a session's permission request (the attached session's; checked by the server). */
-  async handle(sessionId, label, action) {
+  async handle(sessionId, label, action, options = {}) {
     switch (action.kind) {
       case "ask":
-        return this.#ask(sessionId, label, action);
+        return this.#ask(sessionId, label, action, options.sandbox === true);
       case "wait":
         return {
           kind: "state",
@@ -54688,8 +55281,8 @@ var PermissionRelay = class {
         };
     }
   }
-  async #ask(sessionId, label, action) {
-    if (!this.#deps.enabled) {
+  async #ask(sessionId, label, action, sandbox) {
+    if (!this.#deps.enabled && !sandbox) {
       return { kind: "off", reason: "permission-relay is off for this bot" };
     }
     if (this.#deps.ownerId <= 0) {
@@ -54705,7 +55298,7 @@ var PermissionRelay = class {
     const question = compose({
       head: `\u{1F510} ${toolLine}`,
       preview,
-      tail: `Allow it? Answer here or in the app; the first answer counts. Waits ${minutes(timeoutMs)}.`
+      tail: sandbox ? `Allow it? Only your answer counts. Waits ${minutes(timeoutMs)}, then it is denied.` : `Allow it? Answer here or in the app; the first answer counts. Waits ${minutes(timeoutMs)}.`
     });
     let messageId;
     try {
@@ -54737,6 +55330,7 @@ var PermissionRelay = class {
       id,
       nonce,
       sessionId,
+      sandbox,
       toolLine,
       preview,
       messageId,
@@ -54907,7 +55501,7 @@ var PermissionRelay = class {
       }
     }
     const verdict = compose({
-      head: VERDICTS[outcome],
+      head: (request.sandbox ? SANDBOX_VERDICTS[outcome] : void 0) ?? VERDICTS[outcome],
       line: request.toolLine,
       preview: request.preview
     });
@@ -57986,7 +58580,8 @@ var RULES = {
   extensions: allow2,
   "hand-off": allow2,
   "hand-off-fetch": allow2,
-  // Its permission prompts go to the owner (and its creator's terminal shows them waiting).
+  // Its permission prompts go to the owner (and its creator's terminal shows them waiting):
+  // its runner relays them (sandbox-runner); the plugin's own relay stands aside for it.
   permission: allow2,
   "owner-request": allow2,
   // Known by its socket: a sandbox link proves and names nothing.
@@ -58057,6 +58652,28 @@ var RULES = {
     const why = context.sendTarget(request.to);
     return why === void 0 ? { ok: true, request } : no(why);
   }, "session-send"),
+  // Timers: its own only; routed only to whom it may send (checked again when one fires).
+  timer: /* @__PURE__ */ __name((request, context) => {
+    const action = request.action;
+    if (action.kind === "list" && action.all === true) {
+      return no("a sandbox session lists only its own timers");
+    }
+    if (action.kind !== "set") {
+      return { ok: true, request };
+    }
+    if (action.spec.do !== void 0) {
+      const done = sandboxTimerDo(action.spec.do, context);
+      return done.ok ? {
+        ok: true,
+        request: { ...request, action: { ...action, spec: { ...action.spec, do: done.do } } }
+      } : done;
+    }
+    if (action.spec.route === void 0 || action.spec.route.kind === "self") {
+      return { ok: true, request };
+    }
+    const why = context.sendTarget(routeAsSendTarget(action.spec.route));
+    return why === void 0 ? { ok: true, request } : no(why);
+  }, "timer"),
   // Chats: posting.
   send: /* @__PURE__ */ __name((request, context) => request.fanOut !== void 0 && !context.ownerTerminal ? no("the owner's @all is not for sandbox sessions") : inChat("post")(request, context), "send"),
   "send-media": /* @__PURE__ */ __name((request, context) => request.fanOut !== void 0 && !context.ownerTerminal ? no("the owner's @all is not for sandbox sessions") : inChat("post")(request, context), "send-media"),
@@ -58136,6 +58753,20 @@ var RULES = {
   ), "extension-call"),
   apps: /* @__PURE__ */ __name((request, context) => apps(request, context), "apps")
 };
+function sandboxTimerDo(action, context) {
+  if (action.kind === "close-poll") {
+    return context.madePoll(action.pollId) ? { ok: true, do: action } : { ok: false, reason: "a sandbox session closes only its own polls" };
+  }
+  const chatId2 = action.chatId ?? defaultChat(context);
+  if (chatId2 === void 0) {
+    return { ok: false, reason: NAME_A_CHAT };
+  }
+  if (!postable(chatId2, context)) {
+    return { ok: false, reason: outside(chatId2, context) };
+  }
+  return { ok: true, do: { ...action, chatId: chatId2 } };
+}
+__name(sandboxTimerDo, "sandboxTimerDo");
 function githubToken(request, context) {
   const input = typeof request.input === "object" && request.input !== null && !Array.isArray(request.input) ? request.input : {};
   const repos2 = sandboxRepos(context.config, context.profile, context.creator);
@@ -58700,6 +59331,251 @@ var SpawnQueries = class {
       more: total > SPAWN_PAGE,
       sources: sources.map((source) => ({ ...source }))
     };
+  }
+};
+
+// src/switchboard/timer-store.ts
+var TIMERS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS timers (
+    id        TEXT PRIMARY KEY,
+    setter    TEXT NOT NULL,     -- whose it is: session:<identity>, code:command|job:<name>
+    name      TEXT,              -- unique per setter, when given
+    due       INTEGER NOT NULL,  -- ms since epoch: when it fires next
+    set_at    INTEGER NOT NULL,
+    fired_at  INTEGER,           -- when a recurring one last fired
+    spec      TEXT NOT NULL      -- JSON: TimerSpec
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS timers_by_name ON timers (setter, name) WHERE name IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS timers_by_due ON timers (due);
+`;
+function setterKey(setter) {
+  return setter.kind === "session" ? `session:${setter.identity}` : `code:${setter.program}:${setter.name}`;
+}
+__name(setterKey, "setterKey");
+function recordOf(row) {
+  return {
+    id: row.id,
+    setter: row.setter,
+    ...row.name !== null && { name: row.name },
+    due: row.due,
+    setAt: row.set_at,
+    ...row.fired_at !== null && { firedAt: row.fired_at },
+    spec: JSON.parse(row.spec)
+  };
+}
+__name(recordOf, "recordOf");
+var COLUMNS = "id, setter, name, due, set_at, fired_at, spec";
+var TimerStore = class {
+  static {
+    __name(this, "TimerStore");
+  }
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  /**
+   * Keeps a timer; one of the same setter with the same name is replaced.
+   * Returns the timer it replaced, if any.
+   */
+  put(timer) {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const replaced = timer.name === void 0 ? void 0 : this.named(timer.setter, timer.name);
+      if (replaced !== void 0) {
+        this.#db.prepare("DELETE FROM timers WHERE id = ?").run(replaced.id);
+      }
+      this.#db.prepare(`INSERT INTO timers (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+        timer.id,
+        timer.setter,
+        timer.name ?? null,
+        timer.due,
+        timer.setAt,
+        timer.firedAt ?? null,
+        JSON.stringify(timer.spec)
+      );
+      this.#db.exec("COMMIT");
+      return replaced;
+    } catch (error2) {
+      this.#db.exec("ROLLBACK");
+      throw error2;
+    }
+  }
+  get(id) {
+    const row = this.#db.prepare(`SELECT ${COLUMNS} FROM timers WHERE id = ?`).get(id);
+    return row === void 0 ? void 0 : recordOf(row);
+  }
+  /** A setter's timer by the name it gave. */
+  named(setter, name) {
+    const row = this.#db.prepare(`SELECT ${COLUMNS} FROM timers WHERE setter = ? AND name = ?`).get(setter, name);
+    return row === void 0 ? void 0 : recordOf(row);
+  }
+  /** A setter's timers (no setter: all), the soonest first. */
+  list(setter) {
+    const rows = setter === void 0 ? this.#db.prepare(`SELECT ${COLUMNS} FROM timers ORDER BY due, id`).all() : this.#db.prepare(`SELECT ${COLUMNS} FROM timers WHERE setter = ? ORDER BY due, id`).all(setter);
+    return rows.map(recordOf);
+  }
+  /** The timers due at `now` or before, the earliest first. */
+  due(now) {
+    const rows = this.#db.prepare(`SELECT ${COLUMNS} FROM timers WHERE due <= ? ORDER BY due, id`).all(now);
+    return rows.map(recordOf);
+  }
+  /** When the soonest timer fires; undefined with none. */
+  next() {
+    const row = this.#db.prepare("SELECT MIN(due) AS due FROM timers").get();
+    return row.due ?? void 0;
+  }
+  count() {
+    const row = this.#db.prepare("SELECT COUNT(*) AS n FROM timers").get();
+    return row.n;
+  }
+  /** Removes a timer; whether there was one. */
+  remove(id) {
+    return this.#db.prepare("DELETE FROM timers WHERE id = ?").run(id).changes > 0;
+  }
+  /** A recurring timer fired at `firedAt`: it fires next at `due`. */
+  advance(id, due, firedAt) {
+    this.#db.prepare("UPDATE timers SET due = ?, fired_at = ? WHERE id = ?").run(due, firedAt, id);
+  }
+};
+
+// src/switchboard/timers.ts
+var MINUTE_MS4 = 6e4;
+function randomId() {
+  const bytes2 = new Uint8Array(5);
+  crypto.getRandomValues(bytes2);
+  return `tm-${[...bytes2].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+__name(randomId, "randomId");
+var iso2 = /* @__PURE__ */ __name((time) => new Date(time).toISOString(), "iso");
+function routeWords(route2, setter) {
+  if (route2 === void 0) {
+    return setter?.kind === "code" ? "this program" : "this session";
+  }
+  return route2.kind === "role" ? `role ${route2.role}` : `session ${route2.name}`;
+}
+__name(routeWords, "routeWords");
+function setterRef(setter) {
+  return setter.kind === "session" ? { kind: "session", identity: setter.identity, name: setter.name } : { kind: "code", program: setter.program, name: setter.name };
+}
+__name(setterRef, "setterRef");
+function timerView(timer) {
+  const { spec } = timer;
+  return {
+    id: timer.id,
+    ...timer.name !== void 0 && { name: timer.name },
+    ...spec.note !== void 0 && { note: spec.note },
+    setBy: setterRef(spec.by),
+    setAt: timer.setAt,
+    next: timer.due,
+    ..."cron" in spec.when && { cron: spec.when.cron },
+    ..."cron" in spec.when && spec.when.timezone !== void 0 && { timezone: spec.when.timezone },
+    route: routeWords(spec.route, spec.by),
+    ...timer.firedAt !== void 0 && { firedAt: timer.firedAt },
+    ...spec.do !== void 0 && { do: spec.do },
+    ...spec.data !== void 0 && { data: spec.data }
+  };
+}
+__name(timerView, "timerView");
+var Timers = class {
+  static {
+    __name(this, "Timers");
+  }
+  #deps;
+  #now;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+  }
+  /** How many timers are kept. */
+  count() {
+    return this.#deps.store.count();
+  }
+  /**
+   * Sets a timer for `setter`; a timer of its with the same name is
+   * replaced. `route`: where its event goes, already resolved and allowed
+   * (unset: the setter); `action`: an action timer's action, its chat filled
+   * in and allowed. Throws a TimerError when its time can't be read.
+   */
+  set(setter, spec, route2, action, data) {
+    const now = this.#now();
+    let when3;
+    let due;
+    if (spec.cron !== void 0) {
+      const schedule = parseSchedule(spec.cron, spec.timezone);
+      const first = nextDue(schedule, now);
+      if (first === void 0) {
+        throw new TimerError(`"${spec.cron}" never comes`);
+      }
+      when3 = {
+        cron: schedule.text,
+        ...spec.timezone !== void 0 && { timezone: spec.timezone }
+      };
+      due = first;
+    } else {
+      const at = spec.at !== void 0 ? parseAt(spec.at, spec.timezone) : now + parseDelay(spec.in);
+      if (at < now - MINUTE_MS4) {
+        throw new TimerError(`${iso2(at)} has passed`);
+      }
+      when3 = { at };
+      due = at;
+    }
+    const timer = {
+      id: (this.#deps.newId ?? randomId)(),
+      setter: setterKey(setter),
+      ...spec.name !== void 0 && { name: spec.name },
+      due,
+      setAt: now,
+      spec: {
+        by: setter,
+        when: when3,
+        ...spec.note !== void 0 && { note: spec.note },
+        ...route2 !== void 0 && { route: route2 },
+        ...action !== void 0 && { do: action },
+        ...data !== void 0 && { data }
+      }
+    };
+    const replaced = this.#deps.store.put(timer);
+    this.#deps.events.info(
+      "timer.set",
+      `timer ${timer.id} set by ${setterLabel(setterRef(setter))}`,
+      {
+        timer: timer.id,
+        ...timer.name !== void 0 && { name: timer.name },
+        setter: timer.setter,
+        due: iso2(due),
+        ..."cron" in when3 && { cron: when3.cron },
+        route: routeWords(route2, setter),
+        ...action !== void 0 && { action: action.kind },
+        ...replaced !== void 0 && { replaced: replaced.id }
+      }
+    );
+    this.#deps.changed?.();
+    return { timer, ...replaced !== void 0 && { replaced } };
+  }
+  /** A setter's timers (by its key; none: every timer), the soonest first. */
+  list(setter) {
+    return this.#deps.store.list(setter);
+  }
+  get(id) {
+    return this.#deps.store.get(id);
+  }
+  /** A setter's timer by its name. */
+  named(setter, name) {
+    return this.#deps.store.named(setter, name);
+  }
+  /** Cancels a timer; whether it was kept. `by`: who, for the log. */
+  cancel(timer, by) {
+    const removed = this.#deps.store.remove(timer.id);
+    if (removed) {
+      this.#deps.events.info("timer.cancelled", `timer ${timer.id} cancelled by ${by}`, {
+        timer: timer.id,
+        ...timer.name !== void 0 && { name: timer.name },
+        setter: timer.setter,
+        by
+      });
+      this.#deps.changed?.();
+    }
+    return removed;
   }
 };
 
@@ -63590,22 +64466,12 @@ var SwitchboardServer = class {
     if (paths !== void 0) {
       return refuse3(paths);
     }
-    const connected = this.#creatorConnected(profile, creator);
-    const context = {
+    const context = this.#sandboxContext(
       config,
       profile,
       creator,
-      creatorConnected: connected,
-      ownerTerminal: profile.ownerTerminal || !connected,
-      ownerId: this.#options.ownerChatId,
-      sendTarget: /* @__PURE__ */ __name((to) => this.#sandboxSendProblem(profile, to), "sendTarget"),
-      madePoll: /* @__PURE__ */ __name((pollId) => this.#created.get(`poll:${pollId}`) === sessionId, "madePoll"),
-      roleApps: this.#rolesAppsOf(sandboxRoles(config, profile, creator)),
-      settings: sandboxRoles(config, profile, creator).some(
-        (role) => this.#rolesConfig.defined.get(role)?.settings === true
-      ),
-      settingsTool: /* @__PURE__ */ __name((tool) => this.#options.extensions?.settingsTool?.(tool) === true, "settingsTool")
-    };
+      (pollId) => this.#created.get(`poll:${pollId}`) === sessionId
+    );
     const verdict = sandboxVerdict(request, context);
     if (!verdict.ok) {
       return refuse3(verdict.reason);
@@ -63638,6 +64504,25 @@ var SwitchboardServer = class {
         (role) => this.#rolesConfig.defined.has(role)
       ),
       identity: { ...rest, ...presented !== void 0 && { id: presented }, user }
+    };
+  }
+  /** What a sandbox session's requests are decided by (sandbox-policy.ts), as things are now. */
+  #sandboxContext(config, profile, creator, madePoll) {
+    const connected = this.#creatorConnected(profile, creator);
+    return {
+      config,
+      profile,
+      creator,
+      creatorConnected: connected,
+      ownerTerminal: profile.ownerTerminal || !connected,
+      ownerId: this.#options.ownerChatId,
+      sendTarget: /* @__PURE__ */ __name((to) => this.#sandboxSendProblem(profile, to), "sendTarget"),
+      madePoll,
+      roleApps: this.#rolesAppsOf(sandboxRoles(config, profile, creator)),
+      settings: sandboxRoles(config, profile, creator).some(
+        (role) => this.#rolesConfig.defined.get(role)?.settings === true
+      ),
+      settingsTool: /* @__PURE__ */ __name((tool) => this.#options.extensions?.settingsTool?.(tool) === true, "settingsTool")
     };
   }
   /**
@@ -63776,6 +64661,10 @@ var SwitchboardServer = class {
     }
     if (action.kind === "report" || action.kind === "model-refused") {
       this.#sandboxReport(connection, id, claim, action);
+      return;
+    }
+    if (action.kind === "permission") {
+      await this.#sandboxPermission(connection, id, claim, action);
       return;
     }
     const creator = action.kind === "credentials" ? void 0 : action.creator;
@@ -64152,6 +65041,48 @@ var SwitchboardServer = class {
       }
     }
     return entries;
+  }
+  /**
+   * A permission prompt of a session the sandbox runner named (its claude asks on
+   * stdio), put to the owner through the permission relay: in the session's own
+   * topic of the owner's DM, its creator's DM showing it waiting. Only the owner's
+   * press decides; the runner only asks, waits and closes its own requests, and
+   * only for an attached session it named.
+   */
+  async #sandboxPermission(connection, id, claim, action) {
+    const named3 = this.#sandboxNamed.get(action.session);
+    if (named3 === void 0 || named3.profile !== claim.profile || claim.creator !== void 0 && named3.creator !== claim.creator) {
+      this.#respond(
+        connection,
+        id,
+        "sandbox-refused",
+        `session ${action.session} is not one this runner named`
+      );
+      return;
+    }
+    const attached = this.#attachments.attachedSession(action.session);
+    if (attached === void 0) {
+      this.#respond(connection, id, "not-attached", `session ${action.session} is not attached`);
+      return;
+    }
+    const run4 = this.#options.permission;
+    if (run4 === void 0) {
+      this.#respond(
+        connection,
+        id,
+        "permission-failed",
+        "this switchboard has no permission relay"
+      );
+      return;
+    }
+    try {
+      const permission = await run4(action.session, attached.label, action.action, {
+        sandbox: true
+      });
+      this.#write(connection, { type: "response", id, ok: true, permission });
+    } catch (error2) {
+      this.#respond(connection, id, "permission-failed", error2);
+    }
   }
   /**
    * What a sandbox runner saw of a session it named: its model, a turn that
@@ -65026,6 +65957,9 @@ var SwitchboardServer = class {
       }
       case "session-send":
         await this.#sessionSend(connection, request);
+        return;
+      case "timer":
+        this.#timer(connection, request);
         return;
       case "hand-off":
       case "hand-off-fetch":
@@ -67459,6 +68393,525 @@ var SwitchboardServer = class {
         }
       });
     }
+  }
+  /**
+   * Timers (docs/timers.md): an attached session sets them, lists and
+   * cancels its own; the owner's sessions (local, or of a trusted OS user)
+   * list and cancel any. A route is checked here (it names a role the bot
+   * defines, or a session it knows); a sandbox's, by its policy first.
+   */
+  #timer(connection, request) {
+    const { id, sessionId, action } = request;
+    const fail = /* @__PURE__ */ __name((message) => this.#respond(connection, id, "timer-failed", message), "fail");
+    const timers = this.#options.timers;
+    if (timers === void 0) {
+      fail("this switchboard keeps no timers");
+      return;
+    }
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+      return;
+    }
+    const identity = this.#identities.get(sessionId);
+    if (identity === void 0) {
+      fail("this session has no identity with the bot (its plugin is too old): it keeps no timers");
+      return;
+    }
+    const sandbox = this.#sandboxSessions.get(sessionId);
+    const setter = {
+      kind: "session",
+      identity: identity.id,
+      name: identity.name,
+      ...sandbox !== void 0 && {
+        sandbox: {
+          profile: sandbox.profile,
+          ...sandbox.creator !== void 0 && { creator: sandbox.creator }
+        }
+      }
+    };
+    const own = setterKey(setter);
+    const answer2 = /* @__PURE__ */ __name((timer) => this.#write(connection, { type: "response", id, ok: true, timer }), "answer");
+    switch (action.kind) {
+      case "set": {
+        const route2 = this.#timerRoute(sessionId, action.spec.route);
+        if (typeof route2 === "string") {
+          fail(route2);
+          return;
+        }
+        const todo = action.spec.do === void 0 ? void 0 : this.#timerDo(action.spec.do);
+        if (typeof todo === "string") {
+          fail(todo);
+          return;
+        }
+        try {
+          const set = timers.set(setter, action.spec, route2 ?? void 0, todo);
+          const view = timerView(set.timer);
+          answer2({
+            summary: `Timer set: ${describeTimer(view)}.${set.replaced === void 0 ? "" : ` It replaced the timer of that name (${set.replaced.id}).`}`,
+            timer: view,
+            ...set.replaced !== void 0 && { replaced: timerView(set.replaced) }
+          });
+        } catch (error2) {
+          if (error2 instanceof TimerError) {
+            fail(error2.message);
+            return;
+          }
+          throw error2;
+        }
+        return;
+      }
+      case "list": {
+        if (action.all === true && !this.#ownerLevel(connection)) {
+          fail("only the owner's sessions list every timer; this session lists its own");
+          return;
+        }
+        const list2 = timers.list(action.all === true ? void 0 : own).map(timerView);
+        answer2({
+          summary: list2.length === 0 ? action.all === true ? "No timers on this bot." : "This session has no timers." : list2.map((view) => describeTimer(view, { setter: action.all === true })).join("\n"),
+          timers: list2
+        });
+        return;
+      }
+      case "cancel": {
+        const found = action.id !== void 0 ? timers.get(action.id) : timers.named(own, action.name);
+        const mine = found !== void 0 && found.setter === own;
+        if (found === void 0 || !mine && !this.#ownerLevel(connection)) {
+          fail(
+            action.id !== void 0 ? `this session has no timer ${action.id}` : `this session has no timer called ${JSON.stringify(action.name)}`
+          );
+          return;
+        }
+        timers.cancel(found, identity.name);
+        const view = timerView(found);
+        answer2({
+          summary: `Cancelled: ${describeTimer(view, { setter: !mine })}.`,
+          cancelled: view
+        });
+        return;
+      }
+    }
+  }
+  /**
+   * Where a timer of this session's goes, as it named it: undefined for the
+   * session itself, a role the bot defines (or the front desk), or a session
+   * it names (attached or away, by identity or name); a string says why not.
+   */
+  #timerRoute(sessionId, route2) {
+    if (route2 === void 0 || route2.kind === "self") {
+      return null;
+    }
+    if (route2.kind === "role") {
+      if (route2.role !== FRONT_DESK_ROLE && this.roleDefinition(route2.role) === void 0) {
+        return `no role ${route2.role} on this bot`;
+      }
+      return { kind: "role", role: route2.role };
+    }
+    const found = this.#findPeer(route2.to);
+    if (found.kind === "unknown") {
+      return `no session ${JSON.stringify(route2.to)} on this bot; known: ${describeCandidates(found.candidates)}`;
+    }
+    if (found.kind === "ambiguous") {
+      return `more than one session is called ${JSON.stringify(route2.to)}; name it by identity: ${describeCandidates(found.candidates)}`;
+    }
+    if (sessionId !== void 0 && this.#isSelf(sessionId, found.target)) {
+      return null;
+    }
+    if (found.target.identity === void 0) {
+      return `${found.target.name} has no identity with the bot (its plugin is too old): a timer can't be kept for it`;
+    }
+    return { kind: "session", identity: found.target.identity, name: found.target.name };
+  }
+  /** Whether a connection's sessions have the owner's rights: local, or a trusted OS user's. */
+  #ownerLevel(connection) {
+    const principal = this.#principalOf(connection);
+    return principal.kind === "local" || principal.kind === "shared" && this.#isTrusted(principal);
+  }
+  /**
+   * A timer fired (docs/timers.md): its event goes where its setter routed
+   * it, checked again with the setter's rights now (a sandbox's profile, a
+   * role the bot still defines); refused, it comes back to the setter, saying
+   * why. A session away has it held until it attaches again. An action
+   * timer's action is done here instead (#doTimer).
+   */
+  fireTimer(timer, fire) {
+    const { spec } = timer;
+    const by = spec.by;
+    if (spec.do !== void 0 && by.kind === "session") {
+      return this.#doTimer(timer, fire, spec.do, by);
+    }
+    let route2 = spec.route;
+    const refused = route2 === void 0 ? void 0 : this.#timerRouteProblem(by, route2);
+    if (refused !== void 0) {
+      this.#log(`timer ${timer.id}: its route is refused now (${refused}); it goes to its setter`);
+      route2 = void 0;
+    }
+    if (route2 === void 0 && by.kind === "code") {
+      const run4 = this.#options.runCodeTimer;
+      if (run4 === void 0) {
+        this.#log(`timer ${timer.id}: this switchboard runs no programs; dropped`);
+        return void 0;
+      }
+      return run4(timer, fire, refused);
+    }
+    const event = {
+      ...this.#timerEventOf(timer, fire),
+      ...refused !== void 0 && { refused }
+    };
+    if (route2?.kind === "role") {
+      return this.#deliverToRole(event, route2.role);
+    }
+    if (route2?.kind === "session") {
+      return this.#deliverToIdentity(event, route2.identity, true);
+    }
+    if (by.kind === "session") {
+      return this.#deliverToIdentity(event, by.identity, true);
+    }
+    return void 0;
+  }
+  /**
+   * A program's timers (the command SDK's `tc.timers`;
+   * docs/timers.md#timers-in-code): `op` set, list or cancel, its own only.
+   * Programs are the owner's code: a route may name any role the bot defines
+   * or any session it knows. Throws a TimerError saying why not.
+   */
+  codeTimer(setter, args) {
+    const timers = this.#options.timers;
+    if (timers === void 0) {
+      throw new TimerError("this switchboard keeps no timers");
+    }
+    const own = setterKey(setter);
+    const label = setter.program === "command" ? `/${setter.name}` : `job ${setter.name}`;
+    switch (args.op) {
+      case "set": {
+        const { spec, data } = parseCodeTimerSpec(args.timer);
+        const route2 = this.#timerRoute(void 0, spec.route);
+        if (typeof route2 === "string") {
+          throw new TimerError(route2);
+        }
+        const set = timers.set(setter, spec, route2 ?? void 0, void 0, data);
+        const view = timerView(set.timer);
+        return {
+          summary: `Timer set: ${describeTimer(view)}.${set.replaced === void 0 ? "" : ` It replaced the timer of that name (${set.replaced.id}).`}`,
+          timer: view,
+          ...set.replaced !== void 0 && { replaced: timerView(set.replaced) }
+        };
+      }
+      case "list": {
+        const list2 = timers.list(own).map(timerView);
+        return {
+          summary: list2.length === 0 ? `${label} has no timers.` : list2.map((view) => describeTimer(view)).join("\n"),
+          timers: list2
+        };
+      }
+      case "cancel": {
+        const action = parseTimerAction({
+          kind: "cancel",
+          id: args.id,
+          name: args.name
+        });
+        const found = action.id !== void 0 ? timers.get(action.id) : timers.named(own, action.name);
+        if (found === void 0 || found.setter !== own) {
+          throw new TimerError(
+            args.id !== void 0 ? `${label} has no timer ${String(args.id)}` : `${label} has no timer called ${JSON.stringify(args.name)}`
+          );
+        }
+        timers.cancel(found, label);
+        const view = timerView(found);
+        return { summary: `Cancelled: ${describeTimer(view)}.`, cancelled: view };
+      }
+      default:
+        throw new TimerError("op must be set, list or cancel");
+    }
+  }
+  /** A timer's event as it fired, routed nowhere yet. */
+  #timerEventOf(timer, fire) {
+    const { spec } = timer;
+    return {
+      type: "timer",
+      id: timer.id,
+      ...timer.name !== void 0 && { name: timer.name },
+      ...spec.note !== void 0 && { note: spec.note },
+      setBy: setterRef(spec.by),
+      setAt: timer.setAt,
+      scheduledFor: fire.scheduledFor,
+      firedAt: fire.firedAt,
+      ...fire.late && { late: true },
+      ..."cron" in spec.when && {
+        recurring: {
+          cron: spec.when.cron,
+          ...spec.when.timezone !== void 0 && { timezone: spec.when.timezone },
+          ...fire.next !== void 0 && { next: fire.next }
+        }
+      },
+      ...spec.data !== void 0 && { data: spec.data }
+    };
+  }
+  /**
+   * An event for the session under an identity: now while attached, else
+   * held for it. `once`: a timer's fire, skipped while an earlier fire of the
+   * same timer still waits for it (#holdTimerOnce).
+   */
+  #deliverToIdentity(event, identity, once = false) {
+    const live = this.#attachedUnder(identity, "");
+    if (live !== void 0) {
+      this.#write(live.connection, { type: "event", event });
+      return void 0;
+    }
+    if (once) {
+      return this.#holdTimerOnce(identity, { ...event, held: true }, `session ${identity} is away`);
+    }
+    this.#hold(identity, { heldEvent: { ...event, held: true } });
+    return void 0;
+  }
+  /**
+   * Holds a timer's event under a key, unless an earlier fire of the same
+   * timer is held there still: a timer waits for an away target once, not
+   * once per fire. The waiting event then counts this fire as skipped (and
+   * takes its next fire time), and the skip is returned, saying why.
+   * Waiting is read from the held items themselves, so it survives a
+   * restart, follows them where they move, and ends when they are taken.
+   */
+  #holdTimerOnce(key, event, why) {
+    if (this.#amendWaitingTimer(key, event)) {
+      return { skipped: `an earlier fire still waits (${why})` };
+    }
+    this.#hold(key, { heldEvent: event });
+    return void 0;
+  }
+  /** Counts a skipped fire on a timer's event held under a key; whether one was there. */
+  #amendWaitingTimer(key, event) {
+    const amend = /* @__PURE__ */ __name((text8) => {
+      let item;
+      try {
+        item = JSON.parse(text8);
+      } catch {
+        return void 0;
+      }
+      if (item === null || typeof item !== "object" || !("heldEvent" in item)) {
+        return void 0;
+      }
+      const waiting = item.heldEvent;
+      if (waiting.type !== "timer" || waiting.id !== event.id) {
+        return void 0;
+      }
+      const amended = {
+        ...waiting,
+        skipped: (waiting.skipped ?? 0) + 1,
+        lastSkipped: event.scheduledFor,
+        ...event.recurring !== void 0 && { recurring: event.recurring }
+      };
+      return JSON.stringify({ ...item, heldEvent: amended });
+    }, "amend");
+    const sessions = this.#options.sessions;
+    if (sessions?.heldItems !== void 0 && sessions.replaceHeld !== void 0) {
+      try {
+        for (const row of sessions.heldItems(key).reverse()) {
+          const amended = amend(row.message);
+          if (amended !== void 0 && sessions.replaceHeld(row.id, amended)) {
+            return true;
+          }
+        }
+      } catch (error2) {
+        this.#log(
+          `reading what is held for ${key} (timer ${event.id}) failed: ${error2.message}`
+        );
+      }
+    }
+    const inMemory = this.#heldInMemory.get(key) ?? [];
+    for (let index = inMemory.length - 1; index >= 0; index--) {
+      const amended = amend(inMemory[index]);
+      if (amended !== void 0) {
+        inMemory[index] = amended;
+        return true;
+      }
+    }
+    return false;
+  }
+  /**
+   * An action timer's action, as its session asks it: allowed with this
+   * session's rights (a sandbox's were checked by its policy first, which
+   * filled in its chat), its chat filled in (the owner's by default); a
+   * string says why not.
+   */
+  #timerDo(action) {
+    if (action.kind === "close-poll") {
+      const polls = this.#options.polls;
+      if (polls === void 0) {
+        return "this switchboard does not run polls";
+      }
+      let poll;
+      try {
+        poll = polls.results(action.pollId);
+      } catch {
+        return `no poll ${action.pollId} on this bot`;
+      }
+      return poll.closedAt === void 0 ? action : `poll ${action.pollId} is closed already`;
+    }
+    const chatId2 = action.chatId ?? this.#options.ownerChatId;
+    const problem = this.#timerChatProblem(action.kind, chatId2);
+    return problem ?? { ...action, chatId: chatId2 };
+  }
+  /** Why an action timer may not post (or unpin) in a chat now; undefined when it may. */
+  #timerChatProblem(kind, chatId2) {
+    if (!this.#options.canSendTo(chatId2)) {
+      return `the bot may not post in chat ${chatId2}: only the owner's chat, chats where an allowed user addressed it, and groups it is in`;
+    }
+    if (kind === "unpin" && this.#options.unpinMessage === void 0) {
+      return "this switchboard can't unpin messages";
+    }
+    return void 0;
+  }
+  /**
+   * Why an action timer's action is refused now, with its setter's rights
+   * now (docs/timers.md#action-timers); undefined when it is not.
+   */
+  #timerDoProblem(by, action) {
+    if (action.kind !== "close-poll") {
+      const problem = this.#timerChatProblem(
+        action.kind,
+        action.chatId ?? this.#options.ownerChatId
+      );
+      if (problem !== void 0) {
+        return problem;
+      }
+    }
+    if (by.sandbox === void 0) {
+      return void 0;
+    }
+    const config = this.#options.sandboxes;
+    const profile = config?.profiles.get(by.sandbox.profile);
+    if (config === void 0 || profile === void 0) {
+      return `sandbox profile ${by.sandbox.profile} is no longer configured`;
+    }
+    const context = this.#sandboxContext(config, profile, by.sandbox.creator, (pollId) => {
+      try {
+        return this.#options.sessions?.madeBy?.(`poll:${pollId}`) === by.identity;
+      } catch {
+        return false;
+      }
+    });
+    const verdict = sandboxTimerDo(action, context);
+    return verdict.ok ? void 0 : verdict.reason;
+  }
+  /**
+   * An action timer fired: the switchboard does its action, with its
+   * setter's rights now. Done, nothing goes to any session (a closed poll
+   * still reports to the session that made it); refused or failed, the setter
+   * gets the timer's event, saying what was not done and why.
+   */
+  async #doTimer(timer, fire, action, by) {
+    let failed = this.#timerDoProblem(by, action);
+    if (failed === void 0) {
+      try {
+        await this.#runTimerDo(action, by.identity);
+        this.#log(`timer ${timer.id}: ${describeDo(action)}: done`);
+        return;
+      } catch (error2) {
+        failed = error2.message;
+      }
+    }
+    this.#log(`timer ${timer.id}: ${describeDo(action)}: not done (${failed}); its setter is told`);
+    this.#deliverToIdentity(
+      { ...this.#timerEventOf(timer, fire), do: action, failed },
+      by.identity
+    );
+  }
+  /** Does an action timer's action; throws what went wrong. */
+  async #runTimerDo(action, identity) {
+    switch (action.kind) {
+      case "close-poll": {
+        const polls = this.#options.polls;
+        if (polls === void 0) {
+          throw new Error("this switchboard does not run polls");
+        }
+        await polls.close(action.pollId);
+        return;
+      }
+      case "send": {
+        const chatId2 = action.chatId ?? this.#options.ownerChatId;
+        const messageIds = await this.#options.messenger.send(
+          chatId2,
+          action.text,
+          action.threadId,
+          "switchboard",
+          action.silent === true ? { silent: true } : void 0
+        );
+        try {
+          this.#options.sessions?.noteMade?.(
+            identity,
+            messageIds.map((messageId) => createdKey(chatId2, messageId))
+          );
+        } catch (error2) {
+          this.#log(`recording a timer's message failed: ${error2.message}`);
+        }
+        return;
+      }
+      case "unpin": {
+        const unpin = this.#options.unpinMessage;
+        if (unpin === void 0) {
+          throw new Error("this switchboard can't unpin messages");
+        }
+        await unpin(action.chatId ?? this.#options.ownerChatId, action.messageId);
+        return;
+      }
+    }
+  }
+  /** Why a timer's route is refused now, with its setter's rights now; undefined when it is not. */
+  #timerRouteProblem(by, route2) {
+    if (route2.kind === "role" && route2.role !== FRONT_DESK_ROLE) {
+      if (this.roleDefinition(route2.role) === void 0) {
+        return `the bot no longer defines role ${route2.role}`;
+      }
+    }
+    if (by.kind !== "session" || by.sandbox === void 0) {
+      return void 0;
+    }
+    const profile = this.#options.sandboxes?.profiles.get(by.sandbox.profile);
+    if (profile === void 0) {
+      return `sandbox profile ${by.sandbox.profile} is no longer configured`;
+    }
+    return this.#sandboxSendProblem(
+      profile,
+      routeAsSendTarget(
+        route2.kind === "role" ? { kind: "role", role: route2.role } : { kind: "session", to: route2.identity }
+      )
+    );
+  }
+  /**
+   * An event routed to a role (a timer's): to the holder its dispatch picks
+   * (every holder for `all`), else kept for the role, by its offline rule;
+   * the front desk's, kept for the front desk while none is attached.
+   */
+  #deliverToRole(event, role) {
+    const target = this.#roleTarget(role, true);
+    const decision = decideRoute({
+      target,
+      roleOffline: /* @__PURE__ */ __name((name) => this.#roleOfflineRule(name), "roleOffline"),
+      event: true
+    });
+    if (decision.action === "hold") {
+      return this.#holdTimerOnce(
+        decision.identity,
+        { ...event, held: true },
+        `role ${role}: session ${decision.identity} is away`
+      );
+    }
+    if (decision.action === "hold-role") {
+      return this.#holdTimerOnce(
+        roleHeldKey(decision.role),
+        { ...event, held: true, asRole: decision.role },
+        `role ${decision.role} has no holder attached`
+      );
+    }
+    if (decision.session === void 0 && this.#attachments.attached === void 0) {
+      return this.#holdTimerOnce(
+        FRONT_DESK_KEPT,
+        { ...event, held: true },
+        "no front desk is attached"
+      );
+    }
+    this.#sendRoutedEvent(event, decision);
+    return void 0;
   }
   /** The session `to` names among the attached ones and those away (see resolvePeer). */
   #findPeer(to) {
@@ -73531,6 +74984,8 @@ var SessionStore = class {
   #held;
   #forgetHeld;
   #pruneHeld;
+  #heldRows;
+  #replaceHeld;
   #makeId;
   constructor(db, makeId) {
     this.#makeId = makeId;
@@ -73655,6 +75110,10 @@ var SessionStore = class {
     this.#held = db.prepare("SELECT message FROM held_messages WHERE identity = ? ORDER BY id");
     this.#forgetHeld = db.prepare("DELETE FROM held_messages WHERE identity = ?");
     this.#pruneHeld = db.prepare("DELETE FROM held_messages WHERE held_at < ?");
+    this.#heldRows = db.prepare(
+      "SELECT id, message FROM held_messages WHERE identity = ? ORDER BY id"
+    );
+    this.#replaceHeld = db.prepare("UPDATE held_messages SET message = ? WHERE id = ?");
   }
   /** Holds a message (JSON) for the detached session under `identity`, the latest MAX_HELD kept. */
   hold(identity, message, at = Date.now()) {
@@ -73666,6 +75125,14 @@ var SessionStore = class {
     const rows = this.#held.all(identity);
     this.#forgetHeld.run(identity);
     return rows.map((row) => row.message);
+  }
+  /** The items held for `identity`, oldest first, with their row ids; they stay held. */
+  heldItems(identity) {
+    return this.#heldRows.all(identity);
+  }
+  /** Rewrites a held item in place (its place in the queue and its age stay); whether it was there. */
+  replaceHeld(id, message) {
+    return this.#replaceHeld.run(message, id).changes > 0;
   }
   /**
    * Records that the session under `identity` made these (`chat:message`,
@@ -75053,7 +76520,7 @@ function storePath(bot, dir = dataDir()) {
   return path25.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 61;
+var SCHEMA_VERSION = 62;
 var SPAWN_WORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS spawn_work (
     spawn TEXT PRIMARY KEY,
@@ -75402,6 +76869,8 @@ var MessageStore = class _MessageStore {
   stickers;
   /** When each scheduled job last ran (docs/jobs.md). */
   jobs;
+  /** The timers sessions set (docs/timers.md). */
+  timers;
   stickerStash;
   /** The owner's fan-outs (`@all`): where their answers go. */
   fanOuts;
@@ -75440,6 +76909,7 @@ var MessageStore = class _MessageStore {
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
     this.jobs = new JobStore(db);
+    this.timers = new TimerStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
     this.settings = new BotSettingsStore(db);
@@ -75538,6 +77008,9 @@ var MessageStore = class _MessageStore {
     }
     if (version < 61) {
       db.exec(JOB_RUNS_SCHEMA);
+    }
+    if (version < 62) {
+      db.exec(TIMERS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -75833,6 +77306,14 @@ var MessageStore = class _MessageStore {
   /** The status message's new text after an edit (no edit history: it changes often). */
   updateStatusText(row, text8, at = Date.now()) {
     this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text8, at, row);
+  }
+  /** A message the bot unpinned: no longer pinned as far as the store knows. */
+  markUnpinned(chatId2, messageId) {
+    this.#db.prepare(
+      `UPDATE messages SET pinned_at = NULL, pinned_by = NULL, pinned_by_username = NULL,
+           pin_source = NULL
+         WHERE chat_id = ? AND message_id = ?`
+    ).run(chatId2, messageId);
   }
   /**
    * A status message Telegram no longer lets the bot edit: an ordinary switchboard
@@ -80693,6 +82174,91 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     await sessionForms.open({ chatId: message.chat.id, threadId: threadOf(message), input: {} });
   }, "sessionsCommand");
+  const TIMERS_LISTED = 30;
+  const timersBoard = /* @__PURE__ */ __name(() => {
+    const all = timers.list().map(timerView);
+    if (all.length === 0) {
+      return { text: "No timers on this bot.", buttons: [] };
+    }
+    const shown = all.slice(0, TIMERS_LISTED);
+    const lines = shown.map((view) => {
+      const note2 = view.note === void 0 ? "" : `
+   ${view.note.length > 80 ? `${view.note.slice(0, 79)}\u2026` : view.note}`;
+      return `\u2022 ${describeTimer(view, { setter: true })}${note2}`;
+    });
+    const more = all.length - shown.length;
+    return {
+      text: [
+        `Timers (${all.length}):`,
+        ...lines,
+        ...more > 0 ? [`\u2026and ${more} more, set later (cancel some to see them).`] : []
+      ].join("\n"),
+      buttons: shown.map((view) => [
+        { text: `Cancel ${view.name ?? view.id}`.slice(0, 60), callback_data: `tm:${view.id}` }
+      ])
+    };
+  }, "timersBoard");
+  const timersCommand = /* @__PURE__ */ __name(async (message, args) => {
+    if (args.trim() !== "") {
+      await answerIn(
+        message,
+        "/timers takes no arguments: it lists every timer, each with a Cancel button."
+      );
+      return;
+    }
+    const board = timersBoard();
+    const threadId = threadOf(message);
+    const messageIds = await telegram.send(message.chat.id, board.text, {
+      threadId,
+      ...board.buttons.length > 0 && { replyMarkup: { inline_keyboard: board.buttons } }
+    });
+    recordSent({
+      chatId: message.chat.id,
+      threadId,
+      messageIds,
+      text: board.text,
+      by: "switchboard"
+    });
+  }, "timersCommand");
+  const onTimersPress = /* @__PURE__ */ __name(async (press) => {
+    const match = /^tm:(tm-[0-9a-f]{10})$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer2 = /* @__PURE__ */ __name(async (text8) => {
+      try {
+        await telegram.answerCallback(press.id, text8);
+      } catch (error2) {
+        log2(`answering a timers press failed: ${error2.message}`);
+      }
+    }, "answer");
+    if (press.from.id !== bot.ownerId) {
+      await answer2("Only the bot's owner can do this.");
+      return true;
+    }
+    const timer = timers.get(match[1]);
+    if (timer === void 0) {
+      await answer2("That timer is gone already: it fired, or was cancelled.");
+    } else {
+      timers.cancel(timer, "the owner");
+      await answer2(`Cancelled ${timer.name ?? timer.id}.`);
+    }
+    const pressed = press.message;
+    if (pressed !== void 0 && pressed.message_id !== 0) {
+      const board = timersBoard();
+      try {
+        await telegram.callApi("editMessageText", {
+          chat_id: pressed.chat.id,
+          message_id: pressed.message_id,
+          text: board.text,
+          reply_markup: { inline_keyboard: board.buttons }
+        });
+      } catch (error2) {
+        log2(`updating the timers list failed: ${error2.message}`);
+      }
+    }
+    return true;
+  }, "onTimersPress");
   const settingsChoices = /* @__PURE__ */ new Map();
   let nextSettingsChoice = 1;
   const settingsCommand = /* @__PURE__ */ __name(async (message, args) => {
@@ -80965,6 +82531,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     if (decision.command === "restart_switchboard" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
       await restartSwitchboardCommand(message);
+      return;
+    }
+    if (decision.command === "timers" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
+      await timersCommand(message, decision.args);
       return;
     }
     if (decision.command === "spawn" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
@@ -82121,7 +83691,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     },
     async (press) => {
       try {
-        if (!await admin.onPress(press) && !await onFrontDeskPress(press) && !await onFormPress(press) && !await onSettingsPress(press) && !await keptBoard.onPress(press) && !await permissions.onPress(press) && !await ownerRequests.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press) && !await onExtensionPress(press)) {
+        if (!await admin.onPress(press) && !await onFrontDeskPress(press) && !await onFormPress(press) && !await onSettingsPress(press) && !await onTimersPress(press) && !await keptBoard.onPress(press) && !await permissions.onPress(press) && !await ownerRequests.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press) && !await onExtensionPress(press)) {
           await onCallback(press);
         }
       } catch (error2) {
@@ -83128,6 +84698,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     host: {
       restart: /* @__PURE__ */ __name((command, reason, notice) => restartWithNotice({ kind: "command", name: command }, reason, notice), "restart"),
       reloadConfig: /* @__PURE__ */ __name(() => reloader.reload(), "reloadConfig"),
+      // A program's timers (docs/timers.md#timers-in-code), kept with the sessions'.
+      timer: /* @__PURE__ */ __name((setter, args) => server.codeTimer(setter, args), "timer"),
       send: /* @__PURE__ */ __name(async (target, text8, options) => {
         if (options.ephemeral === true && target.chatId < 0) {
           const sent = await sendStyled(target.chatId, text8, target.threadId, target.by, options, {
@@ -83708,6 +85280,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     runs: store.jobs,
     now,
     events: events.child("jobs"),
+    // Timers sessions set (docs/timers.md): the same clock fires them; the server delivers them.
+    ...!bot.setupMode && {
+      timers: {
+        store: store.timers,
+        fire: /* @__PURE__ */ __name((timer, fire) => server.fireTimer(timer, fire), "fire")
+      }
+    },
     tellOwner: /* @__PURE__ */ __name((text8) => {
       sendText(bot.ownerId, text8, void 0, "switchboard").catch((error2) => {
         log2(`telling the owner about a job failed: ${error2.message}`);
@@ -83723,7 +85302,64 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       });
     }, "run")
   });
-  jobClock.start();
+  const timers = new Timers({
+    store: store.timers,
+    now,
+    events: events.child("jobs"),
+    changed: /* @__PURE__ */ __name(() => jobClock.rescheduled(), "changed")
+  });
+  const runCodeTimer = /* @__PURE__ */ __name(async (timer, fire, refused) => {
+    const by = timer.spec.by;
+    if (by.kind !== "code") {
+      return;
+    }
+    const spec = by.program === "command" ? commands().get(by.name)?.code : jobs.get(by.name)?.code;
+    const label = by.program === "command" ? `/${by.name}` : `job ${by.name}`;
+    const named3 = timer.name ?? timer.id;
+    if (spec === void 0) {
+      timers.cancel(timer, "switchboard");
+      events.child("jobs").warn("timer.orphaned", `timer ${timer.id}: ${label} is gone`, {
+        timer: timer.id,
+        setter: timer.setter
+      });
+      sendText(
+        bot.ownerId,
+        `Timer ${named3} of ${label} fired, but ${label} is no longer ${by.program === "command" ? "a code command" : "a job"} in the config: the timer is dropped.`,
+        void 0,
+        "switchboard"
+      ).catch((error2) => {
+        log2(`telling the owner about a timer failed: ${error2.message}`);
+      });
+      return;
+    }
+    const iso3 = /* @__PURE__ */ __name((at) => new Date(at).toISOString(), "iso");
+    const { when: when3 } = timer.spec;
+    const outcome = await codeCommands.timer(
+      by,
+      spec,
+      {
+        id: timer.id,
+        ...timer.name !== void 0 && { name: timer.name },
+        ...timer.spec.note !== void 0 && { note: timer.spec.note },
+        ...timer.spec.data !== void 0 && { data: timer.spec.data },
+        scheduled: iso3(fire.scheduledFor),
+        fired: iso3(fire.firedAt),
+        ...fire.late && { late: true },
+        ..."cron" in when3 && {
+          recurring: {
+            cron: when3.cron,
+            ...when3.timezone !== void 0 && { timezone: when3.timezone },
+            ...fire.next !== void 0 && { next: iso3(fire.next) }
+          }
+        },
+        ...refused !== void 0 && { refused }
+      },
+      chatTypeOf(by.chatId)
+    );
+    if (!outcome.ok) {
+      throw new Error(`the timer run of ${label} was refused: ${outcome.refused}`);
+    }
+  }, "runCodeTimer");
   const burst = { ...FORWARD_BURST, ...deps.forwardBurst };
   const sleep = /* @__PURE__ */ __name((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)), "sleep");
   const awaitBurst = /* @__PURE__ */ __name(async (chatId2, threadId) => {
@@ -83998,6 +85634,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }), "botSettings"),
     ...bot.setupMode && { setupMode: setupModeReason(bot.name) },
     sessions: store.sessions,
+    ...!bot.setupMode && { timers },
+    // An action timer's unpin (docs/timers.md#action-timers).
+    runCodeTimer,
+    unpinMessage: /* @__PURE__ */ __name(async (chatId2, messageId) => {
+      await telegram.callApi("unpinChatMessage", { chat_id: chatId2, message_id: messageId });
+      store.markUnpinned(chatId2, messageId);
+    }, "unpinMessage"),
     statusExtras,
     health,
     messenger: {
@@ -84126,7 +85769,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     telemetry,
     metrics: /* @__PURE__ */ __name(() => telemetry.snapshot(), "metrics"),
     widgets: /* @__PURE__ */ __name((chatId2, action) => widgets.run(chatId2, action, sessionBy()), "widgets"),
-    permission: /* @__PURE__ */ __name((sessionId, label, action) => permissions.handle(sessionId, label, action), "permission"),
+    permission: /* @__PURE__ */ __name((sessionId, label, action, options) => permissions.handle(sessionId, label, action, options), "permission"),
     requestUsers: requestUsersFor,
     chatActions: {
       start: /* @__PURE__ */ __name((chatId2, threadId, action, ms) => typing.start(chatId2, threadId, action, ms), "start"),
@@ -84397,7 +86040,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     transcription: /* @__PURE__ */ __name(() => transcription.state(), "transcription"),
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: /* @__PURE__ */ __name(() => {
-      if (bot.setupMode || (bot.jobs?.size ?? 0) === 0) {
+      if (bot.setupMode || (bot.jobs?.size ?? 0) === 0 && timers.count() === 0) {
         deps.onIdle();
       }
     }, "onIdle"),
@@ -84519,6 +86162,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   membership.backfill(store.groupsWithoutMembership()).catch((error2) => {
     log2(`learning group memberships failed: ${error2.message}`);
   });
+  jobClock.start();
   transcription.start().catch((error2) => {
     log2(`transcription: ${error2.message}`);
   });

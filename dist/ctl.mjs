@@ -25079,7 +25079,61 @@ function parseSchedule(text5, timezone) {
   };
 }
 __name(parseSchedule, "parseSchedule");
+var formats = /* @__PURE__ */ new Map();
+function formatOf(timezone) {
+  const key = timezone ?? "";
+  let format = formats.get(key);
+  if (format === void 0) {
+    format = new Intl.DateTimeFormat("en-US", {
+      ...timezone !== void 0 && { timeZone: timezone },
+      hourCycle: "h23",
+      month: "numeric",
+      day: "numeric",
+      weekday: "short",
+      hour: "numeric",
+      minute: "numeric"
+    });
+    formats.set(key, format);
+  }
+  return format;
+}
+__name(formatOf, "formatOf");
+function wallClock(schedule, at) {
+  const parts = new Map(
+    formatOf(schedule.timezone).formatToParts(at).map((part) => [part.type, part.value])
+  );
+  const day = schedule.days.has(Number(parts.get("day")));
+  const weekday = schedule.weekdays.has(
+    WEEKDAYS.indexOf((parts.get("weekday") ?? "").toLowerCase())
+  );
+  return {
+    minute: Number(parts.get("minute")),
+    hour: Number(parts.get("hour")),
+    dateMatches: schedule.months.has(Number(parts.get("month"))) && (schedule.eitherDay ? day || weekday : day && weekday)
+  };
+}
+__name(wallClock, "wallClock");
+var MINUTE_MS = 6e4;
 var DAY_MINUTES = 24 * 60;
+function nextDue(schedule, from, withinMs = 10 * 366 * DAY_MINUTES * MINUTE_MS) {
+  let at = Math.ceil(from / MINUTE_MS) * MINUTE_MS;
+  const end = from + withinMs;
+  while (at <= end) {
+    const clock = wallClock(schedule, at);
+    const toMidnight = DAY_MINUTES - (clock.hour * 60 + clock.minute);
+    if (!clock.dateMatches && toMidnight > 60) {
+      at += (toMidnight - 60) * MINUTE_MS;
+    } else if (!clock.dateMatches || !schedule.hours.has(clock.hour)) {
+      at += (60 - clock.minute) * MINUTE_MS;
+    } else if (!schedule.minutes.has(clock.minute)) {
+      at += MINUTE_MS;
+    } else {
+      return at;
+    }
+  }
+  return void 0;
+}
+__name(nextDue, "nextDue");
 
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
@@ -25975,7 +26029,8 @@ var RESERVED_COMMANDS = [
   "budget_alert",
   "settings",
   "reload_config",
-  "restart_switchboard"
+  "restart_switchboard",
+  "timers"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -30826,6 +30881,341 @@ function keywordList(value) {
 }
 __name(keywordList, "keywordList");
 
+// src/shared/timers.ts
+var TimerError = class extends Error {
+  static {
+    __name(this, "TimerError");
+  }
+};
+var MAX_TIMER_NAME = 64;
+var MAX_TIMER_NOTE = 4e3;
+var MAX_TIMER_TEXT = 4096;
+var UNITS = {
+  s: 1e3,
+  m: 6e4,
+  h: 36e5,
+  d: 864e5,
+  w: 6048e5
+};
+var MAX_AHEAD_MS = 10 * 366 * 864e5;
+function parseDelay(text5) {
+  const compact = text5.trim().toLowerCase().replaceAll(" ", "");
+  if (!/^(\d{1,9}[smhdw])+$/.test(compact)) {
+    throw new TimerError(
+      `"${text5}" is not a delay: a number and a unit (s, m, h, d, w), such as 90s, 30m, 2h, 1d or 1h30m`
+    );
+  }
+  let total = 0;
+  for (const [, amount, unit] of compact.matchAll(/(\d+)([smhdw])/g)) {
+    total += Number(amount) * UNITS[unit];
+  }
+  if (total <= 0) {
+    throw new TimerError(`"${text5}" is no delay at all`);
+  }
+  if (total > MAX_AHEAD_MS) {
+    throw new TimerError(`"${text5}" is more than ten years ahead`);
+  }
+  return total;
+}
+__name(parseDelay, "parseDelay");
+var ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?(Z|[+-]\d{2}:?\d{2})?$/i;
+function zoneOffset(timezone, at) {
+  const parts = new Map(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric"
+    }).formatToParts(at).map((part) => [part.type, Number(part.value)])
+  );
+  const wall = Date.UTC(
+    parts.get("year"),
+    parts.get("month") - 1,
+    parts.get("day"),
+    parts.get("hour"),
+    parts.get("minute"),
+    parts.get("second")
+  );
+  return wall - Math.floor(at / 1e3) * 1e3;
+}
+__name(zoneOffset, "zoneOffset");
+function parseAt(text5, timezone) {
+  const match = ISO_TIME.exec(text5.trim());
+  if (match === null) {
+    throw new TimerError(
+      `"${text5}" is not an ISO 8601 time such as 2026-12-24T20:30, 2026-12-24T20:30:00+01:00 or 2026-12-24T19:30Z`
+    );
+  }
+  const [, year, month, day, hour, minute, second, fraction, offset] = match;
+  const fields = [
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour),
+    Number(minute),
+    Number(second ?? 0),
+    Number((fraction ?? "0").padEnd(3, "0"))
+  ];
+  const utc = Date.UTC(...fields);
+  const check = new Date(utc);
+  if (check.getUTCMonth() !== fields[1] || check.getUTCDate() !== fields[2] || fields[3] > 23 || fields[4] > 59 || fields[5] > 59) {
+    throw new TimerError(`"${text5}" names a time that doesn't exist`);
+  }
+  if (offset !== void 0) {
+    if (offset.toUpperCase() === "Z") {
+      return utc;
+    }
+    const sign = offset.startsWith("-") ? -1 : 1;
+    const digits = offset.slice(1).replace(":", "");
+    const minutes = Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2));
+    return utc - sign * minutes * 6e4;
+  }
+  if (timezone === void 0) {
+    return new Date(...fields).getTime();
+  }
+  const first = utc - zoneOffset(timezone, utc);
+  return utc - zoneOffset(timezone, first);
+}
+__name(parseAt, "parseAt");
+function checkTimezone(timezone) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+  } catch {
+    throw new TimerError(`"${timezone}" is not a time zone such as Europe/Paris or UTC`);
+  }
+}
+__name(checkTimezone, "checkTimezone");
+function parseTimerRoute(value) {
+  if (value === void 0 || value === null) {
+    return { kind: "self" };
+  }
+  if (typeof value === "object" && !Array.isArray(value)) {
+    const record2 = value;
+    if (record2.kind === "self") {
+      return { kind: "self" };
+    }
+    if (record2.kind === "role" && typeof record2.role === "string") {
+      return parseTimerRoute(`role:${record2.role}`);
+    }
+    if (record2.kind === "session" && typeof record2.to === "string") {
+      return parseTimerRoute(record2.to);
+    }
+  }
+  if (typeof value !== "string" || value.length > 128) {
+    throw new TimerError(
+      "route names a session (its identity or name), a role (role:<name>), front-desk or self"
+    );
+  }
+  const wanted = value.trim();
+  if (wanted === "" || wanted.toLowerCase() === "self") {
+    return { kind: "self" };
+  }
+  if (wanted.toLowerCase() === FRONT_DESK_ROLE) {
+    return { kind: "role", role: FRONT_DESK_ROLE };
+  }
+  const role = /^role:(.*)$/i.exec(wanted);
+  if (role === null) {
+    return { kind: "session", to: wanted };
+  }
+  const name = (role[1] ?? "").trim().toLowerCase();
+  if (name.includes(",")) {
+    throw new TimerError("a timer's route names one role (role:coder)");
+  }
+  if (name === GENERIC_ROLE || !ROLE_NAME.test(name)) {
+    throw new TimerError(`${JSON.stringify(name)} is not a role's name`);
+  }
+  return { kind: "role", role: name };
+}
+__name(parseTimerRoute, "parseTimerRoute");
+function optionalText(record2, key, max) {
+  const value = record2[key];
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "string" || value.length > max) {
+    throw new TimerError(`${key} must be text of at most ${max} characters`);
+  }
+  return value;
+}
+__name(optionalText, "optionalText");
+var SET_FIELDS = /* @__PURE__ */ new Set([
+  "name",
+  "note",
+  "at",
+  "in",
+  "cron",
+  "timezone",
+  "route",
+  "do"
+]);
+function integerOf(record2, key) {
+  const value = record2[key];
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    throw new TimerError(`${key} must be an integer`);
+  }
+  return value;
+}
+__name(integerOf, "integerOf");
+function parseTimerDo(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TimerError("do is an object: {kind: close-poll|send|unpin, ...}");
+  }
+  const record2 = value;
+  const kind = typeof record2.kind === "string" ? record2.kind.replaceAll("_", "-") : void 0;
+  const fields = {
+    "close-poll": ["kind", "pollId"],
+    send: ["kind", "text", "chatId", "threadId", "silent"],
+    unpin: ["kind", "messageId", "chatId"]
+  };
+  const allowed = kind === void 0 ? void 0 : fields[kind];
+  if (allowed === void 0) {
+    throw new TimerError("do's kind must be close-poll, send or unpin");
+  }
+  for (const key of Object.keys(record2)) {
+    if (!allowed.includes(key)) {
+      throw new TimerError(`do ${kind} has no field ${JSON.stringify(key)}`);
+    }
+  }
+  const chatId2 = integerOf(record2, "chatId");
+  const chat = chatId2 === void 0 ? {} : { chatId: chatId2 };
+  switch (kind) {
+    case "close-poll": {
+      const pollId = optionalText(record2, "pollId", 128)?.trim();
+      if (pollId === void 0 || pollId === "") {
+        throw new TimerError("do close-poll names the poll (pollId)");
+      }
+      return { kind, pollId };
+    }
+    case "send": {
+      const text5 = optionalText(record2, "text", MAX_TIMER_TEXT);
+      if (text5 === void 0 || text5.trim() === "") {
+        throw new TimerError("do send needs the text to send");
+      }
+      const threadId = integerOf(record2, "threadId");
+      if (record2.silent !== void 0 && typeof record2.silent !== "boolean") {
+        throw new TimerError("silent must be true or false");
+      }
+      return {
+        kind,
+        text: text5,
+        ...chat,
+        ...threadId !== void 0 && { threadId },
+        ...record2.silent === true && { silent: true }
+      };
+    }
+    default: {
+      const messageId = integerOf(record2, "messageId");
+      if (messageId === void 0 || messageId <= 0) {
+        throw new TimerError("do unpin names the message (messageId)");
+      }
+      return { kind: "unpin", messageId, ...chat };
+    }
+  }
+}
+__name(parseTimerDo, "parseTimerDo");
+function parseTimerSetSpec(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TimerError("a timer to set is an object: {at|in|cron, name, note, route}");
+  }
+  const record2 = value;
+  for (const key of Object.keys(record2)) {
+    if (!SET_FIELDS.has(key)) {
+      throw new TimerError(`a timer has no field ${JSON.stringify(key)}`);
+    }
+  }
+  const name = optionalText(record2, "name", MAX_TIMER_NAME)?.trim();
+  if (name !== void 0 && (name === "" || /[\p{Cc}]/u.test(name))) {
+    throw new TimerError("a timer's name is one line of text");
+  }
+  const note2 = optionalText(record2, "note", MAX_TIMER_NOTE);
+  const at = optionalText(record2, "at", 64)?.trim();
+  const delay3 = optionalText(record2, "in", 64)?.trim();
+  const cron = optionalText(record2, "cron", 200)?.trim();
+  const timezone = optionalText(record2, "timezone", 64)?.trim();
+  const given = [at, delay3, cron].filter((item) => item !== void 0 && item !== "");
+  if (given.length !== 1) {
+    throw new TimerError(
+      "say when, in one way: at (an ISO time), in (a delay such as 30m) or cron (a recurring schedule)"
+    );
+  }
+  if (timezone !== void 0 && timezone !== "") {
+    checkTimezone(timezone);
+  }
+  const zone = timezone === "" ? void 0 : timezone;
+  if (at !== void 0 && at !== "") {
+    parseAt(at, zone);
+  }
+  if (delay3 !== void 0 && delay3 !== "") {
+    parseDelay(delay3);
+  }
+  if (cron !== void 0 && cron !== "") {
+    try {
+      const schedule = parseSchedule(cron, zone);
+      if (nextDue(schedule, Date.now()) === void 0) {
+        throw new TimerError(`"${cron}" never comes`);
+      }
+    } catch (error) {
+      if (error instanceof ScheduleError) {
+        throw new TimerError(error.message);
+      }
+      throw error;
+    }
+  }
+  const route = parseTimerRoute(record2.route);
+  const action = record2.do === void 0 || record2.do === null ? void 0 : parseTimerDo(record2.do);
+  if (action !== void 0 && route.kind !== "self") {
+    throw new TimerError("an action timer is done by the switchboard itself: it takes no route");
+  }
+  return {
+    ...name !== void 0 && { name },
+    ...note2 !== void 0 && note2 !== "" && { note: note2 },
+    ...at !== void 0 && at !== "" && { at },
+    ...delay3 !== void 0 && delay3 !== "" && { in: delay3 },
+    ...cron !== void 0 && cron !== "" && { cron },
+    ...zone !== void 0 && { timezone: zone },
+    ...route.kind !== "self" && { route },
+    ...action !== void 0 && { do: action }
+  };
+}
+__name(parseTimerSetSpec, "parseTimerSetSpec");
+function parseTimerAction(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TimerError("action must be an object with kind set, list or cancel");
+  }
+  const record2 = value;
+  switch (record2.kind) {
+    case "set":
+      return { kind: "set", spec: parseTimerSetSpec(record2.spec) };
+    case "list":
+      if (record2.all !== void 0 && typeof record2.all !== "boolean") {
+        throw new TimerError("all must be true or false");
+      }
+      return { kind: "list", ...record2.all === true && { all: true } };
+    case "cancel": {
+      const id = optionalText(record2, "id", 64)?.trim();
+      const name = optionalText(record2, "name", MAX_TIMER_NAME)?.trim();
+      if ((id === void 0 || id === "") === (name === void 0 || name === "")) {
+        throw new TimerError("name the timer to cancel: its id or its name, one of them");
+      }
+      return {
+        kind: "cancel",
+        ...id !== void 0 && id !== "" && { id },
+        ...name !== void 0 && name !== "" && { name }
+      };
+    }
+    default:
+      throw new TimerError("action's kind must be set, list or cancel");
+  }
+}
+__name(parseTimerAction, "parseTimerAction");
+
 // src/shared/user-requests.ts
 var MAX_USERS_QUANTITY = 10;
 var MAX_USERS_REQUEST_TEXT = 4096;
@@ -30837,7 +31227,7 @@ var UsersRequestError = class extends Error {
   name = "UsersRequestError";
 };
 var KEYS2 = /* @__PURE__ */ new Set(["text", "button", "quantity", "bots", "premium", "name", "username"]);
-function optionalText(record2, key, max) {
+function optionalText2(record2, key, max) {
   const value = record2[key];
   if (value === void 0) {
     return void 0;
@@ -30850,7 +31240,7 @@ function optionalText(record2, key, max) {
   }
   return value;
 }
-__name(optionalText, "optionalText");
+__name(optionalText2, "optionalText");
 function optionalFlag(record2, key) {
   const value = record2[key];
   if (value !== void 0 && typeof value !== "boolean") {
@@ -30871,8 +31261,8 @@ function parseUsersRequestSpec(value) {
   if (unknown.length > 0) {
     throw new UsersRequestError(`unknown field ${unknown.join(", ")}`);
   }
-  const text5 = optionalText(record2, "text", MAX_USERS_REQUEST_TEXT);
-  const button = optionalText(record2, "button", MAX_USERS_BUTTON_TEXT);
+  const text5 = optionalText2(record2, "text", MAX_USERS_REQUEST_TEXT);
+  const button = optionalText2(record2, "button", MAX_USERS_BUTTON_TEXT);
   const quantity = record2.quantity;
   if (quantity !== void 0 && (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_USERS_QUANTITY)) {
     throw new UsersRequestError(`quantity must be a whole number from 1 to ${MAX_USERS_QUANTITY}`);
@@ -31311,6 +31701,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.usersRequest !== void 0 && { usersRequest: message.usersRequest },
+        ...message.timer !== void 0 && { timer: message.timer },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },
@@ -32433,7 +32824,7 @@ function shortAge(ms) {
 __name(shortAge, "shortAge");
 
 // src/shared/history.ts
-var UNITS = {
+var UNITS2 = {
   s: 1e3,
   m: 60 * 1e3,
   min: 60 * 1e3,
@@ -32444,7 +32835,7 @@ var UNITS = {
 function parseTimePoint(value, now, where) {
   const span = /^\s*(\d+)\s*(s|m|min|h|d|w)\s*$/i.exec(value);
   if (span !== null) {
-    const unit = UNITS[(span[2] ?? "").toLowerCase()];
+    const unit = UNITS2[(span[2] ?? "").toLowerCase()];
     return now - Number(span[1]) * unit;
   }
   if (/^\d{4}-\d{2}-\d{2}/.test(value.trim())) {
@@ -33797,7 +34188,10 @@ var options = {
   line: { type: "string" },
   // github-token: the repository (owner/name) and, optionally, which of the bot's GitHub Apps.
   repo: { type: "string" },
-  "github-app": { type: "string" }
+  "github-app": { type: "string" },
+  // timer: the timer to cancel (its id), and list's every timer on the bot.
+  timer: { type: "string" },
+  all: { type: "boolean" }
 };
 function parseCommandLine() {
   const flags = new Set(
@@ -34469,6 +34863,31 @@ async function request(verb, sessionId) {
         request: parseUsersRequestSpec(spec)
       };
     }
+    case "timer": {
+      const kind = values.action ?? "list";
+      if (kind === "set") {
+        const input = (await readStdin()).trim();
+        let spec;
+        try {
+          spec = JSON.parse(input === "" ? "null" : input);
+        } catch {
+          throw new Error(
+            'timer --action=set reads the timer as JSON on stdin, such as {"in":"30m","note":"close the poll"}'
+          );
+        }
+        return { type: "timer", sessionId, action: parseTimerAction({ kind, spec }) };
+      }
+      return {
+        type: "timer",
+        sessionId,
+        action: parseTimerAction({
+          kind,
+          ...values.all === true && { all: true },
+          ...values.timer !== void 0 && { id: values.timer },
+          ...values.name !== void 0 && { name: values.name }
+        })
+      };
+    }
     case "reactions-subscribe":
     case "reactions-unsubscribe": {
       const chatId2 = integer("chat", values.chat);
@@ -34839,7 +35258,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
+        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, timer, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
       );
   }
 }

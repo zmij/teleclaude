@@ -257,6 +257,11 @@ the **same identity**, and makes it the front desk.
 <a id="target"></a>**Target.** The session a route names with `session:`, or the role it names with `role:`, whose
 holders answer as the role's dispatch picks ([Routing](routing.md#targets-which-session-answers)).
 
+**Timer.** A one-shot or recurring reminder a session sets with the `timer` tool (or a code
+command or job with `tc.timers`), which the switchboard keeps in its store and fires back to its
+setter (or where it routed it), across restarts of both ([Timers](timers.md)). Not a [scheduled job](jobs.md), which is a program of
+yours in the config.
+
 **Tool rules.** A role's `tools:` in the bot config: `deny` rules its holders' calls never pass,
 `allow` rules they pass without being asked; in Claude Code's permission rule syntax
 ([Configuration](configuration.md#roles)).
