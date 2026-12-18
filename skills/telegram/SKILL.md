@@ -22,6 +22,12 @@ person told you). Handle it as they describe, or say it is not supported. To add
 the person asks, see "Your own Telegram commands" in
 [docs/command-reference.md](../../docs/command-reference.md#your-own-telegram-commands).
 
+Messages that come while you are in a turn wait for it to end. Their senders see them marked
+queued (⏳ or ✍) with Send now and Cancel: a cancelled one never reaches you, and Send now
+interrupts your turn. When the turn ends, the ones still waiting reach you together in one prompt
+("N Telegram messages that came while you were busy"), oldest first: read them all before acting,
+since a later one may change or take back an earlier one.
+
 ### Structured envelope
 
 Everything teleclaude hands a model (you, a helper agent or a triage model) arrives as (the

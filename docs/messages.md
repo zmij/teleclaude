@@ -23,6 +23,31 @@ attached, which session gets a message is explained in [Routing](routing.md).
 
 Messages reach the session between turns, never in the middle of one.
 
+### While the session is busy
+
+A message that comes while the session is in a turn waits for the turn to end, and you can see it
+and take it back:
+
+- **The mark:** it gets a ⏳ reaction where the chat allows one (a custom ⏳ emoji in the group's
+  allowed reactions), otherwise ✍. When the session takes it, the mark turns into 👀, as for any
+  delivered message. You may see 👀 for a moment before the mark: the bot learns the session is
+  busy only once it has handed the message over.
+- **The buttons:** a silent message under it offers **Send now** and **Cancel**. In a group only
+  you see it where Telegram allows (an ephemeral message; a bot that is not an administrator can
+  do that only within 15 seconds), otherwise it is a quiet reply in the chat. Only the message's
+  sender and the bot's owner can press them.
+  - **Cancel** drops the message: the session never sees it. The mark goes, and so does the
+    button message.
+  - **Send now** interrupts the session's current turn, and the message goes at once.
+  - A press after the message was delivered answers "Already delivered".
+- **Several waiting messages** each get their own mark and buttons. In an ordinary session they
+  reach Claude together when the turn ends, oldest first, minus the cancelled ones; under
+  `teleclaude run`, the owner's messages go one turn at a time, as before.
+
+This works in every kind of session: plugin sessions, runner sessions (`teleclaude run`) and
+sandboxes. Ephemeral messages wait the same way, but take no mark and get no buttons. See
+[the design](design/queued-messages.md).
+
 ## Answers
 
 - Claude answers in the chat, and the thread or forum topic, the message came from; in a group,

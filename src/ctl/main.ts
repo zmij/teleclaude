@@ -17,6 +17,9 @@
 //       capabilities option, reported with the facts (docs/design/session-metadata.md)
 //   node ctl.mjs session-model --session <id> --model=<id> [--bot <name>]   (the attached
 //       session's model changed: its posts name the new one)
+//   node ctl.mjs queue --session <id> --action=hold|release [--bot <name>]   (messages the session
+//       holds while in a turn, or gives the model now, as JSON on stdin: [{chatId, messageId,
+//       threadId?, fromId?}]; release answers with the ones not cancelled; #214)
 //   node ctl.mjs roles --session <id> --roles=<a,b> [--bot <name>]   (a person's
 //       `/teleclaude role` in the attached session: its roles from now on; empty: the bot's default)
 //   node ctl.mjs lead --session <id> --role=<role> [--bot <name>]   (a person's
@@ -212,6 +215,7 @@ import {
   type PinsAction,
   parseLogsQuery,
   parseMeter,
+  parseQueuedMessages,
   parseSendTarget,
   type ReplyChoice,
   type RequestBody,
@@ -637,6 +641,19 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         throw new Error("--model is required");
       }
       return { type: "session-model", sessionId, model: values.model };
+    case "queue": {
+      const action = values.action;
+      if (action !== "hold" && action !== "release") {
+        throw new Error("--action must be hold or release");
+      }
+      let messages: unknown;
+      try {
+        messages = JSON.parse(await readStdin());
+      } catch (error) {
+        throw new Error(`the messages on stdin must be JSON: ${(error as Error).message}`);
+      }
+      return { type: "queue", sessionId, action, messages: parseQueuedMessages(messages) };
+    }
     case "roles":
       if (values.roles === undefined) {
         throw new Error("--roles is required (empty: cleared, the bot's default role)");

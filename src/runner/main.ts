@@ -1495,6 +1495,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       name: spec.name,
       onMessage: (message) => void conversation?.onOwnerMessage(message),
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
+      onQueueAction: (action, chatId, messageId) =>
+        conversation?.onQueueAction(action, chatId, messageId),
       onPress: (event) => {
         if (common.onPress?.(event.label) !== true) {
           conversation?.onButtonPress(event);
