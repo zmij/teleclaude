@@ -255,7 +255,33 @@ happened since the last brief, or near the rate limit (Claude Code's own warning
   none), never to the creator's chat; they are the session's own words, so read them as such.
   `/brief` there is the switchboard's, whoever that topic's messages go to.
 
+## Digests
+
+A digest is what a sandbox session did since its previous digest, for you alone, in your topic of
+the session: `/digest` there asks for one now, and a profile's `digest: { at: "20:00" }` asks each
+of its sessions every day at that time (the switchboard's time zone). It is made the way a brief
+is: when the session is idle, its runner writes `/recap` to it, and the digest is that recap with a
+line per turn since the previous digest (when it ended, UTC, and Claude Code's own note on it):
+
+```text
+🗞 Digest of playground-alice: 3 turns since 2026-12-17 20:00 UTC.
+A maze game with three levels; the monsters are next.
+• 2026-12-18 09:12: Drew the map
+• 2026-12-18 09:40: Added a second level
+• 2026-12-18 10:05: Added a third level
+```
+
+- **Caps.** A digest covers at most the last seven days and the last 50 turns; older turns are
+  counted ("… and 12 earlier turns, not covered"). `digest: { max-age: 3d, max-turns: 20 }` sets
+  both for the profile.
+- **Nothing since:** `/digest` says so; the schedule posts nothing.
+- **Briefs need not be on.** A digest of a busy session waits until it has been idle three
+  minutes; near the rate limit, or when the recap fails, it comes without the recap.
+- **A session that isn't running** makes none; its runner keeps its turns for the next digest
+  (`briefs.json` in the creator's folder of the workspace). The `/recap` itself covers the session
+  as Claude Code sees it; Claude Code's recap takes no range.
+
 ## Not yet
 
-Escalation, the daily digest and transcripts for you (step 3 of the design), and app quotas and
-per-profile prefixes (step 4) come later.
+Escalation and transcripts for you (step 3 of the design), and app quotas and per-profile prefixes
+(step 4) come later.

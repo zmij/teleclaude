@@ -5,13 +5,15 @@ import {
   type BriefState,
   briefCommand,
   briefStateOf,
+  type DigestCaps,
+  digestText,
   nearLimitOf,
   needsActionOf,
   recapTextOf,
 } from "./briefs.js";
 
 /** A keeper with a fake host: the test runs its timers and says whether claude is free. */
-function keeper(options: { on?: boolean; state?: Partial<BriefState> } = {}) {
+function keeper(options: { on?: boolean; state?: Partial<BriefState>; digest?: DigestCaps } = {}) {
   let now = 1_000;
   const timers: { ms: number; run: () => void }[] = [];
   const posts: { text: string; kind: string }[] = [];
@@ -49,7 +51,11 @@ function keeper(options: { on?: boolean; state?: Partial<BriefState> } = {}) {
       },
       log: (line) => logs.push(line),
     },
-    { on: options.on ?? true, ...(options.state !== undefined && { state: options.state }) },
+    {
+      on: options.on ?? true,
+      ...(options.state !== undefined && { state: options.state }),
+      ...(options.digest !== undefined && { digest: options.digest }),
+    },
   );
   const fire = (): void => {
     const timer = timers.shift();
@@ -259,5 +265,106 @@ describe("/brief", () => {
     expect(briefCommand("", k.briefs)).toMatch(/^Briefs are on:/);
     expect(briefCommand("off", k.briefs)).toBe("Briefs off.");
     expect(briefCommand("maybe", k.briefs)).toBe("Use /brief, /brief on or /brief off.");
+  });
+});
+
+describe("BriefKeeper: digests (#409)", () => {
+  const CAPS: DigestCaps = { maxAgeMs: 7 * 24 * 60 * 60_000, maxTurns: 50 };
+
+  it("keeps the session's turns with Claude Code's notes, and makes the digest from them", () => {
+    const k = keeper({ on: false, digest: CAPS });
+    k.work();
+    // The note comes after the turn's result: the turn that just ended gets it.
+    k.briefs.observe({ type: "system", subtype: "post_turn_summary", recent_action: "Drew a map" });
+    k.work();
+    k.briefs.observe({ type: "system", subtype: "task_summary", detail: "Added  a\nmonster" });
+    expect(k.briefs.digestLog.turns.map((turn) => turn.note)).toEqual([
+      "Drew a map",
+      "Added a monster",
+    ]);
+    k.briefs.requestDigest("demand");
+    expect(k.host.submitted).toBe(1);
+    k.briefs.turnEnded({ ...RECAP, result: "A maze game." }, true);
+    expect(k.posts).toEqual([
+      {
+        kind: "digest",
+        text: [
+          "2 turns since 1970-01-01 00:00 UTC.",
+          "A maze game.",
+          "• 1970-01-01 00:00: Drew a map",
+          "• 1970-01-01 00:00: Added a monster",
+        ].join("\n"),
+      },
+    ]);
+    // The next one starts from now; nothing since: a demand says so, a schedule makes none.
+    expect(k.briefs.digestLog).toEqual({ since: expect.any(Number), turns: [], dropped: 0 });
+    k.briefs.requestDigest("scheduled");
+    expect(k.posts).toHaveLength(1);
+    k.briefs.requestDigest("demand");
+    expect(k.posts.at(-1)).toEqual({
+      kind: "digest",
+      text: "Nothing happened since 1970-01-01 00:00 UTC.",
+    });
+  });
+
+  it("covers the last max-turns turns and max-age back, and counts the rest", () => {
+    const k = keeper({ on: false, digest: { maxAgeMs: 60 * 60_000, maxTurns: 3 } });
+    k.work();
+    k.tick(2 * 60 * 60_000);
+    for (let turn = 0; turn < 4; turn += 1) {
+      k.work();
+    }
+    expect(k.briefs.digestLog.turns).toHaveLength(3);
+    expect(k.briefs.digestLog.dropped).toBe(2);
+    k.briefs.requestDigest("scheduled");
+    k.briefs.turnEnded(RECAP, true);
+    const lines = k.posts.at(-1)?.text.split("\n") ?? [];
+    expect(lines[0]).toMatch(/^5 turns since /);
+    expect(lines[2]).toBe("… and 2 earlier turns, not covered");
+    expect(lines.filter((line) => line.startsWith("• "))).toHaveLength(3);
+  });
+
+  it("waits for the session to go idle, and makes one without a recap near the rate limit", () => {
+    const k = keeper({ on: false, digest: CAPS });
+    k.work();
+    k.host.idle = false;
+    k.briefs.requestDigest("demand");
+    expect(k.host.submitted).toBe(0);
+    k.host.idle = true;
+    k.work();
+    k.briefs.observe({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning" } });
+    k.fire();
+    expect(k.host.submitted).toBe(0);
+    expect(k.posts.at(-1)?.text.split("\n")[1]).toBe("(No recap: near the rate limit.)");
+  });
+
+  it("posts the turns even when the recap fails", () => {
+    const k = keeper({ on: false, digest: CAPS });
+    k.work();
+    k.briefs.requestDigest("demand");
+    k.briefs.turnEnded({ type: "result", subtype: "error_during_execution", is_error: true }, true);
+    expect(k.posts.at(-1)?.text.split("\n")[1]).toBe("(No recap: the recap failed.)");
+  });
+
+  it("keeps no turns for a session without digests", () => {
+    const k = keeper({ on: true });
+    k.work();
+    expect(k.briefs.digestLog.turns).toEqual([]);
+    expect(k.saved.at(-1)).toEqual({ turns: 1 });
+  });
+
+  it("reads its log back from the state file, dropping what it doesn't know", () => {
+    expect(
+      briefStateOf({
+        turns: 2,
+        digest: { since: 5, turns: [{ at: 7, note: "x" }, { at: "no" }, null], dropped: -1 },
+      }),
+    ).toEqual({ turns: 2, digest: { since: 5, turns: [{ at: 7, note: "x" }], dropped: 0 } });
+  });
+
+  it("writes a digest with no turns left in it", () => {
+    expect(digestText({ since: undefined, recap: "r", turns: [], uncovered: 3 })).toBe(
+      "3 turns.\nr\n… and 3 earlier turns, not covered",
+    );
   });
 });

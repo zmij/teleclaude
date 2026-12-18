@@ -4,7 +4,7 @@ Status: step 1 built (the creator level, the sandbox link and its limits, creato
 waiting for the owner, instructions); step 2 built (the runner's sandbox mode, the direct client,
 workspaces, repositories, plans and models, a runner per creator, apps as contents, the terminal
 before a creator connects, health and worktrees of a shared contents checkout; see
-[Step 2, as built](#step-2-as-built)); step 3 in part (briefs, see
+[Step 2, as built](#step-2-as-built)); step 3 in part (briefs and digests, see
 [Step 3, as built](#step-3-as-built)); step 4 to do. The owner's answers are under
 [Decided](#decided). Uses the names of the rename
 ([#361](https://github.com/zmij/teleclaude/pull/361)): **switchboard** (was the sidecar) and
@@ -239,9 +239,10 @@ The built-in part says:
   the context, and Allow/Deny or free-text answers. The answer goes back to the sandbox as the
   owner's instructions. A sandbox escalates when its instructions say to, and when a request needs
   something its profile lacks (another repository, a chat, more apps).
-- **Digest.** Per profile, on a schedule (`digest: daily`, at a set time): what each sandbox
-  session did, written by a helper from the switchboard's store and the sessions' own summaries.
-  It goes to the owner's DM, or a topic the owner names.
+- **Digest.** Per session, for the owner alone in their topic of it: on demand (`/digest`) and,
+  per profile, daily at a set time (`digest: { at: "20:00" }`). What the session did since the
+  previous digest: its own `/recap` and a line per turn, capped (`max-age`, `max-turns`). See
+  [Step 3, as built](#step-3-as-built).
 - **Transcripts on demand.** The runner keeps each sandbox session's harness transcript in the
   sandbox's volume, and answers a `sandbox-transcript` request from the owner's sessions (and only
   theirs), by creator and time range. The owner's session gets a tool for it, and a skill that
@@ -342,7 +343,7 @@ telegram:
         plan: main # one of the owner's custody plans this profile may use
         model: sonnet # what its sessions start on
         models: { allow: ["claude-sonnet-*", "claude-haiku-*"] } # the models its sessions may be spawned or switched to; deny wins, as in spawn.models
-        digest: { at: "20:00", to: dm }
+        digest: { at: "20:00", max-age: 7d, max-turns: 50 }
         apps: { max: 50, max-size: 20MiB }
       lobby:
         front-desk: true # hosts the bot's front desk, in a container too
@@ -386,6 +387,19 @@ workspace: /workspace # a folder per creator under it
   `needs_action` is flagged at once. The recap's turn never goes to the creator's terminal as an
   answer. The runner sees only turns, not a session's background tasks, so it waits for no turn
   to run before the recap.
+- **Digests** ([#409](https://github.com/zmij/teleclaude/issues/409)): the same keeper, with a
+  log of the session's turns since the previous digest (when each ended and Claude Code's note on
+  it, from `post_turn_summary`'s `recent_action` or `status_detail`, else a `task_summary`), kept
+  beside the brief's state in the runner's `briefs.json`. The owner's `/digest` in the session's
+  topic and the profile's `digest.at` (a job of the switchboard's clock, `sandbox-digest:<profile>`,
+  daily) send the runner a `sandbox-control` event (`digest: demand` or `scheduled`); the runner
+  makes it when the session is idle (its `/recap`, then the turn lines) and sends it back as a
+  `brief` action with `as: digest`, taken whether briefs are on or not. The caps come with the
+  profile the runner claims (`digest: { maxAgeMs, maxTurns }`, by default seven days and 50
+  turns); the turns past them are counted, never listed. Claude Code's `/recap` takes no range,
+  so the recap is of the session as it stands; the turn lines are what scopes the digest. `to`
+  takes only `dm`: a digest never goes to a chat, as it holds creators' conversations. A session
+  that isn't running when asked makes none; its turns wait for the next digest.
 
 ### Step 2, as built
 

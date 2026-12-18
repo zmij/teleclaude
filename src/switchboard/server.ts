@@ -525,7 +525,7 @@ export interface SwitchboardServerOptions {
   postBrief?: (
     sessionId: string,
     label: string,
-    as: "brief" | "flag",
+    as: "brief" | "flag" | "digest",
     text: string,
   ) => Promise<void>;
   /** The bot's name, as a sandbox profile's runner is told it. */
@@ -7611,32 +7611,14 @@ export class SwitchboardServer {
    * since a profile's `brief:` may have changed.
    */
   #resyncBriefs(): void {
-    const config = this.#options.sandboxes;
-    if (config === undefined) {
-      return;
-    }
     for (const [connection, claim] of this.#sandboxRunners) {
-      const profile = config.profiles.get(claim.profile);
-      if (profile === undefined) {
-        continue;
-      }
-      const creators =
-        profile.per === "profile"
-          ? [undefined]
-          : [...config.creators.values()]
-              .filter(
-                (entry) =>
-                  entry.sandbox === profile.name &&
-                  (claim.creator === undefined || entry.id === claim.creator),
-              )
-              .map((entry) => entry.id);
-      for (const creator of creators) {
+      for (const creator of this.#claimedCreators(claim)) {
         this.#write(connection, {
           type: "event",
           event: {
             type: "sandbox-control",
             ...(creator !== undefined && { creator }),
-            brief: this.sandboxBriefOn(profile.name, creator),
+            brief: this.sandboxBriefOn(claim.profile, creator),
           },
         });
       }
@@ -7644,8 +7626,67 @@ export class SwitchboardServer {
   }
 
   /**
-   * A sandbox session's brief or flag (#409), from its runner: posted to the owner alone, in
-   * the session's topic of the owner's DM, while its briefs are on; never to its creator.
+   * The sessions a runner's claim covers, by creator (undefined: a `per: profile` profile's
+   * one session); none when its profile is gone from the config.
+   */
+  #claimedCreators(claim: { profile: string; creator?: number }): (number | undefined)[] {
+    const config = this.#options.sandboxes;
+    const profile = config?.profiles.get(claim.profile);
+    if (config === undefined || profile === undefined) {
+      return [];
+    }
+    return profile.per === "profile"
+      ? [undefined]
+      : [...config.creators.values()]
+          .filter(
+            (entry) =>
+              entry.sandbox === profile.name &&
+              (claim.creator === undefined || entry.id === claim.creator),
+          )
+          .map((entry) => entry.id);
+  }
+
+  /**
+   * The owner's `/digest` for a sandbox session (#409): its runner makes it when the session
+   * is idle and sends it back as a `brief` action. Whether a runner was told.
+   */
+  requestSandboxDigest(slot: { profile: string; creator?: number }): boolean {
+    return this.#tellSandboxRunner(slot, {
+      type: "sandbox-control",
+      ...(slot.creator !== undefined && { creator: slot.creator }),
+      digest: "demand",
+    });
+  }
+
+  /**
+   * A profile's scheduled digest (`digest.at`, #409): each of its sessions a linked runner
+   * holds makes one, when it has something to tell. How many sessions were asked.
+   */
+  scheduledSandboxDigests(profile: string): number {
+    let asked = 0;
+    for (const [connection, claim] of this.#sandboxRunners) {
+      if (claim.profile !== profile) {
+        continue;
+      }
+      for (const creator of this.#claimedCreators(claim)) {
+        this.#write(connection, {
+          type: "event",
+          event: {
+            type: "sandbox-control",
+            ...(creator !== undefined && { creator }),
+            digest: "scheduled",
+          },
+        });
+        asked += 1;
+      }
+    }
+    return asked;
+  }
+
+  /**
+   * A sandbox session's brief, flag or digest (#409), from its runner: posted to the owner
+   * alone, in the session's topic of the owner's DM; never to its creator. Briefs and flags
+   * only while its briefs are on; a digest is one the owner or the profile's schedule asked for.
    */
   async #sandboxBrief(
     connection: ConnectionId,
@@ -7667,7 +7708,7 @@ export class SwitchboardServer {
       );
       return;
     }
-    if (!this.sandboxBriefOn(named.profile, named.creator)) {
+    if (action.as !== "digest" && !this.sandboxBriefOn(named.profile, named.creator)) {
       this.#respond(connection, id, "sandbox-refused", "briefs are off for this session");
       return;
     }

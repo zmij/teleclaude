@@ -90,10 +90,11 @@ project file that names one has none of its commands loaded).
 | `/restart_switchboard`             | you            | Restart the bot's switchboard, as `/teleclaude restart` does; the chat says when it is back                                                                                              |
 | `/timers`                          | you            | Every timer sessions set, the soonest first, each with a button to cancel it ([Timers](timers.md))                                                                                       |
 | `/brief [on\|off]`                 | you            | In a sandbox session's topic: its briefs in that topic, on or off; alone: the setting ([Sandboxes](sandboxes.md#briefs))                                                                 |
+| `/digest`                          | you            | In a sandbox session's topic: its digest of the work since the last one ([Sandboxes](sandboxes.md#digests))                                                                              |
 
-The owner-only commands work in your private chat with the bot. `/brief` is in your menu when the
-bot has sandbox profiles (or a runner runs, whose session takes it in its own topic); the
-switchboard answers it in a sandbox session's topic. `/handoff <to>` is for an away
+The owner-only commands work in your private chat with the bot. `/brief` and `/digest` are in your menu when
+the bot has sandbox profiles (or a runner runs, whose session takes it in its own topic); the
+switchboard answers them in a sandbox session's topic. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`
 (or `<from> -> <to>` for names with spaces). `/spawn` opens a form with every field of the new session filled in
 (runner, folder, session, lifetime, roles, first message, name, model), a button per field to

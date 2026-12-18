@@ -27,7 +27,7 @@ const FULL = `    roles:
         model: sonnet
         models: { allow: ["claude-sonnet-*", "claude-haiku-*"], deny: ["claude-haiku-3*"] }
         brief: true
-        digest: { at: "20:00", to: dm }
+        digest: { at: "20:00", to: dm, max-age: 3d, max-turns: 20 }
         apps: { max: 50, max-size: 20MiB }
       lobby:
         front-desk: true
@@ -58,7 +58,7 @@ describe("creators and sandboxes in the config", () => {
       models: { allow: ["claude-sonnet-*", "claude-haiku-*"], deny: ["claude-haiku-3*"] },
       container: false,
       brief: true,
-      digest: { at: "20:00", to: "dm" },
+      digest: { at: "20:00", maxAgeMs: 3 * 24 * 60 * 60_000, maxTurns: 20 },
       apps: { max: 50, maxSize: 20 * 1024 * 1024 },
     });
     expect(sandboxes.profiles.get("lobby")).toMatchObject({
@@ -172,9 +172,19 @@ describe("creators and sandboxes in the config", () => {
       /not valid/,
     ],
     [
-      "a digest without a time",
-      "    sandboxes:\n      p: { digest: { to: dm } }\n",
-      /at is required/,
+      "a digest to a chat",
+      "    sandboxes:\n      p: { digest: { to: -1001234567890 } }\n",
+      /only to your topic of each session/,
+    ],
+    [
+      "a digest with no turns",
+      "    sandboxes:\n      p: { digest: { max-turns: 0 } }\n",
+      /max-turns must be a whole number from 1/,
+    ],
+    [
+      "a digest's age that is no duration",
+      "    sandboxes:\n      p: { digest: { max-age: soon } }\n",
+      /max-age must be a duration/,
     ],
     [
       "two profiles on one socket",
@@ -188,6 +198,13 @@ describe("creators and sandboxes in the config", () => {
     ],
   ])("refuses %s", (_what, extra, error) => {
     expect(() => parseConfig(bot(extra))).toThrow(error);
+  });
+
+  it("gives a digest without caps the defaults: seven days, 50 turns, no schedule", () => {
+    const profile = parseConfig(bot("    sandboxes:\n      p: { digest: { to: dm } }\n"))
+      .bots.get("a")
+      ?.sandboxes?.profiles.get("p");
+    expect(profile?.digest).toEqual({ maxAgeMs: 7 * 24 * 60 * 60_000, maxTurns: 50 });
   });
 
   it("is absent when neither is configured", () => {
