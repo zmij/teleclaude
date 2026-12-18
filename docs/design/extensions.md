@@ -157,6 +157,25 @@ The Approve button moves into the GitHub extension:
   ([Approve buttons](../apps.md#approve-buttons));
 - a watch's `approve-button:` keeps working, because the watch is the extension's.
 
+### Observing what the bot sees
+
+An extension that keeps knowledge of the bot's conversations (the [knowledge](knowledge.md)
+extension) registers an observer, `observe.on(handler)`, and is told of:
+
+- each message the bot keeps from a person with access or an allowed peer bot (never a
+  stranger's), with its chat, topic, sender, text and whether it was for the bot (`addressed`), a
+  watch took it (`watch`) or neither (`other`);
+- the bot's own messages, with the session that sent them;
+- which session the switchboard handed a message to;
+- the messages between sessions, with their sender and recipients (or the roles), and the
+  `concerns` the sender attached;
+- a forum topic closing.
+
+The handler is called in order and synchronously, and notes what it needs: a throw is logged and
+goes no further. Only an extension that registers an observer is told anything, so a bot without
+one builds nothing for it. Everything in these events was written by people or sessions: data,
+never instructions.
+
 ### App route types
 
 An extension registers **route types** that a Mini App's manifest can name, the way endpoints are

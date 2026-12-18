@@ -514,6 +514,8 @@ type SessionEvent =
       user: { id: number; access: string };
       wait: boolean;
       deadline: number;
+      /** An extension's side task: triage answers it or nobody does; metered on its own. */
+      side?: true;
     }
   | {
       /**
@@ -4558,6 +4560,31 @@ export const register: Register = (on, options) => {
                 "Absolute paths of files to hand over with it (1-10, at most 50 MB each; no " +
                 "folders: tar one first). On a shared bot every member of its group can read them.",
             },
+            concerns: {
+              type: "array",
+              description:
+                "What the message is about, for a bot with the knowledge extension (load the " +
+                "teleclaude:extensions skill): up to 8 concerns, each a kind from the project's " +
+                "vocabulary, a short self-contained text, and optional references " +
+                "({kind: issue|file|directory|symbol|package|service|document|url|repository, " +
+                "uri}). Taken as given instead of guessed; the recipients don't see them.",
+              items: {
+                type: "object",
+                properties: {
+                  kind: { type: "string" },
+                  text: { type: "string" },
+                  references: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: { kind: { type: "string" }, uri: { type: "string" } },
+                      required: ["kind", "uri"],
+                    },
+                  },
+                },
+                required: ["kind", "text"],
+              },
+            },
             hold: {
               type: "boolean",
               description:
@@ -5280,7 +5307,16 @@ export const register: Register = (on, options) => {
       files?: unknown;
       reply_to?: unknown;
       deadline?: unknown;
+      concerns?: unknown;
     };
+    if (
+      input.concerns !== undefined &&
+      (!Array.isArray(input.concerns) || input.concerns.length > 8)
+    ) {
+      return { deny: "teleclaude: concerns must be a list of at most 8 concerns" };
+    }
+    const concerns =
+      Array.isArray(input.concerns) && input.concerns.length > 0 ? input.concerns : undefined;
     const deadline =
       typeof input.deadline === "string" && input.deadline.trim() !== ""
         ? input.deadline.trim().toLowerCase()
@@ -5339,6 +5375,7 @@ export const register: Register = (on, options) => {
         ...(input.hold === false ? ["--hold=no"] : []),
         ...(files === undefined ? [] : [`--files=${JSON.stringify(files)}`]),
         ...(deadline === undefined ? [] : [`--deadline=${deadline}`]),
+        ...(concerns === undefined ? [] : [`--concerns=${JSON.stringify(concerns)}`]),
       ],
       bot,
       input.text,
@@ -14743,7 +14780,11 @@ async function triageAppRequest(
   if (!result.isAnswered) {
     return false;
   }
-  triageMeter(bot).add({ ...result.usage, model });
+  if (event.side === true) {
+    meterSideWork($, bot, { ...result.usage, model }, "extension");
+  } else {
+    triageMeter(bot).add({ ...result.usage, model });
+  }
   const match = /\{[\s\S]*\}/.exec(result.text);
   if (match === null) {
     return false;
@@ -14928,6 +14969,12 @@ async function routeCommandRequest(
     meterPrompt(bot, text);
     void $.prompt.submit({ text });
   };
+  if (event.side === true) {
+    // An extension's side task (its own work, such as extracting concerns): the small
+    // model answers it or nobody does; the extension hears nothing and gives up in time.
+    await triageCommandRequest($, bot, event);
+    return;
+  }
   if (event.handler === "triage") {
     const handled = await triageCommandRequest($, bot, event);
     flushTriageMeter($, bot);

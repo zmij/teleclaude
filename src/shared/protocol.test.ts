@@ -130,6 +130,32 @@ describe("parseRequest", () => {
     expect(send({})).toThrow(/to must name a session/);
   });
 
+  it("checks the concerns a session message carries for their shape", () => {
+    const send = (concerns: unknown) => () =>
+      parseRequest({
+        id: 1,
+        type: "session-send",
+        sessionId: "s",
+        to: "poc",
+        text: "hi",
+        concerns,
+      });
+    expect(
+      send([
+        { kind: "intent", text: "Move watches", references: [{ kind: "issue", uri: "#1" }] },
+      ])(),
+    ).toMatchObject({
+      concerns: [
+        { kind: "intent", text: "Move watches", references: [{ kind: "issue", uri: "#1" }] },
+      ],
+    });
+    expect(send(undefined)()).not.toHaveProperty("concerns");
+    expect(send("x")).toThrow(/at most 8 concerns/);
+    expect(send(Array.from({ length: 9 }, () => ({ kind: "a", text: "b" })))).toThrow(/at most 8/);
+    expect(send([{ kind: "a" }])).toThrow(/kind .* and a text/);
+    expect(send([{ kind: "a", text: "b", references: [{ kind: "issue" }] }])).toThrow(/uri/);
+  });
+
   it("checks the sessions list's role filter", () => {
     const list = (role: unknown) => () =>
       parseRequest({ id: 1, type: "sessions", sessionId: "s", role });

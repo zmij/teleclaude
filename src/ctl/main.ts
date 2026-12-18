@@ -221,6 +221,7 @@ import {
   type RequestBody,
   type ResumableBot,
   SESSION_FEATURES,
+  type SessionConcern,
   type SessionSendTarget,
   type StatusResult,
   USAGE_BYS,
@@ -363,6 +364,8 @@ const options = {
   "reply-to": { type: "string" },
   // session-send: a multicast's deadline (90s, 5m, 1h; at most 24h): when its answers are due.
   deadline: { type: "string" },
+  // session-send: what the message is about (a JSON array of concerns), for the knowledge extension.
+  concerns: { type: "string" },
   // hand-off: the hand-off a session-message named (its files; fetched here from another host).
   "hand-off": { type: "string" },
   // spawn: the runner session whose runner starts it, where it runs (same, root, an
@@ -1207,6 +1210,14 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         values.deadline === undefined || values.deadline.trim() === ""
           ? undefined
           : parseShortDuration(values.deadline, "--deadline");
+      let concerns: unknown;
+      if (values.concerns !== undefined && values.concerns.trim() !== "") {
+        try {
+          concerns = JSON.parse(values.concerns);
+        } catch {
+          throw new Error("--concerns must be a JSON array of concerns ({kind, text, references})");
+        }
+      }
       return {
         type: "session-send",
         sessionId,
@@ -1216,6 +1227,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(replyTo !== undefined && { replyTo }),
         ...(files !== undefined && { files: files.map((file) => ({ path: file })) }),
         ...(deadline !== undefined && { deadline }),
+        ...(concerns !== undefined && { concerns: concerns as SessionConcern[] }),
       };
     }
     case "hand-off": {

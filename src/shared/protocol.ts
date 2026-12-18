@@ -1238,6 +1238,13 @@ type RequestKind =
        * answer by; a collected multicast is finished then.
        */
       deadline?: number;
+      /**
+       * What the message is about, as the sender says (docs/knowledge.md):
+       * concerns in the knowledge extension's shape, checked here for their
+       * shape and sizes only; the extension checks them against its
+       * vocabulary. The recipients never see them.
+       */
+      concerns?: SessionConcern[];
     }
   /** A hand-off's files (`handOff` from a session-message), for an attached session. */
   | { id: number; type: "hand-off"; sessionId: string; handOff: string }
@@ -3788,6 +3795,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (deadline !== undefined && replyTo !== undefined) {
         throw new ProtocolError("an answer to a multicast takes no deadline");
       }
+      const concerns = parseSessionConcerns(record.concerns);
       return {
         id,
         type,
@@ -3798,6 +3806,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(replyTo !== undefined && { replyTo }),
         ...(files !== undefined && { files }),
         ...(deadline !== undefined && { deadline }),
+        ...(concerns !== undefined && { concerns }),
       };
     }
     case "hand-off": {
@@ -5825,4 +5834,62 @@ function field(record: Record<string, unknown>, name: string, maxLength: number)
     throw new ProtocolError(`${name} exceeds ${maxLength} characters`);
   }
   return value;
+}
+
+/** A concern a session's message carries (`session-send`'s `concerns`, docs/knowledge.md). */
+export interface SessionConcern {
+  kind: string;
+  text: string;
+  references?: { kind: string; uri: string }[];
+}
+
+/** At most this many concerns on one session message. */
+export const MAX_SESSION_CONCERNS = 8;
+const MAX_CONCERN_KIND = 32;
+const MAX_CONCERN_TEXT = 300;
+const MAX_CONCERN_REFERENCES = 16;
+const MAX_CONCERN_URI = 500;
+
+/** Checks `concerns` for its shape and sizes; the knowledge extension checks the rest. */
+export function parseSessionConcerns(value: unknown): SessionConcern[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value) || value.length > MAX_SESSION_CONCERNS) {
+    throw new ProtocolError(`concerns must be a list of at most ${MAX_SESSION_CONCERNS} concerns`);
+  }
+  const text = (v: unknown, max: number): v is string =>
+    typeof v === "string" && v.trim() !== "" && v.length <= max;
+  return value.map((entry: unknown) => {
+    if (entry === null || typeof entry !== "object") {
+      throw new ProtocolError("each concern must be an object with kind and text");
+    }
+    const { kind, text: body, references } = entry as Record<string, unknown>;
+    if (!text(kind, MAX_CONCERN_KIND) || !text(body, MAX_CONCERN_TEXT)) {
+      throw new ProtocolError(
+        `each concern needs a kind (up to ${MAX_CONCERN_KIND} characters) and a text (up to ${MAX_CONCERN_TEXT})`,
+      );
+    }
+    if (references === undefined) {
+      return { kind, text: body };
+    }
+    if (!Array.isArray(references) || references.length > MAX_CONCERN_REFERENCES) {
+      throw new ProtocolError(
+        `a concern's references must be a list of at most ${MAX_CONCERN_REFERENCES}`,
+      );
+    }
+    return {
+      kind,
+      text: body,
+      references: references.map((reference: unknown) => {
+        const { kind: refKind, uri } = (reference ?? {}) as Record<string, unknown>;
+        if (!text(refKind, MAX_CONCERN_KIND) || !text(uri, MAX_CONCERN_URI)) {
+          throw new ProtocolError(
+            `each reference needs a kind and a uri (up to ${MAX_CONCERN_URI} characters)`,
+          );
+        }
+        return { kind: refKind, uri };
+      }),
+    };
+  });
 }

@@ -69,10 +69,17 @@ export const UNKNOWN_TRIGGER: UsageTrigger = { kind: "unknown" };
 /**
  * Side work the plugin meters on its own, which the switchboard cannot tell
  * from the session's other work by the order of what it delivered: the
- * runner's recap turn, an inline keyword pick, a role pick, an edit judged.
+ * runner's recap turn, an inline keyword pick, a role pick, an edit judged,
+ * an extension's side task (`helpers.ask` with `side`).
  * The plugin names which; the switchboard says what started it.
  */
-export const METER_WORKS = ["recap", "inline-discover", "role-pick", "message-edit"] as const;
+export const METER_WORKS = [
+  "recap",
+  "inline-discover",
+  "role-pick",
+  "message-edit",
+  "extension",
+] as const;
 export type MeterWork = (typeof METER_WORKS)[number];
 
 /** The longest trigger id kept; longer ones are cut. */

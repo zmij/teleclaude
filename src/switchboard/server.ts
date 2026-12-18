@@ -5,7 +5,7 @@ import { chmod, chown, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/p
 import { createServer, type Server, type Socket } from "node:net";
 import { hostname, tmpdir, userInfo } from "node:os";
 import path from "node:path";
-import type { Caller } from "../extension-sdk/index.js";
+import type { Caller, ObservedEvent, ObservedSession } from "../extension-sdk/index.js";
 import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.js";
 import {
   type AppContents,
@@ -592,6 +592,11 @@ export interface SwitchboardServerOptions {
    * and the bot's name they speak as.
    */
   parts?: { bot: string; head: () => HeadSide | undefined };
+  /**
+   * Tells the extensions that observe what the bot sees (`sdk.observe`):
+   * deliveries to sessions and messages between them. None: nobody asked.
+   */
+  observe?: (event: ObservedEvent) => void;
   /** The bot's extensions (docs/design/extensions.md): what they offer sessions. */
   extensions?: {
     list: () => ExtensionsResult;
@@ -5182,6 +5187,13 @@ export class SwitchboardServer {
       });
       if (message.messageId !== undefined && message.ephemeral === undefined) {
         this.#noteHanded(message.chat.id, message.messageId, sessionId);
+        this.#options.observe?.({
+          type: "delivered",
+          chatId: message.chat.id,
+          ...(message.chat.threadId !== undefined && { threadId: message.chat.threadId }),
+          messageId: message.messageId,
+          session: this.#observedSession(sessionId),
+        });
       }
     }
     while (latest.size > MAX_DELIVERED_PLACES) {
@@ -11447,6 +11459,19 @@ export class SwitchboardServer {
     if (outcome === undefined) {
       return;
     }
+    this.#options.observe?.({
+      type: "session-message",
+      at: event.sentAt,
+      from: this.#observedSession(sessionId),
+      to: [
+        {
+          identity: found.target.identity ?? found.target.sessionId ?? found.target.name,
+          name: found.target.name,
+        },
+      ],
+      text: request.text,
+      ...(request.concerns !== undefined && { concerns: request.concerns }),
+    });
     // Whatever this session sends the other answers what the other sent it.
     this.#unanswered.answered(sessionId, found.target);
     if (outcome.delivered !== undefined) {
@@ -12477,6 +12502,18 @@ export class SwitchboardServer {
       target,
       ...("roles" in to && { roles: to.roles }),
     });
+    this.#options.observe?.({
+      type: "session-message",
+      at: Date.now(),
+      from: this.#observedSession(sessionId),
+      to: [
+        ...chosen.recipients.map((recipient) => this.#observedSession(recipient.sessionId)),
+        ...heldFor.map((held) => ({ identity: held.identity, name: held.candidate.name })),
+      ],
+      ...("roles" in to && { roles: [...to.roles] }),
+      text: request.text,
+      ...(request.concerns !== undefined && { concerns: request.concerns }),
+    });
     const role = "roles" in to ? namedRole(to.roles) : undefined;
     // One role named whose answers are collected, and someone to answer now:
     // the sender gets one combined answer. Those it is held for count as
@@ -13356,6 +13393,21 @@ export class SwitchboardServer {
       (asking === undefined ? undefined : this.#attachments.attachedSession(asking)?.label) ??
       this.#attachments.attached?.label
     );
+  }
+
+  /** The session whose request is being handled, as observed events name it. */
+  get requesterSession(): ObservedSession | undefined {
+    const asking = this.#requester.getStore();
+    return asking === undefined ? undefined : this.#observedSession(asking);
+  }
+
+  /** A session as observed events name it: its identity and name. */
+  #observedSession(sessionId: string): ObservedSession {
+    const known = this.#noticeIdentity(sessionId);
+    return {
+      identity: known?.id ?? sessionId,
+      name: known?.name ?? this.#sessionName(sessionId),
+    };
   }
 
   /** The harness session whose request is being handled, if any. */

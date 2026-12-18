@@ -650,7 +650,7 @@ export class CodeCommands {
    */
   async ask(
     extension: string,
-    request: { task: string; data?: unknown; model?: string; timeoutMs: number },
+    request: { task: string; data?: unknown; model?: string; timeoutMs: number; side?: boolean },
   ): Promise<CommandAnswer> {
     if (request.model !== undefined && !/^[\w.:-]{1,64}$/.test(request.model)) {
       throw new Error("model must be a model name, such as haiku");
@@ -695,6 +695,7 @@ export class CodeCommands {
       user: { id: this.#deps.ownerId, access: "owner" },
       wait: true,
       deadline,
+      ...(request.side === true && { side: true as const }),
     };
     if (!this.#deps.host.notifySession(event)) {
       this.#pushes.delete(id);

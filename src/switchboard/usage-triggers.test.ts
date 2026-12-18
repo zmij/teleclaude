@@ -130,6 +130,11 @@ describe("triggerOf", () => {
       side: "message-edit",
     });
     expect(triggerOf({ type: "attached" } as RoutedEvent, people)).toBeUndefined();
+    const side = { type: "command-request", command: "knowledge", side: true, user: { id: OWNER } };
+    expect(triggerOf(side as unknown as RoutedEvent, people)).toEqual({
+      trigger: { kind: "command", id: "knowledge" },
+      side: "extension",
+    });
   });
 });
 

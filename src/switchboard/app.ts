@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import type { AppInfo as ExtensionAppInfo, ExtensionButton } from "../extension-sdk/index.js";
+import type {
+  AppInfo as ExtensionAppInfo,
+  ExtensionButton,
+  ObservedEvent,
+} from "../extension-sdk/index.js";
 import { askCustodian, claudeCredentials, OAUTH_TOKEN_ENV } from "../runner/custody.js";
 import { type AppsAction, followsTarget } from "../shared/apps.js";
 import { approveLabel } from "../shared/buttons.js";
@@ -826,9 +830,27 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   /** Spans of admin actions waiting for the owner's confirmation, by action id. */
   const adminSpans = new Map<number, Span>();
   /** Records a sent message in the audit trail, and counts it. */
+  /**
+   * Tells the extensions that observe what the bot sees (`sdk.observe`); set
+   * once they have started, and only when one of them asked.
+   */
+  let observe: ((event: ObservedEvent) => void) | undefined;
   const recordSent = (sent: Parameters<MessageStore["recordSent"]>[0]): void => {
     store.recordSent(sent);
     telemetry.sent(sent.by === "switchboard" ? "switchboard" : "session", sent.messageIds.length);
+    if (observe !== undefined && sent.ephemeralTo === undefined && sent.messageIds.length > 0) {
+      const session = sent.by === "switchboard" ? undefined : server.requesterSession;
+      observe({
+        type: "sent",
+        chatId: sent.chatId,
+        ...(sent.threadId !== undefined && { threadId: sent.threadId }),
+        messageIds: sent.messageIds,
+        ...(sent.replyTo !== undefined && { replyTo: sent.replyTo }),
+        at: now(),
+        text: sent.text,
+        ...(session !== undefined && { session }),
+      });
+    }
   };
   const events =
     deps.logger ?? new Logger({ level: "debug", sinks: [(record) => log(record.body)] });
@@ -3827,6 +3849,41 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
+    if (
+      observe !== undefined &&
+      !stranger &&
+      message.chat.type !== "channel" &&
+      !isEphemeral(message)
+    ) {
+      const text = messageText(message);
+      if (text !== undefined && text.trim() !== "") {
+        const from = message.from;
+        const fromName = from === undefined ? undefined : senderName(from);
+        const repliedTo = replyTarget(message);
+        observe({
+          type: "message",
+          chatId: message.chat.id,
+          chatType: message.chat.type,
+          ...(threadId !== undefined && { threadId }),
+          messageId: message.message_id,
+          ...(repliedTo !== undefined &&
+            !isEphemeral(repliedTo) && { replyTo: repliedTo.message_id }),
+          at: message.date * 1000,
+          from: {
+            id: from?.id ?? 0,
+            ...(fromName !== undefined && { name: fromName }),
+            ...(from?.is_bot === true && { bot: true }),
+          },
+          text,
+          via: forTag
+            ? "watch"
+            : decision.action === "forward" || decision.action === "collect"
+              ? "addressed"
+              : "other",
+          ...(message.forward_origin !== undefined && { forwarded: true }),
+        });
+      }
+    }
     if (message.pinned_message !== undefined) {
       onPinned(message);
     }
@@ -5100,6 +5157,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
     const topic = store.topicName(chatId, threadId);
     if (event === "topic-closed") {
+      observe?.({ type: "topic-closed", chatId, threadId, at: message.date * 1000 });
       // Each session that watched it is told its watch ended (#225).
       server.endSessionTopicWatch(chatId, threadId, {
         type: "topic-watch-ended",
@@ -6932,6 +6990,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     usage: (range, by) =>
       labelUsers(store.usage.report(range, by), userNamer(store.grants(), bot.ownerId)),
     parts: { bot: bot.name, head: () => extensions.partsHead() },
+    observe: (event) => observe?.(event),
     extensions: {
       list: () => ({
         tools: extensions.tools(),
@@ -7405,6 +7464,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   }
   // Extensions before the listener and the polls: their endpoints and sources are ready first.
   await extensions.start();
+  if (extensions.observed) {
+    observe = (event) => extensions.observe(event);
+  }
   if (extensions.telegramCommands().length > 0) {
     updateMenus();
   }

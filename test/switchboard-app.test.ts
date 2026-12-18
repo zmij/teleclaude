@@ -10586,6 +10586,40 @@ lines.on("line", async (line) => {
     });
   });
 
+  it("tells an extension that observes what the bot sees, never of strangers", async () => {
+    await switchboard.stop();
+    const seen: unknown[] = [];
+    switchboard = await startSwitchboard({
+      bot: { ...bot, extensions: [{ name: "seer", value: {}, where: "test" }] },
+      telegram,
+      store,
+      socketPath,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      log: () => {},
+      extensionDataDir: path.join(dir, "ext-seer"),
+      loadExtension: async (name) =>
+        name === "seer"
+          ? { name: "seer", activate: (sdk) => sdk.observe.on((event) => seen.push(event)) }
+          : undefined,
+    });
+    const addressed = inGroup(OWNER, "@test_bot shall we use webhooks?");
+    await telegram.receive(addressed);
+    await telegram.receive(inGroup(OWNER, "nice weather", false));
+    await telegram.receive(inGroup(STRANGER, "@test_bot let me in"));
+    const messages = seen.filter((event) => (event as { type: string }).type === "message");
+    expect(messages).toEqual([
+      expect.objectContaining({
+        chatId: GROUP,
+        messageId: addressed.message_id,
+        from: { id: OWNER, name: `user${OWNER}` },
+        text: "@test_bot shall we use webhooks?",
+        via: "addressed",
+      }),
+      expect.objectContaining({ text: "nice weather", via: "other" }),
+    ]);
+  });
+
   describe("a restart that reports back, and a config reload", () => {
     /** A switchboard with the extension `notes`, which hands its sdk out; restarts are fakes. */
     async function withNotes(

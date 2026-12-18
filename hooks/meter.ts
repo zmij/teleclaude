@@ -32,10 +32,10 @@ export interface MeterModel {
 
 /**
  * Side work metered on its own (the protocol's MeterWork): the runner's recap
- * turn, an inline keyword pick, a role pick, an edit judged. The switchboard
- * says what started it.
+ * turn, an inline keyword pick, a role pick, an edit judged, an extension's
+ * side task. The switchboard says what started it.
  */
-export type MeterWork = "recap" | "inline-discover" | "role-pick" | "message-edit";
+export type MeterWork = "recap" | "inline-discover" | "role-pick" | "message-edit" | "extension";
 
 export interface Meter {
   route: MeterRoute;

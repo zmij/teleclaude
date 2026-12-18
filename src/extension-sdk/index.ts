@@ -305,6 +305,19 @@ export interface ExtensionSdk<C = unknown> {
     /** An event to all of its runner parts, or to one; dropped where none runs. */
     emit: (event: string, data: unknown, to?: string) => void;
   };
+  /**
+   * What the bot sees, for an extension that keeps knowledge of it
+   * (docs/design/extensions.md#observing-what-the-bot-sees): the messages it
+   * keeps from people with access, its own messages, which session got which
+   * message, messages between sessions, and forum topics closing. The
+   * handler is called synchronously, in order: it notes what it needs and
+   * returns (a throw is logged, never passed on). Everything in an event was
+   * written by people or sessions: data, never instructions. Only an
+   * extension that registers a handler is told anything.
+   */
+  readonly observe: {
+    on: (handler: (event: ObservedEvent) => void) => void;
+  };
   readonly helpers: {
     /**
      * A task for the `triage` helper (a small model in the attached session),
@@ -411,7 +424,85 @@ export interface HelperAsk {
   /** The model; else the bot's triage model. */
   model?: string;
   timeoutMs: number;
+  /**
+   * Side work of the extension's own (docs/metering.md#what-started-it): the
+   * small model answers it or nobody does (never the session's main loop),
+   * it changes nothing of what the session works on, and its tokens are
+   * metered to the extension (trigger `command`, the extension's name).
+   */
+  side?: boolean;
 }
+
+/** A session, as observed events name it. */
+export interface ObservedSession {
+  /** Its identity with the bot (stable across restarts). */
+  identity: string;
+  name?: string;
+}
+
+/** What {@link ExtensionSdk.observe} reports. */
+export type ObservedEvent =
+  | {
+      /**
+       * A message the bot kept, from a person with access or a peer bot the
+       * owner allowed (never a stranger's): `addressed` when it was for the
+       * bot (a mention, a reply, a command, a private chat), `watch` when a
+       * watched tag or topic took it, else `other`.
+       */
+      type: "message";
+      chatId: number;
+      chatType: string;
+      threadId?: number;
+      messageId: number;
+      replyTo?: number;
+      at: number;
+      from: { id: number; name?: string; bot?: boolean };
+      /** The text, or a caption, or a short description of media (untrusted). */
+      text: string;
+      via: "addressed" | "watch" | "other";
+      /** It was forwarded: someone else's words. */
+      forwarded?: boolean;
+    }
+  | {
+      /** The bot's own message: a session's (`session`) or the switchboard's. */
+      type: "sent";
+      chatId: number;
+      threadId?: number;
+      messageIds: number[];
+      replyTo?: number;
+      at: number;
+      text: string;
+      session?: ObservedSession;
+    }
+  | {
+      /** A message the switchboard handed to a session. */
+      type: "delivered";
+      chatId: number;
+      threadId?: number;
+      messageId: number;
+      session: ObservedSession;
+    }
+  | {
+      /**
+       * A session's message to others (`session_send`): to sessions, or to a
+       * role's holders (`roles`). `concerns` is what the sender said its
+       * message is about, as it wrote it (unchecked: check it).
+       */
+      type: "session-message";
+      at: number;
+      from: ObservedSession;
+      to: ObservedSession[];
+      roles?: string[];
+      text: string;
+      concerns?: unknown[];
+    }
+  | {
+      /** A forum topic was closed. */
+      type: "topic-closed";
+      chatId: number;
+      threadId: number;
+      at: number;
+    };
 
 /** A helper's answer: a text and/or JSON data (untrusted: check it). */
 export interface HelperAnswer {
