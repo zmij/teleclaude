@@ -483,7 +483,7 @@ telegram:
         model: sonnet # optional: what its sessions start on
         models: { allow: ["claude-sonnet-*"], deny: [] } # optional: models it may run on; needs model
         brief: true # optional: each session's /recap comes to its topic in your DM when it goes idle after work; default false; your /brief there wins
-        digest: { at: "20:00", to: dm } # optional: a daily digest (step 3)
+        digest: { at: "20:00", max-age: 7d, max-turns: 50 } # optional: digests, daily at 20:00
         apps: { max: 50, max-size: 20MiB } # optional: app quotas (step 4)
       lobby:
         front-desk: true # optional: this profile hosts the bot's front desk; one shared session
@@ -524,7 +524,13 @@ telegram:
   DM (made for it when it has none), never in its creator's chat; see
   [Sandboxes](sandboxes.md#briefs). `/brief on|off` in that topic wins for the session, kept in the
   bot's store.
-- `digest` and `apps` are read and checked now and used by the later steps of the design.
+- **Digests** (`digest:`): each session's work since its previous digest, posted to you alone in
+  its topic. `/digest` there asks for one at any time; `at: "HH:MM"` (the switchboard's time zone)
+  asks every session of the profile daily, and a session with nothing since makes none. A digest
+  covers at most `max-age` back (a duration, default `7d`) and the last `max-turns` turns (default
+  `50`), and counts the turns it leaves out. `to` takes only `dm`. See
+  [Sandboxes](sandboxes.md#digests).
+- `apps` is read and checked now and used by a later step of the design.
 
 ## Target sessions
 

@@ -560,8 +560,15 @@ export type SessionEvent =
   /**
    * To a sandbox profile's runner (#409): the owner's word on one of its sessions, by its
    * creator (none: the profile's one session). `brief`: whether its briefs are on now.
+   * `digest`: the owner asked for its digest (`demand`: `/digest`, answered even when nothing
+   * happened) or its profile's schedule did (`scheduled`: none when nothing happened).
    */
-  | { type: "sandbox-control"; creator?: number; brief?: boolean }
+  | {
+      type: "sandbox-control";
+      creator?: number;
+      brief?: boolean;
+      digest?: "demand" | "scheduled";
+    }
   /**
    * The owner pressed Stop under the runner's draft `draftId` (Bot API
    * stopped_message_generation). Only to the runner whose draft it was.
@@ -5434,10 +5441,12 @@ export type SandboxRunnerAction =
   | { kind: "report"; session: string; model?: string; turn?: true; restarts?: number }
   | { kind: "model-refused"; session: string; model: string }
   | { kind: "permission"; session: string; action: PermissionAction }
-  | { kind: "brief"; session: string; as: "brief" | "flag"; text: string };
+  | { kind: "brief"; session: string; as: "brief" | "flag" | "digest"; text: string };
 
 /** The longest brief (or flag) a sandbox runner posts, in characters. */
 export const MAX_SANDBOX_BRIEF = 4000;
+/** The longest digest a sandbox runner posts, in characters (a recap and a line per turn). */
+export const MAX_SANDBOX_DIGEST = 16_000;
 
 /** A sandbox profile as its runner needs it: nothing secret, no chats. */
 export interface SandboxRunnerProfile {
@@ -5462,6 +5471,11 @@ export interface SandboxRunnerProfile {
    * change comes as a `sandbox-control` event.
    */
   brief?: true;
+  /**
+   * What a digest (#409) covers at most: the last `maxAgeMs` and the last `maxTurns` turns
+   * since the previous one. None (an older switchboard): the defaults.
+   */
+  digest?: { maxAgeMs: number; maxTurns: number };
   /** The runner claimed this creator's sessions alone. */
   creator?: number;
   /** The model its sessions start on. */
@@ -5546,12 +5560,13 @@ function parseSandboxRunnerAction(value: unknown): SandboxRunnerAction {
         throw error;
       }
     case "brief": {
-      if (record.as !== "brief" && record.as !== "flag") {
-        throw new ProtocolError("as must be brief or flag");
+      if (record.as !== "brief" && record.as !== "flag" && record.as !== "digest") {
+        throw new ProtocolError("as must be brief, flag or digest");
       }
       const text = record.text;
-      if (typeof text !== "string" || text.trim() === "" || text.length > MAX_SANDBOX_BRIEF) {
-        throw new ProtocolError(`text must be 1 to ${MAX_SANDBOX_BRIEF} characters`);
+      const max = record.as === "digest" ? MAX_SANDBOX_DIGEST : MAX_SANDBOX_BRIEF;
+      if (typeof text !== "string" || text.trim() === "" || text.length > max) {
+        throw new ProtocolError(`text must be 1 to ${max} characters`);
       }
       return {
         kind: "brief",

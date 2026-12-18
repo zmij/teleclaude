@@ -14,8 +14,8 @@ import type { InstructionsSource } from "./roles.js";
  * Every key the design names is parsed here. The switchboard enforces the ones
  * about the link (chats, talks-to, repos, roles, owner-terminal, front-desk),
  * and tells the profile's runner the ones about its sessions (per, repos,
- * roles, plan, model, models, container, brief); digest and apps are for later
- * steps. A sandbox session holds the roles its profile and its creator give
+ * roles, plan, model, models, container, brief, the digest's caps); the switchboard
+ * schedules the digest; apps are for a later step. A sandbox session holds the roles its profile and its creator give
  * it (`roles:`), and acts on GitHub as those roles' App (a role's
  * `github-app`): profiles and creators name no App of their own.
  */
@@ -29,11 +29,31 @@ export interface SandboxModels {
   deny?: string[];
 }
 
-/** `digest:` (step 3): when, and where it goes: the owner's DM or a chat. */
+/**
+ * `digest:` (#409): the owner's digest of each of the profile's sessions, posted in the owner's
+ * topic of that session. On demand (`/digest`) always; daily at `at` when given. It covers what
+ * happened since the previous digest, up to `max-age` back and the last `max-turns` turns.
+ */
 export interface SandboxDigest {
-  /** `HH:MM`, the switchboard's time zone. */
-  at: string;
-  to: "dm" | number;
+  /** `HH:MM`, the switchboard's time zone: a digest of each session every day then. */
+  at?: string;
+  maxAgeMs: number;
+  maxTurns: number;
+}
+
+/** A digest's default caps: the last seven days, the last 50 turns. */
+export const DIGEST_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+export const DIGEST_MAX_TURNS = 50;
+
+/** A profile's digest caps: its `digest:`, else the defaults. */
+export function digestCaps(profile: Pick<SandboxProfile, "digest">): {
+  maxAgeMs: number;
+  maxTurns: number;
+} {
+  return {
+    maxAgeMs: profile.digest?.maxAgeMs ?? DIGEST_MAX_AGE_MS,
+    maxTurns: profile.digest?.maxTurns ?? DIGEST_MAX_TURNS,
+  };
 }
 
 /** `apps:` (step 4): how many apps the profile's sessions may publish, and how big. */
@@ -108,6 +128,8 @@ export interface SandboxParseHelpers {
   /** `instructions` / `instructions-file` of a map. */
   instructions: (map: Record<string, unknown>, where: string) => InstructionsSource | undefined;
   size: (value: unknown, where: string) => number;
+  /** A duration such as `12h`, `7d` or `2w`, in milliseconds. */
+  duration: (value: unknown, where: string) => number;
   socket: (value: unknown, where: string) => string;
   /** Why a role can't be given here (not defined in `roles:`), or undefined when it can. */
   roleProblem: (role: string) => string | undefined;
@@ -270,16 +292,28 @@ function parseModels(value: unknown, where: string, help: SandboxParseHelpers): 
 
 function parseDigest(value: unknown, where: string, help: SandboxParseHelpers): SandboxDigest {
   const digest = map(value, where, help);
-  known(digest, ["at", "to"], where, help);
+  known(digest, ["at", "to", "max-age", "max-turns"], where, help);
   const at = text(digest.at, `${where}.at`, help, /^([01]\d|2[0-3]):[0-5]\d$/);
-  if (at === undefined) {
-    help.fail(`${where}.at is required: a time, HH:MM`);
+  if (digest.to !== undefined && digest.to !== null && digest.to !== "dm") {
+    // Digests hold creators' conversations: they go to the owner alone.
+    help.fail(`${where}.to: a digest goes only to your topic of each session (dm)`);
   }
-  const to =
-    digest.to === undefined || digest.to === null || digest.to === "dm"
-      ? "dm"
-      : chatId(digest.to, `${where}.to`, help);
-  return { at, to };
+  const maxTurns = digest["max-turns"];
+  if (
+    maxTurns !== undefined &&
+    maxTurns !== null &&
+    (typeof maxTurns !== "number" || !Number.isSafeInteger(maxTurns) || maxTurns < 1)
+  ) {
+    help.fail(`${where}.max-turns must be a whole number from 1`);
+  }
+  return {
+    ...(at !== undefined && { at }),
+    maxAgeMs:
+      digest["max-age"] === undefined || digest["max-age"] === null
+        ? DIGEST_MAX_AGE_MS
+        : help.duration(digest["max-age"], `${where}.max-age`),
+    maxTurns: typeof maxTurns === "number" ? maxTurns : DIGEST_MAX_TURNS,
+  };
 }
 
 function parseApps(value: unknown, where: string, help: SandboxParseHelpers): SandboxApps {

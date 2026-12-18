@@ -1196,6 +1196,43 @@ describe("sandbox links", () => {
       ]);
       expect(server.sandboxSlotOf("no-such-identity")).toBeUndefined();
     });
+
+    it("ask the runner for a digest, on demand or on the profile's schedule, and post it with briefs off", async () => {
+      await startBriefs({ digest: { at: "20:00", maxAgeMs: 60 * 60_000, maxTurns: 5 } });
+      const runner = await connect(sandboxSocket);
+      const events: SessionEvent[] = [];
+      runner.onEvent((event) => events.push(event));
+      const reply = await runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "claim" },
+      });
+      // The runner hears the caps, whatever the briefs.
+      expect(reply.sandboxRunner?.profile?.digest).toEqual({ maxAgeMs: 60 * 60_000, maxTurns: 5 });
+      expect(server.requestSandboxDigest({ profile: "playground", creator: ALICE })).toBe(true);
+      expect(server.scheduledSandboxDigests("playground")).toBe(2);
+      expect(server.scheduledSandboxDigests("elsewhere")).toBe(0);
+      await vi.waitFor(() =>
+        expect(events).toEqual([
+          { type: "sandbox-control", creator: ALICE, digest: "demand" },
+          { type: "sandbox-control", creator: ALICE, digest: "scheduled" },
+          { type: "sandbox-control", creator: BOB, digest: "scheduled" },
+        ]),
+      );
+      await runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "session", session: "a1", creator: ALICE },
+      });
+      await runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "brief", session: "a1", as: "digest", text: "1 turn.\nA maze." },
+      });
+      expect(posted).toEqual([
+        { sessionId: "a1", label: expect.any(String), as: "digest", text: "1 turn.\nA maze." },
+      ]);
+    });
   });
 
   describe("a session's permission prompts, from its runner", () => {

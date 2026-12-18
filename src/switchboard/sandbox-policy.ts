@@ -1,6 +1,7 @@
 import type { Request, SandboxRunnerProfile, SessionSendTarget } from "../shared/protocol.js";
 import {
   creatorsOf,
+  digestCaps,
   type SandboxesConfig,
   type SandboxProfile,
   sandboxChats,
@@ -527,6 +528,7 @@ export function sandboxRunnerProfile(
         ...(profile.per === "creator" && briefOn(creator.id) && { brief: true as const }),
       })),
     ...(profile.per === "profile" && briefOn(undefined) && { brief: true as const }),
+    digest: digestCaps(profile),
     ...(only !== undefined && { creator: only }),
     ...(profile.model !== undefined && { model: profile.model }),
     ...(profile.models !== undefined && { models: profile.models }),

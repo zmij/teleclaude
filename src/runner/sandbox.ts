@@ -24,8 +24,8 @@ import type {
   SandboxRunnerProfile,
   SessionEvent,
 } from "../shared/protocol.js";
-import { sandboxSessionName } from "../shared/sandboxes.js";
-import { BriefKeeper, briefStateOf, RECAP_COMMAND } from "./briefs.js";
+import { DIGEST_MAX_AGE_MS, DIGEST_MAX_TURNS, sandboxSessionName } from "../shared/sandboxes.js";
+import { BriefKeeper, briefStateOf, type DigestCaps, RECAP_COMMAND } from "./briefs.js";
 import { OAUTH_TOKEN_ENV } from "./custody.js";
 import { allowed } from "./models.js";
 import { SandboxPermissions } from "./sandbox-permissions.js";
@@ -152,6 +152,11 @@ export function briefOf(profile: SandboxRunnerProfile, key: string): boolean {
     return profile.brief === true;
   }
   return profile.creators.find((creator) => String(creator.id) === key)?.brief === true;
+}
+
+/** What a session's digest covers at most: the profile's caps, else the defaults. */
+export function digestCapsOf(profile: SandboxRunnerProfile): DigestCaps {
+  return profile.digest ?? { maxAgeMs: DIGEST_MAX_AGE_MS, maxTurns: DIGEST_MAX_TURNS };
 }
 
 /** The folder of a slot under the workspace: the creator's id, or `profile`. */
@@ -483,6 +488,15 @@ export class SandboxRunner {
       this.#briefs.set(key, event.brief);
       this.#slots.get(key)?.briefs?.configure(event.brief);
     }
+    if (event.digest !== undefined) {
+      const briefs = this.#slots.get(key)?.briefs;
+      if (briefs === undefined) {
+        // Not running now: what it did is kept for the next digest it makes.
+        this.#deps.log(`no digest of ${key}: its session isn't running`);
+      } else {
+        briefs.requestDigest(event.digest);
+      }
+    }
   }
 
   /** The sessions it runs now, by key (a creator's id, or `profile`). */
@@ -544,6 +558,7 @@ export class SandboxRunner {
     }
     for (const [key, slot] of this.#slots) {
       slot.briefs?.configure(this.#briefs.get(key) ?? false);
+      slot.briefs?.configureDigest(digestCapsOf(profile));
     }
     this.#reconciling = this.#reconciling.then(() => this.#reconcile(profile));
     void this.#reconciling.then(() => this.#gotProfile?.());
@@ -709,9 +724,14 @@ export class SandboxRunner {
         },
         persist: (state) => {
           // Whether briefs are on is the switchboard's: only what happened since is kept here.
-          deps.files.writeJson(briefsFile, { turns: state.turns }).catch((error: unknown) => {
-            deps.debug(`keeping the brief's state failed: ${(error as Error).message}`);
-          });
+          deps.files
+            .writeJson(briefsFile, {
+              turns: state.turns,
+              ...(state.digest !== undefined && { digest: state.digest }),
+            })
+            .catch((error: unknown) => {
+              deps.debug(`keeping the brief's state failed: ${(error as Error).message}`);
+            });
         },
         now: deps.now,
         setTimer:
@@ -725,7 +745,10 @@ export class SandboxRunner {
       },
       {
         on: this.#briefs.get(slot.key) ?? briefOf(profile, slot.key),
-        state: { turns: briefStateOf(await deps.files.readJson(briefsFile)).turns ?? 0 },
+        state: (({ on: _on, ...kept }) => kept)(
+          briefStateOf(await deps.files.readJson(briefsFile)),
+        ),
+        digest: digestCapsOf(profile),
       },
     );
     slot.briefs = briefs;

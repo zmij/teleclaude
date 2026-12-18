@@ -608,6 +608,7 @@ describe("runnerMenu", () => {
   it("lists the owner's sandbox commands when the bot has sandboxes, once", () => {
     expect(runnerMenu([entry("help")], { offered: false, session, sandboxes: true })).toEqual([
       expect.objectContaining({ command: "brief" }),
+      expect.objectContaining({ command: "digest" }),
     ]);
     const both = runnerMenu([entry("help")], { offered: true, session: [], sandboxes: true });
     expect(both.filter((c) => c.command === "brief")).toHaveLength(1);
