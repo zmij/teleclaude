@@ -56,12 +56,30 @@ the proxy's: the reading is right only when the Codex CLI is signed in to the sa
 as the proxy (`codex login`). Without the CLI, the session has no budget fact.
 
 When OpenAI refuses for the plan's usage limit, a [runner](running-as-a-service.md) session
-pauses until the reset the error names ("⏸ Paused until 19:31 (in 2 h 22 m): the plan's usage
-limit on OpenAI's API (Codex) is reached"). The same reading ends the pause sooner once it shows
-room (you upgraded the plan, say), and a message of yours tries again at once. CLIProxyAPI offers
-no reading of its own account's limits, so a reading of another account can end the pause wrongly:
-that costs one refusal, and the next pause waits for the reset. With cooling off (above), the
-proxy asks OpenAI again after a pause rather than answering from a remembered refusal.
+doesn't take the refusal on its word: a refusal can be stale (CLIProxyAPI used to repeat a
+remembered one for hours after the account had usage again). It first reads the account's limits
+fresh (the Codex CLI's reading, at most 2 minutes old, polled then if the cache has none):
+
+- **The reading agrees** (the account limited, or a window at 100%): the session pauses until the
+  reset ("⏸ Paused until 19:31 (in 2 h 22 m): the plan's usage limit on OpenAI's API (Codex) is
+  reached"), the reading's reset when the error gives none or another one (the notice says
+  which). The same reading ends the pause sooner once it shows room (you upgraded the plan, say),
+  and a message of yours tries again at once.
+- **The reading disagrees** (every window short of full): the refusal is taken as stale. The
+  runner restarts the proxy's service, which drops whatever it remembered, and tries again in
+  30 s: "⚠️ The plan's usage limit on OpenAI's API (Codex) is reached, retry after 2 h 22 m. But
+  the account's limits show the 5-hour window at 27% used, the weekly window at 41% (the Codex
+  CLI's sign-in, which can be another account than the proxy's). Treating it as a stale refusal:
+  restarted the proxy, trying again in 30 s (1 of 2). /stop to leave it." After 2 such tries in a
+  row, the third refusal is believed, and the pause notice names the mismatch: check the proxy's
+  sign-in (`teleclaude proxy status`) and the account.
+- **No reading** (no Codex CLI, a failed poll): the refusal is believed, and the session pauses as
+  the error says.
+
+The runner's log has both sides of each check. CLIProxyAPI offers no reading of its own account's
+limits, so a reading of another account can mislead the check: a wrong "disagrees" costs the two
+tries, a wrong end of a pause one refusal. With cooling off (above), the proxy asks OpenAI again
+after a pause rather than answering from a remembered refusal; the restart is the belt to that.
 
 ## Signing in
 

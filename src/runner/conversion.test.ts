@@ -9,6 +9,7 @@ import {
   CONTINUE_PROMPT,
   Conversation,
   type ConversationState,
+  type ConversionDeps,
   conversationStateOf,
   DRAFT_INTERVAL_MS,
   DRAFT_MAX,
@@ -51,6 +52,7 @@ import { planButtons } from "./custody.js";
 import { DraftBudget } from "./draft-budget.js";
 import type { PluginCli } from "./harness-commands.js";
 import type { KillOutcome } from "./processes.js";
+import { FRESH_LIMITS_MS, MAX_SUSPECT_RETRIES, SUSPECT_RETRY_MS } from "./refusals.js";
 import type { MenuEntry } from "./session-commands.js";
 import { STALL_CHECK_MS } from "./stall.js";
 
@@ -168,6 +170,7 @@ function setup(
   plugins?: PluginCli,
   readBudget?: () => Promise<BudgetFact | undefined>,
   provider?: string,
+  deps: Pick<ConversionDeps, "readLimits" | "restartProxy"> = {},
 ) {
   const out = new FakeOut();
   const clock = new Clock();
@@ -184,6 +187,7 @@ function setup(
       debug: () => {},
       ...(plugins !== undefined && { plugins }),
       ...(readBudget !== undefined && { readBudget }),
+      ...deps,
     },
     {
       progress,
@@ -1921,6 +1925,209 @@ describe("Conversation after API errors that say when they lift", () => {
     await conversation.settled();
     expect(limits.at(-1)).toMatchObject({ limited: false });
     expect(limits.at(-1)?.resetsAt).toBeUndefined();
+  });
+});
+
+describe("Conversation checks a usage-limit refusal against the account's limits", () => {
+  const cooling = `API Error: 429 ${JSON.stringify({
+    type: "error",
+    error: {
+      type: "rate_limit_error",
+      message:
+        "All credentials for model gpt-6.3-astra are cooling down via provider codex (last error: usage_limit_reached: The usage limit has been reached) (retry after 2h22m16s)",
+    },
+  })}`;
+  const COOLING_MS = (2 * 3600 + 22 * 60 + 16) * 1000;
+  const fail = (conversation: Conversation, message = cooling, extra = {}) => {
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput({ ...assistant(text(message)), error: "rate_limit", ...extra });
+    conversation.onOutput(result());
+  };
+  const flush = async (conversation: Conversation) => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await conversation.settled();
+  };
+  /** The Codex CLI's reading: the 5-hour window at `percent`, the weekly one at 41%. */
+  const reading = (at: number, percent: number, limited = false): BudgetFact => ({
+    source: "codex",
+    windows: [
+      { kind: "five_hour", percent, resetsAt: at + 3 * 3600_000 },
+      { kind: "seven_day", percent: 41, resetsAt: at + 4 * 86_400_000 },
+    ],
+    limited,
+    ...(limited && { resetsAt: at + 3 * 3600_000 }),
+    at,
+  });
+  /** A session on `provider` whose limits read as `next` holds, and a proxy that restarts. */
+  const checked = (provider: string | undefined = "codex") => {
+    const state: {
+      next: (now: number) => BudgetFact | undefined;
+      reads: [string, number][];
+      restarts: number;
+    } = { next: () => undefined, reads: [], restarts: 0 };
+    const parts = setup("line", false, undefined, undefined, provider, {
+      readLimits: async (source, maxAgeMs) => {
+        state.reads.push([source, maxAgeMs]);
+        return state.next(parts.clock.now);
+      },
+      restartProxy: async () => {
+        state.restarts += 1;
+        return { ok: true };
+      },
+    });
+    return { ...parts, limits: state };
+  };
+
+  it("pauses when the reading confirms it, until the reading's reset", async () => {
+    const { out, clock, limits, logs, conversation } = checked();
+    limits.next = (now) => reading(now, 100, true);
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation);
+    await flush(conversation);
+    expect(limits.reads).toEqual([["codex", FRESH_LIMITS_MS]]);
+    expect(limits.restarts).toBe(0);
+    expect(conversation.paused).toBe(true);
+    expect(out.sent[0]?.text).toMatch(
+      /^⏸ Paused until \d\d:\d\d \(in 3 h\): the plan's usage limit on OpenAI's API \(Codex\) is reached\..*\nThe account's limits agree: the account limited, the 5-hour window at 100% used, the weekly window at 41% \(the Codex CLI's sign-in, which can be another account than the proxy's\)\. Waiting for their reset at \d\d:\d\d \(in 3 h\), not the error's \d\d:\d\d \(in 2 h 22 m\)\.\nOpenAI's API \(Codex\) said: All credentials/s,
+    );
+    expect(logs.some((line) => line.includes("the codex limits confirm the refusal"))).toBe(true);
+    // Not at the error's reset: at the reading's.
+    clock.advance(COOLING_MS + RETRY_AFTER_SLACK_MS);
+    expect(conversation.paused).toBe(true);
+  });
+
+  it("takes the error's reset when the reading's agrees", async () => {
+    const { out, limits, conversation } = checked();
+    limits.next = (now) => ({
+      ...reading(now, 100, true),
+      resetsAt: now + COOLING_MS + 60_000,
+    });
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation);
+    await flush(conversation);
+    expect(out.sent[0]?.text).toMatch(/^⏸ Paused until \d\d:\d\d \(in 2 h 22 m\)/);
+    expect(out.sent[0]?.text).not.toMatch(/Waiting for their reset/);
+  });
+
+  it("tries again soon when the reading contradicts it, restarting the proxy first", async () => {
+    const { out, clock, stdin, limits, logs, conversation } = checked();
+    limits.next = (now) => reading(now, 27);
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation);
+    await flush(conversation);
+    expect(conversation.paused).toBe(false);
+    expect(limits.restarts).toBe(1);
+    expect(out.sent[0]?.text).toBe(
+      "⚠️ The plan's usage limit on OpenAI's API (Codex) is reached, retry after 2 h 22 m. But the account's limits show the 5-hour window at 27% used, the weekly window at 41% (the Codex CLI's sign-in, which can be another account than the proxy's). Treating it as a stale refusal: restarted the proxy, trying again in 30 s (1 of 2). /stop to leave it.\nOpenAI's API (Codex) said: All credentials for model gpt-6.3-astra are cooling down via provider codex (last error: usage_limit_reached: The usage limit has been reached) (retry after 2h22m16s)",
+    );
+    expect(logs).toContain("restarted the Codex proxy");
+    expect(
+      logs.some((line) =>
+        /the codex limits contradict the refusal \(5h 27% .*\): a stale refusal/.test(line),
+      ),
+    ).toBe(true);
+    clock.advance(SUSPECT_RETRY_MS - 1);
+    expect(stdin).toHaveLength(1);
+    clock.advance(1);
+    expect(stdin[1]).toBe(userLine(CONTINUE_PROMPT));
+    // It goes through this time.
+    conversation.onOutput(assistant(text("Done.")));
+    conversation.onOutput(result({ usage: { output_tokens: 3 } }));
+    await flush(conversation);
+    expect(out.edits.at(-1)?.text).toBe("✓ Went on after the API error.");
+  });
+
+  it("believes it once contradicted refusals keep coming, naming the mismatch", async () => {
+    const { out, clock, stdin, limits, conversation } = checked();
+    limits.next = (now) => reading(now, 27);
+    await conversation.onOwnerMessage(owner("work"));
+    for (let attempt = 1; attempt <= MAX_SUSPECT_RETRIES; attempt++) {
+      fail(conversation);
+      await flush(conversation);
+      expect(conversation.paused).toBe(false);
+      clock.advance(SUSPECT_RETRY_MS);
+      expect(stdin[attempt]).toBe(userLine(CONTINUE_PROMPT));
+    }
+    expect(limits.restarts).toBe(MAX_SUSPECT_RETRIES);
+    fail(conversation);
+    await flush(conversation);
+    expect(limits.restarts).toBe(MAX_SUSPECT_RETRIES);
+    expect(conversation.paused).toBe(true);
+    expect(out.sent.at(-1)?.text).toMatch(
+      /^⏸ Paused until \d\d:\d\d \(in 2 h 22 m\): the plan's usage limit on OpenAI's API \(Codex\) is reached\..*\nThe account's limits still show the 5-hour window at 27% used, the weekly window at 41% \(the Codex CLI's sign-in, which can be another account than the proxy's\), but OpenAI's API \(Codex\) refused 3 times in a row: believing it\. They disagree: check the proxy's sign-in \(teleclaude proxy status\) and the account\./s,
+    );
+    // A message of the owner's tries again, and the next refusal is checked afresh.
+    await conversation.onOwnerMessage(owner("go on"));
+    await flush(conversation);
+    fail(conversation);
+    await flush(conversation);
+    expect(conversation.paused).toBe(false);
+    expect(limits.restarts).toBe(MAX_SUSPECT_RETRIES + 1);
+  });
+
+  it("believes it without a reading: no CLI, a failed poll, or a stale one", async () => {
+    for (const next of [
+      () => undefined,
+      (now: number) => reading(now - FRESH_LIMITS_MS - 1, 27),
+      (now: number) => ({ ...reading(now, 27), source: "claude" as const }),
+    ]) {
+      const { out, limits, logs, conversation } = checked();
+      limits.next = next;
+      await conversation.onOwnerMessage(owner("work"));
+      fail(conversation);
+      await flush(conversation);
+      expect(conversation.paused).toBe(true);
+      expect(limits.restarts).toBe(0);
+      expect(out.sent[0]?.text).toMatch(
+        /^⏸ Paused until \d\d:\d\d \(in 2 h 22 m\): the plan's usage limit on OpenAI's API \(Codex\) is reached\. The session goes on by itself at the reset; a message of yours tries again at once\.\nOpenAI's API \(Codex\) said:/,
+      );
+      expect(logs.some((line) => /believing the refusal$/.test(line))).toBe(true);
+    }
+  });
+
+  it("believes it when the reading fails", async () => {
+    const { limits, logs, conversation } = checked();
+    limits.next = () => {
+      throw new Error("codex app-server: no answer");
+    };
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation);
+    await flush(conversation);
+    expect(conversation.paused).toBe(true);
+    expect(logs).toContain("reading the codex limits failed: codex app-server: no answer");
+  });
+
+  it("reads claude's limits on Anthropic, and restarts no proxy", async () => {
+    const { out, limits, conversation } = checked("anthropic");
+    limits.next = (now) => ({ ...reading(now, 12), source: "claude" });
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation, "API Error: 429 overloaded, retry after 30m");
+    await flush(conversation);
+    expect(limits.reads).toEqual([["claude", FRESH_LIMITS_MS]]);
+    expect(limits.restarts).toBe(0);
+    expect(out.sent[0]?.text).toMatch(
+      /^⚠️ Claude's API is rate limiting \(a short limit, not the usage limit\), retry after 30 m\. But the account's limits show the 5-hour window at 12% used, the weekly window at 41%\. Treating it as a stale refusal: trying again in 30 s \(1 of 2\)\./,
+    );
+  });
+
+  it("a message of the owner's while the limits are read goes first; the reading is dropped", async () => {
+    let answer: (fact: BudgetFact | undefined) => void = () => {};
+    const parts = setup("line", false, undefined, undefined, "codex", {
+      readLimits: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    await parts.conversation.onOwnerMessage(owner("work"));
+    fail(parts.conversation);
+    await flush(parts.conversation);
+    expect(parts.conversation.busy).toBe(true);
+    await parts.conversation.onOwnerMessage(owner("never mind"));
+    await flush(parts.conversation);
+    expect(parts.stdin[1]).toBe(userLine("never mind"));
+    answer(reading(parts.clock.now, 100, true));
+    await flush(parts.conversation);
+    expect(parts.conversation.paused).toBe(false);
   });
 });
 

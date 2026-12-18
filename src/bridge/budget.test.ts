@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -134,6 +134,72 @@ describe("the bridge's budget poll", () => {
     expect(await failing.read()).toBeUndefined();
     expect(runs).toHaveLength(2);
     expect(logs.at(-1)).toBe("no claude CLI on PATH: the budget is not polled");
+  });
+
+  it("reads fresh on request: polls past the age asked, and waits for another bridge's poll", async () => {
+    await poller().read();
+    now += 3 * MINUTE;
+    // Fresh enough for the round, not for a refusal's check of two minutes.
+    expect(await poller().read()).toBeDefined();
+    expect(runs).toHaveLength(1);
+    percent = 60;
+    expect((await poller().read({ maxAgeMs: 2 * MINUTE }))?.windows[0]?.percent).toBe(60);
+    expect(runs).toHaveLength(2);
+    // Within the age asked, the cache answers.
+    now += MINUTE;
+    await poller().read({ maxAgeMs: 2 * MINUTE });
+    expect(runs).toHaveLength(2);
+    // Another bridge polls: a fresh read waits for its reading rather than take the old one.
+    now += 5 * MINUTE;
+    const cache = (await readdir(dir)).find((name) => name.endsWith(".json")) ?? "";
+    const lock = path.join(dir, `${cache.slice(0, -".json".length)}.lock`);
+    await writeFile(lock, "");
+    await utimes(lock, now / 1000, now / 1000);
+    let slept = 0;
+    const waiting = new BudgetPoller({
+      source: "claude",
+      dir,
+      everyMs: 15 * MINUTE,
+      runClaude,
+      log: (line) => logs.push(line),
+      clock: () => now,
+      sleep: async () => {
+        slept += 1;
+        if (slept === 2) {
+          // The other bridge's poll ends (with a failure: nothing cached).
+          await unlink(lock);
+        }
+      },
+    });
+    percent = 70;
+    expect((await waiting.read({ maxAgeMs: 2 * MINUTE }))?.windows[0]?.percent).toBe(70);
+    expect(slept).toBe(2);
+    expect(runs).toHaveLength(3);
+  });
+
+  it("gives up a fresh read when another bridge holds the lock too long", async () => {
+    await poller().read();
+    now += 5 * MINUTE;
+    const cache = (await readdir(dir)).find((name) => name.endsWith(".json")) ?? "";
+    const lock = path.join(dir, `${cache.slice(0, -".json".length)}.lock`);
+    await writeFile(lock, "");
+    await utimes(lock, now / 1000, now / 1000);
+    let slept = 0;
+    const waiting = new BudgetPoller({
+      source: "claude",
+      dir,
+      everyMs: 15 * MINUTE,
+      runClaude,
+      log: (line) => logs.push(line),
+      clock: () => now,
+      sleep: async () => {
+        slept += 1;
+      },
+    });
+    expect(await waiting.read({ maxAgeMs: 2 * MINUTE })).toBeUndefined();
+    expect(slept).toBe(60);
+    expect(runs).toHaveLength(1);
+    expect(logs.at(-1)).toBe("no fresh claude budget reading: another poll held the lock too long");
   });
 });
 

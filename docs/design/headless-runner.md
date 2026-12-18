@@ -179,6 +179,20 @@ retry-after within 5 minutes the runner waits once until it (and 5 s), spending 
 that pause and goes at once; past 7 days it only says when the limit lifts. A turn the model
 answered drops a remembered usage limit, and reports the session's usage as not limited.
 
+Before such a pause (a usage limit, or a retry-after past 5 minutes) the runner checks the
+refusal against the account's limits (`src/runner/refusals.ts`): a reading at most 2 minutes old
+for the provider's source (the Codex CLI's for Codex, claude's `/usage` otherwise), through the
+bridges' `BudgetPoller` and its one-poll-per-account lock (`read({ maxAgeMs })` polls when the
+cache is older, and waits for another bridge's poll rather than take an old reading). Meanwhile
+the session waits as for a retry: `/stop` or an owner message drops the check. A reading that shows
+the account limited or a window full confirms the refusal: the pause, until the reading's reset
+when the error gives none or one more than 5 minutes off. One with every window short of full
+contradicts it: on Codex the proxy's service is restarted (`restartProxyService`, `proxy.ts`), and
+the turn goes on after 30 s, the status giving both sides; after 2 such tries in a row, the next
+refusal is believed and the pause notice names the mismatch. No reading (no CLI, a failed or stale
+poll, no subscription: an API key, a gateway, a custody plan) believes the refusal. The log has
+both sides. The counts reset when a turn goes through, a pause starts, or the runner gives up.
+
 **Rate and usage limits.** `rate_limit` is either kind. claude prints a `rate_limit_event` with
 each reading (`rate_limit_info`: `status`, `resetsAt` in seconds, `unifiedWindows` with each
 window's `utilization` as a fraction); the runner reports each to the switchboard as the session's

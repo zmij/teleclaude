@@ -581,7 +581,10 @@ Under the runner, your private chat with the bot is the session's terminal:
   runner waits for that once instead ("going on at 14:05 (in 20 s), when it lifts"), without
   spending attempts; one that lifts more than 5 minutes off, or a usage limit through the
   [Codex proxy](codex.md), pauses the session until then (below), and one more than 7 days off is
-  only reported. The status names who refused (Claude's API, or OpenAI's for a session on Codex
+  only reported. Such a refusal is first checked against a fresh reading of the account's limits:
+  when they show room, the runner takes it as stale and tries again in 30 s (restarting the Codex
+  proxy first), twice at most, and says so with both sides
+  ([details](codex.md#usage-budget)). The status names who refused (Claude's API, or OpenAI's for a session on Codex
   models), the limit when the error names it (requests or tokens per minute, the plan's usage
   limit), and the error's own message, cut to a line. Errors retrying can't fix (sign-in,
   billing) are reported and left to you.

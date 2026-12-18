@@ -19,6 +19,7 @@ import {
   proxyHealth,
   proxyPaths,
   releaseAsset,
+  restartProxyService,
   signInCodex,
 } from "./proxy.js";
 import type { RunResult } from "./service.js";
@@ -365,6 +366,39 @@ describe("the sign-in", () => {
     expect(await loginOnTerminal(headless.deps)).toBe(false);
     expect(logins).toBe(0);
     expect(headless.errors.join("\n")).toContain("no terminal here");
+  });
+});
+
+describe("restarting the proxy's service (a stale refusal)", () => {
+  it("restarts it with the service manager and waits for it to answer", async () => {
+    const linux = fakeProxySystem("linux");
+    linux.files.set(linux.paths.settings, settingsFile("/x/cli-proxy-api"));
+    expect(await restartProxyService(linux.deps)).toEqual({ ok: true });
+    expect(linux.ran).toEqual(["systemctl --user restart teleclaude-proxy.service"]);
+    const mac = fakeProxySystem("darwin");
+    mac.files.set(mac.paths.settings, settingsFile("/x/cli-proxy-api"));
+    expect(await restartProxyService(mac.deps)).toEqual({ ok: true });
+    expect(mac.ran).toEqual(["launchctl kickstart -k gui/501/com.teleclaude.proxy"]);
+  });
+
+  it("says why when it isn't installed, the restart fails, or it doesn't answer", async () => {
+    expect(await restartProxyService(fakeProxySystem("linux").deps)).toEqual({
+      ok: false,
+      why: "the proxy isn't installed",
+    });
+    const down = fakeProxySystem("linux", { up: false });
+    down.files.set(down.paths.settings, settingsFile("/x/cli-proxy-api"));
+    expect(await restartProxyService(down.deps)).toEqual({
+      ok: false,
+      why: "restarted, but ECONNREFUSED",
+    });
+    const failing = fakeProxySystem("linux");
+    failing.files.set(failing.paths.settings, settingsFile("/x/cli-proxy-api"));
+    failing.deps.run = async () => ({ code: 5, stdout: "", stderr: "Unit not found.\nmore" });
+    expect(await restartProxyService(failing.deps)).toEqual({
+      ok: false,
+      why: "Unit not found.",
+    });
   });
 });
 

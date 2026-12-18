@@ -18,6 +18,7 @@
 import path from "node:path";
 import type { ModelTiers } from "./runner-config.js";
 import {
+  launchdLabel,
   launchdLogs,
   type Manager,
   managerOf,
@@ -29,6 +30,7 @@ import {
   servicePath,
   servicePathCandidates,
   shellLine,
+  systemdUnitName,
   writeService,
 } from "./service.js";
 
@@ -424,6 +426,45 @@ export async function proxyServiceSpec(
 /** How long install waits for the proxy to answer once its service started. */
 const UP_TRIES = 20;
 const UP_PAUSE_MS = 500;
+
+/**
+ * Restarts the proxy's service and waits for it to answer: the runner does when an API refusal
+ * looks stale (src/runner/refusals.ts), since whatever CLIProxyAPI remembers goes with it.
+ */
+export async function restartProxyService(
+  deps: Pick<ProxyDeps, "platform" | "uid" | "home" | "readFile" | "run" | "probe" | "sleep">,
+): Promise<{ ok: true } | { ok: false; why: string }> {
+  const manager = managerOf(deps.platform);
+  if (manager === undefined) {
+    return { ok: false, why: `${deps.platform} isn't supported` };
+  }
+  const settings = await readProxySettings(deps, proxyPaths(deps.home));
+  if (settings === undefined) {
+    return { ok: false, why: "the proxy isn't installed" };
+  }
+  const result =
+    manager === "systemd"
+      ? await deps.run("systemctl", ["--user", "restart", systemdUnitName(PROXY_SERVICE_NAME)])
+      : await deps.run("launchctl", [
+          "kickstart",
+          "-k",
+          `gui/${deps.uid}/${launchdLabel(PROXY_SERVICE_NAME)}`,
+        ]);
+  if (result.code !== 0) {
+    const why = result.stderr.trim().split("\n")[0] ?? "";
+    return { ok: false, why: why === "" ? `exit ${result.code}` : why.slice(0, 200) };
+  }
+  let why = "it doesn't answer";
+  for (let attempt = 0; attempt < UP_TRIES; attempt++) {
+    const probe = await deps.probe(settings.port, settings.key);
+    if (probe.ok) {
+      return { ok: true };
+    }
+    why = probe.why;
+    await deps.sleep(UP_PAUSE_MS);
+  }
+  return { ok: false, why: `restarted, but ${why}` };
+}
 
 /**
  * Where CLIProxyAPI writes a log of each failed request, `request-log: false` or not: the whole
