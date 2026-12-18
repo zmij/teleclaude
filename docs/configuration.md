@@ -187,7 +187,13 @@ telegram:
     offline: hold # optional: with several sessions attached, what happens to a message for a session that is away: hold (keep it until it attaches again) or front-desk (give it to the front desk, marked); a session's /teleclaude offline wins; presses and votes are always held; default hold
     stream-drafts: false # optional: show the session's working text as a live draft in the private chat it answers; default false; see docs/messages.md#live-drafts
     status-message: true # optional: one status board in your chat, a message edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; pinned by default (pin: false to leave it unpinned); default true; see docs/messages.md#the-status-board
-    runner: { progress: line, drafts: true, updates: true, stall: { model: 2m, tool: 10m } } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-runner
+    runner: {
+        progress: line,
+        drafts: true,
+        updates: true,
+        brief: false,
+        stall: { model: 2m, tool: 10m },
+      } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), whether each session's /recap comes to its topic when it goes idle after work (brief; default false; `/brief on|off` in a session's topic wins for that session), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-runner
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     budget-alert: false # optional: tell you when a session's usage window reaches warning and critical; /budget_alert wins over it until /settings save writes it here; default false; see docs/routing.md#session-facts
@@ -477,6 +483,7 @@ telegram:
         plan: main # optional: the custody plan its runner takes, one of yours
         model: sonnet # optional: what its sessions start on
         models: { allow: ["claude-sonnet-*"], deny: [] } # optional: models it may run on; needs model
+        brief: true # optional: each session's /recap comes to its topic in your DM when it goes idle after work; default false; your /brief there wins
         digest: { at: "20:00", to: dm } # optional: a daily digest (step 3)
         apps: { max: 50, max-size: 20MiB } # optional: app quotas (step 4)
       lobby:
@@ -513,6 +520,11 @@ telegram:
   run one, and its config (`sandbox`, `bot`, `socket` or `ssh`, `workspace`, `creator`, `contents`,
   `worktrees`). The `sessions` tool and `/teleclaude status` list every sandbox session the config
   expects, and the missing ones.
+- **Briefs** (`brief: true`): when a sandbox session goes idle after work, its runner asks it for
+  Claude Code's `/recap` and the switchboard posts it to you alone, in the session's topic of your
+  DM (made for it when it has none), never in its creator's chat; see
+  [Sandboxes](sandboxes.md#briefs). `/brief on|off` in that topic wins for the session, kept in the
+  bot's store.
 - `digest` and `apps` are read and checked now and used by the later steps of the design.
 
 ## Target sessions

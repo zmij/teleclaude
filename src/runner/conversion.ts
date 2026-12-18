@@ -18,6 +18,7 @@ import type {
   SessionEvent,
 } from "../shared/protocol.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
+import { RECAP_COMMAND } from "./briefs.js";
 import { nextPlan, planButtons, planText } from "./custody.js";
 import type { DraftSlots } from "./draft-budget.js";
 import {
@@ -151,6 +152,11 @@ export interface ConversionDeps {
    * `/clear`, and stopping and starting it. Without it those go to claude as they are.
    */
   control?: SessionControl;
+  /**
+   * The session's briefs (briefs.ts): the owner's `/brief [on|off]`, answered with the text
+   * returned. Without it `/brief` goes to claude as it is.
+   */
+  brief?: (args: string) => string;
 }
 
 /**
@@ -980,6 +986,10 @@ export class Conversation {
   #stopped = false;
   /** The model claude's latest `system`/`init` reported. */
   #initModel: string | undefined;
+  /** A recap for the session's brief went to claude (briefs.ts): its turn is the runner's own. */
+  #recapping = false;
+  /** A turn ended: the runner's own (the connect, a recap) or the session's. */
+  readonly #onTurnEnd: ((record: Record<string, unknown>, own: boolean) => void) | undefined;
 
   constructor(
     deps: ConversionDeps,
@@ -1011,9 +1021,15 @@ export class Conversation {
        * (`commands.menu`); none without it. Typed, every one works.
        */
       menu?: readonly string[];
+      /**
+       * A turn ended (its `result`): `own` when it was the runner's own (the connect, a recap
+       * for the brief), not the owner's or the session's work.
+       */
+      onTurnEnd?: (record: Record<string, unknown>, own: boolean) => void;
     },
   ) {
     this.#deps = deps;
+    this.#onTurnEnd = options.onTurnEnd;
     this.#onLimits = options.onLimits;
     this.#onMenu = options.onMenu;
     this.#onModels = options.onModels;
@@ -1105,6 +1121,41 @@ export class Conversation {
       this.#cut === undefined &&
       !this.#holding
     );
+  }
+
+  /**
+   * Whether background commands the session started still run, as far as the stall checks
+   * know (they watch them only while they are on).
+   */
+  get backgroundRunning(): boolean {
+    return (this.#stall?.backgroundCount ?? 0) > 0;
+  }
+
+  /**
+   * Writes Claude Code's `/recap` to claude for the session's brief (briefs.ts), when claude
+   * is free: nothing runs, waits or is undecided, no message of the owner's waits. Its turn is
+   * the runner's own: muted, never shown as an answer, never the owner's input (a restart
+   * doesn't offer to go on with it). False when claude isn't free for it now.
+   */
+  recap(): boolean {
+    if (
+      !this.idle ||
+      this.#stopped ||
+      this.#write === undefined ||
+      this.#switching !== undefined ||
+      this.#change !== undefined ||
+      this.#applying !== undefined ||
+      this.#relaunching
+    ) {
+      return false;
+    }
+    this.#submitted = true;
+    this.#muteNext = true;
+    this.#recapping = true;
+    this.#inflight = { at: this.#deps.now() };
+    this.#deps.debug("a recap for the brief to claude");
+    this.#write(userLine(RECAP_COMMAND));
+    return true;
   }
 
   /** Whether a turn is running (or a message is waiting for claude to start one). */
@@ -1199,6 +1250,7 @@ export class Conversation {
     this.#onPlan = undefined;
     this.#relaunching = false;
     this.#initModel = undefined;
+    this.#recapping = false;
     if (this.#modelRequest !== undefined) {
       // claude went before it answered the switch of models: its next launch takes the model.
       this.#modelRequest = undefined;
@@ -1443,6 +1495,11 @@ export class Conversation {
       return;
     }
     if (this.#deps.control !== undefined && this.#controlCommand(message.command)) {
+      return;
+    }
+    if (message.command?.name === "brief" && this.#deps.brief !== undefined) {
+      // The runner's own command: the session's briefs (briefs.ts). Never claude's.
+      this.#notify(this.#deps.brief(message.command.args));
       return;
     }
     if (message.command?.name === "progress") {
@@ -2154,6 +2211,9 @@ export class Conversation {
 
   #onResult(record: Record<string, unknown>): void {
     const turn = this.#turn;
+    // The runner's own turn: the connect, or a recap for the brief.
+    const own = this.#recapping || (turn === undefined ? this.#muteNext : turn.muted);
+    this.#recapping = false;
     this.#turn = undefined;
     this.#submitted = false;
     this.#muteNext = false;
@@ -2205,6 +2265,7 @@ export class Conversation {
       // A turn went through: the usage the reading showed was real.
       this.#liftedEarly = false;
     }
+    this.#onTurnEnd?.(record, own);
     // A turn boundary: a switch of plans waiting for it goes now, and the owner's change.
     this.#relaunchForSwitch();
     this.#applyChange();

@@ -18,8 +18,14 @@
 import path from "node:path";
 import { type Reply, SwitchboardError } from "../shared/client.js";
 import { Secret } from "../shared/config.js";
-import type { RequestBody, SandboxRunnerAction, SandboxRunnerProfile } from "../shared/protocol.js";
+import type {
+  RequestBody,
+  SandboxRunnerAction,
+  SandboxRunnerProfile,
+  SessionEvent,
+} from "../shared/protocol.js";
 import { sandboxSessionName } from "../shared/sandboxes.js";
+import { BriefKeeper, briefStateOf, RECAP_COMMAND } from "./briefs.js";
 import { OAUTH_TOKEN_ENV } from "./custody.js";
 import { allowed } from "./models.js";
 import { SandboxPermissions } from "./sandbox-permissions.js";
@@ -35,6 +41,8 @@ import {
 export interface SandboxConnection {
   request(body: RequestBody): Promise<Reply>;
   onClose(listener: () => void): void;
+  /** What the switchboard pushes: the owner's word on a session (`sandbox-control`). */
+  onEvent?(listener: (event: SessionEvent) => void): void;
   close(): void;
 }
 
@@ -67,6 +75,8 @@ export interface SandboxDeps {
   now(): number;
   /** A new session id (a UUID). */
   newId(): string;
+  /** Runs `run` after `ms` (the briefs' idle wait); a real, unref'd timer without it. */
+  setTimer?(ms: number, run: () => void): { cancel(): void };
 }
 
 export interface SandboxOptions {
@@ -132,6 +142,16 @@ interface Slot {
   done: Promise<void>;
   /** The session id it was last named with. */
   session?: string;
+  /** Its briefs (#409), once its claude is supervised. */
+  briefs?: BriefKeeper;
+}
+
+/** Whether a slot's briefs are on, as a profile the switchboard gave says. */
+export function briefOf(profile: SandboxRunnerProfile, key: string): boolean {
+  if (key === "profile") {
+    return profile.brief === true;
+  }
+  return profile.creators.find((creator) => String(creator.id) === key)?.brief === true;
 }
 
 /** The folder of a slot under the workspace: the creator's id, or `profile`. */
@@ -269,6 +289,8 @@ export class SandboxLink {
   readonly #profile: string;
   readonly #creator: number | undefined;
   readonly #onProfile: (profile: SandboxRunnerProfile) => void;
+  /** The owner's word on a session, pushed by the switchboard. */
+  onControl: ((event: Extract<SessionEvent, { type: "sandbox-control" }>) => void) | undefined;
   #connection: SandboxConnection | undefined;
   #waiters: (() => void)[] = [];
   /** The sessions named so far, by id: their creator. */
@@ -294,6 +316,11 @@ export class SandboxLink {
       try {
         connection = await this.#deps.connect();
         const closed = new Promise<void>((resolve) => connection?.onClose(resolve));
+        connection.onEvent?.((event) => {
+          if (event.type === "sandbox-control") {
+            this.onControl?.(event);
+          }
+        });
         const reply = await connection.request({
           type: "sandbox-runner",
           sessionId: RUNNER_SESSION,
@@ -443,6 +470,19 @@ export class SandboxRunner {
       (profile) => this.#onProfile(profile),
       options.creator,
     );
+    this.#link.onControl = (event) => this.#onControl(event);
+  }
+
+  /** Whether each slot's briefs are on, as the switchboard said last (by slot key). */
+  readonly #briefs = new Map<string, boolean>();
+
+  /** The owner's word on one of its sessions, from the switchboard. */
+  #onControl(event: Extract<SessionEvent, { type: "sandbox-control" }>): void {
+    const key = event.creator === undefined ? "profile" : String(event.creator);
+    if (event.brief !== undefined) {
+      this.#briefs.set(key, event.brief);
+      this.#slots.get(key)?.briefs?.configure(event.brief);
+    }
   }
 
   /** The sessions it runs now, by key (a creator's id, or `profile`). */
@@ -494,6 +534,17 @@ export class SandboxRunner {
       return;
     }
     this.#profile = profile;
+    // Whether briefs are on, as the switchboard says now (it may have changed while unlinked).
+    for (const key of [
+      "profile",
+      ...profile.creators.map((creator) => String(creator.id)),
+      ...this.#slots.keys(),
+    ]) {
+      this.#briefs.set(key, briefOf(profile, key));
+    }
+    for (const [key, slot] of this.#slots) {
+      slot.briefs?.configure(this.#briefs.get(key) ?? false);
+    }
     this.#reconciling = this.#reconciling.then(() => this.#reconcile(profile));
     void this.#reconciling.then(() => this.#gotProfile?.());
   }
@@ -630,6 +681,54 @@ export class SandboxRunner {
           debug: deps.debug,
           signal,
         });
+    // Its briefs (#409): its own /recap after work, to the owner alone, over the link.
+    const briefsFile = path.join(path.dirname(at.stateFile), "briefs.json");
+    /** A turn of the session's runs (as its stdout shows it). */
+    let running = false;
+    /** The runner's own turns written and not ended yet (the connect commands). */
+    let ownTurns = 0;
+    const briefs = new BriefKeeper(
+      {
+        submit: () => {
+          if (write === undefined || running) {
+            return false;
+          }
+          write(userMessage(RECAP_COMMAND));
+          return true;
+        },
+        idle: () => write !== undefined && !running && ownTurns === 0,
+        post: (text, as) => {
+          const session = slot.session;
+          if (session !== undefined) {
+            void this.#link
+              .ask({ kind: "brief", session, as, text }, signal)
+              .catch((error: unknown) =>
+                log(`posting the ${as} failed: ${(error as Error).message}`),
+              );
+          }
+        },
+        persist: (state) => {
+          // Whether briefs are on is the switchboard's: only what happened since is kept here.
+          deps.files.writeJson(briefsFile, { turns: state.turns }).catch((error: unknown) => {
+            deps.debug(`keeping the brief's state failed: ${(error as Error).message}`);
+          });
+        },
+        now: deps.now,
+        setTimer:
+          deps.setTimer ??
+          ((ms, run) => {
+            const timer = setTimeout(run, ms);
+            timer.unref();
+            return { cancel: () => clearTimeout(timer) };
+          }),
+        log,
+      },
+      {
+        on: this.#briefs.get(slot.key) ?? briefOf(profile, slot.key),
+        state: { turns: briefStateOf(await deps.files.readJson(briefsFile)).turns ?? 0 },
+      },
+    );
+    slot.briefs = briefs;
     const plan = profile.plan;
     const supervisorOptions: SupervisorOptions = {
       claude: options.claude,
@@ -703,12 +802,17 @@ export class SandboxRunner {
       log,
       debug: deps.debug,
       hooks: {
-        started: (writer) => {
+        started: (writer, info) => {
           write = writer;
           launches += 1;
+          running = false;
+          ownTurns = info.connecting ? 1 : 0;
         },
         exited: () => {
           write = undefined;
+          running = false;
+          ownTurns = 0;
+          briefs.detached();
           permissions?.dropAll();
         },
         session: (session) => {
@@ -719,7 +823,12 @@ export class SandboxRunner {
           // named now, then attached again.
           expected = session;
           void name(session).then(
-            () => write?.(userMessage(connectCommand(profile.bot))),
+            () => {
+              if (write !== undefined) {
+                ownTurns += 1;
+                write(userMessage(connectCommand(profile.bot)));
+              }
+            },
             (error: unknown) =>
               log(`naming session ${session} failed: ${(error as Error).message}`),
           );
@@ -738,9 +847,28 @@ export class SandboxRunner {
             return;
           }
           const session = slot.session;
-          if (record.type === "result" && session !== undefined) {
-            report({ kind: "report", session, turn: true });
+          briefs.observe(record);
+          if (record.type === "result") {
+            running = false;
+            // The recap's own turn, the connect, or the session's work.
+            const recap = briefs.pending;
+            const own = !recap && ownTurns > 0;
+            if (own) {
+              ownTurns -= 1;
+            }
+            briefs.turnEnded(record, recap || own);
+            if (session !== undefined && !recap) {
+              report({ kind: "report", session, turn: true });
+            }
             return;
+          }
+          if (
+            record.type === "stream_event" ||
+            record.type === "assistant" ||
+            record.type === "user" ||
+            (record.type === "system" && record.subtype === "init")
+          ) {
+            running = true;
           }
           if (
             record.type !== "system" ||

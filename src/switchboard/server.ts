@@ -508,6 +508,24 @@ export interface SwitchboardServerOptions {
    * for the plan the profile names.
    */
   sandboxPlan?: (plan: string) => Promise<Secret>;
+  /**
+   * The owner's `/brief on|off` for sandbox sessions (#409), kept by the session's slot
+   * (`sandboxHeldKey`); it wins over the profile's `brief:`.
+   */
+  briefChoices?: {
+    get(slot: string): boolean | undefined;
+    set(slot: string, on: boolean): void;
+  };
+  /**
+   * Posts a sandbox session's brief or flag (#409) to the owner alone, in the session's topic
+   * of the owner's DM; never to its creator. `label`: the session's name.
+   */
+  postBrief?: (
+    sessionId: string,
+    label: string,
+    as: "brief" | "flag",
+    text: string,
+  ) => Promise<void>;
   /** The bot's name, as a sandbox profile's runner is told it. */
   botName?: string;
   /**
@@ -1534,6 +1552,8 @@ export class SwitchboardServer {
     void this.#resyncRoles();
     // A profile's owner-terminal may have changed: its sessions' topics in the owner's DM follow now.
     this.#syncTopics();
+    // A profile's brief: may have changed: its runner's sessions follow now.
+    this.#resyncBriefs();
   }
 
   /**
@@ -6959,6 +6979,7 @@ export class SwitchboardServer {
             config,
             profile,
             action.creator,
+            (creator) => this.sandboxBriefOn(name, creator),
           ),
         },
       });
@@ -6975,6 +6996,10 @@ export class SwitchboardServer {
     }
     if (action.kind === "permission") {
       await this.#sandboxPermission(connection, id, claim, action);
+      return;
+    }
+    if (action.kind === "brief") {
+      await this.#sandboxBrief(connection, id, claim, action);
       return;
     }
     const creator = action.kind === "credentials" ? undefined : action.creator;
@@ -7478,6 +7503,157 @@ export class SwitchboardServer {
       this.#write(connection, { type: "response", id, ok: true, permission });
     } catch (error) {
       this.#respond(connection, id, "permission-failed", error as Error);
+    }
+  }
+
+  /**
+   * Whether a sandbox session's briefs are on (#409): the owner's `/brief`, else its
+   * profile's `brief:`.
+   */
+  sandboxBriefOn(profile: string, creator: number | undefined): boolean {
+    let chosen: boolean | undefined;
+    try {
+      chosen = this.#options.briefChoices?.get(sandboxHeldKey(profile, creator));
+    } catch (error) {
+      this.#log(`reading the owner's /brief failed: ${(error as Error).message}`);
+    }
+    return chosen ?? this.#options.sandboxes?.profiles.get(profile)?.brief === true;
+  }
+
+  /**
+   * The sandbox session an identity is: its profile and creator, from the user its identity
+   * is recorded for (`sandboxUser`). Undefined for the owner's own sessions.
+   */
+  sandboxSlotOf(identity: string): { profile: string; creator?: number } | undefined {
+    let user: string | undefined;
+    try {
+      user = this.#options.sessions?.identity?.(identity)?.user;
+    } catch {
+      return undefined;
+    }
+    const match = /^sandbox:([a-z][a-z0-9-]*)(?::(\d+))?$/.exec(user ?? "");
+    if (match === null || this.#options.sandboxes?.profiles.has(match[1] ?? "") !== true) {
+      return undefined;
+    }
+    return {
+      profile: match[1] ?? "",
+      ...(match[2] !== undefined && { creator: Number(match[2]) }),
+    };
+  }
+
+  /**
+   * The owner's `/brief on|off` for a sandbox session (#409): kept, and told to the runner
+   * of its profile (or its creator) when one is linked. Whether a runner was told.
+   */
+  setSandboxBrief(slot: { profile: string; creator?: number }, on: boolean): boolean {
+    this.#options.briefChoices?.set(sandboxHeldKey(slot.profile, slot.creator), on);
+    return this.#tellSandboxRunner(slot, {
+      type: "sandbox-control",
+      ...(slot.creator !== undefined && { creator: slot.creator }),
+      brief: on,
+    });
+  }
+
+  /** Sends an event to the runner holding a sandbox session's slot; whether one was linked. */
+  #tellSandboxRunner(
+    slot: { profile: string; creator?: number },
+    event: Extract<SessionEvent, { type: "sandbox-control" }>,
+  ): boolean {
+    let told = false;
+    for (const [connection, claim] of this.#sandboxRunners) {
+      if (
+        claim.profile === slot.profile &&
+        (claim.creator === undefined || claim.creator === slot.creator)
+      ) {
+        this.#write(connection, { type: "event", event });
+        told = true;
+      }
+    }
+    return told;
+  }
+
+  /**
+   * After a reload: each linked sandbox runner is told whether its sessions' briefs are on,
+   * since a profile's `brief:` may have changed.
+   */
+  #resyncBriefs(): void {
+    const config = this.#options.sandboxes;
+    if (config === undefined) {
+      return;
+    }
+    for (const [connection, claim] of this.#sandboxRunners) {
+      const profile = config.profiles.get(claim.profile);
+      if (profile === undefined) {
+        continue;
+      }
+      const creators =
+        profile.per === "profile"
+          ? [undefined]
+          : [...config.creators.values()]
+              .filter(
+                (entry) =>
+                  entry.sandbox === profile.name &&
+                  (claim.creator === undefined || entry.id === claim.creator),
+              )
+              .map((entry) => entry.id);
+      for (const creator of creators) {
+        this.#write(connection, {
+          type: "event",
+          event: {
+            type: "sandbox-control",
+            ...(creator !== undefined && { creator }),
+            brief: this.sandboxBriefOn(profile.name, creator),
+          },
+        });
+      }
+    }
+  }
+
+  /**
+   * A sandbox session's brief or flag (#409), from its runner: posted to the owner alone, in
+   * the session's topic of the owner's DM, while its briefs are on; never to its creator.
+   */
+  async #sandboxBrief(
+    connection: ConnectionId,
+    id: number,
+    claim: { profile: string; creator?: number },
+    action: Extract<SandboxRunnerAction, { kind: "brief" }>,
+  ): Promise<void> {
+    const named = this.#sandboxNamed.get(action.session);
+    if (
+      named === undefined ||
+      named.profile !== claim.profile ||
+      (claim.creator !== undefined && named.creator !== claim.creator)
+    ) {
+      this.#respond(
+        connection,
+        id,
+        "sandbox-refused",
+        `session ${action.session} is not one this runner named`,
+      );
+      return;
+    }
+    if (!this.sandboxBriefOn(named.profile, named.creator)) {
+      this.#respond(connection, id, "sandbox-refused", "briefs are off for this session");
+      return;
+    }
+    const post = this.#options.postBrief;
+    if (post === undefined) {
+      this.#respond(connection, id, "sandbox-refused", "this switchboard posts no briefs");
+      return;
+    }
+    const creator =
+      named.creator === undefined
+        ? undefined
+        : this.#options.sandboxes?.creators.get(named.creator);
+    const label =
+      this.#attachments.attachedSession(action.session)?.label ??
+      sandboxSessionName(named.profile, creator);
+    try {
+      await post(action.session, label, action.as, action.text);
+      this.#write(connection, { type: "response", id, ok: true });
+    } catch (error) {
+      this.#respond(connection, id, "sandbox-refused", error as Error);
     }
   }
 

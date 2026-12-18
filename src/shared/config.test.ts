@@ -667,6 +667,11 @@ ${extra}`);
       stall: DEFAULT_RUNNER_STALL,
     });
     expect(bot("    runner:\n      updates: false")?.runner?.updates).toBe(false);
+    expect(bot("    runner:\n      brief: true")?.runner?.brief).toBe(true);
+    expect(bot("    runner:\n      brief: false")?.runner).not.toHaveProperty("brief");
+    expect(() => bot("    runner:\n      brief: daily")).toThrow(
+      /runner.brief must be true or false/,
+    );
     expect(() => bot("    runner:\n      updates: sometimes")).toThrow(
       /runner.updates must be true or false/,
     );

@@ -4834,6 +4834,12 @@ export interface RunnerConfig {
    * offered to stop the turn or kill the command; false: no stall checks.
    */
   stall: RunnerStall | false;
+  /**
+   * Briefs (`brief: true`, #409): when a runner session goes idle after work, its `/recap`
+   * goes to its topic, paid from its plan. Off by default; the owner's `/brief on|off` in a
+   * session's topic wins for that session.
+   */
+  brief?: true;
 }
 
 /** The stall checks' thresholds, in milliseconds (`runner: stall:`). */
@@ -5215,7 +5221,7 @@ function parseRunnerStall(value: unknown, where: string): RunnerStall | false {
 
 function parseRunner(value: unknown, where: string): RunnerConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
+  rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall", "brief"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !(RUNNER_PROGRESS as readonly string[]).includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
@@ -5229,7 +5235,17 @@ function parseRunner(value: unknown, where: string): RunnerConfig {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
   const stall = parseRunnerStall(map.stall, `${where}.stall`);
-  return { progress: progress as RunnerProgress, drafts, updates, stall };
+  const brief = map.brief ?? false;
+  if (typeof brief !== "boolean") {
+    throw new ConfigError(`${where}.brief must be true or false`);
+  }
+  return {
+    progress: progress as RunnerProgress,
+    drafts,
+    updates,
+    stall,
+    ...(brief && { brief: true as const }),
+  };
 }
 
 const SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];

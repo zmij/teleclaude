@@ -78,6 +78,16 @@ export class BotSettingsStore {
     this.#set("all-watch-unreadable-told", JSON.stringify(chatIds), now);
   }
 
+  /** The owner's `/brief on|off` for a sandbox session (#409), by its slot; it wins over the config. */
+  briefChoice(slot: string): boolean | undefined {
+    const value = this.#get(`brief:${slot}`);
+    return value === undefined ? undefined : value === "on";
+  }
+
+  setBriefChoice(slot: string, on: boolean, now = Date.now()): void {
+    this.#set(`brief:${slot}`, on ? "on" : "off", now);
+  }
+
   #get(key: string): string | undefined {
     const row = this.#db.prepare("SELECT value FROM bot_settings WHERE key = ?").get(key) as
       | { value: string }

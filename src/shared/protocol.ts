@@ -575,6 +575,11 @@ export type SessionEvent =
    */
   | { type: "attach-again" }
   /**
+   * To a sandbox profile's runner (#409): the owner's word on one of its sessions, by its
+   * creator (none: the profile's one session). `brief`: whether its briefs are on now.
+   */
+  | { type: "sandbox-control"; creator?: number; brief?: boolean }
+  /**
    * The owner pressed Stop under the runner's draft `draftId` (Bot API
    * stopped_message_generation). Only to the runner whose draft it was.
    */
@@ -2358,6 +2363,10 @@ export const RUNNER_COMMANDS: readonly { command: string; description: string }[
   {
     command: "progress",
     description: "Show or switch how much tool activity the session shows (runner session)",
+  },
+  {
+    command: "brief",
+    description: "Briefs of the session's work in its topic: /brief [on|off] (runner session)",
   },
 ];
 
@@ -5507,6 +5516,9 @@ export function parseLogsQuery(value: unknown): LogsQuery {
  * - `permission`: a permission prompt of a session it named (its claude runs with
  *   `--permission-prompt-tool stdio`), put to the owner through the permission relay and
  *   waited on (`ask`, `wait`, `close`, as {@link PermissionAction}); only the owner answers.
+ * - `brief`: a session's brief (#409, its own `/recap` after work) or a flag (its
+ *   `post_turn_summary` says it needs a person), posted to the owner alone, in the session's
+ *   topic of the owner's DM; never to its creator. Taken only while its briefs are on.
  */
 export type SandboxRunnerAction =
   | { kind: "claim"; creator?: number }
@@ -5515,7 +5527,11 @@ export type SandboxRunnerAction =
   | { kind: "token"; repo: string; creator?: number }
   | { kind: "report"; session: string; model?: string; turn?: true; restarts?: number }
   | { kind: "model-refused"; session: string; model: string }
-  | { kind: "permission"; session: string; action: PermissionAction };
+  | { kind: "permission"; session: string; action: PermissionAction }
+  | { kind: "brief"; session: string; as: "brief" | "flag"; text: string };
+
+/** The longest brief (or flag) a sandbox runner posts, in characters. */
+export const MAX_SANDBOX_BRIEF = 4000;
 
 /** A sandbox profile as its runner needs it: nothing secret, no chats. */
 export interface SandboxRunnerProfile {
@@ -5533,7 +5549,13 @@ export interface SandboxRunnerProfile {
    * The creators it serves, with their own repositories and the roles their
    * session holds (theirs, then the profile's); the claimed one alone, with `creator`.
    */
-  creators: { id: number; name: string; repos: string[]; roles?: string[] }[];
+  creators: { id: number; name: string; repos: string[]; roles?: string[]; brief?: true }[];
+  /**
+   * Briefs are on (#409) for the profile's one session (`per: profile`); a creator's session
+   * has its own `brief` on its entry. The owner's `/brief` over the profile's `brief:`; a
+   * change comes as a `sandbox-control` event.
+   */
+  brief?: true;
   /** The runner claimed this creator's sessions alone. */
   creator?: number;
   /** The model its sessions start on. */
@@ -5617,9 +5639,24 @@ function parseSandboxRunnerAction(value: unknown): SandboxRunnerAction {
         }
         throw error;
       }
+    case "brief": {
+      if (record.as !== "brief" && record.as !== "flag") {
+        throw new ProtocolError("as must be brief or flag");
+      }
+      const text = record.text;
+      if (typeof text !== "string" || text.trim() === "" || text.length > MAX_SANDBOX_BRIEF) {
+        throw new ProtocolError(`text must be 1 to ${MAX_SANDBOX_BRIEF} characters`);
+      }
+      return {
+        kind: "brief",
+        session: field(record, "session", LIMITS.sessionId),
+        as: record.as,
+        text,
+      };
+    }
     default:
       throw new ProtocolError(
-        "action.kind must be claim, session, credentials, token, report, model-refused or permission",
+        "action.kind must be claim, session, credentials, token, report, model-refused, permission or brief",
       );
   }
 }

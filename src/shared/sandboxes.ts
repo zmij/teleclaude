@@ -14,7 +14,7 @@ import type { InstructionsSource } from "./roles.js";
  * Every key the design names is parsed here. The switchboard enforces the ones
  * about the link (chats, talks-to, repos, roles, owner-terminal, front-desk),
  * and tells the profile's runner the ones about its sessions (per, repos,
- * roles, plan, model, models, container); digest and apps are for later
+ * roles, plan, model, models, container, brief); digest and apps are for later
  * steps. A sandbox session holds the roles its profile and its creator give
  * it (`roles:`), and acts on GitHub as those roles' App (a role's
  * `github-app`): profiles and creators name no App of their own.
@@ -72,6 +72,12 @@ export interface SandboxProfile {
   model?: string;
   /** The models its sessions may be spawned on or switched to. */
   models?: SandboxModels;
+  /**
+   * Briefs (#409): when one of its sessions goes idle after work, its `/recap` goes to the
+   * owner, in the session's topic of the owner's DM. Off by default; the owner's `/brief`
+   * there wins for that session.
+   */
+  brief?: true;
   digest?: SandboxDigest;
   apps?: SandboxApps;
   /** Its socket; default under the switchboard's runtime folder ({@link sandboxSocketPath}). */
@@ -126,6 +132,7 @@ const PROFILE_KEYS = [
   "plan",
   "model",
   "models",
+  "brief",
   "digest",
   "apps",
   "socket",
@@ -343,6 +350,7 @@ function parseProfile(
     ...(plan !== undefined && { plan }),
     ...(model !== undefined && { model }),
     ...(models !== undefined && { models }),
+    ...(flag(profile.brief, `${where}.brief`, help) && { brief: true as const }),
     ...(profile.digest !== undefined &&
       profile.digest !== null && { digest: parseDigest(profile.digest, `${where}.digest`, help) }),
     ...(profile.apps !== undefined &&

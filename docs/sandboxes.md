@@ -234,6 +234,27 @@ name. When the switchboard restarts, the sessions and the runner link again in e
 session that comes back before its runner has named it again is told to attach once the runner
 has, so it needs no restart.
 
+## Briefs
+
+To keep up with a sandbox session without reading its creator's conversation, turn on its briefs:
+`brief: true` on the profile, or `/brief on` in the session's topic of your DM (your word there
+wins for that session and is kept in the bot's store; `/brief` alone shows the setting). When the
+session goes idle after work (three minutes with no turn running, while its prompt cache is still
+warm), its runner writes Claude Code's own `/recap` to it, and the switchboard posts the one or two
+sentences it gives (the goal, what was done, what is pending) in that topic, quietly:
+"📝 playground-alice: Building a maze game; next: the monsters." There is none when nothing
+happened since the last brief, or near the rate limit (Claude Code's own warning).
+
+- **Paid from the session's own plan,** cheaply: the recap reuses its prompt cache. The recap's
+  turn lands in the session's conversation; it is the runner's own, never counted as the
+  creator's message, and nothing of it reaches the creator.
+- **Flags:** with briefs on, a turn after which the session says it needs a person
+  (`needs_action` in Claude Code's summary of the turn) is posted at once, with a notification:
+  "❗ playground-alice needs you: …".
+- **Only to you.** Briefs and flags go to your topic for the session (made for it when it has
+  none), never to the creator's chat; they are the session's own words, so read them as such.
+  `/brief` there is the switchboard's, whoever that topic's messages go to.
+
 ## Not yet
 
 Escalation, the daily digest and transcripts for you (step 3 of the design), and app quotas and

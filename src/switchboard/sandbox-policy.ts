@@ -508,6 +508,8 @@ export function sandboxRunnerProfile(
   profile: SandboxProfile,
   /** A runner that claimed one creator: it is told of that creator alone. */
   only?: number,
+  /** Whether a session's briefs are on (#409): the owner's `/brief`, else the profile's. */
+  briefOn: (creator: number | undefined) => boolean = () => profile.brief === true,
 ): SandboxRunnerProfile {
   return {
     bot,
@@ -524,7 +526,9 @@ export function sandboxRunnerProfile(
         name: creator.name,
         repos: [...creator.repos],
         roles: sandboxRoles(config, profile, creator.id),
+        ...(profile.per === "creator" && briefOn(creator.id) && { brief: true as const }),
       })),
+    ...(profile.per === "profile" && briefOn(undefined) && { brief: true as const }),
     ...(only !== undefined && { creator: only }),
     ...(profile.model !== undefined && { model: profile.model }),
     ...(profile.models !== undefined && { models: profile.models }),
