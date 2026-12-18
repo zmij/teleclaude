@@ -5295,6 +5295,9 @@ export function parseLogsQuery(value: unknown): LogsQuery {
  *   model its harness reported, a turn that ended, how often the runner restarted it.
  * - `model-refused`: the runner stopped a session whose harness reported a model the
  *   profile's `models` refuse; the switchboard tells the creator and the owner.
+ * - `permission`: a permission prompt of a session it named (its claude runs with
+ *   `--permission-prompt-tool stdio`), put to the owner through the permission relay and
+ *   waited on (`ask`, `wait`, `close`, as {@link PermissionAction}); only the owner answers.
  */
 export type SandboxRunnerAction =
   | { kind: "claim"; creator?: number }
@@ -5302,7 +5305,8 @@ export type SandboxRunnerAction =
   | { kind: "credentials" }
   | { kind: "token"; repo: string; creator?: number }
   | { kind: "report"; session: string; model?: string; turn?: true; restarts?: number }
-  | { kind: "model-refused"; session: string; model: string };
+  | { kind: "model-refused"; session: string; model: string }
+  | { kind: "permission"; session: string; action: PermissionAction };
 
 /** A sandbox profile as its runner needs it: nothing secret, no chats. */
 export interface SandboxRunnerProfile {
@@ -5391,9 +5395,22 @@ function parseSandboxRunnerAction(value: unknown): SandboxRunnerAction {
         session: field(record, "session", LIMITS.sessionId),
         model: parseModelName(record.model),
       };
+    case "permission":
+      try {
+        return {
+          kind: "permission",
+          session: field(record, "session", LIMITS.sessionId),
+          action: parsePermissionAction(record.action),
+        };
+      } catch (error) {
+        if (error instanceof PermissionActionError) {
+          throw new ProtocolError(error.message);
+        }
+        throw error;
+      }
     default:
       throw new ProtocolError(
-        "action.kind must be claim, session, credentials, token, report or model-refused",
+        "action.kind must be claim, session, credentials, token, report, model-refused or permission",
       );
   }
 }

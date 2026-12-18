@@ -50,6 +50,10 @@ It is off by default and takes two switches:
 
 `/teleclaude status` says whether the relay is on, and points out when only one of the two is.
 
+A [sandbox](sandboxes.md) session outside a container needs neither switch: its runner takes its
+prompts and the switchboard always puts them to you, with no app to answer instead; one you don't
+answer in time is denied.
+
 ### Why the plugin needs its own switch
 
 To notice that you answered in the app first, the plugin watches every tool call (it marks a call

@@ -256,6 +256,24 @@ describe("PermissionRelay", () => {
     expect(metrics.resolved[0]?.outcome).toBe("timed-out");
   });
 
+  it("asks a sandbox's prompt with the relay off, as the owner's alone, and a timeout denies it", async () => {
+    vi.useFakeTimers();
+    make({ enabled: false, timeoutMs: 10_000 });
+    const asked = await relay.handle(
+      "s1",
+      "playground-alice",
+      { kind: "ask", tool: "Write", preview: "/work/a.txt" },
+      { sandbox: true },
+    );
+    expect(asked).toMatchObject({ kind: "asked" });
+    expect(telegram.sent[0]?.text).toContain("Only your answer counts");
+    expect(telegram.sent[0]?.text).not.toContain("in the app");
+    const waiting = relay.handle("s1", "x", { kind: "wait", requestId: 1, waitMs: 20_000 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await waiting).toMatchObject({ state: "timed-out" });
+    expect(String(telegram.calls[0]?.params.text)).toMatch(/^⌛ Timed out; denied\n/);
+  });
+
   it("closes when the app answered first, and a press after that is too late", async () => {
     make();
     await ask();
