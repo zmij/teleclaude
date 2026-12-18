@@ -243,7 +243,7 @@ import {
   HandOffs,
 } from "./hand-offs.js";
 import { ago } from "./health.js";
-import type { TimerFire } from "./jobs.js";
+import type { TimerFire, TimerFireSkipped } from "./jobs.js";
 import { clockText, readingOf, untilText } from "./limits.js";
 import {
   Multicasts,
@@ -905,6 +905,10 @@ export interface SessionRecorder {
   hold?(identity: string, message: string): void;
   /** The messages held for an identity, oldest first; they are no longer held. */
   takeHeld?(identity: string): string[];
+  /** The items held for an identity, oldest first, with their row ids; they stay held. */
+  heldItems?(identity: string): { id: number; message: string }[];
+  /** Rewrites a held item in place; whether it was there. */
+  replaceHeld?(id: number, message: string): boolean;
   attached(
     sessionId: string,
     label: string,
@@ -11081,7 +11085,7 @@ export class SwitchboardServer {
    * why. A session away has it held until it attaches again. An action
    * timer's action is done here instead (#doTimer).
    */
-  fireTimer(timer: TimerRecord, fire: TimerFire): void | Promise<void> {
+  fireTimer(timer: TimerRecord, fire: TimerFire): TimerFireSkipped | undefined | Promise<void> {
     const { spec } = timer;
     const by = spec.by;
     if (spec.do !== undefined && by.kind === "session") {
@@ -11098,7 +11102,7 @@ export class SwitchboardServer {
       const run = this.#options.runCodeTimer;
       if (run === undefined) {
         this.#log(`timer ${timer.id}: this switchboard runs no programs; dropped`);
-        return;
+        return undefined;
       }
       return run(timer, fire, refused);
     }
@@ -11107,16 +11111,15 @@ export class SwitchboardServer {
       ...(refused !== undefined && { refused }),
     };
     if (route?.kind === "role") {
-      this.#deliverToRole(event, route.role);
-      return;
+      return this.#deliverToRole(event, route.role);
     }
     if (route?.kind === "session") {
-      this.#deliverToIdentity(event, route.identity);
-      return;
+      return this.#deliverToIdentity(event, route.identity, true);
     }
     if (by.kind === "session") {
-      this.#deliverToIdentity(event, by.identity);
+      return this.#deliverToIdentity(event, by.identity, true);
     }
+    return undefined;
   }
 
   /**
@@ -11207,14 +11210,96 @@ export class SwitchboardServer {
     };
   }
 
-  /** An event for the session under an identity: now while attached, else held for it. */
-  #deliverToIdentity(event: TimerEvent, identity: string): void {
+  /**
+   * An event for the session under an identity: now while attached, else
+   * held for it. `once`: a timer's fire, skipped while an earlier fire of the
+   * same timer still waits for it (#holdTimerOnce).
+   */
+  #deliverToIdentity(
+    event: TimerEvent,
+    identity: string,
+    once = false,
+  ): TimerFireSkipped | undefined {
     const live = this.#attachedUnder(identity, "");
     if (live !== undefined) {
       this.#write(live.connection, { type: "event", event });
-      return;
+      return undefined;
+    }
+    if (once) {
+      return this.#holdTimerOnce(identity, { ...event, held: true }, `session ${identity} is away`);
     }
     this.#hold(identity, { heldEvent: { ...event, held: true } });
+    return undefined;
+  }
+
+  /**
+   * Holds a timer's event under a key, unless an earlier fire of the same
+   * timer is held there still: a timer waits for an away target once, not
+   * once per fire. The waiting event then counts this fire as skipped (and
+   * takes its next fire time), and the skip is returned, saying why.
+   * Waiting is read from the held items themselves, so it survives a
+   * restart, follows them where they move, and ends when they are taken.
+   */
+  #holdTimerOnce(
+    key: string,
+    event: TimerEvent & { asRole?: string },
+    why: string,
+  ): TimerFireSkipped | undefined {
+    if (this.#amendWaitingTimer(key, event)) {
+      return { skipped: `an earlier fire still waits (${why})` };
+    }
+    this.#hold(key, { heldEvent: event });
+    return undefined;
+  }
+
+  /** Counts a skipped fire on a timer's event held under a key; whether one was there. */
+  #amendWaitingTimer(key: string, event: TimerEvent): boolean {
+    const amend = (text: string): string | undefined => {
+      let item: unknown;
+      try {
+        item = JSON.parse(text);
+      } catch {
+        return undefined;
+      }
+      if (item === null || typeof item !== "object" || !("heldEvent" in item)) {
+        return undefined;
+      }
+      const waiting = (item as { heldEvent: RoutedEvent }).heldEvent;
+      if (waiting.type !== "timer" || waiting.id !== event.id) {
+        return undefined;
+      }
+      const amended: TimerEvent = {
+        ...waiting,
+        skipped: (waiting.skipped ?? 0) + 1,
+        lastSkipped: event.scheduledFor,
+        ...(event.recurring !== undefined && { recurring: event.recurring }),
+      };
+      return JSON.stringify({ ...item, heldEvent: amended });
+    };
+    const sessions = this.#options.sessions;
+    if (sessions?.heldItems !== undefined && sessions.replaceHeld !== undefined) {
+      try {
+        for (const row of sessions.heldItems(key).reverse()) {
+          const amended = amend(row.message);
+          if (amended !== undefined && sessions.replaceHeld(row.id, amended)) {
+            return true;
+          }
+        }
+      } catch (error) {
+        this.#log(
+          `reading what is held for ${key} (timer ${event.id}) failed: ${(error as Error).message}`,
+        );
+      }
+    }
+    const inMemory = this.#heldInMemory.get(key) ?? [];
+    for (let index = inMemory.length - 1; index >= 0; index--) {
+      const amended = amend(inMemory[index] as string);
+      if (amended !== undefined) {
+        inMemory[index] = amended;
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -11386,7 +11471,7 @@ export class SwitchboardServer {
    * (every holder for `all`), else kept for the role, by its offline rule;
    * the front desk's, kept for the front desk while none is attached.
    */
-  #deliverToRole(event: TimerEvent, role: string): void {
+  #deliverToRole(event: TimerEvent, role: string): TimerFireSkipped | undefined {
     const target = this.#roleTarget(role, true);
     const decision = decideRoute({
       target,
@@ -11394,20 +11479,28 @@ export class SwitchboardServer {
       event: true,
     });
     if (decision.action === "hold") {
-      this.#hold(decision.identity, { heldEvent: { ...event, held: true } });
-      return;
+      return this.#holdTimerOnce(
+        decision.identity,
+        { ...event, held: true },
+        `role ${role}: session ${decision.identity} is away`,
+      );
     }
     if (decision.action === "hold-role") {
-      this.#hold(roleHeldKey(decision.role), {
-        heldEvent: { ...event, held: true, asRole: decision.role },
-      });
-      return;
+      return this.#holdTimerOnce(
+        roleHeldKey(decision.role),
+        { ...event, held: true, asRole: decision.role },
+        `role ${decision.role} has no holder attached`,
+      );
     }
     if (decision.session === undefined && this.#attachments.attached === undefined) {
-      this.#hold(FRONT_DESK_KEPT, { heldEvent: { ...event, held: true } });
-      return;
+      return this.#holdTimerOnce(
+        FRONT_DESK_KEPT,
+        { ...event, held: true },
+        "no front desk is attached",
+      );
     }
     this.#sendRoutedEvent(event, decision);
+    return undefined;
   }
 
   /** The session `to` names among the attached ones and those away (see resolvePeer). */

@@ -519,6 +519,8 @@ export class SessionStore {
   readonly #held;
   readonly #forgetHeld;
   readonly #pruneHeld;
+  readonly #heldRows;
+  readonly #replaceHeld;
   readonly #makeId: (at: number) => string;
 
   constructor(db: DatabaseSync, makeId: (at: number) => string) {
@@ -644,6 +646,10 @@ export class SessionStore {
     this.#held = db.prepare("SELECT message FROM held_messages WHERE identity = ? ORDER BY id");
     this.#forgetHeld = db.prepare("DELETE FROM held_messages WHERE identity = ?");
     this.#pruneHeld = db.prepare("DELETE FROM held_messages WHERE held_at < ?");
+    this.#heldRows = db.prepare(
+      "SELECT id, message FROM held_messages WHERE identity = ? ORDER BY id",
+    );
+    this.#replaceHeld = db.prepare("UPDATE held_messages SET message = ? WHERE id = ?");
   }
 
   /** Holds a message (JSON) for the detached session under `identity`, the latest MAX_HELD kept. */
@@ -657,6 +663,16 @@ export class SessionStore {
     const rows = this.#held.all(identity) as { message: string }[];
     this.#forgetHeld.run(identity);
     return rows.map((row) => row.message);
+  }
+
+  /** The items held for `identity`, oldest first, with their row ids; they stay held. */
+  heldItems(identity: string): { id: number; message: string }[] {
+    return this.#heldRows.all(identity) as { id: number; message: string }[];
+  }
+
+  /** Rewrites a held item in place (its place in the queue and its age stay); whether it was there. */
+  replaceHeld(id: number, message: string): boolean {
+    return this.#replaceHeld.run(message, id).changes > 0;
   }
 
   /**

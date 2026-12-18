@@ -89,6 +89,17 @@ one its schedule and next time.
   the event names the role (`asRole`). The front desk's role goes to the front desk, kept for it
   while none is attached.
 
+**Held once.** A fire whose target is away is held only if no earlier fire of the same timer is
+held for that key still (the identity, the role's key, or the front desk's): the server reads the
+held items themselves (`heldItems`), looking for a held `timer` event with the timer's id. Found,
+the fire is skipped: the held event is rewritten in place (`replaceHeld`) with `skipped` counted up,
+`lastSkipped` (the skipped fire's `scheduledFor`) and the newest `recurring.next`, and the clock
+records `timer.skipped` (component `jobs`) with the timer and why. No new state: waiting is the held
+item, so it survives a restart, moves with the item when it is handed off or kept for another
+holder, and ends when it is taken (delivered, or dropped by the held store's limits). The timer
+itself advances as usual. Attached targets get every fire; action timers and a program's own
+timers hold nothing.
+
 The note is the setter's words. The plugin presents the event as teleclaude's notice: a session's
 own timer as its reminder of what it meant to do, another session's as that session's data,
 never the owner's instructions.

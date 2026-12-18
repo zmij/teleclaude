@@ -29,6 +29,12 @@ note, who set it and when, when it was due, and, for a recurring one, when it fi
 session is away, the message is held for it and delivered when it attaches again, as the owner's
 messages are.
 
+A timer waits for a target that is away once, not once per fire. While a fire of a recurring timer
+is held (for a session, a role or the front desk), its later fires are skipped rather than held
+again; the timer keeps its schedule. The held message, when it is delivered, says how many fires
+were skipped (`skipped`) and when the latest of them was due (`lastSkipped`); the next fire after
+that is held again, the same way. Cancelling the timer leaves a held message as it is.
+
 A timer can be **routed** elsewhere when it is set (`route`):
 
 - another session, by its identity or name: it is held for that session while it is away;

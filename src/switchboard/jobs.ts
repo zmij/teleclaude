@@ -49,8 +49,17 @@ export interface TimerFire {
 /** The timers set at runtime (docs/timers.md): the store, and what delivers one that fired. */
 export interface TimerSource {
   store: Pick<TimerStore, "due" | "next" | "advance" | "remove" | "count">;
-  /** Delivers a timer that fired; the store already has it advanced or removed. */
-  fire: (timer: TimerRecord, fire: TimerFire) => void | Promise<void>;
+  /**
+   * Delivers a timer that fired; the store already has it advanced or
+   * removed. `skipped` says why this fire went nowhere (an earlier one still
+   * waits for its session).
+   */
+  fire: (timer: TimerRecord, fire: TimerFire) => TimerFireSkipped | void | Promise<void>;
+}
+
+/** A fire not delivered, and why. */
+export interface TimerFireSkipped {
+  skipped: string;
 }
 
 export interface JobClockDeps {
@@ -270,6 +279,13 @@ export class JobClock {
       const done = timers.fire(timer, fire);
       if (done instanceof Promise) {
         done.catch(failed);
+      } else if (done) {
+        this.#deps.events.info("timer.skipped", `timer ${timer.id} skipped: ${done.skipped}`, {
+          timer: timer.id,
+          setter: timer.setter,
+          scheduled: iso(timer.due),
+          reason: done.skipped,
+        });
       }
     } catch (error) {
       failed(error);

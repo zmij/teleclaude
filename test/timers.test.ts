@@ -6,7 +6,8 @@ import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shar
 import type { PollState } from "../src/shared/polls.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
-import type { TimerAction } from "../src/shared/timers.js";
+import type { LogRecord } from "../src/shared/telemetry/otlp.js";
+import type { TimerAction, TimerRouteSpec } from "../src/shared/timers.js";
 import { JobClock, type TimerFire } from "../src/switchboard/jobs.js";
 import { type Messenger, SwitchboardServer } from "../src/switchboard/server.js";
 import { MessageStore } from "../src/switchboard/store.js";
@@ -59,6 +60,7 @@ describe("switchboard IPC: timers", () => {
   let codeRuns: { timer: TimerRecord; fire: TimerFire; refused?: string }[];
   const poll = (id: string) =>
     ({ id, question: "q", chatId: GROUP, messageId: 5, options: [] }) as never as PollState;
+  let logged: LogRecord[];
   let now: number;
   let wake: (() => void) | undefined;
   const open: SwitchboardConnection[] = [];
@@ -87,7 +89,12 @@ describe("switchboard IPC: timers", () => {
     return { code: "accepted", message: "" };
   }
 
-  async function attach(sessionId: string, name: string, id?: string): Promise<Session> {
+  async function attach(
+    sessionId: string,
+    name: string,
+    id?: string,
+    roles?: string[],
+  ): Promise<Session> {
     const bridge = await SwitchboardConnection.connect(socketPath);
     open.push(bridge);
     const events: SessionEvent[] = [];
@@ -98,6 +105,7 @@ describe("switchboard IPC: timers", () => {
       sessionId,
       identity: { ...(id !== undefined && { id }), name, project: `/work/${name}`, host: "box" },
       features: ["hand-offs"],
+      ...(roles !== undefined && { roles }),
     });
     return { bridge, events, identity: reply.identity?.id ?? "" };
   }
@@ -116,15 +124,30 @@ describe("switchboard IPC: timers", () => {
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-timers-ipc-"));
     socketPath = path.join(dir, "bot.sock");
-    store = MessageStore.open(path.join(dir, "bot.sqlite"));
     now = NOON;
     messenger = new Quiet();
     allowed = new Set([OWNER_CHAT, GROUP]);
     closed = [];
     unpinned = [];
     codeRuns = [];
+    logged = [];
+    await boot();
+  });
+
+  /** Stops the switchboard, as a restart does; boot() starts it again on the same store. */
+  async function shutDown(): Promise<void> {
+    clock.stop();
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    store.close();
+  }
+
+  async function boot(): Promise<void> {
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
     wake = undefined;
-    const events = new Logger({ level: "debug", sinks: [] }, "jobs");
+    const events = new Logger({ level: "debug", sinks: [(record) => logged.push(record)] }, "jobs");
     clock = new JobClock({
       jobs: new Map(),
       run: async () => ({ ok: true }) as never,
@@ -179,18 +202,20 @@ describe("switchboard IPC: timers", () => {
       sessions: store.sessions,
       handOffsDir: path.join(dir, "hand-offs"),
       timers,
+      roles: {
+        default: "generic",
+        defined: new Map([
+          ["front-desk", { dispatch: "one-active" }],
+          ["reviewer", { dispatch: "first-available" }],
+        ]),
+      },
     });
     await server.listen(socketPath);
     clock.start();
-  });
+  }
 
   afterEach(async () => {
-    clock.stop();
-    for (const connection of open.splice(0)) {
-      connection.close();
-    }
-    await server.close();
-    store.close();
+    await shutDown();
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -298,6 +323,165 @@ describe("switchboard IPC: timers", () => {
     const passed = await refusal(timer("a", { kind: "set", spec: { at: "2020-01-01T00:00Z" } }));
     expect(passed.code).toBe("timer-failed");
     expect(passed.message).toContain("has passed");
+  });
+
+  describe("a timer waits once for a target that is away", () => {
+    const skips = () => logged.filter((record) => record.event === "timer.skipped");
+    const firings = () => logged.filter((record) => record.event === "timer.fired");
+
+    /** Sets a timer firing every minute; its id. */
+    async function everyMinute(sessionId: string, route?: TimerRouteSpec): Promise<string> {
+      const set = await timer(sessionId, {
+        kind: "set",
+        spec: {
+          cron: "* * * * *",
+          timezone: "UTC",
+          note: "check",
+          ...(route !== undefined && { route }),
+        },
+      });
+      return set.timer?.timer?.id as string;
+    }
+
+    /** Moves the clock to the timer's next fire, and waits for it. */
+    async function fire(id: string): Promise<number> {
+      const due = store.timers.get(id)?.due as number;
+      const before = firings().length;
+      advance(due - now);
+      await vi.waitFor(() => expect(firings()).toHaveLength(before + 1));
+      return due;
+    }
+
+    async function away(session: Session, left: number): Promise<void> {
+      session.bridge.close();
+      await vi.waitFor(() => expect(server.sessions).toBe(left));
+    }
+
+    it("holds one event for an away session, counting the fires skipped meanwhile", async () => {
+      const a = await attach("a", "quiz");
+      const id = await everyMinute("a");
+      await away(a, 0);
+      const first = await fire(id);
+      await fire(id);
+      const third = await fire(id);
+      expect(store.sessions.heldItems(a.identity)).toHaveLength(1);
+      expect(skips().map((record) => record.attributes)).toEqual([
+        expect.objectContaining({ timer: id, setter: `session:${a.identity}` }),
+        expect.objectContaining({ timer: id }),
+      ]);
+      expect(String(skips()[0]?.attributes.reason)).toContain("still waits");
+      // The timer keeps its schedule all the same.
+      expect(store.timers.get(id)?.firedAt).toBe(third);
+      const next = store.timers.get(id)?.due;
+
+      const back = await attach("a2", "quiz", a.identity);
+      await vi.waitFor(() => expect(fired(back)).toHaveLength(1));
+      expect(fired(back)[0]).toMatchObject({
+        id,
+        held: true,
+        scheduledFor: first,
+        skipped: 2,
+        lastSkipped: third,
+        recurring: { next },
+      });
+
+      // Delivered, the next fire is held again, once.
+      await away(back, 0);
+      const fourth = await fire(id);
+      const fifth = await fire(id);
+      const again = await attach("a3", "quiz", a.identity);
+      await vi.waitFor(() => expect(fired(again)).toHaveLength(1));
+      expect(fired(again)[0]).toMatchObject({
+        scheduledFor: fourth,
+        skipped: 1,
+        lastSkipped: fifth,
+      });
+    });
+
+    it("still knows a fire waits after a switchboard restart", async () => {
+      const a = await attach("a", "quiz");
+      const id = await everyMinute("a");
+      await away(a, 0);
+      const first = await fire(id);
+      await shutDown();
+      logged = [];
+      await boot();
+      const second = await fire(id);
+      expect(skips()).toHaveLength(1);
+      const back = await attach("a2", "quiz", a.identity);
+      await vi.waitFor(() => expect(fired(back)).toHaveLength(1));
+      expect(fired(back)[0]).toMatchObject({
+        scheduledFor: first,
+        skipped: 1,
+        lastSkipped: second,
+      });
+    });
+
+    it("gives an attached session every fire", async () => {
+      const a = await attach("a", "quiz");
+      const id = await everyMinute("a");
+      await fire(id);
+      await fire(id);
+      await fire(id);
+      await vi.waitFor(() => expect(fired(a)).toHaveLength(3));
+      expect(fired(a).every((event) => event.skipped === undefined)).toBe(true);
+      expect(skips()).toEqual([]);
+    });
+
+    it("keeps one event for a role whose holders are away", async () => {
+      await attach("f", "front", undefined, ["front-desk"]);
+      await attach("g", "other");
+      const r = await attach("r", "review", undefined, ["reviewer"]);
+      const id = await everyMinute("f", { kind: "role", role: "reviewer" });
+      await away(r, 2);
+      const first = await fire(id);
+      await fire(id);
+      const third = await fire(id);
+      expect(skips()).toHaveLength(2);
+      const back = await attach("r2", "review", r.identity, ["reviewer"]);
+      await vi.waitFor(() => expect(fired(back)).toHaveLength(1));
+      expect(fired(back)[0]).toMatchObject({
+        id,
+        asRole: "reviewer",
+        scheduledFor: first,
+        skipped: 2,
+        lastSkipped: third,
+      });
+    });
+
+    it("keeps one event for the front desk while none is attached", async () => {
+      const a = await attach("a", "front");
+      const id = await everyMinute("a", { kind: "role", role: "front-desk" });
+      await away(a, 0);
+      const first = await fire(id);
+      const second = await fire(id);
+      expect(skips()).toHaveLength(1);
+      const desk = await attach("d", "desk");
+      await vi.waitFor(() => expect(fired(desk)).toHaveLength(1));
+      expect(fired(desk)[0]).toMatchObject({
+        id,
+        scheduledFor: first,
+        skipped: 1,
+        lastSkipped: second,
+      });
+    });
+
+    it("holds a program's routed timer once too", async () => {
+      const a = await attach("a", "quiz");
+      const digest: CodeTimerSetter = { kind: "code", program: "job", name: "digest", chatId: 42 };
+      const set = server.codeTimer(digest, {
+        op: "set",
+        timer: { cron: "* * * * *", timezone: "UTC", route: "quiz" },
+      });
+      const id = set.timer?.id as string;
+      await away(a, 0);
+      const first = await fire(id);
+      await fire(id);
+      const back = await attach("a2", "quiz", a.identity);
+      await vi.waitFor(() => expect(fired(back)).toHaveLength(1));
+      expect(fired(back)[0]).toMatchObject({ scheduledFor: first, skipped: 1 });
+      expect(codeRuns).toEqual([]);
+    });
   });
 
   describe("action timers", () => {

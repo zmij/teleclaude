@@ -1883,6 +1883,9 @@ export interface EnvelopeTimer {
   late?: boolean;
   recurring?: { cron: string; timezone?: string; next?: number };
   held?: boolean;
+  /** Later fires skipped while it waited: how many, and when the latest was due. */
+  skipped?: number;
+  lastSkipped?: number;
   refused?: string;
   /** An action timer whose action was not done: the action, and why. */
   do?: Record<string, unknown> & { kind: string };
@@ -1938,6 +1941,11 @@ export function timerEvent(bot: string, timer: EnvelopeTimer, self?: string): Mo
           "machine asleep. Check that it still makes sense before acting on it."
         : "",
       timer.held === true ? "It waited while this session was away." : "",
+      timer.skipped !== undefined
+        ? "While it waited, its later fires were skipped (payload skipped: how many, " +
+          "last_skipped: when the latest was due): a timer waits for an away session once, not " +
+          "once per fire. Act on it once, for all of them."
+        : "",
       timer.recurring !== undefined
         ? "It recurs on its schedule (payload recurring: the next time) until it is cancelled " +
           "with the timer tool (action cancel, its id or name)."
@@ -1966,6 +1974,8 @@ export function timerEvent(bot: string, timer: EnvelopeTimer, self?: string): Mo
       set_at: iso(timer.setAt),
       scheduled_for: iso(timer.scheduledFor),
       fired_at: iso(timer.firedAt),
+      skipped: timer.skipped,
+      last_skipped: timer.lastSkipped === undefined ? undefined : iso(timer.lastSkipped),
       recurring:
         timer.recurring === undefined
           ? undefined
