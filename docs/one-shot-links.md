@@ -127,11 +127,13 @@ A link is for one person, as an [entry link](apps.md#opening-an-app-entry-links)
 An upload that fails (too large, cut off) leaves the link usable for another try. One sent while the
 switchboard restarts can be tried again too.
 
-Once a link is used, the message that carried it loses its button, and its text says so: "The logs
-— uploaded: app.log (5 MB)." or "OpenAI key — received." (the label and what came; never the link
-or a secret). If Telegram refuses that edit (the message was deleted, say), the upload or the secret
-is kept all the same; the switchboard logs a warning. A link that expires unused keeps its button:
-pressing it shows a page saying the link has expired. A URL handed back to the session
+The button goes once the link is no use any more. When it is used, the message that carried it
+loses its button, and its text says so: "The logs — uploaded: app.log (5 MB)." or "OpenAI key —
+received." (the label and what came; never the link or a secret). When it expires unused, the text
+becomes "The logs — expired.": within the hour (the switchboard looks once an hour), or at once if
+someone presses it after it expired (the page still says it has expired). If Telegram refuses that
+edit (the message was deleted, say), the upload or the secret is kept all the same; the switchboard
+logs a warning and leaves the message alone from then on. A URL handed back to the session
 (`return_url`) has no button to take off.
 
 ## Where files go
