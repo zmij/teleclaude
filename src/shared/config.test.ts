@@ -1805,6 +1805,32 @@ describe("extensions.github (the GitHub access)", () => {
       ),
     ).toThrow(/extensions\.github may not be in a settings file/);
   });
+
+  it("reads extension-paths: absolute folders, from the private config file only", () => {
+    const config = (paths: string) =>
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    extension-paths:\n${paths}`;
+    const bot = parseConfig(config("      mine: /opt/ext/mine\n      home: ~/ext/home\n")).bots.get(
+      "a",
+    );
+    expect([...(bot?.extensionPaths ?? [])]).toEqual([
+      ["mine", "/opt/ext/mine"],
+      ["home", path.join(homedir(), "ext/home")],
+    ]);
+    expect(() => parseConfig(config("      mine: ext/mine\n"))).toThrow(
+      /extension-paths\.mine: paths must be absolute or start with ~\//,
+    );
+    expect(() => parseConfig(config("      Bad: /opt/x\n"))).toThrow(
+      /Bad is not an extension name/,
+    );
+    expect(() =>
+      parseConfig(
+        `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    settings: /srv/a.yaml\n`,
+        "config",
+        undefined,
+        { readFile: () => "extension-paths:\n  mine: /opt/ext/mine\n" },
+      ),
+    ).toThrow(/extension-paths may not be in a settings file/);
+  });
 });
 
 describe("a bot with an invalid section", () => {

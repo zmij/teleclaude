@@ -466,6 +466,13 @@ export interface BotConfig {
    * validates it when the switchboard loads it.
    */
   extensions?: ExtensionSection[];
+  /**
+   * Where extensions load from instead of the bundled ones (`extension-paths:`,
+   * docs/design/extensions.md): extension name to an absolute folder holding
+   * its built module (`index.mjs`). Only in the private config file, never a
+   * settings file: it names code the switchboard runs.
+   */
+  extensionPaths?: ReadonlyMap<string, string>;
   /** Inline mode (`inline:`): what `@bot <query>` answers in any chat (#184). */
   inline?: InlineConfig;
   /** `jobs`: programs run on a schedule (docs/jobs.md), by name; unset: none. */
@@ -1436,6 +1443,7 @@ function parseConfigBody(
             "instructions",
             "instructions-file",
             "extensions",
+            "extension-paths",
             "facts",
           ],
           where,
@@ -1473,6 +1481,15 @@ function parseConfigBody(
           bot.extensions === undefined || bot.extensions === null
             ? undefined
             : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
+        if (settings.keys.has("extension-paths")) {
+          throw new ConfigError(
+            `${where}.extension-paths may not be in a settings file; keep it in the private config file`,
+          );
+        }
+        const extensionPaths =
+          bot["extension-paths"] === undefined || bot["extension-paths"] === null
+            ? undefined
+            : parseExtensionPaths(bot["extension-paths"], `${where}.extension-paths`);
         const githubAccess = githubAccessOf(bot.github, extensions, where);
         // Approve buttons open an app; what they need of GitHub the extension checks.
         for (const repoWatch of (watch?.github?.repos ?? []).flatMap((entry) => [
@@ -1741,6 +1758,7 @@ function parseConfigBody(
             const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
             return all === undefined ? {} : { extensions: all };
           })(),
+          ...(extensionPaths !== undefined && { extensionPaths }),
           ...(inline !== undefined && { inline }),
           ...(jobs !== undefined && { jobs }),
           ...(share !== undefined && { share }),
@@ -2836,6 +2854,25 @@ function withGithubSection(
     ...(extensions ?? []).filter((entry) => entry !== section),
     { name: "github", value, where: section?.where ?? `${where}.extensions.github` },
   ];
+}
+
+/**
+ * `extension-paths:` — extension name to the folder it loads from instead of
+ * the bundled extensions (docs/design/extensions.md): an absolute path (or one
+ * starting with `~/`). The folder is checked when the switchboard loads it.
+ */
+export function parseExtensionPaths(value: unknown, where: string): Map<string, string> {
+  const map = expectMap(value, where);
+  const paths = new Map<string, string>();
+  for (const [name, entry] of Object.entries(map)) {
+    if (!EXTENSION_SECTION_NAME.test(name)) {
+      throw new ConfigError(
+        `${where}: ${name} is not an extension name (a-z, 0-9 and -, starting with a letter)`,
+      );
+    }
+    paths.set(name, resolvePath(entry, `${where}.${name}`, undefined));
+  }
+  return paths;
 }
 
 export function parseExtensionSections(

@@ -5,6 +5,8 @@
  * start is off on its own; the runner carries on without it.
  */
 
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type {
   BusyEntry,
   ExtensionLog,
@@ -30,6 +32,13 @@ export interface RunnerExtensionsDeps {
   /** The runner parts bundled in (parts.ts). */
   // biome-ignore lint/suspicious/noExplicitAny: each part reads a config of its own type.
   parts: readonly RunnerExtensionDefinition<any>[];
+  /**
+   * Extensions whose runner part loads from a folder the owner's runner config
+   * names (`extension-paths:`), instead of a bundled part of the same name.
+   */
+  paths?: ReadonlyMap<string, string>;
+  /** Imports a part's module (default: the module's default export, by file URL). */
+  importPart?: (file: string) => Promise<unknown>;
   sections: ReadonlyMap<string, RunnerExtensionSection>;
   runner: RunnerFacts;
   busy: () => BusyEntry[];
@@ -98,10 +107,7 @@ export class RunnerExtensions {
       if (!SPAWN_EXTENSION.test(name)) {
         throw new Error(`${name} is not an extension's name`);
       }
-      const definition = this.#deps.parts.find((part) => part.name === name);
-      if (definition === undefined) {
-        throw new Error(`no extension named ${name} has a part for the runner`);
-      }
+      const definition = await this.#definition(name);
       const config =
         definition.parseConfig === undefined
           ? section.value
@@ -135,6 +141,44 @@ export class RunnerExtensions {
       this.#failed.set(name, message);
       log(`extension ${name} is off: ${message}`);
     }
+  }
+
+  /**
+   * An extension's runner part: from the folder the runner config names for
+   * it (`<folder>/runner.mjs`), else the bundled one.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: as above.
+  async #definition(name: string): Promise<RunnerExtensionDefinition<any>> {
+    const dir = this.#deps.paths?.get(name);
+    if (dir === undefined) {
+      const bundled = this.#deps.parts.find((part) => part.name === name);
+      if (bundled === undefined) {
+        throw new Error(`no extension named ${name} has a part for the runner`);
+      }
+      return bundled;
+    }
+    const file = path.join(dir, RUNNER_PART_MODULE);
+    let module: unknown;
+    try {
+      module = await (this.#deps.importPart ?? importDefault)(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND") {
+        throw new Error(`${file} is not there (extension-paths.${name})`);
+      }
+      throw error;
+    }
+    const definition = module as RunnerExtensionDefinition<unknown> | null | undefined;
+    if (
+      definition === null ||
+      typeof definition !== "object" ||
+      typeof definition.activate !== "function"
+    ) {
+      throw new Error(`${file} exports no runner part`);
+    }
+    if (definition.name !== name) {
+      throw new Error(`the runner part in ${file} is named ${String(definition.name)}`);
+    }
+    return definition;
   }
 
   /** The parts that run, with their versions: what `runner` reports. */
@@ -199,6 +243,15 @@ export class RunnerExtensions {
     }
     this.#active.clear();
   }
+}
+
+/** The module of a runner part loaded from a folder the owner names: `<folder>/runner.mjs`. */
+export const RUNNER_PART_MODULE = "runner.mjs";
+
+/** A module's default export, imported by its file URL. */
+async function importDefault(file: string): Promise<unknown> {
+  const module = (await import(pathToFileURL(file).href)) as { default?: unknown };
+  return module.default;
 }
 
 /** A part's channel when the runner has none: calls fail, events go nowhere. */

@@ -11,10 +11,11 @@ the same way a [hashtag watch](tags.md) routes a tagged message:
 Watches are opt-in: without a `watch:` section nothing is polled.
 
 The first source is **GitHub**: the issues, pull requests and releases of public repositories, polled
-anonymously, or delivered by GitHub's [webhooks](#webhooks) to a listener behind a tunnel. More
-are planned as follow-ups: a token for private repositories and higher limits
-([#137](https://github.com/zmij/teleclaude/issues/137)), and pluggable sources
-([#139](https://github.com/zmij/teleclaude/issues/139)).
+anonymously, or delivered by GitHub's [webhooks](#webhooks) to a listener behind a tunnel. Sources
+are pluggable: GitHub's is the [GitHub extension](../extensions/github/README.md)'s event source, and
+any extension can add a source of its own, watched and routed the same way
+([extensions](design/extensions.md#event-sources)). A token for private repositories and higher
+limits is planned as a follow-up ([#137](https://github.com/zmij/teleclaude/issues/137)).
 
 ## Configuration
 

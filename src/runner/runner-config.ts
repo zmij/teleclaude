@@ -87,6 +87,11 @@ export interface RunnerConfig {
    */
   extensions: Map<string, RunnerExtensionSection>;
   /**
+   * `extension-paths`: extensions whose runner parts load from a folder the
+   * owner names (`<folder>/runner.mjs`) instead of the bundled ones.
+   */
+  extensionPaths: Map<string, string>;
+  /**
    * `capabilities`: what this instance has at hand (`codex`, `xcode`;
    * docs/design/session-metadata.md), reported with the session's facts.
    */
@@ -146,6 +151,7 @@ const TOP_KEYS = [
   "custody",
   "commands",
   "extensions",
+  "extension-paths",
   "sandbox",
   "bot",
   "socket",
@@ -177,6 +183,7 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
     args: [],
     bots: new Map(),
     extensions: new Map(),
+    extensionPaths: new Map(),
     spawnModels: new Map(),
   };
   if (raw === null || raw === undefined) {
@@ -403,6 +410,16 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
       config.extensions.set(name, { value, where: `${file}: extensions.${name}`, baseDir: base });
     }
   }
+  if (top["extension-paths"] !== undefined && top["extension-paths"] !== null) {
+    // Folders holding an extension's built runner part, relative to this file's folder.
+    const paths = mapping(top["extension-paths"], "extension-paths", fail);
+    for (const [name, value] of Object.entries(paths)) {
+      if (!SPAWN_EXTENSION.test(name)) {
+        fail(`extension-paths: "${name}" is not an extension's name (a-z, 0-9 and -)`);
+      }
+      config.extensionPaths.set(name, place(value, `extension-paths.${name}`));
+    }
+  }
   if (top.custody !== undefined) {
     const custody = top.custody === null ? {} : mapping(top.custody, "custody", fail);
     known(custody, ["plans", "sessions"], "custody.", fail);
@@ -565,6 +582,8 @@ export interface EffectiveRun {
   menu?: MenuChoice;
   /** `extensions`: the extensions' sections, for their runner parts. */
   extensions: ReadonlyMap<string, RunnerExtensionSection>;
+  /** `extension-paths`: runner parts loaded from the owner's folders instead of the bundled ones. */
+  extensionPaths: ReadonlyMap<string, string>;
 }
 
 /**
@@ -638,6 +657,7 @@ export function effectiveRun(
     ...(config?.custody !== undefined && { custody: config.custody }),
     ...(config?.menu !== undefined && { menu: config.menu }),
     extensions: config?.extensions ?? new Map(),
+    extensionPaths: config?.extensionPaths ?? new Map(),
   };
 }
 
