@@ -4,11 +4,14 @@
  * store (docs/timers.md, docs/design/timers.md).
  *
  * Scheduled jobs: it wakes at the start of each
- * minute and starts the jobs whose schedule names it. A minute that passed
- * while the switchboard was down, or the machine asleep, is skipped: a job
- * runs on time or not at all, never several times to catch up. A restart
- * within a job's minute doesn't lose the run, nor start it twice: each run is
- * noted as it starts. A job whose last run still goes skips its turn.
+ * minute and starts the jobs whose schedule names it. A wake that comes late
+ * (the process busy or stopped for a while) still starts what was due in the
+ * minutes it passed over since the last one it looked at, marked late, but
+ * only from the last CATCH_UP_MINUTES and once per job, its latest due minute.
+ * A minute that passed while the switchboard was down, or long before a late
+ * wake, is skipped: never several runs to catch up. A restart within a job's
+ * minute doesn't lose the run, nor start it twice: each run is noted as it
+ * starts. A job whose last run still goes skips its turn.
  *
  * Its log records (component `jobs`): `jobs.loaded` at start and
  * `job.scheduled` for each job, then
@@ -32,6 +35,13 @@ import type { RunOutcome } from "./code-commands.js";
 import type { TimerRecord, TimerStore } from "./timer-store.js";
 
 const MINUTE_MS = 60_000;
+/**
+ * A wake that comes late still starts a job due in the minutes it passed over, back to this
+ * many before its own minute; older ones are skipped, so a long stop doesn't make up for them.
+ * Small on purpose: it is there for a wake a little late, not for a machine that slept.
+ * TODO(zmij): confirm the bound (5 minutes).
+ */
+export const CATCH_UP_MINUTES = 5;
 /** A timer that fires this long after it was due, or later, is late. */
 export const LATE_MS = MINUTE_MS;
 /** With timers, the clock looks again at least this often (a far timer, a changed clock). */
@@ -97,7 +107,10 @@ export class JobClock {
   readonly #running = new Set<string>();
   /** Jobs whose latest run failed: the owner knows. */
   readonly #failing = new Set<string>();
-  /** The last minute looked at, so a timer that fires early looks at none twice. */
+  /**
+   * The last minute looked at (minutes since the epoch), so a timer that fires early looks at
+   * none twice, and the clock sleeps until the minute after it, never past one it hasn't seen.
+   */
   #seen = 0;
   #cancel: (() => void) | undefined;
   #started = false;
@@ -174,10 +187,13 @@ export class JobClock {
       return;
     }
     const now = this.#now();
-    // Config jobs: the start of the next minute. Timers: the soonest one's time.
+    // Config jobs: the start of the minute after the last one looked at; none, when that minute
+    // began already (it began while this wake read the store, after a wake a little early).
+    // Timers: the soonest one's time.
     let wait: number | undefined;
     if (this.#deps.jobs.size > 0) {
-      wait = (Math.floor(now / MINUTE_MS) + 1) * MINUTE_MS - now;
+      // At most a minute, should the wall clock have gone back.
+      wait = Math.min(Math.max((this.#seen + 1) * MINUTE_MS - now, 0), MINUTE_MS);
     }
     const due = this.#deps.timers?.store.next();
     if (due !== undefined) {
@@ -199,13 +215,17 @@ export class JobClock {
     }
     const minute = Math.floor(this.#now() / MINUTE_MS);
     if (minute > this.#seen) {
+      // The minutes not looked at yet: at start this one only; later, those since the last
+      // one looked at, back to CATCH_UP_MINUTES before this one.
+      const from = this.#seen === 0 ? minute : Math.max(this.#seen + 1, minute - CATCH_UP_MINUTES);
       this.#seen = minute;
       for (const [name, job] of this.#deps.jobs) {
-        const due = minute * MINUTE_MS;
-        if (!matches(job.schedule, due)) {
+        const due = this.#latestDue(job.schedule, from, minute);
+        if (due === undefined) {
           continue;
         }
-        if (this.#deps.runs.lastRun(name) === due) {
+        const last = this.#deps.runs.lastRun(name);
+        if (last !== undefined && last >= due) {
           this.#deps.events.info(
             "job.skipped",
             `job ${name}: its run for this minute had started before; not again`,
@@ -213,11 +233,21 @@ export class JobClock {
           );
           continue;
         }
-        void this.#run(name, due);
+        void this.#run(name, due, due < minute * MINUTE_MS);
       }
     }
     this.#fireTimers();
     this.#sleep();
+  }
+
+  /** The start of the latest minute from `from` to `to` (minutes) that the schedule names. */
+  #latestDue(schedule: Schedule, from: number, to: number): number | undefined {
+    for (let minute = to; minute >= from; minute--) {
+      if (matches(schedule, minute * MINUTE_MS)) {
+        return minute * MINUTE_MS;
+      }
+    }
+    return undefined;
   }
 
   /** Fires every timer due by now, the earliest first. */
@@ -292,7 +322,8 @@ export class JobClock {
     }
   }
 
-  async #run(name: string, scheduled: number): Promise<void> {
+  /** `late`: its minute is over, passed over by a wake that came late. */
+  async #run(name: string, scheduled: number, late = false): Promise<void> {
     if (this.#running.has(name)) {
       this.#deps.events.warn(
         "job.skipped",
@@ -303,9 +334,10 @@ export class JobClock {
     }
     this.#running.add(name);
     const startedAt = this.#now();
-    this.#deps.events.info("job.started", `job ${name} started`, {
+    this.#deps.events.info("job.started", `job ${name} started${late ? ", late" : ""}`, {
       job: name,
       scheduled: iso(scheduled),
+      ...(late && { late: true }),
     });
     let problem: string | undefined;
     try {

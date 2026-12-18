@@ -46,9 +46,12 @@ and the weekday given, either one matching is enough, as in cron.
 | `*/15 9-17 * * 1-5` | every quarter of an hour in working hours    |
 | `0 9 1 * *`         | at 9:00 on the first of the month            |
 
-- **On time or not at all.** A job starts at the beginning of its minute. One that was due while
-  the switchboard was down, or the machine asleep, is skipped, never made up for later. A restart
-  within the job's own minute loses nothing: the job runs as soon as the switchboard is back, once.
+- **On time, or a little late, or not at all.** A job starts at the beginning of its minute. If
+  the clock wakes late (the switchboard busy or stopped for a moment), it still starts a job that
+  was due in the minutes it passed over, once, marked late, but only from the last 5 minutes. One
+  that was due longer ago, while the switchboard was down, or the machine asleep, is skipped,
+  never made up for later. A restart within the job's own minute loses nothing: the job runs as
+  soon as the switchboard is back, once.
 - **One at a time.** When a job's last run still goes, its turn is skipped.
 - **Summer time.** The schedule follows the time zone's clock: a time the clock skips has no run
   that day, and one it repeats has two.
@@ -85,7 +88,8 @@ dialogues or ephemeral messages. It can't push to a model yet, nor restart the s
   runs.
 - **The switchboard's log** (component `jobs`) says at start which jobs it keeps time for
   (`jobs.loaded`, and `job.scheduled` for each, with its schedule, time zone, chat and the next
-  minute it is due), and has each run: `job.started`, then `job.finished` or `job.failed` with
+  minute it is due), and has each run: `job.started` (with `late` when a late wake started it
+  after its minute), then `job.finished` or `job.failed` with
   its duration, or `job.skipped` when its last run still goes or this minute's run had started
   before a restart. The `logs` tool shows them; they never carry what the program sends. The same
   clock fires the [timers](timers.md) sessions and programs set: their records (`timer.*`) are
