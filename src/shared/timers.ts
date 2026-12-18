@@ -148,6 +148,12 @@ export interface TimerEvent {
   recurring?: { cron: string; timezone?: string; next?: number };
   /** It waited while the session it is for was away. */
   held?: boolean;
+  /**
+   * Later fires skipped while this one waited (a timer is held once at a
+   * time): how many, and when the latest of them was due (ms since epoch).
+   */
+  skipped?: number;
+  lastSkipped?: number;
   /** It could not go where its setter routed it (why): it came back to the setter instead. */
   refused?: string;
   /** An action timer whose action was refused or failed: the action, and why. */

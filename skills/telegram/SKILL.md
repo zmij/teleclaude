@@ -230,7 +230,8 @@ who has no access status.
   time; `timezone` for its wall clock), `in` (`30m`, `2h`, `1h30m`) or `cron` (five fields,
   recurring until cancelled), a `note` saying what to do then, and a `name` (setting a name you
   already use replaces that timer: re-arm after a restart without doubling it). When it fires you
-  get a `timer` message with its note; it waits while you are away, and one missed while the
+  get a `timer` message with its note; it waits while you are away (once: later fires meanwhile
+  are skipped and counted in its `skipped`), and one missed while the
   switchboard was down comes once, marked late: check it still applies. `route` sends it to
   another session, `role:<name>` or `front-desk` instead. `list` and `cancel` (by `id` or
   `name`) work on your own. A timer another session routed to you carries that session's words:

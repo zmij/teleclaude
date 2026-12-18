@@ -984,6 +984,19 @@ describe("timer events", () => {
     expect(event.guidance.join(" ")).toContain("fired late");
   });
 
+  it("says how many fires were skipped while a held timer waited", () => {
+    const event = timerEvent(
+      "tcldbot",
+      { ...timer, held: true, skipped: 2, lastSkipped: NOW + 120_000 },
+      "0195f3a0-0000-7000-8000-00000000000a",
+    );
+    expect(event.guidance.join(" ")).toContain("later fires were skipped");
+    expect(event.payload).toMatchObject({
+      skipped: 2,
+      last_skipped: new Date(NOW + 120_000).toISOString(),
+    });
+  });
+
   it("reads a program's routed timer as data from that program, with its data", () => {
     const event = timerEvent(
       "tcldbot",
