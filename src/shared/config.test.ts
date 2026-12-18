@@ -1225,6 +1225,35 @@ ${text}`).bots.get("a");
   });
 });
 
+describe("deliver-edits", () => {
+  const config = (bot: string) =>
+    parseConfig(`telegram:
+  a:
+    api-key: "${TOKEN_A}"
+    owner-id: 1
+${bot}`).bots.get("a")?.deliverEdits;
+
+  it("is off unless turned on", () => {
+    expect(config("")).toBeUndefined();
+    expect(config("    deliver-edits: false")).toBeUndefined();
+    expect(config("    deliver-edits:\n      enabled: false")).toBeUndefined();
+  });
+
+  it("takes the defaults, or a debounce and a model", () => {
+    expect(config("    deliver-edits: true")).toEqual({ debounceMs: 30_000, model: "haiku" });
+    expect(config("    deliver-edits:\n      debounce: 1m\n      model: sonnet")).toEqual({
+      debounceMs: 60_000,
+      model: "sonnet",
+    });
+  });
+
+  it("rejects anything else", () => {
+    expect(() => config("    deliver-edits: yes please")).toThrow(/deliver-edits must be/);
+    expect(() => config("    deliver-edits:\n      debounce: soon")).toThrow(/debounce must be/);
+    expect(() => config('    deliver-edits:\n      model: ""')).toThrow(/model must be/);
+  });
+});
+
 describe("stale-after", () => {
   const MINUTE = 60 * 1000;
   const config = (top: string, bot = "") =>

@@ -1362,6 +1362,42 @@ export class MessageStore {
       .run(text, at, chatId, messageId);
   }
 
+  /**
+   * A person edited a message the store kept (#214): its new text, marked
+   * edited, so history shows the current version. Returns the text it had,
+   * or undefined when the store has no such received message (past retention,
+   * or never kept). The bot's own messages and dialogs' answers are not this.
+   */
+  recordReceivedEdit(
+    chatId: number,
+    messageId: number,
+    text: string,
+    by: string,
+    at = Date.now(),
+  ): string | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT id, text FROM messages
+         WHERE chat_id = ? AND message_id = ? AND action NOT IN ('sent', 'dialog')
+           AND ephemeral_id IS NULL
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, messageId) as { id: number; text: string | null } | undefined;
+    if (row === undefined) {
+      return undefined;
+    }
+    // The earlier text stays in the edit history, as for the bot's own messages.
+    this.#db
+      .prepare(
+        "INSERT INTO message_edits (message_row, at, by, old_text, new_text) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(row.id, at, by, row.text, text);
+    this.#db
+      .prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?")
+      .run(text, at, row.id);
+    return row.text ?? "";
+  }
+
   /** The status message's new text after an edit (no edit history: it changes often). */
   updateStatusText(row: number, text: string, at = Date.now()): void {
     this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text, at, row);

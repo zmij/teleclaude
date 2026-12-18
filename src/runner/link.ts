@@ -94,6 +94,7 @@ export class SwitchboardLink implements TelegramOut {
   readonly #onMessage: (message: OwnerMessage) => void;
   readonly #onDraftStopped: ((draftId: number) => void) | undefined;
   readonly #onPress: ((event: ButtonPressEvent) => void) | undefined;
+  readonly #onQueuedEdit: ((message: OwnerMessage) => void) | undefined;
   readonly #onQueueAction:
     | ((action: QueueAction, chatId: number, messageId: number) => void)
     | undefined;
@@ -135,6 +136,8 @@ export class SwitchboardLink implements TelegramOut {
       onPress?: (event: ButtonPressEvent) => void;
       /** A press on a waiting message's Send now or Cancel (#214). */
       onQueueAction?: (action: QueueAction, chatId: number, messageId: number) => void;
+      /** The owner edited a message still waiting: its new version (#214). */
+      onQueuedEdit?: (message: OwnerMessage) => void;
       /** A session asked this runner for a new one (docs/design/spawning.md). */
       onSpawn?: SpawnHandler;
       /** A spawn's lifetime when it names none (`spawn.default`): /spawn marks it. */
@@ -169,6 +172,7 @@ export class SwitchboardLink implements TelegramOut {
     this.#onDraftStopped = options.onDraftStopped;
     this.#onPress = options.onPress;
     this.#onQueueAction = options.onQueueAction;
+    this.#onQueuedEdit = options.onQueuedEdit;
     this.#onSpawn = options.onSpawn;
     this.#spawnDefault = options.spawnDefault;
     this.#harness = options.harness === true;
@@ -414,6 +418,8 @@ export class SwitchboardLink implements TelegramOut {
             this.#onMessage(event);
           } else if (event.type === "draft-stopped") {
             this.#onDraftStopped?.(event.draftId);
+          } else if (event.type === "message-edit" && event.queued === true) {
+            this.#onQueuedEdit?.({ type: "message", ...event.message });
           } else if (event.type === "queue-action") {
             this.#onQueueAction?.(event.action, event.chatId, event.messageId);
           } else if (event.type === "button-press") {

@@ -1493,6 +1493,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
       onQueueAction: (action, chatId, messageId) =>
         conversation?.onQueueAction(action, chatId, messageId),
+      onQueuedEdit: (message) => conversation?.onQueuedEdit(message),
       onPress: (event) => {
         if (common.onPress?.(event.label) !== true) {
           conversation?.onButtonPress(event);

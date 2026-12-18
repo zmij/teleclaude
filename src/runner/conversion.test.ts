@@ -3009,6 +3009,17 @@ describe("queued messages (#214)", () => {
     expect(stdin).toEqual([userLine("one"), userLine("two")]);
   });
 
+  it("sends a waiting message as its sender edited it", async () => {
+    const { stdin, conversation } = queueSetup();
+    await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
+    await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
+    conversation.onQueuedEdit(owner("two, edited", { messageId: 2 }));
+    conversation.onQueuedEdit(owner("not waiting", { messageId: 9 }));
+    conversation.onOutput(result());
+    await flush();
+    expect(stdin).toEqual([userLine("one"), userLine("two, edited")]);
+  });
+
   it("keeps a marked message's ids across a restart, and asks before it goes", async () => {
     const first = queueSetup();
     await first.conversation.onOwnerMessage(owner("one", { messageId: 1 }));
