@@ -93,6 +93,9 @@ export function knowledgeExtension(
         ownerId: sdk.bot.ownerId,
         owner: (text, sendOptions) => sdk.telegram.owner(text, sendOptions),
         send: (chatId, text, sendOptions) => sdk.telegram.send(chatId, text, sendOptions),
+        edit: (chatId, messageId, text, editOptions) =>
+          sdk.telegram.edit(chatId, messageId, text, editOptions),
+        history: (query) => sdk.history.messages(query),
         button: (text, data) => sdk.buttons.callback(text, data),
         writeKind: async (project, kind, kindConfig) => {
           await sdk.settings.edit("owner", [
@@ -184,12 +187,14 @@ export function knowledgeExtension(
       });
       sdk.commands.telegram({
         name: "concerns",
-        description: "The live concerns of a project, by kind",
+        description: "The live concerns of a project, by kind; backfill reads the stored history",
         access: "owner",
         handle: (run) => running.concernsCommand(run),
       });
       sdk.skills.add(SKILL);
       sdk.status(() => running.status());
+      // A backfill the last switchboard was running goes on.
+      running.backfill.resume();
     },
     deactivate: () => {
       knowledge?.stop();

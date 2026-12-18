@@ -230,14 +230,20 @@ export class Registry {
     return Number(result.changes) > 0;
   }
 
-  /** Seen again: its last seen time, and the messages and parties it was seen with. */
+  /**
+   * Seen again: its last seen time, and the messages and parties it was seen
+   * with. Seen in an older message (history read back), its first seen time
+   * moves back too.
+   */
   touch(
     id: number,
     seen: { at: number; messages?: readonly string[]; parties?: readonly Party[] },
   ): void {
     this.#db
-      .prepare("UPDATE concerns SET last_seen = MAX(last_seen, ?) WHERE id = ?")
-      .run(seen.at, id);
+      .prepare(
+        "UPDATE concerns SET last_seen = MAX(last_seen, ?), first_seen = MIN(first_seen, ?) WHERE id = ?",
+      )
+      .run(seen.at, seen.at, id);
     this.#addMessages(id, seen.messages ?? []);
     this.addParties(id, seen.parties ?? []);
   }
@@ -505,6 +511,14 @@ export class Registry {
       )
       .run(reason, at, project, conversation, ...kinds);
     return Number(result.changes);
+  }
+
+  /** When the earliest concern was first seen (any project), if there is one. */
+  earliest(): number | undefined {
+    const row = this.#db.prepare("SELECT MIN(first_seen) AS at FROM concerns").get() as {
+      at: number | null;
+    };
+    return row.at ?? undefined;
   }
 
   /** A conversation was active (a message in it, a batch extracted). */

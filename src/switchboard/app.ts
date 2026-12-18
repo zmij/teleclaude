@@ -5117,7 +5117,20 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       deleteMessage: async (chatId, messageId) => {
         await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
       },
+      // An extension's progress message, edited as it goes (knowledge's backfill).
+      edit: async (chatId, messageId, text, options) => {
+        const formatted = formatText(text, options.format);
+        await telegram.callApi("editMessageText", {
+          chat_id: chatId,
+          message_id: messageId,
+          text: formatted.text,
+          ...(formatted.entities !== undefined &&
+            formatted.entities.length > 0 && { entities: formatted.entities }),
+          reply_markup: extensionKeyboard(options.buttons ?? []),
+        });
+      },
     },
+    history: (query) => store.storedMessages(query),
   });
   // Watched forum topics (watch: topics:, topic_watch): what came while no
   // session was attached waits for the next one.

@@ -14,6 +14,7 @@ import {
   type BundledManifest,
   ExtensionHost,
   extensionKeyboard,
+  readHistory,
   withExtensionPaths,
   withPathManifests,
 } from "../src/switchboard/extensions.js";
@@ -786,5 +787,110 @@ describe("ExtensionHost: the settings API (docs/design/extensions.md#editing-set
       text: expect.stringContaining("can't be edited here"),
     });
     await host.stop();
+  });
+});
+
+describe("sdk.history (docs/design/extensions.md#reading-the-stored-history)", () => {
+  it("reads the store back as observe would have told it, never a stranger's message", () => {
+    const rows = [
+      {
+        seq: 1,
+        chatId: -5,
+        chatType: "supergroup",
+        threadId: 3,
+        messageId: 10,
+        at: 1000,
+        senderId: 7,
+        senderName: "Ann",
+        text: "for the bot",
+        action: "forward",
+      },
+      {
+        seq: 2,
+        chatId: -5,
+        chatType: "supergroup",
+        messageId: 11,
+        at: 1001,
+        senderId: 8,
+        text: "a stranger",
+        action: "ignore",
+      },
+      {
+        seq: 3,
+        chatId: -5,
+        chatType: "supergroup",
+        messageId: 12,
+        at: 1002,
+        senderId: 7,
+        text: "watched",
+        action: "tagged",
+        forwarded: true,
+      },
+      {
+        seq: 4,
+        chatId: -5,
+        messageId: 13,
+        at: 1003,
+        text: "a session's",
+        action: "sent",
+        sentBy: "session a",
+      },
+      {
+        seq: 5,
+        chatId: -5,
+        messageId: 14,
+        at: 1004,
+        text: "a notice",
+        action: "sent",
+        sentBy: "switchboard",
+      },
+      {
+        seq: 6,
+        chatId: -5,
+        chatType: "supergroup",
+        messageId: 15,
+        at: 1005,
+        senderId: 1,
+        text: "the owner's chatter",
+        action: "ignore",
+      },
+    ];
+    const queries: unknown[] = [];
+    const messages = readHistory(
+      {
+        bot: { name: "b", ownerId: 1, fileKey: "b" },
+        hasAccess: (id) => id === 7,
+        history: (query) => {
+          queries.push(query);
+          return rows;
+        },
+      },
+      { since: 500, chats: [-5], limit: 10 },
+    );
+    expect(queries).toEqual([
+      {
+        since: 500,
+        until: undefined,
+        chats: [-5],
+        excludeChats: undefined,
+        after: undefined,
+        limit: 10,
+      },
+    ]);
+    expect(messages.map((m) => [m.text, m.via, m.switchboard ?? false])).toEqual([
+      ["for the bot", "addressed", false],
+      ["watched", "watch", false],
+      ["a session's", "own", false],
+      ["a notice", "own", true],
+      ["the owner's chatter", "other", false],
+    ]);
+    expect(messages[0]).toMatchObject({
+      cursor: { chatId: -5, threadId: 3, at: 1000, seq: 1 },
+      threadId: 3,
+      from: { id: 7, name: "Ann" },
+    });
+    expect(messages[1]?.forwarded).toBe(true);
+    expect(messages[2]?.from).toEqual({ id: 0, name: "the bot", bot: true });
+    expect(readHistory({ bot: { name: "b", ownerId: 1, fileKey: "b" } }, { limit: 5 })).toEqual([]);
   });
 });

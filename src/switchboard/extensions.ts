@@ -39,6 +39,8 @@ import {
   SettingsRefusal,
   type SourceEvent,
   type SourceWatch,
+  type StoredMessage,
+  type StoredMessagesQuery,
   type TakenDocument,
   type TelegramCommandDefinition,
   type TelegramCommandRun,
@@ -64,6 +66,7 @@ import {
   type SettingsWritten,
   settingPatternCovers,
 } from "./settings-edit.js";
+import type { StoredRow, StoredMessagesQuery as StoreQuery } from "./store.js";
 import type { InlineKeyboard } from "./telegram.js";
 
 /**
@@ -266,7 +269,16 @@ export interface ExtensionHostDeps {
     download?: (fileId: string) => Promise<Buffer>;
     /** Deletes a message (a claimed document's). */
     deleteMessage?: (chatId: number, messageId: number) => Promise<void>;
+    /** Edits a text message the bot sent (default: refused). */
+    edit?: (
+      chatId: number,
+      messageId: number,
+      text: string,
+      options: Pick<SendOptions, "format" | "buttons">,
+    ) => Promise<void>;
   };
+  /** Reads the bot's stored messages (`sdk.history`; default: none). */
+  history?: (query: StoreQuery) => StoredRow[];
   /** The bot's Mini Apps, once they are there (none without `apps:`). */
   apps?: () => HostApps | undefined;
   /** The bundled extensions' manifests (default: none). */
@@ -770,6 +782,15 @@ export class ExtensionHost {
           return deps.telegram.sendFile(deps.bot.ownerId, file, caption);
         },
         takeOwnerDocument: (claim) => host.#claim(name, claim),
+        edit: async (chatId, messageId, text, options = {}) => {
+          if (deps.telegram.edit === undefined) {
+            throw new Error("this bot can't edit extensions' messages");
+          }
+          await deps.telegram.edit(chatId, messageId, text, {
+            ...(options.format !== undefined && { format: options.format }),
+            buttons: prefixed(name, options.buttons ?? []),
+          });
+        },
       },
       status: (report) => {
         loaded.status = report;
@@ -812,6 +833,9 @@ export class ExtensionHost {
         on: (handler) => {
           loaded.observers.push(handler);
         },
+      },
+      history: {
+        messages: (query) => readHistory(deps, query),
       },
       helpers: {
         ask: async (request) => {
@@ -1567,6 +1591,71 @@ function prefixed(extension: string, rows: ExtensionButton[][]): ExtensionButton
         : button,
     ),
   );
+}
+
+/**
+ * `sdk.history.messages`: the store's rows as extensions see them, without
+ * strangers' messages (as `observe` never reports them).
+ */
+export function readHistory(
+  deps: Pick<ExtensionHostDeps, "history" | "hasAccess" | "bot">,
+  query: StoredMessagesQuery,
+): StoredMessage[] {
+  if (deps.history === undefined) {
+    return [];
+  }
+  const rows = deps.history({
+    since: query.since,
+    until: query.until,
+    chats: query.chats,
+    excludeChats: query.excludeChats,
+    after: query.after,
+    limit: query.limit,
+  });
+  const access = new Map<number, boolean>();
+  const hasAccess = (id: number): boolean => {
+    let known = access.get(id);
+    if (known === undefined) {
+      known = id === deps.bot.ownerId || (deps.hasAccess?.(id) ?? false);
+      access.set(id, known);
+    }
+    return known;
+  };
+  const messages: StoredMessage[] = [];
+  for (const row of rows) {
+    const own = row.action === "sent";
+    if (!own && (row.senderId === undefined || !hasAccess(row.senderId))) {
+      continue; // a stranger's (or a peer bot's: the store can't tell them apart)
+    }
+    messages.push({
+      cursor: { chatId: row.chatId, threadId: row.threadId ?? 0, at: row.at, seq: row.seq },
+      chatId: row.chatId,
+      ...(row.threadId !== undefined && { threadId: row.threadId }),
+      messageId: row.messageId,
+      ...(row.replyTo !== undefined && { replyTo: row.replyTo }),
+      at: row.at,
+      from: own
+        ? { id: 0, name: "the bot", bot: true }
+        : {
+            id: row.senderId as number,
+            ...(row.senderName !== undefined && { name: row.senderName }),
+          },
+      text: row.text,
+      via: own
+        ? "own"
+        : row.action === "tagged"
+          ? "watch"
+          : row.action === "forward" || row.action === "collect" || row.action === "stale"
+            ? "addressed"
+            : "other",
+      ...(own &&
+        (row.sentBy === undefined || row.sentBy === "switchboard") && {
+          switchboard: true,
+        }),
+      ...(row.forwarded === true && { forwarded: true }),
+    });
+  }
+  return messages;
 }
 
 /** Telegram's keyboard for an extension's buttons (their data already prefixed). */

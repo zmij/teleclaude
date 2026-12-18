@@ -12,9 +12,12 @@ import type {
   ObservedEvent,
   ObservedSession,
   SendOptions,
+  StoredMessage,
+  StoredMessagesQuery,
   TelegramCommandRun,
   ToolResult,
 } from "../../src/extension-sdk/index.js";
+import { Backfill } from "./backfill.js";
 import {
   DEFAULT_PROJECT,
   formatLifetime,
@@ -55,6 +58,15 @@ export interface KnowledgeDeps {
   ownerId: number;
   owner: (text: string, options?: SendOptions) => Promise<number[]>;
   send: (chatId: number, text: string, options?: SendOptions) => Promise<number[]>;
+  /** Edits a message the extension sent (the backfill's progress). */
+  edit: (
+    chatId: number,
+    messageId: number,
+    text: string,
+    options?: Pick<SendOptions, "format" | "buttons">,
+  ) => Promise<void>;
+  /** Reads the bot's stored messages (the backfill). */
+  history: (query: StoredMessagesQuery) => StoredMessage[];
   button: (text: string, data: string) => ExtensionButton;
   /** Writes an adopted kind into the bot's config (rejects when it can't). */
   writeKind: (project: string, kind: string, config: KindConfig) => Promise<void>;
@@ -78,10 +90,12 @@ const MAX_REMEMBERED = 500;
 const MAX_SESSIONS_PER_CONVERSATION = 16;
 /** Kept discarded proposals, so the same kind is not proposed again. */
 const MAX_DISCARDED = 200;
+/** Texts the extension is sending, remembered so the live path doesn't read them back. */
+const MAX_OWN_TEXTS = 20;
 /** The longest `/concerns` answer (Telegram's limit is 4096). */
 const MAX_ANSWER = 3800;
 
-interface Pending {
+export interface Pending {
   /** The message's id for the registry (`chat:message`, or a session message's). */
   id: string;
   party: Party;
@@ -145,6 +159,9 @@ export class Knowledge {
   readonly #swept = new Map<string, number>();
   #pruned = 0;
   #stopped = false;
+  readonly #ownTexts = new Set<string>();
+  /** The owner's `/concerns backfill`: the stored history read back. */
+  readonly backfill: Backfill;
   readonly #stats = {
     batches: 0,
     failed: 0,
@@ -154,6 +171,39 @@ export class Knowledge {
 
   constructor(deps: KnowledgeDeps) {
     this.#deps = deps;
+    this.backfill = new Backfill({
+      host: {
+        config: () => this.#config,
+        projectOfChat: (chatId) => this.projectOfChat(chatId),
+        vocabularySize: (project) => this.vocabulary(project).size,
+        conversationOf: chatConversation,
+        extract: (project, conversation, messages) =>
+          this.extractHistory(project, conversation, messages),
+        own: (text) => this.#own(text),
+        earliest: () => deps.registry.earliest(),
+      },
+      history: deps.history,
+      storage: deps.storage,
+      owner: deps.owner,
+      send: deps.send,
+      edit: deps.edit,
+      button: deps.button,
+      now: deps.now,
+      setTimer: deps.setTimer,
+      log: deps.log,
+    });
+  }
+
+  /** A text the extension is about to send itself: not a conversation's to read. */
+  #own(text: string): void {
+    this.#ownTexts.add(text);
+    while (this.#ownTexts.size > MAX_OWN_TEXTS) {
+      const oldest = this.#ownTexts.values().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#ownTexts.delete(oldest);
+    }
   }
 
   get #config(): KnowledgeConfig {
@@ -206,6 +256,7 @@ export class Knowledge {
     }
     switch (event.type) {
       case "message": {
+        this.backfill.noteLive(event.at);
         const project = this.projectOfChat(event.chatId);
         if (project === undefined) {
           return;
@@ -233,6 +284,10 @@ export class Knowledge {
         return;
       }
       case "sent": {
+        this.backfill.noteLive(event.at);
+        if (event.session === undefined && this.#ownTexts.delete(event.text)) {
+          return; // the extension's own message (a proposal, the backfill's)
+        }
         const project = this.projectOfChat(event.chatId);
         if (project === undefined) {
           return;
@@ -474,13 +529,30 @@ export class Knowledge {
     }
   }
 
-  async #extract(project: string, conversation: string, messages: Pending[]): Promise<void> {
+  /**
+   * Extracts a batch of a conversation's messages. Live, everything is noted
+   * at the time it happens; from history (`backfill`), at the messages' own
+   * times: a concern was first seen in the earliest message it came from, and
+   * the lifetimes are swept as of the batch's last message. How many concerns
+   * it added or replaced.
+   */
+  async #extract(
+    project: string,
+    conversation: string,
+    messages: Pending[],
+    history = false,
+  ): Promise<number> {
     const registry = this.#deps.registry;
     const config = this.#config.projects.get(project);
     if (config === undefined) {
-      return; // the project left the config meanwhile
+      return 0; // the project left the config meanwhile
     }
-    this.#sweep(project);
+    const latest = Math.max(...messages.map((message) => message.at));
+    if (history) {
+      this.#sweepAt(project, latest);
+    } else {
+      this.#sweep(project);
+    }
     const vocabulary = this.vocabulary(project);
     const live = registry.live(project, { conversation, limit: 100 });
     const batch: BatchMessage[] = messages.map((message, index) => ({
@@ -504,8 +576,11 @@ export class Knowledge {
       refs: batch.map((entry) => entry.ref),
       mayPropose,
     });
-    const now = this.#deps.now();
-    const sessions = [...(this.#sessionsOn.get(`${project}|${conversation}`)?.values() ?? [])];
+    const now = history ? latest : this.#deps.now();
+    // The sessions on the conversation now were not on it then.
+    const sessions = history
+      ? []
+      : [...(this.#sessionsOn.get(`${project}|${conversation}`)?.values() ?? [])];
     const of = (refs: readonly string[]) => {
       const from = refs.map((ref) => byRef.get(ref)).filter((m): m is Pending => m !== undefined);
       const parties = new Map<string, Party>();
@@ -514,21 +589,32 @@ export class Knowledge {
           parties.set(partyKey(party), party);
         }
       }
-      return { messages: from.map((m) => m.id), parties: [...parties.values()] };
+      const times = from.map((m) => m.at);
+      return {
+        messages: from.map((m) => m.id),
+        parties: [...parties.values()],
+        first: history && times.length > 0 ? Math.min(...times) : now,
+        last: history && times.length > 0 ? Math.max(...times) : now,
+      };
     };
+    let changed = 0;
     registry.transaction(() => {
       registry.active(project, conversation, now);
       for (const added of extraction.add) {
-        const { messages: ids, parties } = of(added.from);
-        this.#register(project, conversation, added.concern, {
+        const { messages: ids, parties, first, last } = of(added.from);
+        const record = this.#register(project, conversation, added.concern, {
           origin: "extracted",
           parties,
           messages: ids,
-          at: now,
+          at: first,
         });
+        if (last !== first) {
+          registry.touch(record.id, { at: last });
+        }
+        changed += 1;
       }
       for (const entry of extraction.supersede) {
-        const { messages: ids, parties } = of(entry.from);
+        const { messages: ids, parties, last } = of(entry.from);
         registry.supersede(entry.id, {
           project,
           conversation,
@@ -536,15 +622,16 @@ export class Knowledge {
           concern: entry.concern,
           parties,
           messages: ids,
-          at: now,
+          at: last,
         });
+        changed += 1;
       }
       for (const entry of extraction.end) {
         registry.end(entry.id, entry.reason, now);
       }
-      const all = of(batch.map((entry) => entry.ref));
+      const { messages: ids, parties } = of(batch.map((entry) => entry.ref));
       for (const id of extraction.seen) {
-        registry.touch(id, { at: now, ...all });
+        registry.touch(id, { at: now, messages: ids, parties });
       }
     });
     this.#stats.refused += extraction.refused.length;
@@ -558,6 +645,24 @@ export class Knowledge {
     for (const proposal of extraction.propose) {
       await this.#propose(project, proposal);
     }
+    return changed;
+  }
+
+  /**
+   * Extracts a batch of stored messages (the backfill): as the live path
+   * does, at the messages' own times. Rejects when the model can't be asked.
+   */
+  async extractHistory(
+    project: string,
+    conversation: string,
+    messages: Pending[],
+  ): Promise<number> {
+    if (messages.length === 0) {
+      return 0;
+    }
+    const changed = await this.#extract(project, conversation, messages, true);
+    this.#stats.batches += 1;
+    return changed;
   }
 
   /** Ends what outlived its kind's lifetime; forgets what ended long ago. */
@@ -567,6 +672,18 @@ export class Knowledge {
       return;
     }
     this.#swept.set(project, now);
+    this.#sweepAt(project, now);
+    if (now - this.#pruned >= SWEEP_EVERY_MS * 60) {
+      this.#pruned = now;
+      this.#deps.registry.prune(now - PRUNE_AFTER_MS);
+    }
+  }
+
+  /**
+   * Ends what outlived its kind's lifetime as of a time: now, or a stored
+   * message's (the backfill). What was over then is over now too.
+   */
+  #sweepAt(project: string, now: number): void {
     const registry = this.#deps.registry;
     const closing: string[] = [];
     for (const [kind, config] of this.vocabulary(project)) {
@@ -589,10 +706,6 @@ export class Knowledge {
       "the conversation went idle",
       now,
     );
-    if (now - this.#pruned >= SWEEP_EVERY_MS * 60) {
-      this.#pruned = now;
-      registry.prune(now - PRUNE_AFTER_MS);
-    }
   }
 
   // ---- Vocabulary proposals -------------------------------------------------
@@ -628,17 +741,15 @@ export class Knowledge {
     };
     this.#deps.storage.set(`proposal:${id}`, stored);
     const where = this.#config.projects.size > 1 ? ` in project ${project}` : "";
+    const text =
+      `Knowledge${where} proposes a new kind of concern, "${proposal.kind}": ` +
+      `${proposal.description} (lifetime: ${stored.lifetime}). ` +
+      "The model wrote this from the conversations it reads. Adopt it into the vocabulary?";
+    this.#own(text);
     try {
-      await this.#deps.owner(
-        `Knowledge${where} proposes a new kind of concern, "${proposal.kind}": ` +
-          `${proposal.description} (lifetime: ${stored.lifetime}). ` +
-          "The model wrote this from the conversations it reads. Adopt it into the vocabulary?",
-        {
-          buttons: [
-            [this.#deps.button("Adopt", `a:${id}`), this.#deps.button("Discard", `d:${id}`)],
-          ],
-        },
-      );
+      await this.#deps.owner(text, {
+        buttons: [[this.#deps.button("Adopt", `a:${id}`), this.#deps.button("Discard", `d:${id}`)]],
+      });
     } catch (error) {
       this.#deps.storage.delete(`proposal:${id}`);
       this.#deps.log.warn("knowledge.propose_failed", "a proposed kind could not be sent", {
@@ -652,6 +763,9 @@ export class Knowledge {
   async onPress(press: ButtonPress): Promise<ButtonAnswer | undefined> {
     if (press.user.id !== this.#deps.ownerId) {
       return { toast: "Only the bot's owner can do this." };
+    }
+    if (press.data.startsWith("b")) {
+      return this.backfill.onPress(press);
     }
     const match = /^([ad]):([A-Za-z0-9_-]{1,16})$/.exec(press.data);
     if (match === null) {
@@ -1042,6 +1156,13 @@ export class Knowledge {
       .trim()
       .split(/\s+/)
       .filter((word) => word !== "");
+    if (words[0]?.toLowerCase() === "backfill") {
+      const answer = await this.backfill.command(run, words.slice(1));
+      if (answer !== undefined) {
+        this.#own(answer); // the host sends it: not a conversation's to read
+      }
+      return answer;
+    }
     let project = this.projectOfChat(run.chatId);
     if (words[0] !== undefined && this.#config.projects.has(words[0])) {
       project = this.#config.projects.get(words.shift() as string);
@@ -1111,6 +1232,10 @@ export class Knowledge {
       `concerns: ${counts.live} live, ${counts.superseded} superseded, ${counts.ended} ended`,
       `extraction: ${this.#stats.batches} batch(es), ${this.#stats.failed} failed, ${this.#stats.refused} part(s) refused; ${this.waiting} conversation(s) waiting`,
     ];
+    const backfill = this.backfill.statusLine();
+    if (backfill !== undefined) {
+      lines.push(backfill);
+    }
     return this.#stats.lastError === undefined
       ? { ok: true, lines }
       : { ok: true, lines: [...lines, `last extraction failed: ${this.#stats.lastError}`] };
@@ -1118,6 +1243,7 @@ export class Knowledge {
 
   stop(): void {
     this.#stopped = true;
+    this.backfill.stop();
     for (const batch of this.#batches.values()) {
       batch.timer?.cancel();
     }

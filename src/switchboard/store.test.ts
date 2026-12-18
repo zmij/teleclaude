@@ -64,6 +64,62 @@ describe("MessageStore", () => {
     expect(store.hasNewerMessage(1, 7, 14)).toBe(false);
   });
 
+  it("reads stored messages back for extensions, conversation by conversation, after a cursor", () => {
+    const at = (s: number) => ({ date: 1_700_000_000 + s });
+    const topic = (threadId: number) => ({ is_topic_message: true, message_thread_id: threadId });
+    store.record(
+      { ...message(GROUP, "b in topic 5"), ...at(20), ...topic(5) },
+      { action: "tagged" },
+    );
+    store.record(
+      { ...message(GROUP, "a in topic 5"), ...at(10), ...topic(5) },
+      {
+        action: "forward",
+        text: "a",
+      },
+    );
+    store.record(
+      { ...message(GROUP, "outside topics"), ...at(30) },
+      {
+        action: "ignore",
+        reason: "not-addressed",
+      },
+    );
+    store.record(
+      { ...message(GROUP, "a stranger"), ...at(31) },
+      {
+        action: "ignore",
+        reason: "not-allowed",
+      },
+    );
+    store.record({ ...message(GROUP, "refused"), ...at(32) }, { action: "refuse" });
+    store.record({ ...message(GROUP), ...at(33) }, { action: "ignore", reason: "not-addressed" });
+    store.record({ ...message(OWNER, "private"), ...at(5) }, { action: "forward", text: "p" });
+    store.recordSent({ chatId: GROUP, messageIds: [50], text: "status", by: "status" });
+    store.recordSent({ chatId: GROUP, messageIds: [51], text: "a reply", by: "session a" });
+    const all = store.storedMessages({ limit: 100 });
+    expect(all.map((m) => [m.chatId, m.threadId ?? 0, m.text])).toEqual([
+      [GROUP, 0, "outside topics"],
+      [GROUP, 0, "a reply"],
+      [GROUP, 5, "a in topic 5"],
+      [GROUP, 5, "b in topic 5"],
+      [OWNER, 0, "private"],
+    ]);
+    expect(all[1]).toMatchObject({ action: "sent", sentBy: "session a" });
+    expect(all[1]?.chatType).toBeUndefined();
+    expect(all[3]).toMatchObject({ action: "tagged", senderId: OWNER, senderName: "Ada" });
+    const first = all[2] as (typeof all)[number];
+    const after = { chatId: first.chatId, threadId: 5, at: first.at, seq: first.seq };
+    expect(store.storedMessages({ after, limit: 1 }).map((m) => m.text)).toEqual(["b in topic 5"]);
+    expect(store.storedMessages({ chats: [OWNER], limit: 10 }).map((m) => m.text)).toEqual([
+      "private",
+    ]);
+    expect(
+      store.storedMessages({ excludeChats: [OWNER], since: 1_700_000_015_000, limit: 10 }),
+    ).toHaveLength(3);
+    expect(store.storedMessages({ until: 1_700_000_009_000, limit: 10 })).toHaveLength(1);
+  });
+
   it("upgrades a schema 56 store: what the sidecar sent and edited is the switchboard's", () => {
     store.recordSent({ chatId: 1, messageIds: [20], text: "a", by: "switchboard" });
     store.recordSent({ chatId: 1, messageIds: [21], text: "b", by: "session a" });

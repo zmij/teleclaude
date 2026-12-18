@@ -245,6 +245,12 @@ describe("Registry", () => {
     expect(record?.parties).toEqual([{ kind: "person", id: "7", name: "Ann" }]);
     expect(record?.messages).toEqual(["1:5"]);
     expect(record?.lastSeen).toBe(5000);
+    // Seen in an older message (the history read back): first seen moves back.
+    const firstSeen = record?.firstSeen ?? 0;
+    expect(registry.earliest()).toBe(firstSeen);
+    registry.touch(one.id, { at: firstSeen - 10 });
+    expect(registry.get(one.id)).toMatchObject({ firstSeen: firstSeen - 10, lastSeen: 5000 });
+    expect(registry.earliest()).toBe(firstSeen - 10);
     expect(
       registry.live("default", { party: { kind: "person", id: "7" } }).map((r) => r.id),
     ).toEqual([one.id]);
