@@ -2238,6 +2238,10 @@ export const RUNNER_COMMANDS: readonly { command: string; description: string }[
     description: "Start the session's claude again, resumed (runner session)",
   },
   { command: "clear", description: "Start a new conversation in the session (runner session)" },
+  {
+    command: "progress",
+    description: "Show or switch how much tool activity the session shows (runner session)",
+  },
 ];
 
 /** A runner session's own command for the owner's menu (`runner-commands`). */
