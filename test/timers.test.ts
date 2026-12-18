@@ -1,0 +1,245 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shared/client.js";
+import type { SessionEvent } from "../src/shared/protocol.js";
+import { Logger } from "../src/shared/telemetry/logger.js";
+import type { TimerAction } from "../src/shared/timers.js";
+import { type Messenger, SwitchboardServer } from "../src/switchboard/server.js";
+import { MessageStore } from "../src/switchboard/store.js";
+import { Timers } from "../src/switchboard/timers.js";
+
+/**
+ * Timers (docs/timers.md): a session sets one through the switchboard, which
+ * keeps it in its store and, when it fires, gives its event to the session
+ * that set it (or where it routed it), held while that session is away.
+ */
+
+const OWNER_CHAT = 1001;
+const NOON = Date.UTC(2026, 11, 18, 12, 0);
+
+class Quiet implements Messenger {
+  async send(): Promise<number[]> {
+    return [1];
+  }
+}
+
+interface Session {
+  bridge: SwitchboardConnection;
+  events: SessionEvent[];
+  identity: string;
+}
+
+type TimerEvent = Extract<SessionEvent, { type: "timer" }>;
+
+describe("switchboard IPC: timers", () => {
+  let dir: string;
+  let socketPath: string;
+  let store: MessageStore;
+  let server: SwitchboardServer;
+  let timers: Timers;
+  let now: number;
+  let wake: (() => void) | undefined;
+  const open: SwitchboardConnection[] = [];
+
+  async function ctl(body: Parameters<SwitchboardConnection["request"]>[0]): Promise<Reply> {
+    const connection = await SwitchboardConnection.connect(socketPath);
+    try {
+      return await connection.request(body);
+    } finally {
+      connection.close();
+    }
+  }
+
+  const timer = (sessionId: string, action: TimerAction) =>
+    ctl({ type: "timer", sessionId, action });
+
+  async function refusal(promise: Promise<Reply>): Promise<{ code: string; message: string }> {
+    try {
+      await promise;
+    } catch (error) {
+      if (error instanceof SwitchboardError) {
+        return { code: error.code, message: error.message };
+      }
+      throw error;
+    }
+    return { code: "accepted", message: "" };
+  }
+
+  async function attach(sessionId: string, name: string, id?: string): Promise<Session> {
+    const bridge = await SwitchboardConnection.connect(socketPath);
+    open.push(bridge);
+    const events: SessionEvent[] = [];
+    bridge.onEvent((event) => events.push(event));
+    await bridge.request({ type: "register", sessionId, label: `project-${sessionId}` });
+    const reply = await ctl({
+      type: "attach",
+      sessionId,
+      identity: { ...(id !== undefined && { id }), name, project: `/work/${name}`, host: "box" },
+      features: ["hand-offs"],
+    });
+    return { bridge, events, identity: reply.identity?.id ?? "" };
+  }
+
+  const fired = (session: Session): TimerEvent[] =>
+    session.events.filter((event): event is TimerEvent => event.type === "timer");
+
+  /** Moves the clock and wakes the timers, as the system timer would. */
+  const advance = (ms: number): void => {
+    now += ms;
+    const pending = wake;
+    wake = undefined;
+    pending?.();
+  };
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-timers-ipc-"));
+    socketPath = path.join(dir, "bot.sock");
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    now = NOON;
+    wake = undefined;
+    timers = new Timers({
+      store: store.timers,
+      events: new Logger({ level: "debug", sinks: [] }, "timers"),
+      now: () => now,
+      fire: (record, fire) => server.fireTimer(record, fire),
+      setTimer: (_ms, callback) => {
+        wake = callback;
+        return () => {
+          if (wake === callback) {
+            wake = undefined;
+          }
+        };
+      },
+    });
+    server = new SwitchboardServer({
+      messenger: new Quiet(),
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      sessions: store.sessions,
+      handOffsDir: path.join(dir, "hand-offs"),
+      timers,
+    });
+    await server.listen(socketPath);
+    timers.start();
+  });
+
+  afterEach(async () => {
+    timers.stop();
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("gives a session its timer when it fires, with its note and who set it", async () => {
+    const a = await attach("a", "quiz");
+    const set = await timer("a", {
+      kind: "set",
+      spec: { in: "30m", name: "polls", note: "close the quiz polls" },
+    });
+    expect(set.timer?.timer).toMatchObject({
+      name: "polls",
+      next: NOON + 30 * 60_000,
+      route: "this session",
+      setBy: { identity: a.identity, name: "quiz" },
+    });
+    expect(set.timer?.summary).toContain("Timer set: polls");
+    advance(30 * 60_000);
+    await vi.waitFor(() => expect(fired(a)).toHaveLength(1));
+    expect(fired(a)[0]).toEqual({
+      type: "timer",
+      id: set.timer?.timer?.id,
+      name: "polls",
+      note: "close the quiz polls",
+      setBy: { kind: "session", identity: a.identity, name: "quiz" },
+      setAt: NOON,
+      scheduledFor: NOON + 30 * 60_000,
+      firedAt: NOON + 30 * 60_000,
+    });
+    expect((await timer("a", { kind: "list" })).timer?.timers).toEqual([]);
+  });
+
+  it("holds a timer for a session that is away, until it attaches again", async () => {
+    const a = await attach("a", "quiz");
+    await timer("a", { kind: "set", spec: { in: "5m", note: "close the polls" } });
+    a.bridge.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(0));
+    advance(5 * 60_000);
+    const back = await attach("a2", "quiz", a.identity);
+    expect(back.identity).toBe(a.identity);
+    await vi.waitFor(() => expect(fired(back)).toHaveLength(1));
+    expect(fired(back)[0]).toMatchObject({ note: "close the polls", held: true });
+  });
+
+  it("routes a timer to another session, or to the front desk", async () => {
+    const a = await attach("a", "front");
+    const b = await attach("b", "poc");
+    await timer("b", {
+      kind: "set",
+      spec: { in: "1m", note: "for front", route: { kind: "session", to: "front" } },
+    });
+    await timer("a", {
+      kind: "set",
+      spec: { in: "2m", note: "for the desk", route: { kind: "role", role: "front-desk" } },
+    });
+    advance(60_000);
+    await vi.waitFor(() => expect(fired(a)).toHaveLength(1));
+    expect(fired(a)[0]).toMatchObject({ note: "for front", setBy: { name: "poc" } });
+    expect(fired(b)).toEqual([]);
+    advance(60_000);
+    await vi.waitFor(() => expect(fired(a)).toHaveLength(2));
+    expect(fired(a)[1]).toMatchObject({ note: "for the desk", setBy: { name: "front" } });
+  });
+
+  it("refuses a route to a session or role the bot doesn't know", async () => {
+    await attach("a", "quiz");
+    const unknown = await refusal(
+      timer("a", { kind: "set", spec: { in: "1m", route: { kind: "session", to: "nobody" } } }),
+    );
+    expect(unknown.code).toBe("timer-failed");
+    expect(unknown.message).toContain("no session");
+    const role = await refusal(
+      timer("a", { kind: "set", spec: { in: "1m", route: { kind: "role", role: "coder" } } }),
+    );
+    expect(role.message).toBe("no role coder on this bot");
+  });
+
+  it("lists and cancels a session's own timers; the owner's sessions see them all", async () => {
+    await attach("a", "quiz");
+    await attach("b", "poc");
+    await timer("a", { kind: "set", spec: { in: "1h", name: "polls" } });
+    const theirs = await timer("b", { kind: "set", spec: { cron: "0 9 * * *", timezone: "UTC" } });
+    expect((await timer("a", { kind: "list" })).timer?.timers?.map((view) => view.name)).toEqual([
+      "polls",
+    ]);
+    const all = await timer("a", { kind: "list", all: true });
+    expect(all.timer?.timers).toHaveLength(2);
+    expect(all.timer?.summary).toContain("set by poc");
+    // By name: only its own.
+    const none = await refusal(timer("b", { kind: "cancel", name: "polls" }));
+    expect(none.message).toBe('this session has no timer called "polls"');
+    const cancelled = await timer("a", { kind: "cancel", name: "polls" });
+    expect(cancelled.timer?.cancelled?.name).toBe("polls");
+    // By id: the owner's sessions cancel any.
+    const id = theirs.timer?.timer?.id as string;
+    expect((await timer("a", { kind: "cancel", id })).timer?.cancelled?.id).toBe(id);
+    expect((await timer("a", { kind: "list", all: true })).timer?.summary).toBe(
+      "No timers on this bot.",
+    );
+  });
+
+  it("refuses a session that is not attached, and a time that can't be", async () => {
+    await attach("a", "quiz");
+    const unattached = await refusal(timer("zz", { kind: "set", spec: { in: "1m" } }));
+    expect(unattached.code).toBe("not-attached");
+    const passed = await refusal(timer("a", { kind: "set", spec: { at: "2020-01-01T00:00Z" } }));
+    expect(passed.code).toBe("timer-failed");
+    expect(passed.message).toContain("has passed");
+  });
+});

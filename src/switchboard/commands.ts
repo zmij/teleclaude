@@ -147,6 +147,9 @@ export async function answerCommand(
     case "restart_switchboard":
       // The switchboard's app answers it in the owner's private chat; anywhere else, this.
       return "Send /restart_switchboard in your private chat with me.";
+    case "timers":
+      // The switchboard's app answers it in the owner's private chat; anywhere else, this.
+      return "Send /timers in your private chat with me.";
   }
 }
 
@@ -366,6 +369,7 @@ export function helpText(owner: boolean): string {
       "/reload_config: read the bot's config again; I say what took effect and what needs a restart",
       "/sessions: the runners' sessions; change one's model, restart, clear, stop or start it, or end a spawn",
       "/restart_switchboard: restart my switchboard; I say so once it is back",
+      "/timers: every timer sessions set, with a button to cancel each",
     );
   }
   return lines.join("\n");

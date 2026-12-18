@@ -72,6 +72,9 @@
 //   node ctl.mjs request-users --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       (the request as JSON on stdin: {"text","button","quantity","bots","premium","name","username"};
 //       a private chat only; the picked users come back as a users-shared event)
+//   node ctl.mjs timer --session <id> [--bot <name>] --action=set|list|cancel
+//       (set: the timer as JSON on stdin: {"at"|"in"|"cron","timezone","name","note","route"};
+//       list: --all for every timer (the owner's sessions); cancel: --timer=<id> or --name=<name>)
 //   node ctl.mjs reactions-subscribe|reactions-unsubscribe --session <id> [--bot <name>] [--chat <id>]
 //       [--message <id>]   (no --message: every message in the chat)
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
@@ -234,6 +237,7 @@ import {
 } from "../shared/switchboard.js";
 import { defaultTelemetryDir } from "../shared/telemetry/files.js";
 import { renderPrometheus } from "../shared/telemetry/metrics.js";
+import { parseTimerAction } from "../shared/timers.js";
 import {
   downloadModel,
   envStatus,
@@ -371,6 +375,9 @@ const options = {
   // github-token: the repository (owner/name) and, optionally, which of the bot's GitHub Apps.
   repo: { type: "string" },
   "github-app": { type: "string" },
+  // timer: the timer to cancel (its id), and list's every timer on the bot.
+  timer: { type: "string" },
+  all: { type: "boolean" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -1093,6 +1100,31 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         request: parseUsersRequestSpec(spec),
       };
     }
+    case "timer": {
+      const kind = values.action ?? "list";
+      if (kind === "set") {
+        const input = (await readStdin()).trim();
+        let spec: unknown;
+        try {
+          spec = JSON.parse(input === "" ? "null" : input);
+        } catch {
+          throw new Error(
+            'timer --action=set reads the timer as JSON on stdin, such as {"in":"30m","note":"close the poll"}',
+          );
+        }
+        return { type: "timer", sessionId, action: parseTimerAction({ kind, spec }) };
+      }
+      return {
+        type: "timer",
+        sessionId,
+        action: parseTimerAction({
+          kind,
+          ...(values.all === true && { all: true }),
+          ...(values.timer !== undefined && { id: values.timer }),
+          ...(values.name !== undefined && { name: values.name }),
+        }),
+      };
+    }
     case "reactions-subscribe":
     case "reactions-unsubscribe": {
       const chatId = integer("chat", values.chat);
@@ -1485,7 +1517,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
+        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, timer, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
       );
   }
 }

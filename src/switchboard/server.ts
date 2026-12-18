@@ -183,6 +183,14 @@ import {
 import type { MetricData } from "../shared/telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
 import {
+  describeTimer,
+  routeAsSendTarget,
+  TimerError,
+  type TimerEvent,
+  type TimerOutcome,
+  type TimerRouteSpec,
+} from "../shared/timers.js";
+import {
   applySessionTopicWatches,
   describeTopicWatch,
   MAX_SESSION_TOPIC_WATCHES,
@@ -260,6 +268,8 @@ import {
 import type { IdentityClaim, IdentityDetails, SessionEnd, StoredRoles } from "./session-store.js";
 import { type FormRunnerLink, linkKey, type QueryLink, SpawnQueries } from "./spawn-query.js";
 import type { SwitchboardTelemetry } from "./telemetry.js";
+import { setterKey, type TimerRecord, type TimerRoute, type TimerSetter } from "./timer-store.js";
+import { type TimerFire, type Timers, timerView } from "./timers.js";
 import { Transfers } from "./transfers.js";
 import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
 import { workStartOf } from "./work-attribution.js";
@@ -803,6 +813,8 @@ export interface SwitchboardServerOptions {
     start(chatId: number, threadId: number | undefined, action: ChatAction, ms: number): void;
     stop(chatId: number, threadId: number | undefined): void;
   };
+  /** The timers sessions set (docs/timers.md); none: this switchboard keeps no timers. */
+  timers?: Timers;
   /**
    * Sends a request-users keyboard (Telegram's user picker) to a private chat
    * for a session; the answer comes back through {@link SwitchboardServer.usersShared}.
@@ -8200,6 +8212,9 @@ export class SwitchboardServer {
       case "session-send":
         await this.#sessionSend(connection, request);
         return;
+      case "timer":
+        this.#timer(connection, request);
+        return;
       case "hand-off":
       case "hand-off-fetch":
         await this.#handOffRequest(connection, request);
@@ -10870,6 +10885,248 @@ export class SwitchboardServer {
         },
       });
     }
+  }
+
+  /**
+   * Timers (docs/timers.md): an attached session sets them, lists and
+   * cancels its own; the owner's sessions (local, or of a trusted OS user)
+   * list and cancel any. A route is checked here (it names a role the bot
+   * defines, or a session it knows); a sandbox's, by its policy first.
+   */
+  #timer(connection: ConnectionId, request: Extract<Request, { type: "timer" }>): void {
+    const { id, sessionId, action } = request;
+    const fail = (message: string): void => this.#respond(connection, id, "timer-failed", message);
+    const timers = this.#options.timers;
+    if (timers === undefined) {
+      fail("this switchboard keeps no timers");
+      return;
+    }
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+      return;
+    }
+    const identity = this.#identities.get(sessionId);
+    if (identity === undefined) {
+      fail("this session has no identity with the bot (its plugin is too old): it keeps no timers");
+      return;
+    }
+    const sandbox = this.#sandboxSessions.get(sessionId);
+    const setter: TimerSetter = {
+      kind: "session",
+      identity: identity.id,
+      name: identity.name,
+      ...(sandbox !== undefined && {
+        sandbox: {
+          profile: sandbox.profile,
+          ...(sandbox.creator !== undefined && { creator: sandbox.creator }),
+        },
+      }),
+    };
+    const own = setterKey(setter);
+    const answer = (timer: TimerOutcome): void =>
+      this.#write(connection, { type: "response", id, ok: true, timer });
+    switch (action.kind) {
+      case "set": {
+        const route = this.#timerRoute(sessionId, action.spec.route);
+        if (typeof route === "string") {
+          fail(route);
+          return;
+        }
+        try {
+          const set = timers.set(setter, action.spec, route ?? undefined);
+          const view = timerView(set.timer);
+          answer({
+            summary: `Timer set: ${describeTimer(view)}.${set.replaced === undefined ? "" : ` It replaced the timer of that name (${set.replaced.id}).`}`,
+            timer: view,
+            ...(set.replaced !== undefined && { replaced: timerView(set.replaced) }),
+          });
+        } catch (error) {
+          if (error instanceof TimerError) {
+            fail(error.message);
+            return;
+          }
+          throw error;
+        }
+        return;
+      }
+      case "list": {
+        if (action.all === true && !this.#ownerLevel(connection)) {
+          fail("only the owner's sessions list every timer; this session lists its own");
+          return;
+        }
+        const list = timers.list(action.all === true ? undefined : own).map(timerView);
+        answer({
+          summary:
+            list.length === 0
+              ? action.all === true
+                ? "No timers on this bot."
+                : "This session has no timers."
+              : list.map((view) => describeTimer(view, { setter: action.all === true })).join("\n"),
+          timers: list,
+        });
+        return;
+      }
+      case "cancel": {
+        const found =
+          action.id !== undefined
+            ? timers.get(action.id)
+            : timers.named(own, action.name as string);
+        const mine = found !== undefined && found.setter === own;
+        if (found === undefined || (!mine && !this.#ownerLevel(connection))) {
+          fail(
+            action.id !== undefined
+              ? `this session has no timer ${action.id}`
+              : `this session has no timer called ${JSON.stringify(action.name)}`,
+          );
+          return;
+        }
+        timers.cancel(found, identity.name);
+        const view = timerView(found);
+        answer({
+          summary: `Cancelled: ${describeTimer(view, { setter: !mine })}.`,
+          cancelled: view,
+        });
+        return;
+      }
+    }
+  }
+
+  /**
+   * Where a timer of this session's goes, as it named it: undefined for the
+   * session itself, a role the bot defines (or the front desk), or a session
+   * it names (attached or away, by identity or name); a string says why not.
+   */
+  #timerRoute(sessionId: string, route: TimerRouteSpec | undefined): TimerRoute | null | string {
+    if (route === undefined || route.kind === "self") {
+      return null;
+    }
+    if (route.kind === "role") {
+      if (route.role !== FRONT_DESK_ROLE && this.roleDefinition(route.role) === undefined) {
+        return `no role ${route.role} on this bot`;
+      }
+      return { kind: "role", role: route.role };
+    }
+    const found = this.#findPeer(route.to);
+    if (found.kind === "unknown") {
+      return `no session ${JSON.stringify(route.to)} on this bot; known: ${describeCandidates(found.candidates)}`;
+    }
+    if (found.kind === "ambiguous") {
+      return `more than one session is called ${JSON.stringify(route.to)}; name it by identity: ${describeCandidates(found.candidates)}`;
+    }
+    if (this.#isSelf(sessionId, found.target)) {
+      return null;
+    }
+    if (found.target.identity === undefined) {
+      return `${found.target.name} has no identity with the bot (its plugin is too old): a timer can't be kept for it`;
+    }
+    return { kind: "session", identity: found.target.identity, name: found.target.name };
+  }
+
+  /** Whether a connection's sessions have the owner's rights: local, or a trusted OS user's. */
+  #ownerLevel(connection: ConnectionId): boolean {
+    const principal = this.#principalOf(connection);
+    return (
+      principal.kind === "local" || (principal.kind === "shared" && this.#isTrusted(principal))
+    );
+  }
+
+  /**
+   * A timer fired (docs/timers.md): its event goes where its setter routed
+   * it, checked again with the setter's rights now (a sandbox's profile, a
+   * role the bot still defines); refused, it comes back to the setter, saying
+   * why. A session away has it held until it attaches again.
+   */
+  fireTimer(timer: TimerRecord, fire: TimerFire): void {
+    const { spec } = timer;
+    let route = spec.route;
+    const refused = route === undefined ? undefined : this.#timerRouteProblem(spec.by, route);
+    if (refused !== undefined) {
+      this.#log(`timer ${timer.id}: its route is refused now (${refused}); it goes to its setter`);
+      route = undefined;
+    }
+    const event: TimerEvent = {
+      type: "timer",
+      id: timer.id,
+      ...(timer.name !== undefined && { name: timer.name }),
+      ...(spec.note !== undefined && { note: spec.note }),
+      setBy: { kind: "session", identity: spec.by.identity, name: spec.by.name },
+      setAt: timer.setAt,
+      scheduledFor: fire.scheduledFor,
+      firedAt: fire.firedAt,
+      ...(fire.late && { late: true }),
+      ...("cron" in spec.when && {
+        recurring: {
+          cron: spec.when.cron,
+          ...(spec.when.timezone !== undefined && { timezone: spec.when.timezone }),
+          ...(fire.next !== undefined && { next: fire.next }),
+        },
+      }),
+      ...(refused !== undefined && { refused }),
+    };
+    if (route?.kind === "role") {
+      this.#deliverToRole(event, route.role);
+      return;
+    }
+    const identity = route?.kind === "session" ? route.identity : spec.by.identity;
+    const live = this.#attachedUnder(identity, "");
+    if (live !== undefined) {
+      this.#write(live.connection, { type: "event", event });
+      return;
+    }
+    this.#hold(identity, { heldEvent: { ...event, held: true } });
+  }
+
+  /** Why a timer's route is refused now, with its setter's rights now; undefined when it is not. */
+  #timerRouteProblem(by: TimerSetter, route: TimerRoute): string | undefined {
+    if (route.kind === "role" && route.role !== FRONT_DESK_ROLE) {
+      if (this.roleDefinition(route.role) === undefined) {
+        return `the bot no longer defines role ${route.role}`;
+      }
+    }
+    if (by.sandbox === undefined) {
+      return undefined;
+    }
+    const profile = this.#options.sandboxes?.profiles.get(by.sandbox.profile);
+    if (profile === undefined) {
+      return `sandbox profile ${by.sandbox.profile} is no longer configured`;
+    }
+    return this.#sandboxSendProblem(
+      profile,
+      routeAsSendTarget(
+        route.kind === "role"
+          ? { kind: "role", role: route.role }
+          : { kind: "session", to: route.identity },
+      ),
+    );
+  }
+
+  /**
+   * An event routed to a role (a timer's): to the holder its dispatch picks
+   * (every holder for `all`), else kept for the role, by its offline rule;
+   * the front desk's, kept for the front desk while none is attached.
+   */
+  #deliverToRole(event: TimerEvent, role: string): void {
+    const target = this.#roleTarget(role, true);
+    const decision = decideRoute({
+      target,
+      roleOffline: (name) => this.#roleOfflineRule(name),
+      event: true,
+    });
+    if (decision.action === "hold") {
+      this.#hold(decision.identity, { heldEvent: { ...event, held: true } });
+      return;
+    }
+    if (decision.action === "hold-role") {
+      this.#hold(roleHeldKey(decision.role), {
+        heldEvent: { ...event, held: true, asRole: decision.role },
+      });
+      return;
+    }
+    if (decision.session === undefined && this.#attachments.attached === undefined) {
+      this.#hold(FRONT_DESK_KEPT, { heldEvent: { ...event, held: true } });
+      return;
+    }
+    this.#sendRoutedEvent(event, decision);
   }
 
   /** The session `to` names among the attached ones and those away (see resolvePeer). */

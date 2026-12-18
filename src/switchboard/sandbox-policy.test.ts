@@ -223,6 +223,27 @@ describe("the sandbox policy", () => {
     expect(verdict({ type: "session-send", replyTo: "m1", text: "hi" }).ok).toBe(true);
   });
 
+  it("keeps its own timers, routed only to whom it may send", () => {
+    const set = (route?: unknown) =>
+      verdict({
+        type: "timer",
+        action: { kind: "set", spec: { in: "5m", ...(route !== undefined && { route }) } },
+      });
+    expect(set().ok).toBe(true);
+    expect(set({ kind: "session", to: "front" }).ok).toBe(true);
+    expect(set({ kind: "session", to: "owners-session" })).toEqual({
+      ok: false,
+      reason: "not a peer",
+    });
+    expect(set({ kind: "role", role: "coder" })).toEqual({ ok: false, reason: "not a peer" });
+    expect(verdict({ type: "timer", action: { kind: "list" } }).ok).toBe(true);
+    expect(verdict({ type: "timer", action: { kind: "list", all: true } })).toEqual({
+      ok: false,
+      reason: "a sandbox session lists only its own timers",
+    });
+    expect(verdict({ type: "timer", action: { kind: "cancel", name: "x" } }).ok).toBe(true);
+  });
+
   it("gets GitHub tokens only for its repositories, naming no App but its roles'", () => {
     const token = (input: unknown, ctx?: SandboxContext) =>
       verdict({ type: "extension-call", tool: "github_token", input }, ctx);

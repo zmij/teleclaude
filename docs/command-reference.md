@@ -87,6 +87,7 @@ project file that names one has none of its commands loaded).
 | `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                                                      |
 | `/reload_config`                   | you            | Read the bot's config again, as `/teleclaude reload` does: what took effect, what needs a restart ([Configuration](configuration.md#reloading-the-config))                               |
 | `/restart_switchboard`             | you            | Restart the bot's switchboard, as `/teleclaude restart` does; the chat says when it is back                                                                                              |
+| `/timers`                          | you            | Every timer sessions set, the soonest first, each with a button to cancel it ([Timers](timers.md))                                                                                       |
 
 The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`

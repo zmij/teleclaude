@@ -264,6 +264,10 @@ export const BOT_COMMANDS = {
     description: "Restart the bot's switchboard; I say so here once it is back",
     ownerOnly: true,
   },
+  timers: {
+    description: "Every timer sessions set, with a button to cancel each",
+    ownerOnly: true,
+  },
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 } as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 

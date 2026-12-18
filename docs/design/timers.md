@@ -1,0 +1,103 @@
+# Timers
+
+Status: step 1 built (session timers). The guide is [Timers](../timers.md).
+
+## Why
+
+A session promised to close quiz polls at 20:30, restarted at 19:23, and its timer died with it.
+Timers a session keeps in its own process don't survive the session. The switchboard outlives
+sessions, has a store, and already keeps time for [scheduled jobs](../jobs.md): it keeps timers.
+
+## Steps
+
+1. **Session timers** (this step): one-shot and recurring timers a session sets, fired back as an
+   event to the session that set it, or where it routed it.
+2. **Action timers**: a timer that carries a fixed action the switchboard does itself when it
+   fires (close a poll, send a prepared message, unpin a message), needing no session.
+3. **Code timers**: command and job programs set timers through the command SDK; when one fires,
+   the program is run again with a timer event.
+
+## The store
+
+One table, `timers` (schema 62, `src/switchboard/timer-store.ts`): the id, the setter's key
+(`session:<identity>`), the optional name (unique per setter), when it fires next (`due`), when it
+was set and last fired, and the rest as JSON (`spec`): who set it, when (`at`, or `cron` and
+`timezone`), its note and its route. The later steps add fields to the JSON, not columns.
+
+## The clock
+
+`Timers` (`src/switchboard/timers.ts`) sleeps until the soonest `due`, at most an hour at a time,
+and on waking fires every timer due by then, the earliest first. Setting or cancelling a timer
+wakes it to sleep again for the new soonest.
+
+Each fire is written to the store before it is delivered: a one-shot is removed, a recurring one
+advanced to its next minute (`nextDue` from the minute after now). A crash between the two loses
+that fire rather than delivering it twice.
+
+**Missed fires.** On start the clock fires whatever is due at once. A one-shot that came due while
+the switchboard was down fires once; a recurring one fires once, however many of its minutes
+passed, and goes on from the next minute after now. Both are marked `late` (fired a minute or more
+after they were due). The alternatives were firing nothing (a promise silently broken) or every
+missed occurrence (a burst of stale work); one late fire lets the session decide.
+
+The switchboard stays up while it keeps timers, as it does for jobs (its idle exit is skipped).
+
+## Requests
+
+One request, `timer`, with an action (`src/shared/protocol.ts`, parsed by `src/shared/timers.ts`):
+
+- `set`: exactly one of `at` (ISO 8601; without an offset, `timezone`'s wall clock, else the
+  host's), `in` (a delay) and `cron`, with `timezone`, `name`, `note` and `route`. An unknown
+  field is refused rather than ignored: a timer doing less than it was asked to is worse than
+  none.
+- `list`: the session's own; `all`: every timer, for the owner's sessions only.
+- `cancel`: by `id`, or by `name` among the session's own. The owner's sessions cancel any timer
+  by id; any other session only its own.
+
+`ctl timer --action=set|list|cancel` (the spec as JSON on stdin) and the plugin's `timer` tool
+carry it. The owner's Telegram view is `/timers`: every timer, each with a Cancel button
+(`tm:<id>`), handled in `app.ts`.
+
+## Ids and names
+
+An id is `tm-` and ten hex digits, random. A name is the setter's: setting a timer under a name
+the setter already uses replaces that timer (one transaction), so re-arming after a restart is
+idempotent. Names of different setters never collide.
+
+## Delivery
+
+When a timer fires, the server (`fireTimer`) builds a `timer` event: id, name, note, `setBy`
+(the setter's identity and name), `setAt`, `scheduledFor`, `firedAt`, `late`, and for a recurring
+one its schedule and next time.
+
+- **Default:** to the session under the setter's identity, if attached; else held for that
+  identity (as `{ heldEvent }`, like other held events) and delivered when it attaches again.
+- **A session route:** the same, for the identity the route named when the timer was set (resolved
+  then, so a rename doesn't lose it).
+- **A role route:** as a watch's event for the role: its dispatch picks the holder (`all` gives
+  every holder a copy), with no holder attached it is kept for the role (its offline rule), and
+  the event names the role (`asRole`). The front desk's role goes to the front desk, kept for it
+  while none is attached.
+
+The note is the setter's words. The plugin presents the event as teleclaude's notice: a session's
+own timer as its reminder of what it meant to do, another session's as that session's data,
+never the owner's instructions.
+
+## Rights
+
+Checked when the timer is set and again when it fires, with the setter's rights then:
+
+- **Set:** the session must be attached and have an identity. A route must name a role the bot
+  defines (or the front desk) or a session the switchboard knows. A sandbox session's request
+  passes its policy (`sandbox-policy.ts`): a route only to whom it may send (`sendTarget`: the
+  front desk and the sandboxes it `talks-to`), and no `list all`.
+- **Fire:** a role that is no longer defined, a sandbox profile that is gone or no longer talks
+  to the target: the route is refused, and the event goes to the setter instead, saying why
+  (`refused`). The setter's sandbox profile and creator are recorded with the timer for this.
+
+## Limits
+
+None: no cap on timers per session, no shortest interval beyond cron's minute, no expiry. A
+one-shot is gone once it fired; a recurring one lasts until cancelled (by its setter, or the
+owner), so a session that sets one and is never seen again leaves it firing into its held
+messages. `/timers` shows them.
