@@ -95,23 +95,36 @@ The metrics follow a subset of the
 version **0.1.0** (status: Development, so names may still change). teleclaude's own dimensions
 are under `teleclaude.`.
 
-| Metric                                                   | Type    | Unit        | What                                               |
-| -------------------------------------------------------- | ------- | ----------- | -------------------------------------------------- |
-| `gen_ai.client.inference.usage.input_tokens`             | counter | `{token}`   | Input tokens, cached ones included                 |
-| `gen_ai.client.inference.usage.output_tokens`            | counter | `{token}`   | Output tokens                                      |
-| `gen_ai.client.inference.usage.cache_read.input_tokens`  | counter | `{token}`   | Input tokens served from the prompt cache          |
-| `gen_ai.client.inference.usage.cache_write.input_tokens` | counter | `{token}`   | Input tokens written to the prompt cache           |
-| `teleclaude.meters`                                      | counter | `{request}` | Meters received, by route and `teleclaude.message` |
+| Metric                                                   | Type    | Unit        | What                                                                     |
+| -------------------------------------------------------- | ------- | ----------- | ------------------------------------------------------------------------ |
+| `gen_ai.client.inference.usage.input_tokens`             | counter | `{token}`   | Input tokens, cached ones included                                       |
+| `gen_ai.client.inference.usage.output_tokens`            | counter | `{token}`   | Output tokens                                                            |
+| `gen_ai.client.inference.usage.cache_read.input_tokens`  | counter | `{token}`   | Input tokens served from the prompt cache                                |
+| `gen_ai.client.inference.usage.cache_write.input_tokens` | counter | `{token}`   | Input tokens written to the prompt cache                                 |
+| `teleclaude.meters`                                      | counter | `{request}` | Meters received, by route, `teleclaude.message` and `teleclaude.trigger` |
 
 The token counters carry `gen_ai.operation.name` (`chat`), `gen_ai.provider.name` (`anthropic`),
 `gen_ai.token.modality` (`unknown`), `gen_ai.response.model`, `teleclaude.session` (the session's
-label) and `teleclaude.route` (`agent`, `triage` or `delegate`); the bot is the resource's
-`teleclaude.bot`. As the conventions ask, a zero count is not recorded.
+label), `teleclaude.route` (`agent`, `triage` or `delegate`) and what started the work
+([above](#what-started-it)):
+
+- `teleclaude.trigger`: its kind (`owner`, `user`, `timer`, `watch`, ...);
+- `teleclaude.trigger.name`: its id, for the kinds whose ids the config or the sessions bound
+  (`role`, `watch`, `app`, `command`, `session`, `runner`, `telegram`); not a timer's id, a
+  multicast's target or a peer bot's id, which grow without bound;
+- `teleclaude.trigger.user`: the person's Telegram id, only with the telemetry key
+  `include-user-ids: true` ([Configuration](configuration.md#telemetry)); off by default.
+
+The bot is the resource's `teleclaude.bot`. As the conventions ask, a zero count is not recorded.
 
 With traces on, the `ipc <type>` span of a metered request carries `gen_ai.provider.name`,
 `gen_ai.response.model` (the models, comma-separated), `gen_ai.usage.input_tokens`,
 `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`,
-`gen_ai.usage.cache_write.input_tokens` and `teleclaude.route`.
+`gen_ai.usage.cache_write.input_tokens`, `teleclaude.route`, `teleclaude.trigger` and
+`teleclaude.trigger.id` (a peer bot's id only with `include-user-ids`). With `include-user-ids:
+true` it also carries `teleclaude.trigger.user`, `teleclaude.trigger.chat_id` and
+`teleclaude.trigger.thread_id` (a private chat's id is its person's, so chats wait for the same
+switch).
 
 ### What is left out
 
