@@ -88,6 +88,8 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no switchboard runs):
   asks the running switchboard to stop (the status board notes "Restarting (requested by …)."), or stops it
   by signal if it does not answer, starts a fresh one with the current build and attaches this
   session again, with its project commands and delegation. It works after a plugin reload too.
+  A session that is not attached to the bot only restarts it and stays detached: the sessions
+  attached there start the fresh switchboard and attach again by themselves.
   From Telegram, the owner sends
   [`/restart_switchboard`](command-reference.md#in-telegram-the-bots-own-commands) in their private
   chat with the bot; the attached sessions' bridges start the new switchboard, and the chat says
