@@ -52,6 +52,7 @@ import {
   type GuardVerdict,
 } from "./guard.js";
 import { type AttachIdentity, cleanSessionName, isUuid, MAX_IDENTITY_NAME } from "./identity.js";
+import type { InlineDiscoverEvent } from "./inline.js";
 import {
   type PermissionAction,
   PermissionActionError,
@@ -813,6 +814,12 @@ export type SessionEvent =
   | CommandRequestEvent
   | RolePickEvent
   /**
+   * An inline query whose first word is no keyword (`inline.discovery:
+   * triage`): the plugin's small model maps it to a keyword, answered with
+   * `inline-discover-answer`. Never shown to the session's model; data.
+   */
+  | InlineDiscoverEvent
+  /**
    * A session asked for a new one (docs/design/spawning.md): only to a
    * runner's link, which answers with `spawn-answer` before the deadline.
    */
@@ -1499,6 +1506,18 @@ type RequestKind =
       sessionId: string;
       request: string;
       holder?: string;
+      error?: string;
+    }
+  /**
+   * The plugin's answer to an `inline-discover` event: the keyword its model
+   * picked, none (neither field), or why it could not pick.
+   */
+  | {
+      id: number;
+      type: "inline-discover-answer";
+      sessionId: string;
+      request: string;
+      keyword?: string;
       error?: string;
     }
   | {
@@ -2463,6 +2482,8 @@ export type ErrorCode =
   | "command-failed"
   /** A role-pick answer to a request that is not waiting for it (unknown, answered, too late). */
   | "pick-unknown"
+  /** An inline-discover answer to a request that is not waiting for it (unknown, answered, too late). */
+  | "discover-unknown"
   /** Keeping messages or managing pins failed, or this switchboard keeps no store. */
   | "retention-failed"
   /** The session's runtime settings could not be recorded. */
@@ -2749,6 +2770,8 @@ export interface InlineConfigured {
   handlers: { keyword: string; type: string; access: string; description?: string }[];
   default?: string;
   menu: boolean;
+  /** `triage`: the triage model maps unknown first words to keywords. */
+  discovery?: "keywords" | "triage";
   groupUsers: boolean;
   cacheSeconds: number;
   counts: {
@@ -4798,6 +4821,37 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         request,
         ...(named !== undefined && { holder: named }),
         ...(failed !== undefined && { error: failed }),
+      };
+    }
+    case "inline-discover-answer": {
+      const { request, keyword, error } = record;
+      if (typeof request !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(request)) {
+        throw new ProtocolError("request must be the id of an inline-discover event");
+      }
+      if (
+        keyword !== undefined &&
+        (typeof keyword !== "string" || !/^[a-z0-9_-]{1,32}$/.test(keyword))
+      ) {
+        throw new ProtocolError("keyword must be one of the inline keywords offered");
+      }
+      if (
+        error !== undefined &&
+        (typeof error !== "string" || error.trim() === "" || error.length > 1000)
+      ) {
+        throw new ProtocolError("error must be a non-empty text (up to 1000 characters)");
+      }
+      if (keyword !== undefined && error !== undefined) {
+        throw new ProtocolError(
+          "give keyword (the pick), error (why there is none), or neither (no keyword fits)",
+        );
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        request,
+        ...(keyword !== undefined && { keyword }),
+        ...(error !== undefined && { error }),
       };
     }
     case "guard-decide": {

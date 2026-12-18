@@ -5,8 +5,10 @@ bot isn't in, a channel. Telegram asks the bot for results and shows them above 
 the result they tap is posted into that chat by them, "via @your_bot".
 
 teleclaude answers from the bot's `inline:` config, without a model: the first word of the query
-is a **keyword** that picks a handler, and the rest of the query is its argument. Queries never
-reach the session. The design and what comes later are in
+is a **keyword** that picks a handler, and the rest of the query is its argument. With
+`discovery: triage`, a small model maps a query whose first word is no keyword to one
+([below](#discovery-by-triage)). Queries never reach the session. The design and what comes later
+are in
 [docs/design/inline-mode.md](design/inline-mode.md).
 
 ## Turning it on
@@ -28,6 +30,7 @@ inline:
   group-users: false # people with group-only access may use inline mode
   cache: 30s # how long an answer is kept per person and query, here and by Telegram (0s-60m)
   menu: false # answer the empty query (just "@your_bot ") with the keywords
+  discovery: keywords # or triage: a small model maps a query whose first word is no keyword to one
   handlers:
     link:
       type: static
@@ -91,8 +94,27 @@ Answers are always **personal**: Telegram never shows one person's results to an
 
 - **`command`**: a [command handled by code](commands.md) answers, see below.
 
-`discovery: triage` (a small model mapping unmatched queries to a keyword) and model answers are
-not available yet; their types are refused with a note.
+Model answers (`type: model`) are not available yet; the type is refused with a note.
+
+### Discovery by triage
+
+`discovery: triage` helps people who don't know the keywords: a query whose first word is no
+keyword (`@your_bot kitty`) goes to the small triage model, which may pick one of the keywords the
+person may use, by the keywords and their `description`s, or none. The query is then answered as
+if it began with that keyword, the whole query as the argument (`cat kitty`); with none, as before
+(`default`, else an empty answer).
+
+- It runs once the person stops typing: the same query unchanged for a second. A query typed over
+  in that second answers empty.
+- The model has the inline time limit (2.5 s) to pick; without a pick in time it is as if it picked
+  none, and that answer isn't cached, so the next query asks again.
+- At most three times a minute per person; over that, queries answer as unmatched (not cached).
+- The pick is kept per person and query for `cache`.
+- An attached session's plugin runs the model (`haiku`), as it does for triage elsewhere; the
+  session's own model never sees the query, not even when the triage fails. Only the owner's own
+  sessions are asked, never a sandbox session or another OS user's untrusted one. With no such
+  session attached, queries answer as unmatched. The model's answer is checked: a keyword that
+  wasn't offered is taken as none.
 
 ## Code commands answering inline
 
@@ -157,8 +179,9 @@ stays empty and typing feels like a mention. The placeholder hints at the keywor
 
 ## Privacy and logs
 
-- The query is untrusted text typed by someone; it never reaches the session or a model. A
-  `command` handler's code gets it, as data, like a command's arguments.
+- The query is untrusted text typed by someone; it never reaches the session's model. A
+  `command` handler's code gets it, as data, like a command's arguments; with
+  `discovery: triage`, the triage model gets a query whose first word is no keyword, as data.
 - Logs at the default level carry the handler, the person's id, the chat type, the outcome and the
   time taken, never the query; at `debug` its first 32 characters. Queries from people without
   access are only counted.

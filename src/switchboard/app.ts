@@ -5177,6 +5177,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
                 }),
               );
           },
+          // discovery: triage: an attached session's plugin asks its small model, never the session.
+          discover: (ask, timeoutMs) => server.inlineDiscover(ask, timeoutMs),
           events: events.child("inline"),
           now,
         });

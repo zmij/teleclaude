@@ -1357,6 +1357,27 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(typeof answer.error === "string" && { error: answer.error }),
       };
     }
+    case "inline-discover-answer": {
+      // The triage model's keyword for an inline query: {request, keyword} (none: no keyword) or {request, error} on stdin.
+      let answer: { request?: unknown; keyword?: unknown; error?: unknown };
+      try {
+        answer = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'inline-discover-answer reads JSON on stdin, such as {"request":"d…","keyword":"cat"}',
+        );
+      }
+      if (typeof answer !== "object" || answer === null || typeof answer.request !== "string") {
+        throw new Error("inline-discover-answer needs the request's id");
+      }
+      return {
+        type: "inline-discover-answer",
+        sessionId,
+        request: answer.request,
+        ...(typeof answer.keyword === "string" && { keyword: answer.keyword }),
+        ...(typeof answer.error === "string" && { error: answer.error }),
+      };
+    }
     case "guard-decide": {
       // The triage model's decision on a join request the guard handed over; the reason on stdin.
       const reason = await readStdin();

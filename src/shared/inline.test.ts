@@ -67,8 +67,12 @@ describe("parseInlineConfig", () => {
     expect(config).toMatchObject({
       groupUsers: false,
       menu: false,
+      discovery: "keywords",
       cacheMs: DEFAULT_INLINE_CACHE_MS,
     });
+    expect(
+      parseInlineConfig({ handlers: { a: { type: "apps" } }, discovery: "triage" }, W).discovery,
+    ).toBe("triage");
     expect(config.default).toBeUndefined();
     expect(config.placeholder).toBeUndefined();
     expect(config.feedback).toBeUndefined();
@@ -95,8 +99,10 @@ describe("parseInlineConfig", () => {
 
   it.each([
     [{}, /handlers must name at least one handler/],
-    [{ handlers: { a: { type: "apps" } }, discovery: "triage" }, /triage is not supported yet/],
-    [{ handlers: { a: { type: "apps" } }, discovery: "model" }, /discovery must be keywords/],
+    [
+      { handlers: { a: { type: "apps" } }, discovery: "model" },
+      /discovery must be keywords or triage/,
+    ],
     [{ handlers: { a: { type: "command" } } }, /command must name a command handled by code/],
     [{ handlers: { a: { type: "command", command: "cat", pack: "p" } } }, /unknown key "pack"/],
     [{ handlers: { a: { type: "apps" } }, "sticker-stash": "chat" }, /sticker-stash must be owner/],

@@ -10,9 +10,20 @@
  *   query and offset for `cache`, the same time Telegram is told.
  * - The query is untrusted and never reaches the session; logs carry the
  *   handler, user id, chat type and outcome, the query text only at debug.
+ * - `discovery: triage`: a query whose first word is no keyword, unchanged for
+ *   a second, goes to the small triage model (an attached session's plugin,
+ *   never its model), which may pick one of the person's keywords; the query
+ *   is then answered as if it began with it. A few times a minute per person,
+ *   the pick cached per query.
  */
 
-import type { InlineConfig, InlineHandler, InlineHandlerType } from "../shared/inline.js";
+import { INLINE_DEADLINE_MS } from "../shared/code-commands.js";
+import type {
+  InlineConfig,
+  InlineDiscovery,
+  InlineHandler,
+  InlineHandlerType,
+} from "../shared/inline.js";
 import { MAX_INLINE_RESULTS } from "../shared/inline.js";
 import type { SenderAccess } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
@@ -92,6 +103,17 @@ export interface InlineDeps {
   command?: (handler: CommandHandler, query: InlineCommandQuery) => Promise<InlineAnswer>;
   /** Runs a `command` handler's code for a posted result (feedback on). */
   chosen?: (handler: CommandHandler, chosen: InlineCommandChosen) => void;
+  /**
+   * `discovery: triage`: the triage model's keyword for a query, one of those
+   * offered, or undefined for none; rejects when no session can run it or no
+   * answer came within `timeoutMs`.
+   */
+  discover?: (
+    ask: { query: string; keywords: { keyword: string; description?: string }[] },
+    timeoutMs: number,
+  ) => Promise<string | undefined>;
+  /** Waits (the quiet second before discovery); setTimeout by default. */
+  sleep?: (ms: number) => Promise<void>;
   events: Logger;
   now?: () => number;
 }
@@ -117,6 +139,7 @@ export interface InlineSummary {
   }[];
   default?: string;
   menu: boolean;
+  discovery: InlineDiscovery;
   groupUsers: boolean;
   cacheSeconds: number;
   counts: InlineCounts;
@@ -130,6 +153,12 @@ export const STICKER_SET_TTL_MS = 5 * 60_000;
 const MAX_CACHED = 2000;
 /** An answer that failed (Telegram refused a lookup) is cached this briefly. */
 const FAILED_CACHE_SECONDS = 5;
+/** Discovery runs once the person stops typing: the same query unchanged this long. */
+export const DISCOVERY_QUIET_MS = 1000;
+/** Discovery runs at most this many times a minute per person ("a few times a minute"). */
+export const DISCOVERY_PER_MINUTE = 3;
+/** The triage model's pick comes within the inline time limit, or the query answers as unmatched. */
+export const DISCOVERY_DEADLINE_MS = INLINE_DEADLINE_MS;
 
 const EMPTY = "(empty)";
 const MENU = "(menu)";
@@ -156,6 +185,12 @@ export class InlineService {
   readonly #chosen = new Map<string, number>();
   readonly #people = new Set<number>();
   #strangers = 0;
+  /** Each person's latest query (a counter), so discovery skips a query typed over. */
+  readonly #latest = new Map<number, number>();
+  /** The triage model's picks, per person and query (undefined: none of the keywords). */
+  readonly #picks = new Map<string, { keyword: string | undefined; until: number }>();
+  /** When discovery ran for each person in the last minute. */
+  readonly #discoveries = new Map<number, number[]>();
 
   constructor(deps: InlineDeps) {
     this.#d = deps;
@@ -236,6 +271,8 @@ export class InlineService {
     const normalized = query.trim().replace(/\s+/g, " ");
     const key = `${userId}\u0000${normalized}\u0000${offset}`;
     const now = this.#now();
+    const sequence = (this.#latest.get(userId) ?? 0) + 1;
+    this.#latest.set(userId, sequence);
     const cached = this.#cache.get(key);
     if (cached !== undefined && cached.until > now) {
       return {
@@ -251,6 +288,7 @@ export class InlineService {
       normalized,
       offset,
       context ?? { from: { id: userId, isBot } },
+      sequence,
     );
     if (computed.cache && computed.answer.cacheTime > 0) {
       if (this.#cache.size >= MAX_CACHED) {
@@ -270,6 +308,7 @@ export class InlineService {
   clearCache(): void {
     this.#cache.clear();
     this.#sets.clear();
+    this.#picks.clear();
   }
 
   summary(): InlineSummary {
@@ -286,6 +325,7 @@ export class InlineService {
       })),
       ...(config.default !== undefined && { default: config.default }),
       menu: config.menu,
+      discovery: config.discovery,
       groupUsers: config.groupUsers,
       cacheSeconds: Math.round(config.cacheMs / 1000),
       counts: {
@@ -303,6 +343,7 @@ export class InlineService {
     query: string,
     offset: string,
     context: { from: InlineSender; chatType?: string },
+    sequence: number,
   ): Promise<Computed> {
     const config = this.#d.config;
     const cacheTime = Math.round(config.cacheMs / 1000);
@@ -318,22 +359,46 @@ export class InlineService {
     const word = (query.split(" ")[0] as string).toLowerCase();
     let handler = config.handlers.get(word);
     let argument = query.slice(word.length).trim();
+    // Not kept when discovery did not settle it (typed over, over the rate, no
+    // answer): the same query may find its keyword next time.
+    let settled = true;
+    if (handler === undefined && config.discovery === "triage" && this.#d.discover !== undefined) {
+      const found = await this.#discover(userId, person, query, sequence);
+      if (found === "superseded") {
+        // A newer query from the same person gets its own answer.
+        return {
+          answer: { results: [], cacheTime: 0 },
+          handler: EMPTY,
+          outcome: "empty",
+          cache: false,
+        };
+      }
+      if (found === "unsettled") {
+        settled = false;
+      } else if (found !== undefined) {
+        // Answered as if the query began with the keyword.
+        handler = config.handlers.get(found);
+        argument = query;
+      }
+    }
     if (handler === undefined && config.default !== undefined) {
       handler = config.handlers.get(config.default);
       argument = query;
     }
     if (handler === undefined || !this.#allows(handler, userId, person)) {
-      return empty();
+      return settled
+        ? empty()
+        : { answer: { results: [], cacheTime: 0 }, handler: EMPTY, outcome: "empty", cache: false };
     }
     try {
       const answer = await this.#run(handler, userId, argument, offset, cacheTime, context);
       return {
-        answer,
+        answer: settled ? answer : { ...answer, cacheTime: 0 },
         handler: handler.keyword,
         outcome: answer.results.length === 0 && answer.button === undefined ? "empty" : "answered",
         // Apps answers follow publishes and access changes at once; a command's
         // is kept only as long as it says.
-        cache: handler.type !== "apps",
+        cache: settled && handler.type !== "apps",
       };
     } catch (error) {
       this.#d.events.warn("inline.handler_failed", "an inline handler failed", {
@@ -468,6 +533,88 @@ export class InlineService {
     }
   }
 
+  /**
+   * `discovery: triage` for a query whose first word is no keyword: after a
+   * quiet second, the triage model's pick among the keywords the person may
+   * use (cached per person and query), `undefined` when it picked none,
+   * `superseded` when a newer query came meanwhile, `unsettled` when it did
+   * not run or gave no answer in time.
+   */
+  async #discover(
+    userId: number,
+    person: Person,
+    query: string,
+    sequence: number,
+  ): Promise<string | undefined | "superseded" | "unsettled"> {
+    const config = this.#d.config;
+    const offered = [...config.handlers.values()].filter((handler) =>
+      this.#allows(handler, userId, person),
+    );
+    if (offered.length === 0) {
+      return undefined;
+    }
+    const key = `${userId}\u0000${query.toLowerCase()}`;
+    const known = this.#picks.get(key);
+    if (known !== undefined && known.until > this.#now()) {
+      return known.keyword;
+    }
+    await (this.#d.sleep ?? delay)(DISCOVERY_QUIET_MS);
+    if (this.#latest.get(userId) !== sequence) {
+      return "superseded";
+    }
+    const now = this.#now();
+    const recent = (this.#discoveries.get(userId) ?? []).filter((at) => now - at < 60_000);
+    if (recent.length >= DISCOVERY_PER_MINUTE) {
+      this.#discoveries.set(userId, recent);
+      this.#d.events.info("inline.discovery_limited", "inline discovery is over its rate", {
+        user_id: userId,
+      });
+      return "unsettled";
+    }
+    recent.push(now);
+    this.#discoveries.set(userId, recent);
+    const started = this.#now();
+    let picked: string | undefined;
+    try {
+      picked = await (this.#d.discover as NonNullable<InlineDeps["discover"]>)(
+        {
+          query,
+          keywords: offered.map((handler) => ({
+            keyword: handler.keyword,
+            ...(handler.description !== undefined && { description: handler.description }),
+          })),
+        },
+        DISCOVERY_DEADLINE_MS,
+      );
+    } catch (error) {
+      this.#d.events.info("inline.discovery_failed", "inline discovery gave no keyword", {
+        user_id: userId,
+        error: (error as Error).message,
+        ms: this.#now() - started,
+      });
+      return "unsettled";
+    }
+    // Only a keyword that was offered: the model's answer is checked, never trusted.
+    const keyword =
+      picked !== undefined && offered.some((handler) => handler.keyword === picked)
+        ? picked
+        : undefined;
+    this.#d.events.info("inline.discovered", "the triage model mapped an inline query", {
+      user_id: userId,
+      keyword: keyword ?? "(none)",
+      ms: this.#now() - started,
+    });
+    if (this.#picks.size >= MAX_CACHED) {
+      for (const [old, entry] of this.#picks) {
+        if (entry.until <= now || this.#picks.size >= MAX_CACHED) {
+          this.#picks.delete(old);
+        }
+      }
+    }
+    this.#picks.set(key, { keyword, until: this.#now() + config.cacheMs });
+    return keyword;
+  }
+
   #menu(userId: number, person: Person, cacheTime: number): Computed {
     const bot = this.#d.botUsername();
     const results = [...this.#d.config.handlers.values()]
@@ -584,6 +731,10 @@ export class InlineService {
   #now(): number {
     return (this.#d.now ?? Date.now)();
   }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms).unref());
 }
 
 /** A result id: `<keyword>:<suffix>`, at most 64 bytes, so a chosen result names its handler. */

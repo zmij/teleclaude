@@ -4089,6 +4089,56 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     });
   });
 
+  it("asks an attached session's plugin for an inline query's keyword, and takes only its answer (#422)", async () => {
+    await start();
+    const { a } = await two();
+    const keywords = [{ keyword: "cat", description: "A cat sticker" }, { keyword: "link" }];
+    const picked = server.inlineDiscover({ query: "kitty", keywords }, 10_000);
+    const asked = await vi.waitFor(() => {
+      const event = a.events.find((e) => e.type === "inline-discover");
+      expect(event).toBeDefined();
+      return event as Extract<SessionEvent, { type: "inline-discover" }>;
+    });
+    expect(asked).toMatchObject({ query: "kitty", keywords });
+    // Never as a message: nothing reaches the session's model.
+    expect(texts(a.events)).toEqual([]);
+    await expect(
+      ctl({
+        type: "inline-discover-answer",
+        sessionId: "b",
+        request: asked.request,
+        keyword: "cat",
+      }),
+    ).rejects.toThrow(/not waiting for this session's keyword/);
+    await ctl({
+      type: "inline-discover-answer",
+      sessionId: "a",
+      request: asked.request,
+      keyword: "cat",
+    });
+    expect(await picked).toBe("cat");
+    // None fits: neither field.
+    const none = server.inlineDiscover({ query: "weather", keywords }, 10_000);
+    const second = await vi.waitFor(() => {
+      const events = a.events.filter((e) => e.type === "inline-discover");
+      expect(events).toHaveLength(2);
+      return events[1] as Extract<SessionEvent, { type: "inline-discover" }>;
+    });
+    await ctl({ type: "inline-discover-answer", sessionId: "a", request: second.request });
+    expect(await none).toBeUndefined();
+    // No answer in time.
+    await expect(server.inlineDiscover({ query: "slow", keywords }, 100)).rejects.toThrow(
+      /no answer within 100 ms/,
+    );
+  });
+
+  it("refuses inline discovery when no session is attached (#422)", async () => {
+    await start();
+    await expect(
+      server.inlineDiscover({ query: "kitty", keywords: [{ keyword: "cat" }] }, 1000),
+    ).rejects.toThrow(/no available session/);
+  });
+
   it("sends a role's instructions with its work to a session not holding the role, never to a holder (#255)", async () => {
     const withText = {
       ...ROLES,

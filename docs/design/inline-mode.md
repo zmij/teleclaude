@@ -2,7 +2,8 @@
 
 Status: phases 0 to 2 implemented (config, access, `static`, `apps` and `stickers`; code
 commands answering inline with kinds `inline` and `inline-chosen`, `tc.inline.answer` and a
-sticker and photo stash; see [the guide](../inline.md)); `discovery: triage` to come. An
+sticker and photo stash; see [the guide](../inline.md)), and `discovery: triage`
+([#422](https://github.com/zmij/teleclaude/issues/422)). An
 `uploadStickerFile` file id turned out not to work in an inline sticker result
 (`STICKER_DOCUMENT_INVALID`), so stashed stickers and photos are posted to the owner's chat (or
 `sticker-stash: <chat id>`) and deleted at once for their file ids. Issue
@@ -178,6 +179,15 @@ it began with that keyword. It runs after the person stops typing (the same quer
 1 s), at most a few times a minute per person, and its pick is cached per query. **Never the main
 session**: inline queries are keystrokes from chats the session can't see, and nothing about them
 reaches it.
+
+As built ([#422](https://github.com/zmij/teleclaude/issues/422)): the switchboard sends an
+`inline-discover` event (the query and the keywords the person may use, with their descriptions)
+to the first attached session of the owner's own (never a sandbox's, nor an untrusted OS user's)
+within usage limits. Its plugin asks a small model and answers with `inline-discover-answer`: a
+keyword, none, or why there is none; unlike a command's triage it never falls back to the
+session. The model has the inline time limit (2.5 s); "a few times a minute" is three; the pick is
+kept for `cache`. A query typed over during the quiet second answers empty, and an answer without
+a settled pick (no answer, over the rate) is not cached.
 
 ### 3.2 Apps: the results button and app results
 

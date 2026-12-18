@@ -218,6 +218,8 @@ const RULES: { [K in Request["type"]]: Rule } = {
     heldOf(context).length > 0
       ? { ok: true, request }
       : no("a sandbox session picks only for roles it holds"),
+  // Inline queries come from chats no session sees; a sandbox session is never asked.
+  "inline-discover-answer": refuse("inline queries are never handed to a sandbox session"),
   "command-answer": (request: Request, context) =>
     heldOf(context).length > 0
       ? { ok: true, request }
