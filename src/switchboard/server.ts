@@ -19,7 +19,7 @@ import type { ButtonPress } from "../shared/buttons.js";
 import { CHAT_ACTION_DEFAULT_MS, type ChatAction } from "../shared/chat-actions.js";
 import type {
   CodeCommandSpec,
-  CommandAnswer,
+  CommandReply,
   Invocation,
   PickHolder,
   PickInvocation,
@@ -646,7 +646,7 @@ export interface SwitchboardServerOptions {
    */
   stickers?: (action: StickersAction) => Promise<StickersOutcome>;
   /** Records an answer to a code command's push (#165); throws with why it can't be. */
-  commandAnswer?: (answer: { request: string } & CommandAnswer, by?: string) => string;
+  commandAnswer?: (answer: CommandReply, by?: string) => string;
   /**
    * Runs a `pick: { route: deterministic }` role's handler (the owner's code)
    * and resolves with the holder's name it gives; rejects with why it gave none.
@@ -6109,6 +6109,11 @@ export class SwitchboardServer {
   /** Label of the attached session, if any. */
   get attachedLabel(): string | undefined {
     return this.#attachments.attached?.label;
+  }
+
+  /** Session id of the front desk (where events with no route go), if any is attached. */
+  get attachedSessionId(): string | undefined {
+    return this.#attachments.attached?.sessionId;
   }
 
   /**

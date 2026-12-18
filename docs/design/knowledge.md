@@ -254,6 +254,11 @@ extensions:
    - the extensions' SDK gained `observe` (what the bot sees: messages, the bot's own, deliveries,
      messages between sessions, topics closing) and side tasks for the helper (`helpers.ask` with
      `side`), metered to the extension;
+   - the extractor's ask has no deadline: an answer cut off by one is paid for and thrown away,
+     and the batch charged again on its retry. A batch fails (and is kept for later) only when the
+     session says the small model couldn't answer, or the session it went to detaches. One batch
+     per project is with the model at a time (the backfill's too); the others wait their turn and
+     take in what comes meanwhile;
    - values chosen here, to be confirmed: `debounce` 1 minute, `idle-after` 7 days, 30 messages
      a batch, 10 additions and 2 proposals per batch, ended concerns forgotten after 90 days, no
      access for sandbox sessions;

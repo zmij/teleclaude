@@ -548,6 +548,79 @@ describe("CodeCommands", () => {
     expect(stickerCalls[0]?.action).toMatchObject({ chatId: CHAT, threadId: 3 });
   });
 
+  describe("extensions' asks (helpers.ask)", () => {
+    let session: string | undefined;
+
+    beforeEach(() => {
+      session = "s-front";
+      commands.stop();
+      commands = new CodeCommands({
+        host: { ...host(), attachedSession: () => session },
+        storage: store.apps,
+        ownerId: OWNER,
+        stateRoot: path.join(dir, "state"),
+        events: new Logger({ level: "error", sinks: [] }),
+        now: () => now,
+      });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const lastRequest = () => (pushed.at(-1) as CommandRequestEvent).request;
+
+    it("waits past any fixed time without timeoutMs, with no deadline on the event", async () => {
+      vi.useFakeTimers();
+      const asked = commands.ask("knowledge", { task: "extract", side: true });
+      const event = pushed.at(-1) as CommandRequestEvent;
+      expect(event.side).toBe(true);
+      expect(event.deadline).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(commands.answer(event.request, { data: { add: [] } }, "triage")).toContain(
+        "the /knowledge handler has it",
+      );
+      await expect(asked).resolves.toEqual({ data: { add: [] } });
+    });
+
+    it("still gives up after timeoutMs when one is given", async () => {
+      vi.useFakeTimers();
+      const asked = commands.ask("github", { task: "slug", timeoutMs: 8000 });
+      expect((pushed.at(-1) as CommandRequestEvent).deadline).toBe(now + 8000);
+      const caught = expect(asked).rejects.toThrow(/no answer came in time/);
+      await vi.advanceTimersByTimeAsync(8000);
+      await caught;
+    });
+
+    it("rejects at once when the session declines it", async () => {
+      const asked = commands.ask("knowledge", { task: "extract", side: true });
+      expect(
+        commands.answer(lastRequest(), { error: "the small model gave no answer" }, "triage"),
+      ).toBe(`declined request ${lastRequest()}`);
+      await expect(asked).rejects.toThrow("not answered: the small model gave no answer");
+      expect(() => commands.answer(lastRequest(), { text: "late" })).toThrow(/not waiting/);
+    });
+
+    it("rejects when the session it went to detaches, not when another does", async () => {
+      const asked = commands.ask("knowledge", { task: "extract", side: true });
+      let settled = false;
+      void asked.catch(() => {}).finally(() => (settled = true));
+      commands.sessionsChanged(["s-front", "s-other"]);
+      commands.sessionsChanged(["s-front"]);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      commands.sessionsChanged(["s-other"]);
+      await expect(asked).rejects.toThrow("not answered: the session that had it detached");
+    });
+
+    it("rejects at once when no session is attached", async () => {
+      attached = false;
+      await expect(commands.ask("knowledge", { task: "extract", side: true })).rejects.toThrow(
+        /no Claude session/,
+      );
+    });
+  });
+
   describe("inline runs", () => {
     const query = (userId = FRIEND, text = "") => ({
       user: { id: userId, access: "dm" },

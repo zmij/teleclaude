@@ -219,6 +219,11 @@ export interface CodeCommandsHost {
   history(target: RunTarget, last: number): Promise<unknown>;
   /** Hands a push to the attached session; false when none is attached. */
   notifySession(event: CommandRequestEvent): boolean;
+  /**
+   * The session {@link notifySession} hands pushes to now (the front desk),
+   * so an extension's ask is given up when that session goes.
+   */
+  attachedSession?(): string | undefined;
   /** Sends an answer the handler did not wait for into the run's chat. */
   sendAnswer(target: RunTarget, text: string): Promise<void>;
   /** Sticker operations (#163), when the switchboard has them. */
@@ -278,13 +283,19 @@ export type RunOutcome =
   | { ok: true; exitCode: number | null; timedOut: boolean; calls: number; error?: string }
   | { ok: false; refused: string };
 
+/** How a waiting push ended: its answer, why it has none, or (undefined) its time ran out. */
+type PushOutcome = CommandAnswer | { declined: string } | undefined;
+
 interface PendingPush {
   command: string;
   target: RunTarget;
   wait: boolean;
-  deadline: number;
-  resolve?: (answer: CommandAnswer | undefined) => void;
+  /** When an answer is refused (ms since epoch); none for an ask without `timeoutMs`. */
+  deadline?: number;
+  resolve?: (outcome: PushOutcome) => void;
   timer?: NodeJS.Timeout;
+  /** The session an extension's ask went to: it is given up when that session goes. */
+  session?: string;
 }
 
 /** The wire error a call gets back. */
@@ -609,8 +620,11 @@ export class CodeCommands {
     );
   }
 
-  /** Records a model's answer to a push. Throws with why it can't be. */
-  answer(request: string, answer: CommandAnswer, by?: string): string {
+  /**
+   * Records a model's answer to a push, or (`error`) why it has none: a
+   * waiting push is given up at once. Throws with why it can't be.
+   */
+  answer(request: string, reply: CommandAnswer & { error?: string }, by?: string): string {
     this.#prunePushes();
     const pending = this.#pushes.get(request);
     if (pending === undefined) {
@@ -622,6 +636,19 @@ export class CodeCommands {
     if (pending.timer !== undefined) {
       clearTimeout(pending.timer);
     }
+    if (reply.error !== undefined) {
+      this.#deps.events.info("commands.declined", "a push of a code command was not answered", {
+        command: pending.command,
+        by: by ?? "unknown",
+        error: reply.error.slice(0, 200),
+      });
+      pending.resolve?.({ declined: reply.error });
+      return `declined request ${request}`;
+    }
+    const answer: CommandAnswer = {
+      ...(reply.text !== undefined && { text: reply.text }),
+      ...(reply.data !== undefined && { data: reply.data }),
+    };
     this.#deps.events.info("commands.answered", "a push of a code command was answered", {
       command: pending.command,
       by: by ?? "unknown",
@@ -643,14 +670,34 @@ export class CodeCommands {
   }
 
   /**
+   * The attached sessions changed: an extension's ask that went to a session
+   * no longer among them is given up (the extension may ask again later).
+   */
+  sessionsChanged(sessionIds: readonly string[]): void {
+    const attached = new Set(sessionIds);
+    for (const [id, pending] of this.#pushes) {
+      if (pending.session !== undefined && !attached.has(pending.session)) {
+        this.#pushes.delete(id);
+        if (pending.timer !== undefined) {
+          clearTimeout(pending.timer);
+        }
+        pending.resolve?.({ declined: "the session that had it detached" });
+      }
+    }
+  }
+
+  /**
    * An extension's task for the triage helper (`helpers.ask`,
    * docs/design/runner-extensions.md): a push that waits, in the owner's
    * private chat, named after the extension. Rejects at once when no session
-   * is attached, and when no answer came within `timeoutMs`.
+   * is attached, when the session declines it, when the session it went to
+   * detaches, and when no answer came within `timeoutMs` (when given: without
+   * one it has no deadline, so an answer the model is working on is never
+   * thrown away).
    */
   async ask(
     extension: string,
-    request: { task: string; data?: unknown; model?: string; timeoutMs: number; side?: boolean },
+    request: { task: string; data?: unknown; model?: string; timeoutMs?: number; side?: boolean },
   ): Promise<CommandAnswer> {
     if (request.model !== undefined && !/^[\w.:-]{1,64}$/.test(request.model)) {
       throw new Error("model must be a model name, such as haiku");
@@ -660,7 +707,8 @@ export class CodeCommands {
     }
     this.#prunePushes();
     const id = `c${randomBytes(12).toString("base64url")}`;
-    const deadline = this.#now() + request.timeoutMs;
+    const timeoutMs = request.timeoutMs;
+    const deadline = timeoutMs === undefined ? undefined : this.#now() + timeoutMs;
     const chat = { id: this.#deps.ownerId, type: "private" };
     const pending: PendingPush = {
       command: extension,
@@ -672,17 +720,18 @@ export class CodeCommands {
         by: `extension ${extension}`,
       },
       wait: true,
-      deadline,
+      ...(deadline !== undefined && { deadline }),
     };
-    const answer = new Promise<CommandAnswer | undefined>((resolve) => {
+    const answer = new Promise<PushOutcome>((resolve) => {
       pending.resolve = resolve;
-      pending.timer = setTimeout(() => {
-        this.#pushes.delete(id);
-        resolve(undefined);
-      }, request.timeoutMs);
-      pending.timer.unref();
+      if (timeoutMs !== undefined) {
+        pending.timer = setTimeout(() => {
+          this.#pushes.delete(id);
+          resolve(undefined);
+        }, timeoutMs);
+        pending.timer.unref();
+      }
     });
-    this.#pushes.set(id, pending);
     const event: CommandRequestEvent = {
       type: "command-request",
       request: id,
@@ -694,9 +743,14 @@ export class CodeCommands {
       chat,
       user: { id: this.#deps.ownerId, access: "owner" },
       wait: true,
-      deadline,
+      ...(deadline !== undefined && { deadline }),
       ...(request.side === true && { side: true as const }),
     };
+    const session = this.#deps.host.attachedSession?.();
+    if (session !== undefined) {
+      pending.session = session;
+    }
+    this.#pushes.set(id, pending);
     if (!this.#deps.host.notifySession(event)) {
       this.#pushes.delete(id);
       clearTimeout(pending.timer);
@@ -705,6 +759,9 @@ export class CodeCommands {
     const got = await answer;
     if (got === undefined) {
       throw new Error("no answer came in time");
+    }
+    if ("declined" in got) {
+      throw new Error(`not answered: ${got.declined}`);
     }
     return got;
   }
@@ -718,7 +775,7 @@ export class CodeCommands {
       if (pending.timer !== undefined) {
         clearTimeout(pending.timer);
       }
-      pending.resolve?.(undefined);
+      pending.resolve?.({ declined: "the switchboard stopped" });
       this.#pushes.delete(id);
     }
   }
@@ -1545,7 +1602,7 @@ export class CodeCommands {
     const request = `c${randomBytes(12).toString("base64url")}`;
     const deadline = this.#now() + (wait ? left - 1000 : PUSH_ANSWER_TTL_MS);
     const pending: PendingPush = { command: name, target, wait, deadline };
-    const answer = new Promise<CommandAnswer | undefined>((resolve) => {
+    const answer = new Promise<PushOutcome>((resolve) => {
       if (wait) {
         pending.resolve = resolve;
         pending.timer = setTimeout(() => {
@@ -1585,6 +1642,9 @@ export class CodeCommands {
     const got = await answer;
     if (got === undefined) {
       throw new CallError("no answer came in time");
+    }
+    if ("declined" in got) {
+      throw new CallError(`not answered: ${got.declined}`);
     }
     return { request, ...got };
   }
@@ -1734,7 +1794,7 @@ export class CodeCommands {
   #prunePushes(): void {
     const now = this.#now();
     for (const [id, pending] of this.#pushes) {
-      if (!pending.wait && pending.deadline <= now) {
+      if (!pending.wait && pending.deadline !== undefined && pending.deadline <= now) {
         this.#pushes.delete(id);
       }
     }

@@ -1040,12 +1040,16 @@ export function commandRequestEvent(
     thread?: number;
     user: { id: number; access: string };
     wait: boolean;
-    deadline: number;
+    /** None for an extension's ask without a timeout. */
+    deadline?: number;
   },
   tools: EventTools,
   now: number = Date.now(),
 ): ModelEvent {
-  const seconds = Math.max(0, Math.round((request.deadline - now) / 1000));
+  const answer =
+    request.deadline === undefined
+      ? "Answer"
+      : `Answer within ${Math.max(0, Math.round((request.deadline - now) / 1000))} s`;
   const data = request.data === undefined ? undefined : JSON.stringify(request.data);
   return {
     source: "command",
@@ -1064,7 +1068,7 @@ export function commandRequestEvent(
       "The code of a bot command (set up by the bot owner or the project) hands you a task.",
       DATA_ONLY,
       WHO_DECIDES,
-      `Answer within ${seconds} s; ${request.wait ? "the command's code waits for it." : "a text answer is sent to that chat for you."}`,
+      `${answer}; ${request.wait ? "the command's code waits for it." : "a text answer is sent to that chat for you."}`,
       `The task, from the command's code: ${request.task}`,
     ],
     answer: `Answer with ${tools.commandAnswer} (the request id, a text and/or JSON data).`,

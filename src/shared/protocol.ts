@@ -19,7 +19,7 @@ import {
 } from "./buttons.js";
 import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, type ChatAction, isChatAction } from "./chat-actions.js";
 import {
-  type CommandAnswer,
+  type CommandReply,
   type CommandRequestEvent,
   parseCommandAnswer,
   type RolePickEvent,
@@ -1622,7 +1622,7 @@ type RequestKind =
       id: number;
       type: "command-answer";
       sessionId: string;
-      answer: { request: string } & CommandAnswer;
+      answer: CommandReply;
       by?: string;
     }
   /**

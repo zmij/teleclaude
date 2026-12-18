@@ -87,12 +87,14 @@ export interface KnowledgeDeps {
 
 /**
  * Chosen here, not in the design (to be confirmed): at most 30 messages go
- * to the model in one batch (a fuller one goes at once), a model's answer is
- * waited for a minute, ended concerns are forgotten 90 days after they
- * ended, and the registry is swept at most once a minute per project.
+ * to the model in one batch (a fuller one goes at once), ended concerns are
+ * forgotten 90 days after they ended, and the registry is swept at most once
+ * a minute per project. The model's answer has no deadline (an answer cut
+ * off by one is paid for and thrown away): a batch fails only when the
+ * session can't answer or detaches, and one batch per project is with the
+ * model at a time, so the others wait for it rather than pile up.
  */
 export const MAX_BATCH = 30;
-export const ASK_TIMEOUT_MS = 60_000;
 export const PRUNE_AFTER_MS = 90 * 24 * 60 * 60 * 1000;
 export const SWEEP_EVERY_MS = 60_000;
 /** Bounds on what is remembered in memory (conversations' sessions, sessions' places). */
@@ -121,7 +123,10 @@ interface Batch {
   conversation: string;
   messages: Pending[];
   timer?: { cancel(): void };
+  /** With the model, or waiting for the project's turn. */
   running: boolean;
+  /** Flushed again meanwhile: it goes again once this one is done. */
+  again?: boolean;
 }
 
 interface StoredProposal {
@@ -156,6 +161,10 @@ function escapeHtml(text: string): string {
 export class Knowledge {
   readonly #deps: KnowledgeDeps;
   readonly #batches = new Map<string, Batch>();
+  /** Projects with a batch at the model now: one at a time each. */
+  readonly #busy = new Set<string>();
+  /** What waits for each busy project's turn, in order. */
+  readonly #waiting = new Map<string, (() => void)[]>();
   /** The sessions seen on each conversation (`project|conversation`). */
   readonly #sessionsOn = new Map<string, Map<string, Party>>();
   /** Each session's latest conversation, by its identity. */
@@ -519,18 +528,33 @@ export class Knowledge {
   /** Extracts a conversation's waiting messages now. */
   async flush(key: string): Promise<void> {
     const batch = this.#batches.get(key);
-    if (batch === undefined || batch.running || batch.messages.length === 0 || this.#stopped) {
+    if (batch === undefined || batch.messages.length === 0 || this.#stopped) {
+      return;
+    }
+    if (batch.running) {
+      batch.again = true;
       return;
     }
     batch.timer?.cancel();
     delete batch.timer;
-    const messages = batch.messages.splice(0, MAX_BATCH);
     batch.running = true;
+    // One batch per project with the model at a time: the others wait their turn
+    // (and take in what came meanwhile) rather than pile up behind a slow one.
+    const turn = this.#turn(batch.project);
+    if (turn !== undefined) {
+      await turn;
+    }
+    let messages: Pending[] = [];
+    let failed = false;
     try {
-      await this.#extract(batch.project, batch.conversation, messages);
-      this.#stats.batches += 1;
+      if (!this.#stopped) {
+        messages = batch.messages.splice(0, MAX_BATCH);
+        await this.#extract(batch.project, batch.conversation, messages);
+        this.#stats.batches += 1;
+      }
     } catch (error) {
-      // No session to ask, or no answer: the messages wait for the next try.
+      // No session to ask, or it couldn't answer: the messages wait for the next try.
+      failed = true;
       this.#stats.failed += 1;
       this.#stats.lastError = (error as Error).message;
       batch.messages.unshift(...messages);
@@ -547,13 +571,46 @@ export class Knowledge {
         },
       );
     } finally {
+      this.#endTurn(batch.project);
       batch.running = false;
-      if (batch.messages.length === 0 && batch.timer === undefined) {
+      const again = batch.again === true;
+      delete batch.again;
+      if (this.#stopped) {
+        // stop() dropped the batches already.
+      } else if (batch.messages.length === 0 && batch.timer === undefined) {
         this.#batches.delete(key);
-      } else if (batch.messages.length >= MAX_BATCH && this.#stats.lastError === undefined) {
+      } else if (!failed && (batch.messages.length >= MAX_BATCH || again)) {
         void this.flush(key);
       }
     }
+  }
+
+  /** Takes the project's turn with the model: undefined when taken now, else when it comes. */
+  #turn(project: string): Promise<void> | undefined {
+    if (!this.#busy.has(project)) {
+      this.#busy.add(project);
+      return undefined;
+    }
+    return new Promise<void>((resolve) => {
+      const queue = this.#waiting.get(project) ?? [];
+      queue.push(resolve);
+      this.#waiting.set(project, queue);
+    });
+  }
+
+  /** Hands the project's turn to the next waiting, if any. */
+  #endTurn(project: string): void {
+    const queue = this.#waiting.get(project);
+    const next = queue?.shift();
+    if (next === undefined) {
+      this.#busy.delete(project);
+      this.#waiting.delete(project);
+      return;
+    }
+    if (queue?.length === 0) {
+      this.#waiting.delete(project);
+    }
+    next();
   }
 
   /**
@@ -593,7 +650,6 @@ export class Knowledge {
       task: EXTRACTOR_TASK,
       data: extractorData(vocabulary, live, batch, mayPropose),
       model: this.#config.model,
-      timeoutMs: ASK_TIMEOUT_MS,
       side: true,
     });
     this.#stats.lastError = undefined;
@@ -687,9 +743,20 @@ export class Knowledge {
     if (messages.length === 0) {
       return 0;
     }
-    const changed = await this.#extract(project, conversation, messages, true);
-    this.#stats.batches += 1;
-    return changed;
+    const turn = this.#turn(project);
+    if (turn !== undefined) {
+      await turn;
+    }
+    try {
+      if (this.#stopped) {
+        throw new Error("the knowledge extension stopped");
+      }
+      const changed = await this.#extract(project, conversation, messages, true);
+      this.#stats.batches += 1;
+      return changed;
+    } finally {
+      this.#endTurn(project);
+    }
   }
 
   /** Ends what outlived its kind's lifetime; forgets what ended long ago. */
@@ -1275,5 +1342,11 @@ export class Knowledge {
       batch.timer?.cancel();
     }
     this.#batches.clear();
+    // What waits for a turn goes now, sees the stop and gives up.
+    const waiting = [...this.#waiting.values()].flat();
+    this.#waiting.clear();
+    for (const go of waiting) {
+      go();
+    }
   }
 }

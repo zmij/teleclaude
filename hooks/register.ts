@@ -521,7 +521,8 @@ type SessionEvent =
       thread?: number;
       user: { id: number; access: string };
       wait: boolean;
-      deadline: number;
+      /** None for an extension's ask without a timeout: it waits for the answer. */
+      deadline?: number;
       /** An extension's side task: triage answers it or nobody does; metered on its own. */
       side?: true;
     }
@@ -15317,7 +15318,10 @@ function commandRequestData(event: CommandRequestEvent): string {
 
 /** A command request as prose, for the main session or a helper agent. */
 function describeCommandRequest(bot: string, event: CommandRequestEvent): string {
-  const seconds = Math.max(0, Math.round((event.deadline - Date.now()) / 1000));
+  const within =
+    event.deadline === undefined
+      ? ""
+      : ` within ${Math.max(0, Math.round((event.deadline - Date.now()) / 1000))} s`;
   const where =
     event.chat.title !== undefined
       ? `"${event.chat.title}" (${event.chat.id})`
@@ -15327,7 +15331,7 @@ function describeCommandRequest(bot: string, event: CommandRequestEvent): string
     `or the project), run by user ${event.user.id} (access ${event.user.access}) in ${where}` +
     `${event.thread === undefined ? "" : `, thread ${event.thread}`}, asks for an answer. ` +
     `Answer with ${COMMAND_ANSWER_TOOL_NAME} (request "${event.request}", a text and/or JSON ` +
-    `data) within ${seconds} s; ` +
+    `data)${within}; ` +
     (event.wait
       ? "the command's code waits for it.\n"
       : "a text answer is sent to that chat for you.\n") +
@@ -15375,14 +15379,23 @@ async function routeCommandRequest(
   };
   if (event.side === true) {
     // An extension's side task (its own work, such as extracting concerns): the small
-    // model answers it or nobody does; the extension hears nothing and gives up in time.
-    await triageCommandRequest($, bot, event);
+    // model answers it or nobody does. It has no deadline, so when the model can't
+    // answer, the extension is told at once (it keeps the work for a later try).
+    let why: string | undefined;
+    try {
+      why = await triageCommandRequest($, bot, event);
+    } catch (error) {
+      why = `the small model failed: ${(error as Error).message}`;
+    }
+    if (why !== undefined) {
+      await declineCommandRequest($, bot, event.request, why);
+    }
     return;
   }
   if (event.handler === "triage") {
-    const handled = await triageCommandRequest($, bot, event);
+    const why = await triageCommandRequest($, bot, event);
     flushTriageMeter($, bot);
-    if (!handled) {
+    if (why !== undefined) {
       toMain("triage could not answer this one");
     }
     return;
@@ -15396,11 +15409,12 @@ async function routeCommandRequest(
   toMain();
 }
 
+/** Has the small model answer a command request: undefined once answered, else why not. */
 async function triageCommandRequest(
   $: EngineInterface,
   bot: string,
   event: CommandRequestEvent,
-): Promise<boolean> {
+): Promise<string | undefined> {
   const model = event.model ?? DEFAULT_APP_HELPER_MODEL;
   const result = await $.model.complete({
     model,
@@ -15414,21 +15428,24 @@ async function triageCommandRequest(
     maxTokens: 2000,
   });
   if (!result.isAnswered) {
-    return false;
+    return "the small model gave no answer";
   }
   triageMeter(bot).add({ ...result.usage, model });
   const match = /\{[\s\S]*\}/.exec(result.text);
   if (match === null) {
-    return false;
+    return "the small model's answer had no JSON";
   }
   let parsed: { text?: unknown; data?: unknown; escalate?: unknown };
   try {
     parsed = JSON.parse(match[0]);
   } catch {
-    return false;
+    return "the small model's answer was not valid JSON";
   }
-  if (parsed.escalate === true || (parsed.text === undefined && parsed.data === undefined)) {
-    return false;
+  if (parsed.escalate === true) {
+    return "the small model could not do the task";
+  }
+  if (parsed.text === undefined && parsed.data === undefined) {
+    return "the small model's answer had neither text nor data";
   }
   const answered = await ctl(
     $,
@@ -15441,8 +15458,27 @@ async function triageCommandRequest(
   );
   if (answered.ok) {
     commandRequestBots.delete(event.request);
+    return undefined;
   }
-  return answered.ok;
+  return `the answer was refused: ${failure(answered)}`;
+}
+
+/** Tells the switchboard a command request will have no answer, so its asker gives up now. */
+async function declineCommandRequest(
+  $: EngineInterface,
+  bot: string,
+  request: string,
+  why: string,
+): Promise<void> {
+  commandRequestBots.delete(request);
+  // Refused only when the request is gone already (given up, or the switchboard
+  // restarted), or this session is no longer attached: then it was given up too.
+  await ctl(
+    $,
+    ["command-answer", "--by=triage"],
+    bot,
+    JSON.stringify({ request, error: why.slice(0, 1000) }),
+  );
 }
 
 // --------------------------------------------------------- role picks (docs/design/roles.md)
