@@ -48,6 +48,8 @@ describe("launchSettings", () => {
     expect(settings.env).toEqual({ ...codexEnv, TELECLAUDE_SPAWN_ID: "x" });
     expect(settings.configArgs).toEqual(["--model", "gpt-5.5"]);
     expect(settings.fresh).toBeUndefined();
+    // Who answers, to name it in API errors.
+    expect(settings.provider).toBe("codex");
   });
 
   it("sets an environment on Anthropic too, so none of the proxy's stays", async () => {

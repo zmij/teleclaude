@@ -577,7 +577,14 @@ Under the runner, your private chat with the bot is the session's terminal:
   don't end the work: the runner tells the session to go on where it left off, after 5 s, then
   10 s, 20 s and so on (5 attempts), with one silent status message edited in place. `/stop`, or a
   message of yours, ends the wait. A plain rate limit (a 429 from the API) is retried the same
-  way. Errors retrying can't fix (sign-in, billing) are reported and left to you.
+  way. When the error says when its limit lifts (OpenAI's "try again in 20s", a `resets_at`), the
+  runner waits for that once instead ("going on at 14:05 (in 20 s), when it lifts"), without
+  spending attempts; one that lifts more than 5 minutes off, or a usage limit through the
+  [Codex proxy](codex.md), pauses the session until then (below), and one more than 7 days off is
+  only reported. The status names who refused (Claude's API, or OpenAI's for a session on Codex
+  models), the limit when the error names it (requests or tokens per minute, the plan's usage
+  limit), and the error's own message, cut to a line. Errors retrying can't fix (sign-in,
+  billing) are reported and left to you.
 - **Usage limits** (the subscription's five-hour or weekly window) pause the session: a silent
   "⏸ Paused until 14:05 (usage limit)" with ▶️ Resume now and ✖ Cancel. Your messages wait
   meanwhile; at the reset the session is told to continue, then your messages follow. It goes on
@@ -589,7 +596,10 @@ Under the runner, your private chat with the bot is the session's terminal:
   waiting messages go. A session on a [custody plan](configuration.md#switching-plans) doesn't go on
   early on that reading (it is the account-wide login's, not the plan's); its notice names the plan
   and, when the session has another, offers 🔀 Switch to it: your press moves the session, and the
-  runner's other sessions on that plan, to the next plan, and they go on there. The runner also reports the session's usage to the switchboard, so with
+  runner's other sessions on that plan, to the next plan, and they go on there. A pause for a
+  limit an API error named (a usage limit of OpenAI's through the Codex proxy, say) ends with a
+  message of yours, which tries at once: the plan may have changed meanwhile. A turn that goes
+  through ends any usage limit the runner remembered, whatever its reset said. The runner also reports the session's usage to the switchboard, so with
   several sessions the front desk fails over to one with headroom (below).
 - **`/plans`** (sessions on [custody plans](configuration.md#switching-plans) only) shows the plan the
   session runs on, with a button per other plan of its list; `/plans <name>` switches. The session

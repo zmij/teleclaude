@@ -61,7 +61,7 @@ export interface SupervisorHooks {
    */
   started?(
     write: (line: string) => void,
-    info: { connecting: boolean; pid?: number; plan?: string },
+    info: { connecting: boolean; pid?: number; plan?: string; provider?: string },
   ): void;
   /** One record of its stdout (a JSON object). */
   output?(record: Record<string, unknown>): void;
@@ -161,6 +161,8 @@ export interface LaunchSettings {
   credentials?: LaunchCredentials;
   /** A new conversation: no `--resume`; the stored session is dropped first. */
   fresh?: boolean;
+  /** Who answers this launch (`anthropic`, `codex`), to name it in API errors. */
+  provider?: string;
 }
 
 /** One launch's credentials (docs/design/credential-custody.md). */
@@ -532,6 +534,7 @@ async function runOnce(
     connecting: true,
     ...(child.pid !== undefined && { pid: child.pid }),
     ...(launch !== undefined && { plan: launch.plan }),
+    ...(settings.provider !== undefined && { provider: settings.provider }),
   });
   if (resume !== undefined) {
     // Link to the owner's chat at once with the stored id; an init with another

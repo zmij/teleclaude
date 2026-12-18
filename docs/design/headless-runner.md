@@ -166,6 +166,19 @@ once a turn ends well, or that it gave up. `/stop` or an owner message during th
 Other kinds (authentication, billing, an invalid request) are reported with a hint and not
 retried.
 
+What the error says beyond its kind is read in `src/runner/api-errors.ts`: claude's
+`api_error_status`, `api_error_type` and `api_error_origin` on the record, and the body in its
+text, which for a session on Codex models is the proxy's (with OpenAI's inside it, sometimes as a
+JSON string in its message). Response headers never reach stream-json, so a `Retry-After` counts
+only when the body or text carries it: `resets_in_seconds`, `resets_at`, `retry_after`, "try again
+in 1m30s", the proxy's "(retry after 2h22m16s)". The provider named is the launch's (the
+supervisor passes it with each start), Claude's when `api_error_origin` is `first_party`. With a
+retry-after within 5 minutes the runner waits once until it (and 5 s), spending no attempt (at most
+10 such waits in a row); past that, or for a usage limit (`usage_limit_reached`, the proxy's
+"cooling down via provider"), it pauses as for a usage limit, but a message of the owner's ends
+that pause and goes at once; past 7 days it only says when the limit lifts. A turn the model
+answered drops a remembered usage limit, and reports the session's usage as not limited.
+
 **Rate and usage limits.** `rate_limit` is either kind. claude prints a `rate_limit_event` with
 each reading (`rate_limit_info`: `status`, `resetsAt` in seconds, `unifiedWindows` with each
 window's `utilization` as a fraction); the runner reports each to the switchboard as the session's

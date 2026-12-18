@@ -26,6 +26,7 @@ import {
   MAX_PROGRESS_LINES,
   MAX_QUEUED,
   MAX_RETRIES,
+  MAX_RETRY_AFTER_MS,
   MAX_RETRY_MS,
   type OwnerMessage,
   ownerPrompt,
@@ -33,6 +34,7 @@ import {
   type PlanControl,
   PROGRESS_INTERVAL_MS,
   pauseButtons,
+  RETRY_AFTER_SLACK_MS,
   rateLimitOf,
   recoverButtons,
   restartPrompt,
@@ -165,6 +167,7 @@ function setup(
   drafts = false,
   plugins?: PluginCli,
   readBudget?: () => Promise<BudgetFact | undefined>,
+  provider?: string,
 ) {
   const out = new FakeOut();
   const clock = new Clock();
@@ -189,7 +192,10 @@ function setup(
       onLimits: (reading) => limits.push(reading),
     },
   );
-  conversation.attach((line) => stdin.push(line), { connecting: false });
+  conversation.attach((line) => stdin.push(line), {
+    connecting: false,
+    ...(provider !== undefined && { provider }),
+  });
   return { out, clock, stdin, logs, waiting, limits, conversation };
 }
 
@@ -1727,7 +1733,7 @@ describe("Conversation after API errors", () => {
     conversation.onOutput(result());
     await conversation.settled();
     expect(out.sent.map((m) => m.text)).toEqual([out.sent[0]?.text, "Done."]);
-    expect(out.edits.at(-1)).toEqual({ id: 100, text: "✓ Went on after a connection error." });
+    expect(out.edits.at(-1)).toEqual({ id: 100, text: "✓ Went on after the API error." });
     expect(conversation.busy).toBe(false);
   });
 
@@ -1782,6 +1788,139 @@ describe("Conversation after API errors", () => {
     await conversation.settled();
     expect(stdin).toHaveLength(2);
     expect(out.edits.at(-1)?.text).toMatch(/your message comes first/);
+  });
+});
+
+describe("Conversation after API errors that say when they lift", () => {
+  /** The Codex proxy's refusal while it cools down after OpenAI's usage limit. */
+  const cooling = (after: string) =>
+    `API Error: 429 ${JSON.stringify({
+      type: "error",
+      error: {
+        type: "rate_limit_error",
+        message: `All credentials for model gpt-6.3-astra are cooling down via provider codex (last error: usage_limit_reached: The usage limit has been reached) (retry after ${after})`,
+      },
+    })}`;
+  const tpm = `API Error: 429 ${JSON.stringify({
+    error: {
+      type: "tokens",
+      message:
+        "Rate limit reached for gpt-6 on tokens per min (TPM): Limit 30000. Please try again in 20s.",
+    },
+  })}`;
+  const fail = (conversation: Conversation, message: string, extra = {}) => {
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput({ ...assistant(text(message)), error: "rate_limit", ...extra });
+    conversation.onOutput(result());
+  };
+  const codex = () => setup("line", false, undefined, undefined, "codex");
+
+  it("waits once for a short retry-after, names OpenAI, and spends no attempts", async () => {
+    const { out, clock, stdin, conversation } = codex();
+    await conversation.onOwnerMessage(owner("work"));
+    for (let round = 1; round <= MAX_RETRIES + 2; round++) {
+      fail(conversation, tpm);
+      await conversation.settled();
+      const status = round === 1 ? out.sent[0]?.text : out.edits.at(-1)?.text;
+      expect(status).toMatch(
+        /^⚠️ OpenAI's API \(Codex\) is rate limiting \(tokens per minute\); going on at \d\d:\d\d \(in 20 s\), when it lifts\. \/stop to leave it; a message of yours tries at once\.\nOpenAI's API \(Codex\) said: Rate limit reached/,
+      );
+      // At the retry-after and its margin, not the back-off's 5 s.
+      clock.advance(20_000 + RETRY_AFTER_SLACK_MS - 1);
+      expect(stdin).toHaveLength(round);
+      clock.advance(1);
+      expect(stdin[round]).toBe(userLine(CONTINUE_PROMPT));
+    }
+    expect(out.sent).toHaveLength(1);
+  });
+
+  it("pauses for a usage limit until it lifts, and goes on at the reset", async () => {
+    const { out, clock, stdin, conversation } = codex();
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation, cooling("2h22m16s"));
+    await conversation.settled();
+    expect(out.sent[0]?.text).toMatch(
+      /^⏸ Paused until \d\d:\d\d \(in 2 h 22 m\): the plan's usage limit on OpenAI's API \(Codex\) is reached\. The session goes on by itself at the reset; a message of yours tries again at once\.\nOpenAI's API \(Codex\) said: All credentials/,
+    );
+    expect(conversation.paused).toBe(true);
+    // No quick retries.
+    clock.advance(MAX_RETRY_MS * 10);
+    expect(stdin).toHaveLength(1);
+    clock.advance((2 * 3600 + 22 * 60 + 16) * 1000);
+    await conversation.settled();
+    expect(stdin[1]).toBe(userLine(LIMIT_CONTINUE_PROMPT));
+    expect(out.edits.at(-1)?.text).toBe("▶️ The usage limit lifted: going on.");
+  });
+
+  it("a message of the owner's during that pause tries at once", async () => {
+    const { out, clock, stdin, conversation } = codex();
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation, cooling("2h22m16s"));
+    await conversation.settled();
+    clock.advance(60_000);
+    await conversation.onOwnerMessage(owner("upgraded the plan, go on"));
+    await conversation.settled();
+    expect(stdin[1]).toBe(userLine("upgraded the plan, go on"));
+    expect(conversation.paused).toBe(false);
+    expect(out.edits.at(-1)?.text).toBe("↪️ Trying again now: your message goes first.");
+    // The reset's timer is gone with the pause.
+    clock.advance(3 * 3600 * 1000);
+    expect(stdin).toHaveLength(2);
+  });
+
+  it("pauses for a retry-after past the back-off's window too, and /stop leaves it", async () => {
+    const { out, clock, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation, "API Error: 429 overloaded, retry after 30m", {
+      api_error_origin: "first_party",
+    });
+    await conversation.settled();
+    expect(out.sent[0]?.text).toMatch(
+      /^⏸ Paused until \d\d:\d\d \(in 30 m\): Claude's API is rate limiting \(a short limit, not the usage limit\)\./,
+    );
+    await conversation.onOwnerMessage(owner("/stop", { command: { name: "stop", args: "" } }));
+    clock.advance(3600_000);
+    await conversation.settled();
+    expect(stdin).toHaveLength(1);
+    expect(conversation.busy).toBe(false);
+  });
+
+  it("doesn't wait past the cap: it says when the limit lifts and stops", async () => {
+    const { out, clock, stdin, conversation } = codex();
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation, cooling("200h"));
+    await conversation.settled();
+    expect(out.sent[0]?.text).toMatch(
+      /^⚠️ the plan's usage limit on OpenAI's API \(Codex\) is reached: it lifts at .+ \(in 200 h\)\. Not waiting that long: send a message to try again\./,
+    );
+    clock.advance(MAX_RETRY_AFTER_MS);
+    expect(stdin).toHaveLength(1);
+    expect(conversation.busy).toBe(false);
+  });
+
+  it("names OpenAI when a session on Codex keeps failing without a retry-after", async () => {
+    const { out, clock, conversation } = codex();
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation, "API Error: Connection lost mid-response.");
+    await conversation.settled();
+    expect(out.sent[0]?.text).toBe(
+      "⚠️ OpenAI's API (Codex) is rate limiting; going on in 5 s (attempt 1 of 5). /stop to leave it.\nOpenAI's API (Codex) said: Connection lost mid-response.",
+    );
+    clock.advance(FIRST_RETRY_MS);
+  });
+
+  it("a turn the model answered ends a usage limit remembered from before", async () => {
+    const { limits, conversation } = setup("line");
+    const resetsAt = Math.round(1_000_000 / 1000) + 3600;
+    conversation.onOutput(rateLimitEvent("rejected", resetsAt));
+    expect(limits.at(-1)?.limited).toBe(true);
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(assistant(text("Done.")));
+    conversation.onOutput(result({ usage: { output_tokens: 3 } }));
+    await conversation.settled();
+    expect(limits.at(-1)).toMatchObject({ limited: false });
+    expect(limits.at(-1)?.resetsAt).toBeUndefined();
   });
 });
 
@@ -1971,6 +2110,37 @@ describe("Conversation's usage-limit pause ends early when usage is available ag
     });
     return { ...parts, budget: state };
   };
+
+  it("ends a pause for the Codex proxy's usage limit on a reading with room (a plan upgraded)", async () => {
+    const state = { next: async (): Promise<BudgetFact | undefined> => undefined };
+    const { out, clock, stdin, conversation } = setup(
+      "line",
+      false,
+      undefined,
+      () => state.next(),
+      "codex",
+    );
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput({
+      ...assistant(
+        text(
+          'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"All credentials for model gpt-6.3-astra are cooling down via provider codex (last error: usage_limit_reached: The usage limit has been reached) (retry after 2h22m16s)"}}',
+        ),
+      ),
+      error: "rate_limit",
+    });
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.sent[0]?.text).toMatch(
+      /The session goes on by itself at the reset, or sooner once usage is available again; a message of yours tries again at once\./,
+    );
+    state.next = async () => ({ ...fact(clock.now, 3), source: "codex" });
+    clock.advance(LIMIT_CHECK_MS);
+    await flush(conversation);
+    expect(conversation.paused).toBe(false);
+    expect(stdin[1]).toBe(userLine(LIMIT_CONTINUE_PROMPT));
+  });
 
   it("tells a full window or a reading of credits alone from usage available", () => {
     expect(usageAvailable(fact(1, 3))).toBe(true);
