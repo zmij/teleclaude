@@ -3214,9 +3214,9 @@ var require_timestamp = __commonJS({
         const match = str.match(timestamp.test);
         if (!match)
           throw new Error("!!timestamp expects a date, starting with yyyy-mm-dd");
-        const [, year, month, day, hour, minute, second] = match.map(Number);
+        const [, year, month, day2, hour, minute, second] = match.map(Number);
         const millisec = match[7] ? Number((match[7] + "00").substr(1, 3)) : 0;
-        let date = Date.UTC(year, month - 1, day, hour || 0, minute || 0, second || 0, millisec);
+        let date = Date.UTC(year, month - 1, day2, hour || 0, minute || 0, second || 0, millisec);
         const tz = match[8];
         if (tz && tz !== "Z") {
           let d = parseSexagesimal(tz, false);
@@ -8399,9 +8399,15 @@ var Registry = class {
     ).run(reason, at, id);
     return Number(result.changes) > 0;
   }
-  /** Seen again: its last seen time, and the messages and parties it was seen with. */
+  /**
+   * Seen again: its last seen time, and the messages and parties it was seen
+   * with. Seen in an older message (history read back), its first seen time
+   * moves back too.
+   */
   touch(id, seen) {
-    this.#db.prepare("UPDATE concerns SET last_seen = MAX(last_seen, ?) WHERE id = ?").run(seen.at, id);
+    this.#db.prepare(
+      "UPDATE concerns SET last_seen = MAX(last_seen, ?), first_seen = MIN(first_seen, ?) WHERE id = ?"
+    ).run(seen.at, seen.at, id);
     this.#addMessages(id, seen.messages ?? []);
     this.addParties(id, seen.parties ?? []);
   }
@@ -8620,6 +8626,11 @@ var Registry = class {
     ).run(reason, at, project, conversation, ...kinds);
     return Number(result.changes);
   }
+  /** When the earliest concern was first seen (any project), if there is one. */
+  earliest() {
+    const row = this.#db.prepare("SELECT MIN(first_seen) AS at FROM concerns").get();
+    return row.at ?? void 0;
+  }
   /** A conversation was active (a message in it, a batch extracted). */
   active(project, conversation, at) {
     this.#db.prepare(
@@ -8693,7 +8704,629 @@ var Registry = class {
 };
 
 // extensions/knowledge/knowledge.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+
+// extensions/knowledge/backfill.ts
 import { randomBytes } from "node:crypto";
+var BACKFILL_BATCH = 30;
+var BACKFILL_PACE_MS = 2e4;
+var BACKFILL_RETRY_MS = 6e4;
+var BACKFILL_MAX_FAILURES = 5;
+var BACKFILL_RESUME_MS = 3e4;
+var PROGRESS_EVERY_MS = 1e4;
+var PLAN_TTL_MS = 60 * 60 * 1e3;
+var PAGE = 500;
+var LIVE_PERSIST_MS = 6e4;
+var MAX_SPANS = 200;
+var LIVE_KEY = "live-spans";
+var JOB_KEY = "backfill-job";
+var PLAN_PREFIX = "backfill-plan:";
+var DONE_PREFIX = "backfilled:";
+function mergeSpans(spans) {
+  const sorted = spans.filter((span) => Number.isFinite(span[0]) && Number.isFinite(span[1]) && span[0] <= span[1]).map((span) => [span[0], span[1]]).sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const span of sorted) {
+    const last = merged.at(-1);
+    if (last !== void 0 && span[0] <= last[1] + 1) {
+      last[1] = Math.max(last[1], span[1]);
+    } else {
+      merged.push(span);
+    }
+  }
+  while (merged.length > MAX_SPANS) {
+    let closest = 0;
+    for (let i = 1; i < merged.length - 1; i += 1) {
+      const gap = merged[i + 1][0] - merged[i][1];
+      if (gap < merged[closest + 1][0] - merged[closest][1]) {
+        closest = i;
+      }
+    }
+    const [a, b] = [merged[closest], merged[closest + 1]];
+    merged.splice(closest, 2, [a[0], b[1]]);
+  }
+  return merged;
+}
+__name(mergeSpans, "mergeSpans");
+function inSpans(spans, at) {
+  return spans.some((span) => span[0] <= at && at <= span[1]);
+}
+__name(inSpans, "inSpans");
+function readSpans(value) {
+  return Array.isArray(value) ? value.filter(
+    (span) => Array.isArray(span) && span.length === 2 && typeof span[0] === "number" && typeof span[1] === "number"
+  ) : [];
+}
+__name(readSpans, "readSpans");
+function day(at) {
+  return new Date(at).toISOString().slice(0, 10);
+}
+__name(day, "day");
+function pendingOf(message) {
+  const own = message.via === "own";
+  const party = own ? { kind: "bot", id: "self", name: "the bot" } : {
+    kind: message.from.bot === true ? "bot" : "person",
+    id: String(message.from.id),
+    ...message.from.name !== void 0 && { name: message.from.name }
+  };
+  const who = own ? "the bot" : message.from.name ?? (message.from.bot === true ? "a bot" : "a person");
+  return {
+    id: `${message.chatId}:${message.messageId}`,
+    party,
+    label: `${who}${message.forwarded === true ? " (forwarding someone else's words)" : ""}`,
+    text: message.text,
+    at: message.at
+  };
+}
+__name(pendingOf, "pendingOf");
+function collects(project, message) {
+  if (message.via === "own") {
+    return message.switchboard !== true && (project.collect.has("all") || project.collect.has("addressed"));
+  }
+  return project.collect.has("all") || message.via === "addressed" && project.collect.has("addressed") || message.via === "watch" && project.collect.has("watch");
+}
+__name(collects, "collects");
+var JobEnd = class extends Error {
+  static {
+    __name(this, "JobEnd");
+  }
+};
+var Backfill = class {
+  static {
+    __name(this, "Backfill");
+  }
+  #deps;
+  /** What the extension sees live in this run, as a span of message times. */
+  #live;
+  #livePersisted = 0;
+  #job;
+  #running = false;
+  #stopped = false;
+  #wait;
+  #edited = 0;
+  #failures = 0;
+  constructor(deps) {
+    this.#deps = deps;
+    const now = deps.now();
+    this.#live = [now, now];
+    if (deps.storage.get(LIVE_KEY) === void 0) {
+      const earliest = deps.host.earliest();
+      deps.storage.set(LIVE_KEY, earliest === void 0 ? [] : [[earliest, now]]);
+    }
+    const job = deps.storage.get(JOB_KEY);
+    if (job !== void 0 && typeof job.id === "string" && typeof job.project === "string") {
+      this.#job = job;
+    }
+  }
+  // ---- What was seen live ---------------------------------------------------
+  /** The live path saw a message sent at `at`. */
+  noteLive(at) {
+    const now = this.#deps.now();
+    this.#live = [Math.min(this.#live[0], at), Math.max(this.#live[1], at, now)];
+    if (now - this.#livePersisted >= LIVE_PERSIST_MS) {
+      this.#persistLive();
+    }
+  }
+  #persistLive() {
+    this.#livePersisted = this.#deps.now();
+    this.#deps.storage.set(LIVE_KEY, mergeSpans([...this.#liveSpans()]));
+  }
+  #liveSpans() {
+    return mergeSpans([...readSpans(this.#deps.storage.get(LIVE_KEY)), this.#live]);
+  }
+  #done(project) {
+    const stored = this.#deps.storage.get(`${DONE_PREFIX}${project}`);
+    return stored !== null && typeof stored === "object" ? stored : {};
+  }
+  #markDone(project, conversation, span) {
+    const done = this.#done(project);
+    done[conversation] = mergeSpans([...readSpans(done[conversation]), span]);
+    this.#deps.storage.set(`${DONE_PREFIX}${project}`, done);
+  }
+  // ---- Reading the history ----------------------------------------------------
+  /** The chats a project holds, as a history query names them. */
+  #scope(project) {
+    if (project.name !== DEFAULT_PROJECT) {
+      return { chats: project.chats };
+    }
+    const others = [...this.#deps.host.config().projects.values()].flatMap((p) => p.chats);
+    return others.length === 0 ? {} : { excludeChats: others };
+  }
+  /** Whether a stored message is the backfill's to read: its project's, not seen yet, collected. */
+  #takes(project, message, live, done) {
+    if (this.#deps.host.projectOfChat(message.chatId)?.name !== project.name) {
+      return false;
+    }
+    if (inSpans(live, message.at)) {
+      return false;
+    }
+    const conversation = this.#deps.host.conversationOf(message.chatId, message.threadId);
+    return !inSpans(readSpans(done[conversation]), message.at) && collects(project, message);
+  }
+  /** What a backfill of a project would read: messages, conversations, model calls. */
+  survey(project, since, until) {
+    const live = this.#liveSpans();
+    const done = this.#done(project.name);
+    const scope = this.#scope(project);
+    const counts = /* @__PURE__ */ new Map();
+    let earliest;
+    let after;
+    for (; ; ) {
+      const page = this.#deps.history({
+        ...since !== void 0 && { since },
+        until,
+        ...scope,
+        ...after !== void 0 && { after },
+        limit: PAGE
+      });
+      for (const message of page) {
+        if (this.#takes(project, message, live, done)) {
+          const key = this.#deps.host.conversationOf(message.chatId, message.threadId);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+          earliest = Math.min(earliest ?? message.at, message.at);
+        }
+      }
+      const last = page.at(-1);
+      if (last === void 0 || page.length < PAGE) {
+        break;
+      }
+      after = last.cursor;
+    }
+    let messages = 0;
+    let calls = 0;
+    for (const count of counts.values()) {
+      messages += count;
+      calls += Math.ceil(count / BACKFILL_BATCH);
+    }
+    return {
+      messages,
+      conversations: counts.size,
+      calls,
+      ...earliest !== void 0 && { earliest }
+    };
+  }
+  // ---- The owner's command ------------------------------------------------------
+  /** `/concerns backfill [project] [since]`: says what it would do, with Start. */
+  async command(run2, words) {
+    const config = this.#deps.host.config();
+    const now = this.#deps.now();
+    let project = this.#deps.host.projectOfChat(run2.chatId);
+    let since;
+    for (const word of words) {
+      const named = config.projects.get(word);
+      if (named !== void 0) {
+        project = named;
+        continue;
+      }
+      const parsed = this.#since(word, now);
+      if (parsed === void 0) {
+        return `"${word}" is neither a project (${[...config.projects.keys()].join(", ")}) nor a starting point: an age such as 7d, 12h, 2m (months), or an ISO time such as 2026-11-01.`;
+      }
+      since = parsed;
+    }
+    if (project === void 0) {
+      return `Knowledge has no project for this chat; name one: ${[...config.projects.keys()].join(", ")}.`;
+    }
+    if (this.#job !== void 0) {
+      return `A backfill is running already (project ${this.#job.project}): ${this.#progressText(this.#job)}`;
+    }
+    const lines = [];
+    const agent = project.collect.has("agent") || project.collect.has("all");
+    const agentNote = "Messages between sessions are not stored, so they can't be backfilled: only chats' messages are read.";
+    if (!project.collect.has("all") && !project.collect.has("addressed") && !project.collect.has("watch")) {
+      return `Project ${project.name} collects only messages between sessions (agent). ${agentNote}`;
+    }
+    const survey = this.survey(project, since, now);
+    const from = since === void 0 ? "the whole stored history (within the bot's retention)" : `the stored history since ${new Date(since).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    if (survey.messages === 0) {
+      lines.push(
+        `Nothing to backfill in project ${project.name} from ${from}: no stored messages its collection takes that the extension hasn't seen live or read already.`
+      );
+      if (agent) {
+        lines.push(agentNote);
+      }
+      return lines.join("\n");
+    }
+    const minutes = Math.max(1, Math.ceil(survey.calls * BACKFILL_PACE_MS / 6e4));
+    lines.push(
+      `Backfill project ${project.name} from ${from}${survey.earliest === void 0 ? "" : `, the earliest message ${day(survey.earliest)}`}:`,
+      `${survey.messages} message(s) in ${survey.conversations} conversation(s), about ${survey.calls} call(s) of the small model (${this.#modelName()}), one conversation at a time, a call at most every ${BACKFILL_PACE_MS / 1e3} s: about ${minutes} minute(s) or more. Metered as the extension's side work; no session is asked to do anything.`,
+      "Messages the extension saw live, or that an earlier backfill read, are skipped."
+    );
+    if (agent) {
+      lines.push(agentNote);
+    }
+    if (this.#deps.host.vocabularySize(project.name) === 0) {
+      lines.push(
+        `Project ${project.name} has no kinds yet: the model can only propose kinds, and nothing is registered until you adopt some.`
+      );
+    }
+    const id = randomBytes(6).toString("base64url");
+    const plan = {
+      project: project.name,
+      ...since !== void 0 && { since },
+      until: now,
+      at: now,
+      ...survey
+    };
+    for (const key of this.#deps.storage.keys(PLAN_PREFIX)) {
+      const old = this.#deps.storage.get(key);
+      if (old === void 0 || now - old.at > PLAN_TTL_MS) {
+        this.#deps.storage.delete(key);
+      }
+    }
+    this.#deps.storage.set(`${PLAN_PREFIX}${id}`, plan);
+    const text = lines.join("\n");
+    this.#deps.host.own(text);
+    await this.#deps.send(run2.chatId, text, {
+      ...run2.threadId !== void 0 && { threadId: run2.threadId },
+      buttons: [[this.#deps.button("Start", `bs:${id}`), this.#deps.button("Cancel", `bc:${id}`)]]
+    });
+    return void 0;
+  }
+  #modelName() {
+    return this.#deps.host.config().model;
+  }
+  #since(word, now) {
+    try {
+      return now - parseDuration(word, "since");
+    } catch {
+    }
+    if (/^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(word)) {
+      const at = Date.parse(word);
+      return Number.isFinite(at) && at <= now ? at : void 0;
+    }
+    return void 0;
+  }
+  /** The owner's Start, Cancel or Stop (the caller checked it is the owner). */
+  async onPress(press) {
+    const match = /^b([scx]):([A-Za-z0-9_-]{1,16})$/.exec(press.data);
+    if (match === null) {
+      return void 0;
+    }
+    const [, action, id] = match;
+    if (action === "x") {
+      if (this.#job?.id !== id) {
+        return { toast: "That backfill has ended already." };
+      }
+      this.#job.stopping = true;
+      this.#save();
+      this.#wake();
+      return { toast: "Stopping after the current batch." };
+    }
+    const key = `${PLAN_PREFIX}${id}`;
+    const plan = this.#deps.storage.get(key);
+    this.#deps.storage.delete(key);
+    const close = /* @__PURE__ */ __name(async (text2) => {
+      try {
+        await this.#deps.edit(press.chatId, press.messageId, text2, { buttons: [] });
+      } catch (error) {
+        this.#deps.log.warn(
+          "knowledge.backfill_edit_failed",
+          "a backfill message could not be edited",
+          {
+            error: error.message
+          }
+        );
+      }
+    }, "close");
+    if (plan === void 0 || this.#deps.now() - plan.at > PLAN_TTL_MS) {
+      await close("This backfill plan has expired: send /concerns backfill again.");
+      return { toast: "Expired." };
+    }
+    if (action === "c") {
+      await close(`Backfill of project ${plan.project}: cancelled.`);
+      return { toast: "Cancelled." };
+    }
+    if (this.#job !== void 0) {
+      return { toast: "A backfill is running already.", alert: true };
+    }
+    const config = this.#deps.host.config().projects.get(plan.project);
+    if (config === void 0) {
+      await close(`Project ${plan.project} is no longer in the config.`);
+      return { toast: "No such project.", alert: true };
+    }
+    const now = this.#deps.now();
+    const job = {
+      id: randomBytes(6).toString("base64url"),
+      project: plan.project,
+      ...plan.since !== void 0 && { since: plan.since },
+      until: plan.until,
+      total: this.survey(config, plan.since, plan.until),
+      done: { conversations: 0, messages: 0, calls: 0, concerns: 0 },
+      startedAt: now
+    };
+    this.#job = job;
+    this.#save();
+    await close(
+      `Backfill of project ${plan.project}: started; its progress is in your private chat.`
+    );
+    const text = this.#progressText(job);
+    this.#deps.host.own(text);
+    try {
+      const [messageId] = await this.#deps.owner(text, { buttons: this.#stopButton(job) });
+      if (messageId !== void 0) {
+        job.progress = { chatId: press.user.id, messageId };
+        this.#save();
+      }
+    } catch (error) {
+      this.#deps.log.warn(
+        "knowledge.backfill_progress_failed",
+        "the backfill's progress could not be sent",
+        {
+          error: error.message
+        }
+      );
+    }
+    this.#deps.log.info("knowledge.backfill_started", "a backfill started", {
+      project: job.project,
+      messages: job.total.messages,
+      conversations: job.total.conversations
+    });
+    void this.#run();
+    return { toast: "Started." };
+  }
+  // ---- Running ------------------------------------------------------------------
+  /** After a restart: the stored job goes on, once a session had time to attach. */
+  resume() {
+    if (this.#job === void 0) {
+      return;
+    }
+    const job = this.#job;
+    this.#deps.log.info("knowledge.backfill_resumed", "a backfill resumes after a restart", {
+      project: job.project
+    });
+    void this.#progress(job, true, "resumed after a restart");
+    void (async () => {
+      await this.#sleep(BACKFILL_RESUME_MS);
+      await this.#run();
+    })();
+  }
+  get running() {
+    return this.#job !== void 0;
+  }
+  #save() {
+    if (this.#job === void 0) {
+      this.#deps.storage.delete(JOB_KEY);
+    } else {
+      this.#deps.storage.set(JOB_KEY, this.#job);
+    }
+  }
+  #stopButton(job) {
+    return [[this.#deps.button("Stop", `bx:${job.id}`)]];
+  }
+  #sleep(ms) {
+    return new Promise((resolve) => {
+      if (this.#stopped) {
+        resolve();
+        return;
+      }
+      const timer = this.#deps.setTimer(ms, () => {
+        this.#wait = void 0;
+        resolve();
+      });
+      this.#wait = { timer, resolve };
+    });
+  }
+  #wake() {
+    const wait = this.#wait;
+    this.#wait = void 0;
+    wait?.timer.cancel();
+    wait?.resolve();
+  }
+  async #run() {
+    if (this.#running) {
+      return;
+    }
+    this.#running = true;
+    try {
+      while (!this.#stopped) {
+        const job = this.#job;
+        if (job === void 0) {
+          return;
+        }
+        if (job.stopping === true) {
+          await this.#finish(job, "stopped by you");
+          return;
+        }
+        let step;
+        try {
+          step = await this.#step(job);
+          this.#failures = 0;
+        } catch (error) {
+          if (this.#stopped) {
+            return;
+          }
+          if (error instanceof JobEnd) {
+            await this.#finish(job, error.message);
+            return;
+          }
+          this.#failures += 1;
+          this.#deps.log.warn("knowledge.backfill_failed", "a backfill batch failed", {
+            project: job.project,
+            failures: this.#failures,
+            error: error.message
+          });
+          if (this.#failures >= BACKFILL_MAX_FAILURES) {
+            await this.#finish(
+              job,
+              `ended: the model could not be asked ${this.#failures} times in a row (${error.message}). What was read is kept: /concerns backfill again takes up the rest`
+            );
+            return;
+          }
+          await this.#sleep(BACKFILL_RETRY_MS);
+          continue;
+        }
+        if (this.#stopped) {
+          return;
+        }
+        if (step.finished) {
+          await this.#finish(job, "done");
+          return;
+        }
+        await this.#progress(job);
+        if (step.called) {
+          await this.#sleep(BACKFILL_PACE_MS);
+        }
+      }
+    } finally {
+      this.#running = false;
+    }
+  }
+  /** One batch of one conversation: read on from the cursor, extract, note what was read. */
+  async #step(job) {
+    const project = this.#deps.host.config().projects.get(job.project);
+    if (project === void 0) {
+      throw new JobEnd(`ended: project ${job.project} is no longer in the config`);
+    }
+    const live = this.#liveSpans();
+    const done = this.#done(job.project);
+    const scope = this.#scope(project);
+    const since = job.since ?? 0;
+    const batch = [];
+    let cursor = job.cursor;
+    let exhausted = false;
+    read: for (; ; ) {
+      const page = this.#deps.history({
+        ...job.since !== void 0 && { since: job.since },
+        until: job.until,
+        ...scope,
+        ...cursor !== void 0 && { after: cursor },
+        limit: PAGE
+      });
+      for (const message of page) {
+        const conversation2 = this.#deps.host.conversationOf(message.chatId, message.threadId);
+        if (conversation2 !== job.conversation) {
+          if (batch.length > 0) {
+            break read;
+          }
+          if (job.conversation !== void 0) {
+            this.#markDone(job.project, job.conversation, [since, job.until]);
+            job.done.conversations += 1;
+          }
+          job.conversation = conversation2;
+        }
+        cursor = message.cursor;
+        if (this.#takes(project, message, live, done)) {
+          batch.push(pendingOf(message));
+          if (batch.length >= BACKFILL_BATCH) {
+            break read;
+          }
+        }
+      }
+      if (page.length < PAGE) {
+        exhausted = true;
+        break;
+      }
+    }
+    const conversation = job.conversation;
+    if (batch.length > 0 && conversation !== void 0) {
+      const changed = await this.#deps.host.extract(job.project, conversation, batch);
+      job.done.calls += 1;
+      job.done.messages += batch.length;
+      job.done.concerns += changed;
+    }
+    if (cursor !== void 0) {
+      job.cursor = cursor;
+    }
+    if (conversation !== void 0) {
+      if (exhausted) {
+        this.#markDone(job.project, conversation, [since, job.until]);
+        job.done.conversations += 1;
+        delete job.conversation;
+      } else if (cursor !== void 0) {
+        this.#markDone(job.project, conversation, [since, cursor.at]);
+      }
+    }
+    this.#save();
+    return { finished: exhausted, called: batch.length > 0 };
+  }
+  #progressText(job, note) {
+    const from = job.since === void 0 ? "the whole stored history" : `since ${day(job.since)}`;
+    return `Backfilling knowledge for project ${job.project} (${from})${note === void 0 ? "" : `, ${note}`}: ${job.done.conversations} of ${job.total.conversations} conversation(s), ${job.done.messages} of ${job.total.messages} message(s), ${job.done.calls} of about ${job.total.calls} model call(s), ${job.done.concerns} concern(s) found.`;
+  }
+  async #progress(job, force = false, note) {
+    const now = this.#deps.now();
+    if (job.progress === void 0 || !force && now - this.#edited < PROGRESS_EVERY_MS) {
+      return;
+    }
+    this.#edited = now;
+    try {
+      await this.#deps.edit(
+        job.progress.chatId,
+        job.progress.messageId,
+        this.#progressText(job, note),
+        {
+          buttons: this.#stopButton(job)
+        }
+      );
+    } catch (error) {
+      this.#deps.log.debug(
+        "knowledge.backfill_edit_failed",
+        "the progress message was not edited",
+        {
+          error: error.message
+        }
+      );
+    }
+  }
+  async #finish(job, how) {
+    this.#job = void 0;
+    this.#save();
+    const text = `Backfill of project ${job.project} ${how}: ${job.done.conversations} of ${job.total.conversations} conversation(s), ${job.done.messages} message(s) read in ${job.done.calls} model call(s), ${job.done.concerns} concern(s) found.`;
+    this.#deps.log.info("knowledge.backfill_ended", "a backfill ended", {
+      project: job.project,
+      how,
+      calls: job.done.calls,
+      concerns: job.done.concerns
+    });
+    try {
+      if (job.progress === void 0) {
+        this.#deps.host.own(text);
+        await this.#deps.owner(text);
+      } else {
+        await this.#deps.edit(job.progress.chatId, job.progress.messageId, text, { buttons: [] });
+      }
+    } catch (error) {
+      this.#deps.log.warn(
+        "knowledge.backfill_edit_failed",
+        "the backfill's end could not be shown",
+        {
+          error: error.message
+        }
+      );
+    }
+  }
+  /** For status: the running backfill, if any. */
+  statusLine() {
+    return this.#job === void 0 ? void 0 : this.#progressText(this.#job);
+  }
+  /** The switchboard stops: the job stays stored, for the next start to resume. */
+  stop() {
+    this.#stopped = true;
+    this.#persistLive();
+    this.#wake();
+  }
+};
 
 // extensions/knowledge/extractor.ts
 var MAX_ADDED = 10;
@@ -8890,6 +9523,7 @@ var SWEEP_EVERY_MS = 6e4;
 var MAX_REMEMBERED = 500;
 var MAX_SESSIONS_PER_CONVERSATION = 16;
 var MAX_DISCARDED = 200;
+var MAX_OWN_TEXTS = 20;
 var MAX_ANSWER = 3800;
 function remember(map, key, value, max = MAX_REMEMBERED) {
   map.delete(key);
@@ -8932,6 +9566,9 @@ var Knowledge = class {
   #swept = /* @__PURE__ */ new Map();
   #pruned = 0;
   #stopped = false;
+  #ownTexts = /* @__PURE__ */ new Set();
+  /** The owner's `/concerns backfill`: the stored history read back. */
+  backfill;
   #stats = {
     batches: 0,
     failed: 0,
@@ -8940,6 +9577,37 @@ var Knowledge = class {
   };
   constructor(deps) {
     this.#deps = deps;
+    this.backfill = new Backfill({
+      host: {
+        config: /* @__PURE__ */ __name(() => this.#config, "config"),
+        projectOfChat: /* @__PURE__ */ __name((chatId) => this.projectOfChat(chatId), "projectOfChat"),
+        vocabularySize: /* @__PURE__ */ __name((project) => this.vocabulary(project).size, "vocabularySize"),
+        conversationOf: chatConversation,
+        extract: /* @__PURE__ */ __name((project, conversation, messages) => this.extractHistory(project, conversation, messages), "extract"),
+        own: /* @__PURE__ */ __name((text) => this.#own(text), "own"),
+        earliest: /* @__PURE__ */ __name(() => deps.registry.earliest(), "earliest")
+      },
+      history: deps.history,
+      storage: deps.storage,
+      owner: deps.owner,
+      send: deps.send,
+      edit: deps.edit,
+      button: deps.button,
+      now: deps.now,
+      setTimer: deps.setTimer,
+      log: deps.log
+    });
+  }
+  /** A text the extension is about to send itself: not a conversation's to read. */
+  #own(text) {
+    this.#ownTexts.add(text);
+    while (this.#ownTexts.size > MAX_OWN_TEXTS) {
+      const oldest = this.#ownTexts.values().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#ownTexts.delete(oldest);
+    }
   }
   get #config() {
     return this.#deps.config();
@@ -8985,6 +9653,7 @@ var Knowledge = class {
     }
     switch (event.type) {
       case "message": {
+        this.backfill.noteLive(event.at);
         const project = this.projectOfChat(event.chatId);
         if (project === void 0) {
           return;
@@ -9009,6 +9678,10 @@ var Knowledge = class {
         return;
       }
       case "sent": {
+        this.backfill.noteLive(event.at);
+        if (event.session === void 0 && this.#ownTexts.delete(event.text)) {
+          return;
+        }
         const project = this.projectOfChat(event.chatId);
         if (project === void 0) {
           return;
@@ -9216,13 +9889,25 @@ var Knowledge = class {
       }
     }
   }
-  async #extract(project, conversation, messages) {
+  /**
+   * Extracts a batch of a conversation's messages. Live, everything is noted
+   * at the time it happens; from history (`backfill`), at the messages' own
+   * times: a concern was first seen in the earliest message it came from, and
+   * the lifetimes are swept as of the batch's last message. How many concerns
+   * it added or replaced.
+   */
+  async #extract(project, conversation, messages, history = false) {
     const registry = this.#deps.registry;
     const config = this.#config.projects.get(project);
     if (config === void 0) {
-      return;
+      return 0;
     }
-    this.#sweep(project);
+    const latest = Math.max(...messages.map((message) => message.at));
+    if (history) {
+      this.#sweepAt(project, latest);
+    } else {
+      this.#sweep(project);
+    }
     const vocabulary = this.vocabulary(project);
     const live = registry.live(project, { conversation, limit: 100 });
     const batch = messages.map((message, index) => ({
@@ -9246,8 +9931,8 @@ var Knowledge = class {
       refs: batch.map((entry) => entry.ref),
       mayPropose
     });
-    const now = this.#deps.now();
-    const sessions = [...this.#sessionsOn.get(`${project}|${conversation}`)?.values() ?? []];
+    const now = history ? latest : this.#deps.now();
+    const sessions = history ? [] : [...this.#sessionsOn.get(`${project}|${conversation}`)?.values() ?? []];
     const of = /* @__PURE__ */ __name((refs) => {
       const from = refs.map((ref) => byRef.get(ref)).filter((m) => m !== void 0);
       const parties = /* @__PURE__ */ new Map();
@@ -9256,37 +9941,49 @@ var Knowledge = class {
           parties.set(partyKey(party), party);
         }
       }
-      return { messages: from.map((m) => m.id), parties: [...parties.values()] };
+      const times = from.map((m) => m.at);
+      return {
+        messages: from.map((m) => m.id),
+        parties: [...parties.values()],
+        first: history && times.length > 0 ? Math.min(...times) : now,
+        last: history && times.length > 0 ? Math.max(...times) : now
+      };
     }, "of");
+    let changed = 0;
     registry.transaction(() => {
       registry.active(project, conversation, now);
       for (const added of extraction.add) {
-        const { messages: ids, parties } = of(added.from);
-        this.#register(project, conversation, added.concern, {
+        const { messages: ids2, parties: parties2, first, last } = of(added.from);
+        const record = this.#register(project, conversation, added.concern, {
           origin: "extracted",
-          parties,
-          messages: ids,
-          at: now
+          parties: parties2,
+          messages: ids2,
+          at: first
         });
+        if (last !== first) {
+          registry.touch(record.id, { at: last });
+        }
+        changed += 1;
       }
       for (const entry of extraction.supersede) {
-        const { messages: ids, parties } = of(entry.from);
+        const { messages: ids2, parties: parties2, last } = of(entry.from);
         registry.supersede(entry.id, {
           project,
           conversation,
           origin: "extracted",
           concern: entry.concern,
-          parties,
-          messages: ids,
-          at: now
+          parties: parties2,
+          messages: ids2,
+          at: last
         });
+        changed += 1;
       }
       for (const entry of extraction.end) {
         registry.end(entry.id, entry.reason, now);
       }
-      const all = of(batch.map((entry) => entry.ref));
+      const { messages: ids, parties } = of(batch.map((entry) => entry.ref));
       for (const id of extraction.seen) {
-        registry.touch(id, { at: now, ...all });
+        registry.touch(id, { at: now, messages: ids, parties });
       }
     });
     this.#stats.refused += extraction.refused.length;
@@ -9300,6 +9997,19 @@ var Knowledge = class {
     for (const proposal of extraction.propose) {
       await this.#propose(project, proposal);
     }
+    return changed;
+  }
+  /**
+   * Extracts a batch of stored messages (the backfill): as the live path
+   * does, at the messages' own times. Rejects when the model can't be asked.
+   */
+  async extractHistory(project, conversation, messages) {
+    if (messages.length === 0) {
+      return 0;
+    }
+    const changed = await this.#extract(project, conversation, messages, true);
+    this.#stats.batches += 1;
+    return changed;
   }
   /** Ends what outlived its kind's lifetime; forgets what ended long ago. */
   #sweep(project) {
@@ -9308,6 +10018,17 @@ var Knowledge = class {
       return;
     }
     this.#swept.set(project, now);
+    this.#sweepAt(project, now);
+    if (now - this.#pruned >= SWEEP_EVERY_MS * 60) {
+      this.#pruned = now;
+      this.#deps.registry.prune(now - PRUNE_AFTER_MS);
+    }
+  }
+  /**
+   * Ends what outlived its kind's lifetime as of a time: now, or a stored
+   * message's (the backfill). What was over then is over now too.
+   */
+  #sweepAt(project, now) {
     const registry = this.#deps.registry;
     const closing = [];
     for (const [kind, config] of this.vocabulary(project)) {
@@ -9330,10 +10051,6 @@ var Knowledge = class {
       "the conversation went idle",
       now
     );
-    if (now - this.#pruned >= SWEEP_EVERY_MS * 60) {
-      this.#pruned = now;
-      registry.prune(now - PRUNE_AFTER_MS);
-    }
   }
   // ---- Vocabulary proposals -------------------------------------------------
   #pending(project) {
@@ -9348,7 +10065,7 @@ var Knowledge = class {
     if (this.vocabulary(project).has(proposal.kind) || pending.some((entry) => entry.kind === proposal.kind) || this.#deps.storage.get(`discarded:${project}:${proposal.kind}`) !== void 0 || this.vocabulary(project).size + pending.length >= config.maxKinds) {
       return;
     }
-    const id = randomBytes(6).toString("base64url");
+    const id = randomBytes2(6).toString("base64url");
     const stored = {
       project,
       kind: proposal.kind,
@@ -9358,15 +10075,12 @@ var Knowledge = class {
     };
     this.#deps.storage.set(`proposal:${id}`, stored);
     const where = this.#config.projects.size > 1 ? ` in project ${project}` : "";
+    const text = `Knowledge${where} proposes a new kind of concern, "${proposal.kind}": ${proposal.description} (lifetime: ${stored.lifetime}). The model wrote this from the conversations it reads. Adopt it into the vocabulary?`;
+    this.#own(text);
     try {
-      await this.#deps.owner(
-        `Knowledge${where} proposes a new kind of concern, "${proposal.kind}": ${proposal.description} (lifetime: ${stored.lifetime}). The model wrote this from the conversations it reads. Adopt it into the vocabulary?`,
-        {
-          buttons: [
-            [this.#deps.button("Adopt", `a:${id}`), this.#deps.button("Discard", `d:${id}`)]
-          ]
-        }
-      );
+      await this.#deps.owner(text, {
+        buttons: [[this.#deps.button("Adopt", `a:${id}`), this.#deps.button("Discard", `d:${id}`)]]
+      });
     } catch (error) {
       this.#deps.storage.delete(`proposal:${id}`);
       this.#deps.log.warn("knowledge.propose_failed", "a proposed kind could not be sent", {
@@ -9379,6 +10093,9 @@ var Knowledge = class {
   async onPress(press) {
     if (press.user.id !== this.#deps.ownerId) {
       return { toast: "Only the bot's owner can do this." };
+    }
+    if (press.data.startsWith("b")) {
+      return this.backfill.onPress(press);
     }
     const match = /^([ad]):([A-Za-z0-9_-]{1,16})$/.exec(press.data);
     if (match === null) {
@@ -9718,6 +10435,13 @@ var Knowledge = class {
   // ---- The owner's /concerns ------------------------------------------------
   async concernsCommand(run2) {
     const words = run2.args.trim().split(/\s+/).filter((word) => word !== "");
+    if (words[0]?.toLowerCase() === "backfill") {
+      const answer = await this.backfill.command(run2, words.slice(1));
+      if (answer !== void 0) {
+        this.#own(answer);
+      }
+      return answer;
+    }
     let project = this.projectOfChat(run2.chatId);
     if (words[0] !== void 0 && this.#config.projects.has(words[0])) {
       project = this.#config.projects.get(words.shift());
@@ -9781,10 +10505,15 @@ None.`, {
       `concerns: ${counts.live} live, ${counts.superseded} superseded, ${counts.ended} ended`,
       `extraction: ${this.#stats.batches} batch(es), ${this.#stats.failed} failed, ${this.#stats.refused} part(s) refused; ${this.waiting} conversation(s) waiting`
     ];
+    const backfill = this.backfill.statusLine();
+    if (backfill !== void 0) {
+      lines.push(backfill);
+    }
     return this.#stats.lastError === void 0 ? { ok: true, lines } : { ok: true, lines: [...lines, `last extraction failed: ${this.#stats.lastError}`] };
   }
   stop() {
     this.#stopped = true;
+    this.backfill.stop();
     for (const batch of this.#batches.values()) {
       batch.timer?.cancel();
     }
@@ -9856,6 +10585,8 @@ function knowledgeExtension(options = {}, handle = {}) {
         ownerId: sdk.bot.ownerId,
         owner: /* @__PURE__ */ __name((text, sendOptions) => sdk.telegram.owner(text, sendOptions), "owner"),
         send: /* @__PURE__ */ __name((chatId, text, sendOptions) => sdk.telegram.send(chatId, text, sendOptions), "send"),
+        edit: /* @__PURE__ */ __name((chatId, messageId, text, editOptions) => sdk.telegram.edit(chatId, messageId, text, editOptions), "edit"),
+        history: /* @__PURE__ */ __name((query) => sdk.history.messages(query), "history"),
         button: /* @__PURE__ */ __name((text, data) => sdk.buttons.callback(text, data), "button"),
         writeKind: /* @__PURE__ */ __name(async (project, kind, kindConfig) => {
           await sdk.settings.edit("owner", [
@@ -9940,12 +10671,13 @@ function knowledgeExtension(options = {}, handle = {}) {
       });
       sdk.commands.telegram({
         name: "concerns",
-        description: "The live concerns of a project, by kind",
+        description: "The live concerns of a project, by kind; backfill reads the stored history",
         access: "owner",
         handle: /* @__PURE__ */ __name((run2) => running.concernsCommand(run2), "handle")
       });
       sdk.skills.add(SKILL);
       sdk.status(() => running.status());
+      running.backfill.resume();
     }, "activate"),
     deactivate: /* @__PURE__ */ __name(() => {
       knowledge?.stop();

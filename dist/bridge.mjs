@@ -13965,7 +13965,7 @@ async function restartSwitchboard(target, deps) {
   const connect2 = deps.connect ?? ((socket) => SwitchboardConnection.connect(socket));
   const alive = deps.ownProcessAlive ?? ownProcessAlive;
   const kill = deps.kill ?? ((pid2, signal) => process.kill(pid2, signal));
-  const sleep2 = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const sleep3 = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const pid = await lockPid(target.lock);
   const exited = /* @__PURE__ */ __name(async () => {
     const holder = await lockPid(target.lock);
@@ -13976,7 +13976,7 @@ async function restartSwitchboard(target, deps) {
       if (await exited()) {
         return true;
       }
-      await sleep2(100);
+      await sleep3(100);
     }
     return exited();
   }, "waitForExit");
@@ -14818,6 +14818,12 @@ import path7 from "node:path";
 import { createInterface } from "node:readline";
 var BUDGET_RUN_TIMEOUT_MS = 6e4;
 var STALE_LOCK_MS = 2 * BUDGET_RUN_TIMEOUT_MS;
+var LOCK_WAIT_MS = 1e3;
+var LOCK_WAITS = BUDGET_RUN_TIMEOUT_MS / LOCK_WAIT_MS;
+function sleep2(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+__name(sleep2, "sleep");
 var BudgetPoller = class {
   static {
     __name(this, "BudgetPoller");
@@ -14840,18 +14846,36 @@ var BudgetPoller = class {
    * The account's budget: the cached reading while it is fresh (another
    * bridge's, or this one's), else a new one. Undefined when the CLI has
    * none (or another bridge is polling and nothing is cached yet).
+   *
+   * `maxAgeMs`: a reading at most this old, or none (the runner's check of an API's refusal,
+   * src/runner/refusals.ts). While another bridge polls, it waits for that poll (up to about a
+   * run's time) rather than take an older reading.
    */
-  async read() {
+  async read(options = {}) {
     if (this.#missing) {
       return void 0;
     }
-    const now = this.#clock();
-    const cached = await this.#readCache();
-    if (cached !== void 0 && now - cached.at < this.#options.everyMs * 0.9) {
-      return cached.fact;
-    }
-    if (!await this.#takeLock(now)) {
-      return cached?.fact;
+    const fresh = options.maxAgeMs !== void 0;
+    const maxAge = options.maxAgeMs ?? this.#options.everyMs * 0.9;
+    for (let waited = 0; ; waited++) {
+      const now = this.#clock();
+      const cached = await this.#readCache();
+      if (cached !== void 0 && now - cached.at < maxAge) {
+        return cached.fact;
+      }
+      if (await this.#takeLock(now)) {
+        break;
+      }
+      if (!fresh) {
+        return cached?.fact;
+      }
+      if (waited >= LOCK_WAITS) {
+        this.#options.log(
+          `no fresh ${this.#options.source} budget reading: another poll held the lock too long`
+        );
+        return void 0;
+      }
+      await (this.#options.sleep ?? sleep2)(LOCK_WAIT_MS);
     }
     try {
       let fact;

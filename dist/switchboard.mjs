@@ -53498,7 +53498,16 @@ var ExtensionHost = class {
           }
           return deps.telegram.sendFile(deps.bot.ownerId, file, caption);
         }, "ownerFile"),
-        takeOwnerDocument: /* @__PURE__ */ __name((claim) => host.#claim(name, claim), "takeOwnerDocument")
+        takeOwnerDocument: /* @__PURE__ */ __name((claim) => host.#claim(name, claim), "takeOwnerDocument"),
+        edit: /* @__PURE__ */ __name(async (chatId2, messageId, text8, options = {}) => {
+          if (deps.telegram.edit === void 0) {
+            throw new Error("this bot can't edit extensions' messages");
+          }
+          await deps.telegram.edit(chatId2, messageId, text8, {
+            ...options.format !== void 0 && { format: options.format },
+            buttons: prefixed(name, options.buttons ?? [])
+          });
+        }, "edit")
       },
       status: /* @__PURE__ */ __name((report) => {
         loaded.status = report;
@@ -53541,6 +53550,9 @@ var ExtensionHost = class {
         on: /* @__PURE__ */ __name((handler) => {
           loaded.observers.push(handler);
         }, "on")
+      },
+      history: {
+        messages: /* @__PURE__ */ __name((query) => readHistory(deps, query), "messages")
       },
       helpers: {
         ask: /* @__PURE__ */ __name(async (request) => {
@@ -54193,6 +54205,55 @@ function prefixed(extension, rows) {
   );
 }
 __name(prefixed, "prefixed");
+function readHistory(deps, query) {
+  if (deps.history === void 0) {
+    return [];
+  }
+  const rows = deps.history({
+    since: query.since,
+    until: query.until,
+    chats: query.chats,
+    excludeChats: query.excludeChats,
+    after: query.after,
+    limit: query.limit
+  });
+  const access2 = /* @__PURE__ */ new Map();
+  const hasAccess = /* @__PURE__ */ __name((id) => {
+    let known2 = access2.get(id);
+    if (known2 === void 0) {
+      known2 = id === deps.bot.ownerId || (deps.hasAccess?.(id) ?? false);
+      access2.set(id, known2);
+    }
+    return known2;
+  }, "hasAccess");
+  const messages = [];
+  for (const row of rows) {
+    const own = row.action === "sent";
+    if (!own && (row.senderId === void 0 || !hasAccess(row.senderId))) {
+      continue;
+    }
+    messages.push({
+      cursor: { chatId: row.chatId, threadId: row.threadId ?? 0, at: row.at, seq: row.seq },
+      chatId: row.chatId,
+      ...row.threadId !== void 0 && { threadId: row.threadId },
+      messageId: row.messageId,
+      ...row.replyTo !== void 0 && { replyTo: row.replyTo },
+      at: row.at,
+      from: own ? { id: 0, name: "the bot", bot: true } : {
+        id: row.senderId,
+        ...row.senderName !== void 0 && { name: row.senderName }
+      },
+      text: row.text,
+      via: own ? "own" : row.action === "tagged" ? "watch" : row.action === "forward" || row.action === "collect" || row.action === "stale" ? "addressed" : "other",
+      ...own && (row.sentBy === void 0 || row.sentBy === "switchboard") && {
+        switchboard: true
+      },
+      ...row.forwarded === true && { forwarded: true }
+    });
+  }
+  return messages;
+}
+__name(readHistory, "readHistory");
 function extensionKeyboard(rows) {
   return {
     inline_keyboard: rows.map(
@@ -80247,6 +80308,70 @@ var MessageStore = class _MessageStore {
     return { messages, truncated };
   }
   /**
+   * Stored messages for an extension reading the bot's history
+   * (`sdk.history.messages`): conversation by conversation (a chat, then its
+   * thread, none first), each in time order, after a cursor. Only messages
+   * people and the bot wrote with text: not ephemeral, deleted, refused or
+   * channel posts, nor the switchboard's status and intro messages. Strangers
+   * are left to the caller (it knows who has access).
+   */
+  storedMessages(query) {
+    const where = [
+      "m.ephemeral_id IS NULL",
+      "m.deleted_at IS NULL",
+      "m.chat_type <> 'channel'",
+      "m.text IS NOT NULL AND trim(m.text) <> ''",
+      "m.action <> 'refuse'",
+      "NOT (m.action = 'ignore' AND m.reason = 'not-allowed')",
+      "(m.action <> 'sent' OR m.sent_by IS NULL OR m.sent_by NOT IN ('status', 'intro'))"
+    ];
+    const params = [];
+    if (query.since !== void 0) {
+      where.push("m.sent_at >= ?");
+      params.push(query.since);
+    }
+    if (query.until !== void 0) {
+      where.push("m.sent_at <= ?");
+      params.push(query.until);
+    }
+    if (query.chats !== void 0) {
+      if (query.chats.length === 0) {
+        return [];
+      }
+      where.push(`m.chat_id IN (${query.chats.map(() => "?").join(", ")})`);
+      params.push(...query.chats);
+    }
+    if (query.excludeChats !== void 0 && query.excludeChats.length > 0) {
+      where.push(`m.chat_id NOT IN (${query.excludeChats.map(() => "?").join(", ")})`);
+      params.push(...query.excludeChats);
+    }
+    if (query.after !== void 0) {
+      where.push("(m.chat_id, coalesce(m.thread_id, 0), m.sent_at, m.id) > (?, ?, ?, ?)");
+      params.push(query.after.chatId, query.after.threadId, query.after.at, query.after.seq);
+    }
+    const rows = this.#db.prepare(
+      `SELECT m.id, m.chat_id, m.chat_type, m.thread_id, m.message_id, m.sent_at, m.sender_id,
+                m.sender_name, m.text, m.action, m.forward_from, m.reply_to, m.sent_by
+         FROM messages m WHERE ${where.join(" AND ")}
+         ORDER BY m.chat_id, coalesce(m.thread_id, 0), m.sent_at, m.id LIMIT ?`
+    ).all(...params, Math.max(1, Math.min(query.limit, 1e3)));
+    return rows.map((row) => ({
+      seq: row.id,
+      chatId: row.chat_id,
+      ...row.action !== "sent" && { chatType: row.chat_type },
+      ...row.thread_id !== null && { threadId: row.thread_id },
+      messageId: row.message_id,
+      at: row.sent_at,
+      ...row.sender_id !== null && { senderId: row.sender_id },
+      ...row.sender_name !== null && { senderName: row.sender_name },
+      text: row.text,
+      action: row.action,
+      ...row.forward_from !== null && { forwarded: true },
+      ...row.reply_to !== null && { replyTo: row.reply_to },
+      ...row.sent_by !== null && { sentBy: row.sent_by }
+    }));
+  }
+  /**
    * What a reply to a poll option refers to: the poll sent as message
    * `pollMessageId` in the chat, and its option with that persistent id.
    * Only the persistent id when the bot does not know the poll or option.
@@ -86846,8 +86971,20 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }, "download"),
       deleteMessage: /* @__PURE__ */ __name(async (chatId2, messageId) => {
         await telegram.callApi("deleteMessage", { chat_id: chatId2, message_id: messageId });
-      }, "deleteMessage")
-    }
+      }, "deleteMessage"),
+      // An extension's progress message, edited as it goes (knowledge's backfill).
+      edit: /* @__PURE__ */ __name(async (chatId2, messageId, text8, options) => {
+        const formatted = formatText(text8, options.format);
+        await telegram.callApi("editMessageText", {
+          chat_id: chatId2,
+          message_id: messageId,
+          text: formatted.text,
+          ...formatted.entities !== void 0 && formatted.entities.length > 0 && { entities: formatted.entities },
+          reply_markup: extensionKeyboard(options.buttons ?? [])
+        });
+      }, "edit")
+    },
+    history: /* @__PURE__ */ __name((query) => store.storedMessages(query), "history")
   });
   const topicQueue = new TopicQueue({
     store: store.watch,
@@ -88125,7 +88262,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       await sleep(Math.min(quietAt, deadline) - now2);
     }
   }, "awaitBurst");
-  const readHistory = /* @__PURE__ */ __name(async (query) => {
+  const readHistory2 = /* @__PURE__ */ __name(async (query) => {
     if (query.range.kind === "after-instruction") {
       await awaitBurst(query.chatId, query.threadId);
     }
@@ -88630,7 +88767,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "logs"),
     contacts: /* @__PURE__ */ __name((kind, limit) => store.contacts(bot.ownerId, kind, limit), "contacts"),
     newerMessage: /* @__PURE__ */ __name((chatId2, threadId, messageId) => store.hasNewerMessage(chatId2, threadId, messageId), "newerMessage"),
-    history: readHistory,
+    history: readHistory2,
     historyCount: /* @__PURE__ */ __name((query) => store.historyCount(query), "historyCount"),
     retention: {
       keep: /* @__PURE__ */ __name(({ until, ...query }) => {

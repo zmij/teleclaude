@@ -7852,6 +7852,83 @@ function codexWindowKind(minutes) {
   return typeof minutes === "number" && Number.isSafeInteger(minutes) && minutes > 0 ? `${minutes}_min` : "window";
 }
 __name(codexWindowKind, "codexWindowKind");
+function windowName(window) {
+  const scoped = /^seven_day[:_](.+)$/.exec(window.kind);
+  switch (window.kind) {
+    case "five_hour":
+      return "5h";
+    case "seven_day":
+      return "week";
+    case "spend_limit":
+      return "spend";
+  }
+  if (scoped !== null) {
+    return `week (${window.label ?? scoped[1]})`;
+  }
+  const minutes = /^(\d+)_min$/.exec(window.kind);
+  if (minutes !== null) {
+    const value = Number(minutes[1]);
+    return value % 60 === 0 ? `${value / 60}h` : `${value}m`;
+  }
+  return window.label ?? window.kind;
+}
+__name(windowName, "windowName");
+function fullestWindow(fact) {
+  let fullest;
+  for (const window of fact.windows) {
+    if (fullest === void 0 || window.percent > fullest.percent) {
+      fullest = window;
+    }
+  }
+  return fullest;
+}
+__name(fullestWindow, "fullestWindow");
+function budgetText(fact, now, timeZone) {
+  const parts = [];
+  if (fact.limited) {
+    parts.push(`out of usage${untilText(fact.resetsAt, now, timeZone)}`);
+  }
+  const fullest = fullestWindow(fact);
+  for (const window of fact.windows) {
+    const resets = window === fullest && window.resetsAt !== void 0 ? ` (resets ${clockText(window.resetsAt, now, timeZone)})` : "";
+    parts.push(`${windowName(window)} ${percentText(window.percent)}${resets}`);
+  }
+  const credits = fact.credits === void 0 ? void 0 : creditsText(fact.credits);
+  if (credits !== void 0) {
+    parts.push(credits);
+  }
+  return parts.length === 0 ? "no windows reported" : parts.join(" \xB7 ");
+}
+__name(budgetText, "budgetText");
+function untilText(resetsAt, now, timeZone) {
+  return resetsAt === void 0 ? "" : ` until ${clockText(resetsAt, now, timeZone)}`;
+}
+__name(untilText, "untilText");
+function percentText(percent2) {
+  return `${Math.round(percent2)}%`;
+}
+__name(percentText, "percentText");
+function creditsText(credits) {
+  if (credits.unlimited === true) {
+    return "credits unlimited";
+  }
+  if (credits.balance !== void 0) {
+    return `credits ${credits.balance}`;
+  }
+  if (credits.usedMinor === void 0) {
+    return void 0;
+  }
+  const money = /* @__PURE__ */ __name((minor) => {
+    const units = minor / 100;
+    const amount = Number.isInteger(units) ? String(units) : units.toFixed(2);
+    const currency = credits.currency ?? "USD";
+    return currency === "USD" ? `$${amount}` : `${amount} ${currency}`;
+  }, "money");
+  const limit = credits.limitMinor === void 0 ? "" : `/${money(credits.limitMinor)}`;
+  const off = credits.enabled === false ? " (off)" : "";
+  return `credits ${money(credits.usedMinor)}${limit} this month${off}`;
+}
+__name(creditsText, "creditsText");
 function objectOf(value, where) {
   if (!isObject(value)) {
     throw new Error(`${where} must be an object`);
@@ -7914,6 +7991,12 @@ __name(latest, "latest");
 // src/bridge/budget.ts
 var BUDGET_RUN_TIMEOUT_MS = 6e4;
 var STALE_LOCK_MS = 2 * BUDGET_RUN_TIMEOUT_MS;
+var LOCK_WAIT_MS = 1e3;
+var LOCK_WAITS = BUDGET_RUN_TIMEOUT_MS / LOCK_WAIT_MS;
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+__name(sleep, "sleep");
 var BudgetPoller = class {
   static {
     __name(this, "BudgetPoller");
@@ -7936,18 +8019,36 @@ var BudgetPoller = class {
    * The account's budget: the cached reading while it is fresh (another
    * bridge's, or this one's), else a new one. Undefined when the CLI has
    * none (or another bridge is polling and nothing is cached yet).
+   *
+   * `maxAgeMs`: a reading at most this old, or none (the runner's check of an API's refusal,
+   * src/runner/refusals.ts). While another bridge polls, it waits for that poll (up to about a
+   * run's time) rather than take an older reading.
    */
-  async read() {
+  async read(options = {}) {
     if (this.#missing) {
       return void 0;
     }
-    const now = this.#clock();
-    const cached = await this.#readCache();
-    if (cached !== void 0 && now - cached.at < this.#options.everyMs * 0.9) {
-      return cached.fact;
-    }
-    if (!await this.#takeLock(now)) {
-      return cached?.fact;
+    const fresh = options.maxAgeMs !== void 0;
+    const maxAge = options.maxAgeMs ?? this.#options.everyMs * 0.9;
+    for (let waited = 0; ; waited++) {
+      const now = this.#clock();
+      const cached = await this.#readCache();
+      if (cached !== void 0 && now - cached.at < maxAge) {
+        return cached.fact;
+      }
+      if (await this.#takeLock(now)) {
+        break;
+      }
+      if (!fresh) {
+        return cached?.fact;
+      }
+      if (waited >= LOCK_WAITS) {
+        this.#options.log(
+          `no fresh ${this.#options.source} budget reading: another poll held the lock too long`
+        );
+        return void 0;
+      }
+      await (this.#options.sleep ?? sleep)(LOCK_WAIT_MS);
     }
     try {
       let fact;
@@ -15459,7 +15560,7 @@ async function restartSwitchboard(target, deps) {
   const connect5 = deps.connect ?? ((socket) => SwitchboardConnection.connect(socket));
   const alive = deps.ownProcessAlive ?? ownProcessAlive;
   const kill = deps.kill ?? ((pid2, signal) => process.kill(pid2, signal));
-  const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const sleep2 = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const pid = await lockPid(target.lock);
   const exited = /* @__PURE__ */ __name(async () => {
     const holder = await lockPid(target.lock);
@@ -15470,7 +15571,7 @@ async function restartSwitchboard(target, deps) {
       if (await exited()) {
         return true;
       }
-      await sleep(100);
+      await sleep2(100);
     }
     return exited();
   }, "waitForExit");
@@ -17651,6 +17752,7 @@ function proxyConfigText(options) {
   return [
     "# written by teleclaude proxy install (docs/codex.md); installing again rewrites it",
     "config-version: 8",
+    "disable-cooling: true",
     "server:",
     '  host: "127.0.0.1"',
     `  port: ${options.port}`,
@@ -17865,6 +17967,55 @@ async function proxyServiceSpec(deps, manager, paths, binary) {
 __name(proxyServiceSpec, "proxyServiceSpec");
 var UP_TRIES = 20;
 var UP_PAUSE_MS = 500;
+async function restartProxyService(deps) {
+  const manager = managerOf(deps.platform);
+  if (manager === void 0) {
+    return { ok: false, why: `${deps.platform} isn't supported` };
+  }
+  const settings2 = await readProxySettings(deps, proxyPaths(deps.home));
+  if (settings2 === void 0) {
+    return { ok: false, why: "the proxy isn't installed" };
+  }
+  const result = manager === "systemd" ? await deps.run("systemctl", ["--user", "restart", systemdUnitName(PROXY_SERVICE_NAME)]) : await deps.run("launchctl", [
+    "kickstart",
+    "-k",
+    `gui/${deps.uid}/${launchdLabel(PROXY_SERVICE_NAME)}`
+  ]);
+  if (result.code !== 0) {
+    const why2 = result.stderr.trim().split("\n")[0] ?? "";
+    return { ok: false, why: why2 === "" ? `exit ${result.code}` : why2.slice(0, 200) };
+  }
+  let why = "it doesn't answer";
+  for (let attempt = 0; attempt < UP_TRIES; attempt++) {
+    const probe = await deps.probe(settings2.port, settings2.key);
+    if (probe.ok) {
+      return { ok: true };
+    }
+    why = probe.why;
+    await deps.sleep(UP_PAUSE_MS);
+  }
+  return { ok: false, why: `restarted, but ${why}` };
+}
+__name(restartProxyService, "restartProxyService");
+function errorLogsDir(paths) {
+  return path14.join(paths.auth, "logs");
+}
+__name(errorLogsDir, "errorLogsDir");
+var ERROR_LOG = /^error-.*\.log$/;
+async function muteErrorLogs(deps, paths) {
+  const dir = errorLogsDir(paths);
+  await deps.makePrivateDir(dir);
+  let removed = 0;
+  for (const name of await deps.listDir(dir)) {
+    if (ERROR_LOG.test(name)) {
+      await deps.removeFile(path14.join(dir, name));
+      removed += 1;
+    }
+  }
+  await deps.chmod(dir, 320);
+  return removed;
+}
+__name(muteErrorLogs, "muteErrorLogs");
 async function installProxy(deps, dryRun) {
   const manager = managerOf(deps.platform);
   if (manager === void 0) {
@@ -17888,6 +18039,7 @@ async function installProxy(deps, dryRun) {
   } else {
     await deps.makePrivateDir(paths.dir);
     await deps.makePrivateDir(paths.auth);
+    await muteErrorLogs(deps, paths);
     await deps.writePrivate(paths.config, proxyConfigText({ ...settings2, auth: paths.auth }));
     await deps.writePrivate(paths.settings, `${JSON.stringify(settings2, null, 2)}
 `);
@@ -20150,7 +20302,8 @@ async function runOnce(options, deps, resume, settings2) {
   deps.hooks?.started?.((line) => child.write(line), {
     connecting: true,
     ...child.pid !== void 0 && { pid: child.pid },
-    ...launch !== void 0 && { plan: launch.plan }
+    ...launch !== void 0 && { plan: launch.plan },
+    ...settings2.provider !== void 0 && { provider: settings2.provider }
   });
   if (resume !== void 0) {
     deps.hooks?.session?.(resume);
@@ -20882,6 +21035,247 @@ async function resumeProblem(folder, id, deps) {
   return who === void 0 ? void 0 : `the conversation ${id} is running in ${who}`;
 }
 __name(resumeProblem, "resumeProblem");
+
+// src/runner/api-errors.ts
+var USAGE_LIMIT = /usage_limit_reached|insufficient_quota|cooling down via provider/i;
+var MAX_ERROR_MESSAGE = 200;
+var MAX_READ = 8e3;
+var MAX_RESET_MS = 366 * 24 * 60 * 60 * 1e3;
+var IDENTIFIER = /^[a-z][a-z0-9_]{0,63}$/;
+function identifier(value) {
+  return typeof value === "string" && IDENTIFIER.test(value) ? value : void 0;
+}
+__name(identifier, "identifier");
+function errorText2(record4) {
+  const message = record4.message;
+  if (message === null || typeof message !== "object") {
+    return void 0;
+  }
+  const content = message.content;
+  if (!Array.isArray(content)) {
+    return void 0;
+  }
+  for (const block of content) {
+    if (block === null || typeof block !== "object") {
+      continue;
+    }
+    const { type, text: text5 } = block;
+    if (type === "text" && typeof text5 === "string" && /^API Error\b/.test(text5.trim())) {
+      return text5.trim().slice(0, MAX_READ);
+    }
+  }
+  return void 0;
+}
+__name(errorText2, "errorText");
+function apiErrorInfoOf(record4, now) {
+  const info = {};
+  const status2 = record4.api_error_status;
+  if (typeof status2 === "number" && Number.isInteger(status2) && status2 >= 100 && status2 < 600) {
+    info.status = status2;
+  }
+  const type = identifier(record4.api_error_type);
+  if (type !== void 0) {
+    info.type = type;
+  }
+  const origin = identifier(record4.api_error_origin);
+  if (origin !== void 0) {
+    info.origin = origin;
+  }
+  const text5 = errorText2(record4);
+  if (text5 === void 0) {
+    return info;
+  }
+  const head = /^API Error:?\s*(\d{3})\b/.exec(text5);
+  if (info.status === void 0 && head !== null) {
+    info.status = Number(head[1]);
+  }
+  const rest = text5.replace(/^API Error:?\s*(?:\d{3}\b)?\s*/, "");
+  const fields = {};
+  const body = jsonIn(rest);
+  if (body !== void 0) {
+    readErrorBody(body, fields, 0);
+  } else if (rest !== "") {
+    fields.message = rest;
+  }
+  if (fields.type !== void 0) {
+    info.type = fields.type;
+  }
+  const message = fields.message === void 0 ? void 0 : trimMessage(fields.message);
+  if (message !== void 0) {
+    info.message = message;
+  }
+  const retryAt = retryAtOf(text5, now);
+  if (retryAt !== void 0) {
+    info.retryAt = retryAt;
+  }
+  if (USAGE_LIMIT.test(text5) || USAGE_LIMIT.test(info.type ?? "")) {
+    info.usage = true;
+  }
+  const limit = limitOf(text5, info.usage === true, fields.plan);
+  if (limit !== void 0) {
+    info.limit = limit;
+  }
+  return info;
+}
+__name(apiErrorInfoOf, "apiErrorInfoOf");
+function jsonIn(text5) {
+  const start = text5.indexOf("{");
+  const end = text5.lastIndexOf("}");
+  if (start < 0 || end <= start) {
+    return void 0;
+  }
+  try {
+    const value = JSON.parse(text5.slice(start, end + 1));
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(jsonIn, "jsonIn");
+function readErrorBody(body, fields, depth) {
+  const error = typeof body.error === "object" && body.error !== null ? body.error : body;
+  const message = typeof error.message === "string" ? error.message : typeof body.error === "string" ? body.error : void 0;
+  const type = identifier(error.type) ?? identifier(error.code);
+  if (type !== void 0 && type !== "error") {
+    fields.type = type;
+  }
+  const plan = identifier(error.plan_type);
+  if (plan !== void 0) {
+    fields.plan = plan;
+  }
+  const inner = message === void 0 || depth >= 2 ? void 0 : jsonIn(message);
+  if (inner !== void 0) {
+    readErrorBody(inner, fields, depth + 1);
+    return;
+  }
+  if (message !== void 0) {
+    fields.message = message;
+  }
+}
+__name(readErrorBody, "readErrorBody");
+function trimMessage(message) {
+  const line = message.replace(/\s+/g, " ").trim();
+  if (line === "") {
+    return void 0;
+  }
+  return line.length > MAX_ERROR_MESSAGE ? `${line.slice(0, MAX_ERROR_MESSAGE - 1)}\u2026` : line;
+}
+__name(trimMessage, "trimMessage");
+function retryAtOf(text5, now) {
+  const number = /* @__PURE__ */ __name((name) => {
+    const match = new RegExp(`"${name}\\\\?"\\s*:\\s*"?(\\d+(?:\\.\\d+)?)`).exec(text5);
+    const value = match === null ? void 0 : Number(match[1]);
+    return value !== void 0 && Number.isFinite(value) && value > 0 ? value : void 0;
+  }, "number");
+  const candidates = [];
+  const seconds = number("resets_in_seconds") ?? number("retry_after_seconds") ?? number("retry_after");
+  if (seconds !== void 0) {
+    candidates.push(now + seconds * 1e3);
+  }
+  const ms = number("retry_after_ms");
+  if (ms !== void 0) {
+    candidates.push(now + ms);
+  }
+  const at = number("resets_at") ?? number("resetsAt");
+  if (at !== void 0) {
+    candidates.push(at > 1e12 ? at : at * 1e3);
+  }
+  const again = /(?:try again in|retry after)\s+((?:\d+(?:\.\d+)?(?:ms|h|m|s)\s*)+)/i.exec(text5);
+  const span = again === null ? void 0 : spanOf(again[1] ?? "");
+  if (span !== void 0) {
+    candidates.push(now + span);
+  }
+  const header = /retry-after:?\s*(\d+)(?![\d.]|\s*(?:ms|h|m|s)\b)/i.exec(text5);
+  if (header !== null) {
+    candidates.push(now + Number(header[1]) * 1e3);
+  }
+  const later = candidates.filter((value) => value > now && value - now < MAX_RESET_MS);
+  return later.length === 0 ? void 0 : Math.round(Math.max(...later));
+}
+__name(retryAtOf, "retryAtOf");
+function spanOf(text5) {
+  let total = 0;
+  let any = false;
+  for (const part of text5.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)) {
+    const unit = part[2];
+    const scale = unit === "ms" ? 1 : unit === "s" ? 1e3 : unit === "m" ? 6e4 : 36e5;
+    total += Number(part[1]) * scale;
+    any = true;
+  }
+  return any ? total : void 0;
+}
+__name(spanOf, "spanOf");
+var LIMITS2 = [
+  [/input tokens per minute/i, "input tokens per minute"],
+  [/output tokens per minute/i, "output tokens per minute"],
+  [/\(RPM\)|requests per min/i, "requests per minute"],
+  [/\(TPM\)|tokens per min/i, "tokens per minute"],
+  [/\(RPD\)|requests per day/i, "requests per day"],
+  [/\(TPD\)|tokens per day/i, "tokens per day"]
+];
+function limitOf(text5, usage, plan) {
+  if (usage) {
+    return plan === void 0 ? "the plan's usage limit" : `the ${plan} plan's usage limit`;
+  }
+  for (const [pattern, name] of LIMITS2) {
+    if (pattern.test(text5)) {
+      return name;
+    }
+  }
+  return void 0;
+}
+__name(limitOf, "limitOf");
+function apiName(provider, info) {
+  if (info?.origin === "first_party" || provider !== "codex") {
+    return "Claude's API";
+  }
+  return "OpenAI's API (Codex)";
+}
+__name(apiName, "apiName");
+var HINTS = {
+  authentication_failed: "Claude's login failed: log in again on this machine (claude /login).",
+  oauth_org_not_allowed: "this organisation isn't allowed for the login on this machine.",
+  account_on_hold: "the Claude account is on hold.",
+  verification_required: "the Claude account needs verification.",
+  billing_error: "a billing problem with the Claude account.",
+  rate_limit: "a usage or rate limit was reached; try again later.",
+  invalid_request: "the API refused the request as invalid.",
+  model_not_found: "the model isn't available to this login.",
+  max_output_tokens: "the answer hit the output limit; ask it to go on.",
+  cloud_credential_error: "the cloud credentials were refused."
+};
+var CODEX_HINTS = {
+  authentication_failed: "the Codex proxy's ChatGPT sign-in was refused: sign it in again on this machine (teleclaude proxy login).",
+  account_on_hold: "the ChatGPT account is on hold.",
+  verification_required: "the ChatGPT account needs verification.",
+  billing_error: "a billing problem with the ChatGPT account.",
+  model_not_found: "the model isn't available to this ChatGPT plan."
+};
+function apiErrorHint(kind, api) {
+  const codex = api !== "Claude's API";
+  return (codex ? CODEX_HINTS[kind] : void 0) ?? HINTS[kind] ?? "retrying won't help.";
+}
+__name(apiErrorHint, "apiErrorHint");
+function saidLine(api, info) {
+  return info?.message === void 0 ? "" : `
+${api} said: ${info.message}`;
+}
+__name(saidLine, "saidLine");
+function transientWhat(kind, api, info) {
+  const status2 = info?.status === void 0 ? "" : ` (${info.status})`;
+  if (info?.usage === true) {
+    return `${info.limit ?? "the usage limit"} on ${api} is reached`;
+  }
+  if (kind === "rate_limit" || info?.status === 429) {
+    const which = info?.limit ?? (api === "Claude's API" ? "a short limit, not the usage limit" : void 0);
+    return `${api} is rate limiting${which === void 0 ? "" : ` (${which})`}`;
+  }
+  if (kind === "overloaded") {
+    return `${api} is overloaded${status2}`;
+  }
+  return `The connection to ${api} failed${status2}`;
+}
+__name(transientWhat, "transientWhat");
 
 // src/runner/asks.ts
 var BUTTON_TEXT_MAX = 64;
@@ -22680,6 +23074,85 @@ Now: ${current}`}`,
   }
 };
 
+// src/runner/refusals.ts
+var FRESH_LIMITS_MS = 2 * 6e4;
+var SUSPECT_RETRY_MS = 3e4;
+var MAX_SUSPECT_RETRIES = 2;
+var RESET_AGREE_MS = 5 * 6e4;
+function limitsSourceOf(provider) {
+  return provider === "codex" ? "codex" : "claude";
+}
+__name(limitsSourceOf, "limitsSourceOf");
+function checkRefusal(fact, source, now) {
+  if (fact === void 0) {
+    return { verdict: "none", why: "no reading of the limits" };
+  }
+  if (fact.source !== source) {
+    return { verdict: "none", why: `the reading is ${fact.source}'s, not ${source}'s` };
+  }
+  if (now - fact.at > FRESH_LIMITS_MS) {
+    return { verdict: "none", why: "the reading is not fresh" };
+  }
+  const shows = limitsShown(fact);
+  if (fact.limited || fact.windows.some((window) => window.percent >= 100)) {
+    return { verdict: "confirms", fact, shows };
+  }
+  if (fact.windows.length === 0) {
+    return { verdict: "none", why: "the reading has no windows" };
+  }
+  return { verdict: "contradicts", fact, shows };
+}
+__name(checkRefusal, "checkRefusal");
+function windowTitle(window) {
+  switch (window.kind) {
+    case "five_hour":
+      return "the 5-hour window";
+    case "seven_day":
+      return "the weekly window";
+    case "spend_limit":
+      return "the spend limit";
+  }
+  return `the ${windowName(window)} window`;
+}
+__name(windowTitle, "windowTitle");
+function limitsShown(fact) {
+  const parts = fact.windows.map(
+    (window, i) => `${windowTitle(window)} at ${Math.round(window.percent)}%${i === 0 ? " used" : ""}`
+  );
+  if (fact.limited) {
+    parts.unshift("the account limited");
+  }
+  return parts.length === 0 ? "nothing" : parts.join(", ");
+}
+__name(limitsShown, "limitsShown");
+function chooseReset(errorAt, limitsAt) {
+  if (limitsAt === void 0) {
+    return errorAt === void 0 ? { from: "none" } : { at: errorAt, from: "error" };
+  }
+  if (errorAt === void 0) {
+    return { at: limitsAt, from: "limits" };
+  }
+  if (Math.abs(errorAt - limitsAt) > RESET_AGREE_MS) {
+    return { at: limitsAt, from: "limits", disagree: true };
+  }
+  return { at: errorAt, from: "error" };
+}
+__name(chooseReset, "chooseReset");
+function limitsResetOf(fact) {
+  if (fact.resetsAt !== void 0) {
+    return fact.resetsAt;
+  }
+  let latest2;
+  for (const window of fact.windows) {
+    if (window.percent >= 100 && window.resetsAt !== void 0) {
+      latest2 = latest2 === void 0 ? window.resetsAt : Math.max(latest2, window.resetsAt);
+    }
+  }
+  return latest2;
+}
+__name(limitsResetOf, "limitsResetOf");
+var CODEX_READING_NOTE = "the Codex CLI's sign-in, which can be another account than the proxy's";
+
 // src/runner/session-control.ts
 function setModelLine(requestId, model) {
   return JSON.stringify({
@@ -23065,6 +23538,10 @@ var TYPING_REFRESH_MS = 4500;
 var FIRST_RETRY_MS = 5e3;
 var MAX_RETRY_MS = 5 * 6e4;
 var MAX_RETRIES = 5;
+var RETRY_AFTER_SLACK_MS = 5e3;
+var MAX_RETRY_AFTER_MS = 7 * 24 * 60 * 6e4;
+var BACKOFF_WINDOW_MS = MAX_RETRY_MS;
+var MAX_RETRY_AFTER_WAITS = 10;
 var MAX_BACKGROUND = 10;
 var CONTINUE_PROMPT = "Your previous response was cut off by an API error (the connection to the API failed). Continue where you left off; don't repeat what is already done.";
 var STALL_CONTINUE_PROMPT = "Your previous response stalled (no output from the API for a while) and was stopped. Continue where you left off; don't repeat what is already done.";
@@ -23208,18 +23685,6 @@ function pauseButtons(pause, next) {
 __name(pauseButtons, "pauseButtons");
 var LIMIT_CONTINUE_PROMPT = "The usage limit that stopped your last turn has lifted. Continue where you left off.";
 var PLAN_CONTINUE_PROMPT = "A usage limit stopped your last turn; the session has moved to another plan since. Continue where you left off.";
-var API_ERROR_HINTS = {
-  authentication_failed: "Claude's login failed: log in again on this machine (claude /login).",
-  oauth_org_not_allowed: "this organisation isn't allowed for the login on this machine.",
-  account_on_hold: "the Claude account is on hold.",
-  verification_required: "the Claude account needs verification.",
-  billing_error: "a billing problem with the Claude account.",
-  rate_limit: "a usage or rate limit was reached; try again later.",
-  invalid_request: "the API refused the request as invalid.",
-  model_not_found: "the model isn't available to this login.",
-  max_output_tokens: "the answer hit the output limit; ask it to go on.",
-  cloud_credential_error: "the cloud credentials were refused."
-};
 function restartPrompt(cut, background) {
   const why = cut === void 0 ? "The runner running this session restarted" : `The session's process ended (${cut})`;
   let text5 = `${why} and cut off your previous turn. Continue where you left off; don't repeat what is already done.`;
@@ -23289,6 +23754,15 @@ function apiErrorOf(record4) {
   return void 0;
 }
 __name(apiErrorOf, "apiErrorOf");
+function answeredByModel(record4) {
+  const usage = record4.usage;
+  if (usage === null || typeof usage !== "object") {
+    return false;
+  }
+  const output = usage.output_tokens;
+  return typeof output === "number" && output > 0;
+}
+__name(answeredByModel, "answeredByModel");
 function userLine(text5) {
   return JSON.stringify({ type: "user", message: { role: "user", content: text5 } });
 }
@@ -23407,6 +23881,14 @@ function formatSpan(ms) {
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} m`;
 }
 __name(formatSpan, "formatSpan");
+function liftsText(at, now) {
+  return `${clockText(at, now)} (in ${formatSpan(at - now)})`;
+}
+__name(liftsText, "liftsText");
+function capitalized(text5) {
+  return text5.charAt(0).toUpperCase() + text5.slice(1);
+}
+__name(capitalized, "capitalized");
 function ownerPrompt(message, transcript) {
   const parts = [];
   const media = message.media;
@@ -23471,6 +23953,12 @@ var Conversation = class {
   #asks;
   /** API errors in a row the runner went on after. */
   #retries = 0;
+  /** Waits for an API error's retry-after in a row (they spend no attempts). */
+  #retryAfterWaits = 0;
+  /** Refusals in a row that the account's limits contradicted, tried again (refusals.ts). */
+  #suspectRefusals = 0;
+  /** Who answers the running claude: `codex` through the Codex proxy, else Anthropic. */
+  #provider;
   /** The wait before going on after an API error. */
   #retryTimer;
   /** The silent status message about going on after API errors, edited in place. */
@@ -23508,6 +23996,8 @@ var Conversation = class {
    */
   #liftedEarly = false;
   #onLimits;
+  /** The latest usage reading reported, to say a limit lifted when a turn goes through. */
+  #lastLimits;
   /** The session's commands as `h_` menu entries changed (session-commands.ts). */
   #onMenu;
   /** Claude's models, from the same `initialize` answer as the commands (models.ts). */
@@ -23671,6 +24161,7 @@ var Conversation = class {
    */
   attach(write, options) {
     this.#write = write;
+    this.#provider = options.provider;
     this.#pid = options.pid;
     this.#commandsRequest = void 0;
     this.#askCommands();
@@ -23736,6 +24227,7 @@ var Conversation = class {
     this.#retryTimer?.cancel();
     this.#retryTimer = void 0;
     this.#retries = 0;
+    this.#retryAfterWaits = 0;
     this.#retryStatusId = void 0;
     this.#save();
   }
@@ -23772,6 +24264,7 @@ var Conversation = class {
       const reading = rateLimitOf(record4);
       if (reading !== void 0) {
         this.#usageLimit = reading.limited ? reading.resetsAt === void 0 ? {} : { resetsAt: reading.resetsAt } : void 0;
+        this.#lastLimits = reading;
         this.#onLimits?.(reading);
         const pause = this.#pause;
         if (pause?.early === true && !reading.limited) {
@@ -23806,7 +24299,11 @@ var Conversation = class {
         }
         if (apiError !== void 0) {
           turn.apiError = apiError;
-          this.#deps.log(`claude reported an API error (${apiError})`);
+          const info = apiErrorInfoOf(record4, this.#deps.now());
+          turn.apiErrorInfo = info;
+          this.#deps.log(
+            `claude reported an API error (${apiError}${info.status === void 0 ? "" : `, ${info.status}`})`
+          );
           return;
         }
       }
@@ -24110,6 +24607,10 @@ var Conversation = class {
       return;
     }
     const pause = this.#pause;
+    if (pause?.refused === true) {
+      this.#endPause(pause, "message");
+      return;
+    }
     if (pause !== void 0) {
       const waiting = this.#queue.length;
       const when2 = this.#untilText(pause.until);
@@ -24495,6 +24996,7 @@ The session sees the change once its plugins are reloaded.` : text5,
     this.#retryTimer?.cancel();
     this.#retryTimer = void 0;
     this.#retries = 0;
+    this.#retryAfterWaits = 0;
     this.#deps.log(`not going on after the API error (${why})`);
     this.#enqueue(async () => {
       const statusId = this.#retryStatusId;
@@ -24599,9 +25101,11 @@ The session sees the change once its plugins are reloaded.` : text5,
       this.#finish(turn, status2);
       if (turn.interrupted) {
         this.#retries = 0;
+        this.#retryAfterWaits = 0;
+        this.#suspectRefusals = 0;
         this.#retryStatusId = void 0;
       } else if (turn.apiError !== void 0) {
-        this.#onApiError(turn.apiError);
+        this.#onApiError(turn.apiError, turn.apiErrorInfo);
       } else {
         this.#recovered();
         if (failed) {
@@ -24616,6 +25120,9 @@ The session sees the change once its plugins are reloaded.` : text5,
     }
     if (turn !== void 0 && turn.apiError === void 0 && !turn.interrupted) {
       this.#liftedEarly = false;
+      if (record4.is_error !== true && answeredByModel(record4)) {
+        this.#limitLifted();
+      }
     }
     this.#onTurnEnd?.(record4, own);
     this.#relaunchForSwitch();
@@ -24625,12 +25132,14 @@ The session sees the change once its plugins are reloaded.` : text5,
   }
   /**
    * A turn's answer was cut by an API error. A transient one (claude already
-   * retried what it retries itself): go on after a wait that doubles, telling
-   * claude to continue where it left off; re-sending the owner's message
-   * instead could repeat what it already did. Any other: tell the owner why;
-   * retrying wouldn't help.
+   * retried what it retries itself): go on, telling claude to continue where it
+   * left off; re-sending the owner's message instead could repeat what it
+   * already did. When the error says when its limit lifts, one wait until then
+   * (it spends no attempts; past {@link MAX_RETRY_AFTER_MS} the owner is told when
+   * and the runner stops); otherwise a wait that doubles. Any other: tell the
+   * owner why; retrying wouldn't help. The owner's message or /stop ends a wait.
    */
-  #onApiError(kind) {
+  #onApiError(kind, info) {
     if (kind === "rate_limit" && this.#usageLimit !== void 0 && this.#switching !== void 0) {
       this.#usageLimit = void 0;
       this.#queue.unshift({ text: PLAN_CONTINUE_PROMPT });
@@ -24641,36 +25150,208 @@ The session sees the change once its plugins are reloaded.` : text5,
       this.#startPause(this.#usageLimit.resetsAt);
       return;
     }
+    const api = apiName(this.#provider ?? this.#deps.control?.model().provider, info);
+    const said = saidLine(api, info);
     if (!TRANSIENT_API_ERRORS.has(kind)) {
       this.#retries = 0;
+      this.#retryAfterWaits = 0;
       this.#retryStatusId = void 0;
-      const hint = API_ERROR_HINTS[kind] ?? "retrying won't help.";
+      const text5 = `\u26A0\uFE0F ${api} refused the turn (${kind}): ${apiErrorHint(kind, api)}${said}`;
       this.#enqueue(async () => {
-        await this.#deps.out.send(`\u26A0\uFE0F Claude's API refused the turn (${kind}): ${hint}`, {
-          silent: true
-        });
+        await this.#deps.out.send(text5, { silent: true });
       });
       return;
     }
+    const now = this.#deps.now();
+    const what = transientWhat(kind, api, info);
+    const retryAt = info?.retryAt !== void 0 && info.retryAt > now ? info.retryAt : void 0;
+    const lifts = retryAt === void 0 ? "" : `${clockText(retryAt, now)} (in ${formatSpan(retryAt - now)})`;
+    if (info?.usage === true || retryAt !== void 0 && retryAt - now > BACKOFF_WINDOW_MS) {
+      if (this.#deps.readLimits !== void 0) {
+        this.#checkRefusal(this.#deps.readLimits, { api, what, said, retryAt, info });
+        return;
+      }
+      this.#believeRefusal({ api, what, said, retryAt });
+      return;
+    }
+    if (retryAt !== void 0) {
+      if (this.#retryAfterWaits >= MAX_RETRY_AFTER_WAITS) {
+        this.#giveUp(
+          `\u26A0\uFE0F ${what} again and again (${MAX_RETRY_AFTER_WAITS} waits). Send a message to try again.${said}`,
+          `${MAX_RETRY_AFTER_WAITS} waits for the API error's retry-after`
+        );
+        return;
+      }
+      this.#retryAfterWaits += 1;
+      const wait3 = retryAt - now + RETRY_AFTER_SLACK_MS;
+      this.#goOnAfter(
+        wait3,
+        `\u26A0\uFE0F ${what}; going on at ${lifts}, when it lifts. /stop to leave it; a message of yours tries at once.${said}`
+      );
+      return;
+    }
     if (this.#retries >= MAX_RETRIES) {
-      const statusId = this.#retryStatusId;
-      this.#retries = 0;
-      this.#retryStatusId = void 0;
-      this.#deps.log(`giving up after ${MAX_RETRIES} API errors in a row`);
-      const text6 = `\u26A0\uFE0F Claude's API kept failing (${MAX_RETRIES} attempts). Send a message to try again.`;
-      this.#enqueue(async () => {
-        if (statusId !== void 0) {
-          await this.#deps.out.edit(statusId, text6);
-        } else {
-          await this.#deps.out.send(text6, { silent: true });
-        }
-      });
+      this.#giveUp(
+        `\u26A0\uFE0F ${api} kept failing (${MAX_RETRIES} attempts). Send a message to try again.${said}`,
+        `${MAX_RETRIES} API errors in a row`
+      );
       return;
     }
     this.#retries += 1;
     const wait2 = Math.min(FIRST_RETRY_MS * 2 ** (this.#retries - 1), MAX_RETRY_MS);
-    const what = kind === "rate_limit" ? "Claude's API is rate limiting (a short limit, not the usage limit)" : "The connection to Claude's API failed";
-    const text5 = `\u26A0\uFE0F ${what}; going on in ${formatSpan(wait2)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
+    this.#goOnAfter(
+      wait2,
+      `\u26A0\uFE0F ${what}; going on in ${formatSpan(wait2)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.${said}`
+    );
+  }
+  /**
+   * A refusal to pause for (a usage limit, a long retry-after), believed: a pause until it
+   * lifts, or, past {@link MAX_RETRY_AFTER_MS}, the owner told when. `note` (a line of its own)
+   * says what the account's limits showed.
+   */
+  #believeRefusal(refusal) {
+    const { api, what, retryAt } = refusal;
+    const said = `${refusal.note ?? ""}${refusal.said}`;
+    const now = this.#deps.now();
+    if (retryAt !== void 0 && retryAt - now > MAX_RETRY_AFTER_MS) {
+      const lifts = `${clockText(retryAt, now)} (in ${formatSpan(retryAt - now)})`;
+      this.#giveUp(
+        `\u26A0\uFE0F ${what}: it lifts at ${lifts}. Not waiting that long: send a message to try again.${said}`,
+        `the API error's limit lifts in ${formatSpan(retryAt - now)}`
+      );
+      return;
+    }
+    this.#startPause(retryAt !== void 0 && retryAt > now ? retryAt : void 0, {
+      api,
+      what,
+      said
+    });
+  }
+  /**
+   * Reads the account's limits (fresh: {@link FRESH_LIMITS_MS}) before believing a refusal
+   * (refusals.ts). Meanwhile the session waits as for a retry: the owner's message or /stop
+   * ends the wait, and the reading is dropped.
+   *
+   * - The reading confirms it: a pause, until the reading's reset when the error gives none or
+   *   another.
+   * - It contradicts it: a stale refusal (a proxy's remembered one): the Codex proxy is
+   *   restarted, and the turn goes on after {@link SUSPECT_RETRY_MS}; past
+   *   {@link MAX_SUSPECT_RETRIES} such in a row, the refusal is believed, the mismatch named.
+   * - None (no CLI, a failed poll, no subscription to read): the refusal is believed.
+   */
+  #checkRefusal(read, refusal) {
+    const provider = this.#provider ?? this.#deps.control?.model().provider;
+    const source = limitsSourceOf(provider);
+    let dropped = false;
+    const hold = {
+      cancel: /* @__PURE__ */ __name(() => {
+        dropped = true;
+      }, "cancel")
+    };
+    this.#retryTimer = hold;
+    const errorSide = `${refusal.what}${refusal.retryAt === void 0 ? "" : `, retry at ${new Date(refusal.retryAt).toISOString()}`}${refusal.info?.message === void 0 ? "" : `: ${refusal.info.message}`}`;
+    this.#deps.log(`${refusal.api} refused (${errorSide}): reading the ${source} limits first`);
+    void (async () => {
+      let fact;
+      try {
+        fact = await read(source, FRESH_LIMITS_MS);
+      } catch (error) {
+        this.#deps.log(`reading the ${source} limits failed: ${error.message}`);
+      }
+      if (dropped || this.#retryTimer !== hold) {
+        return;
+      }
+      const now = this.#deps.now();
+      const check = checkRefusal(fact, source, now);
+      const codexNote = source === "codex" ? ` (${CODEX_READING_NOTE})` : "";
+      if (check.verdict === "none") {
+        this.#retryTimer = void 0;
+        this.#deps.log(`the ${source} limits: ${check.why}; believing the refusal`);
+        this.#believeRefusal(refusal);
+        return;
+      }
+      const limitsSide = `${budgetText(check.fact, now)}, read ${formatSpan(Math.max(0, now - check.fact.at))} ago`;
+      if (check.verdict === "confirms") {
+        this.#retryTimer = void 0;
+        this.#suspectRefusals = 0;
+        const limitsAt = limitsResetOf(check.fact);
+        const reset = chooseReset(refusal.retryAt, limitsAt);
+        this.#deps.log(
+          `the ${source} limits confirm the refusal: ${limitsSide}; waiting for the ${reset.from === "limits" ? "limits'" : "error's"} reset`
+        );
+        let resetNote = "";
+        if (reset.from === "limits" && reset.at !== void 0) {
+          resetNote = refusal.retryAt === void 0 ? ` The reset is theirs: ${liftsText(reset.at, now)} (the error gave none).` : ` Waiting for their reset at ${liftsText(reset.at, now)}, not the error's ${liftsText(refusal.retryAt, now)}.`;
+        }
+        this.#believeRefusal({
+          ...refusal,
+          retryAt: reset.at,
+          note: `
+The account's limits agree: ${check.shows}${codexNote}.${resetNote}`
+        });
+        return;
+      }
+      if (this.#suspectRefusals >= MAX_SUSPECT_RETRIES) {
+        this.#retryTimer = void 0;
+        this.#deps.log(
+          `the ${source} limits contradict the refusal again (${limitsSide}), after ${MAX_SUSPECT_RETRIES} tries: believing it`
+        );
+        const proxy2 = source === "codex" ? " the proxy's sign-in (teleclaude proxy status) and" : "";
+        this.#believeRefusal({
+          ...refusal,
+          note: `
+The account's limits still show ${check.shows}${codexNote}, but ${refusal.api} refused ${MAX_SUSPECT_RETRIES + 1} times in a row: believing it. They disagree: check${proxy2} the account.`
+        });
+        return;
+      }
+      this.#suspectRefusals += 1;
+      const attempt = this.#suspectRefusals;
+      this.#deps.log(
+        `the ${source} limits contradict the refusal (${limitsSide}): a stale refusal, trying again (${attempt} of ${MAX_SUSPECT_RETRIES})`
+      );
+      let restarted = "";
+      if (source === "codex" && this.#deps.restartProxy !== void 0) {
+        try {
+          const result = await this.#deps.restartProxy();
+          restarted = result.ok ? "restarted the proxy, " : `restarting the proxy failed (${result.why}), `;
+          this.#deps.log(
+            result.ok ? "restarted the Codex proxy" : `restarting the Codex proxy failed: ${result.why}`
+          );
+        } catch (error) {
+          restarted = "restarting the proxy failed, ";
+          this.#deps.log(`restarting the Codex proxy failed: ${error.message}`);
+        }
+        if (dropped || this.#retryTimer !== hold) {
+          return;
+        }
+      }
+      this.#retryTimer = void 0;
+      const after = this.#deps.now();
+      const errorSays = refusal.retryAt === void 0 ? "" : `, retry after ${formatSpan(Math.max(0, refusal.retryAt - after))}`;
+      this.#goOnAfter(
+        SUSPECT_RETRY_MS,
+        `\u26A0\uFE0F ${capitalized(refusal.what)}${errorSays}. But the account's limits show ${check.shows}${codexNote}. Treating it as a stale refusal: ${restarted}trying again in ${formatSpan(SUSPECT_RETRY_MS)} (${attempt} of ${MAX_SUSPECT_RETRIES}). /stop to leave it.${refusal.said}`
+      );
+    })();
+  }
+  /** Stops going on after API errors; the status says why. */
+  #giveUp(text5, why) {
+    const statusId = this.#retryStatusId;
+    this.#retries = 0;
+    this.#retryAfterWaits = 0;
+    this.#suspectRefusals = 0;
+    this.#retryStatusId = void 0;
+    this.#deps.log(`giving up after the API error: ${why}`);
+    this.#enqueue(async () => {
+      if (statusId !== void 0) {
+        await this.#deps.out.edit(statusId, text5);
+      } else {
+        await this.#deps.out.send(text5, { silent: true });
+      }
+    });
+  }
+  /** Goes on after an API error in `wait` ms, with the status `text`. */
+  #goOnAfter(wait2, text5) {
     this.#deps.log(`going on after the API error in ${Math.round(wait2 / 1e3)} s`);
     this.#enqueue(async () => {
       if (this.#retryStatusId !== void 0) {
@@ -24696,9 +25377,15 @@ The session sees the change once its plugins are reloaded.` : text5,
    * A usage limit stopped the turn (#225, step 6): a silent "paused until"
    * notice with Resume now and Cancel; the owner's messages wait. At the
    * reset (or on Resume), claude is told to go on, then the messages follow.
+   *
+   * `refused`: the limit is what an API error said (a usage limit through the Codex proxy, a
+   * retry-after too long to retry inside): named by who refused, and a message of the owner's
+   * tries again at once, since the plan may have changed (an upgrade) since.
    */
-  #startPause(until) {
+  #startPause(until, refused) {
     this.#retries = 0;
+    this.#retryAfterWaits = 0;
+    this.#suspectRefusals = 0;
     this.#retryStatusId = void 0;
     this.#pause?.timer?.cancel();
     this.#pause?.check?.cancel();
@@ -24712,11 +25399,34 @@ The session sees the change once its plugins are reloaded.` : text5,
       until,
       startedAt: this.#deps.now(),
       early,
-      ...ranOut !== void 0 && { plan: ranOut }
+      ...ranOut !== void 0 && { plan: ranOut },
+      ...refused !== void 0 && { refused: true }
     };
     this.#pause = pause;
     const when2 = this.#untilText(until);
     const watched = early && this.#deps.readBudget !== void 0 && plans === void 0;
+    if (refused !== void 0) {
+      const span = until === void 0 ? "" : ` (in ${formatSpan(until - this.#deps.now())})`;
+      const by2 = until === void 0 ? watched ? " once usage is available again" : void 0 : watched ? " at the reset, or sooner once usage is available again" : " at the reset";
+      this.#deps.log(
+        `paused by a limit of ${refused.api}${until === void 0 ? "" : ` for ${formatSpan(until - this.#deps.now())}`}`
+      );
+      this.#enqueue(async () => {
+        const ids = await this.#deps.out.send(
+          `\u23F8 Paused${when2}${span}: ${refused.what}.${by2 === void 0 ? "" : ` The session goes on by itself${by2};`} a message of yours tries again at once.${refused.said}`,
+          { silent: true, buttons: pauseButtons(pause.n, next) }
+        );
+        pause.statusId = ids?.[ids.length - 1];
+      });
+      if (until !== void 0) {
+        const wait2 = Math.max(0, until - this.#deps.now()) + RETRY_AFTER_SLACK_MS;
+        pause.timer = this.#deps.setTimer(wait2, () => this.#endPause(pause, "reset"));
+      }
+      if (watched) {
+        this.#armBudgetCheck(pause);
+      }
+      return;
+    }
     const by = until === void 0 ? watched ? " once usage is available again, or when you resume" : " when you resume" : watched ? " at the reset, or sooner once usage is available again" : " at the reset";
     this.#deps.log(
       `paused by a usage limit${until === void 0 ? "" : ` for ${formatSpan(Math.max(0, until - this.#deps.now()))}`}`
@@ -24778,7 +25488,9 @@ The session sees the change once its plugins are reloaded.` : text5,
     pause.timer?.cancel();
     pause.check?.cancel();
     this.#liftedEarly = how === "available";
-    if (how !== "cancel") {
+    if (how === "message") {
+      this.#usageLimit = void 0;
+    } else if (how !== "cancel") {
       this.#usageLimit = void 0;
       this.#queue.unshift({
         text: how === "switch" ? PLAN_CONTINUE_PROMPT : LIMIT_CONTINUE_PROMPT
@@ -24786,8 +25498,8 @@ The session sees the change once its plugins are reloaded.` : text5,
       this.#save();
     }
     this.#deps.log(`the usage-limit pause ended (${how})`);
-    const waiting = this.#queue.length - (how === "cancel" ? 0 : 1);
-    const text5 = how === "reset" ? "\u25B6\uFE0F The usage limit lifted: going on." : how === "available" ? "\u25B6\uFE0F Usage is available again: going on." : how === "resume" ? "\u25B6\uFE0F Resumed before the usage limit's reset." : how === "switch" ? `\u{1F500} Going on on plan ${this.#switching ?? "another plan"}.` : `\u2716 Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
+    const waiting = this.#queue.length - (how === "cancel" || how === "message" ? 0 : 1);
+    const text5 = how === "message" ? "\u21AA\uFE0F Trying again now: your message goes first." : how === "reset" ? "\u25B6\uFE0F The usage limit lifted: going on." : how === "available" ? "\u25B6\uFE0F Usage is available again: going on." : how === "resume" ? "\u25B6\uFE0F Resumed before the usage limit's reset." : how === "switch" ? `\u{1F500} Going on on plan ${this.#switching ?? "another plan"}.` : `\u2716 Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
     this.#enqueue(async () => {
       const statusId = pause.statusId;
       if (statusId !== void 0) {
@@ -25252,17 +25964,37 @@ The session sees the change once its plugins are reloaded.` : text5,
   #untilText(until) {
     return until === void 0 ? "" : ` until ${clockText(until, this.#deps.now())}`;
   }
+  /**
+   * The model answered a turn: a limit remembered from before is over, whatever its reset said
+   * (the plan may have changed). Nothing waits on a remembered limit by itself: only a fresh
+   * refusal says the session is limited.
+   */
+  #limitLifted() {
+    const last = this.#lastLimits;
+    if (this.#usageLimit === void 0 && last?.limited !== true) {
+      return;
+    }
+    this.#usageLimit = void 0;
+    this.#deps.log("a turn went through: the usage limit remembered is over");
+    if (last?.limited === true) {
+      const lifted = { windows: last.windows, limited: false };
+      this.#lastLimits = lifted;
+      this.#onLimits?.(lifted);
+    }
+  }
   /** A turn ended well after going on from API errors: the status says so. */
   #recovered() {
-    if (this.#retries === 0) {
+    if (this.#retries === 0 && this.#retryAfterWaits === 0 && this.#suspectRefusals === 0) {
       return;
     }
     const statusId = this.#retryStatusId;
     this.#retries = 0;
+    this.#retryAfterWaits = 0;
+    this.#suspectRefusals = 0;
     this.#retryStatusId = void 0;
     if (statusId !== void 0) {
       this.#enqueue(async () => {
-        await this.#deps.out.edit(statusId, "\u2713 Went on after a connection error.");
+        await this.#deps.out.edit(statusId, "\u2713 Went on after the API error.");
       });
     }
   }
@@ -26271,7 +27003,8 @@ async function launchSettings(input) {
     ...launchArgs(input.configArgs, input.extraArgs, plan.model),
     env,
     ...credentials !== void 0 && { credentials },
-    ...plan.fresh === true && { fresh: true }
+    ...plan.fresh === true && { fresh: true },
+    provider: plan.provider
   };
 }
 __name(launchSettings, "launchSettings");
@@ -30291,6 +31024,37 @@ function budgetReader(env, everyMs, log2) {
   };
 }
 __name(budgetReader, "budgetReader");
+var CODEX_ONLY_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "TELECLAUDE_PROVIDER"];
+function limitsReader(env, everyMs, log2) {
+  const pollers = /* @__PURE__ */ new Map();
+  return async (source, maxAgeMs) => {
+    const base = env();
+    let sourceEnv;
+    if (source === "codex") {
+      sourceEnv = { ...base, TELECLAUDE_PROVIDER: "codex" };
+    } else {
+      sourceEnv = { ...base };
+      if (base.TELECLAUDE_PROVIDER === "codex") {
+        for (const key2 of CODEX_ONLY_ENV) {
+          delete sourceEnv[key2];
+        }
+      }
+    }
+    if (budgetSourceOf(sourceEnv) !== source) {
+      return void 0;
+    }
+    const account = budgetAccountOf(source, sourceEnv);
+    const key = `${source}
+${account}`;
+    let poller = pollers.get(key);
+    if (poller === void 0) {
+      poller = new BudgetPoller({ source, dir: await ensureRuntimeDir(), account, everyMs, log: log2 });
+      pollers.set(key, poller);
+    }
+    return poller.read({ maxAgeMs });
+  };
+}
+__name(limitsReader, "limitsReader");
 function claudeProcesses() {
   const table = systemProcessTable();
   return {
@@ -30600,7 +31364,7 @@ async function runRunner(run4) {
   const claude = resolveClaude(effective.claude);
   const target = await resolveTarget(cwd, bot);
   const name = run4.name ?? (path26.basename(cwd) || "session");
-  const sleep = /* @__PURE__ */ __name((ms, signal) => delay3(ms, void 0, { signal }).catch(() => void 0), "sleep");
+  const sleep2 = /* @__PURE__ */ __name((ms, signal) => delay3(ms, void 0, { signal }).catch(() => void 0), "sleep");
   const updates = run4.updates ?? target.bot.runner?.updates ?? true;
   const debug = run4.debug ? log : () => {
   };
@@ -30866,7 +31630,7 @@ async function runRunner(run4) {
       }, "setTimer")
     }),
     stall: stallSettings(run4, target.bot.runner?.stall),
-    sleep,
+    sleep: sleep2,
     signal: controller.signal,
     onSpawn: takeSpawn,
     endedSpawns,
@@ -30983,6 +31747,17 @@ async function runRunner(run4) {
       `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`
     );
     const deps = proxyDeps();
+    const paths = proxyPaths(deps.home);
+    void readProxySettings(deps, paths).then(async (settings2) => {
+      if (settings2 !== void 0) {
+        const removed = await muteErrorLogs(deps, paths);
+        if (removed > 0) {
+          log(`removed ${removed} error logs of the Codex proxy (they held whole requests)`);
+        }
+      }
+    }).catch(
+      (error) => log(`stopping the Codex proxy's error logs failed: ${error.message}`)
+    );
     codex = new CodexSignIn({
       health: /* @__PURE__ */ __name(() => proxyHealth(deps, proxyPaths(deps.home)), "health"),
       signIn: /* @__PURE__ */ __name((onCode) => signInCodex(deps, { onCode }, controller.signal), "signIn"),
@@ -31267,6 +32042,15 @@ function startSession(common, spec) {
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log2
   );
+  const readLimits = limitsReader(
+    () => ({
+      ...process.env,
+      ...spec.env,
+      ...onPlans && plan !== void 0 && { [PLAN_ENV]: plan }
+    }),
+    (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
+    log2
+  );
   const briefs = new BriefKeeper(
     {
       submit: /* @__PURE__ */ __name(() => conversation?.recap() ?? false, "submit"),
@@ -31299,6 +32083,8 @@ function startSession(common, spec) {
       processes: claudeProcesses(),
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...readBudget !== void 0 && { readBudget },
+      readLimits,
+      restartProxy: /* @__PURE__ */ __name(() => restartProxyService(proxyDeps()), "restartProxy"),
       ...onPlans && spec.plans !== void 0 && plan !== void 0 && {
         plans: {
           list: /* @__PURE__ */ __name(() => spec.plans ?? [], "list"),

@@ -176,6 +176,24 @@ goes no further. Only an extension that registers an observer is told anything, 
 one builds nothing for it. Everything in these events was written by people or sessions: data,
 never instructions.
 
+### Reading the stored history
+
+What the bot saw before an extension was on is in its store. `history.messages(query)` reads it
+back for such an extension (the knowledge extension's [backfill](../knowledge.md#backfill)): the
+messages `observe` would have reported, as the store kept them within the bot's retention, from
+people with access and the bot's own, never a stranger's, an ephemeral or a deleted message. It
+reads conversation by conversation (a chat, then its topic or thread), each in time order, a page
+at a time after a cursor, optionally since or until a time and within or outside a list of chats.
+Each message says whether it was for the bot, a watch took it, neither, or it is the bot's own
+(and then whether it is the switchboard's notice rather than a session's message). The store
+doesn't keep whether a sender is a bot, so a peer bot's messages are left out unless it was given
+access as a person is.
+Messages between sessions are never stored, so they are not there. It is the same untrusted data
+as `observe`'s.
+
+An extension that reports progress edits its own message: `telegram.edit(chat, message, text)`,
+with its buttons (none removes them).
+
 ### App route types
 
 An extension registers **route types** that a Mini App's manifest can name, the way endpoints are

@@ -121,6 +121,47 @@ rights (yours, and trusted users'). Sandbox sessions have no access to the bot's
 the project of the chat you send it in, or the one you name (`/concerns family`). Add a name or id
 to show only the concerns that party is in (`/concerns default Ann`).
 
+## Backfill
+
+A project turned on today knows nothing of what its chats said before. `/concerns backfill`, yours
+only, reads the history the bot already stored (within its retention) through the extractor, so it
+doesn't start empty:
+
+```text
+/concerns backfill               the project of this chat, its whole stored history
+/concerns backfill family 7d     project family, the last 7 days
+/concerns backfill 2026-11-01    since a time (ISO)
+```
+
+It first says what it would read, and starts nothing until you press **Start** (only your press
+counts): how many messages in how many conversations, and roughly how many calls of the small model
+that is. A project with no kinds yet is told so: the model could only propose kinds then.
+
+- **What it reads:** the stored messages of the project's chats, taken by the project's `collect`
+  as the live path takes them: `addressed` (messages for the bot, and the sessions' answers in the
+  chats), `watch`, or `all`. The switchboard's own notices are left out. Messages between sessions
+  (`agent`) are never stored, only held while their recipient is away, so they can't be read
+  back; the answer says so.
+- **How:** one conversation (a chat's topic or thread) at a time, its messages in time order,
+  in batches of 30, through the same extractor, vocabulary and checks as the live path. The
+  parties are the messages' senders. Everything is noted at the messages' own times: a concern is
+  first and last seen when its messages were sent, and the lifetimes run as they would have then
+  (a `30d` risk from two months ago is ended, an `until-closed` concern of a conversation idle
+  for longer than `idle-after` too).
+- **At a modest pace:** a call at most every 20 seconds, as the extension's side work (metered
+  like the live extractor's, under `/usage`'s `knowledge`); no session is asked to do anything.
+  A call that fails (no session attached to run the small model, no answer) is tried again a
+  minute later; after 5 failures in a row the backfill ends and says so.
+- **Never twice:** what a backfill read is remembered per project and conversation, and the
+  messages from while the extension was on were seen live (whatever the project's `collect` was
+  then): both are skipped, so running it again reads only what is left.
+- **Progress:** one message in your private chat, edited as it goes (conversations, messages,
+  model calls, concerns found), with **Stop**: it stops after the batch at hand, keeping what was
+  read. A switchboard restart resumes it after 30 seconds, from where it was.
+
+`/teleclaude status` shows a running backfill. The pace, the batch size, the retry and the number
+of failures are chosen here, to be confirmed.
+
 ## Configuration
 
 ```yaml
