@@ -72,7 +72,8 @@ import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSwitchboard } from "../shared/restart.js";
 import { DEFAULT_ROLES, FRONT_DESK_ROLE, type RoleDefinition, rolesText } from "../shared/roles.js";
 import { routeNames } from "../shared/routes.js";
-import { sandboxSocketPath } from "../shared/sandboxes.js";
+import { type SandboxesConfig, sandboxSocketPath } from "../shared/sandboxes.js";
+import { parseSchedule, type Schedule } from "../shared/schedule.js";
 import { factLines } from "../shared/session-facts.js";
 import { formatSettingsReport } from "../shared/settings.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
@@ -309,10 +310,17 @@ export function threadOf(message: TgMessage): number | undefined {
 }
 
 /**
- * A sandbox session's brief or flag (#409) as the owner sees it, in the session's topic of
- * their DM: its name, then its own words (the sandbox's text, plain).
+ * A sandbox session's brief, flag or digest (#409) as the owner sees it, in the session's
+ * topic of their DM: its name, then its own words (the sandbox's text, plain).
  */
-export function sandboxBriefText(label: string, as: "brief" | "flag", text: string): string {
+export function sandboxBriefText(
+  label: string,
+  as: "brief" | "flag" | "digest",
+  text: string,
+): string {
+  if (as === "digest") {
+    return `🗞 Digest of ${label}: ${text}`;
+  }
   return as === "brief" ? `📝 ${label}: ${text}` : `❗ ${label} needs you: ${text}`;
 }
 
@@ -342,7 +350,17 @@ export const SANDBOX_COMMANDS: readonly { command: string; description: string }
     description:
       "Briefs of the session's work in its topic: /brief [on|off] (in a session's topic)",
   },
+  {
+    command: "digest",
+    description: "A sandbox session's digest of its work since the last one (in its topic)",
+  },
 ];
+
+/**
+ * The clock's name for a sandbox profile's scheduled digest (#409): `sandbox-digest:<profile>`.
+ * The colon keeps it apart from the config's job names.
+ */
+export const DIGEST_JOB_PREFIX = "sandbox-digest:";
 
 /** Telegram's most commands in one menu. */
 export const MAX_MENU_COMMANDS = 100;
@@ -2253,15 +2271,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   };
 
   /**
-   * `/rename [name]` (#231), the owner's, in a session's own topic of their
-   * private chat: names that session (its topic follows); with no name, says
-   * the current one. Handled here, it never reaches a session.
-   */
-  /**
-   * The owner's `/brief [on|off]` in a sandbox session's topic of their DM (#409): whether the
-   * session's briefs come there. The switchboard's, whoever the topic's messages go to (the
-   * session with owner-terminal, else the front desk); in a runner session's topic the runner
-   * answers it. False when the message is no such command.
+   * The owner's `/brief [on|off]` and `/digest` in a sandbox session's topic of their DM
+   * (#409): whether the session's briefs come there, and its digest now. The switchboard's,
+   * whoever the topic's messages go to (the session with owner-terminal, else the front desk);
+   * in a runner session's topic the runner answers `/brief`. False when the message is no
+   * such command.
    */
   const sandboxBriefCommand = async (message: TgMessage): Promise<boolean> => {
     const threadId = threadOf(message);
@@ -2273,11 +2287,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     ) {
       return false;
     }
-    const command = /^\/brief(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/.exec(message.text ?? "");
+    const command = /^\/(brief|digest)(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/.exec(
+      message.text ?? "",
+    );
     if (
       command === null ||
-      (command[1] !== undefined &&
-        command[1].toLowerCase() !== (identity.username ?? "").toLowerCase())
+      (command[2] !== undefined &&
+        command[2].toLowerCase() !== (identity.username ?? "").toLowerCase())
     ) {
       return false;
     }
@@ -2287,7 +2303,20 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return false;
     }
     const name = server.sessionName(topic) ?? slot.profile;
-    const word = (command[2] ?? "").trim().toLowerCase();
+    const word = (command[3] ?? "").trim().toLowerCase();
+    if (command[1] === "digest") {
+      if (word !== "") {
+        await answerIn(message, "Use /digest alone, in a sandbox session's topic.");
+        return true;
+      }
+      await answerIn(
+        message,
+        server.requestSandboxDigest(slot)
+          ? `Asked ${name} for its digest: it comes here when the session is idle.`
+          : `${name}'s runner isn't linked now: no digest.`,
+      );
+      return true;
+    }
     if (word === "") {
       const on = server.sandboxBriefOn(slot.profile, slot.creator);
       await answerIn(
@@ -2310,6 +2339,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     return true;
   };
 
+  /**
+   * `/rename [name]` (#231), the owner's, in a session's own topic of their
+   * private chat: names that session (its topic follows); with no name, says
+   * the current one. Handled here, it never reaches a session.
+   */
   const renameCommand = async (message: TgMessage, args: string): Promise<void> => {
     const threadId = threadOf(message);
     const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
@@ -4842,6 +4876,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             };
           }
           server.setSandboxes(next.sandboxes);
+          syncDigestJobs(next.sandboxes);
           store.setConfiguredAccess(
             [...next.sandboxes.creators.values()].map(({ id, name }) => ({ id, name })),
             now(),
@@ -6379,8 +6414,32 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
 
   // Scheduled jobs (docs/jobs.md): programs of the owner's, run by the clock. None in setup mode.
   const jobs = new Map(bot.setupMode ? [] : (bot.jobs ?? []));
-  const jobClock = new JobClock({
+  // The clock's jobs: the config's, and the sandbox profiles' scheduled digests (#409).
+  const clockJobs = new Map<string, { schedule: Schedule; chatId?: number; threadId?: number }>(
     jobs,
+  );
+  const syncDigestJobs = (sandboxes: SandboxesConfig | undefined): void => {
+    for (const name of [...clockJobs.keys()]) {
+      if (name.startsWith(DIGEST_JOB_PREFIX)) {
+        clockJobs.delete(name);
+      }
+    }
+    if (bot.setupMode || sandboxes === undefined) {
+      return;
+    }
+    for (const profile of sandboxes.profiles.values()) {
+      const at = profile.digest?.at;
+      if (at !== undefined) {
+        const [hour, minute] = at.split(":").map(Number);
+        clockJobs.set(`${DIGEST_JOB_PREFIX}${profile.name}`, {
+          schedule: parseSchedule(`${minute} ${hour} * * *`),
+        });
+      }
+    }
+  };
+  syncDigestJobs(bot.sandboxes);
+  const jobClock = new JobClock({
+    jobs: clockJobs,
     runs: store.jobs,
     now,
     events: events.child("jobs"),
@@ -6396,7 +6455,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         log(`telling the owner about a job failed: ${(error as Error).message}`);
       });
     },
-    run: (name, scheduled) => {
+    run: async (name, scheduled) => {
+      if (name.startsWith(DIGEST_JOB_PREFIX)) {
+        const asked = server.scheduledSandboxDigests(name.slice(DIGEST_JOB_PREFIX.length));
+        events
+          .child("jobs")
+          .info("sandbox-digest.asked", `${asked} sandbox session(s) asked for a digest`, {
+            job: name,
+            sessions: asked,
+          });
+        return { ok: true, exitCode: 0, timedOut: false, calls: 0 };
+      }
       const job = jobs.get(name) as JobConfig;
       const chatId = job.chatId ?? bot.ownerId;
       return codeCommands.job(name, job.code, scheduled, {
@@ -6772,7 +6841,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         get: (slot: string) => store.settings.briefChoice(slot),
         set: (slot: string, on: boolean) => store.settings.setBriefChoice(slot, on),
       },
-      postBrief: async (sessionId: string, label: string, as: "brief" | "flag", text: string) => {
+      postBrief: async (
+        sessionId: string,
+        label: string,
+        as: "brief" | "flag" | "digest",
+        text: string,
+      ) => {
         const threadId = await server.ownerTopicFor(sessionId);
         await sendText(bot.ownerId, sandboxBriefText(label, as, text), threadId, "switchboard", {
           silent: as === "brief",

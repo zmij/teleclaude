@@ -1704,6 +1704,7 @@ function parseConfigBody(
               baseOf(at.startsWith(`${where}.creators`) ? "creators" : "sandboxes"),
             ),
           size: parseSize,
+          duration: parseDuration,
           socket: (value, at) => parseSocketPath(value, at),
           roleProblem: (role) =>
             parsedRoles?.defined.has(role) === true

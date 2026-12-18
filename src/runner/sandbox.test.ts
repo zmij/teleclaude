@@ -847,13 +847,38 @@ describe("SandboxRunner", () => {
       (r) => r.type === "sandbox-runner" && r.action.kind === "report" && r.action.turn === true,
     );
     expect(turns).toHaveLength(2);
-    expect(files.get(path.join(WORKSPACE, String(ALICE), "briefs.json"))).toEqual({ turns: 0 });
+    // Its turn is kept for the digest, with Claude Code's note on it.
+    expect(files.get(path.join(WORKSPACE, String(ALICE), "briefs.json"))).toEqual({
+      turns: 0,
+      digest: { turns: [{ at: 0 }], dropped: 0 },
+    });
 
     // The owner turns them off: the next turn makes none.
     board.connections.at(-1)?.push({ type: "sandbox-control", creator: ALICE, brief: false });
+    claude.emit({ type: "assistant", message: { content: [{ type: "text", text: "more" }] } });
     claude.emit({ type: "result", subtype: "success", session_id: id });
+    claude.emit({ type: "system", subtype: "post_turn_summary", recent_action: "Added levels" });
     await settle();
     expect(timers).toHaveLength(0);
+
+    // The owner's /digest: the session is idle, so its recap goes now, and the digest follows.
+    board.connections.at(-1)?.push({ type: "sandbox-control", creator: ALICE, digest: "demand" });
+    await settle();
+    expect(claude.written.at(-1)).toBe(
+      JSON.stringify({ type: "user", message: { role: "user", content: "/recap" } }),
+    );
+    claude.emit({ type: "result", subtype: "success", result: "A maze game with levels." });
+    await settle();
+    const digest = board.briefs.at(-1);
+    expect(digest?.as).toBe("digest");
+    expect(digest?.text).toBe(
+      [
+        "2 turns since 1970-01-01 00:00 UTC.",
+        "A maze game with levels.",
+        "• 1970-01-01 00:00",
+        "• 1970-01-01 00:00: Added levels",
+      ].join("\n"),
+    );
     controller.abort();
     await done;
   });
