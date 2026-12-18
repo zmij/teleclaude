@@ -132,6 +132,10 @@ export interface TgMessage extends TgMedia {
   users_shared?: unknown;
   /** Service message: the sender boosted the group (`boost_count` boosts at once). */
   boost_added?: { boost_count: number } | undefined;
+  /** Service messages: the group became a supergroup, with this new id (in the old chat)… */
+  migrate_to_chat_id?: number | undefined;
+  /** …and, in the new supergroup, the basic group's old id (chat-migration.ts). */
+  migrate_from_chat_id?: number | undefined;
   date: number;
   chat: TgChat;
   from?: TgUser | undefined;

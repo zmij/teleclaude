@@ -37,6 +37,7 @@ import {
 } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { BOT_SETTINGS_SCHEMA, BotSettingsStore, BudgetAlertStore } from "./bot-settings-store.js";
+import { rekeyChat, storedChatTitle } from "./chat-migration.js";
 import { DIALOGS_SCHEMA, DialogStore } from "./dialogs.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
@@ -3351,6 +3352,19 @@ export class MessageStore {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Moves a group's rows to its new id when it became a supergroup
+   * (chat-migration.ts): one transaction, idempotent. How many rows moved, per table.
+   */
+  moveChat(from: number, to: number): Record<string, number> {
+    return rekeyChat(this.#db, from, to);
+  }
+
+  /** The title the store last saw for any of these chats. */
+  chatTitle(...chats: number[]): string | undefined {
+    return storedChatTitle(this.#db, ...chats);
   }
 
   close(): void {
