@@ -57,6 +57,11 @@ model ([Commands handled by code](commands.md)).
 **Codex proxy.** A local service (`teleclaude proxy`) through which a runner session uses Codex
 (OpenAI) models on your ChatGPT account ([Codex](codex.md#the-proxy)).
 
+<a id="concern"></a>**Concern.** One coherent thing a conversation is about, as the
+[knowledge](knowledge.md) extension keeps it: a kind from the project's vocabulary, a short
+self-contained text and optional references (an issue, a file, a symbol, ...), with the parties
+involved (people, sessions, roles). Not a [topic](#topic): that word is Telegram's.
+
 <a id="connection-dot"></a>**Connection dot.** 🟢 or 🔴 at the end of a session topic's name: attached or not. A runner
 session's topic also shows ⏳ while a question or permission request waits for you.
 
@@ -162,6 +167,10 @@ use the owner-only commands.
 
 <a id="plugin"></a>**Plugin.** The teleclaude plugin for Claude Code: its [mod](#mod), skills and the `teleclaude`
 command. Code a switchboard loads is an [extension](#extension), not a plugin.
+
+<a id="project"></a>**Project** (in [knowledge](knowledge.md)). The scope a vocabulary of concern kinds and a
+registry of concerns belong to: by default the whole bot (`default`), or the chats the config
+names. Nothing crosses a project. Not the Claude Code project a session runs in.
 
 <a id="relay"></a>**Relay.** `teleclaude relay <bot>`, which a [session over SSH](#remote) runs on the switchboard's
 machine for each connection; it connects to the switchboard and carries the bytes

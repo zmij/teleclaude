@@ -1,0 +1,234 @@
+import type { ConfigPlace } from "../../src/extension-sdk/index.js";
+import { formatDuration, parseDuration, parseShortDuration } from "../../src/shared/config.js";
+import { KIND_NAME, MAX_TEXT } from "./core/model.js";
+
+/**
+ * The knowledge extension's config section (docs/knowledge.md#configuration):
+ *
+ * ```yaml
+ * extensions:
+ *   knowledge:
+ *     model: haiku
+ *     debounce: 1m
+ *     idle-after: 7d
+ *     projects:
+ *       default:
+ *         collect: [addressed, watch, agent]
+ *         max-kinds: 16
+ *         kinds:
+ *           decision: { description: "A design choice made", lifetime: until-superseded }
+ *       family:
+ *         chats: [-1001234567890]
+ * ```
+ */
+
+/** How long a concern of a kind lives (docs/design/knowledge.md#lifetime). */
+export type Lifetime =
+  | { type: "judged" }
+  | { type: "until-superseded" }
+  | { type: "until-closed" }
+  | { type: "age"; ms: number };
+
+export interface KindConfig {
+  description: string;
+  lifetime: Lifetime;
+}
+
+/** What reaches the extractor (docs/design/knowledge.md#collection). */
+export const COLLECT_POLICIES = ["all", "addressed", "watch", "agent"] as const;
+export type CollectPolicy = (typeof COLLECT_POLICIES)[number];
+
+export interface ProjectConfig {
+  name: string;
+  /** The chats it holds; none for `default`, which holds every chat no other project names. */
+  chats: number[];
+  collect: ReadonlySet<CollectPolicy>;
+  maxKinds: number;
+  kinds: ReadonlyMap<string, KindConfig>;
+}
+
+export interface KnowledgeConfig {
+  model: string;
+  /** A conversation is extracted once it has been quiet this long. */
+  debounceMs: number;
+  /** A conversation idle this long is closed, for `until-closed` kinds. */
+  idleMs: number;
+  projects: ReadonlyMap<string, ProjectConfig>;
+}
+
+export const DEFAULT_PROJECT = "default";
+export const DEFAULT_MODEL = "haiku";
+/** The design's default cap on a project's kinds. */
+export const DEFAULT_MAX_KINDS = 16;
+export const DEFAULT_COLLECT: readonly CollectPolicy[] = ["addressed", "watch", "agent"];
+/**
+ * Chosen here, not in the design (to be confirmed): a conversation is
+ * extracted once quiet for a minute, and closed when idle for a week.
+ */
+export const DEFAULT_DEBOUNCE_MS = 60_000;
+export const DEFAULT_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const SECTION_KEYS = ["model", "debounce", "idle-after", "projects"];
+const PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds"];
+const KIND_KEYS = ["description", "lifetime"];
+const PROJECT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
+const MAX_DESCRIPTION = MAX_TEXT;
+
+function isMap(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function checkKeys(map: Record<string, unknown>, known: readonly string[], where: string): void {
+  for (const key of Object.keys(map)) {
+    if (!known.includes(key)) {
+      throw new Error(`${where}.${key} is not a key here (known: ${known.join(", ")})`);
+    }
+  }
+}
+
+/** A lifetime as written: judged, until-superseded, until-closed, or an age such as 30d. */
+export function parseLifetime(value: unknown, where: string): Lifetime {
+  if (value === undefined || value === "judged") {
+    return { type: "judged" };
+  }
+  if (value === "until-superseded" || value === "until-closed") {
+    return { type: value };
+  }
+  try {
+    return { type: "age", ms: parseDuration(value, where) };
+  } catch {
+    throw new Error(
+      `${where} must be judged, until-superseded, until-closed, or an age such as 30d`,
+    );
+  }
+}
+
+/** A lifetime as the config writes it. */
+export function formatLifetime(lifetime: Lifetime): string {
+  return lifetime.type === "age" ? formatDuration(lifetime.ms) : lifetime.type;
+}
+
+export function parseKind(name: string, value: unknown, where: string): KindConfig {
+  if (!KIND_NAME.test(name)) {
+    throw new Error(`${where}: ${name} is not a kind's name (a-z, 0-9, - and _)`);
+  }
+  if (!isMap(value)) {
+    throw new Error(`${where}.${name} must be a map with description and lifetime`);
+  }
+  checkKeys(value, KIND_KEYS, `${where}.${name}`);
+  const { description } = value;
+  if (
+    typeof description !== "string" ||
+    description.trim() === "" ||
+    description.length > MAX_DESCRIPTION
+  ) {
+    throw new Error(
+      `${where}.${name}.description must be a text of 1 to ${MAX_DESCRIPTION} characters`,
+    );
+  }
+  return {
+    description: description.trim(),
+    lifetime: parseLifetime(value.lifetime, `${where}.${name}.lifetime`),
+  };
+}
+
+function parseProject(name: string, value: unknown, where: string): ProjectConfig {
+  if (!PROJECT_NAME.test(name)) {
+    throw new Error(`${where}: ${name} is not a project's name (a-z, 0-9, - and _)`);
+  }
+  const map = value === null || value === undefined || value === true ? {} : value;
+  if (!isMap(map)) {
+    throw new Error(`${where}.${name} must be a map`);
+  }
+  checkKeys(map, PROJECT_KEYS, `${where}.${name}`);
+  const chats = map.chats ?? [];
+  if (!Array.isArray(chats) || !chats.every((chat) => Number.isSafeInteger(chat) && chat !== 0)) {
+    throw new Error(`${where}.${name}.chats must be a list of chat ids`);
+  }
+  if (name === DEFAULT_PROJECT && chats.length > 0) {
+    throw new Error(
+      `${where}.${DEFAULT_PROJECT} takes no chats: it holds every chat no other project names`,
+    );
+  }
+  if (name !== DEFAULT_PROJECT && chats.length === 0) {
+    throw new Error(`${where}.${name}.chats must name the chats the project holds`);
+  }
+  const collect = map.collect ?? DEFAULT_COLLECT;
+  if (
+    !Array.isArray(collect) ||
+    !collect.every((entry) => (COLLECT_POLICIES as readonly unknown[]).includes(entry))
+  ) {
+    throw new Error(
+      `${where}.${name}.collect must be a list of ${COLLECT_POLICIES.join(", ")} (explicit is not built yet)`,
+    );
+  }
+  const maxKinds = map["max-kinds"] ?? DEFAULT_MAX_KINDS;
+  if (
+    typeof maxKinds !== "number" ||
+    !Number.isSafeInteger(maxKinds) ||
+    maxKinds < 1 ||
+    maxKinds > 64
+  ) {
+    throw new Error(`${where}.${name}.max-kinds must be a whole number from 1 to 64`);
+  }
+  const kindsValue = map.kinds ?? {};
+  if (!isMap(kindsValue)) {
+    throw new Error(`${where}.${name}.kinds must be a map of kind names`);
+  }
+  const kinds = new Map<string, KindConfig>();
+  for (const [kind, entry] of Object.entries(kindsValue)) {
+    kinds.set(kind, parseKind(kind, entry, `${where}.${name}.kinds`));
+  }
+  if (kinds.size > maxKinds) {
+    throw new Error(
+      `${where}.${name} has ${kinds.size} kinds, more than its max-kinds (${maxKinds}): retire one first`,
+    );
+  }
+  return {
+    name,
+    chats: chats as number[],
+    collect: new Set(collect as CollectPolicy[]),
+    maxKinds,
+    kinds,
+  };
+}
+
+/** Parses the section; a throw names what is wrong and leaves the extension off. */
+export function parseKnowledgeSection(section: unknown, place: ConfigPlace): KnowledgeConfig {
+  const where = place.where;
+  const value = section === null || section === undefined || section === true ? {} : section;
+  if (!isMap(value)) {
+    throw new Error(`${where} must be a map (or true)`);
+  }
+  checkKeys(value, SECTION_KEYS, where);
+  const model = value.model ?? DEFAULT_MODEL;
+  if (typeof model !== "string" || !/^[\w.:-]{1,64}$/.test(model)) {
+    throw new Error(`${where}.model must be a model name, such as haiku`);
+  }
+  const debounceMs =
+    value.debounce === undefined
+      ? DEFAULT_DEBOUNCE_MS
+      : parseShortDuration(value.debounce, `${where}.debounce`);
+  const idleMs =
+    value["idle-after"] === undefined
+      ? DEFAULT_IDLE_MS
+      : parseDuration(value["idle-after"], `${where}.idle-after`);
+  const projectsValue = value.projects ?? { [DEFAULT_PROJECT]: {} };
+  if (!isMap(projectsValue) || Object.keys(projectsValue).length === 0) {
+    throw new Error(`${where}.projects must be a map of projects`);
+  }
+  const projects = new Map<string, ProjectConfig>();
+  const owners = new Map<number, string>();
+  for (const [name, entry] of Object.entries(projectsValue)) {
+    const project = parseProject(name, entry, `${where}.projects`);
+    for (const chat of project.chats) {
+      const other = owners.get(chat);
+      if (other !== undefined) {
+        throw new Error(`${where}.projects: chat ${chat} is in both ${other} and ${name}`);
+      }
+      owners.set(chat, name);
+    }
+    projects.set(name, project);
+  }
+  return { model, debounceMs, idleMs, projects };
+}

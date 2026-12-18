@@ -1,0 +1,541 @@
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import type {
+  Caller,
+  ExtensionStorage,
+  HelperAnswer,
+  HelperAsk,
+  SendOptions,
+} from "../../src/extension-sdk/index.js";
+import { type KnowledgeConfig, parseKnowledgeSection } from "./config.js";
+import { Registry } from "./core/registry.js";
+import { Knowledge, type KnowledgeDeps } from "./knowledge.js";
+
+const OWNER = 100;
+const CHAT = -1001;
+
+const SECTION = {
+  projects: {
+    default: {
+      kinds: {
+        subject: { description: "An area someone works in", lifetime: "judged" },
+        decision: { description: "A design choice made", lifetime: "until-superseded" },
+        intent: { description: "A change someone means to make", lifetime: "until-closed" },
+        risk: { description: "A possible problem", lifetime: "30d" },
+      },
+    },
+    family: { chats: [-2002], collect: ["all"], "max-kinds": 2, kinds: {} },
+  },
+};
+
+function memoryStorage(): ExtensionStorage {
+  const map = new Map<string, unknown>();
+  return {
+    get: (key) => map.get(key),
+    set: (key, value) => map.set(key, value),
+    delete: (key) => map.delete(key),
+    keys: (prefix = "") => [...map.keys()].filter((key) => key.startsWith(prefix)).sort(),
+  };
+}
+
+interface Harness {
+  knowledge: Knowledge;
+  registry: Registry;
+  asks: HelperAsk[];
+  answers: (HelperAnswer | Error)[];
+  owner: { text: string; options?: SendOptions }[];
+  sent: { chatId: number; text: string }[];
+  written: { project: string; kind: string }[];
+  timers: { ms: number; run: () => void; cancelled: boolean }[];
+  storage: ExtensionStorage;
+  clock: { now: number };
+  fire: () => Promise<void>;
+  config: { current: KnowledgeConfig };
+}
+
+function harness(section: unknown = SECTION, writeFails = false): Harness {
+  const registry = new Registry(new DatabaseSync(":memory:"));
+  const config = { current: parseKnowledgeSection(section, { where: "extensions.knowledge" }) };
+  const h: Omit<Harness, "knowledge" | "fire"> = {
+    registry,
+    asks: [],
+    answers: [],
+    owner: [],
+    sent: [],
+    written: [],
+    timers: [],
+    storage: memoryStorage(),
+    clock: { now: 1_000_000 },
+    config,
+  };
+  const deps: KnowledgeDeps = {
+    registry,
+    config: () => config.current,
+    ask: async (request) => {
+      h.asks.push(request);
+      const answer = h.answers.shift() ?? { data: {} };
+      if (answer instanceof Error) {
+        throw answer;
+      }
+      return answer;
+    },
+    storage: h.storage,
+    ownerId: OWNER,
+    owner: async (text, options) => {
+      h.owner.push({ text, ...(options !== undefined && { options }) });
+      return [1];
+    },
+    send: async (chatId, text) => {
+      h.sent.push({ chatId, text });
+      return [2];
+    },
+    button: (text, data) => ({ text, data }),
+    writeKind: async (project, kind) => {
+      if (writeFails) {
+        throw new Error("no config file");
+      }
+      h.written.push({ project, kind });
+    },
+    now: () => h.clock.now,
+    setTimer: (ms, run) => {
+      const timer = { ms, run, cancelled: false };
+      h.timers.push(timer);
+      return { cancel: () => (timer.cancelled = true) };
+    },
+    log: { debug: () => {}, info: () => {}, warn: () => {} },
+  };
+  const knowledge = new Knowledge(deps);
+  const fire = async () => {
+    const due = h.timers.filter((timer) => !timer.cancelled);
+    h.timers.length = 0;
+    for (const timer of due) {
+      timer.run();
+    }
+    // Let the flushes' promises settle.
+    for (let i = 0; i < 10; i += 1) {
+      await Promise.resolve();
+    }
+  };
+  return { ...h, knowledge, fire } as Harness;
+}
+
+const caller = (identity: string, extra: Partial<Caller> = {}): Caller => ({
+  identity,
+  name: identity,
+  roles: [],
+  maySendTo: () => true,
+  ...extra,
+});
+
+function message(
+  h: Harness,
+  messageId: number,
+  text: string,
+  via: "addressed" | "watch" | "other" = "addressed",
+  chatId = CHAT,
+) {
+  h.knowledge.observe({
+    type: "message",
+    chatId,
+    chatType: "supergroup",
+    threadId: 5,
+    messageId,
+    at: h.clock.now,
+    from: { id: 7, name: "Ann" },
+    text,
+    via,
+  });
+}
+
+describe("config", () => {
+  it("defaults to one project for the whole bot", () => {
+    const config = parseKnowledgeSection(true, { where: "x" });
+    expect([...config.projects.keys()]).toEqual(["default"]);
+    expect([...(config.projects.get("default")?.collect ?? [])]).toEqual([
+      "addressed",
+      "watch",
+      "agent",
+    ]);
+    expect(config.projects.get("default")?.maxKinds).toBe(16);
+    expect(config.model).toBe("haiku");
+  });
+
+  it("refuses what it can't take", () => {
+    const parse = (section: unknown) => () => parseKnowledgeSection(section, { where: "x" });
+    expect(parse({ projects: { default: { chats: [1] } } })).toThrow(/takes no chats/);
+    expect(parse({ projects: { a: { chats: [1] }, b: { chats: [1] } } })).toThrow(/both a and b/);
+    expect(parse({ projects: { default: { collect: ["explicit"] } } })).toThrow(/not built yet/);
+    expect(
+      parse({
+        projects: {
+          default: {
+            "max-kinds": 1,
+            kinds: { a: { description: "a" }, b: { description: "b" } },
+          },
+        },
+      }),
+    ).toThrow(/more than its max-kinds/);
+    expect(
+      parse({ projects: { default: { kinds: { a: { description: "a", lifetime: "soon" } } } } }),
+    ).toThrow(/lifetime/);
+    expect(parse({ colour: "red" })).toThrow(/not a key/);
+  });
+});
+
+describe("collection and extraction", () => {
+  it("batches a conversation, asks the small model as side work, and registers what it found", async () => {
+    const h = harness();
+    h.knowledge.observe({
+      type: "delivered",
+      chatId: CHAT,
+      threadId: 5,
+      messageId: 1,
+      session: { identity: "id-dev", name: "dev" },
+    });
+    message(h, 1, "Shall we move watches to webhooks? See #12 and src/switchboard/watch.ts");
+    message(h, 2, "Yes, polling is too slow");
+    message(h, 3, "nice weather", "other");
+    expect(h.asks).toHaveLength(0);
+    h.answers.push({
+      data: {
+        add: [
+          {
+            kind: "decision",
+            text: "Move repository watches from polling to webhooks",
+            references: [
+              { kind: "issue", uri: "zmij/teleclaude#12" },
+              { kind: "file", uri: "src/switchboard/watch.ts" },
+            ],
+            from: ["m1", "m2"],
+          },
+          { kind: "decision", text: "bad", references: [{ kind: "file", uri: "../etc" }] },
+          { kind: "mood", text: "Not a kind here" },
+        ],
+      },
+    });
+    await h.fire();
+    expect(h.asks).toHaveLength(1);
+    const ask = h.asks[0] as HelperAsk;
+    expect(ask).toMatchObject({ model: "haiku", side: true });
+    const data = ask.data as { messages: { ref: string; from: string; text: string }[] };
+    expect(data.messages.map((m) => m.ref)).toEqual(["m1", "m2"]);
+    expect(data.messages[0]?.from).toBe("Ann");
+    const live = h.registry.live("default");
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({
+      conversation: `chat:${CHAT}:5`,
+      origin: "extracted",
+      messages: [`${CHAT}:1`, `${CHAT}:2`],
+    });
+    expect(live[0]?.parties.map((p) => `${p.kind}:${p.id}`).sort()).toEqual([
+      "person:7",
+      "session:id-dev",
+    ]);
+    expect(h.knowledge.status().lines?.[2]).toMatch(/1 batch.*2 part\(s\) refused/);
+  });
+
+  it("collects other messages only under all, per project", async () => {
+    const h = harness();
+    message(h, 1, "chatter", "other", -2002);
+    await h.fire();
+    expect(h.asks).toHaveLength(1);
+  });
+
+  it("supersedes and ends live concerns, ends judged kinds only", async () => {
+    const h = harness();
+    const decision = h.registry.add({
+      project: "default",
+      conversation: `chat:${CHAT}:5`,
+      origin: "extracted",
+      concern: { kind: "decision", text: "Use polling" },
+      at: 1,
+    });
+    const subject = h.registry.add({
+      project: "default",
+      conversation: `chat:${CHAT}:5`,
+      origin: "extracted",
+      concern: { kind: "subject", text: "Watches" },
+      at: 1,
+    });
+    message(h, 1, "We switch to webhooks, and watches are done");
+    h.answers.push({
+      text: JSON.stringify({
+        supersede: [{ id: decision.id, kind: "decision", text: "Use webhooks" }],
+        end: [
+          { id: subject.id, reason: "done" },
+          { id: 999, reason: "not here" },
+        ],
+      }),
+    });
+    await h.fire();
+    expect(h.registry.get(decision.id)?.state).toBe("superseded");
+    expect(h.registry.get(subject.id)).toMatchObject({ state: "ended", endedReason: "done" });
+    expect(h.registry.live("default").map((r) => r.concern.text)).toEqual(["Use webhooks"]);
+  });
+
+  it("keeps the messages when no session can be asked", async () => {
+    const h = harness();
+    message(h, 1, "first");
+    h.answers.push(new Error("no Claude session is connected to answer it"));
+    await h.fire();
+    expect(h.knowledge.waiting).toBe(1);
+    expect(h.knowledge.status().lines?.at(-1)).toMatch(/no Claude session/);
+    message(h, 2, "second");
+    await h.fire();
+    const data = h.asks[1]?.data as { messages: unknown[] };
+    expect(data.messages).toHaveLength(2);
+    expect(h.knowledge.waiting).toBe(0);
+  });
+
+  it("takes a session message's concerns as given, with its parties", async () => {
+    const h = harness();
+    h.knowledge.observe({
+      type: "session-message",
+      at: 5,
+      from: { identity: "id-a", name: "alpha" },
+      to: [{ identity: "id-b", name: "beta" }],
+      roles: ["dev"],
+      text: "Please look at the webhook move",
+      concerns: [
+        {
+          kind: "intent",
+          text: "Move watches to webhooks",
+          references: [{ kind: "issue", uri: "#12" }],
+        },
+        { kind: "intent", text: "broken", references: [{ kind: "issue", uri: "twelve" }] },
+      ],
+    });
+    const live = h.registry.live("default");
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({ origin: "given", session: "id-a" });
+    expect(live[0]?.parties.map((p) => `${p.kind}:${p.id}`)).toEqual([
+      "session:id-a",
+      "session:id-b",
+      "role:dev",
+    ]);
+    // agent collection: the text goes to the extractor too.
+    await h.fire();
+    expect(h.asks).toHaveLength(1);
+  });
+
+  it("ends until-closed concerns when their topic closes", () => {
+    const h = harness();
+    const intent = h.registry.add({
+      project: "default",
+      conversation: `chat:${CHAT}:5`,
+      origin: "extracted",
+      concern: { kind: "intent", text: "Refactor the store" },
+      at: 1,
+    });
+    h.knowledge.observe({ type: "topic-closed", chatId: CHAT, threadId: 5, at: 2 });
+    expect(h.registry.get(intent.id)?.state).toBe("ended");
+  });
+});
+
+describe("vocabulary proposals", () => {
+  it("asks the owner, takes only the owner's press, and writes the adopted kind", async () => {
+    const h = harness();
+    message(h, 1, "what if the release breaks?");
+    h.answers.push({
+      data: {
+        propose: [{ kind: "question", description: "Something unresolved", lifetime: "judged" }],
+      },
+    });
+    await h.fire();
+    expect(h.owner).toHaveLength(1);
+    const buttons = h.owner[0]?.options?.buttons?.[0] ?? [];
+    const adopt = buttons[0] as { data: string };
+    expect(adopt.data).toMatch(/^a:/);
+    const press = (userId: number, data: string) =>
+      h.knowledge.onPress({ data, chatId: OWNER, messageId: 1, user: { id: userId } });
+    expect(await press(7, adopt.data)).toMatchObject({ toast: expect.stringMatching(/owner/) });
+    expect(h.written).toEqual([]);
+    expect(await press(OWNER, adopt.data)).toMatchObject({
+      toast: expect.stringMatching(/Adopted/),
+    });
+    expect(h.written).toEqual([{ project: "default", kind: "question" }]);
+    expect(await press(OWNER, adopt.data)).toMatchObject({
+      toast: expect.stringMatching(/already/),
+    });
+  });
+
+  it("keeps an adopted kind itself when the config can't be written, and remembers discards", async () => {
+    const h = harness(SECTION, true);
+    message(h, 1, "x");
+    h.answers.push({
+      data: {
+        propose: [
+          { kind: "question", description: "Something unresolved" },
+          { kind: "chore", description: "Routine work" },
+        ],
+      },
+    });
+    await h.fire();
+    expect(h.owner).toHaveLength(2);
+    const data = (i: number, j: number) =>
+      (h.owner[i]?.options?.buttons?.[0]?.[j] as { data: string } | undefined)?.data ?? "";
+    await h.knowledge.onPress({
+      data: data(0, 0),
+      chatId: OWNER,
+      messageId: 1,
+      user: { id: OWNER },
+    });
+    expect(h.knowledge.vocabulary("default").has("question")).toBe(true);
+    await h.knowledge.onPress({
+      data: data(1, 1),
+      chatId: OWNER,
+      messageId: 2,
+      user: { id: OWNER },
+    });
+    message(h, 2, "y");
+    h.answers.push({ data: { propose: [{ kind: "chore", description: "Routine work" }] } });
+    await h.fire();
+    expect(h.owner).toHaveLength(2);
+  });
+
+  it("proposes nothing past max-kinds", async () => {
+    const h = harness();
+    message(h, 1, "a", "other", -2002);
+    h.answers.push({
+      data: {
+        propose: [
+          { kind: "a", description: "A" },
+          { kind: "b", description: "B" },
+        ],
+      },
+    });
+    await h.fire();
+    expect(h.owner).toHaveLength(2);
+    message(h, 2, "c", "other", -2002);
+    h.answers.push({ data: { propose: [{ kind: "c", description: "C" }] } });
+    await h.fire();
+    expect(h.owner).toHaveLength(2);
+    expect((h.asks[1]?.data as { proposing?: string } | undefined)?.proposing).toMatch(
+      /not allowed/,
+    );
+  });
+});
+
+describe("tools", () => {
+  const seed = (h: Harness) => {
+    h.registry.add({
+      project: "default",
+      conversation: `chat:${CHAT}:5`,
+      session: "id-dev",
+      origin: "extracted",
+      concern: {
+        kind: "decision",
+        text: "Move repository watches to webhooks",
+        references: [{ kind: "issue", uri: "zmij/teleclaude#12" }],
+      },
+      parties: [
+        { kind: "person", id: "7", name: "Ann" },
+        { kind: "person", id: "8" },
+        { kind: "session", id: "id-dev", name: "dev" },
+      ],
+      at: 10,
+    });
+  };
+
+  it("finds with evidence, hiding people's ids from sessions without the owner's rights", async () => {
+    const h = harness();
+    seed(h);
+    const found = await h.knowledge.find(
+      {
+        text: "webhooks for watches",
+        references: [{ kind: "issue", uri: "https://github.com/zmij/teleclaude/issues/12" }],
+      },
+      caller("id-other"),
+    );
+    expect(found.error).toBeUndefined();
+    expect(found.text).toMatch(/issue zmij\/teleclaude#12/);
+    expect(found.text).toMatch(/words: .*webhooks/);
+    expect(found.text).toMatch(/Ann, a person, session dev/);
+    expect(found.text).not.toMatch(/person 8/);
+    const owner = await h.knowledge.find({ text: "webhooks" }, caller("id-other", { owner: true }));
+    expect(owner.text).toMatch(/Ann \(7\), person 8/);
+    const byParty = await h.knowledge.find(
+      { party: { kind: "session", id: "id-dev" } },
+      caller("id-other"),
+    );
+    expect(byParty.data?.matches).toHaveLength(1);
+    expect((await h.knowledge.find({ text: "x" }, caller("s", { sandbox: true }))).error).toBe(
+      true,
+    );
+    expect(
+      (await h.knowledge.find({ references: [{ kind: "file", uri: "../x" }] }, caller("s"))).error,
+    ).toBe(true);
+  });
+
+  it("with no query, lists the caller's current conversation", async () => {
+    const h = harness();
+    seed(h);
+    expect((await h.knowledge.find({}, caller("id-dev"))).text).toMatch(/No conversation/);
+    h.knowledge.observe({
+      type: "delivered",
+      chatId: CHAT,
+      threadId: 5,
+      messageId: 3,
+      session: { identity: "id-dev", name: "dev" },
+    });
+    const listed = await h.knowledge.find({}, caller("id-dev"));
+    expect(listed.text).toMatch(/Move repository watches to webhooks/);
+  });
+
+  it("publishes, corrects and ends, checking the vocabulary", async () => {
+    const h = harness();
+    const who = caller("id-dev");
+    expect((await h.knowledge.publish({ kind: "mood", text: "x" }, who)).error).toBe(true);
+    const added = await h.knowledge.publish(
+      {
+        kind: "intent",
+        text: "Add concerns to session_send",
+        references: [{ kind: "file", uri: "src/shared/protocol.ts" }],
+        parties: [{ kind: "person", id: "7", name: "Ann" }],
+      },
+      who,
+    );
+    const id = added.data?.id as number;
+    expect(h.registry.get(id)).toMatchObject({ origin: "published", session: "id-dev" });
+    expect(h.registry.get(id)?.parties).toEqual([
+      { kind: "session", id: "id-dev", name: "id-dev" },
+      { kind: "person", id: "7", name: "Ann", claimed: true },
+    ]);
+    const corrected = await h.knowledge.publish(
+      { action: "correct", id, kind: "intent", text: "Add concerns to session_send and ctl" },
+      who,
+    );
+    expect(h.registry.get(id)?.state).toBe("superseded");
+    const next = corrected.data?.id as number;
+    await h.knowledge.publish({ action: "end", id: next, reason: "merged" }, who);
+    expect(h.registry.get(next)).toMatchObject({ state: "ended", endedReason: "merged" });
+    expect((await h.knowledge.publish({ action: "end", id: next }, who)).error).toBe(true);
+  });
+});
+
+describe("/concerns", () => {
+  it("lists the project's live concerns by kind, filtered by a party", async () => {
+    const h = harness();
+    for (const [kind, text, name] of [
+      ["decision", "Use <webhooks>", "Ann"],
+      ["subject", "Watches", "Bob"],
+    ] as const) {
+      h.registry.add({
+        project: "default",
+        conversation: "c",
+        origin: "extracted",
+        concern: { kind, text },
+        parties: [{ kind: "person", id: name === "Ann" ? "7" : "9", name }],
+        at: 1,
+      });
+    }
+    await h.knowledge.concernsCommand({ chatId: OWNER, user: { id: OWNER }, args: "" });
+    expect(h.sent[0]?.text).toMatch(
+      /<b>decision<\/b> \(1\)\n• Use &lt;webhooks&gt; — <i>Ann \(7\)<\/i>/,
+    );
+    expect(h.sent[0]?.text).toMatch(/<b>subject<\/b>/);
+    await h.knowledge.concernsCommand({ chatId: OWNER, user: { id: OWNER }, args: "default bob" });
+    expect(h.sent[1]?.text).not.toMatch(/decision/);
+    expect(h.sent[1]?.text).toMatch(/Watches/);
+  });
+});
