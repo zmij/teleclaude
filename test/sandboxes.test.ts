@@ -1130,6 +1130,74 @@ describe("sandbox links", () => {
     });
   });
 
+  describe("a session's briefs (#409)", () => {
+    let choices: Map<string, boolean>;
+    let posted: { sessionId: string; label: string; as: string; text: string }[];
+
+    async function startBriefs(extra: Partial<SandboxProfile> = {}): Promise<void> {
+      await server.close();
+      choices = new Map();
+      posted = [];
+      await start(sandboxes(extra), {
+        briefChoices: {
+          get: (slot) => choices.get(slot),
+          set: (slot, on) => choices.set(slot, on),
+        },
+        postBrief: async (sessionId, label, as, text) => {
+          posted.push({ sessionId, label, as, text });
+        },
+      });
+    }
+
+    function brief(runner: SwitchboardConnection, session: string, text: string): Promise<Reply> {
+      return runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "brief", session, as: "brief", text },
+      });
+    }
+
+    it("are posted to the owner for a session its runner named, while on", async () => {
+      await startBriefs({ brief: true });
+      const runner = await runnerOf(sandboxSocket);
+      const { reply } = await attach(sandboxSocket, "a1", { creator: ALICE });
+      await brief(runner, "a1", "Making a maze; next: monsters.");
+      expect(posted).toEqual([
+        { sessionId: "a1", label: "a1", as: "brief", text: "Making a maze; next: monsters." },
+      ]);
+      expect(await refusal(brief(runner, "unknown", "x"))).toBe("sandbox-refused");
+      // The owner's /brief off in the session's topic: kept, and told to the runner.
+      const events: SessionEvent[] = [];
+      runner.onEvent((event) => events.push(event));
+      const slot = server.sandboxSlotOf(reply.identity?.id ?? "");
+      expect(slot).toEqual({ profile: "playground", creator: ALICE });
+      expect(server.setSandboxBrief(slot ?? { profile: "" }, false)).toBe(true);
+      await vi.waitFor(() =>
+        expect(events).toContainEqual({ type: "sandbox-control", creator: ALICE, brief: false }),
+      );
+      expect(server.sandboxBriefOn("playground", ALICE)).toBe(false);
+      expect(server.sandboxBriefOn("playground", BOB)).toBe(true);
+      expect(await refusal(brief(runner, "a1", "more"))).toBe("sandbox-refused");
+      expect(posted).toHaveLength(1);
+    });
+
+    it("are off by default, and the claim tells the runner which sessions have them", async () => {
+      await startBriefs();
+      choices.set("sandbox:playground:2002", true);
+      const runner = await connect(sandboxSocket);
+      const reply = await runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "claim" },
+      });
+      expect(reply.sandboxRunner?.profile?.creators).toEqual([
+        expect.not.objectContaining({ brief: true }),
+        expect.objectContaining({ id: BOB, brief: true }),
+      ]);
+      expect(server.sandboxSlotOf("no-such-identity")).toBeUndefined();
+    });
+  });
+
   describe("a session's permission prompts, from its runner", () => {
     it("go to the owner in the session's topic, the creator seeing one wait; only the owner decides", async () => {
       const sent: {

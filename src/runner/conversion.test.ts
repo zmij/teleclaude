@@ -2906,3 +2906,69 @@ describe("Conversation: Claude's models", () => {
     expect(reported).toHaveLength(1);
   });
 });
+
+describe("Conversation: recaps for briefs (#409)", () => {
+  function briefing() {
+    const out = new FakeOut();
+    const clock = new Clock();
+    const stdin: string[] = [];
+    const ends: { own: boolean; result?: unknown }[] = [];
+    const briefArgs: string[] = [];
+    const conversation = new Conversation(
+      {
+        out,
+        now: () => clock.now,
+        setTimer: clock.setTimer,
+        log: () => {},
+        debug: () => {},
+        brief: (args) => {
+          briefArgs.push(args);
+          return `brief ${args}`;
+        },
+      },
+      {
+        progress: "line",
+        drafts: false,
+        onTurnEnd: (record, own) => ends.push({ own, result: record.result }),
+      },
+    );
+    conversation.attach((line) => stdin.push(line), { connecting: true });
+    return { out, stdin, ends, briefArgs, conversation };
+  }
+
+  it("writes /recap only when claude is free, as the runner's own turn, never shown", async () => {
+    const { out, stdin, ends, conversation } = briefing();
+    // The connect runs: not free.
+    expect(conversation.recap()).toBe(false);
+    conversation.onOutput(result());
+    expect(ends).toEqual([{ own: true }]);
+    await conversation.onOwnerMessage(owner("hello"));
+    conversation.onOutput(assistant(text("hi")));
+    expect(conversation.recap()).toBe(false);
+    conversation.onOutput(result());
+    expect(ends.at(-1)).toEqual({ own: false });
+    expect(conversation.recap()).toBe(true);
+    expect(stdin.at(-1)).toBe(userLine("/recap"));
+    // The owner's message meanwhile waits for it.
+    await conversation.onOwnerMessage(owner("next"));
+    expect(stdin.at(-1)).toBe(userLine("/recap"));
+    conversation.onOutput(assistant(text("Working on X; next: Y.")));
+    conversation.onOutput(result({ result: "Working on X; next: Y." }));
+    await conversation.settled();
+    expect(ends.at(-1)).toEqual({ own: true, result: "Working on X; next: Y." });
+    expect(out.sent.map((message) => message.text)).not.toContain("Working on X; next: Y.");
+    expect(stdin.at(-1)).toBe(userLine("next"));
+  });
+
+  it("answers /brief through the briefs, never claude", async () => {
+    const { out, stdin, briefArgs, conversation } = briefing();
+    conversation.onOutput(result());
+    await conversation.onOwnerMessage(
+      owner("/brief on", { command: { name: "brief", args: "on" } }),
+    );
+    await conversation.settled();
+    expect(briefArgs).toEqual(["on"]);
+    expect(out.sent.at(-1)?.text).toBe("brief on");
+    expect(stdin.filter((line) => line.includes("brief"))).toEqual([]);
+  });
+});

@@ -4,7 +4,8 @@ Status: step 1 built (the creator level, the sandbox link and its limits, creato
 waiting for the owner, instructions); step 2 built (the runner's sandbox mode, the direct client,
 workspaces, repositories, plans and models, a runner per creator, apps as contents, the terminal
 before a creator connects, health and worktrees of a shared contents checkout; see
-[Step 2, as built](#step-2-as-built)); steps 3 and 4 to do. The owner's answers are under
+[Step 2, as built](#step-2-as-built)); step 3 in part (briefs, see
+[Step 3, as built](#step-3-as-built)); step 4 to do. The owner's answers are under
 [Decided](#decided). Uses the names of the rename
 ([#361](https://github.com/zmij/teleclaude/pull/361)): **switchboard** (was the sidecar) and
 **runner** (was the wrapper). Builds on [roles](roles.md), [multi-session](multi-session.md),
@@ -371,6 +372,20 @@ workspace: /workspace # a folder per creator under it
 3. **Oversight:** `escalate` to the owner from sandboxes, the digest, `sandbox-transcript` and the
    owner's skill.
 4. **Apps:** the per-profile prefix and quotas; then live servers behind the tunnel.
+
+### Step 3, as built
+
+- **Briefs** ([#409](https://github.com/zmij/teleclaude/issues/409)): the session's own `/recap`,
+  written by its runner when it goes idle after work, posted in the owner's topic for the session,
+  never in the creator's chat. Opt-in per profile (`brief: true`) and per session with the owner's
+  `/brief on|off` in that topic (the switchboard's command, kept in the bot's store under the
+  session's slot, `<profile>` or `<profile>:<creator>`, and pushed to the runner as a
+  `sandbox-control` event on its link, again on a reload and a re-claim). The runner sends the
+  text as a `brief` action of `sandbox-runner` (`as: brief` or `flag`), refused for a session it
+  did not name and while the session's briefs are off. A turn whose `post_turn_summary` sets
+  `needs_action` is flagged at once. The recap's turn never goes to the creator's terminal as an
+  answer. The runner sees only turns, not a session's background tasks, so it waits for no turn
+  to run before the recap.
 
 ### Step 2, as built
 

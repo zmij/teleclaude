@@ -26,6 +26,7 @@ const FULL = `    roles:
         plan: main
         model: sonnet
         models: { allow: ["claude-sonnet-*", "claude-haiku-*"], deny: ["claude-haiku-3*"] }
+        brief: true
         digest: { at: "20:00", to: dm }
         apps: { max: 50, max-size: 20MiB }
       lobby:
@@ -56,6 +57,7 @@ describe("creators and sandboxes in the config", () => {
       model: "sonnet",
       models: { allow: ["claude-sonnet-*", "claude-haiku-*"], deny: ["claude-haiku-3*"] },
       container: false,
+      brief: true,
       digest: { at: "20:00", to: "dm" },
       apps: { max: 50, maxSize: 20 * 1024 * 1024 },
     });

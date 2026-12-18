@@ -190,6 +190,11 @@ export class StallTracker {
     this.#waived.add(key);
   }
 
+  /** The background commands watched: started, and not found gone yet. */
+  get backgroundCount(): number {
+    return this.#background.size;
+  }
+
   /** Whether anything could stall: a turn runs, or background commands are watched. */
   watching(turnRunning: boolean): boolean {
     return turnRunning || this.#background.size > 0;

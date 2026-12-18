@@ -561,6 +561,7 @@ Under the runner, your private chat with the bot is the session's terminal:
         progress: line # none | line | each
         drafts: true # stream answers as drafts with a Stop button
         updates: true # restart on a newly installed plugin version between turns
+        brief: false # a brief of each session's work in its topic (below); default off
         stall: # when to tell you a turn may be stuck; false: never
           model: 2m # no output from Claude's API
           tool: 10m # a command (Bash, or another slow tool) still running
@@ -608,6 +609,17 @@ Under the runner, your private chat with the bot is the session's terminal:
   background command still running after 30 minutes gets the same message, with Kill. The
   message says so when the stall ends by itself. `--stall-model`, `--stall-tool` and
   `--no-stall-checks` set it for one run, `runner: stall:` for the bot.
+- **Briefs** (off by default): `/brief on` in a session's topic, or `brief: true` under `runner:`
+  for every session, and when the session goes idle after work (three minutes with nothing
+  running or waiting, while its prompt cache is still warm), the runner asks it for Claude Code's
+  own `/recap` and posts it quietly in its topic: "📝 Porting the parser; next: the tests." The
+  recap is paid from the session's own plan, cheaply (it reuses the cache), and its turn is the
+  runner's: never shown as an answer, never counted as your message. There is none when nothing
+  happened since the last one, while background commands run, or near the rate limit (Claude
+  Code's own warning). With briefs on, a turn after which the session says it needs you
+  (`needs_action`) is flagged at once, with a notification: "❗ Needs you: …". `/brief` shows the
+  setting; `/brief off` stops them; your choice is kept for the session across restarts and wins
+  over the config.
 - **Questions** the session asks (AskUserQuestion) come as a message with a button per option:
   press one, or just type your own answer (a voice note works too); your next message while a
   question waits is its answer. The message then shows what you answered. `/stop` cancels it.

@@ -69,6 +69,7 @@ import {
 } from "../shared/switchboard.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
+import { BriefKeeper, briefCommand, briefStateOf, briefText } from "./briefs.js";
 import { BusyFolders } from "./busy.js";
 import { CodexSignIn } from "./codex-signin.js";
 import { saveModel } from "./config-model.js";
@@ -939,6 +940,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
     progress: run.progress ?? target.bot.runner?.progress ?? "line",
     drafts: run.drafts ?? target.bot.runner?.drafts ?? true,
+    brief: target.bot.runner?.brief === true,
     // Every session streams into the owner's chat with the bot (each in its topic).
     draftBudget: new DraftBudget({
       now: Date.now,
@@ -1365,6 +1367,8 @@ interface SessionCommon {
   stopTimeoutMs?: number;
   progress: ConstructorParameters<typeof Conversation>[1]["progress"];
   drafts: boolean;
+  /** Briefs of each session's work in its topic, until the owner's `/brief` (`runner.brief`). */
+  brief: boolean;
   /** The owner's chat's draft budget, which the runner's sessions share fairly. */
   draftBudget: DraftBudget;
   stall: RunnerStall | undefined;
@@ -1530,9 +1534,28 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log,
   );
+  // Briefs of its work in its topic (#409): its own /recap, when it goes idle after work.
+  const briefs = new BriefKeeper(
+    {
+      submit: () => conversation?.recap() ?? false,
+      idle: () => conversation?.idle === true && !conversation.backgroundRunning,
+      post: (text, kind) => {
+        void link.send(briefText(text, kind), { silent: kind === "brief" });
+      },
+      persist: (value) => void state.update({ briefs: value }),
+      now: Date.now,
+      setTimer: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return { cancel: () => clearTimeout(timer) };
+      },
+      log,
+    },
+    { on: common.brief, state: briefStateOf(spec.saved.briefs) },
+  );
   const talk = new Conversation(
     {
       out: link,
+      brief: (args) => briefCommand(args, briefs),
       now: Date.now,
       setTimer: (ms, fn) => {
         const timer = setTimeout(fn, ms);
@@ -1613,6 +1636,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
         }
       },
       menu: common.menu(spec.name),
+      onTurnEnd: (record, own) => briefs.turnEnded(record, own),
     },
   );
   conversation = talk;
@@ -1648,9 +1672,15 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     debug,
     hooks: {
       started: (write, info) => talk.attach(write, info),
-      output: (record) => talk.onOutput(record),
+      output: (record) => {
+        briefs.observe(record);
+        talk.onOutput(record);
+      },
       session: (sessionId) => link.setSession(sessionId),
-      exited: () => talk.detach(),
+      exited: () => {
+        briefs.detached();
+        talk.detach();
+      },
       stopping: () => talk.hold(),
     },
   };
@@ -1742,6 +1772,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     } catch (error) {
       log(`the session stopped on an error: ${(error as Error).message}`);
     }
+    briefs.stop();
     // What the last turn left goes out (or not, once the switchboard can't be reached for a while).
     await Promise.race([talk.settled(), delay(SETTLE_MS)]);
     linkController.abort();

@@ -306,6 +306,14 @@ export function threadOf(message: TgMessage): number | undefined {
   return message.is_topic_message ? message.message_thread_id : undefined;
 }
 
+/**
+ * A sandbox session's brief or flag (#409) as the owner sees it, in the session's topic of
+ * their DM: its name, then its own words (the sandbox's text, plain).
+ */
+export function sandboxBriefText(label: string, as: "brief" | "flag", text: string): string {
+  return as === "brief" ? `📝 ${label}: ${text}` : `❗ ${label} needs you: ${text}`;
+}
+
 /** A person's display name for a code command's call, when they have one. */
 function nameOf(user: TgUser): { name?: string } {
   const name = senderName(user);
@@ -318,7 +326,21 @@ export interface RunnerMenu {
   offered: boolean;
   /** The runner sessions' own commands and skills as `h_` commands (`runner-commands`). */
   session: readonly RunnerCommand[];
+  /** The bot has sandboxes: the owner's commands for its sessions ({@link SANDBOX_COMMANDS}). */
+  sandboxes?: boolean;
 }
+
+/**
+ * The owner's commands for sandbox sessions, in a session's topic of their DM: the
+ * switchboard's own, listed in the owner's menu when the bot has sandboxes.
+ */
+export const SANDBOX_COMMANDS: readonly { command: string; description: string }[] = [
+  {
+    command: "brief",
+    description:
+      "Briefs of the session's work in its topic: /brief [on|off] (in a session's topic)",
+  },
+];
 
 /** Telegram's most commands in one menu. */
 export const MAX_MENU_COMMANDS = 100;
@@ -340,6 +362,9 @@ export function runnerMenu(base: readonly MenuCommand[], runner: RunnerMenu): Me
       extra.push({ command, description });
     }
   };
+  if (runner.sandboxes === true) {
+    SANDBOX_COMMANDS.forEach(add);
+  }
   if (runner.offered) {
     RUNNER_COMMANDS.forEach(add);
     runner.session.forEach(add);
@@ -384,7 +409,10 @@ async function publishMenus(
     }));
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
   const ownerBase = [...configured(false, true), ...toMenu(entries, false)];
-  const harness = runnerMenu(ownerBase, runner);
+  const harness = runnerMenu(ownerBase, {
+    ...runner,
+    sandboxes: bot.sandboxes !== undefined && !bot.setupMode,
+  });
   const menus = [
     {
       commands: [...configured(false), ...toMenu(forEveryone, false)],
@@ -2148,6 +2176,59 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    * private chat: names that session (its topic follows); with no name, says
    * the current one. Handled here, it never reaches a session.
    */
+  /**
+   * The owner's `/brief [on|off]` in a sandbox session's topic of their DM (#409): whether the
+   * session's briefs come there. The switchboard's, whoever the topic's messages go to (the
+   * session with owner-terminal, else the front desk); in a runner session's topic the runner
+   * answers it. False when the message is no such command.
+   */
+  const sandboxBriefCommand = async (message: TgMessage): Promise<boolean> => {
+    const threadId = threadOf(message);
+    if (
+      message.chat.type !== "private" ||
+      message.chat.id !== bot.ownerId ||
+      message.from?.id !== bot.ownerId ||
+      threadId === undefined
+    ) {
+      return false;
+    }
+    const command = /^\/brief(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/.exec(message.text ?? "");
+    if (
+      command === null ||
+      (command[1] !== undefined &&
+        command[1].toLowerCase() !== (identity.username ?? "").toLowerCase())
+    ) {
+      return false;
+    }
+    const topic = sessionTopics.identityOf(threadId);
+    const slot = topic === undefined ? undefined : server.sandboxSlotOf(topic);
+    if (topic === undefined || slot === undefined) {
+      return false;
+    }
+    const name = server.sessionName(topic) ?? slot.profile;
+    const word = (command[2] ?? "").trim().toLowerCase();
+    if (word === "") {
+      const on = server.sandboxBriefOn(slot.profile, slot.creator);
+      await answerIn(
+        message,
+        on
+          ? `Briefs of ${name} are on: when it goes idle after work, its /recap comes here. /brief off stops them.`
+          : `Briefs of ${name} are off. /brief on: when it goes idle after work, its /recap comes here, paid from its plan.`,
+      );
+      return true;
+    }
+    if (word !== "on" && word !== "off") {
+      await answerIn(message, "Use /brief, /brief on or /brief off.");
+      return true;
+    }
+    const told = server.setSandboxBrief(slot, word === "on");
+    await answerIn(
+      message,
+      `Briefs of ${name} ${word}.${told ? "" : " Its runner isn't linked now: it hears of it when it links."}`,
+    );
+    return true;
+  };
+
   const renameCommand = async (message: TgMessage, args: string): Promise<void> => {
     const threadId = threadOf(message);
     const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
@@ -3453,6 +3534,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     // anything else routes it: tags, the front desk, delegation, watches, sessions.
     const fresh = bot.staleAfterMs <= 0 || Date.now() - received.date * 1000 <= bot.staleAfterMs;
     if (fresh && takeByDialog(withMovedReply(received))) {
+      return;
+    }
+    // The owner's /brief in a sandbox session's topic (#409): the switchboard's, never the session's.
+    if (fresh && (await sandboxBriefCommand(received))) {
       return;
     }
     const message = await moveTagged(withMovedReply(received));
@@ -6519,6 +6604,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       sandboxes: bot.sandboxes,
       botName: bot.name,
       sandboxPlan: deps.sandboxPlan ?? custodianPlan,
+      // Briefs of sandbox sessions (#409): the owner's /brief, and posting them to the owner alone.
+      briefChoices: {
+        get: (slot: string) => store.settings.briefChoice(slot),
+        set: (slot: string, on: boolean) => store.settings.setBriefChoice(slot, on),
+      },
+      postBrief: async (sessionId: string, label: string, as: "brief" | "flag", text: string) => {
+        const threadId = await server.ownerTopicFor(sessionId);
+        await sendText(bot.ownerId, sandboxBriefText(label, as, text), threadId, "switchboard", {
+          silent: as === "brief",
+        });
+      },
       sendersIn: (chatIds: readonly number[]) => store.sendersIn(chatIds),
       privateChatOpened: (userId: number) => store.privateChats.opened(userId),
       askOwner: (ask: Parameters<OwnerRequests["ask"]>[0]) => ownerRequests.ask(ask),

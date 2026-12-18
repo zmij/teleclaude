@@ -2,7 +2,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { type Reply, SwitchboardError } from "../shared/client.js";
 import type { PermissionAction, PermissionState } from "../shared/permission.js";
-import type { RequestBody, SandboxRunnerProfile } from "../shared/protocol.js";
+import type {
+  RequestBody,
+  SandboxRunnerAction,
+  SandboxRunnerProfile,
+  SessionEvent,
+} from "../shared/protocol.js";
 import {
   modelProblem,
   repoFolders,
@@ -123,6 +128,8 @@ class FakeSwitchboard {
   readonly permissionStates: PermissionState[] = [];
   /** The permission requests the runner made. */
   readonly permissions: PermissionAction[] = [];
+  /** The briefs and flags the runner posted. */
+  readonly briefs: Extract<SandboxRunnerAction, { kind: "brief" }>[] = [];
 
   constructor(profile: SandboxRunnerProfile) {
     this.profile = profile;
@@ -142,6 +149,10 @@ class FakeSwitchboard {
     const { action } = body;
     if (action.kind === "report" || action.kind === "model-refused") {
       // What the runner saw of its sessions: kept in the requests, not the events.
+      return {};
+    }
+    if (action.kind === "brief") {
+      this.briefs.push(action);
       return {};
     }
     if (action.kind === "permission") {
@@ -207,6 +218,7 @@ class FakeSwitchboard {
 class FakeConnection implements SandboxConnection {
   readonly #board: FakeSwitchboard;
   readonly #listeners: (() => void)[] = [];
+  readonly #events: ((event: SessionEvent) => void)[] = [];
   closed = false;
 
   constructor(board: FakeSwitchboard) {
@@ -220,6 +232,15 @@ class FakeConnection implements SandboxConnection {
   }
   onClose(listener: () => void): void {
     this.#listeners.push(listener);
+  }
+  onEvent(listener: (event: SessionEvent) => void): void {
+    this.#events.push(listener);
+  }
+  /** The switchboard pushes an event. */
+  push(event: SessionEvent): void {
+    for (const listener of this.#events) {
+      listener(event);
+    }
   }
   close(): void {
     if (!this.closed) {
@@ -242,6 +263,8 @@ function harness(
   const git: { args: string[]; cwd: string; env?: Record<string, string> }[] = [];
   const dirs = new Set<string>();
   const logs: string[] = [];
+  /** The briefs' idle waits, run by the test. */
+  const timers: (() => void)[] = [];
   const controller = new AbortController();
   let ids = 0;
   const deps: SandboxDeps = {
@@ -287,6 +310,17 @@ function harness(
     },
     now: () => 0,
     newId: () => `id-${++ids}`,
+    setTimer: (_ms, run) => {
+      timers.push(run);
+      return {
+        cancel: () => {
+          const at = timers.indexOf(run);
+          if (at !== -1) {
+            timers.splice(at, 1);
+          }
+        },
+      };
+    },
   };
   const runner = new SandboxRunner(deps, {
     profile: "playground",
@@ -315,7 +349,7 @@ function harness(
     }
     expect(children.length).toBeGreaterThanOrEqual(count);
   };
-  return { runner, children, git, dirs, logs, files, controller, settle, started };
+  return { runner, children, git, dirs, logs, files, controller, settle, started, timers };
 }
 
 describe("sandboxSessionName", () => {
@@ -773,6 +807,53 @@ describe("SandboxRunner", () => {
       { kind: "report", session: id, turn: true },
       { kind: "model-refused", session: id, model: "claude-opus-4-1" },
     ]);
+    controller.abort();
+    await done;
+  });
+
+  it("posts a session's brief over the link after work, never as the session's answer", async () => {
+    const board = new FakeSwitchboard(
+      playground({ creators: [{ id: ALICE, name: "Alice", repos: [], brief: true }] }),
+    );
+    const { runner, children, controller, started, settle, timers, files } = harness(board);
+    const done = runner.run();
+    await started(1);
+    const claude = children[0] as FakeClaude;
+    const id = claude.arg("--session-id") as string;
+    // The connect is the runner's own turn: nothing to brief.
+    claude.emit({ type: "system", subtype: "init", session_id: id, model: "claude-sonnet-4-5" });
+    claude.emit({ type: "result", subtype: "success", session_id: id });
+    await settle();
+    expect(timers).toHaveLength(0);
+    // A turn of the session's (a creator's message through the plugin), and a flag.
+    claude.emit({ type: "assistant", message: { content: [{ type: "text", text: "done" }] } });
+    claude.emit({ type: "result", subtype: "success", session_id: id });
+    claude.emit({ type: "system", subtype: "post_turn_summary", needs_action: "pick a colour" });
+    await settle();
+    expect(timers).toHaveLength(1);
+    timers.shift()?.();
+    expect(claude.written.at(-1)).toBe(
+      JSON.stringify({ type: "user", message: { role: "user", content: "/recap" } }),
+    );
+    claude.emit({ type: "assistant", message: { content: [{ type: "text", text: "recap" }] } });
+    claude.emit({ type: "result", subtype: "success", result: "Building a game; next: levels." });
+    await settle();
+    expect(board.briefs.map(({ as, text }) => ({ as, text }))).toEqual([
+      { as: "flag", text: "pick a colour" },
+      { as: "brief", text: "Building a game; next: levels." },
+    ]);
+    // The recap's turn is no turn of the session's for the owner's health view.
+    const turns = board.requests.filter(
+      (r) => r.type === "sandbox-runner" && r.action.kind === "report" && r.action.turn === true,
+    );
+    expect(turns).toHaveLength(2);
+    expect(files.get(path.join(WORKSPACE, String(ALICE), "briefs.json"))).toEqual({ turns: 0 });
+
+    // The owner turns them off: the next turn makes none.
+    board.connections.at(-1)?.push({ type: "sandbox-control", creator: ALICE, brief: false });
+    claude.emit({ type: "result", subtype: "success", session_id: id });
+    await settle();
+    expect(timers).toHaveLength(0);
     controller.abort();
     await done;
   });
