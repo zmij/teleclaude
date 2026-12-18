@@ -45,6 +45,7 @@ import {
   userLine,
 } from "./conversion.js";
 import { planButtons } from "./custody.js";
+import { DraftBudget } from "./draft-budget.js";
 import type { PluginCli } from "./harness-commands.js";
 import type { KillOutcome } from "./processes.js";
 import type { MenuEntry } from "./session-commands.js";
@@ -1029,6 +1030,60 @@ describe("Conversation with drafts", () => {
     await conversation.settled();
     // The turn is over: no more drafts.
     expect(out.drafts).toHaveLength(2);
+  });
+
+  it("shares the chat's draft budget with the runner's other sessions", async () => {
+    const clock = new Clock();
+    const budget = new DraftBudget({ now: () => clock.now, setTimer: clock.setTimer });
+    const session = () => {
+      const out = new FakeOut();
+      const conversation = new Conversation(
+        { out, now: () => clock.now, setTimer: clock.setTimer, log: () => {}, debug: () => {} },
+        { progress: "none", drafts: true, draftSlots: budget },
+      );
+      conversation.attach(() => {}, { connecting: false });
+      return { out, conversation };
+    };
+    const a = session();
+    const b = session();
+    await a.conversation.onOwnerMessage(owner("one"));
+    await b.conversation.onOwnerMessage(owner("two"));
+    // Alone, a session drafts at once and then once a second, as without the budget.
+    a.conversation.onOutput(delta("A1"));
+    await a.conversation.settled();
+    expect(a.out.drafts.map((d) => d.text)).toEqual(["A1"]);
+    // Both streaming: the chat's one update a second goes to each in turn.
+    b.conversation.onOutput(delta("B1"));
+    a.conversation.onOutput(delta(" A2"));
+    await b.conversation.settled();
+    expect(b.out.drafts).toEqual([]);
+    clock.advance(DRAFT_INTERVAL_MS);
+    await Promise.all([a.conversation.settled(), b.conversation.settled()]);
+    expect(b.out.drafts.map((d) => d.text)).toEqual(["B1"]);
+    expect(a.out.drafts).toHaveLength(1);
+    b.conversation.onOutput(delta(" B2"));
+    clock.advance(DRAFT_INTERVAL_MS);
+    await Promise.all([a.conversation.settled(), b.conversation.settled()]);
+    expect(a.out.drafts.map((d) => d.text)).toEqual(["A1", "A1 A2"]);
+    expect(b.out.drafts).toHaveLength(1);
+    clock.advance(DRAFT_INTERVAL_MS);
+    await Promise.all([a.conversation.settled(), b.conversation.settled()]);
+    expect(b.out.drafts.map((d) => d.text)).toEqual(["B1", "B1 B2"]);
+    // A finished message is never held back by the budget.
+    a.conversation.onOutput(delta(" A3"));
+    b.conversation.onOutput(assistant(text("B1 B2 done")));
+    b.conversation.onOutput(result());
+    await b.conversation.settled();
+    expect(b.out.sent.map((m) => m.text)).toEqual(["B1 B2 done"]);
+    // b's turn is over: a has the chat's budget to itself again.
+    clock.advance(DRAFT_INTERVAL_MS);
+    await a.conversation.settled();
+    expect(a.out.drafts.map((d) => d.text)).toEqual(["A1", "A1 A2", "A1 A2 A3"]);
+    a.conversation.onOutput(delta(" A4"));
+    clock.advance(DRAFT_INTERVAL_MS);
+    await a.conversation.settled();
+    expect(a.out.drafts.at(-1)?.text).toBe("A1 A2 A3 A4");
+    expect(budget.waiting).toBe(0);
   });
 
   it("follows up with what streamed while a draft was on its way", async () => {

@@ -134,7 +134,9 @@ all this in its system prompt (`--append-system-prompt`), so it answers in its r
 
 **Answers stream as drafts.** The runner runs claude with `--include-partial-messages` and shows
 the text as it comes as a Telegram draft (`sendMessageDraft`, Bot API 9.3) in the owner's chat,
-at most one update a second, refreshed every 20 s (a draft lasts about 30 s). Each finished text
+at most one update a second, refreshed every 20 s (a draft lasts about 30 s). That second is the
+chat's, not each session's: the runner's sessions, its own and its spawns, share it in turn
+([Streaming](spawning.md#streaming)). Each finished text
 block still goes out as a real message, which replaces the draft. There is no empty draft: while
 nothing is being written (thinking, tools running) the chat shows "typing…", repeated every 4.5 s.
 Live, an empty draft's "Thinking…" placeholder lingered through whole turns of tool calls, while

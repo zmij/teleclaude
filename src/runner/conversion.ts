@@ -14,6 +14,7 @@ import type { RunnerProgress } from "../shared/config.js";
 import type { LimitWindow, SessionEvent } from "../shared/protocol.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
 import { nextPlan, planButtons, planText } from "./custody.js";
+import type { DraftSlots } from "./draft-budget.js";
 import {
   addMarketplace,
   HARNESS_USAGE,
@@ -793,6 +794,8 @@ interface Turn {
   draftAt: number;
   draftQueued: boolean;
   draftTimer?: Timer | undefined;
+  /** In the chat's line for a draft update (draft-budget.ts). */
+  draftWaiting?: boolean;
   refreshTimer?: Timer | undefined;
 }
 
@@ -812,6 +815,8 @@ export class Conversation {
   readonly #deps: ConversionDeps;
   readonly #progress: RunnerProgress;
   readonly #drafts: boolean;
+  /** The chat's draft budget, shared with the runner's other sessions; none: its own pace. */
+  readonly #draftSlots: DraftSlots | undefined;
   #nextDraft: number;
   #write: ((line: string) => void) | undefined;
   #turn: Turn | undefined;
@@ -899,6 +904,12 @@ export class Conversation {
     options: {
       progress: RunnerProgress;
       drafts?: boolean;
+      /**
+       * The chat's draft budget, shared fairly with the runner's other sessions
+       * (draft-budget.ts); without it the session drafts at its own pace, at most every
+       * DRAFT_INTERVAL_MS.
+       */
+      draftSlots?: DraftSlots;
       /** Stall checks' thresholds; none: no stall checks. */
       stall?: StallSettings;
       /** Something now waits for the owner (a question, a permission), or nothing does. */
@@ -943,6 +954,7 @@ export class Conversation {
     }
     this.#progress = options.progress;
     this.#drafts = options.drafts ?? true;
+    this.#draftSlots = options.draftSlots;
     this.#asks = new Asks({
       out: deps.out,
       respond: (line) => this.#write?.(line),
@@ -2726,7 +2738,17 @@ export class Conversation {
       // Nothing being written: no draft ("typing…" shows instead).
       return;
     }
-    if (turn.draftQueued || turn.draftTimer !== undefined) {
+    if (turn.draftQueued || turn.draftTimer !== undefined || turn.draftWaiting === true) {
+      return;
+    }
+    const slots = this.#draftSlots;
+    if (slots !== undefined) {
+      // The chat's budget paces it, shared with the runner's other sessions.
+      turn.draftWaiting = true;
+      slots.request(turn, () => {
+        turn.draftWaiting = false;
+        this.#queueDraft(turn);
+      });
       return;
     }
     const wait = Math.max(0, turn.draftAt + DRAFT_INTERVAL_MS - this.#deps.now());
@@ -2782,6 +2804,10 @@ export class Conversation {
     turn.draftsOff = true;
     turn.draftTimer?.cancel();
     turn.draftTimer = undefined;
+    if (turn.draftWaiting === true) {
+      this.#draftSlots?.cancel(turn);
+      turn.draftWaiting = false;
+    }
     turn.refreshTimer?.cancel();
     turn.refreshTimer = undefined;
   }

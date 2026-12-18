@@ -87,6 +87,7 @@ import {
   planProblem,
   plansFor,
 } from "./custody.js";
+import { DraftBudget } from "./draft-budget.js";
 import { RunnerExtensions } from "./extensions.js";
 import { githubApp } from "./github-app.js";
 import { type LaunchPlan, launchSettings, modelOf } from "./launch.js";
@@ -886,6 +887,14 @@ async function runRunner(run: RunArgs): Promise<number> {
     ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
     progress: run.progress ?? target.bot.runner?.progress ?? "line",
     drafts: run.drafts ?? target.bot.runner?.drafts ?? true,
+    // Every session streams into the owner's chat with the bot (each in its topic).
+    draftBudget: new DraftBudget({
+      now: Date.now,
+      setTimer: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return { cancel: () => clearTimeout(timer) };
+      },
+    }),
     stall: stallSettings(run, target.bot.runner?.stall),
     sleep,
     signal: controller.signal,
@@ -1303,6 +1312,8 @@ interface SessionCommon {
   stopTimeoutMs?: number;
   progress: ConstructorParameters<typeof Conversation>[1]["progress"];
   drafts: boolean;
+  /** The owner's chat's draft budget, which the runner's sessions share fairly. */
+  draftBudget: DraftBudget;
   stall: RunnerStall | undefined;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   /** Aborting it stops every session. */
@@ -1537,6 +1548,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     {
       progress: common.progress,
       drafts: common.drafts,
+      draftSlots: common.draftBudget,
       ...(common.stall !== undefined && { stall: common.stall }),
       onWaiting: (waiting) => link.setWaiting(waiting),
       onLimits: (reading) => link.reportLimits(reading),
