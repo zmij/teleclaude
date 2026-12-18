@@ -547,7 +547,8 @@ Under the runner, your private chat with the bot is the session's terminal:
   turned into a summary when the turn ends ("✓ 4 tools · 1 m 20 s"). Only tool names and short
   arguments (a file's name, a search pattern, a command's own description), never output or whole
   command lines. `--progress none` shows only the answers, `--progress each` a line per tool call;
-  the bot's config sets the default:
+  the bot's config sets the default, and `/progress none|line|each` in a session's topic switches
+  that session's until the runner restarts:
 
   ```yaml
   telegram:

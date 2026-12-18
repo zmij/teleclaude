@@ -591,16 +591,17 @@ describe("runnerMenu", () => {
     base.push(entry("reload_skills"), entry("h_c1"));
     const menu = runnerMenu(base, { offered: true, session });
     expect(base.length + menu.length).toBe(MAX_MENU_COMMANDS);
-    expect(menu.slice(0, 6).map((c) => c.command)).toEqual([
+    expect(menu.slice(0, 7).map((c) => c.command)).toEqual([
       "plugin",
       "reload_plugins",
       "model",
       "restart_session",
       "clear",
+      "progress",
       "h_c0",
     ]);
     expect(menu.map((c) => c.command)).not.toContain("h_c1");
-    expect(menu.at(-1)?.command).toBe("h_c43");
+    expect(menu.at(-1)?.command).toBe("h_c42");
   });
 });
 
@@ -1733,7 +1734,7 @@ describe("switchboard with Telegram, store and sessions", () => {
     await runner.request({ type: "runner", sessionId: "a", name: "a", harness: true });
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
-    expect(ownerMenu().slice(-7)).toEqual([
+    expect(ownerMenu().slice(-8)).toEqual([
       "restart_switchboard",
       "timers",
       "reload_plugins",
@@ -1741,6 +1742,7 @@ describe("switchboard with Telegram, store and sessions", () => {
       "model",
       "restart_session",
       "clear",
+      "progress",
     ]);
     expect(ownerMenu().filter((command) => command === "plugin")).toHaveLength(1);
     for (const menu of telegram.menus.filter((entry) => entry.scope !== `chat:${OWNER}`)) {
@@ -1779,13 +1781,14 @@ describe("switchboard with Telegram, store and sessions", () => {
     await runner.request({ type: "runner", sessionId: "a", name: "a", harness: true });
     await runner.request({ type: "runner-commands", sessionId: "a", commands });
     await vi.waitFor(() => expect(ownerMenu()).toContain("h_compact"));
-    expect(ownerMenu().slice(-8)).toEqual([
+    expect(ownerMenu().slice(-9)).toEqual([
       "plugin",
       "reload_plugins",
       "reload_skills",
       "model",
       "restart_session",
       "clear",
+      "progress",
       "h_compact",
       "h_teleclaude_telegram",
     ]);

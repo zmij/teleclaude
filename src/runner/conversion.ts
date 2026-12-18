@@ -48,10 +48,14 @@ import {
 } from "./session-commands.js";
 import {
   initModelOf,
+  isRunnerProgress,
   type ModelChoice,
   modelButtons,
   modelOfLabel,
   modelPickerText,
+  progressButtons,
+  progressOfLabel,
+  progressText,
   providerName,
   SET_MODEL_REQUEST,
   type SessionControl,
@@ -783,6 +787,11 @@ interface Turn {
   timer?: Timer | undefined;
   /** The runner's own command (the connect): nothing of it goes to Telegram. */
   muted: boolean;
+  /**
+   * How much tool activity the turn shows: the session's when it started, so a `/progress`
+   * switch doesn't leave a progress line half done (it may still change before the first tool).
+   */
+  progress: RunnerProgress;
   interrupted: boolean;
   /** The turn's draft: its id, the text being written (not sent yet), its timers. */
   draftId: number;
@@ -813,7 +822,8 @@ export function draftTail(text: string): string {
  */
 export class Conversation {
   readonly #deps: ConversionDeps;
-  readonly #progress: RunnerProgress;
+  /** How much tool activity the session shows: the config's, until the owner's `/progress`. */
+  #progress: RunnerProgress;
   readonly #drafts: boolean;
   /** The chat's draft budget, shared with the runner's other sessions; none: its own pace. */
   readonly #draftSlots: DraftSlots | undefined;
@@ -1287,6 +1297,12 @@ export class Conversation {
       void this.switchModel(model.model, model.provider);
       return;
     }
+    const progress = progressOfLabel(event.label);
+    if (progress !== undefined) {
+      // One of /progress's buttons.
+      this.setProgress(progress);
+      return;
+    }
     const limit = /^limit:(\d+):(resume|cancel)$/.exec(event.label);
     if (limit !== null) {
       const pause = this.#pause;
@@ -1348,6 +1364,20 @@ export class Conversation {
       return;
     }
     if (this.#deps.control !== undefined && this.#controlCommand(message.command)) {
+      return;
+    }
+    if (message.command?.name === "progress") {
+      // The runner's own command: how much tool activity the session shows. Never claude's.
+      const args = message.command.args.trim().split(/\s+/).filter(Boolean);
+      if (args.length === 0) {
+        this.#showProgress();
+      } else if (args.length === 1 && isRunnerProgress(args[0])) {
+        this.setProgress(args[0]);
+      } else {
+        this.#notify(
+          "/progress shows the session's progress display; /progress none|line|each switches.",
+        );
+      }
       return;
     }
     if (message.command?.name === "plans" && this.#deps.plans !== undefined) {
@@ -1909,6 +1939,7 @@ export class Conversation {
       entries: [],
       pending: [],
       muted,
+      progress: this.#progress,
       interrupted: false,
       draftId: this.#nextDraft++,
       streamText: "",
@@ -2371,6 +2402,46 @@ export class Conversation {
       default:
         return false;
     }
+  }
+
+  /** How much tool activity the session shows now (`runner.progress`, or the owner's switch). */
+  get progress(): RunnerProgress {
+    return this.#progress;
+  }
+
+  /** `/progress`: the session's progress display, and a button per other one. */
+  #showProgress(): void {
+    const current = this.#progress;
+    this.#enqueue(async () => {
+      await this.#deps.out.send(progressText(current), {
+        silent: true,
+        buttons: progressButtons(current),
+      });
+    });
+  }
+
+  /**
+   * `/progress <mode>`: the session shows that much tool activity from now on, until the runner
+   * restarts (the config stays the source). A turn that already showed its progress keeps its
+   * display to its end; one that ran no tool yet takes the new one.
+   */
+  setProgress(mode: RunnerProgress): void {
+    if (mode === this.#progress) {
+      this.#notify(`Progress is ${mode} already.`);
+      return;
+    }
+    this.#progress = mode;
+    const turn = this.#turn;
+    let when = "";
+    if (turn !== undefined && !turn.muted) {
+      if (turn.tools === 0) {
+        turn.progress = mode;
+      } else {
+        when = " from the next turn";
+      }
+    }
+    this.#deps.log(`progress: ${mode}${when}`);
+    this.#notify(`Progress: ${mode}${when}.`);
   }
 
   /** `/model`: the model the session is on, and a button per model it may switch to. */
@@ -2854,13 +2925,13 @@ export class Conversation {
       agent.latest = line;
       turn.latestAgent = agent;
     }
-    if (turn.muted || this.#progress === "none") {
+    if (turn.muted || turn.progress === "none") {
       return;
     }
-    if (this.#progress === "each") {
+    if (turn.progress === "each") {
       turn.pending.push(line);
     }
-    if (this.#progress === "line" && turn.progressId === undefined && !turn.progressSending) {
+    if (turn.progress === "line" && turn.progressId === undefined && !turn.progressSending) {
       turn.progressSending = true;
       this.#enqueue(async () => {
         // The progress line carries the turn's Stop button (drafts don't
@@ -2906,7 +2977,7 @@ export class Conversation {
    * carries Stop. `final`: the turn is over, no Stop on a last batch.
    */
   #flushProgress(turn: Turn, final = false): void {
-    if (this.#progress === "each") {
+    if (turn.progress === "each") {
       const lines = turn.pending.splice(0);
       if (lines.length > 0) {
         const withStop = !final && turn.stopText === undefined;
@@ -2971,10 +3042,10 @@ export class Conversation {
     turn.typingTimer?.cancel();
     turn.typingTimer = undefined;
     this.#endDrafts(turn);
-    if (turn.muted || this.#progress === "none" || turn.tools === 0) {
+    if (turn.muted || turn.progress === "none" || turn.tools === 0) {
       return;
     }
-    if (this.#progress === "each") {
+    if (turn.progress === "each") {
       this.#flushProgress(turn, true);
       const stopText = turn.stopText;
       if (stopText !== undefined) {
@@ -3046,7 +3117,7 @@ export class Conversation {
       const head = oldest === undefined ? undefined : stallHead(oldest, now);
       if (head !== turn.stallHead) {
         turn.stallHead = head;
-        if (this.#progress === "line" && turn.progressId !== undefined && this.#turn === turn) {
+        if (turn.progress === "line" && turn.progressId !== undefined && this.#turn === turn) {
           this.#schedule(turn);
         }
       }

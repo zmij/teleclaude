@@ -544,6 +544,14 @@ owner's messages meanwhile, so the next turn runs after the change.
   meanwhile wait, and the owner is told so. A start runs claude again, `--resume`d.
   `/restart_session` on a stopped session starts it; `/clear` on one makes its start a new
   conversation.
+- **`/progress`** shows how much tool activity the session shows (`none`, `line` or `each`, the
+  bot config's `runner.progress` or `--progress` until switched), a button per other one, sent
+  silently; `/progress <mode>`, or a button, switches it at once, with no wait for the end of the
+  turn: claude is not involved. A turn that already showed tool activity keeps its display to its
+  end, so a progress line is not left half done (its Stop button, its summary); the next turn
+  takes the new one, and a turn that ran no tool yet takes it at once. The switch holds for the
+  session, across `/restart_session` and `/clear`, until the runner restarts; nothing is written
+  into the config, which stays the source.
 
 Claude Code's own `/model` and `/clear` stay reachable as `/h_model` and `/h_clear`.
 

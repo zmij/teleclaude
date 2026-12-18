@@ -903,6 +903,82 @@ describe("Conversation", () => {
     expect(out.edits).toEqual([]);
   });
 
+  it("/progress shows the display with a button per other one, and nothing reaches claude", async () => {
+    const { out, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(
+      owner("/progress", { command: { name: "progress", args: "" } }),
+    );
+    await conversation.settled();
+    expect(stdin).toEqual([]);
+    const shown = out.sent.at(-1);
+    expect(shown?.text).toMatch(/^Progress: line \(/);
+    expect(shown?.silent).toBe(true);
+    expect(shown?.buttons).toEqual([
+      [
+        { text: "none", label: "progress:none" },
+        { text: "each", label: "progress:each" },
+      ],
+    ]);
+  });
+
+  it("/progress <mode> switches the display for the next turns", async () => {
+    const { out, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(
+      owner("/progress each", { command: { name: "progress", args: "each" } }),
+    );
+    await conversation.settled();
+    expect(stdin).toEqual([]);
+    expect(out.sent.map((m) => m.text)).toEqual(["Progress: each."]);
+    expect(conversation.progress).toBe("each");
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toEqual(["Progress: each.", "📖 a.ts"]);
+    expect(out.edits).toEqual([]);
+  });
+
+  it("/progress mid-turn keeps a shown progress line to the turn's end", async () => {
+    const { out, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("go"));
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    await conversation.settled();
+    await conversation.onOwnerMessage(
+      owner("/progress none", { command: { name: "progress", args: "none" } }),
+    );
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toContain("Progress: none from the next turn.");
+    // The line became its summary, without the Stop button.
+    expect(out.edits.at(-1)?.text).toMatch(/^✓ 1 tool/);
+    expect(out.edits.at(-1)?.removeButtons).toBe(true);
+    const before = out.sent.length;
+    await conversation.onOwnerMessage(owner("again"));
+    conversation.onOutput(assistant(tool("Read", { file_path: "b.ts" })));
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.sent.length).toBe(before);
+  });
+
+  it("a /progress button switches; a wrong mode is explained", async () => {
+    const { out, conversation } = setup("none");
+    conversation.onButtonPress(press(9, "progress:line"));
+    await conversation.settled();
+    expect(conversation.progress).toBe("line");
+    await conversation.onOwnerMessage(
+      owner("/progress loud", { command: { name: "progress", args: "loud" } }),
+    );
+    await conversation.onOwnerMessage(
+      owner("/progress line", { command: { name: "progress", args: "line" } }),
+    );
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toEqual([
+      "Progress: line.",
+      "/progress shows the session's progress display; /progress none|line|each switches.",
+      "Progress is line already.",
+    ]);
+    expect(conversation.progress).toBe("line");
+  });
+
   it("/stop interrupts the current turn and the summary says it stopped", async () => {
     const { out, stdin, conversation } = setup("line");
     await conversation.onOwnerMessage(owner("work"));
