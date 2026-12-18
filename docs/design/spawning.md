@@ -8,8 +8,8 @@ continuing a folder's earlier conversation ([step 3](runner-extensions.md#step-3
 In a session's own topic, `/clear`, `/restart_session` and `/model` are built, with stopping
 and starting a session's claude inside the runner ([session control](headless-runner.md#session-control));
 the owner's `/sessions` dialogue ([The owner's control](#the-owners-control)) is built in place
-of `/spawns` and `/spawn end`; `/spawn clean` and the fair share of the streaming budget are
-designed, not built
+of `/spawns` and `/spawn end`; the fair share of the streaming budget is built
+([Streaming](#streaming)); `/spawn clean` is designed, not built
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 here are the owner's, from the comments on #266. Builds on [the runner](headless-runner.md),
 [Roles](roles.md) and [Extensions](extensions.md). The **runner**, **runner config**, **bot
@@ -214,6 +214,17 @@ one streams its answers there as drafts. Telegram limits the edits and messages 
 chat, so the runner shares that budget fairly between the sessions streaming at once: with one,
 drafts update as today (about once a second); with several, each updates less often. Finished
 messages are never dropped, only drafts thinned.
+
+**As built** (`src/runner/draft-budget.ts`): the runner keeps one draft budget for the owner's
+chat, which all its sessions draw on, its own and its spawns: one draft update a second for the
+chat (`DRAFT_INTERVAL_MS`), given in turn to the sessions that have one waiting, in the order
+they asked; a session that got one and asks again goes behind the others. With one session
+streaming it drafts as before; with two each updates every 2 s, with three every 3 s, and so on.
+A session asks only when its draft changed (or its 20 s refresh is due), so one that runs tools
+with no new text takes nothing from the others; a turn that ends leaves the line. Finished
+messages, progress lines and everything else go out as before, never through the budget. The
+budget is the runner's: two runners streaming into the same chat each keep their own, as the
+switchboard does not pace them.
 
 ## Config
 
