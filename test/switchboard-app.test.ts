@@ -7350,10 +7350,114 @@ lines.on("line", async (line) => {
       await vi.waitFor(() => expect(controls).toEqual([{ name: "fix", action: "end" }]));
       await vi.waitFor(() =>
         expect(String(lastForm()?.text)).toContain(
-          "🗑 fix ended: its topic is closed, its folder /w/spawns/fix stays.",
+          "🗑 fix ended: its topic is closed, its folder /w/spawns/fix stays; /spawn clean removes it.",
         ),
       );
       expect(formButtons().map((button) => button.text)).toEqual(["🟢 a", "↻ Refresh", "✖️ Cancel"]);
+    });
+
+    it("removes ended spawns' folders on /spawn clean, asking first for a dirty one", async () => {
+      await restartWith();
+      const bridge = await SwitchboardConnection.connect(socketPath);
+      connections.push(bridge);
+      await bridge.request({ type: "register", sessionId: "a", label: "a" });
+      await bridge.request({ type: "attach", sessionId: "a", identity: { name: "a" } });
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      const controls: unknown[] = [];
+      let folders = [
+        { name: "done", folder: "/w/spawns/done", state: "clean", label: "worktree on feat/1" },
+        { name: "wip", folder: "/w/spawns/wip", state: "dirty" },
+        { name: "busy", folder: "/w/spawns/busy", state: "empty", inUse: "other (b)" },
+      ];
+      link.onEvent((event) => {
+        if (event.type === "spawn-query" && event.query.what === "leftovers") {
+          void link.request({
+            type: "spawn-query-answer",
+            sessionId: "a",
+            request: event.request,
+            answer: { folders },
+          });
+        } else if (event.type === "spawn-control") {
+          controls.push(event.control);
+          folders = folders.filter((entry) => entry.name !== event.control.name);
+          void link.request({
+            type: "spawn-query-answer",
+            sessionId: "a",
+            request: event.request,
+            answer: { ok: true },
+          });
+        }
+      });
+      const command = (text: string): TgMessage => ({
+        ...dm(OWNER, text),
+        entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+      });
+      // An older runner can't: it says so.
+      await link.request({ type: "runner", sessionId: "a", name: "a", spawnProtocol: 5 });
+      const lastForm = () =>
+        telegram.apiCalls.filter((call) => call.method === "editMessageText").at(-1)?.params;
+      const formButtons = () =>
+        (
+          (
+            lastForm()?.reply_markup as {
+              inline_keyboard?: { text: string; callback_data: string }[][];
+            }
+          )?.inline_keyboard ?? []
+        ).flat();
+      await telegram.receive(command("/spawn clean"));
+      await vi.waitFor(() => expect(String(lastForm()?.text)).toContain("too old to clean up"));
+      await link.request({ type: "runner", sessionId: "a", name: "a", spawnProtocol: 6 });
+
+      await telegram.receive(command("/spawn clean"));
+      await vi.waitFor(() => expect(String(lastForm()?.text)).toContain("done: clean"));
+      expect(formButtons().map((button) => button.text)).toEqual([
+        "✨ done",
+        "⚠️ wip",
+        "🔒 busy",
+        "🧹 Remove the clean ones",
+        "✖️ Cancel",
+      ]);
+      let presses = 0;
+      const press = async (text: string): Promise<void> => {
+        const before = telegram.apiCalls.length;
+        const data = formButtons().find((button) => button.text === text)?.callback_data;
+        expect(data, `no button ${text}`).toBeDefined();
+        await telegram.press({
+          id: `cb-${presses++}`,
+          from: { id: OWNER, first_name: "owner" },
+          message: { message_id: Number(lastForm()?.message_id), chat: { id: OWNER } },
+          data: data ?? "",
+        });
+        await vi.waitFor(() => expect(telegram.apiCalls.length).toBeGreaterThan(before));
+      };
+      // A dirty one asks first, and goes with the owner's yes.
+      await press("⚠️ wip");
+      await vi.waitFor(() => expect(String(lastForm()?.text)).toMatch(/^🧹 Remove wip's folder\?/));
+      expect(controls).toEqual([]);
+      await press("🗑 Yes, remove it");
+      await vi.waitFor(() =>
+        expect(controls).toEqual([
+          { name: "wip", action: "clean", folder: "/w/spawns/wip", force: true },
+        ]),
+      );
+      await vi.waitFor(() => expect(String(lastForm()?.text)).toContain("is removed"));
+      // The clean ones go at once, without asking.
+      await press("🧹 Remove the clean ones");
+      await vi.waitFor(() =>
+        expect(controls.at(-1)).toEqual({
+          name: "done",
+          action: "clean",
+          folder: "/w/spawns/done",
+        }),
+      );
+      await vi.waitFor(() => expect(String(lastForm()?.text)).toContain("🗑 Removed: done."));
+      expect(formButtons().map((button) => button.text)).toEqual([
+        "🔒 busy",
+        "🧹 Remove the clean ones",
+        "✖️ Cancel",
+      ]);
+      expect(controls).toHaveLength(2);
     });
 
     it("shows and changes a session's roles on the owner's /role in its topic (roles)", async () => {

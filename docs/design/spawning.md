@@ -9,7 +9,7 @@ In a session's own topic, `/clear`, `/restart_session` and `/model` are built, w
 and starting a session's claude inside the runner ([session control](headless-runner.md#session-control));
 the owner's `/sessions` dialogue ([The owner's control](#the-owners-control)) is built in place
 of `/spawns` and `/spawn end`; the fair share of the streaming budget is built
-([Streaming](#streaming)); `/spawn clean` is designed, not built
+([Streaming](#streaming)), and so is `/spawn clean` ([Cleanup](#cleanup)); every step is built
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 here are the owner's, from the comments on #266. Builds on [the runner](headless-runner.md),
 [Roles](roles.md) and [Extensions](extensions.md). The **runner**, **runner config**, **bot
@@ -150,8 +150,32 @@ core keeps no Git: without a provider that claims it, a folder is removed only w
 Each offers a reply keyboard, so nothing needs typing.
 
 **As built:** the list and End are the owner's `/sessions` dialogue instead
-([The owner's control](#the-owners-control)); `/spawn end` points there. Removing folders
-(`/spawn clean`) is a later step: an ended spawn's folder stays.
+([The owner's control](#the-owners-control)); `/spawn end` points there. `/spawn clean` is a form
+on the switchboard's form engine (`src/switchboard/clean-form.ts`, in the style of `/sessions`, its
+buttons inline as the other forms' are, rather than a reply keyboard):
+
+- **What it removes.** "Stopped" in the list above is the ended spawn of the as-built model (a
+  stopped spawn is kept to start again, so its folder is never touched). When the owner ends a spawn,
+  or a transient spawn's folder is kept at a restart (or its removal fails), the runner keeps the
+  folder as a **leftover** in its state file (`leftovers`: name, folder, the provider's
+  `{extension, kept}` and label, when it ended), but only a folder it or its provider made
+  (`created`): the runner's own folder, a named path and an existing worktree are never removed.
+  Spawns ended before this left no leftover.
+- **The protocol**, spawn protocol 6 (a runner that declares less is told to be too old):
+  `spawn-query` `{what: "leftovers"}` answers `{folders: [{name, folder, label?, state, why?,
+  inUse?, at?}]}`, `state` being the provider's or the core's (as at a restart: an extension's
+  folder by its provider, a root folder by a provider that claims it, else `empty`, `missing` or
+  `bare`) or `unknown` (its extension is off: only it can tell and remove the folder); `inUse` names
+  a session that runs in the folder or inside it, of this runner (a stopped spawn's too) or another
+  of its group. `spawn-control` `{name, action: "clean", folder, force?}` removes it, waiting as
+  long as a `resolve` (Git runs).
+- **Asking first.** An empty, clean or missing folder goes at the owner's press, and the form's
+  action removes all of them; a dirty or bare one opens a confirmation, and its yes sends `force`.
+  The runner judges the folder again before removing it and refuses a dirty or bare one without
+  `force`, one in use and an unknown one. A provider removes what it prepared (`remove`: the GitHub
+  part's `git worktree remove`, never forced, so Git keeps a worktree with uncommitted changes and
+  the owner is told why; its branch goes only when merged); the core removes a root folder it made.
+  A leftover is forgotten once its folder is gone.
 
 ## Clearing a session
 
@@ -203,8 +227,8 @@ exchange, behind spawn protocol 5 (a runner that declares less is told to be too
     Start on a recorded spawn that couldn't start tries to start it again. A spawn's model is kept
     in its record.
   - End is for spawns only: the runner drops the spawn's record (persistent or transient), ends its
-    claude at once, removes its state file once it stopped, and keeps its folder (cleaning folders
-    up is a separate step). It answers with the spawn's id (`ended`), and the switchboard drops
+    claude at once, removes its state file once it stopped, and keeps its folder (a leftover for
+    `/spawn clean` when the runner made it; [Cleanup](#cleanup)). It answers with the spawn's id (`ended`), and the switchboard drops
     whom the spawn was for (`spawn_work`) and closes the spawn's topic.
 
 ## Streaming

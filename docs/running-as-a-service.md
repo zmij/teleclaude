@@ -426,11 +426,25 @@ Pick one for its panel:
   restarts, until you start it; its topic stays open. The runner's own session can be stopped too:
   the runner keeps running its spawns.
 - **End** (spawns only, after asking): the spawn's claude stops, its record goes, persistent or
-  transient, and its topic is closed. Its folder stays.
+  transient, and its topic is closed. Its folder stays, for `/spawn clean`.
 - **Topic:** a link to its topic.
 
 A runner older than the dialogue is listed as too old: update it. `/spawn end <name>` and the like
 point here.
+
+#### Cleaning up spawns' folders
+
+An ended spawn's folder stays, and so does a transient spawn's that held work when the runner
+restarted. `/spawn clean` lists them, for each runner, with how each stands: empty or clean (✨),
+gone already (⚪), with uncommitted, unpushed or stashed work (⚠️), or not under version control, so
+nothing tells whether it holds work (❔). A clean one goes at a press, and **Remove the clean ones**
+removes them all; a dirty or bare one asks first. Only folders the runner made (a new folder under
+the root, or a worktree its GitHub extension made) are listed: the runner's own folder, a path you
+named and an existing worktree are never removed. A folder a session runs in is locked, as is a
+worktree whose extension is off on the runner. A worktree goes as its extension removes it
+(`git worktree remove`, never forced: Git keeps one with uncommitted changes, and says so), and its
+branch only when it is merged. Spawns ended before this version left no record, so they are not
+listed.
 
 #### Models for spawned sessions
 
