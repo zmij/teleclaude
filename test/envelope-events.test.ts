@@ -6,6 +6,7 @@ import {
   commandRequestEvent,
   type EventAttribution,
   type EventTools,
+  fanOutClaimEvent,
   frontDeskEvent,
   githubBacklogEvent,
   githubEvent,
@@ -53,6 +54,7 @@ const TOOLS: EventTools = {
   sessionSend: "mcp__teleclaude__session_send",
   connect: "mcp__teleclaude__connect",
   access: "mcp__teleclaude__access",
+  claim: "mcp__teleclaude__claim",
 };
 
 /** What a person could type to try to break out of the envelope or pose as guidance. */
@@ -653,6 +655,35 @@ describe("every kind on the common path", () => {
     }
     expect(parts(renderEnvelope(vote)).attributes).toMatch(/access="none"/);
     expect((vote.payload.voter as Record<string, unknown>).no_access).toBe(true);
+  });
+});
+
+describe("fan-out-claim (docs/design/fan-out.md, the one policy)", () => {
+  it("tells the other holders who claimed it, and everyone when a claim expired", () => {
+    const claimed = parts(
+      renderEnvelope(
+        fanOutClaimEvent(
+          "tcldbot",
+          { target: "fo-0123456789ab", role: "triager", state: "claimed", by: "alpha" },
+          TOOLS,
+        ),
+      ),
+    );
+    expect(claimed.attributes).toContain(' fan_out="fo-0123456789ab"');
+    expect(claimed.attributes).toContain(' state="claimed"');
+    expect(claimed.comment).toMatch(/Stay silent/);
+    expect(JSON.parse(claimed.json)).toEqual({ target: "fo-0123456789ab", by: "alpha" });
+    const mine = parts(
+      renderEnvelope(
+        fanOutClaimEvent(
+          "tcldbot",
+          { target: "mc-0123456789ab", role: "triager", state: "expired", by: "alpha", mine: true },
+          TOOLS,
+        ),
+      ),
+    );
+    expect(mine.attributes).toContain(' multicast="mc-0123456789ab"');
+    expect(mine.comment).toMatch(/Your claim on it expired/);
   });
 });
 

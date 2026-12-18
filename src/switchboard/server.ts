@@ -42,6 +42,7 @@ import {
   type BotsOutcome,
   type ButtonsOption,
   type ChatRef,
+  type ClaimResult,
   type CommandClash,
   type ContactsKind,
   type ContactsResult,
@@ -223,6 +224,7 @@ import { attributionLine, withAttributionPlain } from "./attribution.js";
 import type { BudgetAlertKeeper } from "./bot-settings-store.js";
 import { type BudgetAlert, BudgetAlerts } from "./budget-alerts.js";
 import { type BusyLink, othersBusy } from "./busy-folders.js";
+import { Claim, type ClaimRecipient } from "./claims.js";
 import { answerText, Collection, type CollectRecipient } from "./collect.js";
 import {
   type FanOutCandidate,
@@ -1448,6 +1450,17 @@ interface ChatCollection {
   at: number;
 }
 
+/**
+ * A claim between a `one` role's holders (docs/design/fan-out.md, Response
+ * policies), by the fan-out's or multicast's id, with the timer that
+ * releases it when the owner set an expiry.
+ */
+interface KeptClaim {
+  claim: Claim;
+  timer?: NodeJS.Timeout | undefined;
+  at: number;
+}
+
 /** A collection of a multicast's answers, for its sender. */
 interface MulticastCollection {
   collection: Collection;
@@ -1783,6 +1796,11 @@ export class SwitchboardServer {
   readonly #collections = new Map<string, ChatCollection>();
   /** By multicast id: the answers sent to the multicast's sender as one message. */
   readonly #multicastCollections = new Map<string, MulticastCollection>();
+  /**
+   * The `one` response policy's claims, by fan-out or multicast id, in memory
+   * as the collections are: a switchboard restart ends them.
+   */
+  readonly #claims = new Map<string, KeptClaim>();
   /** The guidance last sent to each attached session (#255), as JSON. */
   readonly #sentGuidance = new Map<string, string>();
   /** Looks for edited role instruction files (#255). */
@@ -2087,6 +2105,10 @@ export class SwitchboardServer {
     for (const collecting of this.#multicastCollections.values()) {
       clearTimeout(collecting.timer);
       collecting.timer = undefined;
+    }
+    for (const kept of this.#claims.values()) {
+      clearTimeout(kept.timer);
+      kept.timer = undefined;
     }
     // No renames while shutting down: the runners' connections drop with the switchboard.
     this.#closing = true;
@@ -2423,15 +2445,25 @@ export class SwitchboardServer {
         prefix.target.roles[0] !== GENERIC_ROLE
           ? prefix.target.roles[0]
           : undefined;
-      // Its response policy applies: under collect, the answers come as one reply.
+      // Its response policy applies: under collect, the answers come as one
+      // reply; under one, a holder claims it and answers alone.
       const collect = named !== undefined && this.#collects(named);
+      const one = named !== undefined && this.#answersOne(named);
       const delivery: FanOutDelivery = {
         id,
         label: prefix.label,
         recipients: result.recipients.map((recipient) => recipient.name),
         skipped: result.skipped.map(skipText),
         ...(collect && { response: "collect" as const }),
+        ...(one && named !== undefined && this.#oneDelivery(named)),
       };
+      if (one && named !== undefined) {
+        this.#startClaim(
+          id,
+          named,
+          result.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
+        );
+      }
       if (collect && named !== undefined) {
         this.#startChatCollection(
           id,
@@ -2502,7 +2534,9 @@ export class SwitchboardServer {
       const copy =
         sessions.length > 1 && decision.role !== undefined && this.#collects(decision.role)
           ? this.#collectAll(routed, decision.role, sessions)
-          : routed;
+          : sessions.length > 1 && decision.role !== undefined && this.#answersOne(decision.role)
+            ? this.#claimAll(routed, decision.role, sessions)
+            : routed;
       for (const session of sessions) {
         this.#write(this.#connectionFor(session, copy), {
           type: "event",
@@ -9339,6 +9373,12 @@ export class SwitchboardServer {
             );
             return;
           }
+          // Under the one policy only the holder of the claim answers.
+          const refusal = this.#claimRefusal(fanOutId, sessionId);
+          if (refusal !== undefined) {
+            this.#respond(connection, id, "send-failed", refusal);
+            return;
+          }
         }
         const toOrigin =
           fanOut !== undefined &&
@@ -9466,6 +9506,9 @@ export class SwitchboardServer {
               sessionId,
               sent.messageIds.map((messageId) => createdKey(chatId, messageId)),
             );
+          }
+          if (fanOut !== undefined) {
+            this.#claimAnswered(fanOut.id, sessionId);
           }
           this.#write(connection, { type: "response", id, ok: true, sent });
         } catch (error) {
@@ -9672,6 +9715,14 @@ export class SwitchboardServer {
         } catch (error) {
           this.#respond(connection, id, "guard-failed", error as Error);
         }
+        return;
+      }
+      case "claim": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can claim");
+          return;
+        }
+        this.#claimRequest(connection, request);
         return;
       }
       case "all-watch": {
@@ -9931,6 +9982,12 @@ export class SwitchboardServer {
             );
             return;
           }
+          // Under the one policy only the holder of the claim answers.
+          const refusal = this.#claimRefusal(request.fanOut, sessionId);
+          if (refusal !== undefined) {
+            this.#respond(connection, id, "send-failed", refusal);
+            return;
+          }
         }
         const toOrigin =
           fanOut !== undefined &&
@@ -10090,6 +10147,9 @@ export class SwitchboardServer {
         ) {
           // The runner's question or permission request: its presses come back here.
           this.#noteRunnerButtons(chatId, sent.messageIds, connection);
+        }
+        if (fanOut !== undefined) {
+          this.#claimAnswered(fanOut.id, sessionId);
         }
         this.#write(connection, { type: "response", id, ok: true, sent });
         return;
@@ -11961,6 +12021,20 @@ export class SwitchboardServer {
     // the sender gets one combined answer. Those it is held for count as
     // skipped (an answer of theirs still counts while the others are awaited).
     const collect = role !== undefined && this.#collects(role) && chosen.recipients.length > 0;
+    // Under the one policy its holders claim it, and the holder of the claim
+    // answers (those it is held for may claim it when it reaches them).
+    const one = role !== undefined && this.#answersOne(role);
+    if (one && role !== undefined) {
+      this.#startClaim(multicastId, role, [
+        ...chosen.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
+        ...heldFor.map((held) => ({
+          sessionId: held.candidate.sessionId,
+          identity: held.identity,
+          name: held.candidate.name,
+        })),
+      ]);
+      result.line += ` The ${role} role answers with one holder: the one that claims it answers you.`;
+    }
     const sentAt = Date.now();
     // When the answers are due: the sender's deadline, or five minutes for a
     // collected multicast (then its collection is finished).
@@ -12012,6 +12086,7 @@ export class SwitchboardServer {
         ...(result.held !== undefined && { held: result.held }),
         skipped: result.skipped,
         ...(collect && { response: "collect" as const }),
+        ...(one && role !== undefined && this.#oneDelivery(role)),
       },
       ...(role !== undefined && recipient.roles.includes(role) && { role }),
       ...(deadline !== undefined && { deadline }),
@@ -12072,6 +12147,12 @@ export class SwitchboardServer {
     const self = this.#identities.get(sessionId)?.id;
     if (!record.recipients.has(sessionId) && (self === undefined || !record.recipients.has(self))) {
       fail(`multicast ${replyTo} was not sent to this session`);
+      return;
+    }
+    // Under the one policy only the holder of the claim answers.
+    const refusal = this.#claimRefusal(replyTo, sessionId);
+    if (refusal !== undefined) {
+      fail(refusal);
       return;
     }
     // An answer to the multicast's sender answers what that sender sent this session too.
@@ -12141,7 +12222,7 @@ export class SwitchboardServer {
       answers: true,
       ...(late && { late: true }),
     };
-    this.#deliverToPeer(
+    const outcome = this.#deliverToPeer(
       connection,
       id,
       {
@@ -12154,11 +12235,184 @@ export class SwitchboardServer {
       fail,
       replyTo,
     );
+    if (outcome !== undefined) {
+      this.#claimAnswered(replyTo, sessionId);
+    }
   }
 
   /** Whether a role's holders' answers are collected (its `response: collect`). */
   #collects(role: string): boolean {
     return this.roleDefinition(role)?.response === "collect";
+  }
+
+  /** Whether one of a role's holders claims what reaches them all and answers (`response: one`). */
+  #answersOne(role: string): boolean {
+    return this.roleDefinition(role)?.response === "one";
+  }
+
+  /** The `one` policy as a delivery carries it: the policy, and the claim's expiry if set. */
+  #oneDelivery(role: string): { response: "one"; claimExpiry?: number } {
+    const expiry = this.roleDefinition(role)?.claimExpiry;
+    return { response: "one", ...(expiry !== undefined && { claimExpiry: expiry }) };
+  }
+
+  /** Starts a claim between a `one` role's holders on what reached them all. */
+  #startClaim(id: string, role: string, recipients: ClaimRecipient[]): void {
+    const claim = new Claim(id, role, recipients, this.roleDefinition(role)?.claimExpiry);
+    this.#keepCollection(this.#claims, id, { claim, at: Date.now() });
+    this.#log(`claims of role ${role} on ${id}: ${recipients.length} holder(s)`);
+  }
+
+  /**
+   * A message an `all` role's dispatch gives every holder, under the one
+   * policy: made a fan-out (kept like the owner's `@all`, so its answers name
+   * it), answered by the holder that claims it.
+   */
+  #claimAll(message: IncomingMessage, role: string, sessions: Registration[]): IncomingMessage {
+    const id = newFanOutId();
+    const threadId = message.chat.threadId;
+    this.#fanOuts.add({
+      id,
+      chatId: message.chat.id,
+      ...(threadId !== undefined && { threadId }),
+      ...(message.messageId !== undefined && { messageId: message.messageId }),
+      recipients: new Set(sessions.map((session) => session.sessionId)),
+    });
+    const recipients = sessions.map((session) => this.#collectRecipient(session.sessionId));
+    this.#startClaim(id, role, recipients);
+    return {
+      ...message,
+      fanOut: {
+        id,
+        label: `role:${role}`,
+        recipients: recipients.map((recipient) => recipient.name),
+        skipped: [],
+        ...this.#oneDelivery(role),
+      },
+    };
+  }
+
+  /** Tells those of a claim's recipients that are attached what became of it. */
+  #tellClaim(
+    claim: Claim,
+    state: "claimed" | "expired",
+    holder: ClaimRecipient,
+    recipients: readonly ClaimRecipient[],
+  ): void {
+    for (const recipient of recipients) {
+      const session =
+        this.#attachments.attachedSession(recipient.sessionId) ??
+        (recipient.identity === undefined
+          ? undefined
+          : this.#attachedUnder(recipient.identity, ""));
+      if (session === undefined) {
+        continue;
+      }
+      this.#write(session.connection, {
+        type: "event",
+        event: {
+          type: "fan-out-claim",
+          target: claim.id,
+          role: claim.role,
+          state,
+          by: holder.name,
+          ...(state === "expired" && recipient.sessionId === holder.sessionId && { mine: true }),
+        },
+      });
+    }
+  }
+
+  /** The `claim` request: the first holder of a `one` role to claim it answers. */
+  #claimRequest(connection: ConnectionId, request: Extract<Request, { type: "claim" }>): void {
+    const { id, sessionId, target } = request;
+    const kept = this.#claims.get(target);
+    if (kept === undefined) {
+      this.#respond(
+        connection,
+        id,
+        "claim-failed",
+        this.#fanOuts.get(target) !== undefined || this.#multicasts.get(target) !== undefined
+          ? `${target} is not answered by one holder (its role's response is not one): answer it as its message says`
+          : `no claim on ${target} is known (a switchboard restart forgets them)`,
+      );
+      return;
+    }
+    const { claim } = kept;
+    const identity = this.#identities.get(sessionId)?.id;
+    const outcome = claim.claim(
+      { sessionId, ...(identity !== undefined && { identity }) },
+      Date.now(),
+    );
+    if (outcome.status === "not-a-recipient") {
+      this.#respond(connection, id, "claim-failed", `${target} was not sent to this session`);
+      return;
+    }
+    const holder = claim.holder;
+    if (outcome.status === "claimed" && !outcome.already && holder !== undefined) {
+      this.#log(`${target} claimed by ${holder.name}`);
+      this.#tellClaim(claim, "claimed", holder, claim.others(holder));
+      this.#armClaim(kept);
+    }
+    const result: ClaimResult = {
+      target,
+      role: claim.role,
+      status: outcome.status,
+      ...(outcome.status === "taken" && { by: outcome.by }),
+      ...(outcome.status === "claimed" && outcome.already && { already: true }),
+      answered: outcome.answered,
+      ...(outcome.expiresAt !== undefined && { expiresAt: outcome.expiresAt }),
+    };
+    this.#write(connection, { type: "response", id, ok: true, claim: result });
+  }
+
+  /** Releases a claim at its expiry, unless its holder answered by then. */
+  #armClaim(kept: KeptClaim): void {
+    clearTimeout(kept.timer);
+    kept.timer = undefined;
+    const expiresAt = kept.claim.expiresAt;
+    if (expiresAt === undefined) {
+      return;
+    }
+    kept.timer = setTimeout(
+      () => {
+        kept.timer = undefined;
+        const holder = kept.claim.expire(Date.now());
+        if (holder !== undefined) {
+          this.#log(`the claim of ${holder.name} on ${kept.claim.id} expired unanswered`);
+          this.#tellClaim(kept.claim, "expired", holder, [holder, ...kept.claim.others(holder)]);
+        }
+      },
+      Math.max(0, expiresAt - Date.now()),
+    );
+    kept.timer.unref?.();
+  }
+
+  /**
+   * Why a session may not answer what it got under the `one` policy (only the
+   * holder of the claim answers); undefined: it may, or there is no claim on it.
+   */
+  #claimRefusal(target: string, sessionId: string): string | undefined {
+    const kept = this.#claims.get(target);
+    if (kept === undefined) {
+      return undefined;
+    }
+    const identity = this.#identities.get(sessionId)?.id;
+    const check = kept.claim.check({ sessionId, ...(identity !== undefined && { identity }) });
+    return check.ok ? undefined : check.reason;
+  }
+
+  /** The holder of a claim answered: the claim stands, and is never released. */
+  #claimAnswered(target: string, sessionId: string): void {
+    const kept = this.#claims.get(target);
+    if (kept === undefined) {
+      return;
+    }
+    const identity = this.#identities.get(sessionId)?.id;
+    kept.claim.answer({ sessionId, ...(identity !== undefined && { identity }) });
+    if (kept.claim.answered) {
+      clearTimeout(kept.timer);
+      kept.timer = undefined;
+    }
   }
 
   /** An attached session as a collection waits on it: its session, identity and name. */

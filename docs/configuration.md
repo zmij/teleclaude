@@ -224,7 +224,11 @@ telegram:
           - { role: designer, people: [owner], triggered-by: [github-webhook] } # the owner, and GitHub webhook deliveries (triggers only when listed)
       critic:
         dispatch: all
-        response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers) or collect (one combined reply); default each
+        response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers), collect (one combined reply) or one (the holder that claims it answers); default each
+      oncall:
+        dispatch: all
+        response: one
+        claim-expiry: 10m # response: one only, optional: a claim not answered in this time (90s, 10m, 1h) is released for another holder; unset: it holds until its holder answers
       reviewer:
         dispatch: pick
         pick: # dispatch: pick only: where the holder is chosen: deterministic (a program you write) or triage (a model: instructions, and model, as a triage route)
@@ -255,8 +259,11 @@ dispatch gives every holder, your `@all:<role>` naming it alone, and a multicast
 and posts one combined reply where the message came from (for a multicast, the sender gets one
 message, by the multicast's deadline: five minutes unless its sender gives one), each answer
 under its session's name, with a last line counting who answered
-([Routing: collected answers](routing.md#collected-answers)). `one` (one holder answers, by a
-claim) is designed, not built: it is refused.
+([Routing: collected answers](routing.md#collected-answers)). `one`: the holders coordinate
+through a claim, and only the holder that claims it first answers; the others are told who
+claimed it, and their answers are refused. `claim-expiry:` (`90s`, `10m`, `1h`; `one` only) releases
+a claim whose holder has not answered in that time, for another holder to claim; unset, a claim
+holds until its holder answers ([Routing: one holder answers](routing.md#one-holder-answers)).
 
 `require:` and `prefer:` say what a role's holders must, or should, have: conditions on their
 [facts](routing.md#session-facts) and capabilities, `key=value` with `key` one of `os`, `arch`,
