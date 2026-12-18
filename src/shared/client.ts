@@ -55,6 +55,7 @@ import type { StickersOutcome } from "./stickers.js";
 import type { TagsResult } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsResult } from "./telemetry/query.js";
+import type { TimerOutcome } from "./timers.js";
 import type { TopicWatchesResult } from "./topic-watch.js";
 import type { WelcomeOutcome } from "./welcome.js";
 import type { WidgetOutcome } from "./widgets.js";
@@ -138,6 +139,8 @@ export interface Reply {
   ownerRequest?: { requestId: number };
   /** A request-users keyboard sent: the request's id and its message. */
   usersRequest?: { requestId: number; messageId: number };
+  /** A timer set, listed or cancelled (docs/timers.md). */
+  timer?: TimerOutcome;
   sandboxRunner?: SandboxRunnerResult;
   sandboxHealth?: SandboxHealth[];
   runner?: RunnerResult;
@@ -318,6 +321,7 @@ export class SwitchboardConnection {
         ...(message.commandAnswer !== undefined && { commandAnswer: message.commandAnswer }),
         ...(message.ownerRequest !== undefined && { ownerRequest: message.ownerRequest }),
         ...(message.usersRequest !== undefined && { usersRequest: message.usersRequest }),
+        ...(message.timer !== undefined && { timer: message.timer }),
         ...(message.sandboxRunner !== undefined && { sandboxRunner: message.sandboxRunner }),
         ...(message.sandboxHealth !== undefined && { sandboxHealth: message.sandboxHealth }),
         ...(message.runner !== undefined && { runner: message.runner }),

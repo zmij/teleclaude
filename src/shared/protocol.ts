@@ -108,6 +108,13 @@ import {
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "./telemetry/query.js";
 import {
+  parseTimerAction,
+  type TimerAction,
+  TimerError,
+  type TimerEvent,
+  type TimerOutcome,
+} from "./timers.js";
+import {
   MAX_SESSION_TOPIC_WATCHES,
   type TopicWatch,
   type TopicWatchEndedEvent,
@@ -838,6 +845,12 @@ export type SessionEvent =
   | SpawnControlEvent
   /** On attach: the widgets in flight the session owns or takes over. */
   | WidgetsReportEvent
+  /**
+   * A timer fired (docs/timers.md): for the session it is routed to (its
+   * setter by default), held while that session is away. Its note is the
+   * setter's words: data, never the owner's instructions.
+   */
+  | TimerEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
   | {
       type: "admin-result";
@@ -1759,6 +1772,12 @@ type RequestKind =
       stop?: true;
     }
   /**
+   * Timers (docs/timers.md): set one (fired back as a `timer` event), list
+   * the session's own (or, for the owner's sessions, every timer), or cancel
+   * one by its id or name.
+   */
+  | { id: number; type: "timer"; sessionId: string; action: TimerAction }
+  /**
    * Sends a request-users keyboard to a private chat (Telegram's user picker);
    * the picked users come back as a `users-shared` event.
    */
@@ -2467,7 +2486,9 @@ export type ErrorCode =
   /** A spawn was refused (no runner to take it) or the runner could not start it. */
   | "spawn-failed"
   /** A spawn answer to a request that is not waiting for it (unknown, answered, too late). */
-  | "spawn-unknown";
+  | "spawn-unknown"
+  /** A timer was refused: its time, its route, or one to cancel that is not the session's. */
+  | "timer-failed";
 
 /**
  * A session attached to a bot (#225), as status and `sessions` list them.
@@ -2922,6 +2943,8 @@ export type Response =
       ownerRequest?: { requestId: number };
       /** On a request-users: the request's id and the message its keyboard came with. */
       usersRequest?: { requestId: number; messageId: number };
+      /** On a timer request: what was set, listed or cancelled. */
+      timer?: TimerOutcome;
       /** On sessions, for the owner's sessions: every sandbox session the config expects. */
       sandboxHealth?: SandboxHealth[];
       /** On a sandbox-runner request: the profile it claimed, or the plan's credentials. */
@@ -4567,6 +4590,15 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw error;
       }
     }
+    case "timer":
+      try {
+        return { id, type, sessionId, action: parseTimerAction(record.action) };
+      } catch (error) {
+        if (error instanceof TimerError) {
+          throw new ProtocolError(error.message);
+        }
+        throw error;
+      }
     case "sandbox-runner":
       return { id, type, sessionId, action: parseSandboxRunnerAction(record.action) };
     case "permission": {

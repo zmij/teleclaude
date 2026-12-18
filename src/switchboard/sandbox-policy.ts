@@ -7,6 +7,7 @@ import {
   sandboxRepos,
   sandboxRoles,
 } from "../shared/sandboxes.js";
+import { routeAsSendTarget } from "../shared/timers.js";
 
 /**
  * What a sandbox link may ask (docs/design/sandboxes.md, "What a sandbox
@@ -233,6 +234,21 @@ const RULES: { [K in Request["type"]]: Rule } = {
       return { ok: true, request };
     }
     const why = context.sendTarget(request.to);
+    return why === undefined ? { ok: true, request } : no(why);
+  },
+  // Timers: its own only; routed only to whom it may send (checked again when one fires).
+  timer: (request: Request & { type: "timer" }, context) => {
+    const action = request.action;
+    if (action.kind === "list" && action.all === true) {
+      return no("a sandbox session lists only its own timers");
+    }
+    if (action.kind !== "set" || action.spec.route === undefined) {
+      return { ok: true, request };
+    }
+    if (action.spec.route.kind === "self") {
+      return { ok: true, request };
+    }
+    const why = context.sendTarget(routeAsSendTarget(action.spec.route));
     return why === undefined ? { ok: true, request } : no(why);
   },
   // Chats: posting.

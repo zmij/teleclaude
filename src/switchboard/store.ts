@@ -82,6 +82,7 @@ import {
   StickerStashStore,
 } from "./sticker-store.js";
 import { BASELINE_SCHEMA, BASELINE_VERSION } from "./store-baseline.js";
+import { TIMERS_SCHEMA, TimerStore } from "./timer-store.js";
 import { WATCH_DROPPED_SCHEMA, WATCH_SCHEMA, WatchStore } from "./watch-store.js";
 
 /** The id of the message a message really replies to, for the store: none for an ephemeral target or a forum topic's first message. */
@@ -114,7 +115,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 61;
+const SCHEMA_VERSION = 62;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -763,6 +764,8 @@ export class MessageStore {
   readonly stickers: StickerSetStore;
   /** When each scheduled job last ran (docs/jobs.md). */
   readonly jobs: JobStore;
+  /** The timers sessions set (docs/timers.md). */
+  readonly timers: TimerStore;
   readonly stickerStash: StickerStashStore;
   /** The owner's fan-outs (`@all`): where their answers go. */
   readonly fanOuts: FanOutStore;
@@ -802,6 +805,7 @@ export class MessageStore {
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
     this.jobs = new JobStore(db);
+    this.timers = new TimerStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
     this.settings = new BotSettingsStore(db);
@@ -924,6 +928,10 @@ export class MessageStore {
     if (version < 61) {
       // 60 → 61: when each scheduled job last ran (job-store.ts).
       db.exec(JOB_RUNS_SCHEMA);
+    }
+    if (version < 62) {
+      // 61 → 62: the timers sessions set (timer-store.ts).
+      db.exec(TIMERS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

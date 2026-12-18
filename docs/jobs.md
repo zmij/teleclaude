@@ -82,7 +82,8 @@ dialogues or ephemeral messages. It can't push to a model yet, nor restart the s
   (`jobs.loaded`, and `job.scheduled` for each, with its schedule, time zone, chat and the next
   minute it is due), and has each run: `job.started`, then `job.finished` or `job.failed` with
   its duration, or `job.skipped` when its last run still goes or this minute's run had started
-  before a restart. The `logs` tool shows them; they never carry what the program sends.
+  before a restart. The `logs` tool shows them; they never carry what the program sends. The same
+  clock fires the [timers](timers.md) sessions set: their records (`timer.*`) are here too.
 
 ## Example: a random sticker every hour
 

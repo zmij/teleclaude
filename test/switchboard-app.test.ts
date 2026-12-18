@@ -1408,6 +1408,7 @@ describe("switchboard with Telegram, store and sessions", () => {
           "settings",
           "reload_config",
           "restart_switchboard",
+          "timers",
         ],
       },
     ]);
@@ -1733,8 +1734,8 @@ describe("switchboard with Telegram, store and sessions", () => {
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
     expect(ownerMenu().slice(-7)).toEqual([
-      "reload_config",
       "restart_switchboard",
+      "timers",
       "reload_plugins",
       "reload_skills",
       "model",
@@ -10324,6 +10325,62 @@ lines.on("line", async (line) => {
         /owner-id must be a number/,
       );
       expect(seen.sdk?.config).toEqual({ level: 1 });
+    });
+  });
+
+  describe("/timers", () => {
+    const command = (from: number, text: string): TgMessage => ({
+      ...dm(from, text),
+      entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+    });
+
+    it("lists every timer to the owner, and a press cancels one", async () => {
+      store.timers.put({
+        id: "tm-00000000aa",
+        setter: "session:id-quiz",
+        name: "polls",
+        due: Date.UTC(2030, 0, 1, 20, 30),
+        setAt: Date.UTC(2029, 11, 31),
+        spec: {
+          by: { kind: "session", identity: "id-quiz", name: "quiz" },
+          when: { at: Date.UTC(2030, 0, 1, 20, 30) },
+          note: "close the quiz polls",
+        },
+      });
+      await telegram.receive(command(OWNER, "/timers"));
+      await vi.waitFor(() => expect(telegram.sent.at(-1)?.text).toContain("Timers (1):"));
+      const list = telegram.sent.at(-1);
+      expect(list?.text).toContain("polls (tm-00000000aa): at 2030-01-01T20:30:00Z, set by quiz");
+      expect(list?.text).toContain("close the quiz polls");
+      const messageId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+      const button = telegram.keyboards.get(messageId)?.inline_keyboard.flat()[0];
+      expect(button).toMatchObject({ text: "Cancel polls", callback_data: "tm:tm-00000000aa" });
+
+      // Only the owner's press counts.
+      await telegram.press({
+        id: "cb-stranger",
+        from: { id: STRANGER, first_name: "s" },
+        message: { message_id: messageId, chat: { id: OWNER } },
+        data: "tm:tm-00000000aa",
+      });
+      expect(store.timers.count()).toBe(1);
+      await telegram.press({
+        id: "cb-owner",
+        from: { id: OWNER, first_name: "owner" },
+        message: { message_id: messageId, chat: { id: OWNER } },
+        data: "tm:tm-00000000aa",
+      });
+      await vi.waitFor(() => expect(store.timers.count()).toBe(0));
+      expect(telegram.answered.at(-1)).toEqual({ id: "cb-owner", text: "Cancelled polls." });
+      const edit = telegram.apiCalls.find((call) => call.method === "editMessageText");
+      expect(edit?.params).toMatchObject({ text: "No timers on this bot." });
+    });
+
+    it("takes no arguments", async () => {
+      await telegram.receive(command(OWNER, "/timers all"));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)?.text).toContain("/timers takes no arguments"),
+      );
     });
   });
 

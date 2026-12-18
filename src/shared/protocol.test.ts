@@ -1162,6 +1162,40 @@ describe("request-users", () => {
   });
 });
 
+describe("timer", () => {
+  it("accepts set, list and cancel", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "timer",
+        sessionId: "s",
+        action: { kind: "set", spec: { in: "30m", note: "close the polls", route: "role:coder" } },
+      }),
+    ).toEqual({
+      id: 1,
+      type: "timer",
+      sessionId: "s",
+      action: {
+        kind: "set",
+        spec: { in: "30m", note: "close the polls", route: { kind: "role", role: "coder" } },
+      },
+    });
+    expect(
+      parseRequest({ id: 2, type: "timer", sessionId: "s", action: { kind: "list", all: true } }),
+    ).toEqual({ id: 2, type: "timer", sessionId: "s", action: { kind: "list", all: true } });
+  });
+
+  it("refuses a timer it can't read, and fields it doesn't know", () => {
+    const base = { id: 1, type: "timer", sessionId: "s" };
+    expect(() => parseRequest({ ...base, action: { kind: "set", spec: {} } })).toThrow(/say when/);
+    expect(() =>
+      parseRequest({ ...base, action: { kind: "set", spec: { in: "5m", action: {} } } }),
+    ).toThrow(/no field "action"/);
+    expect(() => parseRequest({ ...base, action: { kind: "cancel" } })).toThrow(ProtocolError);
+    expect(() => parseRequest(base)).toThrow(ProtocolError);
+  });
+});
+
 describe("chat actions", () => {
   it("accepts one of Telegram's chat actions, with a duration, or stop", () => {
     expect(

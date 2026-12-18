@@ -81,6 +81,7 @@ import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/
 import { Logger } from "../shared/telemetry/logger.js";
 import { queryLogs } from "../shared/telemetry/query.js";
 import type { Span } from "../shared/telemetry/traces.js";
+import { describeTimer } from "../shared/timers.js";
 import { findTopicWatch, type TopicWatchSessionEvent } from "../shared/topic-watch.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import {
@@ -145,7 +146,7 @@ import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { type InlineApp, InlineService } from "./inline.js";
-import { JobClock } from "./jobs.js";
+import { JobClock, type TimerFire } from "./jobs.js";
 import { KeptBoard } from "./kept-board.js";
 import {
   applyManagedAction,
@@ -222,6 +223,8 @@ import {
   type TelegramPort,
 } from "./telegram.js";
 import { SwitchboardTelemetry } from "./telemetry.js";
+import type { TimerRecord } from "./timer-store.js";
+import { Timers, timerView } from "./timers.js";
 import { asTopicDelivery, matchTopic, TopicQueue } from "./topic-watch.js";
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
@@ -2235,6 +2238,107 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     await sessionForms.open({ chatId: message.chat.id, threadId: threadOf(message), input: {} });
   };
 
+  /** The most timers `/timers` lists (each with its button), to stay within a message. */
+  const TIMERS_LISTED = 30;
+
+  /** `/timers`' text and its Cancel buttons: every timer on the bot, the soonest first. */
+  const timersBoard = (): {
+    text: string;
+    buttons: { text: string; callback_data: string }[][];
+  } => {
+    const all = timers.list().map(timerView);
+    if (all.length === 0) {
+      return { text: "No timers on this bot.", buttons: [] };
+    }
+    const shown = all.slice(0, TIMERS_LISTED);
+    const lines = shown.map((view) => {
+      const note =
+        view.note === undefined
+          ? ""
+          : `\n   ${view.note.length > 80 ? `${view.note.slice(0, 79)}…` : view.note}`;
+      return `• ${describeTimer(view, { setter: true })}${note}`;
+    });
+    const more = all.length - shown.length;
+    return {
+      text: [
+        `Timers (${all.length}):`,
+        ...lines,
+        ...(more > 0 ? [`…and ${more} more, set later (cancel some to see them).`] : []),
+      ].join("\n"),
+      buttons: shown.map((view) => [
+        { text: `Cancel ${view.name ?? view.id}`.slice(0, 60), callback_data: `tm:${view.id}` },
+      ]),
+    };
+  };
+
+  /**
+   * `/timers`, the owner's, in their private chat (docs/timers.md): every
+   * timer on the bot, with a button to cancel each.
+   */
+  const timersCommand = async (message: TgMessage, args: string): Promise<void> => {
+    if (args.trim() !== "") {
+      await answerIn(
+        message,
+        "/timers takes no arguments: it lists every timer, each with a Cancel button.",
+      );
+      return;
+    }
+    const board = timersBoard();
+    const threadId = threadOf(message);
+    const messageIds = await telegram.send(message.chat.id, board.text, {
+      threadId,
+      ...(board.buttons.length > 0 && { replyMarkup: { inline_keyboard: board.buttons } }),
+    });
+    recordSent({
+      chatId: message.chat.id,
+      threadId,
+      messageIds,
+      text: board.text,
+      by: "switchboard",
+    });
+  };
+
+  /** A press on `/timers`' Cancel buttons (`tm:<id>`); returns whether it was one. Owner only. */
+  const onTimersPress = async (press: CallbackPress): Promise<boolean> => {
+    const match = /^tm:(tm-[0-9a-f]{10})$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer = async (text: string): Promise<void> => {
+      try {
+        await telegram.answerCallback(press.id, text);
+      } catch (error) {
+        log(`answering a timers press failed: ${(error as Error).message}`);
+      }
+    };
+    if (press.from.id !== bot.ownerId) {
+      await answer("Only the bot's owner can do this.");
+      return true;
+    }
+    const timer = timers.get(match[1] as string);
+    if (timer === undefined) {
+      await answer("That timer is gone already: it fired, or was cancelled.");
+    } else {
+      timers.cancel(timer, "the owner");
+      await answer(`Cancelled ${timer.name ?? timer.id}.`);
+    }
+    const pressed = press.message;
+    if (pressed !== undefined && pressed.message_id !== 0) {
+      const board = timersBoard();
+      try {
+        await telegram.callApi("editMessageText", {
+          chat_id: pressed.chat.id,
+          message_id: pressed.message_id,
+          text: board.text,
+          reply_markup: { inline_keyboard: board.buttons },
+        });
+      } catch (error) {
+        log(`updating the timers list failed: ${(error as Error).message}`);
+      }
+    }
+    return true;
+  };
+
   /**
    * `/settings`'s save confirmations waiting for the owner's press: the
    * button's callback (`ss:<n>:save|cancel`) names the fingerprint of the
@@ -2575,6 +2679,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       message.chat.id === bot.ownerId
     ) {
       await restartSwitchboardCommand(message);
+      return;
+    }
+    if (
+      decision.command === "timers" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await timersCommand(message, decision.args);
       return;
     }
     if (
@@ -4100,6 +4212,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             !(await onFrontDeskPress(press)) &&
             !(await onFormPress(press)) &&
             !(await onSettingsPress(press)) &&
+            !(await onTimersPress(press)) &&
             !(await keptBoard.onPress(press)) &&
             !(await permissions.onPress(press)) &&
             !(await ownerRequests.onPress(press)) &&
@@ -5974,6 +6087,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     runs: store.jobs,
     now,
     events: events.child("jobs"),
+    // Timers sessions set (docs/timers.md): the same clock fires them; the server delivers them.
+    ...(!bot.setupMode && {
+      timers: {
+        store: store.timers,
+        fire: (timer: TimerRecord, fire: TimerFire) => server.fireTimer(timer, fire),
+      },
+    }),
     tellOwner: (text) => {
       sendText(bot.ownerId, text, undefined, "switchboard").catch((error: unknown) => {
         log(`telling the owner about a job failed: ${(error as Error).message}`);
@@ -5989,7 +6109,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       });
     },
   });
-  jobClock.start();
+  // Timers sessions set, listed and cancelled (docs/timers.md); none in setup mode.
+  const timers = new Timers({
+    store: store.timers,
+    now,
+    events: events.child("jobs"),
+    changed: () => jobClock.rescheduled(),
+  });
 
   const burst: ForwardBurst = { ...FORWARD_BURST, ...deps.forwardBurst };
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -6298,6 +6424,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }),
     ...(bot.setupMode && { setupMode: setupModeReason(bot.name) }),
     sessions: store.sessions,
+    ...(!bot.setupMode && { timers }),
     statusExtras,
     health,
     messenger: {
@@ -6716,7 +6843,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: () => {
       // Scheduled jobs need no session: a switchboard that has some stays up (docs/jobs.md).
-      if (bot.setupMode || (bot.jobs?.size ?? 0) === 0) {
+      // So do kept timers (docs/timers.md).
+      if (bot.setupMode || ((bot.jobs?.size ?? 0) === 0 && timers.count() === 0)) {
         deps.onIdle();
       }
     },
@@ -6860,6 +6988,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   membership.backfill(store.groupsWithoutMembership()).catch((error: unknown) => {
     log(`learning group memberships failed: ${(error as Error).message}`);
   });
+  // Started once the server is there to deliver timers: what came due while the switchboard
+  // was down fires now, once each, marked late.
+  jobClock.start();
   // Never blocks start-up: a missing environment installs in the background.
   transcription.start().catch((error: unknown) => {
     log(`transcription: ${(error as Error).message}`);
