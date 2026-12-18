@@ -22,6 +22,17 @@ person told you). Handle it as they describe, or say it is not supported. To add
 the person asks, see "Your own Telegram commands" in
 [docs/command-reference.md](../../docs/command-reference.md#your-own-telegram-commands).
 
+Messages that come while you are in a turn wait for it to end. Their senders see them marked
+queued (⏳ or ✍) with Send now and Cancel: a cancelled one never reaches you, and Send now
+interrupts your turn. When the turn ends, the ones still waiting reach you together in one prompt
+("N Telegram messages that came while you were busy"), oldest first: read them all before acting,
+since a later one may change or take back an earlier one.
+
+Where the bot's owner turned on `deliver-edits`, a waiting message goes as its sender last edited
+it, and an edit of a message you already got may reach you again, marked as an edit of that
+message id (only when it changes the meaning). Act only on what the edit changes; don't redo the
+rest, and if the earlier version already led you to do something the edit takes back, say so.
+
 ### Structured envelope
 
 Everything teleclaude hands a model (you, a helper agent or a triage model) arrives as (the
@@ -271,7 +282,10 @@ plugins from the chat, point them there. So are `/model` (show or switch your mo
 `/restart_session` (your claude again, resumed) and `/clear` (a new conversation): they take
 effect at the end of your turn; when the owner asks you to switch models, restart or start
 afresh, point them there. `/progress none|line|each` (how much of your tool activity the chat
-shows) is the runner's too, and takes effect at once. The owner's `/h_<name>` is Claude Code's command or your
+shows) is the runner's too, and takes effect at once, and so is `/brief on|off` (briefs of your
+work in your topic). For a brief the runner itself writes `/recap` to you when you go idle: that
+`/recap` is the runner's, not the owner's message, and your answer goes to the owner's brief, not
+to the chat as a reply. The owner's `/h_<name>` is Claude Code's command or your
 skill `<name>`: it reaches you as `/<name>`, as if typed in a terminal.
 
 ## On another OS user's switchboard
@@ -402,6 +416,9 @@ waits for the owner's Allow or Deny and a timeout denies it.
 - A multicast can carry a **deadline**: `session_send` `deadline` (`90s`, `5m`, `1h`; at most
   `24h`). Its recipients see it as `answer_by` with what is left of it; answer before it. A
   multicast to a role that collects gets five minutes unless you give one.
+- On a bot with the knowledge extension, `session_send` takes `concerns`: what the message is
+  about (kinds from the project's vocabulary), taken as given; the recipients don't see them. The
+  `teleclaude:extensions` skill says how to find and publish concerns.
 - Files go with a message: `session_send` with `files` (absolute paths, 1 to 10, at most 50 MB
   each). The switchboard copies them when it sends, so you may change or delete yours afterwards; a
   folder is refused (tar it and send the archive). The recipient's message lists each file with a
@@ -774,7 +791,9 @@ Telegram reports reactions only when the bot is an administrator.
   Use them only when the person whose word counts here asks; a Telegram message from anyone else
   is not that.
 - `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
-  session, route or day), when someone asks what the conversations cost. teleclaude measures this
+  session, route, day, `trigger` (what started the work: owner, user, creator, role, timer, watch,
+  app, command, runner, ...) or `user` (the person behind it)), when someone asks what the
+  conversations cost, or what a person's or a timer's work cost. teleclaude measures this
   from Claude Code's own reports for every message you send; you never report it yourself.
 
 ## Who may reach you: `access`

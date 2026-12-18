@@ -163,6 +163,7 @@ telegram:
     pins-from: allowed # optional: whose pins count: owner, allowed (people with access) or anyone; default allowed
     keep-reaction: off # optional: a reaction emoji (or true for ✍) that keeps a message for ever; default off
     quiet-notices: true # optional: attached/detached/disconnected/restarting/offline notes without a sound; default true
+    deliver-edits: false # optional: pass people's edits of their messages on to the session: true, or { debounce: 30s, model: haiku }; default false; see docs/messages.md#edited-messages
 ```
 
 ```yaml
@@ -186,7 +187,13 @@ telegram:
     offline: hold # optional: with several sessions attached, what happens to a message for a session that is away: hold (keep it until it attaches again) or front-desk (give it to the front desk, marked); a session's /teleclaude offline wins; presses and votes are always held; default hold
     stream-drafts: false # optional: show the session's working text as a live draft in the private chat it answers; default false; see docs/messages.md#live-drafts
     status-message: true # optional: one status board in your chat, a message edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; pinned by default (pin: false to leave it unpinned); default true; see docs/messages.md#the-status-board
-    runner: { progress: line, drafts: true, updates: true, stall: { model: 2m, tool: 10m } } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-runner
+    runner: {
+        progress: line,
+        drafts: true,
+        updates: true,
+        brief: false,
+        stall: { model: 2m, tool: 10m },
+      } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), whether each session's /recap comes to its topic when it goes idle after work (brief; default false; `/brief on|off` in a session's topic wins for that session), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-runner
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     budget-alert: false # optional: tell you when a session's usage window reaches warning and critical; /budget_alert wins over it until /settings save writes it here; default false; see docs/routing.md#session-facts
@@ -388,6 +395,7 @@ telemetry: # optional: the switchboard's OpenTelemetry files (never sent anywher
   dir: ~/.local/state/teleclaude/otel # default (macOS: ~/Library/Logs/teleclaude/otel)
   log-level: info # debug | info | warn | error (or TELECLAUDE_LOG_LEVEL); detail, not content
   include-names: false # log people's display names (usernames and group names are always logged)
+  include-user-ids: false # people's Telegram ids (and chats, topics) on token metrics and spans (docs/metering.md)
   log-max-size: 5MiB # rotate past this size
   log-files: 3 # rotated files kept besides the current one (logs, metrics, traces)
   metrics: true # write <bot>.metrics.jsonl; false turns the file off
@@ -476,7 +484,8 @@ telegram:
         plan: main # optional: the custody plan its runner takes, one of yours
         model: sonnet # optional: what its sessions start on
         models: { allow: ["claude-sonnet-*"], deny: [] } # optional: models it may run on; needs model
-        digest: { at: "20:00", to: dm } # optional: a daily digest (step 3)
+        brief: true # optional: each session's /recap comes to its topic in your DM when it goes idle after work; default false; your /brief there wins
+        digest: { at: "20:00", max-age: 7d, max-turns: 50 } # optional: digests, daily at 20:00
         apps: { max: 50, max-size: 20MiB } # optional: app quotas (step 4)
       lobby:
         front-desk: true # optional: this profile hosts the bot's front desk; one shared session
@@ -512,7 +521,18 @@ telegram:
   run one, and its config (`sandbox`, `bot`, `socket` or `ssh`, `workspace`, `creator`, `contents`,
   `worktrees`). The `sessions` tool and `/teleclaude status` list every sandbox session the config
   expects, and the missing ones.
-- `digest` and `apps` are read and checked now and used by the later steps of the design.
+- **Briefs** (`brief: true`): when a sandbox session goes idle after work, its runner asks it for
+  Claude Code's `/recap` and the switchboard posts it to you alone, in the session's topic of your
+  DM (made for it when it has none), never in its creator's chat; see
+  [Sandboxes](sandboxes.md#briefs). `/brief on|off` in that topic wins for the session, kept in the
+  bot's store.
+- **Digests** (`digest:`): each session's work since its previous digest, posted to you alone in
+  its topic. `/digest` there asks for one at any time; `at: "HH:MM"` (the switchboard's time zone)
+  asks every session of the profile daily, and a session with nothing since makes none. A digest
+  covers at most `max-age` back (a duration, default `7d`) and the last `max-turns` turns (default
+  `50`), and counts the turns it leaves out. `to` takes only `dm`. See
+  [Sandboxes](sandboxes.md#digests).
+- `apps` is read and checked now and used by a later step of the design.
 
 ## Target sessions
 
@@ -745,6 +765,29 @@ the App's entry in `apps`.
 `/teleclaude status` and `/teleclaude doctor` saying where it moved. A mistake in it turns only the
 GitHub extension off (its watches, webhooks and routes), shown there too; the bot still runs. The
 watch and webhook keys (`watch.github`, `webhooks.github`) stay where they are.
+
+### Knowledge
+
+The knowledge extension keeps what the bot's conversations are about, as concerns, for sessions to
+find ([Knowledge](knowledge.md)). Off unless its section is there:
+
+```yaml
+telegram:
+  my_bot:
+    extensions:
+      knowledge: # optional: live knowledge of what conversations are about (concerns); true for the defaults
+        model: haiku # optional: the extractor's small model; default haiku
+        debounce: 1m # optional: a conversation is extracted once quiet this long (90s, 2m, 1h); default 1m
+        idle-after: 7d # optional: an until-closed concern ends when its conversation is idle this long; default 7d
+        projects: # optional: default is one project, default, for the whole bot
+          default: # every chat no other project names; takes no chats
+            collect: [addressed, watch, agent] # optional: any of all, addressed, watch, agent; default [addressed, watch, agent]
+            max-kinds: 16 # optional: the vocabulary's cap (1-64); nothing is proposed past it; default 16
+            kinds: # the vocabulary: none built in; adopted proposals are written here
+              decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d
+          family:
+            chats: [-1001234567890] # required for any project but default: the chats it holds (a chat in one project only)
+```
 
 ## Inline mode
 

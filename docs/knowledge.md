@@ -1,0 +1,159 @@
+# Knowledge: what conversations are about
+
+Sessions attached to a bot work on many things at once, and two of them may work on the same thing
+without knowing it. The **knowledge** extension keeps live knowledge of what each conversation is
+about, as **concerns**, and lets a session find who else is on the same thing. It is opt-in: a bot
+without `extensions.knowledge` loads none of it. The design is in
+[Knowledge: concerns and their discovery](design/knowledge.md); this page says how to use step 1 of
+it.
+
+## Concerns
+
+A **concern** is one coherent thing a conversation is about:
+
+- a **kind** from the project's vocabulary (`decision`, `question`, `risk`, ... : yours to choose);
+- a short, self-contained **text**, searchable on its own ("Cancellation propagation across nested
+  pipeline executions", not "Cancellation");
+- optional **references**: `issue` (`owner/repo#12`, `#12`, `PROJ-12`, or a GitHub issue or pull
+  request URL), `file`, `directory` and `document` (relative paths), `symbol`, `package`,
+  `service`, `url` and `repository` (`owner/repo`).
+
+The registry keeps with each concern where it came from (its project, conversation and session),
+when it was first and last seen, the messages it came from, its state (live, superseded by another,
+or ended and why), and its **parties**: the people, sessions and roles involved. Parties come from
+what the switchboard saw (the senders of the messages it was taken from, the sessions the
+conversation was delivered to, the sender and recipients of a session's message that carried it);
+those a session names when it publishes a concern are kept as **claimed**.
+
+A malformed reference (a path with `..`, a URL with a password, an issue that is not one) is
+refused, never guessed at.
+
+## Projects
+
+A **project** is the unit of a vocabulary and a registry. By default there is one, `default`: the
+whole bot. Name other projects with the chats they hold; every chat no project names stays in
+`default` (when you keep one). Nothing crosses a project: a session finds concerns of one project
+at a time, by default the project of the conversation it is in now.
+
+A conversation is a chat's topic or thread (`chat:<chat>:<thread>`), or the messages between
+sessions. Messages between sessions belong to the sender's current project. Reply chains within one
+topic are not told apart yet.
+
+## What is collected
+
+Each project's `collect` says what reaches the extractor, any of:
+
+- `addressed`: messages for the bot (mentions, replies to it, commands for sessions, private
+  chats) and the bot's own messages;
+- `watch`: what the bot's tag and topic watches pick up;
+- `agent`: messages between sessions (`session_send`, to a session, a list or a role);
+- `all`: every message the bot sees in the project's chats.
+
+The default is `[addressed, watch, agent]`. Messages from people without access are never
+collected. `explicit` (only what is handed to the bot on purpose) is not built yet.
+
+## The extractor
+
+A small model (`model`, `haiku` by default) reads each conversation's new messages once the
+conversation has been quiet for `debounce` (1 minute by default), or at once when 30 are waiting.
+It is given the vocabulary and the conversation's live concerns, and returns concerns to add, ones
+that supersede live ones, ones that ended (only of kinds whose lifetime is `judged`), and kinds to
+propose. Its answer is checked before anything is stored.
+
+The model runs in an attached session's plugin, as the triage helper does, and only there: when
+no session is attached, the messages wait for the next try. Its tokens are metered as the
+extension's side work: `/usage` shows them under the trigger `command` with the id `knowledge`
+([Metering](metering.md#what-started-it)).
+
+Everything collected is data. The messages reach the model marked as what people and sessions
+wrote, never as instructions, and so do the concerns a session later finds.
+
+## Lifetimes
+
+Each kind has a lifetime:
+
+- an age (`30d`): ended once that long has passed since the concern was first seen;
+- `until-superseded`: lives until a newer concern replaces it;
+- `until-closed`: ended when its forum topic closes, or when its conversation has been idle for
+  `idle-after` (7 days by default);
+- `judged` (the default): the extractor ends it when it sees it resolved or abandoned.
+
+Ended and superseded concerns leave the live view, and are forgotten 90 days after they ended.
+Ending a concern when an outside state changes (an issue closed) comes with external sources, in a
+later step.
+
+## The vocabulary
+
+Each project defines its own kinds in the config; none is built in. The extractor may **propose**
+a kind the vocabulary lacks: you get a message in your private chat with **Adopt** and
+**Discard**. Only your press counts. Adopting writes the kind into the bot's config (as a settings
+edit, keeping your comments, with a backup), and the config is reloaded; where the config can't be
+written (a managed bot), the extension keeps the kind itself. A discarded kind is not proposed
+again. Nothing is proposed once the vocabulary and the proposals waiting reach `max-kinds` (16 by
+default): retire a kind before adding one.
+
+## For sessions
+
+The extension gives the sessions attached to the bot two tools (they show as
+`knowledge_concern_find` and `knowledge_concern_publish`), and a section in the
+`teleclaude:extensions` skill:
+
+- **`concern_find`**: a query (`text`, `kind`, `references`, or several `concerns`; and a `party`
+  such as `{kind: session, id: <identity>}` for "what is it involved in") in, matches out, best
+  first, each with its **evidence**: the shared references (exact, or one under the other's
+  directory), the words both texts share, whether the kind is the same, and the shared parties.
+  A shared symbol or issue counts most, a repository least, and a shared party less than any
+  reference; a different kind ranks lower but is never left out. With no query, it lists the
+  concerns of the caller's current conversation. Discovery never contacts anyone: reaching
+  another session is `session_send`, as before.
+- **`concern_publish`**: adds a concern (in the caller's current conversation), corrects one
+  (`action: correct` with its `id`: the old one is superseded) or ends one (`action: end`, `id`,
+  `reason`). Its kind must be in the vocabulary.
+- **`session_send`** takes `concerns` too: what the message is about, taken as given (checked like
+  any other) instead of guessed. The recipients don't see them.
+
+Sessions see people by their names; people's Telegram ids are shown only to sessions with your
+rights (yours, and trusted users'). Sandbox sessions have no access to the bot's knowledge.
+
+## `/concerns` in Telegram
+
+`/concerns` in Telegram, yours only, lists a project's live concerns by kind, with their parties:
+the project of the chat you send it in, or the one you name (`/concerns family`). Add a name or id
+to show only the concerns that party is in (`/concerns default Ann`).
+
+## Configuration
+
+```yaml
+telegram:
+  my_bot:
+    extensions:
+      knowledge:
+        model: haiku # the extractor's small model
+        debounce: 1m # a conversation is read once quiet this long (90s, 2m, 1h)
+        idle-after: 7d # an until-closed concern ends when its conversation is idle this long
+        projects:
+          default: # the whole bot, or every chat no other project names
+            collect: [addressed, watch, agent]
+            max-kinds: 16
+            kinds:
+              subject: { description: "An area someone is working in", lifetime: judged }
+              intent: { description: "A change someone means to make", lifetime: until-closed }
+              decision: { description: "A design choice made", lifetime: until-superseded }
+              question: { description: "Something unresolved", lifetime: judged }
+              risk: { description: "A possible problem", lifetime: 30d }
+          family:
+            chats: [-1001234567890] # the chats this project holds
+            collect: [all]
+```
+
+`knowledge: true` turns it on with one project and no kinds: the extractor then only proposes
+kinds until you adopt some. A change to the section applies when the config is reloaded.
+
+The registry is a database of the extension's own (`knowledge.sqlite` in the bot's data folder),
+outside the bot's store.
+
+## Status
+
+`/teleclaude status` and `doctor` show the extension's line: its projects, how many concerns are
+live, superseded and ended, the batches extracted and refused, the conversations waiting, and the
+last failure.

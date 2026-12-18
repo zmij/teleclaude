@@ -24683,6 +24683,8 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
 __name(ensureRuntimeDir, "ensureRuntimeDir");
 
 // src/shared/sandboxes.ts
+var DIGEST_MAX_AGE_MS = 7 * 24 * 60 * 6e4;
+var DIGEST_MAX_TURNS = 50;
 var PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 var ROLE_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
@@ -24701,6 +24703,7 @@ var PROFILE_KEYS = [
   "plan",
   "model",
   "models",
+  "brief",
   "digest",
   "apps",
   "socket"
@@ -24820,13 +24823,20 @@ function parseModels(value, where, help) {
 __name(parseModels, "parseModels");
 function parseDigest(value, where, help) {
   const digest = map(value, where, help);
-  known(digest, ["at", "to"], where, help);
+  known(digest, ["at", "to", "max-age", "max-turns"], where, help);
   const at = text2(digest.at, `${where}.at`, help, /^([01]\d|2[0-3]):[0-5]\d$/);
-  if (at === void 0) {
-    help.fail(`${where}.at is required: a time, HH:MM`);
+  if (digest.to !== void 0 && digest.to !== null && digest.to !== "dm") {
+    help.fail(`${where}.to: a digest goes only to your topic of each session (dm)`);
   }
-  const to = digest.to === void 0 || digest.to === null || digest.to === "dm" ? "dm" : chatId(digest.to, `${where}.to`, help);
-  return { at, to };
+  const maxTurns = digest["max-turns"];
+  if (maxTurns !== void 0 && maxTurns !== null && (typeof maxTurns !== "number" || !Number.isSafeInteger(maxTurns) || maxTurns < 1)) {
+    help.fail(`${where}.max-turns must be a whole number from 1`);
+  }
+  return {
+    ...at !== void 0 && { at },
+    maxAgeMs: digest["max-age"] === void 0 || digest["max-age"] === null ? DIGEST_MAX_AGE_MS : help.duration(digest["max-age"], `${where}.max-age`),
+    maxTurns: typeof maxTurns === "number" ? maxTurns : DIGEST_MAX_TURNS
+  };
 }
 __name(parseDigest, "parseDigest");
 function parseApps(value, where, help) {
@@ -24887,6 +24897,7 @@ function parseProfile(name, value, where, help) {
     ...plan !== void 0 && { plan },
     ...model !== void 0 && { model },
     ...models !== void 0 && { models },
+    ...flag2(profile.brief, `${where}.brief`, help) && { brief: true },
     ...profile.digest !== void 0 && profile.digest !== null && { digest: parseDigest(profile.digest, `${where}.digest`, help) },
     ...profile.apps !== void 0 && profile.apps !== null && { apps: parseApps(profile.apps, `${where}.apps`, help) },
     ...profile.socket !== void 0 && profile.socket !== null && { socket: help.socket(profile.socket, `${where}.socket`) }
@@ -25811,6 +25822,10 @@ var DEFAULT_STATUS_MESSAGE = {
   pin: true,
   disconnectedAfterMs: 10 * 60 * 1e3
 };
+var DEFAULT_DELIVER_EDITS = {
+  debounceMs: 30 * 1e3,
+  model: "haiku"
+};
 var DEFAULT_PEER_LIMITS = { ratePerMinute: 10, maxChain: 6 };
 var ALERT_KINDS = [
   "polling",
@@ -25874,6 +25889,7 @@ var CONFIRM_POLICIES = ["destructive", "always", "never"];
 var DEFAULT_TELEMETRY = {
   logLevel: "info",
   includeNames: false,
+  includeUserIds: false,
   logMaxBytes: 5 * 1024 * 1024,
   logFiles: 3,
   metrics: true,
@@ -25921,6 +25937,7 @@ function parseTelemetry(value, base, where) {
       "dir",
       "log-level",
       "include-names",
+      "include-user-ids",
       "log-max-size",
       "log-files",
       "metrics",
@@ -25951,6 +25968,12 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.include-names must be true or false`);
     }
     out.includeNames = map2["include-names"];
+  }
+  if (map2["include-user-ids"] !== void 0) {
+    if (typeof map2["include-user-ids"] !== "boolean") {
+      throw new ConfigError(`${where}.include-user-ids must be true or false`);
+    }
+    out.includeUserIds = map2["include-user-ids"];
   }
   if (map2["log-max-size"] !== void 0) {
     out.logMaxBytes = parseSize(map2["log-max-size"], `${where}.log-max-size`);
@@ -26282,6 +26305,7 @@ function parseConfigBody(text5, source, managed, options2) {
             "tags",
             "peers",
             "status-message",
+            "deliver-edits",
             "strangers",
             "dms",
             "welcome",
@@ -26360,6 +26384,7 @@ function parseConfigBody(text5, source, managed, options2) {
         const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
         const peers = parsePeerLimits(bot.peers, `${where}.peers`);
         const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
+        const deliverEdits = parseDeliverEdits(bot["deliver-edits"], `${where}.deliver-edits`);
         const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
         const tags = parseTags(bot.tags, `${where}.tags`, {
           baseDir: baseOf("tags"),
@@ -26468,6 +26493,7 @@ function parseConfigBody(text5, source, managed, options2) {
             baseOf(at.startsWith(`${where}.creators`) ? "creators" : "sandboxes")
           ), "instructions"),
           size: parseSize,
+          duration: parseDuration,
           socket: /* @__PURE__ */ __name((value2, at) => parseSocketPath(value2, at), "socket"),
           roleProblem: /* @__PURE__ */ __name((role) => parsedRoles?.defined.has(role) === true ? void 0 : `${role} is not a role the bot defines (${where}.roles${parsedRoles === void 0 ? " defines none" : `: ${[...parsedRoles.defined.keys()].join(", ")}`})`, "roleProblem")
         });
@@ -26511,6 +26537,7 @@ function parseConfigBody(text5, source, managed, options2) {
           tags,
           peers,
           statusMessage,
+          ...deliverEdits !== void 0 && { deliverEdits },
           strangers,
           ...dms !== void 0 && { dms },
           ...welcome !== void 0 && { welcome },
@@ -28756,6 +28783,31 @@ function parseStatusMessage(value, where) {
   };
 }
 __name(parseStatusMessage, "parseStatusMessage");
+function parseDeliverEdits(value, where) {
+  if (value === void 0 || value === null || value === false) {
+    return void 0;
+  }
+  if (value === true) {
+    return DEFAULT_DELIVER_EDITS;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be true, false, or a map with debounce and model`);
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["enabled", "debounce", "model"], where);
+  if (optionalBoolean(map2.enabled, `${where}.enabled`) === false) {
+    return void 0;
+  }
+  const model = map2.model;
+  if (model !== void 0 && (typeof model !== "string" || model.trim() === "")) {
+    throw new ConfigError(`${where}.model must be a model name, such as haiku`);
+  }
+  return {
+    debounceMs: map2.debounce === void 0 ? DEFAULT_DELIVER_EDITS.debounceMs : parseShortDuration(map2.debounce, `${where}.debounce`),
+    model: typeof model === "string" ? model.trim() : DEFAULT_DELIVER_EDITS.model
+  };
+}
+__name(parseDeliverEdits, "parseDeliverEdits");
 function parseStaleAfter(value, where) {
   if (value === 0 || value === "0" || value === false || value === "off") {
     return 0;
@@ -29171,7 +29223,7 @@ function parseRunnerStall(value, where) {
 __name(parseRunnerStall, "parseRunnerStall");
 function parseRunner(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall"], where);
+  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall", "brief"], where);
   const progress = map2.progress ?? "line";
   if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
@@ -29185,7 +29237,17 @@ function parseRunner(value, where) {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
   const stall = parseRunnerStall(map2.stall, `${where}.stall`);
-  return { progress, drafts, updates, stall };
+  const brief = map2.brief ?? false;
+  if (typeof brief !== "boolean") {
+    throw new ConfigError(`${where}.brief must be true or false`);
+  }
+  return {
+    progress,
+    drafts,
+    updates,
+    stall,
+    ...brief && { brief: true }
+  };
 }
 __name(parseRunner, "parseRunner");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
@@ -31241,6 +31303,15 @@ function parseTimerAction(value) {
 }
 __name(parseTimerAction, "parseTimerAction");
 
+// src/shared/usage-trigger.ts
+var METER_WORKS = [
+  "recap",
+  "inline-discover",
+  "role-pick",
+  "message-edit",
+  "extension"
+];
+
 // src/shared/user-requests.ts
 var MAX_USERS_QUANTITY = 10;
 var MAX_USERS_REQUEST_TEXT = 4096;
@@ -31326,7 +31397,14 @@ var METER_ROUTES = ["agent", "triage", "delegate"];
 var MAX_METER_MODELS = 16;
 var MAX_METER_TOKENS = 1e12;
 var USAGE_RANGES = ["today", "7d", "30d"];
-var USAGE_BYS = ["model", "session", "route", "day"];
+var USAGE_BYS = [
+  "model",
+  "session",
+  "route",
+  "day",
+  "trigger",
+  "user"
+];
 var MAX_EXTENSION_INPUT = 256 * 1024;
 var TRANSFER_CHUNK_BYTES = 512 * 1024;
 var ProtocolError = class extends Error {
@@ -31347,9 +31425,14 @@ function parseMeter(value) {
   if (!Array.isArray(models) || models.length === 0 || models.length > MAX_METER_MODELS) {
     throw new ProtocolError(`meter.models must list 1 to ${MAX_METER_MODELS} models`);
   }
+  const { work } = value;
+  if (work !== void 0 && !METER_WORKS.includes(work)) {
+    throw new ProtocolError(`meter.work must be one of ${METER_WORKS.join(", ")}`);
+  }
   return {
     route,
-    models: models.map((entry, index) => parseMeterModel(entry, index))
+    models: models.map((entry, index) => parseMeterModel(entry, index)),
+    ...work !== void 0 && { work }
   };
 }
 __name(parseMeter, "parseMeter");
@@ -31380,6 +31463,35 @@ function parseMeterModel(value, index) {
   };
 }
 __name(parseMeterModel, "parseMeterModel");
+var MAX_QUEUE_REFS = 100;
+function parseQueuedMessages(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_QUEUE_REFS) {
+    throw new ProtocolError(`messages must be a list of 1 to ${MAX_QUEUE_REFS} messages`);
+  }
+  return value.map((item) => {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      throw new ProtocolError("each message must be an object");
+    }
+    const ref = item;
+    const chatId2 = ref.chatId;
+    const messageId = ref.messageId;
+    if (typeof chatId2 !== "number" || !Number.isSafeInteger(chatId2) || chatId2 === 0) {
+      throw new ProtocolError("chatId must be a chat id");
+    }
+    if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
+      throw new ProtocolError("messageId must be a positive integer");
+    }
+    const threadId = optionalInteger2(ref, "threadId");
+    const fromId = optionalInteger2(ref, "fromId");
+    return {
+      chatId: chatId2,
+      messageId,
+      ...threadId !== void 0 && { threadId },
+      ...fromId !== void 0 && { fromId }
+    };
+  });
+}
+__name(parseQueuedMessages, "parseQueuedMessages");
 function parseServerMessage(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("message must be an object");
@@ -31672,6 +31784,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.sessions !== void 0 && { sessions: message.sessions },
         ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
+        ...message.queue !== void 0 && { queue: message.queue },
         ...message.handOff !== void 0 && { handOff: message.handOff },
         ...message.handoff !== void 0 && { handoff: message.handoff },
         ...message.handedOff !== void 0 && { handedOff: message.handedOff },
@@ -33939,13 +34052,20 @@ function usageLine(totals) {
 }
 __name(usageLine, "usageLine");
 var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
+function rowName(report, row) {
+  if (row.label !== void 0) {
+    return row.label;
+  }
+  return report.by === "user" && row.key === "" ? "no person (timers, watches, \u2026)" : row.key;
+}
+__name(rowName, "rowName");
 function formatUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
   const head = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
   if (report.rows.length === 0) {
     return `${head}: nothing metered.`;
   }
-  const rows = report.rows.map((row) => `\u2022 ${row.key}: ${usageLine(row)}`);
+  const rows = report.rows.map((row) => `\u2022 ${rowName(report, row)}: ${usageLine(row)}`);
   return [head, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }
 __name(formatUsage, "formatUsage");
@@ -34197,6 +34317,8 @@ var options = {
   "reply-to": { type: "string" },
   // session-send: a multicast's deadline (90s, 5m, 1h; at most 24h): when its answers are due.
   deadline: { type: "string" },
+  // session-send: what the message is about (a JSON array of concerns), for the knowledge extension.
+  concerns: { type: "string" },
   // hand-off: the hand-off a session-message named (its files; fetched here from another host).
   "hand-off": { type: "string" },
   // spawn: the runner session whose runner starts it, where it runs (same, root, an
@@ -34215,8 +34337,12 @@ var options = {
   // github-token: the repository (owner/name) and, optionally, which of the bot's GitHub Apps.
   repo: { type: "string" },
   "github-app": { type: "string" },
-  // timer: the timer to cancel (its id), and list's every timer on the bot.
+  // timer: the timer to cancel (its id or its name), and list's every timer on the bot.
+  // Not --name: that is the session's own name, which the plugin passes on every request.
   timer: { type: "string" },
+  "timer-name": { type: "string" },
+  // spawn: the new session's name (not --name, the asking session's own).
+  "spawn-name": { type: "string" },
   all: { type: "boolean" }
 };
 function parseCommandLine() {
@@ -34448,6 +34574,19 @@ async function request(verb, sessionId) {
         throw new Error("--model is required");
       }
       return { type: "session-model", sessionId, model: values.model };
+    case "queue": {
+      const action = values.action;
+      if (action !== "hold" && action !== "release") {
+        throw new Error("--action must be hold or release");
+      }
+      let messages;
+      try {
+        messages = JSON.parse(await readStdin());
+      } catch (error) {
+        throw new Error(`the messages on stdin must be JSON: ${error.message}`);
+      }
+      return { type: "queue", sessionId, action, messages: parseQueuedMessages(messages) };
+    }
     case "roles":
       if (values.roles === void 0) {
         throw new Error("--roles is required (empty: cleared, the bot's default role)");
@@ -34912,7 +35051,7 @@ async function request(verb, sessionId) {
           kind,
           ...values.all === true && { all: true },
           ...values.timer !== void 0 && { id: values.timer },
-          ...values.name !== void 0 && { name: values.name }
+          ...values["timer-name"] !== void 0 && { name: values["timer-name"] }
         })
       };
     }
@@ -34968,6 +35107,14 @@ async function request(verb, sessionId) {
       }
       const files = values.files === void 0 ? void 0 : await sessionFiles(values.files);
       const deadline = values.deadline === void 0 || values.deadline.trim() === "" ? void 0 : parseShortDuration(values.deadline, "--deadline");
+      let concerns;
+      if (values.concerns !== void 0 && values.concerns.trim() !== "") {
+        try {
+          concerns = JSON.parse(values.concerns);
+        } catch {
+          throw new Error("--concerns must be a JSON array of concerns ({kind, text, references})");
+        }
+      }
       return {
         type: "session-send",
         sessionId,
@@ -34976,7 +35123,8 @@ async function request(verb, sessionId) {
         ...values.hold === false && { hold: false },
         ...replyTo !== void 0 && { replyTo },
         ...files !== void 0 && { files: files.map((file) => ({ path: file })) },
-        ...deadline !== void 0 && { deadline }
+        ...deadline !== void 0 && { deadline },
+        ...concerns !== void 0 && { concerns }
       };
     }
     case "hand-off": {
@@ -35012,7 +35160,7 @@ async function request(verb, sessionId) {
         ...values.runner !== void 0 && { runner: values.runner },
         spec: parseSpawnSpec({
           folder,
-          ...values.name !== void 0 && { name: values.name },
+          ...values["spawn-name"] !== void 0 && { name: values["spawn-name"] },
           ...values.roles !== void 0 && { roles: parseRoleList(values.roles) },
           ...message.trim() !== "" && { message },
           ...values.lifetime !== void 0 && { lifetime: values.lifetime },

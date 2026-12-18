@@ -3,7 +3,8 @@
 Status: phase 1 built (`teleclaude run`, see
 [Running as a service](../running-as-a-service.md#the-teleclaude-runner)); phase 2 in part (the
 owner's chat as the terminal: DMs in, answers streamed as drafts with a Stop button, progress,
-`/stop`, the session topic, questions as buttons, permissions as Allow/Deny, the topic status).
+`/stop`, the session topic, questions as buttons, permissions as Allow/Deny, the topic status,
+[briefs](#briefs)).
 Issues
 [#202](https://github.com/zmij/teleclaude/issues/202) (runner),
 [#203](https://github.com/zmij/teleclaude/issues/203) (conversion layer).
@@ -130,7 +131,9 @@ turn at a time (a queue of at most 20), and sends claude's text, progress and tu
 the ordinary `send`, `edit` and `chat-action` requests, as the session. The session is told about
 all this in its system prompt (`--append-system-prompt`), so it answers in its reply and not with
 `send`. `/stop` writes the stream-json control request `{"type":"control_request","request":
-{"subtype":"interrupt"}}`; claude ends the turn with `error_during_execution`.
+{"subtype":"interrupt"}}`; claude ends the turn with `error_during_execution`. A message that has
+to wait is marked queued, with Send now and Cancel, and the runner asks the switchboard before it
+writes it ([Queued messages](queued-messages.md)).
 
 **Answers stream as drafts.** The runner runs claude with `--include-partial-messages` and shows
 the text as it comes as a Telegram draft (`sendMessageDraft`, Bot API 9.3) in the owner's chat,
@@ -554,6 +557,23 @@ owner's messages meanwhile, so the next turn runs after the change.
   into the config, which stays the source.
 
 Claude Code's own `/model` and `/clear` stay reachable as `/h_model` and `/h_clear`.
+
+## Briefs
+
+[#409](https://github.com/zmij/teleclaude/issues/409). Opt-in (`runner.brief`, or the owner's
+`/brief on|off` in the session's topic, kept in the session's state and winning over the config):
+when the session goes idle after work, the runner writes Claude Code's own `/recap` to it and
+posts the one or two sentences it gives in the session's topic, silently, as "📝 …". The session
+writes it from its own plan and warm prompt cache; the runner waits three minutes of quiet (no turn,
+no background task the stall checks track), inside the five-minute cache. The recap's turn is the
+runner's own, muted like the connect turn: its output never reaches the chat as an answer, and it
+is not the owner's message. No brief when nothing happened since the last one, and none near the
+rate limit (`rate_limit_event` with `allowed_warning` or `rejected`); a recap that fails posts
+nothing until more work comes. Claude Code's `post_turn_summary` after a turn is the other signal:
+with briefs on, a turn whose `needs_action` is set is posted at once, with a notification, as
+"❗ Needs you: …", once per distinct need. The same keeper (`src/runner/briefs.ts`) serves sandbox
+sessions, whose briefs go to the owner's topic for the session through the switchboard
+([Sandboxes](sandboxes.md#escalation-and-oversight)).
 
 ## Phases
 

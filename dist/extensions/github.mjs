@@ -9779,6 +9779,8 @@ var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
 var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 // src/shared/sandboxes.ts
+var DIGEST_MAX_AGE_MS = 7 * 24 * 60 * 6e4;
+var DIGEST_MAX_TURNS = 50;
 var PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 var ROLE_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
@@ -9797,6 +9799,7 @@ var PROFILE_KEYS = [
   "plan",
   "model",
   "models",
+  "brief",
   "digest",
   "apps",
   "socket"
@@ -9916,13 +9919,20 @@ function parseModels(value2, where, help) {
 __name(parseModels, "parseModels");
 function parseDigest(value2, where, help) {
   const digest = map(value2, where, help);
-  known(digest, ["at", "to"], where, help);
+  known(digest, ["at", "to", "max-age", "max-turns"], where, help);
   const at = text2(digest.at, `${where}.at`, help, /^([01]\d|2[0-3]):[0-5]\d$/);
-  if (at === void 0) {
-    help.fail(`${where}.at is required: a time, HH:MM`);
+  if (digest.to !== void 0 && digest.to !== null && digest.to !== "dm") {
+    help.fail(`${where}.to: a digest goes only to your topic of each session (dm)`);
   }
-  const to = digest.to === void 0 || digest.to === null || digest.to === "dm" ? "dm" : chatId(digest.to, `${where}.to`, help);
-  return { at, to };
+  const maxTurns = digest["max-turns"];
+  if (maxTurns !== void 0 && maxTurns !== null && (typeof maxTurns !== "number" || !Number.isSafeInteger(maxTurns) || maxTurns < 1)) {
+    help.fail(`${where}.max-turns must be a whole number from 1`);
+  }
+  return {
+    ...at !== void 0 && { at },
+    maxAgeMs: digest["max-age"] === void 0 || digest["max-age"] === null ? DIGEST_MAX_AGE_MS : help.duration(digest["max-age"], `${where}.max-age`),
+    maxTurns: typeof maxTurns === "number" ? maxTurns : DIGEST_MAX_TURNS
+  };
 }
 __name(parseDigest, "parseDigest");
 function parseApps2(value2, where, help) {
@@ -9983,6 +9993,7 @@ function parseProfile(name, value2, where, help) {
     ...plan !== void 0 && { plan },
     ...model !== void 0 && { model },
     ...models !== void 0 && { models },
+    ...flag2(profile.brief, `${where}.brief`, help) && { brief: true },
     ...profile.digest !== void 0 && profile.digest !== null && { digest: parseDigest(profile.digest, `${where}.digest`, help) },
     ...profile.apps !== void 0 && profile.apps !== null && { apps: parseApps2(profile.apps, `${where}.apps`, help) },
     ...profile.socket !== void 0 && profile.socket !== null && { socket: help.socket(profile.socket, `${where}.socket`) }
@@ -10509,6 +10520,10 @@ var DEFAULT_STATUS_MESSAGE = {
   pin: true,
   disconnectedAfterMs: 10 * 60 * 1e3
 };
+var DEFAULT_DELIVER_EDITS = {
+  debounceMs: 30 * 1e3,
+  model: "haiku"
+};
 var DEFAULT_PEER_LIMITS = { ratePerMinute: 10, maxChain: 6 };
 var ALERT_KINDS = [
   "polling",
@@ -10572,6 +10587,7 @@ var CONFIRM_POLICIES = ["destructive", "always", "never"];
 var DEFAULT_TELEMETRY = {
   logLevel: "info",
   includeNames: false,
+  includeUserIds: false,
   logMaxBytes: 5 * 1024 * 1024,
   logFiles: 3,
   metrics: true,
@@ -10619,6 +10635,7 @@ function parseTelemetry(value2, base, where) {
       "dir",
       "log-level",
       "include-names",
+      "include-user-ids",
       "log-max-size",
       "log-files",
       "metrics",
@@ -10649,6 +10666,12 @@ function parseTelemetry(value2, base, where) {
       throw new ConfigError(`${where}.include-names must be true or false`);
     }
     out.includeNames = map2["include-names"];
+  }
+  if (map2["include-user-ids"] !== void 0) {
+    if (typeof map2["include-user-ids"] !== "boolean") {
+      throw new ConfigError(`${where}.include-user-ids must be true or false`);
+    }
+    out.includeUserIds = map2["include-user-ids"];
   }
   if (map2["log-max-size"] !== void 0) {
     out.logMaxBytes = parseSize(map2["log-max-size"], `${where}.log-max-size`);
@@ -10909,6 +10932,7 @@ function parseConfigBody(text4, source, managed, options) {
             "tags",
             "peers",
             "status-message",
+            "deliver-edits",
             "strangers",
             "dms",
             "welcome",
@@ -10987,6 +11011,7 @@ function parseConfigBody(text4, source, managed, options) {
         const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
         const peers = parsePeerLimits(bot.peers, `${where}.peers`);
         const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
+        const deliverEdits = parseDeliverEdits(bot["deliver-edits"], `${where}.deliver-edits`);
         const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
         const tags = parseTags(bot.tags, `${where}.tags`, {
           baseDir: baseOf("tags"),
@@ -11095,6 +11120,7 @@ function parseConfigBody(text4, source, managed, options) {
             baseOf(at.startsWith(`${where}.creators`) ? "creators" : "sandboxes")
           ), "instructions"),
           size: parseSize,
+          duration: parseDuration,
           socket: /* @__PURE__ */ __name((value3, at) => parseSocketPath(value3, at), "socket"),
           roleProblem: /* @__PURE__ */ __name((role) => parsedRoles?.defined.has(role) === true ? void 0 : `${role} is not a role the bot defines (${where}.roles${parsedRoles === void 0 ? " defines none" : `: ${[...parsedRoles.defined.keys()].join(", ")}`})`, "roleProblem")
         });
@@ -11138,6 +11164,7 @@ function parseConfigBody(text4, source, managed, options) {
           tags,
           peers,
           statusMessage,
+          ...deliverEdits !== void 0 && { deliverEdits },
           strangers,
           ...dms !== void 0 && { dms },
           ...welcome !== void 0 && { welcome },
@@ -13298,6 +13325,31 @@ function parseStatusMessage(value2, where) {
   };
 }
 __name(parseStatusMessage, "parseStatusMessage");
+function parseDeliverEdits(value2, where) {
+  if (value2 === void 0 || value2 === null || value2 === false) {
+    return void 0;
+  }
+  if (value2 === true) {
+    return DEFAULT_DELIVER_EDITS;
+  }
+  if (typeof value2 !== "object" || Array.isArray(value2)) {
+    throw new ConfigError(`${where} must be true, false, or a map with debounce and model`);
+  }
+  const map2 = expectMap2(value2, where);
+  rejectUnknownKeys(map2, ["enabled", "debounce", "model"], where);
+  if (optionalBoolean(map2.enabled, `${where}.enabled`) === false) {
+    return void 0;
+  }
+  const model = map2.model;
+  if (model !== void 0 && (typeof model !== "string" || model.trim() === "")) {
+    throw new ConfigError(`${where}.model must be a model name, such as haiku`);
+  }
+  return {
+    debounceMs: map2.debounce === void 0 ? DEFAULT_DELIVER_EDITS.debounceMs : parseShortDuration(map2.debounce, `${where}.debounce`),
+    model: typeof model === "string" ? model.trim() : DEFAULT_DELIVER_EDITS.model
+  };
+}
+__name(parseDeliverEdits, "parseDeliverEdits");
 function parseStaleAfter(value2, where) {
   if (value2 === 0 || value2 === "0" || value2 === false || value2 === "off") {
     return 0;
@@ -13728,7 +13780,7 @@ function parseRunnerStall(value2, where) {
 __name(parseRunnerStall, "parseRunnerStall");
 function parseRunner(value2, where) {
   const map2 = expectMap2(value2, where);
-  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall"], where);
+  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall", "brief"], where);
   const progress = map2.progress ?? "line";
   if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
@@ -13742,7 +13794,17 @@ function parseRunner(value2, where) {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
   const stall = parseRunnerStall(map2.stall, `${where}.stall`);
-  return { progress, drafts, updates, stall };
+  const brief = map2.brief ?? false;
+  if (typeof brief !== "boolean") {
+    throw new ConfigError(`${where}.brief must be true or false`);
+  }
+  return {
+    progress,
+    drafts,
+    updates,
+    stall,
+    ...brief && { brief: true }
+  };
 }
 __name(parseRunner, "parseRunner");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];

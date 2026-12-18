@@ -74,7 +74,7 @@ project file that names one has none of its commands loaded).
 | `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                                                                               |
 | `/users`                           | you            | Who has access                                                                                                                                                                           |
 | `/info`                            | you            | The bot's settings and its rights in groups; in a session's own topic, that session's facts too                                                                                          |
-| `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                                                                                      |
+| `/usage [range] [by]`              | you            | Tokens spent through the bot, by model, session, route, day, trigger or user ([Metering](metering.md))                                                                                   |
 | `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                                                                                         |
 | `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk))                                                               |
 | `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                                                                              |
@@ -84,13 +84,18 @@ project file that names one has none of its commands loaded).
 | `/sessions`                        | you            | Manage the runners' sessions: each one's state, Model, Restart, Clear, Stop or Start, End for a spawn, its topic ([Running as a service](running-as-a-service.md#managing-the-sessions)) |
 | `/spawn clean`                     | you            | Remove the folders ended spawns left; a dirty or bare one asks first ([Running as a service](running-as-a-service.md#cleaning-up-spawns-folders))                                        |
 | `/github_app [<name> ...]`         | you            | Create a GitHub App for the bot, through a pre-filled form (the GitHub extension; [GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app))                                     |
+| `/concerns [project] [party]`      | you            | The live concerns of a project, by kind, with their parties; a party's name or id filters them (the knowledge extension; [Knowledge](knowledge.md#concerns-in-telegram))                 |
 | `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))                                                                    |
 | `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                                                      |
 | `/reload_config`                   | you            | Read the bot's config again, as `/teleclaude reload` does: what took effect, what needs a restart ([Configuration](configuration.md#reloading-the-config))                               |
 | `/restart_switchboard`             | you            | Restart the bot's switchboard, as `/teleclaude restart` does; the chat says when it is back                                                                                              |
 | `/timers`                          | you            | Every timer sessions set, the soonest first, each with a button to cancel it ([Timers](timers.md))                                                                                       |
+| `/brief [on\|off]`                 | you            | In a sandbox session's topic: its briefs in that topic, on or off; alone: the setting ([Sandboxes](sandboxes.md#briefs))                                                                 |
+| `/digest`                          | you            | In a sandbox session's topic: its digest of the work since the last one ([Sandboxes](sandboxes.md#digests))                                                                              |
 
-The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
+The owner-only commands work in your private chat with the bot. `/brief` and `/digest` are in your menu when
+the bot has sandbox profiles (or a runner runs, whose session takes it in its own topic); the
+switchboard answers them in a sandbox session's topic. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`
 (or `<from> -> <to>` for names with spaces). `/spawn` opens a form with every field of the new session filled in
 (runner, folder, session, lifetime, roles, first message, name, model), a button per field to
@@ -168,6 +173,8 @@ are ordinary commands):
 | `/clear`                                                      | Start a new conversation at the end of the turn; the session keeps its name, topic, roles and folder                                                             |
 | `/progress`                                                   | How much tool activity the session shows (`none`, `line` or `each`), a button per other one (sent silently)                                                      |
 | `/progress none\|line\|each`                                  | Switch it now, until the runner restarts; a turn that already showed tool activity keeps its display to its end                                                  |
+| `/brief`                                                      | Whether briefs of the session's work are posted in its topic, and why (the config's `brief` or your word)                                                        |
+| `/brief on\|off`                                              | Turn them on or off for this session, kept for its next starts ([Running as a service](running-as-a-service.md))                                                 |
 | `/reload_plugins`                                             | Reload the session's plugins: Claude Code's own command, after the current turn                                                                                  |
 | `/reload_skills`                                              | Reload its skills, the same way                                                                                                                                  |
 | `/plugin` (or `/plugins`)                                     | The plugins as a menu: each one's page has Update, Enable or Disable, Uninstall, Reload and Back; Marketplaces browses each marketplace's plugins to install one |
@@ -182,7 +189,7 @@ are ordinary commands):
 | `/plugin marketplace update [name\|all]`                      | Update one marketplace, or all of them                                                                                                                           |
 
 While a runner runs, the bot's `/` menu in your private chat lists `/plugin`, `/reload_plugins`,
-`/reload_skills`, `/model`, `/restart_session`, `/clear` and `/progress` (after the other commands, and never in
+`/reload_skills`, `/model`, `/restart_session`, `/clear`, `/progress` and `/brief` (after the other commands, and never in
 place of one of the same name); they leave the menu when no runner runs. The menu is the chat's, so they show in every topic of it, but
 only the runner session's topic takes them.
 

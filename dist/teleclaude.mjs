@@ -10326,6 +10326,8 @@ __name(isReactionEmoji, "isReactionEmoji");
 // src/shared/sandboxes.ts
 import { createHash as createHash3 } from "node:crypto";
 import path6 from "node:path";
+var DIGEST_MAX_AGE_MS = 7 * 24 * 60 * 6e4;
+var DIGEST_MAX_TURNS = 50;
 var PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 var ROLE_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
@@ -10344,6 +10346,7 @@ var PROFILE_KEYS = [
   "plan",
   "model",
   "models",
+  "brief",
   "digest",
   "apps",
   "socket"
@@ -10463,13 +10466,20 @@ function parseModels(value, where, help) {
 __name(parseModels, "parseModels");
 function parseDigest(value, where, help) {
   const digest = map(value, where, help);
-  known(digest, ["at", "to"], where, help);
+  known(digest, ["at", "to", "max-age", "max-turns"], where, help);
   const at = text3(digest.at, `${where}.at`, help, /^([01]\d|2[0-3]):[0-5]\d$/);
-  if (at === void 0) {
-    help.fail(`${where}.at is required: a time, HH:MM`);
+  if (digest.to !== void 0 && digest.to !== null && digest.to !== "dm") {
+    help.fail(`${where}.to: a digest goes only to your topic of each session (dm)`);
   }
-  const to = digest.to === void 0 || digest.to === null || digest.to === "dm" ? "dm" : chatId(digest.to, `${where}.to`, help);
-  return { at, to };
+  const maxTurns = digest["max-turns"];
+  if (maxTurns !== void 0 && maxTurns !== null && (typeof maxTurns !== "number" || !Number.isSafeInteger(maxTurns) || maxTurns < 1)) {
+    help.fail(`${where}.max-turns must be a whole number from 1`);
+  }
+  return {
+    ...at !== void 0 && { at },
+    maxAgeMs: digest["max-age"] === void 0 || digest["max-age"] === null ? DIGEST_MAX_AGE_MS : help.duration(digest["max-age"], `${where}.max-age`),
+    maxTurns: typeof maxTurns === "number" ? maxTurns : DIGEST_MAX_TURNS
+  };
 }
 __name(parseDigest, "parseDigest");
 function parseApps(value, where, help) {
@@ -10530,6 +10540,7 @@ function parseProfile(name, value, where, help) {
     ...plan !== void 0 && { plan },
     ...model !== void 0 && { model },
     ...models !== void 0 && { models },
+    ...flag2(profile.brief, `${where}.brief`, help) && { brief: true },
     ...profile.digest !== void 0 && profile.digest !== null && { digest: parseDigest(profile.digest, `${where}.digest`, help) },
     ...profile.apps !== void 0 && profile.apps !== null && { apps: parseApps(profile.apps, `${where}.apps`, help) },
     ...profile.socket !== void 0 && profile.socket !== null && { socket: help.socket(profile.socket, `${where}.socket`) }
@@ -11244,6 +11255,10 @@ var DEFAULT_STATUS_MESSAGE = {
   pin: true,
   disconnectedAfterMs: 10 * 60 * 1e3
 };
+var DEFAULT_DELIVER_EDITS = {
+  debounceMs: 30 * 1e3,
+  model: "haiku"
+};
 var DEFAULT_PEER_LIMITS = { ratePerMinute: 10, maxChain: 6 };
 var ALERT_KINDS = [
   "polling",
@@ -11307,6 +11322,7 @@ var CONFIRM_POLICIES = ["destructive", "always", "never"];
 var DEFAULT_TELEMETRY = {
   logLevel: "info",
   includeNames: false,
+  includeUserIds: false,
   logMaxBytes: 5 * 1024 * 1024,
   logFiles: 3,
   metrics: true,
@@ -11354,6 +11370,7 @@ function parseTelemetry(value, base, where) {
       "dir",
       "log-level",
       "include-names",
+      "include-user-ids",
       "log-max-size",
       "log-files",
       "metrics",
@@ -11384,6 +11401,12 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.include-names must be true or false`);
     }
     out.includeNames = map2["include-names"];
+  }
+  if (map2["include-user-ids"] !== void 0) {
+    if (typeof map2["include-user-ids"] !== "boolean") {
+      throw new ConfigError(`${where}.include-user-ids must be true or false`);
+    }
+    out.includeUserIds = map2["include-user-ids"];
   }
   if (map2["log-max-size"] !== void 0) {
     out.logMaxBytes = parseSize(map2["log-max-size"], `${where}.log-max-size`);
@@ -11714,6 +11737,7 @@ function parseConfigBody(text5, source, managed, options) {
             "tags",
             "peers",
             "status-message",
+            "deliver-edits",
             "strangers",
             "dms",
             "welcome",
@@ -11792,6 +11816,7 @@ function parseConfigBody(text5, source, managed, options) {
         const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
         const peers = parsePeerLimits(bot.peers, `${where}.peers`);
         const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
+        const deliverEdits = parseDeliverEdits(bot["deliver-edits"], `${where}.deliver-edits`);
         const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
         const tags = parseTags(bot.tags, `${where}.tags`, {
           baseDir: baseOf("tags"),
@@ -11900,6 +11925,7 @@ function parseConfigBody(text5, source, managed, options) {
             baseOf(at.startsWith(`${where}.creators`) ? "creators" : "sandboxes")
           ), "instructions"),
           size: parseSize,
+          duration: parseDuration,
           socket: /* @__PURE__ */ __name((value2, at) => parseSocketPath(value2, at), "socket"),
           roleProblem: /* @__PURE__ */ __name((role) => parsedRoles?.defined.has(role) === true ? void 0 : `${role} is not a role the bot defines (${where}.roles${parsedRoles === void 0 ? " defines none" : `: ${[...parsedRoles.defined.keys()].join(", ")}`})`, "roleProblem")
         });
@@ -11943,6 +11969,7 @@ function parseConfigBody(text5, source, managed, options) {
           tags,
           peers,
           statusMessage,
+          ...deliverEdits !== void 0 && { deliverEdits },
           strangers,
           ...dms !== void 0 && { dms },
           ...welcome !== void 0 && { welcome },
@@ -14188,6 +14215,31 @@ function parseStatusMessage(value, where) {
   };
 }
 __name(parseStatusMessage, "parseStatusMessage");
+function parseDeliverEdits(value, where) {
+  if (value === void 0 || value === null || value === false) {
+    return void 0;
+  }
+  if (value === true) {
+    return DEFAULT_DELIVER_EDITS;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be true, false, or a map with debounce and model`);
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["enabled", "debounce", "model"], where);
+  if (optionalBoolean(map2.enabled, `${where}.enabled`) === false) {
+    return void 0;
+  }
+  const model = map2.model;
+  if (model !== void 0 && (typeof model !== "string" || model.trim() === "")) {
+    throw new ConfigError(`${where}.model must be a model name, such as haiku`);
+  }
+  return {
+    debounceMs: map2.debounce === void 0 ? DEFAULT_DELIVER_EDITS.debounceMs : parseShortDuration(map2.debounce, `${where}.debounce`),
+    model: typeof model === "string" ? model.trim() : DEFAULT_DELIVER_EDITS.model
+  };
+}
+__name(parseDeliverEdits, "parseDeliverEdits");
 function parseStaleAfter(value, where) {
   if (value === 0 || value === "0" || value === false || value === "off") {
     return 0;
@@ -14618,7 +14670,7 @@ function parseRunnerStall(value, where) {
 __name(parseRunnerStall, "parseRunnerStall");
 function parseRunner(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall"], where);
+  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall", "brief"], where);
   const progress = map2.progress ?? "line";
   if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
@@ -14632,7 +14684,17 @@ function parseRunner(value, where) {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
   const stall = parseRunnerStall(map2.stall, `${where}.stall`);
-  return { progress, drafts, updates, stall };
+  const brief = map2.brief ?? false;
+  if (typeof brief !== "boolean") {
+    throw new ConfigError(`${where}.brief must be true or false`);
+  }
+  return {
+    progress,
+    drafts,
+    updates,
+    stall,
+    ...brief && { brief: true }
+  };
 }
 __name(parseRunner, "parseRunner");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
@@ -15176,6 +15238,7 @@ function parseServerMessage(value) {
 }
 __name(parseServerMessage, "parseServerMessage");
 var MAX_DRAFT_ID = 2 ** 31 - 1;
+var MAX_SANDBOX_DIGEST = 16e3;
 
 // src/shared/client.ts
 var SwitchboardError = class extends Error {
@@ -15292,6 +15355,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.sessions !== void 0 && { sessions: message.sessions },
         ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
+        ...message.queue !== void 0 && { queue: message.queue },
         ...message.handOff !== void 0 && { handOff: message.handOff },
         ...message.handoff !== void 0 && { handoff: message.handoff },
         ...message.handedOff !== void 0 && { handedOff: message.handedOff },
@@ -18769,6 +18833,455 @@ function projectKey(dir, hash) {
   return `${name}-${hash(dir).slice(0, 10)}`;
 }
 __name(projectKey, "projectKey");
+
+// src/runner/briefs.ts
+var RECAP_COMMAND = "/recap";
+var BRIEF_IDLE_MS = 3 * 6e4;
+var MAX_BRIEF_TEXT = 3e3;
+var MAX_DIGEST_NOTE = 200;
+function clip2(text5) {
+  const trimmed = text5.trim();
+  return trimmed.length <= MAX_BRIEF_TEXT ? trimmed : `${trimmed.slice(0, MAX_BRIEF_TEXT - 1)}\u2026`;
+}
+__name(clip2, "clip");
+function needsActionOf(record4) {
+  if (record4.type !== "system" || record4.subtype !== "post_turn_summary") {
+    return void 0;
+  }
+  const needs = record4.needs_action;
+  if (typeof needs === "string" && needs.trim() !== "") {
+    return needs.trim();
+  }
+  if (needs === true) {
+    const detail = record4.status_detail;
+    return typeof detail === "string" && detail.trim() !== "" ? detail.trim() : "it waits for you";
+  }
+  return void 0;
+}
+__name(needsActionOf, "needsActionOf");
+function nearLimitOf(record4) {
+  const info = record4.rate_limit_info;
+  if (record4.type !== "rate_limit_event" || typeof info !== "object" || info === null) {
+    return void 0;
+  }
+  const status2 = info.status;
+  return status2 === "allowed_warning" || status2 === "rejected";
+}
+__name(nearLimitOf, "nearLimitOf");
+function recapTextOf(record4) {
+  if (record4.type !== "result" || record4.is_error === true || record4.subtype !== "success") {
+    return void 0;
+  }
+  const text5 = record4.result;
+  return typeof text5 === "string" && text5.trim() !== "" ? text5.trim() : void 0;
+}
+__name(recapTextOf, "recapTextOf");
+function turnNoteOf(record4) {
+  if (record4.type !== "system") {
+    return void 0;
+  }
+  const pick = /* @__PURE__ */ __name((...values) => {
+    for (const value of values) {
+      if (typeof value === "string" && value.trim() !== "") {
+        return value.trim().replace(/\s+/g, " ");
+      }
+    }
+    return void 0;
+  }, "pick");
+  if (record4.subtype === "post_turn_summary") {
+    return pick(record4.recent_action, record4.status_detail);
+  }
+  if (record4.subtype === "task_summary") {
+    return pick(record4.detail);
+  }
+  return void 0;
+}
+__name(turnNoteOf, "turnNoteOf");
+function countOf(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+__name(countOf, "countOf");
+function timeOf(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : void 0;
+}
+__name(timeOf, "timeOf");
+function digestLogOf(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return void 0;
+  }
+  const record4 = value;
+  const turns = [];
+  for (const entry of Array.isArray(record4.turns) ? record4.turns : []) {
+    const turn = entry;
+    const at = timeOf(turn?.at);
+    if (at !== void 0) {
+      const note2 = turn?.note;
+      turns.push({
+        at,
+        ...typeof note2 === "string" && note2 !== "" && { note: note2.slice(0, MAX_DIGEST_NOTE) }
+      });
+    }
+  }
+  const since = timeOf(record4.since);
+  return { ...since !== void 0 && { since }, turns, dropped: countOf(record4.dropped) };
+}
+__name(digestLogOf, "digestLogOf");
+function briefStateOf(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  const record4 = value;
+  const digest = digestLogOf(record4.digest);
+  return {
+    ...typeof record4.on === "boolean" && { on: record4.on },
+    ...countOf(record4.turns) > 0 && { turns: countOf(record4.turns) },
+    ...digest !== void 0 && { digest }
+  };
+}
+__name(briefStateOf, "briefStateOf");
+function digestTime(at) {
+  return `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+__name(digestTime, "digestTime");
+function digestText(options) {
+  const { turns, uncovered } = options;
+  const count2 = turns.length + uncovered;
+  const from = options.since ?? turns[0]?.at;
+  const lines = [
+    `${count2} turn${count2 === 1 ? "" : "s"}${from === void 0 ? "" : ` since ${digestTime(from)}`}.`,
+    options.recap ?? `(No recap: ${options.noRecap ?? "none came"}.)`
+  ];
+  if (uncovered > 0) {
+    lines.push(`\u2026 and ${uncovered} earlier turn${uncovered === 1 ? "" : "s"}, not covered`);
+  }
+  for (const turn of turns) {
+    const clock = new Date(turn.at).toISOString().slice(0, 16).replace("T", " ");
+    lines.push(`\u2022 ${clock}${turn.note === void 0 ? "" : `: ${turn.note}`}`);
+  }
+  return lines.join("\n");
+}
+__name(digestText, "digestText");
+var BriefKeeper = class {
+  static {
+    __name(this, "BriefKeeper");
+  }
+  #host;
+  /** The config's default (`runner.brief`, a sandbox profile's `brief`). */
+  #configured;
+  #on;
+  #turns;
+  /** A recap went to claude; its turn's result is the brief, or the digest's recap. */
+  #pending;
+  #timer;
+  /** When the last turn ended: activity after it puts the brief off. */
+  #endedAt = 0;
+  #activeAt = 0;
+  #nearLimit = false;
+  /** The latest needs_action flagged, so the same one isn't flagged after every turn. */
+  #flagged;
+  /** What a digest covers at most; none: the session has no digests. */
+  #caps;
+  #log;
+  /** Claude Code's note on the turn that runs, for the digest. */
+  #note;
+  /** A digest was asked for and waits for the session to go idle. */
+  #digestWanted;
+  /** The last turn was the runner's own: Claude Code's notes after it are not the session's. */
+  #afterOwn = false;
+  constructor(host, options) {
+    this.#host = host;
+    this.#configured = options.on;
+    this.#on = options.state?.on;
+    this.#turns = options.state?.turns ?? 0;
+    this.#caps = options.digest;
+    this.#log = options.state?.digest ?? { turns: [], dropped: 0 };
+  }
+  /** The digest's caps changed (a profile the switchboard gave again); none: no digests. */
+  configureDigest(caps) {
+    this.#caps = caps;
+  }
+  /**
+   * The owner asked for a digest (`demand`), or the profile's schedule did (`scheduled`). It
+   * is made when the session is idle: at once if it is, else when it goes idle. With nothing
+   * since the previous digest a demand is answered so, and a schedule makes none.
+   */
+  requestDigest(kind) {
+    if (this.#caps === void 0) {
+      return;
+    }
+    if (this.#log.turns.length === 0 && this.#log.dropped === 0) {
+      if (kind === "demand") {
+        const since = this.#log.since;
+        this.#host.post(
+          `Nothing happened${since === void 0 ? "" : ` since ${digestTime(since)}`}.`,
+          "digest"
+        );
+      }
+      return;
+    }
+    this.#digestWanted = this.#digestWanted === "demand" ? "demand" : kind;
+    if (this.#pending === void 0 && this.#host.idle()) {
+      this.#digestDue();
+    }
+  }
+  /** Whether briefs are made: the owner's choice, else the config's. */
+  get on() {
+    return this.#on ?? this.#configured;
+  }
+  /** The owner's choice, if they made one. */
+  get chosen() {
+    return this.#on;
+  }
+  /** A recap is out: its turn is the runner's own. */
+  get pending() {
+    return this.#pending !== void 0;
+  }
+  /** The session's own turns since the last brief. */
+  get turns() {
+    return this.#turns;
+  }
+  /** The turns kept for the next digest. */
+  get digestLog() {
+    return this.#log;
+  }
+  /** The config's default changed (a reload, a profile the switchboard gave again). */
+  configure(on) {
+    this.#configured = on;
+    this.#arm();
+  }
+  /**
+   * The owner's `/brief on|off`; undefined: the config decides again. A choice that matches
+   * the config is kept all the same: the owner said so.
+   */
+  set(on) {
+    this.#on = on;
+    this.#save();
+    this.#arm();
+  }
+  /** One record of claude's stdout: the signals (summaries, rate limits) and activity. */
+  observe(record4) {
+    const near = nearLimitOf(record4);
+    if (near !== void 0) {
+      this.#nearLimit = near;
+      return;
+    }
+    if (record4.type === "system" && record4.subtype !== "init") {
+      if (this.#pending !== void 0 || this.#afterOwn) {
+        return;
+      }
+      this.#noted(record4);
+      if (record4.subtype === "post_turn_summary") {
+        this.#flag(record4);
+      }
+      return;
+    }
+    if (record4.type === "result" || record4.type === "keep_alive") {
+      return;
+    }
+    this.#afterOwn = false;
+    this.#activeAt = this.#host.now();
+  }
+  /**
+   * A turn ended (its `result`). `own`: the runner's own turn (the connect), not the session's
+   * work. The recap's own turn is known by the keeper, whatever `own` says.
+   */
+  turnEnded(record4, own) {
+    const pending = this.#pending;
+    if (pending !== void 0) {
+      this.#pending = void 0;
+      this.#afterOwn = true;
+      const text5 = recapTextOf(record4);
+      if (pending === "digest") {
+        this.#postDigest(text5, text5 === void 0 ? "the recap failed" : void 0);
+        return;
+      }
+      if (text5 === void 0) {
+        this.#host.log("the recap for the brief failed; none is posted");
+        if (this.#digestWanted !== void 0) {
+          this.#arm();
+        }
+        return;
+      }
+      this.#turns = 0;
+      this.#save();
+      this.#host.post(clip2(text5), "brief");
+      this.#arm();
+      return;
+    }
+    if (own) {
+      this.#afterOwn = true;
+      return;
+    }
+    this.#turns += 1;
+    this.#endedAt = this.#host.now();
+    if (this.#caps !== void 0) {
+      this.#log.turns.push({
+        at: this.#endedAt,
+        ...this.#note !== void 0 && { note: this.#note }
+      });
+      while (this.#log.turns.length > this.#caps.maxTurns) {
+        this.#log.turns.shift();
+        this.#log.dropped += 1;
+      }
+    }
+    this.#note = void 0;
+    this.#save();
+    this.#arm();
+  }
+  /** claude exited: a recap that was out is lost with it. */
+  detached() {
+    this.#pending = void 0;
+    this.#cancel();
+  }
+  /** The runner stops: no more timers. */
+  stop() {
+    this.#cancel();
+  }
+  /**
+   * Claude Code's note on a turn, for the digest. It may come before the turn's `result` (the
+   * turn that runs gets it) or after (the turn that just ended gets it).
+   */
+  #noted(record4) {
+    const note2 = turnNoteOf(record4);
+    if (note2 === void 0 || this.#caps === void 0) {
+      return;
+    }
+    const clipped = note2.length <= MAX_DIGEST_NOTE ? note2 : `${note2.slice(0, MAX_DIGEST_NOTE - 1)}\u2026`;
+    const last = this.#log.turns.at(-1);
+    if (last !== void 0 && this.#activeAt <= this.#endedAt && last.at === this.#endedAt) {
+      if (last.note === void 0 || record4.subtype === "post_turn_summary") {
+        last.note = clipped;
+        this.#save();
+      }
+      return;
+    }
+    if (this.#note === void 0 || record4.subtype === "post_turn_summary") {
+      this.#note = clipped;
+    }
+  }
+  /** A `post_turn_summary` that says the session waits for a person: flagged at once. */
+  #flag(record4) {
+    const needs = needsActionOf(record4);
+    if (needs === void 0) {
+      this.#flagged = void 0;
+      return;
+    }
+    if (this.on && needs !== this.#flagged) {
+      this.#flagged = needs;
+      this.#host.post(clip2(needs), "flag");
+    }
+  }
+  #arm() {
+    this.#cancel();
+    if (!(this.on && this.#turns > 0 || this.#digestWanted !== void 0)) {
+      return;
+    }
+    this.#timer = this.#host.setTimer(BRIEF_IDLE_MS, () => {
+      this.#timer = void 0;
+      this.#due();
+    });
+  }
+  #cancel() {
+    this.#timer?.cancel();
+    this.#timer = void 0;
+  }
+  /** The idle wait is over: a digest that waits, else a brief, if nothing stands in the way. */
+  #due() {
+    if (this.#pending !== void 0) {
+      return;
+    }
+    if (this.#activeAt > this.#endedAt || !this.#host.idle()) {
+      return;
+    }
+    if (this.#digestWanted !== void 0) {
+      this.#digestDue();
+      return;
+    }
+    if (!this.on || this.#turns === 0) {
+      return;
+    }
+    if (this.#nearLimit) {
+      this.#host.log("near the rate limit: no brief this time");
+      return;
+    }
+    if (this.#host.submit()) {
+      this.#pending = "brief";
+    }
+  }
+  /** The session is idle and a digest waits: its recap, or the digest without one. */
+  #digestDue() {
+    if (this.#nearLimit) {
+      this.#postDigest(void 0, "near the rate limit");
+      return;
+    }
+    if (this.#host.submit()) {
+      this.#pending = "digest";
+      return;
+    }
+    this.#arm();
+  }
+  /** Posts the digest of the turns kept, and starts the next one from now. */
+  #postDigest(recap, noRecap) {
+    this.#digestWanted = void 0;
+    const caps = this.#caps;
+    const now = this.#host.now();
+    const turns = this.#log.turns.filter(
+      (turn) => caps === void 0 || turn.at >= now - caps.maxAgeMs
+    );
+    let uncovered = this.#log.dropped + this.#log.turns.length - turns.length;
+    const render = /* @__PURE__ */ __name(() => digestText({
+      since: this.#log.since,
+      recap: recap === void 0 ? void 0 : clip2(recap),
+      ...noRecap !== void 0 && { noRecap },
+      turns,
+      uncovered
+    }), "render");
+    let text5 = render();
+    while (text5.length > MAX_SANDBOX_DIGEST && turns.length > 0) {
+      turns.shift();
+      uncovered += 1;
+      text5 = render();
+    }
+    this.#log = { since: now, turns: [], dropped: 0 };
+    if (recap !== void 0) {
+      this.#turns = 0;
+    }
+    this.#save();
+    this.#host.post(text5, "digest");
+    this.#arm();
+  }
+  #save() {
+    this.#host.persist({
+      ...this.#on !== void 0 && { on: this.#on },
+      turns: this.#turns,
+      ...this.#caps !== void 0 && { digest: this.#log }
+    });
+  }
+};
+function briefText(text5, kind) {
+  if (kind === "digest") {
+    return `\u{1F5DE} Digest: ${text5}`;
+  }
+  return kind === "brief" ? `\u{1F4DD} ${text5}` : `\u2757 Needs you: ${text5}`;
+}
+__name(briefText, "briefText");
+function briefStatusText(on, chosen) {
+  const whose = chosen === void 0 ? " (the config's default)" : "";
+  return on ? `Briefs are on${whose}: when the session goes idle after work, its /recap comes here. /brief off stops them.` : `Briefs are off${whose}. /brief on: when the session goes idle after work, its /recap comes here, paid from its plan.`;
+}
+__name(briefStatusText, "briefStatusText");
+function briefCommand(args, keeper) {
+  const word = args.trim().toLowerCase();
+  if (word === "") {
+    return briefStatusText(keeper.on, keeper.chosen);
+  }
+  if (word !== "on" && word !== "off") {
+    return "Use /brief, /brief on or /brief off.";
+  }
+  keeper.set(word === "on");
+  return word === "on" ? "Briefs on: when the session goes idle after work, its /recap comes here." : "Briefs off.";
+}
+__name(briefCommand, "briefCommand");
 
 // src/runner/busy.ts
 var BusyFolders = class {
@@ -22397,6 +22910,10 @@ var StallTracker = class {
   waive(key) {
     this.#waived.add(key);
   }
+  /** The background commands watched: started, and not found gone yet. */
+  get backgroundCount() {
+    return this.#background.size;
+  }
   /** Whether anything could stall: a turn runs, or background commands are watched. */
   watching(turnRunning) {
     return turnRunning || this.#background.size > 0;
@@ -22506,6 +23023,37 @@ var StallTracker = class {
 };
 
 // src/runner/conversion.ts
+function savedPrompt(prompt) {
+  return prompt.ref === void 0 ? prompt.text : { text: prompt.text, ref: prompt.ref };
+}
+__name(savedPrompt, "savedPrompt");
+function queuedPrompt(saved) {
+  return typeof saved === "string" ? { text: saved } : { text: saved.text, ref: saved.ref };
+}
+__name(queuedPrompt, "queuedPrompt");
+function savedPromptOf(value) {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (value === null || typeof value !== "object") {
+    return void 0;
+  }
+  const raw = value;
+  const ref = raw.ref;
+  if (typeof raw.text !== "string" || ref === null || typeof ref !== "object" || !Number.isSafeInteger(ref.chatId) || !Number.isSafeInteger(ref.messageId)) {
+    return typeof raw.text === "string" ? raw.text : void 0;
+  }
+  return {
+    text: raw.text,
+    ref: {
+      chatId: ref.chatId,
+      messageId: ref.messageId,
+      ...Number.isSafeInteger(ref.threadId) && { threadId: ref.threadId },
+      ...Number.isSafeInteger(ref.fromId) && { fromId: ref.fromId }
+    }
+  };
+}
+__name(savedPromptOf, "savedPromptOf");
 var PROGRESS_INTERVAL_MS = 3e3;
 var MAX_QUEUED = 20;
 var MAX_ARG = 60;
@@ -22688,7 +23236,7 @@ function conversationStateOf(value) {
   const raw = value;
   const strings = /* @__PURE__ */ __name((list4) => Array.isArray(list4) ? list4.filter((item) => typeof item === "string") : [], "strings");
   const out = {
-    queue: strings(raw.queue),
+    queue: Array.isArray(raw.queue) ? raw.queue.map(savedPromptOf).filter((prompt) => prompt !== void 0) : [],
     background: strings(raw.background)
   };
   const turn = raw.turn;
@@ -22912,6 +23460,10 @@ var Conversation = class {
   #submitted = false;
   #muteNext = false;
   #queue = [];
+  /** The waiting prompts the switchboard was told of (marked queued, #214), and that telling. */
+  #holds = /* @__PURE__ */ new WeakMap();
+  /** A waiting prompt is being checked with the switchboard before it goes (#214). */
+  #releasing = false;
   /** Telegram calls, one at a time, in order. */
   #chain = Promise.resolve();
   #nextRequest = 1;
@@ -22986,8 +23538,13 @@ var Conversation = class {
   #stopped = false;
   /** The model claude's latest `system`/`init` reported. */
   #initModel;
+  /** A recap for the session's brief went to claude (briefs.ts): its turn is the runner's own. */
+  #recapping = false;
+  /** A turn ended: the runner's own (the connect, a recap) or the session's. */
+  #onTurnEnd;
   constructor(deps, options) {
     this.#deps = deps;
+    this.#onTurnEnd = options.onTurnEnd;
     this.#onLimits = options.onLimits;
     this.#onMenu = options.onMenu;
     this.#onModels = options.onModels;
@@ -23039,7 +23596,13 @@ var Conversation = class {
    * the owner is asked about once claude is up.
    */
   restore(state) {
-    this.#queue.push(...(state.queue ?? []).slice(0, MAX_QUEUED));
+    for (const saved of (state.queue ?? []).slice(0, MAX_QUEUED)) {
+      const prompt = queuedPrompt(saved);
+      this.#queue.push(prompt);
+      if (prompt.ref !== void 0) {
+        this.#holds.set(prompt, Promise.resolve());
+      }
+    }
     this.#background = [...state.background ?? []].slice(-MAX_BACKGROUND);
     if (state.turn !== void 0) {
       this.#cut = { ...state.turn, lines: [...state.turn.lines] };
@@ -23059,6 +23622,31 @@ var Conversation = class {
       return true;
     }
     return !this.busy && this.#queue.length === 0 && !this.#asks.waiting && this.#cut === void 0 && !this.#holding;
+  }
+  /**
+   * Whether background commands the session started still run, as far as the stall checks
+   * know (they watch them only while they are on).
+   */
+  get backgroundRunning() {
+    return (this.#stall?.backgroundCount ?? 0) > 0;
+  }
+  /**
+   * Writes Claude Code's `/recap` to claude for the session's brief (briefs.ts), when claude
+   * is free: nothing runs, waits or is undecided, no message of the owner's waits. Its turn is
+   * the runner's own: muted, never shown as an answer, never the owner's input (a restart
+   * doesn't offer to go on with it). False when claude isn't free for it now.
+   */
+  recap() {
+    if (!this.idle || this.#stopped || this.#write === void 0 || this.#switching !== void 0 || this.#change !== void 0 || this.#applying !== void 0 || this.#relaunching) {
+      return false;
+    }
+    this.#submitted = true;
+    this.#muteNext = true;
+    this.#recapping = true;
+    this.#inflight = { at: this.#deps.now() };
+    this.#deps.debug("a recap for the brief to claude");
+    this.#write(userLine(RECAP_COMMAND));
+    return true;
   }
   /** Whether a turn is running (or a message is waiting for claude to start one). */
   get busy() {
@@ -23131,6 +23719,7 @@ var Conversation = class {
     this.#onPlan = void 0;
     this.#relaunching = false;
     this.#initModel = void 0;
+    this.#recapping = false;
     if (this.#modelRequest !== void 0) {
       this.#modelRequest = void 0;
       const model = this.#applying?.model;
@@ -23348,6 +23937,10 @@ var Conversation = class {
     if (this.#deps.control !== void 0 && this.#controlCommand(message.command)) {
       return;
     }
+    if (message.command?.name === "brief" && this.#deps.brief !== void 0) {
+      this.#notify(this.#deps.brief(message.command.args));
+      return;
+    }
     if (message.command?.name === "progress") {
       const args = message.command.args.trim().split(/\s+/).filter(Boolean);
       if (args.length === 0) {
@@ -23402,7 +23995,15 @@ var Conversation = class {
     if (this.#asks.takeText(prompt)) {
       return;
     }
-    this.#take(prompt);
+    this.#take(
+      prompt,
+      message.messageId === void 0 || message.ephemeral !== void 0 ? void 0 : {
+        chatId: message.chat.id,
+        messageId: message.messageId,
+        ...message.chat.threadId !== void 0 && { threadId: message.chat.threadId },
+        fromId: message.from.id
+      }
+    );
   }
   /**
    * Deletes the owner's message that held a plugin option's secret, at once;
@@ -23422,8 +24023,12 @@ var Conversation = class {
       }
     })();
   }
-  /** A prompt for claude: queued, and written once it is free. */
-  #take(prompt) {
+  /**
+   * A prompt for claude: queued, and written once it is free. One from the
+   * owner's message (`ref`) that has to wait is marked queued, with Send now
+   * and Cancel (#214).
+   */
+  #take(prompt, ref) {
     if (this.#queue.length >= MAX_QUEUED) {
       this.#enqueue(async () => {
         await this.#deps.out.send(
@@ -23433,8 +24038,70 @@ var Conversation = class {
       });
       return;
     }
-    this.#queue.push(prompt);
+    const entry = { text: prompt, ...ref !== void 0 && { ref } };
+    this.#queue.push(entry);
     this.#save();
+    this.#route();
+    const hold = this.#deps.out.queueHold?.bind(this.#deps.out);
+    if (entry.ref !== void 0 && hold !== void 0 && this.#queue.includes(entry)) {
+      this.#holds.set(entry, hold(entry.ref));
+      this.#save();
+    }
+  }
+  /**
+   * A press on a waiting message's buttons (#214): Cancel drops it; Send now
+   * puts it first and interrupts the running turn, so it goes next.
+   */
+  onQueueAction(action, chatId2, messageId) {
+    const index = this.#queue.findIndex(
+      (entry2) => entry2.ref?.chatId === chatId2 && entry2.ref.messageId === messageId
+    );
+    const entry = this.#queue[index];
+    if (entry === void 0) {
+      return;
+    }
+    this.#queue.splice(index, 1);
+    if (action === "cancel") {
+      this.#holds.delete(entry);
+      this.#deps.log("the owner cancelled a waiting message");
+      this.#save();
+      return;
+    }
+    this.#queue.unshift(entry);
+    this.#save();
+    if (this.#write !== void 0 && (this.#turn !== void 0 || this.#submitted)) {
+      if (this.#turn !== void 0) {
+        this.#turn.interrupted = true;
+      }
+      this.#deps.log("interrupting the current turn (Send now)");
+      this.#write(interruptLine(`teleclaude-stop-${this.#nextRequest++}`));
+      this.#asks.stopAll();
+      return;
+    }
+    this.#pump();
+  }
+  /**
+   * The owner edited a message still waiting (#214, `deliver-edits`): it goes
+   * as it is now. One that went to claude already is not this (its plugin
+   * hears of the edit).
+   */
+  onQueuedEdit(message) {
+    const entry = this.#queue.find(
+      (prompt) => prompt.ref !== void 0 && prompt.ref.chatId === message.chat.id && prompt.ref.messageId === message.messageId
+    );
+    if (entry === void 0) {
+      return;
+    }
+    const text5 = ownerPrompt(message, void 0);
+    if (text5.trim() === "") {
+      return;
+    }
+    entry.text = text5;
+    this.#deps.log("the owner edited a waiting message: it goes as edited");
+    this.#save();
+  }
+  /** Where a prompt just queued goes on from: the session's state decides. */
+  #route() {
     if (this.#stopped) {
       const waiting = this.#queue.length;
       this.#notify(
@@ -23653,13 +24320,42 @@ The session sees the change once its plugins are reloaded.` : text5,
   #pump() {
     if (this.busy || this.#write === void 0 || this.#holding || this.#cut !== void 0 || // Waiting to start again on another plan: the next turn runs there.
     this.#switching !== void 0 || // The owner's change of the session goes first; a stopped session takes nothing.
-    this.#change !== void 0 || this.#applying !== void 0 || this.#stopped) {
+    this.#change !== void 0 || this.#applying !== void 0 || this.#stopped || this.#releasing) {
       return;
     }
-    const next = this.#queue.shift();
-    if (next === void 0) {
+    const head = this.#queue[0];
+    if (head === void 0) {
       return;
     }
+    const held = this.#holds.get(head);
+    const release = this.#deps.out.queueRelease?.bind(this.#deps.out);
+    if (held !== void 0 && head.ref !== void 0 && release !== void 0) {
+      this.#releasing = true;
+      const ref = head.ref;
+      void (async () => {
+        let released;
+        try {
+          await held;
+          released = await release([ref]);
+        } catch (error) {
+          this.#deps.log(`checking a waiting message failed: ${error.message}`);
+        } finally {
+          this.#releasing = false;
+          this.#holds.delete(head);
+        }
+        if (released !== void 0 && released.length === 0) {
+          const index = this.#queue.indexOf(head);
+          if (index !== -1) {
+            this.#queue.splice(index, 1);
+            this.#save();
+          }
+        }
+        this.#pump();
+      })();
+      return;
+    }
+    this.#queue.shift();
+    const next = head.text;
     this.#submitted = true;
     this.#inflight = { at: this.#deps.now(), prompt: next };
     this.#save();
@@ -23700,7 +24396,10 @@ The session sees the change once its plugins are reloaded.` : text5,
     const turn = this.#cut ?? this.#record();
     this.#deps.persist?.({
       ...turn !== void 0 && { turn },
-      queue: [...this.#queue],
+      // A message keeps its ids only while marked queued: the next run asks before it goes.
+      queue: this.#queue.map(
+        (prompt) => this.#holds.has(prompt) ? savedPrompt(prompt) : prompt.text
+      ),
       background: [...this.#background]
     });
   }
@@ -23767,7 +24466,7 @@ The session sees the change once its plugins are reloaded.` : text5,
     this.#offer = void 0;
     const dropped = choice === "drop" ? this.#queue.length : 0;
     if (choice === "continue") {
-      this.#queue.unshift(cut.prompt ?? restartPrompt(cut.cut, this.#background));
+      this.#queue.unshift({ text: cut.prompt ?? restartPrompt(cut.cut, this.#background) });
     } else {
       this.#queue.length = 0;
     }
@@ -23870,6 +24569,8 @@ The session sees the change once its plugins are reloaded.` : text5,
   }
   #onResult(record4) {
     const turn = this.#turn;
+    const own = this.#recapping || (turn === void 0 ? this.#muteNext : turn.muted);
+    this.#recapping = false;
     this.#turn = void 0;
     this.#submitted = false;
     this.#muteNext = false;
@@ -23880,7 +24581,7 @@ The session sees the change once its plugins are reloaded.` : text5,
     this.#stall?.turnEnded();
     this.#checkStalls();
     if (turn?.interrupted === true && this.#continueAfterStop) {
-      this.#queue.unshift(STALL_CONTINUE_PROMPT);
+      this.#queue.unshift({ text: STALL_CONTINUE_PROMPT });
     }
     this.#continueAfterStop = false;
     this.#save();
@@ -23916,6 +24617,7 @@ The session sees the change once its plugins are reloaded.` : text5,
     if (turn !== void 0 && turn.apiError === void 0 && !turn.interrupted) {
       this.#liftedEarly = false;
     }
+    this.#onTurnEnd?.(record4, own);
     this.#relaunchForSwitch();
     this.#applyChange();
     this.#offerRecovery();
@@ -23931,7 +24633,7 @@ The session sees the change once its plugins are reloaded.` : text5,
   #onApiError(kind) {
     if (kind === "rate_limit" && this.#usageLimit !== void 0 && this.#switching !== void 0) {
       this.#usageLimit = void 0;
-      this.#queue.unshift(PLAN_CONTINUE_PROMPT);
+      this.#queue.unshift({ text: PLAN_CONTINUE_PROMPT });
       this.#save();
       return;
     }
@@ -24078,7 +24780,9 @@ The session sees the change once its plugins are reloaded.` : text5,
     this.#liftedEarly = how === "available";
     if (how !== "cancel") {
       this.#usageLimit = void 0;
-      this.#queue.unshift(how === "switch" ? PLAN_CONTINUE_PROMPT : LIMIT_CONTINUE_PROMPT);
+      this.#queue.unshift({
+        text: how === "switch" ? PLAN_CONTINUE_PROMPT : LIMIT_CONTINUE_PROMPT
+      });
       this.#save();
     }
     this.#deps.log(`the usage-limit pause ended (${how})`);
@@ -25751,6 +26455,8 @@ var SwitchboardLink = class {
   #onMessage;
   #onDraftStopped;
   #onPress;
+  #onQueuedEdit;
+  #onQueueAction;
   #onSpawn;
   #spawnDefault;
   #harness;
@@ -25783,6 +26489,8 @@ var SwitchboardLink = class {
     this.#onMessage = options.onMessage;
     this.#onDraftStopped = options.onDraftStopped;
     this.#onPress = options.onPress;
+    this.#onQueueAction = options.onQueueAction;
+    this.#onQueuedEdit = options.onQueuedEdit;
     this.#onSpawn = options.onSpawn;
     this.#spawnDefault = options.spawnDefault;
     this.#harness = options.harness === true;
@@ -25982,6 +26690,10 @@ var SwitchboardLink = class {
             this.#onMessage(event);
           } else if (event.type === "draft-stopped") {
             this.#onDraftStopped?.(event.draftId);
+          } else if (event.type === "message-edit" && event.queued === true) {
+            this.#onQueuedEdit?.({ type: "message", ...event.message });
+          } else if (event.type === "queue-action") {
+            this.#onQueueAction?.(event.action, event.chatId, event.messageId);
           } else if (event.type === "button-press") {
             this.#onPress?.(event);
           } else if (event.type === "spawn" && connection !== void 0) {
@@ -26092,6 +26804,50 @@ var SwitchboardLink = class {
         this.#deps.log(`sending to the owner failed: ${error.message}`);
         return void 0;
       }
+    }
+  }
+  /** The owner's message waits for the running turn: the switchboard marks it (#214). */
+  async queueHold(ref) {
+    const hosted = await this.#ready();
+    if (hosted === void 0) {
+      return;
+    }
+    try {
+      await hosted.connection.request({
+        type: "queue",
+        sessionId: hosted.sessionId,
+        action: "hold",
+        messages: [ref]
+      });
+    } catch (error) {
+      this.#deps.log(
+        `marking the owner's message ${ref.messageId} queued failed: ${error.message}`
+      );
+    }
+  }
+  /** Which of these waiting messages may go to claude now (#214); undefined when not asked. */
+  async queueRelease(refs) {
+    const hosted = await this.#ready();
+    if (hosted === void 0) {
+      return void 0;
+    }
+    try {
+      const reply = await hosted.connection.request({
+        type: "queue",
+        sessionId: hosted.sessionId,
+        action: "release",
+        messages: refs
+      });
+      const released = reply.queue?.released;
+      if (released === void 0) {
+        return void 0;
+      }
+      return refs.filter(
+        (ref) => released.some((done) => done.chatId === ref.chatId && done.messageId === ref.messageId)
+      );
+    } catch (error) {
+      this.#deps.log(`checking the owner's waiting messages failed: ${error.message}`);
+      return void 0;
     }
   }
   /**
@@ -27852,6 +28608,17 @@ var RUNNER_SESSION = "sandbox-runner";
 var LINK_RETRY_MS = [1e3, 2e3, 5e3, 1e4, 3e4];
 var SANDBOX_DENIED_HARNESS_TOOLS = ["AskUserQuestion"];
 var SANDBOX_PROMPT = "You run headless under the teleclaude runner, as a sandbox session (see the teleclaude instructions for whose sandbox this is). Every message reaches you as a teleclaude event: answer with the teleclaude tools (send, reply), never only in your reply text, which nobody reads. Ask questions in the chat, not with AskUserQuestion. Your repositories are in the folders under your working folder; git push works through the configured credential helper. Telegram shows Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
+function briefOf(profile, key) {
+  if (key === "profile") {
+    return profile.brief === true;
+  }
+  return profile.creators.find((creator) => String(creator.id) === key)?.brief === true;
+}
+__name(briefOf, "briefOf");
+function digestCapsOf(profile) {
+  return profile.digest ?? { maxAgeMs: DIGEST_MAX_AGE_MS, maxTurns: DIGEST_MAX_TURNS };
+}
+__name(digestCapsOf, "digestCapsOf");
 function slotFolder(workspace, creator) {
   return path22.join(workspace, creator === void 0 ? "profile" : String(creator));
 }
@@ -27946,6 +28713,8 @@ var SandboxLink = class {
   #profile;
   #creator;
   #onProfile;
+  /** The owner's word on a session, pushed by the switchboard. */
+  onControl;
   #connection;
   #waiters = [];
   /** The sessions named so far, by id: their creator. */
@@ -27964,6 +28733,11 @@ var SandboxLink = class {
       try {
         connection = await this.#deps.connect();
         const closed = new Promise((resolve) => connection?.onClose(resolve));
+        connection.onEvent?.((event) => {
+          if (event.type === "sandbox-control") {
+            this.onControl?.(event);
+          }
+        });
         const reply = await connection.request({
           type: "sandbox-runner",
           sessionId: RUNNER_SESSION,
@@ -28105,6 +28879,25 @@ var SandboxRunner = class {
       (profile) => this.#onProfile(profile),
       options.creator
     );
+    this.#link.onControl = (event) => this.#onControl(event);
+  }
+  /** Whether each slot's briefs are on, as the switchboard said last (by slot key). */
+  #briefs = /* @__PURE__ */ new Map();
+  /** The owner's word on one of its sessions, from the switchboard. */
+  #onControl(event) {
+    const key = event.creator === void 0 ? "profile" : String(event.creator);
+    if (event.brief !== void 0) {
+      this.#briefs.set(key, event.brief);
+      this.#slots.get(key)?.briefs?.configure(event.brief);
+    }
+    if (event.digest !== void 0) {
+      const briefs = this.#slots.get(key)?.briefs;
+      if (briefs === void 0) {
+        this.#deps.log(`no digest of ${key}: its session isn't running`);
+      } else {
+        briefs.requestDigest(event.digest);
+      }
+    }
   }
   /** The sessions it runs now, by key (a creator's id, or `profile`). */
   get sessions() {
@@ -28148,6 +28941,17 @@ var SandboxRunner = class {
       return;
     }
     this.#profile = profile;
+    for (const key of [
+      "profile",
+      ...profile.creators.map((creator) => String(creator.id)),
+      ...this.#slots.keys()
+    ]) {
+      this.#briefs.set(key, briefOf(profile, key));
+    }
+    for (const [key, slot] of this.#slots) {
+      slot.briefs?.configure(this.#briefs.get(key) ?? false);
+      slot.briefs?.configureDigest(digestCapsOf(profile));
+    }
     this.#reconciling = this.#reconciling.then(() => this.#reconcile(profile));
     void this.#reconciling.then(() => this.#gotProfile?.());
   }
@@ -28250,6 +29054,52 @@ var SandboxRunner = class {
       debug: deps.debug,
       signal
     });
+    const briefsFile = path22.join(path22.dirname(at.stateFile), "briefs.json");
+    let running = false;
+    let ownTurns = 0;
+    const briefs = new BriefKeeper(
+      {
+        submit: /* @__PURE__ */ __name(() => {
+          if (write === void 0 || running) {
+            return false;
+          }
+          write(userMessage(RECAP_COMMAND));
+          return true;
+        }, "submit"),
+        idle: /* @__PURE__ */ __name(() => write !== void 0 && !running && ownTurns === 0, "idle"),
+        post: /* @__PURE__ */ __name((text5, as) => {
+          const session = slot.session;
+          if (session !== void 0) {
+            void this.#link.ask({ kind: "brief", session, as, text: text5 }, signal).catch(
+              (error) => log2(`posting the ${as} failed: ${error.message}`)
+            );
+          }
+        }, "post"),
+        persist: /* @__PURE__ */ __name((state) => {
+          deps.files.writeJson(briefsFile, {
+            turns: state.turns,
+            ...state.digest !== void 0 && { digest: state.digest }
+          }).catch((error) => {
+            deps.debug(`keeping the brief's state failed: ${error.message}`);
+          });
+        }, "persist"),
+        now: deps.now,
+        setTimer: deps.setTimer ?? ((ms, run4) => {
+          const timer = setTimeout(run4, ms);
+          timer.unref();
+          return { cancel: /* @__PURE__ */ __name(() => clearTimeout(timer), "cancel") };
+        }),
+        log: log2
+      },
+      {
+        on: this.#briefs.get(slot.key) ?? briefOf(profile, slot.key),
+        state: (({ on: _on, ...kept }) => kept)(
+          briefStateOf(await deps.files.readJson(briefsFile))
+        ),
+        digest: digestCapsOf(profile)
+      }
+    );
+    slot.briefs = briefs;
     const plan = profile.plan;
     const supervisorOptions = {
       claude: options.claude,
@@ -28316,12 +29166,17 @@ var SandboxRunner = class {
       log: log2,
       debug: deps.debug,
       hooks: {
-        started: /* @__PURE__ */ __name((writer) => {
+        started: /* @__PURE__ */ __name((writer, info) => {
           write = writer;
           launches += 1;
+          running = false;
+          ownTurns = info.connecting ? 1 : 0;
         }, "started"),
         exited: /* @__PURE__ */ __name(() => {
           write = void 0;
+          running = false;
+          ownTurns = 0;
+          briefs.detached();
           permissions?.dropAll();
         }, "exited"),
         session: /* @__PURE__ */ __name((session) => {
@@ -28330,7 +29185,12 @@ var SandboxRunner = class {
           }
           expected = session;
           void name(session).then(
-            () => write?.(userMessage(connectCommand(profile.bot))),
+            () => {
+              if (write !== void 0) {
+                ownTurns += 1;
+                write(userMessage(connectCommand(profile.bot)));
+              }
+            },
             (error) => log2(`naming session ${session} failed: ${error.message}`)
           );
         }, "session"),
@@ -28344,9 +29204,22 @@ var SandboxRunner = class {
             return;
           }
           const session = slot.session;
-          if (record4.type === "result" && session !== void 0) {
-            report({ kind: "report", session, turn: true });
+          briefs.observe(record4);
+          if (record4.type === "result") {
+            running = false;
+            const recap = briefs.pending;
+            const own = !recap && ownTurns > 0;
+            if (own) {
+              ownTurns -= 1;
+            }
+            briefs.turnEnded(record4, recap || own);
+            if (session !== void 0 && !recap) {
+              report({ kind: "report", session, turn: true });
+            }
             return;
+          }
+          if (record4.type === "stream_event" || record4.type === "assistant" || record4.type === "user" || record4.type === "system" && record4.subtype === "init") {
+            running = true;
           }
           if (record4.type !== "system" || record4.subtype !== "init" || typeof record4.model !== "string") {
             return;
@@ -29983,6 +30856,7 @@ async function runRunner(run4) {
     ...run4.stopTimeoutMs !== void 0 && { stopTimeoutMs: run4.stopTimeoutMs },
     progress: run4.progress ?? target.bot.runner?.progress ?? "line",
     drafts: run4.drafts ?? target.bot.runner?.drafts ?? true,
+    brief: target.bot.runner?.brief === true,
     // Every session streams into the owner's chat with the bot (each in its topic).
     draftBudget: new DraftBudget({
       now: Date.now,
@@ -30357,6 +31231,8 @@ function startSession(common, spec) {
       name: spec.name,
       onMessage: /* @__PURE__ */ __name((message) => void conversation?.onOwnerMessage(message), "onMessage"),
       onDraftStopped: /* @__PURE__ */ __name((draftId) => conversation?.onDraftStopped(draftId), "onDraftStopped"),
+      onQueueAction: /* @__PURE__ */ __name((action, chatId2, messageId) => conversation?.onQueueAction(action, chatId2, messageId), "onQueueAction"),
+      onQueuedEdit: /* @__PURE__ */ __name((message) => conversation?.onQueuedEdit(message), "onQueuedEdit"),
       onPress: /* @__PURE__ */ __name((event) => {
         if (common.onPress?.(event.label) !== true) {
           conversation?.onButtonPress(event);
@@ -30391,9 +31267,27 @@ function startSession(common, spec) {
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log2
   );
+  const briefs = new BriefKeeper(
+    {
+      submit: /* @__PURE__ */ __name(() => conversation?.recap() ?? false, "submit"),
+      idle: /* @__PURE__ */ __name(() => conversation?.idle === true && !conversation.backgroundRunning, "idle"),
+      post: /* @__PURE__ */ __name((text5, kind) => {
+        void link.send(briefText(text5, kind), { silent: kind === "brief" });
+      }, "post"),
+      persist: /* @__PURE__ */ __name((value) => void state.update({ briefs: value }), "persist"),
+      now: Date.now,
+      setTimer: /* @__PURE__ */ __name((ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return { cancel: /* @__PURE__ */ __name(() => clearTimeout(timer), "cancel") };
+      }, "setTimer"),
+      log: log2
+    },
+    { on: common.brief, state: briefStateOf(spec.saved.briefs) }
+  );
   const talk = new Conversation(
     {
       out: link,
+      brief: /* @__PURE__ */ __name((args) => briefCommand(args, briefs), "brief"),
       now: Date.now,
       setTimer: /* @__PURE__ */ __name((ms, fn) => {
         const timer = setTimeout(fn, ms);
@@ -30467,7 +31361,8 @@ function startSession(common, spec) {
           common.onClaudeModels(models);
         }
       }, "onModels"),
-      menu: common.menu(spec.name)
+      menu: common.menu(spec.name),
+      onTurnEnd: /* @__PURE__ */ __name((record4, own) => briefs.turnEnded(record4, own), "onTurnEnd")
     }
   );
   conversation = talk;
@@ -30499,9 +31394,15 @@ function startSession(common, spec) {
     debug,
     hooks: {
       started: /* @__PURE__ */ __name((write, info) => talk.attach(write, info), "started"),
-      output: /* @__PURE__ */ __name((record4) => talk.onOutput(record4), "output"),
+      output: /* @__PURE__ */ __name((record4) => {
+        briefs.observe(record4);
+        talk.onOutput(record4);
+      }, "output"),
       session: /* @__PURE__ */ __name((sessionId) => link.setSession(sessionId), "session"),
-      exited: /* @__PURE__ */ __name(() => talk.detach(), "exited"),
+      exited: /* @__PURE__ */ __name(() => {
+        briefs.detached();
+        talk.detach();
+      }, "exited"),
       stopping: /* @__PURE__ */ __name(() => talk.hold(), "stopping")
     }
   };
@@ -30589,6 +31490,7 @@ function startSession(common, spec) {
     } catch (error) {
       log2(`the session stopped on an error: ${error.message}`);
     }
+    briefs.stop();
     await Promise.race([talk.settled(), delay3(SETTLE_MS)]);
     linkController.abort();
     await linking;

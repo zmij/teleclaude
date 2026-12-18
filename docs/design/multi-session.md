@@ -440,7 +440,9 @@ command or skill.
 
 The "in a turn" indicator and cancelling a queued message
 ([#214](https://github.com/zmij/teleclaude/issues/214)) are per session: each session's queue
-shows in its own topics. The front desk's shows in General and in its dedicated topic.
+shows in its own topics. The front desk's shows in General and in its dedicated topic. Built as
+[Queued messages](queued-messages.md): each session (its plugin or runner) holds what came during
+its turn and tells the switchboard, which marks the message and takes the presses.
 
 ### Dispatch
 

@@ -343,7 +343,10 @@ got it since ([#419](https://github.com/zmij/teleclaude/issues/419)), from a lis
 One more call comes to the switchboard part's SDK, generic: `helpers.ask({task, data, model?, timeoutMs})`, a
 task for the `triage` helper, as a code command's `push(..., "triage", {wait: true})`
 ([commands](../commands.md#handing-tasks-to-a-model)), with `data` passed as data, never
-instructions. It fails at once when no session is attached.
+instructions. It fails at once when no session is attached. With `side: true` it is the
+extension's own side work (the [knowledge](knowledge.md) extractor's): the small model answers it
+or nobody does (never the session's main loop), it changes nothing of what the session works on,
+and its tokens are metered on their own, to the extension ([Metering](../metering.md#what-started-it)).
 
 ## The choices exchange
 

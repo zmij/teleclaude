@@ -27291,19 +27291,19 @@ function splitRanges(text8, max) {
   let start = 0;
   while (text8.length - start > max) {
     const window2 = text8.slice(start, start + max + 1);
-    let cut = window2.lastIndexOf("\n", max);
-    if (cut < max / 2) {
-      cut = window2.lastIndexOf(" ", max);
+    let cut2 = window2.lastIndexOf("\n", max);
+    if (cut2 < max / 2) {
+      cut2 = window2.lastIndexOf(" ", max);
     }
-    if (cut < max / 2) {
-      cut = max;
-      const code4 = text8.charCodeAt(start + cut - 1);
+    if (cut2 < max / 2) {
+      cut2 = max;
+      const code4 = text8.charCodeAt(start + cut2 - 1);
       if (code4 >= 55296 && code4 <= 56319) {
-        cut--;
+        cut2--;
       }
     }
-    ranges.push([start, start + cut]);
-    start += cut;
+    ranges.push([start, start + cut2]);
+    start += cut2;
     if (text8[start] === "\n" || text8[start] === " ") {
       start++;
     }
@@ -28024,6 +28024,15 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
 __name(ensureRuntimeDir, "ensureRuntimeDir");
 
 // src/shared/sandboxes.ts
+var DIGEST_MAX_AGE_MS = 7 * 24 * 60 * 6e4;
+var DIGEST_MAX_TURNS = 50;
+function digestCaps(profile) {
+  return {
+    maxAgeMs: profile.digest?.maxAgeMs ?? DIGEST_MAX_AGE_MS,
+    maxTurns: profile.digest?.maxTurns ?? DIGEST_MAX_TURNS
+  };
+}
+__name(digestCaps, "digestCaps");
 var PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 var ROLE_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
@@ -28042,6 +28051,7 @@ var PROFILE_KEYS = [
   "plan",
   "model",
   "models",
+  "brief",
   "digest",
   "apps",
   "socket"
@@ -28161,13 +28171,20 @@ function parseModels(value, where, help) {
 __name(parseModels, "parseModels");
 function parseDigest(value, where, help) {
   const digest = map(value, where, help);
-  known(digest, ["at", "to"], where, help);
+  known(digest, ["at", "to", "max-age", "max-turns"], where, help);
   const at = text2(digest.at, `${where}.at`, help, /^([01]\d|2[0-3]):[0-5]\d$/);
-  if (at === void 0) {
-    help.fail(`${where}.at is required: a time, HH:MM`);
+  if (digest.to !== void 0 && digest.to !== null && digest.to !== "dm") {
+    help.fail(`${where}.to: a digest goes only to your topic of each session (dm)`);
   }
-  const to = digest.to === void 0 || digest.to === null || digest.to === "dm" ? "dm" : chatId(digest.to, `${where}.to`, help);
-  return { at, to };
+  const maxTurns = digest["max-turns"];
+  if (maxTurns !== void 0 && maxTurns !== null && (typeof maxTurns !== "number" || !Number.isSafeInteger(maxTurns) || maxTurns < 1)) {
+    help.fail(`${where}.max-turns must be a whole number from 1`);
+  }
+  return {
+    ...at !== void 0 && { at },
+    maxAgeMs: digest["max-age"] === void 0 || digest["max-age"] === null ? DIGEST_MAX_AGE_MS : help.duration(digest["max-age"], `${where}.max-age`),
+    maxTurns: typeof maxTurns === "number" ? maxTurns : DIGEST_MAX_TURNS
+  };
 }
 __name(parseDigest, "parseDigest");
 function parseApps(value, where, help) {
@@ -28228,6 +28245,7 @@ function parseProfile(name, value, where, help) {
     ...plan !== void 0 && { plan },
     ...model !== void 0 && { model },
     ...models !== void 0 && { models },
+    ...flag2(profile.brief, `${where}.brief`, help) && { brief: true },
     ...profile.digest !== void 0 && profile.digest !== null && { digest: parseDigest(profile.digest, `${where}.digest`, help) },
     ...profile.apps !== void 0 && profile.apps !== null && { apps: parseApps(profile.apps, `${where}.apps`, help) },
     ...profile.socket !== void 0 && profile.socket !== null && { socket: help.socket(profile.socket, `${where}.socket`) }
@@ -28759,9 +28777,9 @@ function coveredByUsers(entry, users) {
   const user = at < 0 ? entry : entry.slice(0, at);
   const host = at < 0 ? void 0 : entry.slice(at + 1);
   return users.some((candidate) => {
-    const cut = candidate.indexOf("@");
-    const userPattern = cut < 0 ? candidate : candidate.slice(0, cut);
-    const hostPattern = cut < 0 ? "*" : candidate.slice(cut + 1);
+    const cut2 = candidate.indexOf("@");
+    const userPattern = cut2 < 0 ? candidate : candidate.slice(0, cut2);
+    const hostPattern = cut2 < 0 ? "*" : candidate.slice(cut2 + 1);
     if (!globMatches(userPattern, user)) {
       return false;
     }
@@ -29589,6 +29607,10 @@ var DEFAULT_STATUS_MESSAGE = {
   pin: true,
   disconnectedAfterMs: 10 * 60 * 1e3
 };
+var DEFAULT_DELIVER_EDITS = {
+  debounceMs: 30 * 1e3,
+  model: "haiku"
+};
 var DEFAULT_PEER_LIMITS = { ratePerMinute: 10, maxChain: 6 };
 var ALERT_KINDS = [
   "polling",
@@ -29652,6 +29674,7 @@ var CONFIRM_POLICIES = ["destructive", "always", "never"];
 var DEFAULT_TELEMETRY = {
   logLevel: "info",
   includeNames: false,
+  includeUserIds: false,
   logMaxBytes: 5 * 1024 * 1024,
   logFiles: 3,
   metrics: true,
@@ -29699,6 +29722,7 @@ function parseTelemetry(value, base, where) {
       "dir",
       "log-level",
       "include-names",
+      "include-user-ids",
       "log-max-size",
       "log-files",
       "metrics",
@@ -29729,6 +29753,12 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.include-names must be true or false`);
     }
     out.includeNames = map2["include-names"];
+  }
+  if (map2["include-user-ids"] !== void 0) {
+    if (typeof map2["include-user-ids"] !== "boolean") {
+      throw new ConfigError(`${where}.include-user-ids must be true or false`);
+    }
+    out.includeUserIds = map2["include-user-ids"];
   }
   if (map2["log-max-size"] !== void 0) {
     out.logMaxBytes = parseSize(map2["log-max-size"], `${where}.log-max-size`);
@@ -30048,6 +30078,7 @@ function parseConfigBody(text8, source, managed, options) {
             "tags",
             "peers",
             "status-message",
+            "deliver-edits",
             "strangers",
             "dms",
             "welcome",
@@ -30126,6 +30157,7 @@ function parseConfigBody(text8, source, managed, options) {
         const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
         const peers = parsePeerLimits(bot.peers, `${where}.peers`);
         const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
+        const deliverEdits = parseDeliverEdits(bot["deliver-edits"], `${where}.deliver-edits`);
         const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
         const tags = parseTags(bot.tags, `${where}.tags`, {
           baseDir: baseOf("tags"),
@@ -30234,6 +30266,7 @@ function parseConfigBody(text8, source, managed, options) {
             baseOf(at.startsWith(`${where}.creators`) ? "creators" : "sandboxes")
           ), "instructions"),
           size: parseSize,
+          duration: parseDuration,
           socket: /* @__PURE__ */ __name((value2, at) => parseSocketPath(value2, at), "socket"),
           roleProblem: /* @__PURE__ */ __name((role) => parsedRoles?.defined.has(role) === true ? void 0 : `${role} is not a role the bot defines (${where}.roles${parsedRoles === void 0 ? " defines none" : `: ${[...parsedRoles.defined.keys()].join(", ")}`})`, "roleProblem")
         });
@@ -30277,6 +30310,7 @@ function parseConfigBody(text8, source, managed, options) {
           tags,
           peers,
           statusMessage,
+          ...deliverEdits !== void 0 && { deliverEdits },
           strangers,
           ...dms !== void 0 && { dms },
           ...welcome !== void 0 && { welcome },
@@ -32442,6 +32476,31 @@ function parseStatusMessage(value, where) {
   };
 }
 __name(parseStatusMessage, "parseStatusMessage");
+function parseDeliverEdits(value, where) {
+  if (value === void 0 || value === null || value === false) {
+    return void 0;
+  }
+  if (value === true) {
+    return DEFAULT_DELIVER_EDITS;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be true, false, or a map with debounce and model`);
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["enabled", "debounce", "model"], where);
+  if (optionalBoolean(map2.enabled, `${where}.enabled`) === false) {
+    return void 0;
+  }
+  const model = map2.model;
+  if (model !== void 0 && (typeof model !== "string" || model.trim() === "")) {
+    throw new ConfigError(`${where}.model must be a model name, such as haiku`);
+  }
+  return {
+    debounceMs: map2.debounce === void 0 ? DEFAULT_DELIVER_EDITS.debounceMs : parseShortDuration(map2.debounce, `${where}.debounce`),
+    model: typeof model === "string" ? model.trim() : DEFAULT_DELIVER_EDITS.model
+  };
+}
+__name(parseDeliverEdits, "parseDeliverEdits");
 function parseStaleAfter(value, where) {
   if (value === 0 || value === "0" || value === false || value === "off") {
     return 0;
@@ -32872,7 +32931,7 @@ function parseRunnerStall(value, where) {
 __name(parseRunnerStall, "parseRunnerStall");
 function parseRunner(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall"], where);
+  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall", "brief"], where);
   const progress = map2.progress ?? "line";
   if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
@@ -32886,7 +32945,17 @@ function parseRunner(value, where) {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
   const stall = parseRunnerStall(map2.stall, `${where}.stall`);
-  return { progress, drafts, updates, stall };
+  const brief = map2.brief ?? false;
+  if (typeof brief !== "boolean") {
+    throw new ConfigError(`${where}.brief must be true or false`);
+  }
+  return {
+    progress,
+    drafts,
+    updates,
+    stall,
+    ...brief && { brief: true }
+  };
 }
 __name(parseRunner, "parseRunner");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
@@ -35308,8 +35377,8 @@ function parseCleanup(value) {
     if (map2.cutout === true) {
       cleanup.cutout = true;
     } else {
-      const cut = object(map2.cutout, "cleanup.cutout");
-      const tolerance = cut.tolerance;
+      const cut2 = object(map2.cutout, "cleanup.cutout");
+      const tolerance = cut2.tolerance;
       if (tolerance !== void 0 && (typeof tolerance !== "number" || !Number.isInteger(tolerance) || tolerance < 0 || tolerance > 255)) {
         throw new Error("cleanup.cutout.tolerance must be 0 to 255");
       }
@@ -35779,6 +35848,17 @@ function describeTimer(view, options = {}) {
 }
 __name(describeTimer, "describeTimer");
 
+// src/shared/usage-trigger.ts
+var UNKNOWN_TRIGGER = { kind: "unknown" };
+var METER_WORKS = [
+  "recap",
+  "inline-discover",
+  "role-pick",
+  "message-edit",
+  "extension"
+];
+var MAX_TRIGGER_ID = 128;
+
 // src/shared/user-requests.ts
 var MAX_USERS_QUANTITY = 10;
 var MAX_USERS_REQUEST_TEXT = 4096;
@@ -35915,6 +35995,10 @@ var RUNNER_COMMANDS = [
   {
     command: "progress",
     description: "Show or switch how much tool activity the session shows (runner session)"
+  },
+  {
+    command: "brief",
+    description: "Briefs of the session's work in its topic: /brief [on|off] (runner session)"
   }
 ];
 var MAX_WRAP_COMMANDS = 100;
@@ -35932,7 +36016,14 @@ var METER_ROUTES = ["agent", "triage", "delegate"];
 var MAX_METER_MODELS = 16;
 var MAX_METER_TOKENS = 1e12;
 var USAGE_RANGES = ["today", "7d", "30d"];
-var USAGE_BYS = ["model", "session", "route", "day"];
+var USAGE_BYS = [
+  "model",
+  "session",
+  "route",
+  "day",
+  "trigger",
+  "user"
+];
 var ALL_WATCH_ACTIONS = ["list", "add", "remove"];
 var INLINE_ACTIONS = ["status", "on", "off"];
 var MAX_EXTENSION_INPUT = 256 * 1024;
@@ -36135,9 +36226,14 @@ function parseMeter(value) {
   if (!Array.isArray(models) || models.length === 0 || models.length > MAX_METER_MODELS) {
     throw new ProtocolError(`meter.models must list 1 to ${MAX_METER_MODELS} models`);
   }
+  const { work } = value;
+  if (work !== void 0 && !METER_WORKS.includes(work)) {
+    throw new ProtocolError(`meter.work must be one of ${METER_WORKS.join(", ")}`);
+  }
   return {
     route: route2,
-    models: models.map((entry, index) => parseMeterModel(entry, index))
+    models: models.map((entry, index) => parseMeterModel(entry, index)),
+    ...work !== void 0 && { work }
   };
 }
 __name(parseMeter, "parseMeter");
@@ -36369,6 +36465,7 @@ function parseRequestKind(record3) {
       if (deadline !== void 0 && replyTo !== void 0) {
         throw new ProtocolError("an answer to a multicast takes no deadline");
       }
+      const concerns = parseSessionConcerns(record3.concerns);
       return {
         id,
         type,
@@ -36378,7 +36475,8 @@ function parseRequestKind(record3) {
         ...hold === false && { hold },
         ...replyTo !== void 0 && { replyTo },
         ...files !== void 0 && { files },
-        ...deadline !== void 0 && { deadline }
+        ...deadline !== void 0 && { deadline },
+        ...concerns !== void 0 && { concerns }
       };
     }
     case "hand-off": {
@@ -36598,6 +36696,13 @@ function parseRequestKind(record3) {
     }
     case "session-model":
       return { id, type, sessionId, model: parseModelName(record3.model) };
+    case "queue": {
+      const action = record3.action;
+      if (action !== "hold" && action !== "release") {
+        throw new ProtocolError("action must be hold or release");
+      }
+      return { id, type, sessionId, action, messages: parseQueuedMessages(record3.messages) };
+    }
     case "session-facts":
       try {
         return { id, type, sessionId, facts: parsePeriodicFacts(record3.facts) };
@@ -37536,6 +37641,35 @@ function parseRequestKind(record3) {
   }
 }
 __name(parseRequestKind, "parseRequestKind");
+var MAX_QUEUE_REFS = 100;
+function parseQueuedMessages(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_QUEUE_REFS) {
+    throw new ProtocolError(`messages must be a list of 1 to ${MAX_QUEUE_REFS} messages`);
+  }
+  return value.map((item) => {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      throw new ProtocolError("each message must be an object");
+    }
+    const ref = item;
+    const chatId2 = ref.chatId;
+    const messageId = ref.messageId;
+    if (typeof chatId2 !== "number" || !Number.isSafeInteger(chatId2) || chatId2 === 0) {
+      throw new ProtocolError("chatId must be a chat id");
+    }
+    if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
+      throw new ProtocolError("messageId must be a positive integer");
+    }
+    const threadId = optionalInteger2(ref, "threadId");
+    const fromId = optionalInteger2(ref, "fromId");
+    return {
+      chatId: chatId2,
+      messageId,
+      ...threadId !== void 0 && { threadId },
+      ...fromId !== void 0 && { fromId }
+    };
+  });
+}
+__name(parseQueuedMessages, "parseQueuedMessages");
 function parseServerMessage(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("message must be an object");
@@ -37912,6 +38046,8 @@ function parseLogsQuery(value) {
   return out;
 }
 __name(parseLogsQuery, "parseLogsQuery");
+var MAX_SANDBOX_BRIEF = 4e3;
+var MAX_SANDBOX_DIGEST = 16e3;
 function parseSandboxRunnerAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("action must be an object");
@@ -37976,9 +38112,25 @@ function parseSandboxRunnerAction(value) {
         }
         throw error2;
       }
+    case "brief": {
+      if (record3.as !== "brief" && record3.as !== "flag" && record3.as !== "digest") {
+        throw new ProtocolError("as must be brief, flag or digest");
+      }
+      const text8 = record3.text;
+      const max = record3.as === "digest" ? MAX_SANDBOX_DIGEST : MAX_SANDBOX_BRIEF;
+      if (typeof text8 !== "string" || text8.trim() === "" || text8.length > max) {
+        throw new ProtocolError(`text must be 1 to ${max} characters`);
+      }
+      return {
+        kind: "brief",
+        session: field(record3, "session", LIMITS.sessionId),
+        as: record3.as,
+        text: text8
+      };
+    }
     default:
       throw new ProtocolError(
-        "action.kind must be claim, session, credentials, token, report, model-refused or permission"
+        "action.kind must be claim, session, credentials, token, report, model-refused, permission or brief"
       );
   }
 }
@@ -38076,6 +38228,53 @@ function field(record3, name, maxLength) {
   return value;
 }
 __name(field, "field");
+var MAX_SESSION_CONCERNS = 8;
+var MAX_CONCERN_KIND = 32;
+var MAX_CONCERN_TEXT = 300;
+var MAX_CONCERN_REFERENCES = 16;
+var MAX_CONCERN_URI = 500;
+function parseSessionConcerns(value) {
+  if (value === void 0) {
+    return void 0;
+  }
+  if (!Array.isArray(value) || value.length > MAX_SESSION_CONCERNS) {
+    throw new ProtocolError(`concerns must be a list of at most ${MAX_SESSION_CONCERNS} concerns`);
+  }
+  const text8 = /* @__PURE__ */ __name((v, max) => typeof v === "string" && v.trim() !== "" && v.length <= max, "text");
+  return value.map((entry) => {
+    if (entry === null || typeof entry !== "object") {
+      throw new ProtocolError("each concern must be an object with kind and text");
+    }
+    const { kind, text: body, references } = entry;
+    if (!text8(kind, MAX_CONCERN_KIND) || !text8(body, MAX_CONCERN_TEXT)) {
+      throw new ProtocolError(
+        `each concern needs a kind (up to ${MAX_CONCERN_KIND} characters) and a text (up to ${MAX_CONCERN_TEXT})`
+      );
+    }
+    if (references === void 0) {
+      return { kind, text: body };
+    }
+    if (!Array.isArray(references) || references.length > MAX_CONCERN_REFERENCES) {
+      throw new ProtocolError(
+        `a concern's references must be a list of at most ${MAX_CONCERN_REFERENCES}`
+      );
+    }
+    return {
+      kind,
+      text: body,
+      references: references.map((reference) => {
+        const { kind: refKind, uri } = reference ?? {};
+        if (!text8(refKind, MAX_CONCERN_KIND) || !text8(uri, MAX_CONCERN_URI)) {
+          throw new ProtocolError(
+            `each reference needs a kind and a uri (up to ${MAX_CONCERN_URI} characters)`
+          );
+        }
+        return { kind: refKind, uri };
+      })
+    };
+  });
+}
+__name(parseSessionConcerns, "parseSessionConcerns");
 
 // src/shared/client.ts
 var SwitchboardError = class extends Error {
@@ -38192,6 +38391,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.sessions !== void 0 && { sessions: message.sessions },
         ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
+        ...message.queue !== void 0 && { queue: message.queue },
         ...message.handOff !== void 0 && { handOff: message.handOff },
         ...message.handoff !== void 0 && { handoff: message.handoff },
         ...message.handedOff !== void 0 && { handedOff: message.handedOff },
@@ -47436,7 +47636,8 @@ var CodeCommands = class {
       chat,
       user: { id: this.#deps.ownerId, access: "owner" },
       wait: true,
-      deadline
+      deadline,
+      ...request.side === true && { side: true }
     };
     if (!this.#deps.host.notifySession(event)) {
       this.#pushes.delete(id);
@@ -48667,13 +48868,20 @@ function usageLine(totals) {
 }
 __name(usageLine, "usageLine");
 var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
+function rowName(report, row) {
+  if (row.label !== void 0) {
+    return row.label;
+  }
+  return report.by === "user" && row.key === "" ? "no person (timers, watches, \u2026)" : row.key;
+}
+__name(rowName, "rowName");
 function formatUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
   const head4 = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
   if (report.rows.length === 0) {
     return `${head4}: nothing metered.`;
   }
-  const rows = report.rows.map((row) => `\u2022 ${row.key}: ${usageLine(row)}`);
+  const rows = report.rows.map((row) => `\u2022 ${rowName(report, row)}: ${usageLine(row)}`);
   return [head4, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }
 __name(formatUsage, "formatUsage");
@@ -48788,6 +48996,199 @@ function ago2(ms) {
 }
 __name(ago2, "ago");
 
+// src/switchboard/usage-store.ts
+var USAGE_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS usage_daily (
+    day           TEXT    NOT NULL,     -- UTC, YYYY-MM-DD
+    session_id    TEXT    NOT NULL,
+    session_label TEXT    NOT NULL,
+    model         TEXT    NOT NULL,
+    route         TEXT    NOT NULL,     -- agent, triage, delegate
+    input         INTEGER NOT NULL DEFAULT 0,
+    output        INTEGER NOT NULL DEFAULT 0,
+    cache_read    INTEGER NOT NULL DEFAULT 0,
+    cache_write   INTEGER NOT NULL DEFAULT 0,
+    messages      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, session_id, model, route)
+  );
+`;
+var USAGE_TRIGGERS_STEP = `
+  CREATE TABLE usage_daily_attributed (
+    day           TEXT    NOT NULL,     -- UTC, YYYY-MM-DD
+    session_id    TEXT    NOT NULL,
+    session_label TEXT    NOT NULL,
+    model         TEXT    NOT NULL,
+    route         TEXT    NOT NULL,     -- agent, triage, delegate
+    trigger_kind  TEXT    NOT NULL DEFAULT 'unknown',
+    trigger_id    TEXT    NOT NULL DEFAULT '',
+    user_id       INTEGER NOT NULL DEFAULT 0,
+    chat_id       INTEGER NOT NULL DEFAULT 0,
+    thread_id     INTEGER NOT NULL DEFAULT 0,
+    input         INTEGER NOT NULL DEFAULT 0,
+    output        INTEGER NOT NULL DEFAULT 0,
+    cache_read    INTEGER NOT NULL DEFAULT 0,
+    cache_write   INTEGER NOT NULL DEFAULT 0,
+    messages      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, session_id, model, route, trigger_kind, trigger_id, user_id, chat_id,
+                 thread_id)
+  );
+  INSERT INTO usage_daily_attributed (day, session_id, session_label, model, route,
+                                      input, output, cache_read, cache_write, messages)
+    SELECT day, session_id, session_label, model, route,
+           input, output, cache_read, cache_write, messages
+      FROM usage_daily;
+  DROP TABLE usage_daily;
+  ALTER TABLE usage_daily_attributed RENAME TO usage_daily;
+`;
+function utcDay(ms) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+__name(utcDay, "utcDay");
+var DAY_MS3 = 24 * 60 * 60 * 1e3;
+function rangeStart(range, now) {
+  const days = range === "today" ? 1 : range === "7d" ? 7 : 30;
+  return utcDay(now - (days - 1) * DAY_MS3);
+}
+__name(rangeStart, "rangeStart");
+function mainModel(meter) {
+  let best = meter.models[0];
+  for (const model of meter.models) {
+    if (model.output > best.output) {
+      best = model;
+    }
+  }
+  return best.model;
+}
+__name(mainModel, "mainModel");
+var COLUMN = {
+  model: "model",
+  session: "session_label",
+  route: "route",
+  day: "day",
+  trigger: "trigger_kind",
+  user: "CASE WHEN user_id = 0 THEN '' ELSE CAST(user_id AS TEXT) END"
+};
+function userNamer(grants, ownerId) {
+  const named3 = /* @__PURE__ */ new Map();
+  for (const grant of grants) {
+    const handle2 = grant.username ? `@${grant.username}, ` : "";
+    if (grant.name) {
+      named3.set(grant.userId, `${grant.name} (${handle2}${grant.userId})`);
+    } else if (grant.username) {
+      named3.set(grant.userId, `@${grant.username} (${grant.userId})`);
+    }
+  }
+  return (userId) => userId === ownerId ? `owner (${userId})` : named3.get(userId);
+}
+__name(userNamer, "userNamer");
+function labelUsers(report, nameOf3) {
+  if (report.by !== "user") {
+    return report;
+  }
+  return {
+    ...report,
+    rows: report.rows.map((row) => {
+      const id = Number(row.key);
+      const name = row.key === "" || !Number.isSafeInteger(id) ? void 0 : nameOf3(id);
+      return name === void 0 ? row : { ...row, label: name };
+    })
+  };
+}
+__name(labelUsers, "labelUsers");
+var UsageStore = class {
+  static {
+    __name(this, "UsageStore");
+  }
+  #db;
+  #add;
+  constructor(db) {
+    this.#db = db;
+    this.#add = db.prepare(`
+      INSERT INTO usage_daily (day, session_id, session_label, model, route,
+                               trigger_kind, trigger_id, user_id, chat_id, thread_id,
+                               input, output, cache_read, cache_write, messages)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (day, session_id, model, route, trigger_kind, trigger_id, user_id, chat_id,
+                   thread_id) DO UPDATE SET
+        session_label = excluded.session_label,
+        input = input + excluded.input,
+        output = output + excluded.output,
+        cache_read = cache_read + excluded.cache_read,
+        cache_write = cache_write + excluded.cache_write,
+        messages = messages + excluded.messages
+    `);
+  }
+  /**
+   * Adds a meter to its day's roll-up, under what started its work. `message`:
+   * the meter came with a message (a send, edit, poll, ...), counted once,
+   * under its main model.
+   */
+  add(meter, session, message, now = Date.now(), trigger = UNKNOWN_TRIGGER) {
+    const day = utcDay(now);
+    let unmarked = message ? mainModel(meter) : void 0;
+    for (const model of meter.models) {
+      const counted = model.model === unmarked ? 1 : 0;
+      if (counted === 1) {
+        unmarked = void 0;
+      }
+      this.#add.run(
+        day,
+        session.id,
+        session.label,
+        model.model,
+        meter.route,
+        trigger.kind,
+        trigger.id ?? "",
+        trigger.user ?? 0,
+        trigger.chatId ?? 0,
+        trigger.threadId ?? 0,
+        model.input,
+        model.output,
+        model.cacheRead,
+        model.cacheWrite,
+        counted
+      );
+    }
+  }
+  /** The roll-up over a range, grouped by model, session, route or day. */
+  report(range, by, now = Date.now()) {
+    const from = rangeStart(range, now);
+    const to = utcDay(now);
+    const column = COLUMN[by];
+    const rows = this.#db.prepare(
+      `SELECT ${column} AS key, sum(input) AS input, sum(output) AS output,
+                sum(cache_read) AS cacheRead, sum(cache_write) AS cacheWrite,
+                sum(messages) AS messages
+           FROM usage_daily WHERE day >= ? AND day <= ?
+          GROUP BY ${column}
+          ORDER BY ${by === "day" ? "key" : "output DESC, key"}`
+    ).all(from, to);
+    const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0 };
+    const clean = rows.map((row) => {
+      const out = {
+        key: String(row.key),
+        input: Number(row.input),
+        output: Number(row.output),
+        cacheRead: Number(row.cacheRead),
+        cacheWrite: Number(row.cacheWrite),
+        messages: Number(row.messages)
+      };
+      total.input += out.input;
+      total.output += out.output;
+      total.cacheRead += out.cacheRead;
+      total.cacheWrite += out.cacheWrite;
+      total.messages += out.messages;
+      return out;
+    });
+    return { range, by, from, to, rows: clean, total };
+  }
+  /** Drops roll-ups of days before `before` (ms); returns how many rows went. */
+  pruneBefore(before) {
+    const result = this.#db.prepare("DELETE FROM usage_daily WHERE day < ?").run(utcDay(before));
+    return Number(result.changes);
+  }
+};
+
 // src/switchboard/commands.ts
 var INFO_MAX_GROUPS = 10;
 var RECENT_FORWARD_MS = 10 * 60 * 1e3;
@@ -48824,7 +49225,7 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
     case "info":
       return info(context);
     case "usage":
-      return usageCommand(args, context.store);
+      return usageCommand(args, context.store, context.ownerId);
     case "inline":
       return inlineCommand(args, context);
     case "frontdesk":
@@ -48961,7 +49362,7 @@ function describeInline(bot, changed, keywords) {
   return lines.join("\n");
 }
 __name(describeInline, "describeInline");
-function usageCommand(args, store) {
+function usageCommand(args, store, ownerId) {
   let range = "today";
   let by = "model";
   for (const word of args.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
@@ -48973,7 +49374,7 @@ function usageCommand(args, store) {
       return `Usage: /usage [${USAGE_RANGES.join("|")}] [${USAGE_BYS.join("|")}]`;
     }
   }
-  return formatUsage(store.usage.report(range, by));
+  return formatUsage(labelUsers(store.usage.report(range, by), userNamer(store.grants(), ownerId)));
 }
 __name(usageCommand, "usageCommand");
 function helpText(owner) {
@@ -50048,6 +50449,36 @@ var LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
 var WIDGET_ANSWER_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 12, 15];
 var TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
 var PERMISSION_BUCKETS = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800];
+var NAMED_TRIGGERS = /* @__PURE__ */ new Set([
+  "role",
+  "watch",
+  "app",
+  "command",
+  "session",
+  "runner",
+  "telegram"
+]);
+function triggerMetricAttributes(trigger, includeUserIds) {
+  return {
+    "teleclaude.trigger": trigger.kind,
+    ...trigger.id !== void 0 && NAMED_TRIGGERS.has(trigger.kind) && { "teleclaude.trigger.name": trigger.id },
+    ...includeUserIds && trigger.user !== void 0 && { "teleclaude.trigger.user": String(trigger.user) }
+  };
+}
+__name(triggerMetricAttributes, "triggerMetricAttributes");
+function triggerSpanAttributes(trigger, includeUserIds) {
+  const id = trigger.kind === "peer-bot" && !includeUserIds ? void 0 : trigger.id;
+  return {
+    "teleclaude.trigger": trigger.kind,
+    ...id !== void 0 && { "teleclaude.trigger.id": id },
+    ...includeUserIds && {
+      ...trigger.user !== void 0 && { "teleclaude.trigger.user": String(trigger.user) },
+      ...trigger.chatId !== void 0 && { "teleclaude.trigger.chat_id": trigger.chatId },
+      ...trigger.threadId !== void 0 && { "teleclaude.trigger.thread_id": trigger.threadId }
+    }
+  };
+}
+__name(triggerSpanAttributes, "triggerSpanAttributes");
 var SwitchboardTelemetry = class {
   static {
     __name(this, "SwitchboardTelemetry");
@@ -50056,6 +50487,7 @@ var SwitchboardTelemetry = class {
   tracer;
   startedAt;
   #now;
+  #includeUserIds;
   #observations = {};
   #loopDelay = monitorEventLoopDelay({ resolution: 20 });
   #timer;
@@ -50091,6 +50523,7 @@ var SwitchboardTelemetry = class {
   #metered;
   constructor(options = {}) {
     this.#now = options.now ?? Date.now;
+    this.#includeUserIds = options.includeUserIds === true;
     this.startedAt = this.#now();
     this.tracer = options.tracer ?? new Tracer({ enabled: false });
     this.#loopDelay.enable();
@@ -50413,10 +50846,18 @@ var SwitchboardTelemetry = class {
   /**
    * A session's meter: its tokens per model on the GenAI usage counters
    * (strictly positive measurements only, as the conventions ask), and the
-   * request itself. The modality is `unknown`: usage reports don't split it.
+   * request itself, with what started its work; that goes on the request's
+   * span too (the span current when it is recorded). The modality is
+   * `unknown`: usage reports don't split it.
    */
-  metered(meter, session, message) {
-    this.#metered.add(1, { "teleclaude.route": meter.route, "teleclaude.message": message });
+  metered(meter, session, message, trigger = UNKNOWN_TRIGGER) {
+    const triggered = triggerMetricAttributes(trigger, this.#includeUserIds);
+    this.tracer.current?.setAttributes(triggerSpanAttributes(trigger, this.#includeUserIds));
+    this.#metered.add(1, {
+      "teleclaude.route": meter.route,
+      "teleclaude.message": message,
+      "teleclaude.trigger": trigger.kind
+    });
     for (const model of meter.models) {
       const attributes = {
         "gen_ai.operation.name": "chat",
@@ -50424,7 +50865,8 @@ var SwitchboardTelemetry = class {
         "gen_ai.token.modality": "unknown",
         "gen_ai.response.model": model.model,
         "teleclaude.session": session,
-        "teleclaude.route": meter.route
+        "teleclaude.route": meter.route,
+        ...triggered
       };
       const counts = [
         [this.#tokens.input, model.input + model.cacheRead + model.cacheWrite],
@@ -52033,6 +52475,82 @@ function dmTopicPort(port, threads) {
 }
 __name(dmTopicPort, "dmTopicPort");
 
+// src/switchboard/edits.ts
+var OLD_MESSAGE_MS = 24 * 60 * 60 * 1e3;
+var EditRelay = class {
+  static {
+    __name(this, "EditRelay");
+  }
+  #deps;
+  #pending = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** An edit the store has already taken: passed on, or not, by the rules above. */
+  async onEdit(edit) {
+    const config = this.#deps.config();
+    if (config === void 0) {
+      return "off";
+    }
+    if (edit.forwarded) {
+      return "forwarded";
+    }
+    if (edit.previous === void 0 || this.#deps.now() - edit.sentAt > OLD_MESSAGE_MS) {
+      return "old";
+    }
+    if (!this.#deps.allowed(edit.fromId)) {
+      return "no-access";
+    }
+    const key = `${edit.chatId}:${edit.messageId}`;
+    const holder = this.#deps.queuedBy(edit.chatId, edit.messageId);
+    if (holder !== void 0) {
+      this.#pending.get(key)?.timer.cancel();
+      this.#pending.delete(key);
+      if (!await this.#deps.replaceQueued(holder, edit)) {
+        this.#deps.log(`the session holding message ${edit.messageId} could not take its edit`);
+      }
+      return "queued";
+    }
+    const sessionId = this.#deps.handedTo(edit.chatId, edit.messageId);
+    if (sessionId === void 0) {
+      return "not-delivered";
+    }
+    const earlier = this.#pending.get(key);
+    earlier?.timer.cancel();
+    const previous = earlier?.previous ?? edit.previous;
+    const timer = this.#deps.setTimer(config.debounceMs, () => {
+      const pending3 = this.#pending.get(key);
+      if (pending3?.timer !== timer) {
+        return;
+      }
+      this.#pending.delete(key);
+      if (previous === pending3.edit.text) {
+        return;
+      }
+      void this.#deps.deliver(pending3.sessionId, pending3.edit, pending3.previous, config.model).then((delivered) => {
+        if (!delivered) {
+          this.#deps.log(
+            `the session that got message ${edit.messageId} is gone: its edit is stored only`
+          );
+        }
+      });
+    });
+    this.#pending.set(key, { edit, previous, sessionId, timer });
+    return "debounced";
+  }
+  /** Edits waiting for their debounce (for tests and status). */
+  get waiting() {
+    return this.#pending.size;
+  }
+  /** Drops what waits (the switchboard is stopping). */
+  stop() {
+    for (const pending3 of this.#pending.values()) {
+      pending3.timer.cancel();
+    }
+    this.#pending.clear();
+  }
+};
+
 // src/switchboard/event-router.ts
 var EventRouter = class {
   static {
@@ -52631,7 +53149,8 @@ var ExtensionHost = class {
       sessionCommands: /* @__PURE__ */ new Map(),
       methods: /* @__PURE__ */ new Map(),
       appMethods: /* @__PURE__ */ new Map(),
-      listeners: /* @__PURE__ */ new Map()
+      listeners: /* @__PURE__ */ new Map(),
+      observers: []
     };
     this.#loaded.set(section.name, loaded);
     try {
@@ -52666,6 +53185,7 @@ var ExtensionHost = class {
       loaded.methods.clear();
       loaded.appMethods.clear();
       loaded.listeners.clear();
+      loaded.observers.length = 0;
       delete loaded.onPress;
       delete loaded.status;
       delete loaded.onRestarted;
@@ -53017,6 +53537,11 @@ var ExtensionHost = class {
           deps.runners?.()?.emit(name, event, data, to);
         }, "emit")
       },
+      observe: {
+        on: /* @__PURE__ */ __name((handler) => {
+          loaded.observers.push(handler);
+        }, "on")
+      },
       helpers: {
         ask: /* @__PURE__ */ __name(async (request) => {
           if (deps.ask === void 0) {
@@ -53029,6 +53554,41 @@ var ExtensionHost = class {
         }, "ask")
       }
     };
+  }
+  /** Whether any extension observes what the bot sees (else nothing is built for it). */
+  get observed() {
+    for (const loaded of this.#loaded.values()) {
+      if (loaded.error === void 0 && loaded.observers.length > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+  /**
+   * Tells the extensions that observe what the bot sees (`sdk.observe`) of an
+   * event; a handler's throw is logged and goes no further.
+   */
+  observe(event) {
+    for (const loaded of this.#loaded.values()) {
+      if (loaded.error !== void 0) {
+        continue;
+      }
+      for (const handler of loaded.observers) {
+        try {
+          handler(event);
+        } catch (error2) {
+          this.#deps.events.warn(
+            "extension.observe_failed",
+            "an extension failed to note an event",
+            {
+              extension: loaded.name,
+              event: event.type,
+              error: error2.message
+            }
+          );
+        }
+      }
+    }
   }
   /**
    * The switchboard parts as the channel reaches them: an extension that is
@@ -54831,6 +55391,7 @@ __name(handlerOf, "handlerOf");
 
 // src/switchboard/jobs.ts
 var MINUTE_MS2 = 6e4;
+var CATCH_UP_MINUTES = 5;
 var LATE_MS = MINUTE_MS2;
 var MAX_SLEEP_MS = 60 * MINUTE_MS2;
 function systemTimer(ms, wake) {
@@ -54849,7 +55410,10 @@ var JobClock = class {
   #running = /* @__PURE__ */ new Set();
   /** Jobs whose latest run failed: the owner knows. */
   #failing = /* @__PURE__ */ new Set();
-  /** The last minute looked at, so a timer that fires early looks at none twice. */
+  /**
+   * The last minute looked at (minutes since the epoch), so a timer that fires early looks at
+   * none twice, and the clock sleeps until the minute after it, never past one it hasn't seen.
+   */
   #seen = 0;
   #cancel;
   #started = false;
@@ -54918,7 +55482,7 @@ var JobClock = class {
     const now = this.#now();
     let wait;
     if (this.#deps.jobs.size > 0) {
-      wait = (Math.floor(now / MINUTE_MS2) + 1) * MINUTE_MS2 - now;
+      wait = Math.min(Math.max((this.#seen + 1) * MINUTE_MS2 - now, 0), MINUTE_MS2);
     }
     const due = this.#deps.timers?.store.next();
     if (due !== void 0) {
@@ -54939,13 +55503,15 @@ var JobClock = class {
     }
     const minute = Math.floor(this.#now() / MINUTE_MS2);
     if (minute > this.#seen) {
+      const from = this.#seen === 0 ? minute : Math.max(this.#seen + 1, minute - CATCH_UP_MINUTES);
       this.#seen = minute;
       for (const [name, job] of this.#deps.jobs) {
-        const due = minute * MINUTE_MS2;
-        if (!matches(job.schedule, due)) {
+        const due = this.#latestDue(job.schedule, from, minute);
+        if (due === void 0) {
           continue;
         }
-        if (this.#deps.runs.lastRun(name) === due) {
+        const last = this.#deps.runs.lastRun(name);
+        if (last !== void 0 && last >= due) {
           this.#deps.events.info(
             "job.skipped",
             `job ${name}: its run for this minute had started before; not again`,
@@ -54953,11 +55519,20 @@ var JobClock = class {
           );
           continue;
         }
-        void this.#run(name, due);
+        void this.#run(name, due, due < minute * MINUTE_MS2);
       }
     }
     this.#fireTimers();
     this.#sleep();
+  }
+  /** The start of the latest minute from `from` to `to` (minutes) that the schedule names. */
+  #latestDue(schedule, from, to) {
+    for (let minute = to; minute >= from; minute--) {
+      if (matches(schedule, minute * MINUTE_MS2)) {
+        return minute * MINUTE_MS2;
+      }
+    }
+    return void 0;
   }
   /** Fires every timer due by now, the earliest first. */
   #fireTimers() {
@@ -55027,7 +55602,8 @@ var JobClock = class {
       failed(error2);
     }
   }
-  async #run(name, scheduled) {
+  /** `late`: its minute is over, passed over by a wake that came late. */
+  async #run(name, scheduled, late = false) {
     if (this.#running.has(name)) {
       this.#deps.events.warn(
         "job.skipped",
@@ -55038,9 +55614,10 @@ var JobClock = class {
     }
     this.#running.add(name);
     const startedAt = this.#now();
-    this.#deps.events.info("job.started", `job ${name} started`, {
+    this.#deps.events.info("job.started", `job ${name} started${late ? ", late" : ""}`, {
       job: name,
-      scheduled: iso(scheduled)
+      scheduled: iso(scheduled),
+      ...late && { late: true }
     });
     let problem;
     try {
@@ -56620,13 +57197,13 @@ var PollManager = class {
         const comments = replies.filter(
           (reply) => option.persistentId !== void 0 && reply.persistentId === option.persistentId
         ).map((reply) => {
-          const cut = reply.text.length > POLL_COMMENT_CHARS;
+          const cut2 = reply.text.length > POLL_COMMENT_CHARS;
           return {
             messageId: reply.messageId,
             from: this.#tag(reply.from),
             at: reply.at,
-            text: cut ? `${reply.text.slice(0, POLL_COMMENT_CHARS)}\u2026` : reply.text,
-            ...cut && { truncated: true },
+            text: cut2 ? `${reply.text.slice(0, POLL_COMMENT_CHARS)}\u2026` : reply.text,
+            ...cut2 && { truncated: true },
             allowed: this.#deps.isAllowed(reply.from.id)
           };
         });
@@ -56819,6 +57396,286 @@ function toSender(user) {
   };
 }
 __name(toSender, "toSender");
+
+// src/switchboard/queue-marks.ts
+var FALLBACK_MARK = "\u270D";
+var HOURGLASSES = ["\u23F3", "\u231B"];
+var CHAT_LIMITS_TTL_MS = 6 * 60 * 60 * 1e3;
+var DONE_KEPT = 500;
+var REFUSED_REACTION = /REACTION/i;
+var PRESS_DATA = /^qm:([nc]):(-?\d{1,20}):(\d{1,12})$/;
+var QUEUED_TEXT = "\u23F3 Queued: the session is busy and reads this when its turn ends.";
+var SEND_NOW_LABEL = "Send now";
+var CANCEL_LABEL = "Cancel";
+var ANSWER_NOT_YOURS = "Only the message's sender or the bot's owner can do this.";
+var ANSWER_DELIVERED = "Already delivered to the session.";
+var ANSWER_CANCELLED = "Already cancelled: the session won't see it.";
+var ANSWER_GONE = "This message is no longer queued.";
+var ANSWER_CANCEL = "Cancelled: the session won't see it.";
+var ANSWER_SEND_NOW = "Interrupting the session's turn to deliver it.";
+var ANSWER_SENDING = "Already on its way.";
+var ANSWER_NO_SESSION = "The session holding it is not connected now.";
+var keyOf = /* @__PURE__ */ __name((chatId2, messageId) => `${chatId2}:${messageId}`, "keyOf");
+async function chooseMark(allowed, describe3) {
+  if (allowed === void 0) {
+    return FALLBACK_MARK;
+  }
+  const custom = allowed.filter((reaction) => reaction.type === "custom_emoji").map((reaction) => reaction.custom_emoji_id);
+  if (custom.length > 0) {
+    const infos = await describe3(custom);
+    const hourglass = infos.find((info2) => HOURGLASSES.includes(info2.emoji ?? ""));
+    if (hourglass !== void 0) {
+      return customReaction(hourglass.id);
+    }
+  }
+  return allowed.some((reaction) => reaction.type === "emoji" && reaction.emoji === FALLBACK_MARK) ? FALLBACK_MARK : void 0;
+}
+__name(chooseMark, "chooseMark");
+var QueueMarks = class {
+  static {
+    __name(this, "QueueMarks");
+  }
+  #deps;
+  #entries = /* @__PURE__ */ new Map();
+  /** Delivered or cancelled messages, newest last. */
+  #done = /* @__PURE__ */ new Map();
+  /** Each chat's mark, and when it was read. */
+  #limits = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** How many messages are queued now. */
+  get size() {
+    return this.#entries.size;
+  }
+  /** Whether the message is queued, and by whom. */
+  holderOf(chatId2, messageId) {
+    return this.#entries.get(keyOf(chatId2, messageId))?.holder;
+  }
+  /**
+   * The session `holder` holds these messages: each is marked and gets its
+   * buttons. One already queued (by the same session) is left as it is.
+   */
+  async hold(holder, refs) {
+    await Promise.all(refs.map((ref) => this.#holdOne(holder, ref)));
+  }
+  async #holdOne(holder, ref) {
+    const key = keyOf(ref.chatId, ref.messageId);
+    if (this.#entries.has(key)) {
+      return;
+    }
+    this.#done.delete(key);
+    const entry = { ref, holder };
+    this.#entries.set(key, entry);
+    const mark3 = await this.#markFor(ref.chatId);
+    if (mark3 !== void 0 && this.#entries.get(key) === entry) {
+      entry.mark = await this.#setMark(ref, mark3);
+    }
+    if (this.#entries.get(key) !== entry) {
+      return;
+    }
+    const posting = this.#post(entry);
+    entry.posting = posting;
+    await posting;
+  }
+  async #post(entry) {
+    const { ref } = entry;
+    const data = /* @__PURE__ */ __name((kind) => `qm:${kind}:${ref.chatId}:${ref.messageId}`, "data");
+    const ephemeralTo = ref.chatId < 0 && ref.fromId !== void 0 ? ref.fromId : void 0;
+    try {
+      entry.buttons = await this.#deps.postButtons(
+        ref,
+        QUEUED_TEXT,
+        [
+          [
+            { text: SEND_NOW_LABEL, callback_data: data("n") },
+            { text: CANCEL_LABEL, callback_data: data("c") }
+          ]
+        ],
+        ephemeralTo
+      );
+    } catch (error2) {
+      this.#deps.log(
+        `posting the queued buttons under message ${ref.messageId} in chat ${ref.chatId} failed: ${error2.message}`
+      );
+      return;
+    }
+    if (this.#entries.get(keyOf(ref.chatId, ref.messageId)) !== entry) {
+      await this.#removeButtons(entry);
+    }
+  }
+  /**
+   * The session is about to give these messages to the model: the answer is
+   * the ones it may (not cancelled), each now marked delivered (👀) with its
+   * buttons gone. A message this switchboard has no record of (it restarted)
+   * is let through.
+   */
+  async release(holder, refs) {
+    const released = [];
+    const done = [];
+    for (const ref of refs) {
+      const key = keyOf(ref.chatId, ref.messageId);
+      if (this.#done.get(key) === "cancelled") {
+        continue;
+      }
+      const entry = this.#entries.get(key);
+      released.push(ref);
+      if (entry !== void 0 && entry.holder !== holder) {
+        continue;
+      }
+      this.#entries.delete(key);
+      this.#remember(key, "delivered");
+      done.push(this.#afterDelivery(entry, ref));
+    }
+    await Promise.all(done);
+    return released;
+  }
+  async #afterDelivery(entry, ref) {
+    try {
+      await this.#deps.delivered(ref);
+    } catch (error2) {
+      this.#deps.log(
+        `marking message ${ref.messageId} delivered failed: ${error2.message}`
+      );
+    }
+    if (entry !== void 0) {
+      await entry.posting;
+      await this.#removeButtons(entry);
+    }
+  }
+  /** The holding session went away: what it held is forgotten (its marks stay). */
+  forget(holder) {
+    for (const [key, entry] of this.#entries) {
+      if (entry.holder === holder) {
+        this.#entries.delete(key);
+        void this.#removeButtons(entry);
+      }
+    }
+  }
+  /** A press on the buttons; returns whether it was one of them. */
+  async onPress(press) {
+    const match = PRESS_DATA.exec(press.data);
+    if (match === null) {
+      return false;
+    }
+    const chatId2 = Number(match[2]);
+    const messageId = Number(match[3]);
+    const key = keyOf(chatId2, messageId);
+    const entry = this.#entries.get(key);
+    if (entry === void 0) {
+      const done = this.#done.get(key);
+      await press.answer(
+        done === "delivered" ? ANSWER_DELIVERED : done === "cancelled" ? ANSWER_CANCELLED : ANSWER_GONE
+      );
+      return true;
+    }
+    if (press.from !== this.#deps.ownerId && press.from !== entry.ref.fromId) {
+      await press.answer(ANSWER_NOT_YOURS);
+      return true;
+    }
+    if (match[1] === "c") {
+      this.#entries.delete(key);
+      this.#remember(key, "cancelled");
+      this.#deps.tell(entry.holder, "cancel", entry.ref);
+      await press.answer(ANSWER_CANCEL);
+      if (entry.mark !== void 0) {
+        try {
+          await this.#deps.react(chatId2, messageId, void 0);
+        } catch (error2) {
+          this.#deps.log(
+            `clearing the queued mark on message ${messageId} failed: ${error2.message}`
+          );
+        }
+      }
+      await entry.posting;
+      await this.#removeButtons(entry);
+      return true;
+    }
+    if (entry.sending === true) {
+      await press.answer(ANSWER_SENDING);
+      return true;
+    }
+    if (!this.#deps.tell(entry.holder, "send-now", entry.ref)) {
+      await press.answer(ANSWER_NO_SESSION);
+      return true;
+    }
+    entry.sending = true;
+    await press.answer(ANSWER_SEND_NOW);
+    return true;
+  }
+  async #removeButtons(entry) {
+    const buttons = entry.buttons;
+    if (buttons === void 0) {
+      return;
+    }
+    entry.buttons = void 0;
+    try {
+      await this.#deps.deleteButtons(entry.ref.chatId, buttons);
+    } catch (error2) {
+      this.#deps.log(
+        `deleting the queued buttons ${buttons.messageId} in chat ${entry.ref.chatId} failed: ${error2.message}`
+      );
+    }
+  }
+  #remember(key, state) {
+    this.#done.delete(key);
+    this.#done.set(key, state);
+    while (this.#done.size > DONE_KEPT) {
+      const oldest = this.#done.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#done.delete(oldest);
+    }
+  }
+  /** The chat's mark, from its limits as last read (read again once they are old). */
+  async #markFor(chatId2) {
+    const known2 = this.#limits.get(chatId2);
+    if (known2 !== void 0 && this.#deps.now() - known2.at < CHAT_LIMITS_TTL_MS) {
+      return known2.mark;
+    }
+    let mark3;
+    try {
+      mark3 = await chooseMark(
+        await this.#deps.chatReactions(chatId2),
+        (ids) => this.#deps.describeCustomEmoji(ids)
+      );
+    } catch (error2) {
+      this.#deps.log(`reading chat ${chatId2}'s reactions failed: ${error2.message}`);
+      mark3 = FALLBACK_MARK;
+    }
+    this.#limits.set(chatId2, { mark: mark3, at: this.#deps.now() });
+    return mark3;
+  }
+  /**
+   * Sets the mark; when Telegram refuses it, the next one down (custom ⏳,
+   * then ✍, then none), remembered for the chat so the refusal is not met on
+   * every message. Returns the mark set.
+   */
+  async #setMark(ref, mark3) {
+    let tried = mark3;
+    while (tried !== void 0) {
+      try {
+        await this.#deps.react(ref.chatId, ref.messageId, tried);
+        return tried;
+      } catch (error2) {
+        if (!REFUSED_REACTION.test(error2.message)) {
+          this.#deps.log(
+            `marking message ${ref.messageId} in chat ${ref.chatId} queued failed: ${error2.message}`
+          );
+          return void 0;
+        }
+        const next = customEmojiIdOf(tried) !== void 0 ? FALLBACK_MARK : void 0;
+        this.#deps.log(
+          `the queued mark ${tried} in chat ${ref.chatId} was refused (${error2.message})${next === void 0 ? "" : `; using ${next}`}`
+        );
+        this.#limits.set(ref.chatId, { mark: next, at: this.#deps.now() });
+        tried = next;
+      }
+    }
+    return void 0;
+  }
+};
 
 // src/switchboard/restart-notes.ts
 var RESTART_NOTES_SCHEMA = `
@@ -58150,6 +59007,14 @@ var BotSettingsStore = class {
   setAllWatchUnreadableTold(chatIds, now = Date.now()) {
     this.#set("all-watch-unreadable-told", JSON.stringify(chatIds), now);
   }
+  /** The owner's `/brief on|off` for a sandbox session (#409), by its slot; it wins over the config. */
+  briefChoice(slot) {
+    const value = this.#get(`brief:${slot}`);
+    return value === void 0 ? void 0 : value === "on";
+  }
+  setBriefChoice(slot, on, now = Date.now()) {
+    this.#set(`brief:${slot}`, on ? "on" : "off", now);
+  }
   #get(key) {
     const row = this.#db.prepare("SELECT value FROM bot_settings WHERE key = ?").get(key);
     return row?.value;
@@ -58653,32 +59518,32 @@ function splitKeepingEntities(formatted, max) {
   while (text8.length - start > max) {
     const end = start + max;
     const fits = /* @__PURE__ */ __name((at) => at > start && !insideEntity(entities, at) && !insidePair(text8, at), "fits");
-    let cut = -1;
+    let cut2 = -1;
     for (const separator of ["\n", " "]) {
       for (let at = text8.lastIndexOf(separator, end); at > start; at = text8.lastIndexOf(separator, at - 1)) {
         if (fits(at)) {
-          cut = at;
+          cut2 = at;
           break;
         }
       }
-      if (cut > start + max / 4) {
+      if (cut2 > start + max / 4) {
         break;
       }
-      cut = -1;
+      cut2 = -1;
     }
-    if (cut < 0) {
+    if (cut2 < 0) {
       for (let at = end; at > start; at--) {
         if (fits(at)) {
-          cut = at;
+          cut2 = at;
           break;
         }
       }
     }
-    if (cut <= start) {
-      cut = insidePair(text8, end) ? end - 1 : end;
+    if (cut2 <= start) {
+      cut2 = insidePair(text8, end) ? end - 1 : end;
     }
-    parts.push(slice(formatted, start, cut));
-    start = cut;
+    parts.push(slice(formatted, start, cut2));
+    start = cut2;
     if (text8[start] === "\n" || text8[start] === " ") {
       start++;
     }
@@ -59632,6 +60497,8 @@ var RULES = {
   health: allow2,
   "bot-settings": allow2,
   "session-model": allow2,
+  // Only messages handed to the session itself (the switchboard checks): its own queue.
+  queue: allow2,
   "session-facts": allow2,
   rename: allow2,
   settings: allow2,
@@ -59911,7 +60778,7 @@ function accessWithin(asked, allowed) {
   return known2 && users !== void 0 && chats !== void 0 && users.every((user) => allowed.users.includes(user)) && chats.every((chat) => allowed.chats.includes(chat));
 }
 __name(accessWithin, "accessWithin");
-function sandboxRunnerProfile(bot, config, profile, only) {
+function sandboxRunnerProfile(bot, config, profile, only, briefOn = () => profile.brief === true) {
   return {
     bot,
     profile: profile.name,
@@ -59924,8 +60791,11 @@ function sandboxRunnerProfile(bot, config, profile, only) {
       id: creator.id,
       name: creator.name,
       repos: [...creator.repos],
-      roles: sandboxRoles(config, profile, creator.id)
+      roles: sandboxRoles(config, profile, creator.id),
+      ...profile.per === "creator" && briefOn(creator.id) && { brief: true }
     })),
+    ...profile.per === "profile" && briefOn(void 0) && { brief: true },
+    digest: digestCaps(profile),
     ...only !== void 0 && { creator: only },
     ...profile.model !== void 0 && { model: profile.model },
     ...profile.models !== void 0 && { models: profile.models },
@@ -60561,6 +61431,276 @@ var UnansweredPeers = class {
   }
 };
 
+// src/switchboard/usage-triggers.ts
+function messageKey(chatId2, messageId) {
+  return `${chatId2}:${messageId}`;
+}
+__name(messageKey, "messageKey");
+function cut(id) {
+  return id.length > MAX_TRIGGER_ID ? id.slice(0, MAX_TRIGGER_ID) : id;
+}
+__name(cut, "cut");
+function place(chatId2, threadId) {
+  return {
+    ...typeof chatId2 === "number" && Number.isSafeInteger(chatId2) && { chatId: chatId2 },
+    ...typeof chatId2 === "number" && typeof threadId === "number" && Number.isSafeInteger(threadId) && { threadId }
+  };
+}
+__name(place, "place");
+function personTrigger(id, people) {
+  if (typeof id !== "number") {
+    return { kind: "unknown" };
+  }
+  if (id === people.ownerId) {
+    return { kind: "owner", user: id };
+  }
+  return { kind: people.isCreator(id) ? "creator" : "user", user: id };
+}
+__name(personTrigger, "personTrigger");
+function senderTrigger(ref, people) {
+  if (ref?.peer === true) {
+    return { kind: "peer-bot", id: String(ref.id) };
+  }
+  return personTrigger(ref?.id, people);
+}
+__name(senderTrigger, "senderTrigger");
+function personBehind(attribution) {
+  return attribution?.kind === "person" ? { user: attribution.id } : {};
+}
+__name(personBehind, "personBehind");
+function messageStart(message, people) {
+  return {
+    trigger: {
+      ...senderTrigger(message.from, people),
+      ...place(message.chat?.id, message.chat?.threadId)
+    },
+    ...message.messageId !== void 0 && message.chat !== void 0 && { keys: [messageKey(message.chat.id, message.messageId)] }
+  };
+}
+__name(messageStart, "messageStart");
+function triggerOf(event, people) {
+  switch (event.type) {
+    case "message":
+      return messageStart(event, people);
+    case "held-messages": {
+      const last = event.messages?.at(-1);
+      if (last === void 0) {
+        return void 0;
+      }
+      const keys = event.messages.flatMap(
+        (message) => message.messageId === void 0 || message.chat === void 0 ? [] : [messageKey(message.chat.id, message.messageId)]
+      );
+      return { trigger: messageStart(last, people).trigger, keys };
+    }
+    case "message-edit":
+      return { trigger: messageStart(event.message, people).trigger, side: "message-edit" };
+    case "session-message": {
+      if (event.collected !== void 0) {
+        return void 0;
+      }
+      const behind = personBehind(event.attribution);
+      if (event.role !== void 0) {
+        return { trigger: { kind: "role", id: cut(event.role), ...behind } };
+      }
+      if (event.multicast !== void 0) {
+        return { trigger: { kind: "multicast", id: cut(event.multicast.target), ...behind } };
+      }
+      return { trigger: { kind: "session", id: cut(event.from.name), ...behind } };
+    }
+    case "poll-vote":
+      return {
+        trigger: {
+          ...senderTrigger(event.voter, people),
+          ...place(event.poll.chatId, event.poll.threadId)
+        }
+      };
+    case "reaction":
+      return {
+        trigger: {
+          ...event.user === void 0 ? { kind: "telegram", id: "reaction" } : senderTrigger(event.user, people),
+          ...place(event.chatId)
+        }
+      };
+    case "button-press":
+      return {
+        trigger: { ...senderTrigger(event.user, people), ...place(event.chatId, event.threadId) }
+      };
+    case "users-shared":
+      return { trigger: { ...senderTrigger(event.user, people), ...place(event.chatId) } };
+    case "widget-query":
+      return { trigger: senderTrigger(event.user, people) };
+    case "app-request":
+      return {
+        trigger: { kind: "app", id: cut(event.app.id), ...personUser(event.user?.id) }
+      };
+    case "command-request":
+      if (event.side === true) {
+        return { trigger: { kind: "command", id: cut(event.command) }, side: "extension" };
+      }
+      return {
+        trigger: {
+          kind: "command",
+          id: cut(event.command),
+          ...personUser(event.user?.id),
+          ...place(event.chat?.id, event.thread)
+        }
+      };
+    case "inline-discover":
+      return { trigger: { kind: "inline" }, side: "inline-discover" };
+    case "role-pick":
+      return { trigger: { kind: "role", id: cut(event.role) }, side: "role-pick" };
+    case "welcome-request":
+      return { trigger: { ...personTrigger(event.joiner?.id, people), ...place(event.chatId) } };
+    case "guard-request":
+      return { trigger: { ...personTrigger(event.applicant?.id, people), ...place(event.chatId) } };
+    case "join-request":
+      return { trigger: { ...senderTrigger(event.user, people), ...place(event.chatId) } };
+    case "member-change":
+      return {
+        trigger: { ...senderTrigger(event.by ?? event.user, people), ...place(event.chatId) }
+      };
+    case "bot-membership":
+      return {
+        trigger: {
+          ...event.by === void 0 ? { kind: "telegram", id: "bot-membership" } : personTrigger(event.by.id, people),
+          ...place(event.chatId)
+        }
+      };
+    case "topic-watch-event":
+      return {
+        trigger: {
+          ...event.by === void 0 ? { kind: "telegram", id: "topic" } : personTrigger(event.by.id, people),
+          ...place(event.chatId, event.threadId)
+        }
+      };
+    case "managed-bot":
+      return { trigger: { kind: "telegram", id: "managed-bot" } };
+    case "watch-event":
+      return {
+        trigger: { kind: "watch", id: cut(`${event.watch.source}:${event.watch.target}`) }
+      };
+    case "watch-backlog":
+      return { trigger: { kind: "watch" } };
+    case "poll-closed":
+      return {
+        trigger: {
+          kind: "telegram",
+          id: "poll-closed",
+          ...place(event.poll?.chatId, event.poll?.threadId)
+        }
+      };
+    case "timer":
+      return { trigger: { kind: "timer", id: cut(event.id) } };
+    default:
+      return void 0;
+  }
+}
+__name(triggerOf, "triggerOf");
+function personUser(id) {
+  return typeof id === "number" && Number.isSafeInteger(id) ? { user: id } : {};
+}
+__name(personUser, "personUser");
+var MAX_STACK = 16;
+var MAX_KEYS = 64;
+var MAX_SESSIONS = 256;
+var UsageTriggers = class {
+  static {
+    __name(this, "UsageTriggers");
+  }
+  #sessions = /* @__PURE__ */ new Map();
+  #of(sessionId) {
+    let entry = this.#sessions.get(sessionId);
+    if (entry === void 0) {
+      entry = { stack: [], byKey: /* @__PURE__ */ new Map(), side: /* @__PURE__ */ new Map() };
+    } else {
+      this.#sessions.delete(sessionId);
+    }
+    this.#sessions.set(sessionId, entry);
+    while (this.#sessions.size > MAX_SESSIONS) {
+      const oldest = this.#sessions.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#sessions.delete(oldest);
+    }
+    return entry;
+  }
+  /** An event was delivered to a session: what it starts, if anything. */
+  delivered(sessionId, start) {
+    if (start === void 0) {
+      return;
+    }
+    const entry = this.#of(sessionId);
+    if (start.side !== void 0) {
+      entry.side.set(start.side, start.trigger);
+      return;
+    }
+    entry.stack.push({
+      trigger: start.trigger,
+      ...start.keys !== void 0 && { keys: start.keys }
+    });
+    if (entry.stack.length > MAX_STACK) {
+      entry.stack.splice(0, entry.stack.length - MAX_STACK);
+    }
+    for (const key of start.keys ?? []) {
+      entry.byKey.delete(key);
+      entry.byKey.set(key, start.trigger);
+    }
+    while (entry.byKey.size > MAX_KEYS) {
+      const oldest = entry.byKey.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      entry.byKey.delete(oldest);
+    }
+  }
+  /**
+   * The session holds these messages while it is in a turn: they start
+   * nothing yet, and the work goes on being what came before them.
+   */
+  held(sessionId, keys) {
+    const entry = this.#sessions.get(sessionId);
+    if (entry === void 0 || keys.length === 0) {
+      return;
+    }
+    const held = new Set(keys);
+    entry.stack = entry.stack.filter(
+      (start) => start.keys === void 0 || !start.keys.every((key) => held.has(key))
+    );
+  }
+  /** The session gives these held messages to the model now: they start its work. */
+  released(sessionId, keys) {
+    const entry = this.#sessions.get(sessionId);
+    if (entry === void 0) {
+      return;
+    }
+    for (const key of keys) {
+      const trigger = entry.byKey.get(key);
+      if (trigger !== void 0) {
+        entry.stack.push({ trigger, keys: [key] });
+      }
+    }
+    if (entry.stack.length > MAX_STACK) {
+      entry.stack.splice(0, entry.stack.length - MAX_STACK);
+    }
+  }
+  /** What started the work a meter is for: its side work's, the runner's, or the latest start. */
+  of(sessionId, work) {
+    if (work === "recap") {
+      return { kind: "runner", id: "recap" };
+    }
+    const entry = this.#sessions.get(sessionId);
+    if (work !== void 0) {
+      return entry?.side.get(work) ?? UNKNOWN_TRIGGER;
+    }
+    return entry?.stack.at(-1)?.trigger ?? UNKNOWN_TRIGGER;
+  }
+  /** A session gone for good: nothing kept for it. */
+  forget(sessionId) {
+    this.#sessions.delete(sessionId);
+  }
+};
+
 // src/switchboard/work-attribution.ts
 function workStartOf(event, people) {
   const person2 = /* @__PURE__ */ __name((ref) => {
@@ -60612,8 +61752,9 @@ function workStartOf(event, people) {
     case "widget-query":
       return { start: sender(event.user) };
     case "app-request":
-    case "command-request":
       return { start: person2(event.user) };
+    case "command-request":
+      return event.side === true ? void 0 : { start: person2(event.user) };
     case "welcome-request":
       return { start: person2(event.joiner) };
     case "guard-request":
@@ -60905,6 +62046,7 @@ var SwitchboardServer = class {
     this.#armGuidanceTimer();
     void this.#resyncRoles();
     this.#syncTopics();
+    this.#resyncBriefs();
   }
   /**
    * The bot's roles after a config reload that changed only what can change
@@ -61021,6 +62163,11 @@ var SwitchboardServer = class {
    */
   #pendingRefusals = /* @__PURE__ */ new Map();
   /**
+   * Which session each message (`chat:message`) was handed to, newest last,
+   * bounded: a queued message's holder must be the session that got it (#214).
+   */
+  #handedTo = /* @__PURE__ */ new Map();
+  /**
    * The latest message handed to each session in each place (`<chat>:<thread>`),
    * for the default reply (docs/messages.md#replies): its id (none when it was
    * ephemeral), when it came, and whether the session posted there since.
@@ -61033,6 +62180,8 @@ var SwitchboardServer = class {
    * message (replies to its posts go there).
    */
   #work = /* @__PURE__ */ new Map();
+  /** What started each session's metered work (usage-triggers.ts, docs/metering.md). */
+  #usageTriggers = new UsageTriggers();
   /**
    * Whom each spawn is for, by the spawn id this switchboard issued, while no
    * store keeps it (the store's `spawn_work` does): `identity` is the session
@@ -63783,6 +64932,24 @@ var SwitchboardServer = class {
     const requester = start.keepRequester === true ? this.#work.get(sessionId)?.requester : start.requester;
     this.#setWork(sessionId, start.start, requester);
   }
+  /** Notes what an event delivered to a session starts of its metered work (see #usageTriggers). */
+  #noteTrigger(connection, event) {
+    const sessionId = this.#sessionOfConnection(connection);
+    if (sessionId === void 0) {
+      return;
+    }
+    try {
+      this.#usageTriggers.delivered(
+        sessionId,
+        triggerOf(event, {
+          ownerId: this.#options.ownerChatId,
+          isCreator: /* @__PURE__ */ __name((userId) => this.#options.sandboxes?.creators.has(userId) === true, "isCreator")
+        })
+      );
+    } catch (error2) {
+      this.#log(`attributing a ${event.type} event's usage failed: ${error2.message}`);
+    }
+  }
   /** Records whom a session's current work is for (see #work). */
   #setWork(sessionId, attribution, requester) {
     this.#work.delete(sessionId);
@@ -63882,6 +65049,54 @@ var SwitchboardServer = class {
     );
     return treated.treatment === "instructions" ? { ...rest, treatment: "instructions", trust: treated.trust } : { ...rest, treatment: "data" };
   }
+  /** Notes which session a message was handed to (see #handedTo). */
+  #noteHanded(chatId2, messageId, sessionId) {
+    const key = `${chatId2}:${messageId}`;
+    this.#handedTo.delete(key);
+    this.#handedTo.set(key, sessionId);
+    while (this.#handedTo.size > MAX_HANDED_MESSAGES) {
+      const oldest = this.#handedTo.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#handedTo.delete(oldest);
+    }
+  }
+  /** The session a message was handed to, while it is remembered. */
+  handedTo(chatId2, messageId) {
+    return this.#handedTo.get(`${chatId2}:${messageId}`);
+  }
+  /**
+   * Tells the session holding a queued message of a press on its buttons
+   * (#214): its runner when it holds it, else its bridge. False when neither
+   * is connected.
+   */
+  tellQueueAction(holder, action, ref) {
+    return this.#toHolder(holder, {
+      type: "queue-action",
+      action,
+      chatId: ref.chatId,
+      messageId: ref.messageId
+    });
+  }
+  /**
+   * An edit of a message a session got (#214): to the holder while it is
+   * queued (`holder`, {@link queueHolder}'s), else to the session's plugin.
+   * False when it can't be reached.
+   */
+  deliverEdit(to, event) {
+    return this.#toHolder("holder" in to ? to.holder : queueHolder(to.sessionId, "plugin"), event);
+  }
+  #toHolder(holder, event) {
+    const [sessionId, via] = splitQueueHolder(holder);
+    const runner = this.#runners.get(sessionId);
+    const connection = via === "runner" ? runner?.connection : this.#attachments.bySession(sessionId)?.connection;
+    if (connection === void 0 || !this.#connections.has(connection)) {
+      return false;
+    }
+    this.#write(connection, { type: "event", event });
+    return true;
+  }
   /** Notes where a message was handed to a session (see #deliveredTo). */
   #noteDelivered(connection, event) {
     const messages = event.type === "message" ? [event] : event.type === "held-messages" ? event.messages : [];
@@ -63905,14 +65120,24 @@ var SwitchboardServer = class {
     }
     for (const message of messages) {
       this.#noteHandoffable(sessionId, message);
-      const place = placeKey(message.chat.id, message.chat.threadId);
-      places.add(place);
-      latest.delete(place);
-      latest.set(place, {
+      const place2 = placeKey(message.chat.id, message.chat.threadId);
+      places.add(place2);
+      latest.delete(place2);
+      latest.set(place2, {
         messageId: message.ephemeral === void 0 ? message.messageId : void 0,
         at: Date.now(),
         posted: false
       });
+      if (message.messageId !== void 0 && message.ephemeral === void 0) {
+        this.#noteHanded(message.chat.id, message.messageId, sessionId);
+        this.#options.observe?.({
+          type: "delivered",
+          chatId: message.chat.id,
+          ...message.chat.threadId !== void 0 && { threadId: message.chat.threadId },
+          messageId: message.messageId,
+          session: this.#observedSession(sessionId)
+        });
+      }
     }
     while (latest.size > MAX_DELIVERED_PLACES) {
       const oldest = latest.keys().next().value;
@@ -65201,6 +66426,9 @@ var SwitchboardServer = class {
     if (OWNER_ONLY_REQUESTS.has(request.type) && !this.#isTrusted(principal)) {
       return refuse3(`${request.type} is for the owner's own sessions, not other OS users'`);
     }
+    if (request.type === "usage" && request.by === "user" && !this.#isTrusted(principal)) {
+      return refuse3("usage by user is for the owner's own sessions, not other OS users'");
+    }
     if (request.type === "download" && request.contents !== true) {
       return refuse3(
         "files travel as contents for sessions of other OS users: download with contents"
@@ -65475,7 +66703,8 @@ var SwitchboardServer = class {
             this.#options.botName ?? "",
             config,
             profile,
-            action.creator
+            action.creator,
+            (creator2) => this.sandboxBriefOn(name, creator2)
           )
         }
       });
@@ -65492,6 +66721,10 @@ var SwitchboardServer = class {
     }
     if (action.kind === "permission") {
       await this.#sandboxPermission(connection, id, claim, action);
+      return;
+    }
+    if (action.kind === "brief") {
+      await this.#sandboxBrief(connection, id, claim, action);
       return;
     }
     const creator = action.kind === "credentials" ? void 0 : action.creator;
@@ -65912,6 +67145,163 @@ var SwitchboardServer = class {
     }
   }
   /**
+   * Whether a sandbox session's briefs are on (#409): the owner's `/brief`, else its
+   * profile's `brief:`.
+   */
+  sandboxBriefOn(profile, creator) {
+    let chosen;
+    try {
+      chosen = this.#options.briefChoices?.get(sandboxHeldKey(profile, creator));
+    } catch (error2) {
+      this.#log(`reading the owner's /brief failed: ${error2.message}`);
+    }
+    return chosen ?? this.#options.sandboxes?.profiles.get(profile)?.brief === true;
+  }
+  /**
+   * The sandbox session an identity is: its profile and creator, from the user its identity
+   * is recorded for (`sandboxUser`). Undefined for the owner's own sessions.
+   */
+  sandboxSlotOf(identity) {
+    let user;
+    try {
+      user = this.#options.sessions?.identity?.(identity)?.user;
+    } catch {
+      return void 0;
+    }
+    const match = /^sandbox:([a-z][a-z0-9-]*)(?::(\d+))?$/.exec(user ?? "");
+    if (match === null || this.#options.sandboxes?.profiles.has(match[1] ?? "") !== true) {
+      return void 0;
+    }
+    return {
+      profile: match[1] ?? "",
+      ...match[2] !== void 0 && { creator: Number(match[2]) }
+    };
+  }
+  /**
+   * The owner's `/brief on|off` for a sandbox session (#409): kept, and told to the runner
+   * of its profile (or its creator) when one is linked. Whether a runner was told.
+   */
+  setSandboxBrief(slot, on) {
+    this.#options.briefChoices?.set(sandboxHeldKey(slot.profile, slot.creator), on);
+    return this.#tellSandboxRunner(slot, {
+      type: "sandbox-control",
+      ...slot.creator !== void 0 && { creator: slot.creator },
+      brief: on
+    });
+  }
+  /** Sends an event to the runner holding a sandbox session's slot; whether one was linked. */
+  #tellSandboxRunner(slot, event) {
+    let told = false;
+    for (const [connection, claim] of this.#sandboxRunners) {
+      if (claim.profile === slot.profile && (claim.creator === void 0 || claim.creator === slot.creator)) {
+        this.#write(connection, { type: "event", event });
+        told = true;
+      }
+    }
+    return told;
+  }
+  /**
+   * After a reload: each linked sandbox runner is told whether its sessions' briefs are on,
+   * since a profile's `brief:` may have changed.
+   */
+  #resyncBriefs() {
+    for (const [connection, claim] of this.#sandboxRunners) {
+      for (const creator of this.#claimedCreators(claim)) {
+        this.#write(connection, {
+          type: "event",
+          event: {
+            type: "sandbox-control",
+            ...creator !== void 0 && { creator },
+            brief: this.sandboxBriefOn(claim.profile, creator)
+          }
+        });
+      }
+    }
+  }
+  /**
+   * The sessions a runner's claim covers, by creator (undefined: a `per: profile` profile's
+   * one session); none when its profile is gone from the config.
+   */
+  #claimedCreators(claim) {
+    const config = this.#options.sandboxes;
+    const profile = config?.profiles.get(claim.profile);
+    if (config === void 0 || profile === void 0) {
+      return [];
+    }
+    return profile.per === "profile" ? [void 0] : [...config.creators.values()].filter(
+      (entry) => entry.sandbox === profile.name && (claim.creator === void 0 || entry.id === claim.creator)
+    ).map((entry) => entry.id);
+  }
+  /**
+   * The owner's `/digest` for a sandbox session (#409): its runner makes it when the session
+   * is idle and sends it back as a `brief` action. Whether a runner was told.
+   */
+  requestSandboxDigest(slot) {
+    return this.#tellSandboxRunner(slot, {
+      type: "sandbox-control",
+      ...slot.creator !== void 0 && { creator: slot.creator },
+      digest: "demand"
+    });
+  }
+  /**
+   * A profile's scheduled digest (`digest.at`, #409): each of its sessions a linked runner
+   * holds makes one, when it has something to tell. How many sessions were asked.
+   */
+  scheduledSandboxDigests(profile) {
+    let asked = 0;
+    for (const [connection, claim] of this.#sandboxRunners) {
+      if (claim.profile !== profile) {
+        continue;
+      }
+      for (const creator of this.#claimedCreators(claim)) {
+        this.#write(connection, {
+          type: "event",
+          event: {
+            type: "sandbox-control",
+            ...creator !== void 0 && { creator },
+            digest: "scheduled"
+          }
+        });
+        asked += 1;
+      }
+    }
+    return asked;
+  }
+  /**
+   * A sandbox session's brief, flag or digest (#409), from its runner: posted to the owner
+   * alone, in the session's topic of the owner's DM; never to its creator. Briefs and flags
+   * only while its briefs are on; a digest is one the owner or the profile's schedule asked for.
+   */
+  async #sandboxBrief(connection, id, claim, action) {
+    const named3 = this.#sandboxNamed.get(action.session);
+    if (named3 === void 0 || named3.profile !== claim.profile || claim.creator !== void 0 && named3.creator !== claim.creator) {
+      this.#respond(
+        connection,
+        id,
+        "sandbox-refused",
+        `session ${action.session} is not one this runner named`
+      );
+      return;
+    }
+    if (action.as !== "digest" && !this.sandboxBriefOn(named3.profile, named3.creator)) {
+      this.#respond(connection, id, "sandbox-refused", "briefs are off for this session");
+      return;
+    }
+    const post = this.#options.postBrief;
+    if (post === void 0) {
+      this.#respond(connection, id, "sandbox-refused", "this switchboard posts no briefs");
+      return;
+    }
+    const creator = named3.creator === void 0 ? void 0 : this.#options.sandboxes?.creators.get(named3.creator);
+    const label = this.#attachments.attachedSession(action.session)?.label ?? sandboxSessionName(named3.profile, creator);
+    try {
+      await post(action.session, label, action.as, action.text);
+      this.#write(connection, { type: "response", id, ok: true });
+    } catch (error2) {
+      this.#respond(connection, id, "sandbox-refused", error2);
+    }
+  }
+  /**
    * What a sandbox runner saw of a session it named: its model, a turn that
    * ended, its restarts; or that it stopped the session for a model the
    * profile refuses, which the creator and the owner are told of, in words.
@@ -66328,7 +67718,8 @@ var SwitchboardServer = class {
         sessionId,
         this.#attachments.attachedSession(sessionId)?.label,
         request.meter,
-        request.type !== "meter"
+        request.type !== "meter",
+        this.#usageTriggers.of(sessionId, request.meter.work)
       );
     }
     if (this.#options.setupMode !== void 0 && !SETUP_MODE_REQUESTS.has(request.type)) {
@@ -66883,6 +68274,47 @@ var SwitchboardServer = class {
         this.#storeFacts(sessionId);
         this.#checkRoleFit(sessionId);
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "queue": {
+        const viaRunner = this.#runners.get(sessionId)?.connection === connection;
+        if (!viaRunner && !this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        const marks = this.#options.queueMarks;
+        const own = request.messages.filter(
+          (ref) => this.handedTo(ref.chatId, ref.messageId) === sessionId
+        );
+        const holder = queueHolder(sessionId, viaRunner ? "runner" : "plugin");
+        if (request.action === "hold") {
+          this.#usageTriggers.held(
+            sessionId,
+            request.messages.map((ref) => messageKey(ref.chatId, ref.messageId))
+          );
+          if (marks !== void 0 && own.length > 0) {
+            await marks.hold(holder, own);
+          }
+          this.#write(connection, { type: "response", id, ok: true });
+          return;
+        }
+        const others = request.messages.filter((ref) => !own.includes(ref));
+        const released = [
+          ...marks === void 0 ? own : await marks.release(holder, own),
+          ...others
+        ];
+        this.#usageTriggers.released(
+          sessionId,
+          released.map((ref) => messageKey(ref.chatId, ref.messageId))
+        );
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          queue: {
+            released: released.map((ref) => ({ chatId: ref.chatId, messageId: ref.messageId }))
+          }
+        });
         return;
       }
       case "session-facts": {
@@ -69214,6 +70646,19 @@ var SwitchboardServer = class {
     if (outcome === void 0) {
       return;
     }
+    this.#options.observe?.({
+      type: "session-message",
+      at: event.sentAt,
+      from: this.#observedSession(sessionId),
+      to: [
+        {
+          identity: found.target.identity ?? found.target.sessionId ?? found.target.name,
+          name: found.target.name
+        }
+      ],
+      text: request.text,
+      ...request.concerns !== void 0 && { concerns: request.concerns }
+    });
     this.#unanswered.answered(sessionId, found.target);
     if (outcome.delivered !== void 0) {
       const self = this.#identities.get(sessionId)?.id;
@@ -70103,6 +71548,18 @@ var SwitchboardServer = class {
       target,
       ..."roles" in to && { roles: to.roles }
     });
+    this.#options.observe?.({
+      type: "session-message",
+      at: Date.now(),
+      from: this.#observedSession(sessionId),
+      to: [
+        ...chosen.recipients.map((recipient) => this.#observedSession(recipient.sessionId)),
+        ...heldFor.map((held) => ({ identity: held.identity, name: held.candidate.name }))
+      ],
+      ..."roles" in to && { roles: [...to.roles] },
+      text: request.text,
+      ...request.concerns !== void 0 && { concerns: request.concerns }
+    });
     const role = "roles" in to ? namedRole(to.roles) : void 0;
     const collect = role !== void 0 && this.#collects(role) && chosen.recipients.length > 0;
     const one = role !== void 0 && this.#answersOne(role);
@@ -70863,6 +72320,19 @@ var SwitchboardServer = class {
     const asking = this.#requester.getStore();
     return (asking === void 0 ? void 0 : this.#attachments.attachedSession(asking)?.label) ?? this.#attachments.attached?.label;
   }
+  /** The session whose request is being handled, as observed events name it. */
+  get requesterSession() {
+    const asking = this.#requester.getStore();
+    return asking === void 0 ? void 0 : this.#observedSession(asking);
+  }
+  /** A session as observed events name it: its identity and name. */
+  #observedSession(sessionId) {
+    const known2 = this.#noticeIdentity(sessionId);
+    return {
+      identity: known2?.id ?? sessionId,
+      name: known2?.name ?? this.#sessionName(sessionId)
+    };
+  }
   /** The harness session whose request is being handled, if any. */
   get requesterSessionId() {
     return this.#requester.getStore();
@@ -71304,6 +72774,7 @@ var SwitchboardServer = class {
         message = { ...message, event: this.#treated(connection, message.event) };
       }
       this.#noteWork(connection, message.event);
+      this.#noteTrigger(connection, message.event);
       this.#noteDelivered(connection, message.event);
       this.#options.telemetry?.sessionEvent(message.event.type, true);
       message = { ...message, event: this.#withRoleInstructions(connection, message.event) };
@@ -71467,6 +72938,17 @@ function withDefaultChat(action, chatId2) {
 }
 __name(withDefaultChat, "withDefaultChat");
 var MAX_DELIVERED_PLACES = 64;
+var MAX_HANDED_MESSAGES = 2e3;
+function queueHolder(sessionId, via) {
+  return `${via}:${sessionId}`;
+}
+__name(queueHolder, "queueHolder");
+function splitQueueHolder(holder) {
+  const at = holder.indexOf(":");
+  const via = holder.slice(0, at) === "runner" ? "runner" : "plugin";
+  return [holder.slice(at + 1), via];
+}
+__name(splitQueueHolder, "splitQueueHolder");
 var REPLY_WINDOW_MS = 10 * 6e4;
 var MAX_ATTRIBUTED = 2e3;
 function placeKey(chatId2, threadId) {
@@ -77191,134 +78673,6 @@ var WatchStore = class {
   }
 };
 
-// src/switchboard/usage-store.ts
-var USAGE_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS usage_daily (
-    day           TEXT    NOT NULL,     -- UTC, YYYY-MM-DD
-    session_id    TEXT    NOT NULL,
-    session_label TEXT    NOT NULL,
-    model         TEXT    NOT NULL,
-    route         TEXT    NOT NULL,     -- agent, triage, delegate
-    input         INTEGER NOT NULL DEFAULT 0,
-    output        INTEGER NOT NULL DEFAULT 0,
-    cache_read    INTEGER NOT NULL DEFAULT 0,
-    cache_write   INTEGER NOT NULL DEFAULT 0,
-    messages      INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (day, session_id, model, route)
-  );
-`;
-function utcDay(ms) {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-__name(utcDay, "utcDay");
-var DAY_MS3 = 24 * 60 * 60 * 1e3;
-function rangeStart(range, now) {
-  const days = range === "today" ? 1 : range === "7d" ? 7 : 30;
-  return utcDay(now - (days - 1) * DAY_MS3);
-}
-__name(rangeStart, "rangeStart");
-function mainModel(meter) {
-  let best = meter.models[0];
-  for (const model of meter.models) {
-    if (model.output > best.output) {
-      best = model;
-    }
-  }
-  return best.model;
-}
-__name(mainModel, "mainModel");
-var COLUMN = {
-  model: "model",
-  session: "session_label",
-  route: "route",
-  day: "day"
-};
-var UsageStore = class {
-  static {
-    __name(this, "UsageStore");
-  }
-  #db;
-  #add;
-  constructor(db) {
-    this.#db = db;
-    this.#add = db.prepare(`
-      INSERT INTO usage_daily (day, session_id, session_label, model, route,
-                               input, output, cache_read, cache_write, messages)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (day, session_id, model, route) DO UPDATE SET
-        session_label = excluded.session_label,
-        input = input + excluded.input,
-        output = output + excluded.output,
-        cache_read = cache_read + excluded.cache_read,
-        cache_write = cache_write + excluded.cache_write,
-        messages = messages + excluded.messages
-    `);
-  }
-  /**
-   * Adds a meter to its day's roll-up. `message`: the meter came with a
-   * message (a send, edit, poll, ...), counted once, under its main model.
-   */
-  add(meter, session, message, now = Date.now()) {
-    const day = utcDay(now);
-    let unmarked = message ? mainModel(meter) : void 0;
-    for (const model of meter.models) {
-      const counted = model.model === unmarked ? 1 : 0;
-      if (counted === 1) {
-        unmarked = void 0;
-      }
-      this.#add.run(
-        day,
-        session.id,
-        session.label,
-        model.model,
-        meter.route,
-        model.input,
-        model.output,
-        model.cacheRead,
-        model.cacheWrite,
-        counted
-      );
-    }
-  }
-  /** The roll-up over a range, grouped by model, session, route or day. */
-  report(range, by, now = Date.now()) {
-    const from = rangeStart(range, now);
-    const to = utcDay(now);
-    const column = COLUMN[by];
-    const rows = this.#db.prepare(
-      `SELECT ${column} AS key, sum(input) AS input, sum(output) AS output,
-                sum(cache_read) AS cacheRead, sum(cache_write) AS cacheWrite,
-                sum(messages) AS messages
-           FROM usage_daily WHERE day >= ? AND day <= ?
-          GROUP BY ${column}
-          ORDER BY ${by === "day" ? "key" : "output DESC, key"}`
-    ).all(from, to);
-    const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0 };
-    const clean = rows.map((row) => {
-      const out = {
-        key: String(row.key),
-        input: Number(row.input),
-        output: Number(row.output),
-        cacheRead: Number(row.cacheRead),
-        cacheWrite: Number(row.cacheWrite),
-        messages: Number(row.messages)
-      };
-      total.input += out.input;
-      total.output += out.output;
-      total.cacheRead += out.cacheRead;
-      total.cacheWrite += out.cacheWrite;
-      total.messages += out.messages;
-      return out;
-    });
-    return { range, by, from, to, rows: clean, total };
-  }
-  /** Drops roll-ups of days before `before` (ms); returns how many rows went. */
-  pruneBefore(before) {
-    const result = this.#db.prepare("DELETE FROM usage_daily WHERE day < ?").run(utcDay(before));
-    return Number(result.changes);
-  }
-};
-
 // src/switchboard/welcome-store.ts
 var WELCOME_SCHEMA = `
   CREATE TABLE IF NOT EXISTS welcomes (
@@ -77562,7 +78916,7 @@ function storePath(bot, dir = dataDir()) {
   return path25.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 62;
+var SCHEMA_VERSION = 63;
 var SPAWN_WORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS spawn_work (
     spawn TEXT PRIMARY KEY,
@@ -78054,6 +79408,9 @@ var MessageStore = class _MessageStore {
     if (version < 62) {
       db.exec(TIMERS_SCHEMA);
     }
+    if (version < 63) {
+      db.exec(`BEGIN; ${USAGE_TRIGGERS_STEP} COMMIT;`);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
   }
@@ -78344,6 +79701,28 @@ var MessageStore = class _MessageStore {
       `UPDATE messages SET text = ?, edited_at = ?
          WHERE chat_id = ? AND message_id = ? AND action = 'dialog'`
     ).run(text8, at, chatId2, messageId);
+  }
+  /**
+   * A person edited a message the store kept (#214): its new text, marked
+   * edited, so history shows the current version. Returns the text it had,
+   * or undefined when the store has no such received message (past retention,
+   * or never kept). The bot's own messages and dialogs' answers are not this.
+   */
+  recordReceivedEdit(chatId2, messageId, text8, by, at = Date.now()) {
+    const row = this.#db.prepare(
+      `SELECT id, text FROM messages
+         WHERE chat_id = ? AND message_id = ? AND action NOT IN ('sent', 'dialog')
+           AND ephemeral_id IS NULL
+         ORDER BY id DESC LIMIT 1`
+    ).get(chatId2, messageId);
+    if (row === void 0) {
+      return void 0;
+    }
+    this.#db.prepare(
+      "INSERT INTO message_edits (message_row, at, by, old_text, new_text) VALUES (?, ?, ?, ?, ?)"
+    ).run(row.id, at, by, row.text, text8);
+    this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text8, at, row.id);
+    return row.text ?? "";
   }
   /** The status message's new text after an edit (no edit history: it changes often). */
   updateStatusText(row, text8, at = Date.now()) {
@@ -80883,7 +82262,7 @@ var TypingIndicator = class {
    * status this indicator showed there; `timeoutMs` overrides its time limit.
    */
   start(chatId2, threadId, action = "typing", timeoutMs = this.#timeoutMs) {
-    const key = keyOf(chatId2, threadId);
+    const key = keyOf2(chatId2, threadId);
     this.#clear(key);
     const send = /* @__PURE__ */ __name(() => {
       this.#send(chatId2, threadId, action).catch((error2) => {
@@ -80900,7 +82279,7 @@ var TypingIndicator = class {
   /** Stops the status for a chat: in one thread, or in all its threads. */
   stop(chatId2, threadId) {
     if (threadId !== void 0) {
-      this.#clear(keyOf(chatId2, threadId));
+      this.#clear(keyOf2(chatId2, threadId));
       return;
     }
     for (const key of [...this.#active.keys()]) {
@@ -80927,10 +82306,10 @@ var TypingIndicator = class {
     }
   }
 };
-function keyOf(chatId2, threadId) {
+function keyOf2(chatId2, threadId) {
   return threadId === void 0 ? `${chatId2}` : `${chatId2}:${threadId}`;
 }
-__name(keyOf, "keyOf");
+__name(keyOf2, "keyOf");
 
 // src/switchboard/user-requests.ts
 import { randomInt } from "node:crypto";
@@ -81893,11 +83272,29 @@ function threadOf(message) {
   return message.is_topic_message ? message.message_thread_id : void 0;
 }
 __name(threadOf, "threadOf");
+function sandboxBriefText(label, as, text8) {
+  if (as === "digest") {
+    return `\u{1F5DE} Digest of ${label}: ${text8}`;
+  }
+  return as === "brief" ? `\u{1F4DD} ${label}: ${text8}` : `\u2757 ${label} needs you: ${text8}`;
+}
+__name(sandboxBriefText, "sandboxBriefText");
 function nameOf2(user) {
   const name = senderName(user);
   return name === void 0 || name === "" ? {} : { name };
 }
 __name(nameOf2, "nameOf");
+var SANDBOX_COMMANDS = [
+  {
+    command: "brief",
+    description: "Briefs of the session's work in its topic: /brief [on|off] (in a session's topic)"
+  },
+  {
+    command: "digest",
+    description: "A sandbox session's digest of its work since the last one (in its topic)"
+  }
+];
+var DIGEST_JOB_PREFIX = "sandbox-digest:";
 var MAX_MENU_COMMANDS = 100;
 function runnerMenu(base, runner) {
   const taken = new Set(base.map(({ command }) => command));
@@ -81908,6 +83305,9 @@ function runnerMenu(base, runner) {
       extra.push({ command, description });
     }
   }, "add");
+  if (runner.sandboxes === true) {
+    SANDBOX_COMMANDS.forEach(add);
+  }
   if (runner.offered) {
     RUNNER_COMMANDS.forEach(add);
     runner.session.forEach(add);
@@ -81930,7 +83330,10 @@ async function publishMenus(telegram, bot, commands, log2, runner = { offered: f
   })), "toMenu");
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
   const ownerBase = [...configured(false, true), ...toMenu(entries, false)];
-  const harness = runnerMenu(ownerBase, runner);
+  const harness = runnerMenu(ownerBase, {
+    ...runner,
+    sandboxes: bot.sandboxes !== void 0 && !bot.setupMode
+  });
   const menus = [
     {
       commands: [...configured(false), ...toMenu(forEveryone, false)],
@@ -81965,9 +83368,9 @@ async function publishMenus(telegram, bot, commands, log2, runner = { offered: f
       } catch (error2) {
         const message = error2.message;
         if (/BOT_COMMANDS_TOO_MUCH/.test(message) && trimmable > 0) {
-          const cut = Math.max(1, Math.ceil(trimmable / 4));
-          trimmable -= cut;
-          commands2 = commands2.slice(0, commands2.length - cut);
+          const cut2 = Math.max(1, Math.ceil(trimmable / 4));
+          trimmable -= cut2;
+          commands2 = commands2.slice(0, commands2.length - cut2);
           continue;
         }
         log2(`publishing the ${scope2.type} command menu failed: ${message}`);
@@ -82018,6 +83421,7 @@ var EPHEMERAL_REPLY_MARGIN_MS = 2e3;
 var ENABLE_TOPICS_RETRY_MS = 10 * 6e4;
 var STALE_SETTLE_MS = 2e3;
 var LATE_DELIVERY_MS = 6e4;
+var MAX_EDITS_WAITING = 500;
 function staleNotice(count3) {
   return `I was offline; ${count3} earlier message${count3 === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
 }
@@ -82133,9 +83537,23 @@ async function startSwitchboard(deps) {
   }, "withGeneralThread");
   const telemetry = deps.telemetry ?? new SwitchboardTelemetry();
   const adminSpans = /* @__PURE__ */ new Map();
+  let observe;
   const recordSent = /* @__PURE__ */ __name((sent) => {
     store.recordSent(sent);
     telemetry.sent(sent.by === "switchboard" ? "switchboard" : "session", sent.messageIds.length);
+    if (observe !== void 0 && sent.ephemeralTo === void 0 && sent.messageIds.length > 0) {
+      const session = sent.by === "switchboard" ? void 0 : server.requesterSession;
+      observe({
+        type: "sent",
+        chatId: sent.chatId,
+        ...sent.threadId !== void 0 && { threadId: sent.threadId },
+        messageIds: sent.messageIds,
+        ...sent.replyTo !== void 0 && { replyTo: sent.replyTo },
+        at: now(),
+        text: sent.text,
+        ...session !== void 0 && { session }
+      });
+    }
   }, "recordSent");
   const events = deps.logger ?? new Logger({ level: "debug", sinks: [(record3) => log2(record3.body)] });
   const startedAt = now();
@@ -82776,12 +84194,12 @@ async function startSwitchboard(deps) {
       }
       throw error2;
     }
-    const messageKey = ephemeral ? own.ephemeralId : own.messageId;
+    const messageKey2 = ephemeral ? own.ephemeralId : own.messageId;
     if (created !== void 0 || request.removeButtons === true) {
-      store.markButtonsRemoved(chatId2, messageKey, ephemeral);
+      store.markButtonsRemoved(chatId2, messageKey2, ephemeral);
     }
     if (created !== void 0) {
-      store.attachButtons(created.ids, messageKey, ephemeral);
+      store.attachButtons(created.ids, messageKey2, ephemeral);
     }
     store.recordEdit(own, styled?.formatted.text, sessionBy());
     const changed = [
@@ -82936,6 +84354,71 @@ async function startSwitchboard(deps) {
       log2(`setting a reaction in chat ${chatId2} failed: ${error2.message}`);
     }
   }, "setReaction");
+  const queueMarks = new QueueMarks({
+    ownerId: bot.ownerId,
+    react: /* @__PURE__ */ __name(async (chatId2, messageId, reaction) => {
+      await telegram.react(chatId2, messageId, reaction);
+      store.setBotReaction(chatId2, messageId, reaction, true);
+    }, "react"),
+    chatReactions: /* @__PURE__ */ __name(async (chatId2) => {
+      const chat = await telegram.callApi("getChat", { chat_id: chatId2 });
+      return chat.available_reactions;
+    }, "chatReactions"),
+    describeCustomEmoji: /* @__PURE__ */ __name((ids) => telegram.describeCustomEmoji(ids), "describeCustomEmoji"),
+    postButtons: /* @__PURE__ */ __name(async (ref, text8, keyboard, ephemeralTo) => {
+      const replyMarkup = { inline_keyboard: keyboard };
+      if (ephemeralTo !== void 0) {
+        try {
+          const [id2] = await telegram.send(ref.chatId, text8, {
+            threadId: ref.threadId,
+            silent: true,
+            replyMarkup,
+            ephemeral: { receiverId: ephemeralTo }
+          });
+          if (id2 !== void 0) {
+            return { messageId: id2, ephemeralTo };
+          }
+        } catch (error2) {
+          log2(`the queued buttons could not go ephemerally: ${error2.message}`);
+        }
+      }
+      const [id] = await telegram.send(ref.chatId, text8, {
+        threadId: ref.threadId,
+        silent: true,
+        replyTo: ref.messageId,
+        replyMarkup
+      });
+      if (id === void 0) {
+        throw new Error("Telegram returned no message id");
+      }
+      return { messageId: id };
+    }, "postButtons"),
+    deleteButtons: /* @__PURE__ */ __name(async (chatId2, message) => {
+      await (message.ephemeralTo !== void 0 ? telegram.callApi("deleteEphemeralMessage", {
+        chat_id: chatId2,
+        receiver_user_id: message.ephemeralTo,
+        ephemeral_message_id: message.messageId
+      }) : telegram.callApi("deleteMessage", { chat_id: chatId2, message_id: message.messageId }));
+    }, "deleteButtons"),
+    delivered: /* @__PURE__ */ __name(async (ref) => {
+      typing.start(ref.chatId, ref.threadId);
+      await setReaction(ref.chatId, ref.messageId, DELIVERED_REACTION, true);
+    }, "delivered"),
+    tell: /* @__PURE__ */ __name((holder, action, ref) => server.tellQueueAction(holder, action, ref), "tell"),
+    now,
+    log: log2
+  });
+  const onQueuePress = /* @__PURE__ */ __name((press) => queueMarks.onPress({
+    data: press.data ?? "",
+    from: press.from.id,
+    answer: /* @__PURE__ */ __name(async (text8) => {
+      try {
+        await telegram.answerCallback(press.id, text8);
+      } catch (error2) {
+        log2(`answering a queued message's button failed: ${error2.message}`);
+      }
+    }, "answer")
+  }), "onQueuePress");
   const lookups = /* @__PURE__ */ new Map();
   const lookUpCustomEmoji = /* @__PURE__ */ __name((reactions) => {
     const ids = [
@@ -83154,6 +84637,54 @@ ${reply}`;
 This session (${known2.name}):
 ${lines.map((line) => `  ${line}`).join("\n")}`;
   }, "withSessionFacts");
+  const sandboxBriefCommand = /* @__PURE__ */ __name(async (message) => {
+    const threadId = threadOf(message);
+    if (message.chat.type !== "private" || message.chat.id !== bot.ownerId || message.from?.id !== bot.ownerId || threadId === void 0) {
+      return false;
+    }
+    const command = /^\/(brief|digest)(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/.exec(
+      message.text ?? ""
+    );
+    if (command === null || command[2] !== void 0 && command[2].toLowerCase() !== (identity.username ?? "").toLowerCase()) {
+      return false;
+    }
+    const topic = sessionTopics.identityOf(threadId);
+    const slot = topic === void 0 ? void 0 : server.sandboxSlotOf(topic);
+    if (topic === void 0 || slot === void 0) {
+      return false;
+    }
+    const name = server.sessionName(topic) ?? slot.profile;
+    const word = (command[3] ?? "").trim().toLowerCase();
+    if (command[1] === "digest") {
+      if (word !== "") {
+        await answerIn(message, "Use /digest alone, in a sandbox session's topic.");
+        return true;
+      }
+      await answerIn(
+        message,
+        server.requestSandboxDigest(slot) ? `Asked ${name} for its digest: it comes here when the session is idle.` : `${name}'s runner isn't linked now: no digest.`
+      );
+      return true;
+    }
+    if (word === "") {
+      const on = server.sandboxBriefOn(slot.profile, slot.creator);
+      await answerIn(
+        message,
+        on ? `Briefs of ${name} are on: when it goes idle after work, its /recap comes here. /brief off stops them.` : `Briefs of ${name} are off. /brief on: when it goes idle after work, its /recap comes here, paid from its plan.`
+      );
+      return true;
+    }
+    if (word !== "on" && word !== "off") {
+      await answerIn(message, "Use /brief, /brief on or /brief off.");
+      return true;
+    }
+    const told = server.setSandboxBrief(slot, word === "on");
+    await answerIn(
+      message,
+      `Briefs of ${name} ${word}.${told ? "" : " Its runner isn't linked now: it hears of it when it links."}`
+    );
+    return true;
+  }, "sandboxBriefCommand");
   const renameCommand = /* @__PURE__ */ __name(async (message, args) => {
     const threadId = threadOf(message);
     const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
@@ -84156,6 +85687,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (fresh && takeByDialog(withMovedReply(received))) {
       return;
     }
+    if (fresh && await sandboxBriefCommand(received)) {
+      return;
+    }
     const message = await moveTagged(withMovedReply(received));
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
@@ -84248,6 +85782,31 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
+    if (observe !== void 0 && !stranger && message.chat.type !== "channel" && !isEphemeral(message)) {
+      const text8 = messageText(message);
+      if (text8 !== void 0 && text8.trim() !== "") {
+        const from = message.from;
+        const fromName = from === void 0 ? void 0 : senderName(from);
+        const repliedTo = replyTarget(message);
+        observe({
+          type: "message",
+          chatId: message.chat.id,
+          chatType: message.chat.type,
+          ...threadId !== void 0 && { threadId },
+          messageId: message.message_id,
+          ...repliedTo !== void 0 && !isEphemeral(repliedTo) && { replyTo: repliedTo.message_id },
+          at: message.date * 1e3,
+          from: {
+            id: from?.id ?? 0,
+            ...fromName !== void 0 && { name: fromName },
+            ...from?.is_bot === true && { bot: true }
+          },
+          text: text8,
+          via: forTag ? "watch" : decision.action === "forward" || decision.action === "collect" ? "addressed" : "other",
+          ...message.forward_origin !== void 0 && { forwarded: true }
+        });
+      }
+    }
     if (message.pinned_message !== void 0) {
       onPinned(message);
     }
@@ -84745,7 +86304,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     },
     async (press) => {
       try {
-        if (!await admin.onPress(press) && !await onFrontDeskPress(press) && !await onFormPress(press) && !await onSettingsPress(press) && !await onTimersPress(press) && !await keptBoard.onPress(press) && !await permissions.onPress(press) && !await ownerRequests.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press) && !await onExtensionPress(press)) {
+        if (!await admin.onPress(press) && !await onQueuePress(press) && !await onFrontDeskPress(press) && !await onFormPress(press) && !await onSettingsPress(press) && !await onTimersPress(press) && !await keptBoard.onPress(press) && !await permissions.onPress(press) && !await ownerRequests.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press) && !await onExtensionPress(press)) {
           await onCallback(press);
         }
       } catch (error2) {
@@ -85122,6 +86681,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             };
           }
           server.setSandboxes(next.sandboxes);
+          syncDigestJobs(next.sandboxes);
           store.setConfiguredAccess(
             [...next.sandboxes.creators.values()].map(({ id, name }) => ({ id, name })),
             now()
@@ -85224,7 +86784,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       ...role.githubApp !== void 0 && { githubApp: role.githubApp }
     })), "roles"),
     ...settingsEditor !== void 0 && {
-      editSettings: /* @__PURE__ */ __name((edits, check) => settingsEditor.edit(edits, check), "editSettings")
+      editSettings: /* @__PURE__ */ __name((edits2, check) => settingsEditor.edit(edits2, check), "editSettings")
     },
     events: events.child("extensions"),
     // The channel to runner parts and the helpers: there once the server and the commands are.
@@ -85313,6 +86873,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     const topic = store.topicName(chatId2, threadId);
     if (event === "topic-closed") {
+      observe?.({ type: "topic-closed", chatId: chatId2, threadId, at: message.date * 1e3 });
       server.endSessionTopicWatch(chatId2, threadId, {
         type: "topic-watch-ended",
         chatId: chatId2,
@@ -86168,20 +87729,90 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }, "takeByDialog");
   const onEdited = /* @__PURE__ */ __name(async (message) => {
     const from = message.from;
-    if (from === void 0 || message.text === void 0 || message.message_id <= 0) {
+    const text8 = message.text ?? message.caption;
+    if (from === void 0 || text8 === void 0 || message.message_id <= 0) {
       return;
     }
     const open9 = dialogs.takenBy(message.chat.id, message.message_id);
-    if (open9 === void 0 || open9.userId !== from.id || forms.forDialog(open9.command) !== void 0) {
+    if (open9 !== void 0) {
+      if (message.text === void 0 || open9.userId !== from.id || forms.forDialog(open9.command) !== void 0) {
+        return;
+      }
+      const spec = dialogSpec(open9, message, from.id);
+      if (spec === void 0) {
+        return;
+      }
+      store.recordDialogEdit(message.chat.id, message.message_id, message.text);
+      runDialogMessage(message, open9, spec, true);
       return;
     }
-    const spec = dialogSpec(open9, message, from.id);
-    if (spec === void 0) {
-      return;
+    const editedAt = (message.edit_date ?? Math.floor(now() / 1e3)) * 1e3;
+    const previous = store.recordReceivedEdit(
+      message.chat.id,
+      message.message_id,
+      text8,
+      `user:${from.id}`,
+      editedAt
+    );
+    const key = `${message.chat.id}:${message.message_id}`;
+    editedMessages.delete(key);
+    editedMessages.set(key, message);
+    while (editedMessages.size > MAX_EDITS_WAITING) {
+      const oldest = editedMessages.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      editedMessages.delete(oldest);
     }
-    store.recordDialogEdit(message.chat.id, message.message_id, message.text);
-    runDialogMessage(message, open9, spec, true);
+    const outcome = await edits.onEdit({
+      chatId: message.chat.id,
+      messageId: message.message_id,
+      sentAt: message.date * 1e3,
+      fromId: from.id,
+      forwarded: message.forward_origin !== void 0,
+      text: text8,
+      previous
+    });
+    if (outcome !== "debounced") {
+      editedMessages.delete(key);
+    }
+    events.debug("message.edited", "a message was edited", {
+      chat_id: message.chat.id,
+      outcome
+    });
   }, "onEdited");
+  const editedMessages = /* @__PURE__ */ new Map();
+  const editPayload = /* @__PURE__ */ __name(async (chatId2, messageId, text8) => {
+    const key = `${chatId2}:${messageId}`;
+    const edited = editedMessages.get(key);
+    editedMessages.delete(key);
+    if (edited === void 0 || edited.chat.type === "channel") {
+      return void 0;
+    }
+    const { age: _age, ...payload } = await incoming(edited, text8, {});
+    return payload;
+  }, "editPayload");
+  const edits = new EditRelay({
+    config: /* @__PURE__ */ __name(() => bot.deliverEdits, "config"),
+    allowed: isAllowed,
+    queuedBy: /* @__PURE__ */ __name((chatId2, messageId) => queueMarks.holderOf(chatId2, messageId), "queuedBy"),
+    handedTo: /* @__PURE__ */ __name((chatId2, messageId) => server.handedTo(chatId2, messageId), "handedTo"),
+    replaceQueued: /* @__PURE__ */ __name(async (holder, edit) => {
+      const message = await editPayload(edit.chatId, edit.messageId, edit.text);
+      return message !== void 0 && server.deliverEdit({ holder }, { type: "message-edit", message, queued: true });
+    }, "replaceQueued"),
+    deliver: /* @__PURE__ */ __name(async (sessionId, edit, previous, model) => {
+      const message = await editPayload(edit.chatId, edit.messageId, edit.text);
+      return message !== void 0 && server.deliverEdit({ sessionId }, { type: "message-edit", message, previous, model });
+    }, "deliver"),
+    now,
+    setTimer: /* @__PURE__ */ __name((ms, run4) => {
+      const timer = setTimeout(run4, ms);
+      timer.unref?.();
+      return { cancel: /* @__PURE__ */ __name(() => clearTimeout(timer), "cancel") };
+    }, "setTimer"),
+    log: log2
+  });
   const webhooks = bot.webhooks === void 0 ? void 0 : new WebhookServer({
     config: bot.webhooks,
     events: events.child("webhook"),
@@ -86361,8 +87992,31 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
   pruneTimer.unref();
   const jobs = new Map(bot.setupMode ? [] : bot.jobs ?? []);
+  const clockJobs = new Map(
+    jobs
+  );
+  const syncDigestJobs = /* @__PURE__ */ __name((sandboxes) => {
+    for (const name of [...clockJobs.keys()]) {
+      if (name.startsWith(DIGEST_JOB_PREFIX)) {
+        clockJobs.delete(name);
+      }
+    }
+    if (bot.setupMode || sandboxes === void 0) {
+      return;
+    }
+    for (const profile of sandboxes.profiles.values()) {
+      const at = profile.digest?.at;
+      if (at !== void 0) {
+        const [hour, minute] = at.split(":").map(Number);
+        clockJobs.set(`${DIGEST_JOB_PREFIX}${profile.name}`, {
+          schedule: parseSchedule(`${minute} ${hour} * * *`)
+        });
+      }
+    }
+  }, "syncDigestJobs");
+  syncDigestJobs(bot.sandboxes);
   const jobClock = new JobClock({
-    jobs,
+    jobs: clockJobs,
     runs: store.jobs,
     now,
     events: events.child("jobs"),
@@ -86378,7 +88032,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         log2(`telling the owner about a job failed: ${error2.message}`);
       });
     }, "tellOwner"),
-    run: /* @__PURE__ */ __name((name, scheduled) => {
+    run: /* @__PURE__ */ __name(async (name, scheduled) => {
+      if (name.startsWith(DIGEST_JOB_PREFIX)) {
+        const asked = server.scheduledSandboxDigests(name.slice(DIGEST_JOB_PREFIX.length));
+        events.child("jobs").info("sandbox-digest.asked", `${asked} sandbox session(s) asked for a digest`, {
+          job: name,
+          sessions: asked
+        });
+        return { ok: true, exitCode: 0, timedOut: false, calls: 0 };
+      }
       const job = jobs.get(name);
       const chatId2 = job.chatId ?? bot.ownerId;
       return codeCommands.job(name, job.code, scheduled, {
@@ -86704,6 +88366,17 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       sandboxes: bot.sandboxes,
       botName: bot.name,
       sandboxPlan: deps.sandboxPlan ?? custodianPlan,
+      // Briefs of sandbox sessions (#409): the owner's /brief, and posting them to the owner alone.
+      briefChoices: {
+        get: /* @__PURE__ */ __name((slot) => store.settings.briefChoice(slot), "get"),
+        set: /* @__PURE__ */ __name((slot, on) => store.settings.setBriefChoice(slot, on), "set")
+      },
+      postBrief: /* @__PURE__ */ __name(async (sessionId, label, as, text8) => {
+        const threadId = await server.ownerTopicFor(sessionId);
+        await sendText(bot.ownerId, sandboxBriefText(label, as, text8), threadId, "switchboard", {
+          silent: as === "brief"
+        });
+      }, "postBrief"),
       sendersIn: /* @__PURE__ */ __name((chatIds) => store.sendersIn(chatIds), "sendersIn"),
       privateChatOpened: /* @__PURE__ */ __name((userId) => store.privateChats.opened(userId), "privateChatOpened"),
       askOwner: /* @__PURE__ */ __name((ask) => ownerRequests.ask(ask), "askOwner")
@@ -86773,13 +88446,14 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     draft: /* @__PURE__ */ __name((request) => showDraft(request), "draft"),
     ...bot.streamDrafts === true && { streamDrafts: true },
     buttonPresses: /* @__PURE__ */ __name((chatId2, messageId) => store.buttonPresses(chatId2, messageId), "buttonPresses"),
-    meter: /* @__PURE__ */ __name((sessionId, attachedLabel, meter, message) => {
+    meter: /* @__PURE__ */ __name((sessionId, attachedLabel, meter, message, trigger) => {
       const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);
-      store.usage.add(meter, { id: sessionId, label }, message);
-      telemetry.metered(meter, label, message);
+      store.usage.add(meter, { id: sessionId, label }, message, Date.now(), trigger);
+      telemetry.metered(meter, label, message, trigger);
     }, "meter"),
-    usage: /* @__PURE__ */ __name((range, by) => store.usage.report(range, by), "usage"),
+    usage: /* @__PURE__ */ __name((range, by) => labelUsers(store.usage.report(range, by), userNamer(store.grants(), bot.ownerId)), "usage"),
     parts: { bot: bot.name, head: /* @__PURE__ */ __name(() => extensions.partsHead(), "head") },
+    observe: /* @__PURE__ */ __name((event) => observe?.(event), "observe"),
     extensions: {
       list: /* @__PURE__ */ __name(() => ({
         tools: extensions.tools(),
@@ -87103,6 +88777,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       log2(`menu: ${Object.keys(project2).length} command(s) from the attached session's project`);
       updateMenus();
     }, "onCommandsChange"),
+    queueMarks,
     redactOwnerMessage: /* @__PURE__ */ __name(async (messageId, threadId) => {
       if (!store.eraseText(bot.ownerId, messageId, bot.ownerId, threadId)) {
         return false;
@@ -87218,6 +88893,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     });
   }
   await extensions.start();
+  if (extensions.observed) {
+    observe = /* @__PURE__ */ __name((event) => extensions.observe(event), "observe");
+  }
   if (extensions.telegramCommands().length > 0) {
     updateMenus();
   }
@@ -87275,6 +88953,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       admin.stopAll();
       permissions.stopAll();
       widgets.stop();
+      edits.stop();
       welcome.stop();
       guard.stop();
       await boundedStop(
@@ -87433,6 +89112,7 @@ async function main() {
   const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.fileKey)) : void 0;
   const redactor = logger;
   const metrics = new SwitchboardTelemetry({
+    includeUserIds: telemetry.includeUserIds,
     tracer: new Tracer({
       enabled: tracesFile !== void 0,
       redact: /* @__PURE__ */ __name((text8) => redactor.redact(text8), "redact"),
