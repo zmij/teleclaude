@@ -3,6 +3,14 @@ import type { AddressInfo } from "node:net";
 import type { EndpointDefinition } from "../extension-sdk/index.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import { HEALTH_PATH, MAX_WEBHOOK_BODY_BYTES, type WebhooksConfig } from "../shared/webhooks.js";
+import { type HttpRoutes, limitBody, type StreamRouteDefinition } from "./http-routes.js";
+
+/** How long a request's headers and body may take to arrive (streamed routes: a stall timeout). */
+const REQUEST_TIMEOUT_MS = 30_000;
+/** How long a streamed body may stall, unless its route says. */
+const STREAM_IDLE_MS = 60_000;
+
+type DeadlineRequest = IncomingMessage & { clearDeadline?: () => void };
 
 /**
  * The webhook listener (`webhooks:`): a small HTTP server in one bot's
@@ -10,9 +18,11 @@ import { HEALTH_PATH, MAX_WEBHOOK_BODY_BYTES, type WebhooksConfig } from "../sha
  * answers `/health`, the endpoints extensions register (GitHub's deliveries
  * at `/webhooks/github` among them: extensions/github/webhook.ts), and the
  * Mini Apps (`apps:`). An endpoint's method and body cap are checked here;
- * the rest (a signature, the payload) is the extension's.
+ * the rest (a signature, the payload) is the extension's. The core's routes
+ * (http-routes.ts, the one-shot links among them) come first, and may stream
+ * their bodies.
  *
- * Bodies are never logged.
+ * Bodies are never logged, nor are paths (a one-shot link's holds its token).
  */
 
 export interface WebhookServerDeps {
@@ -25,6 +35,10 @@ export interface WebhookServerDeps {
   apps?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<boolean>;
   /** An extension's endpoint at a path under the base path (docs/design/extensions.md). */
   endpoint?: (path: string) => EndpointDefinition | undefined;
+  /** The core's routes (http-routes.ts), asked first. */
+  routes?: HttpRoutes;
+  /** Whether an app's mount holds a path: an extension's endpoint is not served there. */
+  appHolds?: (path: string) => boolean;
   now?: () => number;
 }
 
@@ -42,6 +56,7 @@ export class WebhookServer {
   async start(): Promise<void> {
     const { host, port } = this.#deps.config;
     const server = createServer((req, res) => {
+      deadline(req, res);
       this.#handle(req, res).catch((error: unknown) => {
         this.#deps.events.warn("webhook.failed", "handling a webhook request failed", {
           error: (error as Error).message,
@@ -51,8 +66,10 @@ export class WebhookServer {
         }
       });
     });
-    // Slow clients don't hold the listener up.
-    server.requestTimeout = 30_000;
+    // Slow clients don't hold the listener up. The body's deadline is set per
+    // request (deadline below), not here: a streamed upload may take far
+    // longer than 30 s, so it is held to a stall timeout instead.
+    server.requestTimeout = 0;
     server.headersTimeout = 15_000;
     this.#server = server;
     await new Promise<void>((resolve) => {
@@ -115,7 +132,17 @@ export class WebhookServer {
     }
     const apps = this.#deps.apps;
     const sub = path.slice(base.length);
-    const endpoint = path.startsWith(base) ? this.#deps.endpoint?.(sub) : undefined;
+    const route = path.startsWith(base) ? this.#deps.routes?.match(sub) : undefined;
+    if (route !== undefined) {
+      if (route.body === "stream") {
+        await this.#stream(req, res, route, sub);
+      } else {
+        await this.#endpoint(req, res, route, sub);
+      }
+      return;
+    }
+    const held = path.startsWith(base) && this.#deps.appHolds?.(sub) === true;
+    const endpoint = path.startsWith(base) && !held ? this.#deps.endpoint?.(sub) : undefined;
     if (endpoint !== undefined) {
       await this.#endpoint(req, res, endpoint, sub);
       return;
@@ -162,10 +189,7 @@ export class WebhookServer {
       answer(res, 413, "too large");
       return;
     }
-    const headers: Record<string, string | undefined> = {};
-    for (const [name, value] of Object.entries(req.headers)) {
-      headers[name] = Array.isArray(value) ? value.join(", ") : value;
-    }
+    const headers = headersOf(req);
     const url = new URL(req.url ?? "/", "http://listener");
     const result = await endpoint.handle({
       method,
@@ -181,6 +205,122 @@ export class WebhookServer {
     res.end(result.body);
     await result.after?.();
   }
+
+  /**
+   * A streamed route: the method, the declared length and the stall timeout
+   * are checked here; the handler reads the body with its own cap. A body
+   * left unread (or cut off) closes the connection after the answer.
+   */
+  async #stream(
+    req: IncomingMessage,
+    res: ServerResponse,
+    route: StreamRouteDefinition,
+    sub: string,
+  ): Promise<void> {
+    const method = req.method ?? "GET";
+    const refuse = (status: number, text: string): void => {
+      res.setHeader("connection", "close");
+      answer(res, status, text);
+      res.once("finish", () => req.destroy());
+    };
+    if (!(route.methods as readonly string[]).includes(method)) {
+      refuse(405, `${route.methods.join(", ")} only`);
+      return;
+    }
+    const raw = req.headers["content-length"];
+    const declared = raw === undefined ? undefined : Number(raw);
+    if (declared !== undefined && (!Number.isSafeInteger(declared) || declared < 0)) {
+      refuse(400, "bad Content-Length");
+      return;
+    }
+    const chunked = req.headers["transfer-encoding"] !== undefined;
+    if (declared === undefined && chunked && route.requireLength === true) {
+      refuse(411, "Content-Length required");
+      return;
+    }
+    if (declared !== undefined && declared > route.maxBodyBytes) {
+      refuse(413, "too large");
+      return;
+    }
+    // The body may take long; a stall may not.
+    (req as DeadlineRequest).clearDeadline?.();
+    const idleMs = route.idleMs ?? STREAM_IDLE_MS;
+    let idle: NodeJS.Timeout | undefined;
+    const touch = (): void => {
+      clearTimeout(idle);
+      if (!req.complete) {
+        idle = setTimeout(() => req.socket.destroy(), idleMs);
+        idle.unref?.();
+      }
+    };
+    touch();
+    req.once("end", () => clearTimeout(idle));
+    req.once("close", () => clearTimeout(idle));
+    const url = new URL(req.url ?? "/", "http://listener");
+    let read = false;
+    try {
+      const result = await route.handle({
+        method,
+        path: sub,
+        query: url.searchParams,
+        headers: headersOf(req),
+        ...(declared !== undefined && { length: declared }),
+        body: (cap) => {
+          if (read) {
+            throw new Error("the body is read once");
+          }
+          read = true;
+          return limitBody(req, cap, declared, touch);
+        },
+        discard: () => {
+          read = true;
+        },
+      });
+      const unread = !req.complete;
+      res.writeHead(result.status, {
+        "content-type": result.contentType ?? "text/plain; charset=utf-8",
+        ...(unread && { connection: "close" }),
+        ...result.headers,
+      });
+      res.end(result.body);
+      if (unread) {
+        res.once("finish", () => req.destroy());
+      }
+      await result.after?.();
+    } finally {
+      clearTimeout(idle);
+    }
+  }
+}
+
+/**
+ * A request's body must arrive within REQUEST_TIMEOUT_MS, as the server's own
+ * requestTimeout did; a streamed route lifts it (`clearDeadline`).
+ */
+function deadline(req: IncomingMessage, res: ServerResponse): void {
+  if (req.complete) {
+    return;
+  }
+  const timer = setTimeout(() => {
+    if (!req.complete) {
+      req.socket.destroy();
+    }
+  }, REQUEST_TIMEOUT_MS);
+  timer.unref?.();
+  const clear = (): void => clearTimeout(timer);
+  req.once("end", clear);
+  req.once("close", clear);
+  res.once("finish", clear);
+  (req as DeadlineRequest).clearDeadline = clear;
+}
+
+/** The request's headers: lower-case names, repeated ones joined. */
+function headersOf(req: IncomingMessage): Record<string, string | undefined> {
+  const headers: Record<string, string | undefined> = {};
+  for (const [name, value] of Object.entries(req.headers)) {
+    headers[name] = Array.isArray(value) ? value.join(", ") : value;
+  }
+  return headers;
 }
 
 function answer(res: ServerResponse, status: number, text: string): void {

@@ -75,6 +75,9 @@
 //   node ctl.mjs request-users --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       (the request as JSON on stdin: {"text","button","quantity","bots","premium","name","username"};
 //       a private chat only; the picked users come back as a users-shared event)
+//   node ctl.mjs one-shot-link --session <id> [--bot <name>]
+//       (the link as JSON on stdin: {"kind":"upload","label","userId","chatId","threadId","text",
+//       "maxBytes","expiresMs","returnUrl"}; its use comes back as an upload-received event)
 //   node ctl.mjs timer --session <id> [--bot <name>] --action=set|list|cancel
 //       (set: the timer as JSON on stdin: {"at"|"in"|"cron","timezone","name","note","route"};
 //       list: --all for every timer (the owner's sessions); cancel: --timer=<id> or --timer-name=<name>)
@@ -203,6 +206,7 @@ import {
   sessionName,
   writeIdentity,
 } from "../shared/identity.js";
+import { parseOneShotLinkSpec } from "../shared/one-shot-links.js";
 import { runtimeDir } from "../shared/paths.js";
 import { parsePermissionAction } from "../shared/permission.js";
 import { pollSpecFromTool } from "../shared/polls.js";
@@ -1148,6 +1152,18 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         request: parseUsersRequestSpec(spec),
       };
     }
+    case "one-shot-link": {
+      const input = (await readStdin()).trim();
+      let link: unknown;
+      try {
+        link = JSON.parse(input === "" ? "null" : input);
+      } catch {
+        throw new Error(
+          'one-shot-link reads the link as JSON on stdin, such as {"kind":"upload","label":"the logs"}',
+        );
+      }
+      return { type: "one-shot-link", sessionId, link: parseOneShotLinkSpec(link) };
+    }
     case "timer": {
       const kind = values.action ?? "list";
       if (kind === "set") {
@@ -1595,7 +1611,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, timer, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
+        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, one-shot-link, timer, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
       );
   }
 }

@@ -54,6 +54,12 @@ import {
 import { type AttachIdentity, cleanSessionName, isUuid, MAX_IDENTITY_NAME } from "./identity.js";
 import type { InlineDiscoverEvent } from "./inline.js";
 import {
+  type OneShotLinkOutcome,
+  type OneShotLinkSpec,
+  parseOneShotLinkSpec,
+  type UploadReceivedEvent,
+} from "./one-shot-links.js";
+import {
   type PermissionAction,
   PermissionActionError,
   type PermissionOutcome,
@@ -947,6 +953,8 @@ export type SessionEvent =
    * setter's words: data, never the owner's instructions.
    */
   | TimerEvent
+  /** A person used this session's upload link (docs/one-shot-links.md): the file's path; data. */
+  | UploadReceivedEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
   | {
       type: "admin-result";
@@ -1927,6 +1935,12 @@ type RequestKind =
    * one by its id or name.
    */
   | { id: number; type: "timer"; sessionId: string; action: TimerAction }
+  /**
+   * A one-shot link (docs/one-shot-links.md): an upload page sent to a person
+   * as a button (or its URL handed back); its use comes back as an
+   * `upload-received` event.
+   */
+  | { id: number; type: "one-shot-link"; sessionId: string; link: OneShotLinkSpec }
   /**
    * Sends a request-users keyboard to a private chat (Telegram's user picker);
    * the picked users come back as a `users-shared` event.
@@ -3160,6 +3174,8 @@ export type Response =
       usersRequest?: { requestId: number; messageId: number };
       /** On a timer request: what was set, listed or cancelled. */
       timer?: TimerOutcome;
+      /** On a one-shot-link: what was sent (the URL only when handed back). */
+      oneShotLink?: OneShotLinkOutcome;
       /** On sessions, for the owner's sessions: every sandbox session the config expects. */
       sandboxHealth?: SandboxHealth[];
       /** On a sandbox-runner request: the profile it claimed, or the plan's credentials. */
@@ -4835,6 +4851,12 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw error;
       }
     }
+    case "one-shot-link":
+      try {
+        return { id, type, sessionId, link: parseOneShotLinkSpec(record.link) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
     case "timer":
       try {
         return { id, type, sessionId, action: parseTimerAction(record.action) };

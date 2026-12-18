@@ -86,6 +86,8 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
   [GitHub tokens](docs/github-tokens.md).
 - **Polls, media, reactions, stickers:** [Polls](docs/polls.md), [Media](docs/media.md),
   [Reactions](docs/reactions.md), [Stickers](docs/stickers.md).
+- **Large files** past Telegram's 20 MB limit, through one-shot upload links on the bot's own web
+  address. [One-shot links](docs/one-shot-links.md).
 - **Voice notes** transcribed on your machine (opt-in). [Transcription](docs/transcription.md).
 - **Permission prompts** answered from Telegram (opt-in). [Permission relay](docs/permission-relay.md).
 

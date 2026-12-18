@@ -62,6 +62,7 @@ import type { SourceItemEvent } from "../shared/watch.js";
 import { sameValue } from "./config-reload.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
+import { routeProblem } from "./http-routes.js";
 import type { HeadSide } from "./runner-channel.js";
 import type { SessionMessageCursor, StoredSessionMessage } from "./session-message-store.js";
 import {
@@ -670,6 +671,11 @@ export class ExtensionHost {
         register: (definition) => {
           if (!definition.path.startsWith("/") || definition.path.includes("..")) {
             throw new Error(`${name}: an endpoint's path starts with / (${definition.path})`);
+          }
+          // teleclaude's own paths (/_tc/, /health) are refused (http-routes.ts).
+          const reserved = routeProblem(definition.path, { extension: name });
+          if (reserved !== undefined) {
+            throw new Error(`${name}: ${reserved}`);
           }
           unique(this.#endpoints, definition.path, "endpoint");
           this.#endpoints.set(definition.path, { extension: name, definition });

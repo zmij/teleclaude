@@ -7,6 +7,7 @@ import type { ChannelAnswer } from "./extension-channel.js";
 import type { GuardOutcome } from "./guard.js";
 import type { AttachIdentity } from "./identity.js";
 import { encode, NdjsonDecoder } from "./ndjson.js";
+import type { OneShotLinkOutcome } from "./one-shot-links.js";
 import type { PermissionOutcome } from "./permission.js";
 import type { PollState, PollSummary } from "./polls.js";
 import {
@@ -148,6 +149,8 @@ export interface Reply {
   usersRequest?: { requestId: number; messageId: number };
   /** A timer set, listed or cancelled (docs/timers.md). */
   timer?: TimerOutcome;
+  /** A one-shot link sent (or its URL, when asked for). */
+  oneShotLink?: OneShotLinkOutcome;
   sandboxRunner?: SandboxRunnerResult;
   sandboxHealth?: SandboxHealth[];
   runner?: RunnerResult;
@@ -332,6 +335,7 @@ export class SwitchboardConnection {
         ...(message.ownerRequest !== undefined && { ownerRequest: message.ownerRequest }),
         ...(message.usersRequest !== undefined && { usersRequest: message.usersRequest }),
         ...(message.timer !== undefined && { timer: message.timer }),
+        ...(message.oneShotLink !== undefined && { oneShotLink: message.oneShotLink }),
         ...(message.sandboxRunner !== undefined && { sandboxRunner: message.sandboxRunner }),
         ...(message.sandboxHealth !== undefined && { sandboxHealth: message.sandboxHealth }),
         ...(message.runner !== undefined && { runner: message.runner }),

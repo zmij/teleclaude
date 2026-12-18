@@ -23,6 +23,10 @@ import type { EphemeralSend, InlineKeyboard, OutgoingMedia, TelegramPort } from 
  * takes them. The switchboard keeps no paths.
  */
 
+/** What a refusal for size suggests instead (docs/one-shot-links.md). */
+export const TOO_LARGE_HINT =
+  "Ask the person to send it through an upload link instead: upload_link sends them a one-shot page that takes large files (it needs the bot's apps: public-url)";
+
 export async function downloadMedia(
   store: MessageStore,
   telegram: Pick<TelegramPort, "downloadFile">,
@@ -41,7 +45,7 @@ export async function downloadMedia(
   }
   if (media.size !== undefined && media.size > MAX_DOWNLOAD_BYTES) {
     throw new Error(
-      `the file is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`,
+      `the file is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB. ${TOO_LARGE_HINT}`,
     );
   }
   const dir = request.dir;
@@ -57,7 +61,17 @@ export async function downloadMedia(
   if ((await lstat(destination).catch(() => undefined))?.isSymbolicLink()) {
     throw new Error(`${destination} is a symbolic link`);
   }
-  const size = await telegram.downloadFile(media.fileId, destination);
+  let size: number;
+  try {
+    size = await telegram.downloadFile(media.fileId, destination);
+  } catch (error) {
+    const message = (error as Error).message;
+    // Telegram's own refusal ("file is too big"), or the size found out only now.
+    if (/20 MB|too big/i.test(message)) {
+      throw new Error(`${message}. ${TOO_LARGE_HINT}`);
+    }
+    throw error;
+  }
   return {
     path: destination,
     size,

@@ -30,6 +30,11 @@ import type { Formatted } from "../shared/format.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { cleanSessionName, MAX_IDENTITY_NAME } from "../shared/identity.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
+import type {
+  OneShotLinkOutcome,
+  OneShotLinkSpec,
+  UploadReceivedEvent,
+} from "../shared/one-shot-links.js";
 import type { PermissionAction, PermissionOutcome } from "../shared/permission.js";
 import type { PollSpec, PollState, PollSummary } from "../shared/polls.js";
 import {
@@ -884,6 +889,13 @@ export interface SwitchboardServerOptions {
   };
   /** The timers sessions set (docs/timers.md); none: this switchboard keeps no timers. */
   timers?: Timers;
+  /**
+   * One-shot links (docs/one-shot-links.md): mints and sends one for a
+   * session, by its identity; none: the bot has no apps public URL.
+   */
+  oneShotLinks?: {
+    mint(spec: OneShotLinkSpec, identity: string | undefined): Promise<OneShotLinkOutcome>;
+  };
   /** Unpins a message (an action timer's `unpin`); none: this switchboard can't. */
   unpinMessage?: (chatId: number, messageId: number) => Promise<void>;
   /**
@@ -1353,6 +1365,7 @@ const SANDBOX_DENIED_TOOLS = [
   "sticker_create",
   "sticker_pack",
   "tag_watch",
+  "upload_link",
   "usage",
   "welcome_post",
   "widget_answer",
@@ -6760,6 +6773,10 @@ export class SwitchboardServer {
         "files travel as contents for sessions of other OS users: download with contents",
       );
     }
+    if (request.type === "one-shot-link") {
+      // What comes lands in the owner's folders, which other users can't read.
+      return refuse("one-shot links are for the owner's own sessions, not other OS users'");
+    }
     const pathProblem = await this.#pathProblem(principal, request);
     if (pathProblem !== undefined) {
       return refuse(pathProblem);
@@ -8799,6 +8816,9 @@ export class SwitchboardServer {
         return;
       case "timer":
         this.#timer(connection, request);
+        return;
+      case "one-shot-link":
+        await this.#oneShotLink(connection, request);
         return;
       case "hand-off":
       case "hand-off-fetch":
@@ -11587,6 +11607,70 @@ export class SwitchboardServer {
    * list and cancel any. A route is checked here (it names a role the bot
    * defines, or a session it knows); a sandbox's, by its policy first.
    */
+  /** A one-shot link for the attached session (docs/one-shot-links.md); its use comes back to it. */
+  async #oneShotLink(
+    connection: ConnectionId,
+    request: Extract<Request, { type: "one-shot-link" }>,
+  ): Promise<void> {
+    const { id, sessionId, link } = request;
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(connection, id, "not-attached", "only the attached session can do this");
+      return;
+    }
+    const links = this.#options.oneShotLinks;
+    if (links === undefined) {
+      this.#respond(
+        connection,
+        id,
+        "bad-request",
+        "one-shot links need the bot's apps: public-url (and webhooks: listen); see docs/one-shot-links.md",
+      );
+      return;
+    }
+    const identity = this.#identities.get(sessionId);
+    if (identity === undefined) {
+      this.#respond(
+        connection,
+        id,
+        "bad-request",
+        "this session has no identity with the bot (its plugin is too old): it can't be told when a link is used",
+      );
+      return;
+    }
+    if (link.chatId !== undefined && !this.#options.canSendTo(link.chatId)) {
+      this.#respond(
+        connection,
+        id,
+        "chat-not-allowed",
+        "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
+      );
+      return;
+    }
+    try {
+      const oneShotLink = await links.mint(link, identity.id);
+      this.#write(connection, { type: "response", id, ok: true, oneShotLink });
+    } catch (error) {
+      this.#respond(connection, id, "send-failed", error as Error);
+    }
+  }
+
+  /**
+   * An event for the session under an identity, by itself (a one-shot link's
+   * use): now while attached, else held for it until it comes back.
+   */
+  deliverToIdentity(event: UploadReceivedEvent, identity: string | undefined): void {
+    if (identity === undefined) {
+      this.notifyAttached(event);
+      return;
+    }
+    const live = this.#attachedUnder(identity, "");
+    if (live !== undefined) {
+      this.#write(live.connection, { type: "event", event });
+      return;
+    }
+    this.#hold(identity, { heldEvent: { ...event, held: true } });
+  }
+
   #timer(connection: ConnectionId, request: Extract<Request, { type: "timer" }>): void {
     const { id, sessionId, action } = request;
     const fail = (message: string): void => this.#respond(connection, id, "timer-failed", message);

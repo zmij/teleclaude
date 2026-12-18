@@ -1,0 +1,106 @@
+# One-shot links and the listener's routes
+
+Issues [#449](https://github.com/zmij/teleclaude/issues/449) (uploads) and
+[#450](https://github.com/zmij/teleclaude/issues/450) (secrets). The user guide is
+[one-shot-links.md](../one-shot-links.md).
+
+## Routes on the listener
+
+The bot's listener (`webhooks:`, `src/switchboard/webhook-server.ts`) answers, under its base path:
+`/health`, the core's **routes**, the extensions' **endpoints**, then the Mini Apps.
+
+The core's routes are kept in a registry, `HttpRoutes` (`src/switchboard/http-routes.ts`). A
+route is either an extension-style endpoint (`EndpointDefinition`: a path, methods, a body cap, a
+handler that gets the whole body; [extensions.md](extensions.md#endpoints)), or a **streamed
+route**: its handler reads the body itself, as a stream, with a cap it sets per request
+(`request.body(cap)`). For a streamed route the listener checks:
+
+- the method;
+- `Content-Length` against the route's `maxBodyBytes` (413 before the handler runs), and that a
+  body with content declares its length when the route asks (`requireLength`, else 411);
+- while the handler reads, that the body stays within its cap and within the declared length
+  (`limitBody`; a longer body fails with `BodyTooLarge`);
+- that the body doesn't stall (`idleMs`, default 60 s): the server's 30 s request timeout is per
+  request now, lifted for streamed routes, so a long upload is held to a stall timeout instead.
+
+A body the handler leaves unread closes the connection after the answer.
+
+**Reserved paths.** `routeProblem` refuses `/health`, `/_tc` and anything under `/_tc/` to anyone
+but the core; extensions' endpoints go through the same check when they register. Apps' mounts
+come and go, so they are checked when a request comes: where an app's mount holds a path, an
+extension's endpoint is not served (the app is). Apps can't mount at `/_tc/`, `/webhooks/` or
+`/health` already.
+
+### Opening routes to extensions and apps (not built)
+
+The shape is ready for it; what it would take:
+
+- **Extensions:** an `EndpointDefinition` with `body: "stream"` and a `handle` that takes the
+  stream request, registered through `sdk.endpoints.register` as today. `HttpRoutes.register`
+  refuses streamed routes from anyone but the core so far; lifting that, and moving the
+  extensions' endpoint map (`extensions.ts`) into the one registry, is the change. The
+  extension's `maxBodyBytes` would need an upper bound of the owner's (a config key), since a
+  streamed body can be large.
+- **Mini Apps:** an app's manifest would declare a route with a handler that is a program of the
+  owner's or an extension's method, given the stream; apps' requests already carry the person
+  (their app session), so the access check is the app's own. Today an app's routes take at most
+  1 MiB, read whole.
+- Either way: a per-route rate limit and a per-request byte budget, and the listener's logs never
+  showing a path (it may hold a token), as now.
+
+## Single-use links
+
+`OneShotLinkStore` (`src/switchboard/one-shot-links.ts`, the store's table `one_shot_links`, schema
+65): a token's SHA-256, its kind, the person it is for, where it was sent, the identity of the
+session that asked, a label, the kind's own settings as JSON, when it was made and when it
+expires, and its state:
+
+- `open`: it can be used;
+- `busy`: a use is under way (`claim` is one `UPDATE ... WHERE state = 'open' AND expires_at > now`,
+  so two uses at once can't both win); a second use meanwhile answers 409;
+- `used`: done; the page and any use answer 409.
+
+A failed use puts it back to `open`; at start-up, `busy` links (a restart cut them off) are open
+again. Records stay 7 days after they end, so a reused link answers 409 and an expired one 410
+rather than 404, then go.
+
+The token is 32 random bytes (base64url, 43 characters), the last segment of the path, never in a
+query string. Only the hash is stored; logs carry its first 8 hex digits.
+
+### Access: as Mini Apps
+
+A link is bound to one person, the way an entry link's ticket is: it is sent only to them (their
+private chat, or ephemerally in a group, through the same `sendAppLink` as entry links), and when
+the page opens and when the body comes, the person must still pass `openerAccess` for an app whose
+access lists only them. That is: the owner, or anyone with access to the bot; never someone the
+bot doesn't know. As with an entry link, the token itself is the credential: whoever holds the URL
+acts as that person, which is why it is only ever sent to them.
+
+`return_url` is the exception: the session gets the URL, and the event then says the sender is
+unknown (`handedBack`).
+
+Links are minted at most 10 per person an hour (the owner 30), counted in the table.
+
+## Uploads
+
+`Drops` (`src/switchboard/drops.ts`) registers the streamed route `/_tc/drop` (with `under`, so
+`/_tc/drop/<token>`):
+
+- `GET`/`HEAD`: the page (`drop-pages.ts`), or a short page saying why not (404, 409, 410, 403).
+  Opening it uses nothing up: link checkers and previews are harmless.
+- `POST`: the file, as the raw body (`XMLHttpRequest.send(file)`, for upload progress), its name
+  in `X-Filename` (URI-encoded), with `X-Teleclaude: 1` and the public URL's `Origin`. The link is
+  claimed, the body streams to `<uploads>/<date>-<hash8>/<name>.part` (`0600`, in a `0700`
+  folder), then is renamed; the session's identity gets an `upload-received` event, delivered now
+  or held until it comes back (`deliverToIdentity`, as timers are).
+
+The name is sanitised (`sanitizeFileName`): last path segment only, Unicode letters and digits,
+space and `._()+,@-`, others `_`, no leading dots, at most 200 bytes keeping the extension.
+
+Requests from sessions of other OS users and from sandboxes are refused: the files are written
+into the owner's folders, which they can't read, and the switchboard never writes into theirs.
+
+## Values chosen
+
+Expiry 1 h (5 min to 7 d), upload cap 2 GiB (config up to 20 GiB), uploads kept 14 d, 10 links a
+person an hour (owner 30), records kept 7 d after they end, stall timeout 60 s.
