@@ -90,6 +90,26 @@ describe("MessageStore", () => {
     check.close();
   });
 
+  it("stores a person's edit of a kept message, with the text it had (#214)", () => {
+    store.record(message(OWNER, "hi"), { action: "forward", text: "hi" }, 5_000);
+    expect(store.recordReceivedEdit(OWNER, 7, "hello", `user:${OWNER}`, 9_000)).toBe("hi");
+    expect(store.recordReceivedEdit(OWNER, 7, "hello!", `user:${OWNER}`, 9_500)).toBe("hello");
+    expect(store.recordReceivedEdit(OWNER, 8, "nope", `user:${OWNER}`, 9_500)).toBeUndefined();
+    store.close();
+    const check = new DatabaseSync(file);
+    expect(check.prepare("SELECT text, edited_at FROM messages").all()).toEqual([
+      { text: "hello!", edited_at: 9_500 },
+    ]);
+    expect(
+      check.prepare("SELECT by, old_text, new_text FROM message_edits ORDER BY id").all(),
+    ).toEqual([
+      { by: `user:${OWNER}`, old_text: "hi", new_text: "hello" },
+      { by: `user:${OWNER}`, old_text: "hello", new_text: "hello!" },
+    ]);
+    check.close();
+    store = MessageStore.open(file);
+  });
+
   it("upgrades a schema 57 store: who opened their private chat, from the messages kept", () => {
     // OWNER writes in their private chat; a group message and the bot's own send don't count.
     store.record(message(OWNER, "hi"), { action: "forward", text: "hi" }, 5_000);

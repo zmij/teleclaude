@@ -48,6 +48,32 @@ This works in every kind of session: plugin sessions, runner sessions (`teleclau
 sandboxes. Ephemeral messages wait the same way, but take no mark and get no buttons. See
 [the design](design/queued-messages.md).
 
+### Edited messages
+
+The bot keeps every edit of a message it stored: history shows the current text, marked edited,
+and the earlier versions stay in the edit history until the message is deleted by retention. By
+default that is all: the session is not told.
+
+With `deliver-edits` on for the bot ([configuration](configuration.md#messages-and-storage)), edits
+reach the session too:
+
+- **A message still waiting** (the session is busy, the message is marked queued) goes as edited:
+  the session gets the latest text when the turn ends, and never the old one.
+- **A message the session already got** reaches the same session again as an edit, once the
+  message has been left alone for the debounce (30 seconds by default; `debounce:`): only the last
+  edit of a burst counts, and an edit back to the text the session got is dropped. Before it
+  interrupts anyone, a small model (`model:`, `haiku` by default) compares the two versions, and
+  the edit is passed on only if it changes the meaning; fixed typos and rewording are not. If the
+  model can't be asked, the edit is passed on.
+- **Stored only:** edits of forwarded messages (someone else's words), of messages over a day old
+  or no longer kept, of messages no session got, and edits by people without access.
+
+```yaml
+telegram:
+  my_bot:
+    deliver-edits: true # or: { debounce: 1m, model: haiku }
+```
+
 ## Answers
 
 - Claude answers in the chat, and the thread or forum topic, the message came from; in a group,

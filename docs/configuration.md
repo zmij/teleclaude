@@ -163,6 +163,7 @@ telegram:
     pins-from: allowed # optional: whose pins count: owner, allowed (people with access) or anyone; default allowed
     keep-reaction: off # optional: a reaction emoji (or true for ✍) that keeps a message for ever; default off
     quiet-notices: true # optional: attached/detached/disconnected/restarting/offline notes without a sound; default true
+    deliver-edits: false # optional: pass people's edits of their messages on to the session: true, or { debounce: 30s, model: haiku }; default false; see docs/messages.md#edited-messages
 ```
 
 ```yaml

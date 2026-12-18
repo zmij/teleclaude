@@ -604,6 +604,21 @@ export type SessionEvent =
    */
   | { type: "queue-action"; action: QueueAction; chatId: number; messageId: number }
   /**
+   * A person edited a message this session got (#214, the bot's `deliver-edits`).
+   * `queued`: the session still holds it, and delivers this text instead (no
+   * judging). Otherwise it was delivered: `previous` is the text the session
+   * got, and its plugin has `model` judge whether the edit changes the
+   * meaning before passing it on. The message is the same data (or
+   * instructions) its original was.
+   */
+  | {
+      type: "message-edit";
+      message: MessagePayload;
+      queued?: boolean;
+      previous?: string;
+      model?: string;
+    }
+  /**
    * Messages held for this session while it was away (or handed to it by
    * the owner), delivered together in one go (#225): they may contradict or
    * cancel each other, so they are read as a whole.

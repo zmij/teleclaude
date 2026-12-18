@@ -1,7 +1,6 @@
 # Queued messages
 
-Status: built (marks, Send now and Cancel, in every session kind). Edits of messages are
-[a later step](#edits). The issue is [#214](https://github.com/zmij/teleclaude/issues/214); the
+Status: built (marks, Send now and Cancel, in every session kind; [edits](#edits), opt-in). The issue is [#214](https://github.com/zmij/teleclaude/issues/214); the
 owner's decisions are in its comments ("Decisions, round 1"). The guide is
 [Messages](../messages.md#while-the-session-is-busy).
 
@@ -99,4 +98,38 @@ queued" and releases let everything through.
 
 ## Edits
 
-Edits of queued and delivered messages (opt-in, debounced, triaged) are the next step.
+The switchboard has always taken `edited_message` updates, but used them only for dialogues
+(an edited answer reruns its step). Now every edit of a kept message is stored as well
+(`MessageStore.recordReceivedEdit`: the message's text and `edited_at`, and a `message_edits` row
+with `by` = `user:<id>`, as for the bot's own edits), so history shows the current text. That
+needs no schema step: both columns and the table exist.
+
+Passing edits on is opt-in, per bot: `deliver-edits` (false by default; `true`, or a map with
+`debounce`, default 30 s, and `model`, default `haiku`). `EditRelay` (`src/switchboard/edits.ts`)
+decides, in this order:
+
+1. Off: stored only.
+2. A forwarded message: stored only (someone else's words).
+3. A message over a day old, or one the store no longer has (past retention): stored only.
+4. An editor without access (the owner always has it): stored only.
+5. A queued message (`QueueMarks.holderOf`): its holder gets a `message-edit` event with
+   `queued: true` at once, and swaps the text of the entry it holds (the plugin's held message,
+   the runner's queue entry). No debounce and no judging: nothing was delivered yet, so the
+   session only ever sees the latest text.
+6. A message handed to a session (`#handedTo`, the same bounded map the queue uses): the edit
+   waits for the debounce, a quiet period that restarts on each edit, so the last edit of a burst
+   wins. If the text ends where it started, nothing is sent. Otherwise that session gets a
+   `message-edit` event with the message as it is now, the text it had (`previous`), and the
+   model.
+7. Any other: stored only.
+
+The judging is the session's plugin's, as triage is (`$.model.complete`, metered as triage): the
+switchboard runs no model. It compares the two versions, both given as data, and answers whether
+the edit changes the meaning. A "no" ends there (a toast in the terminal); a "yes", or no answer
+at all, gives the edit to the model through the main session's usual path (held while it is in a
+turn, unmarked: an edit has no buttons), with a note that it is an edit of a message it already
+got. A runner session's edits reach its plugin the same way, so the runner itself handles only
+edits of what it queues.
+
+The relay keeps its pending edits in memory (at most 500 messages' latest versions); a switchboard
+restart drops them, as it drops the marks.

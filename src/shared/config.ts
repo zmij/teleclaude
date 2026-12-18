@@ -413,6 +413,11 @@ export interface BotConfig {
    * off (bots built in code, such as tests); the config file always sets it.
    */
   statusMessage?: StatusMessageConfig;
+  /**
+   * Edits of messages a session got (`deliver-edits`, off by default; #214):
+   * passed on to that session when a small model finds the meaning changed.
+   */
+  deliverEdits?: DeliverEditsConfig;
   /** The manager bot that created it, for bots that come from `managed-bots.yaml`. */
   managedBy?: string;
   /**
@@ -605,6 +610,19 @@ export const DEFAULT_STATUS_MESSAGE: StatusMessageConfig = {
   enabled: true,
   pin: true,
   disconnectedAfterMs: 10 * 60 * 1000,
+};
+
+/** The `deliver-edits` setting of a bot (docs/messages.md#edited-messages). */
+export interface DeliverEditsConfig {
+  /** Edits of one message within this long of each other count as one: the last wins (ms). */
+  debounceMs: number;
+  /** The small model that decides whether an edit changes the meaning. */
+  model: string;
+}
+
+export const DEFAULT_DELIVER_EDITS: DeliverEditsConfig = {
+  debounceMs: 30 * 1000,
+  model: "haiku",
 };
 
 /** The `peers:` section of a bot: how many peer-bot messages reach the session. */
@@ -1424,6 +1442,7 @@ function parseConfigBody(
             "tags",
             "peers",
             "status-message",
+            "deliver-edits",
             "strangers",
             "dms",
             "welcome",
@@ -1537,6 +1556,7 @@ function parseConfigBody(
             : parseBoosts(bot.boosts, `${where}.boosts`);
         const peers = parsePeerLimits(bot.peers, `${where}.peers`);
         const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
+        const deliverEdits = parseDeliverEdits(bot["deliver-edits"], `${where}.deliver-edits`);
         const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
         const tags = parseTags(bot.tags, `${where}.tags`, {
           baseDir: baseOf("tags"),
@@ -1746,6 +1766,7 @@ function parseConfigBody(
           tags,
           peers,
           statusMessage,
+          ...(deliverEdits !== undefined && { deliverEdits }),
           strangers,
           ...(dms !== undefined && { dms }),
           ...(welcome !== undefined && { welcome }),
@@ -4588,6 +4609,35 @@ function parseStatusMessage(value: unknown, where: string): StatusMessageConfig 
         : after === 0 || after === "0" || after === false || after === "off"
           ? 0
           : parseShortDuration(after, `${where}.disconnected-after`),
+  };
+}
+
+/** `deliver-edits`: false (the default), true, or a map with debounce and model; undefined is off. */
+export function parseDeliverEdits(value: unknown, where: string): DeliverEditsConfig | undefined {
+  if (value === undefined || value === null || value === false) {
+    return undefined;
+  }
+  if (value === true) {
+    return DEFAULT_DELIVER_EDITS;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be true, false, or a map with debounce and model`);
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["enabled", "debounce", "model"], where);
+  if (optionalBoolean(map.enabled, `${where}.enabled`) === false) {
+    return undefined;
+  }
+  const model = map.model;
+  if (model !== undefined && (typeof model !== "string" || model.trim() === "")) {
+    throw new ConfigError(`${where}.model must be a model name, such as haiku`);
+  }
+  return {
+    debounceMs:
+      map.debounce === undefined
+        ? DEFAULT_DELIVER_EDITS.debounceMs
+        : parseShortDuration(map.debounce, `${where}.debounce`),
+    model: typeof model === "string" ? model.trim() : DEFAULT_DELIVER_EDITS.model,
   };
 }
 

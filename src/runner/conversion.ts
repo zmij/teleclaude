@@ -1605,6 +1605,30 @@ export class Conversation {
     this.#pump();
   }
 
+  /**
+   * The owner edited a message still waiting (#214, `deliver-edits`): it goes
+   * as it is now. One that went to claude already is not this (its plugin
+   * hears of the edit).
+   */
+  onQueuedEdit(message: OwnerMessage): void {
+    const entry = this.#queue.find(
+      (prompt) =>
+        prompt.ref !== undefined &&
+        prompt.ref.chatId === message.chat.id &&
+        prompt.ref.messageId === message.messageId,
+    );
+    if (entry === undefined) {
+      return;
+    }
+    const text = ownerPrompt(message, undefined);
+    if (text.trim() === "") {
+      return;
+    }
+    entry.text = text;
+    this.#deps.log("the owner edited a waiting message: it goes as edited");
+    this.#save();
+  }
+
   /** Where a prompt just queued goes on from: the session's state decides. */
   #route(): void {
     if (this.#stopped) {

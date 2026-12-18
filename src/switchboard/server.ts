@@ -5064,6 +5064,27 @@ export class SwitchboardServer {
     action: QueueAction,
     ref: { chatId: number; messageId: number },
   ): boolean {
+    return this.#toHolder(holder, {
+      type: "queue-action",
+      action,
+      chatId: ref.chatId,
+      messageId: ref.messageId,
+    });
+  }
+
+  /**
+   * An edit of a message a session got (#214): to the holder while it is
+   * queued (`holder`, {@link queueHolder}'s), else to the session's plugin.
+   * False when it can't be reached.
+   */
+  deliverEdit(
+    to: { holder: string } | { sessionId: string },
+    event: Extract<SessionEvent, { type: "message-edit" }>,
+  ): boolean {
+    return this.#toHolder("holder" in to ? to.holder : queueHolder(to.sessionId, "plugin"), event);
+  }
+
+  #toHolder(holder: string, event: SessionEvent): boolean {
     const [sessionId, via] = splitQueueHolder(holder);
     const runner = this.#runners.get(sessionId);
     const connection =
@@ -5071,10 +5092,7 @@ export class SwitchboardServer {
     if (connection === undefined || !this.#connections.has(connection)) {
       return false;
     }
-    this.#write(connection, {
-      type: "event",
-      event: { type: "queue-action", action, chatId: ref.chatId, messageId: ref.messageId },
-    });
+    this.#write(connection, { type: "event", event });
     return true;
   }
 
