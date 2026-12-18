@@ -39,7 +39,7 @@ describe("the job store", () => {
     expect(store.jobs.lastRun("cats")).toBe(60_000);
     store.close();
     const check = new DatabaseSync(file);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 62 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 63 });
     check.close();
   });
 });

@@ -235,6 +235,7 @@ import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
+import { labelUsers, userNamer } from "./usage-store.js";
 import {
   defaultRequestText,
   parseUsersShared,
@@ -6849,12 +6850,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     draft: (request: DraftRequest) => showDraft(request),
     ...(bot.streamDrafts === true && { streamDrafts: true }),
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
-    meter: (sessionId, attachedLabel, meter, message) => {
+    meter: (sessionId, attachedLabel, meter, message, trigger) => {
       const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);
-      store.usage.add(meter, { id: sessionId, label }, message);
+      store.usage.add(meter, { id: sessionId, label }, message, Date.now(), trigger);
       telemetry.metered(meter, label, message);
     },
-    usage: (range, by) => store.usage.report(range, by),
+    usage: (range, by) =>
+      labelUsers(store.usage.report(range, by), userNamer(store.grants(), bot.ownerId)),
     parts: { bot: bot.name, head: () => extensions.partsHead() },
     extensions: {
       list: () => ({

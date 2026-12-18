@@ -23,6 +23,7 @@ import {
   type TgUser,
 } from "./routing.js";
 import type { AccessScope, Grantee, MessageStore } from "./store.js";
+import { labelUsers, userNamer } from "./usage-store.js";
 
 /**
  * Answers switchboard commands. Pure apart from the store; the caller sends the
@@ -116,7 +117,7 @@ export async function answerCommand(
     case "info":
       return info(context);
     case "usage":
-      return usageCommand(args, context.store);
+      return usageCommand(args, context.store, context.ownerId);
     case "inline":
       return inlineCommand(args, context);
     case "frontdesk":
@@ -324,7 +325,7 @@ function describeInline(
 }
 
 /** /usage [today|7d|30d] [model|session|route|day]: the token roll-up, any order. */
-function usageCommand(args: string, store: MessageStore): string {
+function usageCommand(args: string, store: MessageStore, ownerId: number): string {
   let range: UsageRange = "today";
   let by: UsageBy = "model";
   for (const word of args.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
@@ -336,7 +337,7 @@ function usageCommand(args: string, store: MessageStore): string {
       return `Usage: /usage [${USAGE_RANGES.join("|")}] [${USAGE_BYS.join("|")}]`;
     }
   }
-  return formatUsage(store.usage.report(range, by));
+  return formatUsage(labelUsers(store.usage.report(range, by), userNamer(store.grants(), ownerId)));
 }
 
 /** What /help tells people: how to talk to the session, and the commands they may use. */

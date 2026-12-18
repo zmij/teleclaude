@@ -244,6 +244,10 @@ describe("a shared socket", () => {
     expect(await refusal(alice.request({ type: "reload-config", sessionId: "a1" }))).toBe(
       "not-shared",
     );
+    // Who the bot's people are, and what their work cost, is the owner's to read.
+    expect(
+      await refusal(alice.request({ type: "usage", sessionId: "a1", range: "today", by: "user" })),
+    ).toBe("not-shared");
     // The group watch says where the owner's @all fans out: the owner's alone.
     expect(
       await refusal(

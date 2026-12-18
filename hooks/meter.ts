@@ -30,9 +30,17 @@ export interface MeterModel {
   cacheWrite: number;
 }
 
+/**
+ * Side work metered on its own (the protocol's MeterWork): the runner's recap
+ * turn, an inline keyword pick, a role pick, an edit judged. The switchboard
+ * says what started it.
+ */
+export type MeterWork = "recap" | "inline-discover" | "role-pick" | "message-edit";
+
 export interface Meter {
   route: MeterRoute;
   models: MeterModel[];
+  work?: MeterWork;
 }
 
 /** At most this many models in one meter (the switchboard's limit). */

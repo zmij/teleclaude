@@ -205,6 +205,7 @@ import {
   type TopicWatch,
   topicKey,
 } from "../shared/topic-watch.js";
+import type { UsageTrigger } from "../shared/usage-trigger.js";
 import type { UsersRequestSpec } from "../shared/user-requests.js";
 import { isGithubItemEvent } from "../shared/watch.js";
 import type { WelcomeOutcome } from "../shared/welcome.js";
@@ -290,6 +291,7 @@ import {
 import { setterRef, type Timers, timerView } from "./timers.js";
 import { Transfers } from "./transfers.js";
 import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
+import { messageKey, triggerOf, UsageTriggers } from "./usage-triggers.js";
 import { workStartOf } from "./work-attribution.js";
 
 /** Which stored messages a history or history-count request asks for. */
@@ -575,7 +577,13 @@ export interface SwitchboardServerOptions {
    * metered request): `label` is the session's when it is the attached one,
    * `message` whether the request makes a message (not a turn's end).
    */
-  meter?: (sessionId: string, label: string | undefined, meter: Meter, message: boolean) => void;
+  meter?: (
+    sessionId: string,
+    label: string | undefined,
+    meter: Meter,
+    message: boolean,
+    trigger: UsageTrigger,
+  ) => void;
   /** The bot's token roll-up for `usage` requests. */
   usage?: (range: UsageRange, by: UsageBy) => UsageReport;
   /**
@@ -1696,6 +1704,8 @@ export class SwitchboardServer {
    * message (replies to its posts go there).
    */
   readonly #work = new Map<string, { attribution: WorkAttribution; requester?: string }>();
+  /** What started each session's metered work (usage-triggers.ts, docs/metering.md). */
+  readonly #usageTriggers = new UsageTriggers();
   /**
    * Whom each spawn is for, by the spawn id this switchboard issued, while no
    * store keeps it (the store's `spawn_work` does): `identity` is the session
@@ -4945,6 +4955,26 @@ export class SwitchboardServer {
     this.#setWork(sessionId, start.start, requester);
   }
 
+  /** Notes what an event delivered to a session starts of its metered work (see #usageTriggers). */
+  #noteTrigger(connection: ConnectionId, event: RoutedEvent): void {
+    const sessionId = this.#sessionOfConnection(connection);
+    if (sessionId === undefined) {
+      return;
+    }
+    try {
+      this.#usageTriggers.delivered(
+        sessionId,
+        triggerOf(event, {
+          ownerId: this.#options.ownerChatId,
+          isCreator: (userId) => this.#options.sandboxes?.creators.has(userId) === true,
+        }),
+      );
+    } catch (error) {
+      // Its work stays put down to what came before: metered all the same.
+      this.#log(`attributing a ${event.type} event's usage failed: ${(error as Error).message}`);
+    }
+  }
+
   /** Records whom a session's current work is for (see #work). */
   #setWork(sessionId: string, attribution: WorkAttribution, requester?: string): void {
     this.#work.delete(sessionId);
@@ -6661,6 +6691,10 @@ export class SwitchboardServer {
     if (OWNER_ONLY_REQUESTS.has(request.type) && !this.#isTrusted(principal)) {
       return refuse(`${request.type} is for the owner's own sessions, not other OS users'`);
     }
+    if (request.type === "usage" && request.by === "user" && !this.#isTrusted(principal)) {
+      // Who the bot's people are, and what their work cost, is the owner's to read.
+      return refuse("usage by user is for the owner's own sessions, not other OS users'");
+    }
     // Trusted or not, the switchboard runs as the owner: it writes nothing into
     // another user's folders (downloads come back as contents), and opens a
     // path only when that user could read it themselves; a session on
@@ -8138,6 +8172,7 @@ export class SwitchboardServer {
         this.#attachments.attachedSession(sessionId)?.label,
         request.meter,
         request.type !== "meter",
+        this.#usageTriggers.of(sessionId, request.meter.work),
       );
     }
     if (this.#options.setupMode !== undefined && !SETUP_MODE_REQUESTS.has(request.type)) {
@@ -8786,6 +8821,11 @@ export class SwitchboardServer {
         );
         const holder = queueHolder(sessionId, viaRunner ? "runner" : "plugin");
         if (request.action === "hold") {
+          // Held messages start no work until released (docs/metering.md#what-started-it).
+          this.#usageTriggers.held(
+            sessionId,
+            request.messages.map((ref) => messageKey(ref.chatId, ref.messageId)),
+          );
           if (marks !== undefined && own.length > 0) {
             await marks.hold(holder, own);
           }
@@ -8799,6 +8839,10 @@ export class SwitchboardServer {
           ...(marks === undefined ? own : await marks.release(holder, own)),
           ...others,
         ];
+        this.#usageTriggers.released(
+          sessionId,
+          released.map((ref) => messageKey(ref.chatId, ref.messageId)),
+        );
         this.#write(connection, {
           type: "response",
           id,
@@ -13793,6 +13837,7 @@ export class SwitchboardServer {
         message = { ...message, event: this.#treated(connection, message.event) };
       }
       this.#noteWork(connection, message.event);
+      this.#noteTrigger(connection, message.event);
       this.#noteDelivered(connection, message.event);
       this.#options.telemetry?.sessionEvent(message.event.type, true);
       message = { ...message, event: this.#withRoleInstructions(connection, message.event) };

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Meter } from "../shared/protocol.js";
 import { formatUsage, shortCount, usageLine } from "../shared/usage.js";
 import { MessageStore } from "./store.js";
-import { mainModel, rangeStart, utcDay } from "./usage-store.js";
+import { labelUsers, mainModel, rangeStart, userNamer, utcDay } from "./usage-store.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 11, 10, 12);
@@ -119,7 +119,78 @@ describe("usage roll-up", () => {
     store.usage.add(agent(opus(1, 2)), main, true, NOW);
     expect(store.usage.report("today", "model", NOW).total.messages).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 62 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 63 });
+    check.close();
+  });
+
+  it("breaks usage down by what started it and by the person behind it", () => {
+    store.usage.add(agent(opus(1, 100)), main, true, NOW, { kind: "owner", user: 1, chatId: 1 });
+    store.usage.add(agent(opus(1, 50)), main, true, NOW, {
+      kind: "creator",
+      user: 7,
+      chatId: -100,
+      threadId: 4,
+    });
+    store.usage.add(agent(opus(1, 20)), other, false, NOW, {
+      kind: "role",
+      id: "coder",
+      user: 7,
+    });
+    store.usage.add(agent(opus(1, 5)), other, true, NOW, { kind: "timer", id: "tm-0a" });
+    store.usage.add(agent(opus(1, 3)), main, true, NOW);
+    const byTrigger = store.usage.report("today", "trigger", NOW);
+    expect(byTrigger.rows.map((row) => [row.key, row.output])).toEqual([
+      ["owner", 100],
+      ["creator", 50],
+      ["role", 20],
+      ["timer", 5],
+      ["unknown", 3],
+    ]);
+    const byUser = store.usage.report("today", "user", NOW);
+    expect(byUser.rows.map((row) => [row.key, row.output, row.messages])).toEqual([
+      ["1", 100, 1],
+      ["7", 70, 1],
+      ["", 8, 2],
+    ]);
+    expect(byUser.total.output).toBe(178);
+    const named = labelUsers(byUser, userNamer([{ userId: 7, name: "Ann", username: "ann" }], 1));
+    expect(named.rows.map((row) => row.label)).toEqual(["owner (1)", "Ann (@ann, 7)", undefined]);
+    expect(formatUsage(named).split("\n").slice(1, 4)).toEqual([
+      "• owner (1): 100 out · 1 in (0% cached) · 1 message",
+      "• Ann (@ann, 7): 70 out · 2 in (0% cached) · 1 message",
+      "• no person (timers, watches, …): 8 out · 2 in (0% cached) · 2 messages",
+    ]);
+  });
+
+  it("upgrades a schema 62 roll-up, its rows put down to unknown", () => {
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec(`
+      DROP TABLE usage_daily;
+      CREATE TABLE usage_daily (
+        day TEXT NOT NULL, session_id TEXT NOT NULL, session_label TEXT NOT NULL,
+        model TEXT NOT NULL, route TEXT NOT NULL,
+        input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
+        cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,
+        messages INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, session_id, model, route)
+      );
+      INSERT INTO usage_daily VALUES ('2026-12-10', 'session-main', 'teleclaude',
+        'claude-opus-5-5', 'agent', 1, 40, 0, 0, 2);
+      PRAGMA user_version = 62;
+    `);
+    db.close();
+    store = MessageStore.open(file);
+    store.usage.add(agent(opus(1, 2)), main, true, NOW, { kind: "owner", user: 1 });
+    expect(
+      store.usage.report("today", "trigger", NOW).rows.map((row) => [row.key, row.output]),
+    ).toEqual([
+      ["unknown", 40],
+      ["owner", 2],
+    ]);
+    expect(store.usage.report("today", "model", NOW).total.messages).toBe(3);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 63 });
     check.close();
   });
 });
