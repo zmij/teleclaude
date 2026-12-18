@@ -256,6 +256,16 @@ export interface ExtensionSdk<C = unknown> {
     send: (chatId: number, text: string, options?: SendOptions) => Promise<number[]>;
     /** A direct message to the bot's owner. */
     owner: (text: string, options?: SendOptions) => Promise<number[]>;
+    /**
+     * Edits a text message the extension sent: its text, and its buttons
+     * (`buttons: []` removes them; absent, they go too, as Telegram does).
+     */
+    edit: (
+      chatId: number,
+      messageId: number,
+      text: string,
+      options?: Pick<SendOptions, "format" | "buttons">,
+    ) => Promise<void>;
     /** Sends the owner a file (a document), from a path on this machine. */
     ownerFile: (file: string, caption?: string) => Promise<number[]>;
     /**
@@ -317,6 +327,21 @@ export interface ExtensionSdk<C = unknown> {
    */
   readonly observe: {
     on: (handler: (event: ObservedEvent) => void) => void;
+  };
+  /**
+   * The bot's stored history, read back (docs/design/extensions.md#reading-the-stored-history):
+   * for an extension that keeps knowledge of what the bot saw before it was on.
+   * The same messages `observe` reports, as the store kept them (within the
+   * bot's retention): from people with access, and the bot's own. Messages
+   * between sessions are never stored, so they are not here. Untrusted data.
+   */
+  readonly history: {
+    /**
+     * Stored messages, conversation by conversation (a chat, then its topic or
+     * thread, none first), each in time order, from after `after`: pass the
+     * last one's `cursor` for the next page.
+     */
+    messages: (query: StoredMessagesQuery) => StoredMessage[];
   };
   readonly helpers: {
     /**
@@ -503,6 +528,53 @@ export type ObservedEvent =
       threadId: number;
       at: number;
     };
+
+/** Where a read of the stored history is (`sdk.history.messages`): after this message. */
+export interface StoredCursor {
+  chatId: number;
+  /** Its topic or thread, 0 for none. */
+  threadId: number;
+  at: number;
+  /** The store's own order. */
+  seq: number;
+}
+
+export interface StoredMessagesQuery {
+  /** Sent at or after (ms since epoch). */
+  since?: number;
+  /** Sent at or before. */
+  until?: number;
+  /** Only these chats. */
+  chats?: readonly number[];
+  /** Not these chats. */
+  excludeChats?: readonly number[];
+  after?: StoredCursor;
+  /** At most this many (up to 1000). */
+  limit: number;
+}
+
+/** A stored message, as `sdk.history.messages` reads it back. */
+export interface StoredMessage {
+  cursor: StoredCursor;
+  chatId: number;
+  threadId?: number;
+  messageId: number;
+  replyTo?: number;
+  at: number;
+  /** The sender: a person, or for the bot's own messages the bot (id 0). */
+  from: { id: number; name?: string; bot?: boolean };
+  /** The text or caption (untrusted). */
+  text: string;
+  /**
+   * As `observe` has it: `addressed` (for the bot), `watch` (a watch took it)
+   * or `other`; `own` for the bot's own messages.
+   */
+  via: "addressed" | "watch" | "other" | "own";
+  /** One of the bot's own: the switchboard's (or an extension's) notice, not a session's message. */
+  switchboard?: boolean;
+  /** It was forwarded: someone else's words. */
+  forwarded?: boolean;
+}
 
 /** A helper's answer: a text and/or JSON data (untrusted: check it). */
 export interface HelperAnswer {

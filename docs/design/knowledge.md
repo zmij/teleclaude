@@ -256,7 +256,15 @@ extensions:
      `side`), metered to the extension;
    - values chosen here, to be confirmed: `debounce` 1 minute, `idle-after` 7 days, 30 messages
      a batch, 10 additions and 2 proposals per batch, ended concerns forgotten after 90 days, no
-     access for sandbox sessions.
+     access for sandbox sessions;
+   - a **backfill** (`/concerns backfill`, [Backfill](../knowledge.md#backfill)) reads the bot's
+     stored history through the same extractor, at the messages' own times, so a project newly
+     turned on doesn't start empty. The SDK gained `history.messages` (the store read back) and
+     `telegram.edit` for it. What the extension saw live, and what a backfill read, is
+     remembered (spans of time, per project and conversation for the backfill) and skipped.
+     Values chosen, to be confirmed: 30 messages a batch, a call at most every 20 seconds, a
+     retry after a minute and an end after 5 failures in a row, a resume 30 seconds after a
+     restart.
 2. **Dogfooding** on teleclaude's own bot: its sessions work on several things at once, in
    different repositories and words. Record the misses (related concerns not found) and the noise
    (unrelated ones found), and refine the kinds, the text's granularity and the reference rules.

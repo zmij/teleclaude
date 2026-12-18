@@ -1,0 +1,820 @@
+import { randomBytes } from "node:crypto";
+import type {
+  ButtonAnswer,
+  ButtonPress,
+  ExtensionButton,
+  ExtensionLog,
+  ExtensionStorage,
+  SendOptions,
+  StoredCursor,
+  StoredMessage,
+  StoredMessagesQuery,
+  TelegramCommandRun,
+} from "../../src/extension-sdk/index.js";
+import { parseDuration } from "../../src/shared/config.js";
+import { DEFAULT_PROJECT, type KnowledgeConfig, type ProjectConfig } from "./config.js";
+import type { Party } from "./core/model.js";
+
+/**
+ * The backfill (docs/knowledge.md#backfill): the owner's `/concerns backfill`
+ * reads the history the bot already stored for a project's chats back through
+ * the extractor, so a project newly turned on doesn't start empty.
+ *
+ * It reads conversation by conversation (a chat's topic or thread), each in
+ * time order, in batches, at a modest pace, through the same extractor as the
+ * live path, at the messages' own times. What it has read is remembered per
+ * project and conversation, and what the extension saw live is never read
+ * again; the job is kept in storage, so a restart resumes it.
+ */
+
+/**
+ * Chosen here, to be confirmed: at most 30 messages go to the model in one
+ * batch (as live), one call every 20 seconds at most, a failed call is tried
+ * again after a minute and the backfill ends after 5 failures in a row, a
+ * restart resumes after 30 seconds (time for a session to attach), the
+ * progress message is edited at most every 10 seconds, and a plan waits an
+ * hour for the owner's Start.
+ */
+export const BACKFILL_BATCH = 30;
+export const BACKFILL_PACE_MS = 20_000;
+export const BACKFILL_RETRY_MS = 60_000;
+export const BACKFILL_MAX_FAILURES = 5;
+export const BACKFILL_RESUME_MS = 30_000;
+export const PROGRESS_EVERY_MS = 10_000;
+export const PLAN_TTL_MS = 60 * 60 * 1000;
+/** Stored messages read at once. */
+const PAGE = 500;
+/** How often what the extension sees live is written down. */
+const LIVE_PERSIST_MS = 60_000;
+/** The most spans kept in one list: past it, the two closest merge. */
+const MAX_SPANS = 200;
+
+const LIVE_KEY = "live-spans";
+const JOB_KEY = "backfill-job";
+const PLAN_PREFIX = "backfill-plan:";
+const DONE_PREFIX = "backfilled:";
+
+/** A span of time, both ends included (ms since epoch). */
+export type Span = [number, number];
+
+/** Spans sorted and merged where they overlap or touch. */
+export function mergeSpans(spans: readonly Span[]): Span[] {
+  const sorted = spans
+    .filter((span) => Number.isFinite(span[0]) && Number.isFinite(span[1]) && span[0] <= span[1])
+    .map((span): Span => [span[0], span[1]])
+    .sort((a, b) => a[0] - b[0]);
+  const merged: Span[] = [];
+  for (const span of sorted) {
+    const last = merged.at(-1);
+    if (last !== undefined && span[0] <= last[1] + 1) {
+      last[1] = Math.max(last[1], span[1]);
+    } else {
+      merged.push(span);
+    }
+  }
+  while (merged.length > MAX_SPANS) {
+    // Merge the two closest: the small gap between them counts as covered.
+    let closest = 0;
+    for (let i = 1; i < merged.length - 1; i += 1) {
+      const gap = (merged[i + 1] as Span)[0] - (merged[i] as Span)[1];
+      if (gap < (merged[closest + 1] as Span)[0] - (merged[closest] as Span)[1]) {
+        closest = i;
+      }
+    }
+    const [a, b] = [merged[closest] as Span, merged[closest + 1] as Span];
+    merged.splice(closest, 2, [a[0], b[1]]);
+  }
+  return merged;
+}
+
+export function inSpans(spans: readonly Span[], at: number): boolean {
+  return spans.some((span) => span[0] <= at && at <= span[1]);
+}
+
+function readSpans(value: unknown): Span[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (span): span is Span =>
+          Array.isArray(span) &&
+          span.length === 2 &&
+          typeof span[0] === "number" &&
+          typeof span[1] === "number",
+      )
+    : [];
+}
+
+/** A stored message ready for the extractor, as the live path notes one. */
+export interface HistoryMessage {
+  id: string;
+  party: Party;
+  label: string;
+  text: string;
+  at: number;
+}
+
+/** What the backfill needs of the extension. */
+export interface BackfillHost {
+  config: () => KnowledgeConfig;
+  projectOfChat: (chatId: number) => ProjectConfig | undefined;
+  vocabularySize: (project: string) => number;
+  /** The live path's conversation key. */
+  conversationOf: (chatId: number, threadId?: number) => string;
+  /** Extracts a batch at the messages' times; how many concerns it added or replaced. */
+  extract: (project: string, conversation: string, messages: HistoryMessage[]) => Promise<number>;
+  /** Marks a text the extension is about to send, so the live path doesn't read it back. */
+  own: (text: string) => void;
+  /** When the earliest concern was first seen, if any (what was seen live before spans were kept). */
+  earliest: () => number | undefined;
+}
+
+export interface BackfillDeps {
+  host: BackfillHost;
+  history: (query: StoredMessagesQuery) => StoredMessage[];
+  storage: ExtensionStorage;
+  owner: (text: string, options?: SendOptions) => Promise<number[]>;
+  send: (chatId: number, text: string, options?: SendOptions) => Promise<number[]>;
+  edit: (
+    chatId: number,
+    messageId: number,
+    text: string,
+    options?: Pick<SendOptions, "format" | "buttons">,
+  ) => Promise<void>;
+  button: (text: string, data: string) => ExtensionButton;
+  now: () => number;
+  setTimer: (ms: number, run: () => void) => { cancel(): void };
+  log: ExtensionLog;
+}
+
+interface Survey {
+  messages: number;
+  conversations: number;
+  calls: number;
+  earliest?: number;
+}
+
+interface Plan extends Survey {
+  project: string;
+  since?: number;
+  until: number;
+  at: number;
+}
+
+interface Job {
+  id: string;
+  project: string;
+  since?: number;
+  until: number;
+  total: Survey;
+  cursor?: StoredCursor;
+  /** The conversation being read. */
+  conversation?: string;
+  done: { conversations: number; messages: number; calls: number; concerns: number };
+  progress?: { chatId: number; messageId: number };
+  stopping?: boolean;
+  startedAt: number;
+}
+
+function day(at: number): string {
+  return new Date(at).toISOString().slice(0, 10);
+}
+
+function pendingOf(message: StoredMessage): HistoryMessage {
+  const own = message.via === "own";
+  const party: Party = own
+    ? { kind: "bot", id: "self", name: "the bot" }
+    : {
+        kind: message.from.bot === true ? "bot" : "person",
+        id: String(message.from.id),
+        ...(message.from.name !== undefined && { name: message.from.name }),
+      };
+  const who = own
+    ? "the bot"
+    : (message.from.name ?? (message.from.bot === true ? "a bot" : "a person"));
+  return {
+    id: `${message.chatId}:${message.messageId}`,
+    party,
+    label: `${who}${message.forwarded === true ? " (forwarding someone else's words)" : ""}`,
+    text: message.text,
+    at: message.at,
+  };
+}
+
+/** Whether the project's collection policy takes a stored message, as the live path would have. */
+export function collects(project: ProjectConfig, message: StoredMessage): boolean {
+  if (message.via === "own") {
+    // The switchboard's own notices are left out: a session's messages are what was said.
+    return (
+      message.switchboard !== true &&
+      (project.collect.has("all") || project.collect.has("addressed"))
+    );
+  }
+  return (
+    project.collect.has("all") ||
+    (message.via === "addressed" && project.collect.has("addressed")) ||
+    (message.via === "watch" && project.collect.has("watch"))
+  );
+}
+
+/** Thrown to end a job for good (not a failure to try again). */
+class JobEnd extends Error {}
+
+export class Backfill {
+  readonly #deps: BackfillDeps;
+  /** What the extension sees live in this run, as a span of message times. */
+  #live: Span;
+  #livePersisted = 0;
+  #job: Job | undefined;
+  #running = false;
+  #stopped = false;
+  #wait: { timer: { cancel(): void }; resolve: () => void } | undefined;
+  #edited = 0;
+  #failures = 0;
+
+  constructor(deps: BackfillDeps) {
+    this.#deps = deps;
+    const now = deps.now();
+    this.#live = [now, now];
+    if (deps.storage.get(LIVE_KEY) === undefined) {
+      // A registry from before spans were kept: what it holds was seen live.
+      const earliest = deps.host.earliest();
+      deps.storage.set(LIVE_KEY, earliest === undefined ? [] : [[earliest, now]]);
+    }
+    const job = deps.storage.get(JOB_KEY) as Job | undefined;
+    if (job !== undefined && typeof job.id === "string" && typeof job.project === "string") {
+      this.#job = job;
+    }
+  }
+
+  // ---- What was seen live ---------------------------------------------------
+
+  /** The live path saw a message sent at `at`. */
+  noteLive(at: number): void {
+    const now = this.#deps.now();
+    this.#live = [Math.min(this.#live[0], at), Math.max(this.#live[1], at, now)];
+    if (now - this.#livePersisted >= LIVE_PERSIST_MS) {
+      this.#persistLive();
+    }
+  }
+
+  #persistLive(): void {
+    this.#livePersisted = this.#deps.now();
+    this.#deps.storage.set(LIVE_KEY, mergeSpans([...this.#liveSpans()]));
+  }
+
+  #liveSpans(): Span[] {
+    return mergeSpans([...readSpans(this.#deps.storage.get(LIVE_KEY)), this.#live]);
+  }
+
+  #done(project: string): Record<string, Span[]> {
+    const stored = this.#deps.storage.get(`${DONE_PREFIX}${project}`);
+    return stored !== null && typeof stored === "object" ? (stored as Record<string, Span[]>) : {};
+  }
+
+  #markDone(project: string, conversation: string, span: Span): void {
+    const done = this.#done(project);
+    done[conversation] = mergeSpans([...readSpans(done[conversation]), span]);
+    this.#deps.storage.set(`${DONE_PREFIX}${project}`, done);
+  }
+
+  // ---- Reading the history ----------------------------------------------------
+
+  /** The chats a project holds, as a history query names them. */
+  #scope(project: ProjectConfig): Pick<StoredMessagesQuery, "chats" | "excludeChats"> {
+    if (project.name !== DEFAULT_PROJECT) {
+      return { chats: project.chats };
+    }
+    const others = [...this.#deps.host.config().projects.values()].flatMap((p) => p.chats);
+    return others.length === 0 ? {} : { excludeChats: others };
+  }
+
+  /** Whether a stored message is the backfill's to read: its project's, not seen yet, collected. */
+  #takes(
+    project: ProjectConfig,
+    message: StoredMessage,
+    live: readonly Span[],
+    done: Record<string, Span[]>,
+  ): boolean {
+    if (this.#deps.host.projectOfChat(message.chatId)?.name !== project.name) {
+      return false;
+    }
+    if (inSpans(live, message.at)) {
+      return false;
+    }
+    const conversation = this.#deps.host.conversationOf(message.chatId, message.threadId);
+    return !inSpans(readSpans(done[conversation]), message.at) && collects(project, message);
+  }
+
+  /** What a backfill of a project would read: messages, conversations, model calls. */
+  survey(project: ProjectConfig, since: number | undefined, until: number): Survey {
+    const live = this.#liveSpans();
+    const done = this.#done(project.name);
+    const scope = this.#scope(project);
+    const counts = new Map<string, number>();
+    let earliest: number | undefined;
+    let after: StoredCursor | undefined;
+    for (;;) {
+      const page = this.#deps.history({
+        ...(since !== undefined && { since }),
+        until,
+        ...scope,
+        ...(after !== undefined && { after }),
+        limit: PAGE,
+      });
+      for (const message of page) {
+        if (this.#takes(project, message, live, done)) {
+          const key = this.#deps.host.conversationOf(message.chatId, message.threadId);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+          earliest = Math.min(earliest ?? message.at, message.at);
+        }
+      }
+      const last = page.at(-1);
+      if (last === undefined || page.length < PAGE) {
+        break;
+      }
+      after = last.cursor;
+    }
+    let messages = 0;
+    let calls = 0;
+    for (const count of counts.values()) {
+      messages += count;
+      calls += Math.ceil(count / BACKFILL_BATCH);
+    }
+    return {
+      messages,
+      conversations: counts.size,
+      calls,
+      ...(earliest !== undefined && { earliest }),
+    };
+  }
+
+  // ---- The owner's command ------------------------------------------------------
+
+  /** `/concerns backfill [project] [since]`: says what it would do, with Start. */
+  async command(run: TelegramCommandRun, words: string[]): Promise<string | undefined> {
+    const config = this.#deps.host.config();
+    const now = this.#deps.now();
+    let project = this.#deps.host.projectOfChat(run.chatId);
+    let since: number | undefined;
+    for (const word of words) {
+      const named = config.projects.get(word);
+      if (named !== undefined) {
+        project = named;
+        continue;
+      }
+      const parsed = this.#since(word, now);
+      if (parsed === undefined) {
+        return (
+          `"${word}" is neither a project (${[...config.projects.keys()].join(", ")}) ` +
+          "nor a starting point: an age such as 7d, 12h, 2m (months), or an ISO time such as 2026-11-01."
+        );
+      }
+      since = parsed;
+    }
+    if (project === undefined) {
+      return `Knowledge has no project for this chat; name one: ${[...config.projects.keys()].join(", ")}.`;
+    }
+    if (this.#job !== undefined) {
+      return `A backfill is running already (project ${this.#job.project}): ${this.#progressText(this.#job)}`;
+    }
+    const lines: string[] = [];
+    const agent = project.collect.has("agent") || project.collect.has("all");
+    const agentNote =
+      "Messages between sessions are not stored, so they can't be backfilled: only chats' messages are read.";
+    if (
+      !project.collect.has("all") &&
+      !project.collect.has("addressed") &&
+      !project.collect.has("watch")
+    ) {
+      return `Project ${project.name} collects only messages between sessions (agent). ${agentNote}`;
+    }
+    const survey = this.survey(project, since, now);
+    const from =
+      since === undefined
+        ? "the whole stored history (within the bot's retention)"
+        : `the stored history since ${new Date(since).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    if (survey.messages === 0) {
+      lines.push(
+        `Nothing to backfill in project ${project.name} from ${from}: no stored messages its collection takes that the extension hasn't seen live or read already.`,
+      );
+      if (agent) {
+        lines.push(agentNote);
+      }
+      return lines.join("\n");
+    }
+    const minutes = Math.max(1, Math.ceil((survey.calls * BACKFILL_PACE_MS) / 60_000));
+    lines.push(
+      `Backfill project ${project.name} from ${from}` +
+        `${survey.earliest === undefined ? "" : `, the earliest message ${day(survey.earliest)}`}:`,
+      `${survey.messages} message(s) in ${survey.conversations} conversation(s), about ${survey.calls} call(s) of the small model (${this.#modelName()}), ` +
+        `one conversation at a time, a call at most every ${BACKFILL_PACE_MS / 1000} s: about ${minutes} minute(s) or more. ` +
+        "Metered as the extension's side work; no session is asked to do anything.",
+      "Messages the extension saw live, or that an earlier backfill read, are skipped.",
+    );
+    if (agent) {
+      lines.push(agentNote);
+    }
+    if (this.#deps.host.vocabularySize(project.name) === 0) {
+      lines.push(
+        `Project ${project.name} has no kinds yet: the model can only propose kinds, and nothing is registered until you adopt some.`,
+      );
+    }
+    const id = randomBytes(6).toString("base64url");
+    const plan: Plan = {
+      project: project.name,
+      ...(since !== undefined && { since }),
+      until: now,
+      at: now,
+      ...survey,
+    };
+    for (const key of this.#deps.storage.keys(PLAN_PREFIX)) {
+      const old = this.#deps.storage.get(key) as Plan | undefined;
+      if (old === undefined || now - old.at > PLAN_TTL_MS) {
+        this.#deps.storage.delete(key);
+      }
+    }
+    this.#deps.storage.set(`${PLAN_PREFIX}${id}`, plan);
+    const text = lines.join("\n");
+    this.#deps.host.own(text);
+    await this.#deps.send(run.chatId, text, {
+      ...(run.threadId !== undefined && { threadId: run.threadId }),
+      buttons: [[this.#deps.button("Start", `bs:${id}`), this.#deps.button("Cancel", `bc:${id}`)]],
+    });
+    return undefined;
+  }
+
+  #modelName(): string {
+    return this.#deps.host.config().model;
+  }
+
+  #since(word: string, now: number): number | undefined {
+    try {
+      return now - parseDuration(word, "since");
+    } catch {
+      // not an age: an ISO time?
+    }
+    if (/^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(word)) {
+      const at = Date.parse(word);
+      return Number.isFinite(at) && at <= now ? at : undefined;
+    }
+    return undefined;
+  }
+
+  /** The owner's Start, Cancel or Stop (the caller checked it is the owner). */
+  async onPress(press: ButtonPress): Promise<ButtonAnswer | undefined> {
+    const match = /^b([scx]):([A-Za-z0-9_-]{1,16})$/.exec(press.data);
+    if (match === null) {
+      return undefined;
+    }
+    const [, action, id] = match as unknown as [string, string, string];
+    if (action === "x") {
+      if (this.#job?.id !== id) {
+        return { toast: "That backfill has ended already." };
+      }
+      this.#job.stopping = true;
+      this.#save();
+      this.#wake();
+      return { toast: "Stopping after the current batch." };
+    }
+    const key = `${PLAN_PREFIX}${id}`;
+    const plan = this.#deps.storage.get(key) as Plan | undefined;
+    this.#deps.storage.delete(key);
+    const close = async (text: string): Promise<void> => {
+      try {
+        await this.#deps.edit(press.chatId, press.messageId, text, { buttons: [] });
+      } catch (error) {
+        this.#deps.log.warn(
+          "knowledge.backfill_edit_failed",
+          "a backfill message could not be edited",
+          {
+            error: (error as Error).message,
+          },
+        );
+      }
+    };
+    if (plan === undefined || this.#deps.now() - plan.at > PLAN_TTL_MS) {
+      await close("This backfill plan has expired: send /concerns backfill again.");
+      return { toast: "Expired." };
+    }
+    if (action === "c") {
+      await close(`Backfill of project ${plan.project}: cancelled.`);
+      return { toast: "Cancelled." };
+    }
+    if (this.#job !== undefined) {
+      return { toast: "A backfill is running already.", alert: true };
+    }
+    const config = this.#deps.host.config().projects.get(plan.project);
+    if (config === undefined) {
+      await close(`Project ${plan.project} is no longer in the config.`);
+      return { toast: "No such project.", alert: true };
+    }
+    const now = this.#deps.now();
+    const job: Job = {
+      id: randomBytes(6).toString("base64url"),
+      project: plan.project,
+      ...(plan.since !== undefined && { since: plan.since }),
+      until: plan.until,
+      total: this.survey(config, plan.since, plan.until),
+      done: { conversations: 0, messages: 0, calls: 0, concerns: 0 },
+      startedAt: now,
+    };
+    this.#job = job;
+    this.#save();
+    await close(
+      `Backfill of project ${plan.project}: started; its progress is in your private chat.`,
+    );
+    const text = this.#progressText(job);
+    this.#deps.host.own(text);
+    try {
+      const [messageId] = await this.#deps.owner(text, { buttons: this.#stopButton(job) });
+      if (messageId !== undefined) {
+        job.progress = { chatId: press.user.id, messageId };
+        this.#save();
+      }
+    } catch (error) {
+      this.#deps.log.warn(
+        "knowledge.backfill_progress_failed",
+        "the backfill's progress could not be sent",
+        {
+          error: (error as Error).message,
+        },
+      );
+    }
+    this.#deps.log.info("knowledge.backfill_started", "a backfill started", {
+      project: job.project,
+      messages: job.total.messages,
+      conversations: job.total.conversations,
+    });
+    void this.#run();
+    return { toast: "Started." };
+  }
+
+  // ---- Running ------------------------------------------------------------------
+
+  /** After a restart: the stored job goes on, once a session had time to attach. */
+  resume(): void {
+    if (this.#job === undefined) {
+      return;
+    }
+    const job = this.#job;
+    this.#deps.log.info("knowledge.backfill_resumed", "a backfill resumes after a restart", {
+      project: job.project,
+    });
+    void this.#progress(job, true, "resumed after a restart");
+    void (async () => {
+      await this.#sleep(BACKFILL_RESUME_MS);
+      await this.#run();
+    })();
+  }
+
+  get running(): boolean {
+    return this.#job !== undefined;
+  }
+
+  #save(): void {
+    if (this.#job === undefined) {
+      this.#deps.storage.delete(JOB_KEY);
+    } else {
+      this.#deps.storage.set(JOB_KEY, this.#job);
+    }
+  }
+
+  #stopButton(job: Job): ExtensionButton[][] {
+    return [[this.#deps.button("Stop", `bx:${job.id}`)]];
+  }
+
+  #sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.#stopped) {
+        resolve();
+        return;
+      }
+      const timer = this.#deps.setTimer(ms, () => {
+        this.#wait = undefined;
+        resolve();
+      });
+      this.#wait = { timer, resolve };
+    });
+  }
+
+  #wake(): void {
+    const wait = this.#wait;
+    this.#wait = undefined;
+    wait?.timer.cancel();
+    wait?.resolve();
+  }
+
+  async #run(): Promise<void> {
+    if (this.#running) {
+      return;
+    }
+    this.#running = true;
+    try {
+      while (!this.#stopped) {
+        const job = this.#job;
+        if (job === undefined) {
+          return;
+        }
+        if (job.stopping === true) {
+          await this.#finish(job, "stopped by you");
+          return;
+        }
+        let step: { finished: boolean; called: boolean };
+        try {
+          step = await this.#step(job);
+          this.#failures = 0;
+        } catch (error) {
+          if (this.#stopped) {
+            return;
+          }
+          if (error instanceof JobEnd) {
+            await this.#finish(job, error.message);
+            return;
+          }
+          this.#failures += 1;
+          this.#deps.log.warn("knowledge.backfill_failed", "a backfill batch failed", {
+            project: job.project,
+            failures: this.#failures,
+            error: (error as Error).message,
+          });
+          if (this.#failures >= BACKFILL_MAX_FAILURES) {
+            await this.#finish(
+              job,
+              `ended: the model could not be asked ${this.#failures} times in a row (${(error as Error).message}). ` +
+                "What was read is kept: /concerns backfill again takes up the rest",
+            );
+            return;
+          }
+          await this.#sleep(BACKFILL_RETRY_MS);
+          continue;
+        }
+        if (this.#stopped) {
+          return;
+        }
+        if (step.finished) {
+          await this.#finish(job, "done");
+          return;
+        }
+        await this.#progress(job);
+        if (step.called) {
+          await this.#sleep(BACKFILL_PACE_MS);
+        }
+      }
+    } finally {
+      this.#running = false;
+    }
+  }
+
+  /** One batch of one conversation: read on from the cursor, extract, note what was read. */
+  async #step(job: Job): Promise<{ finished: boolean; called: boolean }> {
+    const project = this.#deps.host.config().projects.get(job.project);
+    if (project === undefined) {
+      throw new JobEnd(`ended: project ${job.project} is no longer in the config`);
+    }
+    const live = this.#liveSpans();
+    const done = this.#done(job.project);
+    const scope = this.#scope(project);
+    const since = job.since ?? 0;
+    const batch: HistoryMessage[] = [];
+    let cursor = job.cursor;
+    let exhausted = false;
+    read: for (;;) {
+      const page = this.#deps.history({
+        ...(job.since !== undefined && { since: job.since }),
+        until: job.until,
+        ...scope,
+        ...(cursor !== undefined && { after: cursor }),
+        limit: PAGE,
+      });
+      for (const message of page) {
+        const conversation = this.#deps.host.conversationOf(message.chatId, message.threadId);
+        if (conversation !== job.conversation) {
+          if (batch.length > 0) {
+            break read; // a batch is one conversation's
+          }
+          if (job.conversation !== undefined) {
+            this.#markDone(job.project, job.conversation, [since, job.until]);
+            job.done.conversations += 1;
+          }
+          job.conversation = conversation;
+        }
+        cursor = message.cursor;
+        if (this.#takes(project, message, live, done)) {
+          batch.push(pendingOf(message));
+          if (batch.length >= BACKFILL_BATCH) {
+            break read;
+          }
+        }
+      }
+      if (page.length < PAGE) {
+        exhausted = true;
+        break;
+      }
+    }
+    const conversation = job.conversation;
+    if (batch.length > 0 && conversation !== undefined) {
+      const changed = await this.#deps.host.extract(job.project, conversation, batch);
+      job.done.calls += 1;
+      job.done.messages += batch.length;
+      job.done.concerns += changed;
+    }
+    if (cursor !== undefined) {
+      job.cursor = cursor;
+    }
+    if (conversation !== undefined) {
+      if (exhausted) {
+        this.#markDone(job.project, conversation, [since, job.until]);
+        job.done.conversations += 1;
+        delete job.conversation;
+      } else if (cursor !== undefined) {
+        // Partly read: up to the last message read. (Another message of the
+        // conversation sent the same second, after it, counts as read too: a
+        // rare loss, where the cursor alone would need a cursor per conversation.)
+        this.#markDone(job.project, conversation, [since, cursor.at]);
+      }
+    }
+    this.#save();
+    return { finished: exhausted, called: batch.length > 0 };
+  }
+
+  #progressText(job: Job, note?: string): string {
+    const from = job.since === undefined ? "the whole stored history" : `since ${day(job.since)}`;
+    return (
+      `Backfilling knowledge for project ${job.project} (${from})${note === undefined ? "" : `, ${note}`}: ` +
+      `${job.done.conversations} of ${job.total.conversations} conversation(s), ` +
+      `${job.done.messages} of ${job.total.messages} message(s), ` +
+      `${job.done.calls} of about ${job.total.calls} model call(s), ` +
+      `${job.done.concerns} concern(s) found.`
+    );
+  }
+
+  async #progress(job: Job, force = false, note?: string): Promise<void> {
+    const now = this.#deps.now();
+    if (job.progress === undefined || (!force && now - this.#edited < PROGRESS_EVERY_MS)) {
+      return;
+    }
+    this.#edited = now;
+    try {
+      await this.#deps.edit(
+        job.progress.chatId,
+        job.progress.messageId,
+        this.#progressText(job, note),
+        {
+          buttons: this.#stopButton(job),
+        },
+      );
+    } catch (error) {
+      // "not modified" and the like: the next one says it
+      this.#deps.log.debug(
+        "knowledge.backfill_edit_failed",
+        "the progress message was not edited",
+        {
+          error: (error as Error).message,
+        },
+      );
+    }
+  }
+
+  async #finish(job: Job, how: string): Promise<void> {
+    this.#job = undefined;
+    this.#save();
+    const text =
+      `Backfill of project ${job.project} ${how}: ` +
+      `${job.done.conversations} of ${job.total.conversations} conversation(s), ` +
+      `${job.done.messages} message(s) read in ${job.done.calls} model call(s), ` +
+      `${job.done.concerns} concern(s) found.`;
+    this.#deps.log.info("knowledge.backfill_ended", "a backfill ended", {
+      project: job.project,
+      how,
+      calls: job.done.calls,
+      concerns: job.done.concerns,
+    });
+    try {
+      if (job.progress === undefined) {
+        this.#deps.host.own(text);
+        await this.#deps.owner(text);
+      } else {
+        await this.#deps.edit(job.progress.chatId, job.progress.messageId, text, { buttons: [] });
+      }
+    } catch (error) {
+      this.#deps.log.warn(
+        "knowledge.backfill_edit_failed",
+        "the backfill's end could not be shown",
+        {
+          error: (error as Error).message,
+        },
+      );
+    }
+  }
+
+  /** For status: the running backfill, if any. */
+  statusLine(): string | undefined {
+    return this.#job === undefined ? undefined : this.#progressText(this.#job);
+  }
+
+  /** The switchboard stops: the job stays stored, for the next start to resume. */
+  stop(): void {
+    this.#stopped = true;
+    this.#persistLive();
+    this.#wake();
+  }
+}

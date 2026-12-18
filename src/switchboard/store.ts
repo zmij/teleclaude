@@ -509,6 +509,38 @@ export interface HistoryQuery {
   limit: number;
 }
 
+/** A query of {@link MessageStore.storedMessages}. */
+export interface StoredMessagesQuery {
+  since?: number | undefined;
+  until?: number | undefined;
+  chats?: readonly number[] | undefined;
+  excludeChats?: readonly number[] | undefined;
+  /** After this message: its chat, thread (0 for none), time and seq. */
+  after?: { chatId: number; threadId: number; at: number; seq: number } | undefined;
+  limit: number;
+}
+
+/** A stored message as {@link MessageStore.storedMessages} gives it. */
+export interface StoredRow {
+  /** The store's own row id. */
+  seq: number;
+  chatId: number;
+  /** The chat's type (absent for the bot's own messages, which the store doesn't type). */
+  chatType?: string;
+  threadId?: number;
+  messageId: number;
+  at: number;
+  senderId?: number;
+  senderName?: string;
+  text: string;
+  /** How it was routed: forward, collect, tagged, stale, command, ignore, sent, ... */
+  action: string;
+  forwarded?: boolean;
+  replyTo?: number;
+  /** For the bot's own: who sent it (switchboard, or for whom). */
+  sentBy?: string;
+}
+
 /** Which messages keep changes: a history query, optionally narrowed to one ephemeral message. */
 export type KeepQuery = Omit<HistoryQuery, "limit" | "kept" | "pinned" | "tag"> & {
   /** An ephemeral message (message id 0) by its ephemeral id. */
@@ -2157,6 +2189,87 @@ export class MessageStore {
       }
     }
     return { messages, truncated };
+  }
+
+  /**
+   * Stored messages for an extension reading the bot's history
+   * (`sdk.history.messages`): conversation by conversation (a chat, then its
+   * thread, none first), each in time order, after a cursor. Only messages
+   * people and the bot wrote with text: not ephemeral, deleted, refused or
+   * channel posts, nor the switchboard's status and intro messages. Strangers
+   * are left to the caller (it knows who has access).
+   */
+  storedMessages(query: StoredMessagesQuery): StoredRow[] {
+    const where = [
+      "m.ephemeral_id IS NULL",
+      "m.deleted_at IS NULL",
+      "m.chat_type <> 'channel'",
+      "m.text IS NOT NULL AND trim(m.text) <> ''",
+      "m.action <> 'refuse'",
+      "NOT (m.action = 'ignore' AND m.reason = 'not-allowed')",
+      "(m.action <> 'sent' OR m.sent_by IS NULL OR m.sent_by NOT IN ('status', 'intro'))",
+    ];
+    const params: (number | string)[] = [];
+    if (query.since !== undefined) {
+      where.push("m.sent_at >= ?");
+      params.push(query.since);
+    }
+    if (query.until !== undefined) {
+      where.push("m.sent_at <= ?");
+      params.push(query.until);
+    }
+    if (query.chats !== undefined) {
+      if (query.chats.length === 0) {
+        return [];
+      }
+      where.push(`m.chat_id IN (${query.chats.map(() => "?").join(", ")})`);
+      params.push(...query.chats);
+    }
+    if (query.excludeChats !== undefined && query.excludeChats.length > 0) {
+      where.push(`m.chat_id NOT IN (${query.excludeChats.map(() => "?").join(", ")})`);
+      params.push(...query.excludeChats);
+    }
+    if (query.after !== undefined) {
+      where.push("(m.chat_id, coalesce(m.thread_id, 0), m.sent_at, m.id) > (?, ?, ?, ?)");
+      params.push(query.after.chatId, query.after.threadId, query.after.at, query.after.seq);
+    }
+    const rows = this.#db
+      .prepare(
+        `SELECT m.id, m.chat_id, m.chat_type, m.thread_id, m.message_id, m.sent_at, m.sender_id,
+                m.sender_name, m.text, m.action, m.forward_from, m.reply_to, m.sent_by
+         FROM messages m WHERE ${where.join(" AND ")}
+         ORDER BY m.chat_id, coalesce(m.thread_id, 0), m.sent_at, m.id LIMIT ?`,
+      )
+      .all(...params, Math.max(1, Math.min(query.limit, 1000))) as {
+      id: number;
+      chat_id: number;
+      chat_type: string;
+      thread_id: number | null;
+      message_id: number;
+      sent_at: number;
+      sender_id: number | null;
+      sender_name: string | null;
+      text: string;
+      action: string;
+      forward_from: string | null;
+      reply_to: number | null;
+      sent_by: string | null;
+    }[];
+    return rows.map((row) => ({
+      seq: row.id,
+      chatId: row.chat_id,
+      ...(row.action !== "sent" && { chatType: row.chat_type }),
+      ...(row.thread_id !== null && { threadId: row.thread_id }),
+      messageId: row.message_id,
+      at: row.sent_at,
+      ...(row.sender_id !== null && { senderId: row.sender_id }),
+      ...(row.sender_name !== null && { senderName: row.sender_name }),
+      text: row.text,
+      action: row.action,
+      ...(row.forward_from !== null && { forwarded: true }),
+      ...(row.reply_to !== null && { replyTo: row.reply_to }),
+      ...(row.sent_by !== null && { sentBy: row.sent_by }),
+    }));
   }
 
   /**

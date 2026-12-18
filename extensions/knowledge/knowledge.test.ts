@@ -89,6 +89,8 @@ function harness(section: unknown = SECTION, writeFails = false): Harness {
       h.sent.push({ chatId, text });
       return [2];
     },
+    edit: async () => {},
+    history: () => [],
     button: (text, data) => ({ text, data }),
     writeKind: async (project, kind) => {
       if (writeFails) {
