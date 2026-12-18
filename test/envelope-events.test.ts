@@ -20,6 +20,7 @@ import {
   reactionEvent,
   renderEnvelope,
   roleLeadEvent,
+  secretReceivedEvent,
   sessionFilesNotReceivedEvent,
   sessionMessageEvent,
   sessionMessageFailedEvent,
@@ -1071,5 +1072,27 @@ describe("upload-received", () => {
     expect(text).not.toContain('from="2002"');
     expect(text).toContain('access="none"');
     expect(text).toMatch(/who sent the file is not known/);
+  });
+});
+
+describe("secret-received", () => {
+  it("gives the path only, and says to use it by path", () => {
+    const text = renderEnvelope(
+      secretReceivedEvent("tcl_bot", {
+        label: "OpenAI key",
+        user: { id: 2002, access: "dm" },
+        path: "/home/me/.local/share/teleclaude/secrets/tcl_bot/openai-key-abcd1234",
+        replaced: true,
+        at: Date.UTC(2026, 11, 18),
+      }),
+    );
+    expect(text).toContain('kind="secret-received"');
+    expect(text).toContain('replaced="true"');
+    expect(text).toContain(
+      '"path":"/home/me/.local/share/teleclaude/secrets/tcl_bot/openai-key-abcd1234"',
+    );
+    expect(text).toMatch(/never read, print/);
+    expect(text).toMatch(/\*-file/);
+    expect(text).not.toMatch(/"value"/);
   });
 });

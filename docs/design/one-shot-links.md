@@ -100,7 +100,33 @@ space and `._()+,@-`, others `_`, no leading dots, at most 200 bytes keeping the
 Requests from sessions of other OS users and from sandboxes are refused: the files are written
 into the owner's folders, which they can't read, and the switchboard never writes into theirs.
 
-## Values chosen
+## Secrets
+
+The same route serves `secret` links (`secret_link`). The page has a masked field (with a Show
+box) and a small file input; it posts with `fetch` (`credentials: "omit"`), `X-Kind: text|file`.
+The body is at most 64 KiB, read into a buffer that is zeroed afterwards; it is never logged,
+stored, put in an event, an IPC reply or a Telegram message. The link's record holds the target
+path, not the value.
+
+The target is fixed when the link is minted and checked again when the value comes:
+
+- by default `<secrets>/<label-slug>-<hash8>` in the bot's secrets folder (`0700`);
+- a plain name: that file in the secrets folder;
+- an absolute path: its parent's real path must be inside the secrets folder or one of the
+  configured `links: secret-folders`, with no `.`/`..` segments; an existing target must be a
+  regular file (not a link).
+
+It is written once: a `0600` temporary file opened exclusively in the same folder, synced, then
+renamed over the target. The session gets `secret-received` with the path (and `replaced` when a
+file was there), never the value.
+
+**Why not credential custody.** The custodian (`docs/design/credential-custody.md`) holds LLM
+provider plans in its own process so that their secrets never pass through the switchboard. A
+secret entered on a web page on the bot's listener passes through the switchboard's memory by
+nature, so putting it in custody would not keep that promise, and custody's plans are not general
+secrets. A later step could add a secret link whose value the switchboard hands straight to the
+custodian (a plan's setup token, say), not written to a file.
 
 Expiry 1 h (5 min to 7 d), upload cap 2 GiB (config up to 20 GiB), uploads kept 14 d, 10 links a
-person an hour (owner 30), records kept 7 d after they end, stall timeout 60 s.
+person an hour (owner 30), records kept 7 d after they end, stall timeout 60 s. Secrets: expiry 30 min (at most 1 d), at
+most 64 KiB, no allowed folders beyond the bot's own unless configured.

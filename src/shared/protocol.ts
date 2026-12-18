@@ -57,6 +57,7 @@ import {
   type OneShotLinkOutcome,
   type OneShotLinkSpec,
   parseOneShotLinkSpec,
+  type SecretReceivedEvent,
   type UploadReceivedEvent,
 } from "./one-shot-links.js";
 import {
@@ -955,6 +956,8 @@ export type SessionEvent =
   | TimerEvent
   /** A person used this session's upload link (docs/one-shot-links.md): the file's path; data. */
   | UploadReceivedEvent
+  /** A person used this session's secret link: the path of the file holding it, never the value. */
+  | SecretReceivedEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
   | {
       type: "admin-result";

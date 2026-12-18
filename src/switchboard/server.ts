@@ -31,9 +31,9 @@ import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { cleanSessionName, MAX_IDENTITY_NAME } from "../shared/identity.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import type {
+  OneShotLinkEvent,
   OneShotLinkOutcome,
   OneShotLinkSpec,
-  UploadReceivedEvent,
 } from "../shared/one-shot-links.js";
 import type { PermissionAction, PermissionOutcome } from "../shared/permission.js";
 import type { PollSpec, PollState, PollSummary } from "../shared/polls.js";
@@ -1343,6 +1343,7 @@ const SANDBOX_DENIED_TOOLS = [
   "manage_members",
   "manage_topics",
   "restart",
+  "secret_link",
   "spawn",
   "sticker_create",
   "sticker_pack",
@@ -11608,7 +11609,7 @@ export class SwitchboardServer {
    * An event for the session under an identity, by itself (a one-shot link's
    * use): now while attached, else held for it until it comes back.
    */
-  deliverToIdentity(event: UploadReceivedEvent, identity: string | undefined): void {
+  deliverToIdentity(event: OneShotLinkEvent, identity: string | undefined): void {
     if (identity === undefined) {
       this.notifyAttached(event);
       return;

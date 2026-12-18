@@ -56,6 +56,69 @@ form.addEventListener("submit", (event) => {
 });
 `;
 
+/**
+ * The secret page's script: the typed value, or a small file's bytes, goes up
+ * as the request body; the field is cleared once it has arrived. Nothing is
+ * kept in the page or the browser's storage.
+ */
+const SECRET_SCRIPT = `
+const form = document.getElementById("form");
+const value = document.getElementById("value");
+const file = document.getElementById("file");
+const show = document.getElementById("show");
+const result = document.getElementById("result");
+const max = Number(document.body.dataset.max);
+const say = (text) => { result.textContent = text; };
+show.addEventListener("change", () => { value.type = show.checked ? "text" : "password"; });
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const picked = file.files && file.files[0];
+  let body;
+  let kind;
+  if (picked) {
+    if (picked.size > max) { say("That file is too large for a secret (64 KB at most)."); return; }
+    body = new Uint8Array(await picked.arrayBuffer());
+    kind = "file";
+  } else {
+    body = new TextEncoder().encode(value.value);
+    kind = "text";
+  }
+  if (body.length === 0) { say("Type it in, or pick a file."); return; }
+  if (body.length > max) { say("That is too long for a secret (64 KB at most)."); return; }
+  const button = form.querySelector("button");
+  button.disabled = true;
+  say("Sending…");
+  let answer = {};
+  let status = 0;
+  try {
+    const response = await fetch(location.pathname, {
+      method: "POST",
+      headers: { "X-Teleclaude": "1", "X-Kind": kind, "Content-Type": "application/octet-stream" },
+      body,
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+    status = response.status;
+    try { answer = await response.json(); } catch {}
+  } catch {
+    say("It didn't get through. Try again.");
+    button.disabled = false;
+    return;
+  }
+  body.fill(0);
+  if (status === 200) {
+    value.value = "";
+    file.value = "";
+    form.hidden = true;
+    say("Received and stored on the bot's machine. Nobody can read it back from here. You can close this page.");
+    return;
+  }
+  say(answer.error || ("It failed (" + status + ")."));
+  if (status !== 409 && status !== 410 && status !== 403) { button.disabled = false; }
+});
+`;
+
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
@@ -97,6 +160,29 @@ export function messagePage(status: number, message: string): EndpointAnswer {
     ...shell("teleclaude", `<p>${escapeHtml(message)}</p>`),
     status,
   };
+}
+
+/** The secret page: a masked field, or a small file such as a key file. */
+export function secretPage(view: {
+  label: string;
+  maxBytes: number;
+  expiresText: string;
+}): EndpointAnswer {
+  return shell(
+    view.label,
+    `<h1>${escapeHtml(view.label)}</h1>` +
+      `<p>Enter it here, not in the chat. It goes straight to the bot's machine, never through ` +
+      `Telegram, and is stored in a file only that machine's owner can read; nobody, the bot ` +
+      `included, shows it back. The link works once, until ${escapeHtml(view.expiresText)}.</p>` +
+      `<form id="form" autocomplete="off">` +
+      `<input id="value" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" ` +
+      `style="width:100%;font:inherit;padding:.4em" aria-label="The secret">` +
+      `<label class="small"><input id="show" type="checkbox"> Show</label>` +
+      `<p class="small">Or a file, such as a key file (up to 64 KB): <input id="file" type="file"></p>` +
+      `<button type="submit">Send it</button></form><p id="result" role="status"></p>`,
+    ` data-max="${view.maxBytes}"`,
+    SECRET_SCRIPT,
+  );
 }
 
 /** The upload page: label, limits and a file picker. */

@@ -689,6 +689,8 @@ export interface SwitchboardDeps {
   appsDir?: string;
   /** Where files that come through upload links land (default: the data dir's uploads/<bot>). */
   uploadsDir?: string;
+  /** Where secrets that come through secret links are written (default: the data dir's secrets/<bot>). */
+  secretsDir?: string;
   /** Where code commands keep their files (tests use a temp dir; default the data dir's commands/<bot>). */
   commandsDir?: string;
   /** Where files handed between sessions are kept (tests use a temp dir; default the data dir's hand-offs/<bot>). */
@@ -5377,6 +5379,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           publicUrl: bot.apps.publicUrl,
           ...(bot.apps.links !== undefined && { config: bot.apps.links }),
           uploadsDir: deps.uploadsDir ?? path.join(dataDir(), "uploads", bot.fileKey),
+          secretsDir: deps.secretsDir ?? path.join(dataDir(), "secrets", bot.fileKey),
           ownerId: bot.ownerId,
           // As an app whose access lists only this person would decide.
           mayUse: async (userId) =>

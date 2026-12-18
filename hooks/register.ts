@@ -35,6 +35,7 @@ import {
   buttonPressEvent,
   commandRequestEvent,
   deadlineText,
+  type EnvelopeSecretReceived,
   type EnvelopeTimer,
   type EnvelopeUploadReceived,
   type EventTools,
@@ -56,6 +57,7 @@ import {
   roleLeadEvent,
   type SessionTrust,
   type SourceItem,
+  secretReceivedEvent,
   sessionFilesNotReceivedEvent,
   sessionMessageEvent,
   sessionMessageFailedEvent,
@@ -301,6 +303,8 @@ type SessionEvent =
   | ({ type: "timer" } & EnvelopeTimer)
   /** A person used this session's upload link (docs/one-shot-links.md): the file's path; data. */
   | ({ type: "upload-received" } & EnvelopeUploadReceived)
+  /** A person used this session's secret link: the path of the file, never the value. */
+  | ({ type: "secret-received" } & EnvelopeSecretReceived)
   /** A sandbox session whose attach was refused before its runner named it: it is named now. */
   | { type: "attach-again" }
   /** A press on a held message's Cancel or Send now (#214): the message is identified by its ids. */
@@ -1883,6 +1887,8 @@ const SUBSCRIBE_TOOL = "subscribe_reactions";
 const SUBSCRIBE_TOOL_NAME = "mcp__teleclaude__subscribe_reactions";
 const REQUEST_USER_TOOL = "request_user";
 const REQUEST_USER_TOOL_NAME = "mcp__teleclaude__request_user";
+const SECRET_LINK_TOOL = "secret_link";
+const SECRET_LINK_TOOL_NAME = "mcp__teleclaude__secret_link";
 const UPLOAD_LINK_TOOL = "upload_link";
 const UPLOAD_LINK_TOOL_NAME = "mcp__teleclaude__upload_link";
 const TIMER_TOOL = "timer";
@@ -2061,6 +2067,7 @@ const BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   REQUEST_USER_TOOL_NAME,
   TIMER_TOOL_NAME,
   UPLOAD_LINK_TOOL_NAME,
+  SECRET_LINK_TOOL_NAME,
   CONTACTS_TOOL_NAME,
   LOGS_TOOL_NAME,
   USAGE_TOOL_NAME,
@@ -4248,6 +4255,55 @@ export const register: Register = (on, options) => {
             expires: {
               type: "string",
               description: "How long the link works: 5m to 7d, such as 30m, 2h or 3d (default 1h).",
+            },
+            return_url: {
+              type: "boolean",
+              description: "Hand the URL back instead of sending it (then you pass it on).",
+            },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+          },
+          required: ["label"],
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
+        name: SECRET_LINK_TOOL,
+        description:
+          "Ask a person for a secret (an API key, a token, a password, a key file) without it " +
+          "passing through Telegram, the bot's records or your context: the bot sends them a " +
+          "button to a one-shot page on the bot's own web address with a masked field (or a " +
+          "small file, up to 64 KB). The value is written once to a 0600 file; you get a message " +
+          "(kind secret-received) with its path, never the value. Use it by path (a config's " +
+          "*-file key, a script reading the file) and never read it into the conversation. " +
+          "Offer it whenever someone is about to paste a secret in a chat. Works once, for that " +
+          "person only, until it expires (default 30 minutes, at most a day). Needs the bot's " +
+          "apps: public-url.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            label: {
+              type: "string",
+              description: "What the secret is, shown on the page (1-100 characters).",
+            },
+            target: {
+              type: "string",
+              description:
+                "Where to write it: a file name in the bot's secrets folder (such as " +
+                "openai-key), or an absolute path inside one of the bot's " +
+                "apps.links.secret-folders. Default: a new name in the secrets folder.",
+            },
+            user_id: { type: "integer", description: "Who it is for; defaults to the owner." },
+            chat_id: {
+              type: "integer",
+              description:
+                "A group to send it in ephemerally (only that person sees it); default the " +
+                "person's private chat.",
+            },
+            thread_id: { type: "integer", description: "The group's topic." },
+            text: { type: "string", description: "The message above the button." },
+            expires: {
+              type: "string",
+              description: "How long the link works: 5m to 1d, such as 15m or 2h (default 30m).",
             },
             return_url: {
               type: "boolean",
@@ -7378,51 +7434,25 @@ export const register: Register = (on, options) => {
     next.called ? next(e) : { deny: "teleclaude: the timer request failed" },
   );
 
+  on("tool.run", { tool: SECRET_LINK_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as Record<string, unknown>;
+    if (typeof input.label !== "string" || input.label.trim() === "") {
+      return { deny: "label is required: what the secret is" };
+    }
+    if (input.max_size !== undefined) {
+      return { deny: "max_size is for upload_link; a secret is at most 64 KB" };
+    }
+    return oneShotLinkTool($, e, input, "secret");
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: making the secret link failed" },
+  );
+
   on("tool.run", { tool: UPLOAD_LINK_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as Record<string, unknown>;
     if (typeof input.label !== "string" || input.label.trim() === "") {
       return { deny: "label is required: what the file is for" };
     }
-    const bot =
-      typeof input.bot === "string" && input.bot !== ""
-        ? input.bot
-        : (botOfAgent(e.agentId ?? "") ?? lastChat?.bot ?? (await defaultBot($)));
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    let maxBytes: number | undefined;
-    if (input.max_size !== undefined) {
-      maxBytes = sizeOf(input.max_size);
-      if (maxBytes === undefined) {
-        return { deny: "max_size must be a size such as 500MB or 2GiB" };
-      }
-    }
-    let expiresMs: number | undefined;
-    if (input.expires !== undefined) {
-      expiresMs = spanOf(input.expires);
-      if (expiresMs === undefined) {
-        return { deny: "expires must be such as 30m, 2h or 3d (5m to 7d)" };
-      }
-    }
-    const link = {
-      kind: "upload",
-      label: input.label,
-      ...compact({
-        userId: input.user_id,
-        chatId: input.chat_id,
-        threadId: input.thread_id,
-        text: input.text,
-        maxBytes,
-        expiresMs,
-        returnUrl: input.return_url === true ? true : undefined,
-      }),
-    };
-    const result = await ctl($, ["one-shot-link"], bot, JSON.stringify(link));
-    if (!result.ok || result.oneShotLink === undefined) {
-      return { deny: failure(result) };
-    }
-    const { summary, url } = result.oneShotLink;
-    return { result: url === undefined ? summary : `${summary}\n${url}` };
+    return oneShotLinkTool($, e, input, "upload");
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: making the upload link failed" },
   );
@@ -8176,6 +8206,18 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
     case "guidance":
       receiveGuidance($, bot, event.guidance);
       return;
+    case "secret-received": {
+      $.ui.toast(`teleclaude · ${bot} · a secret came through a secret link`);
+      const prose =
+        `teleclaude: a secret came through your secret link on ${botLabel(bot)} ` +
+        `(${JSON.stringify(event.label)}), from ${event.handedBack === true ? "whoever had the link's URL" : senderLabel(event.user as Sender)}. ` +
+        `It is stored in a 0600 file at ${event.path}${event.replaced === true ? " (it replaced the file there)" : ""}. ` +
+        "Use it by path only (a *-file config key, a script that reads the file); never read, print or copy its contents into this conversation.";
+      const text = present(secretReceivedEvent(bot, event), "agent", prose);
+      meterPrompt(bot, text);
+      void $.prompt.submit({ text });
+      return;
+    }
     case "upload-received": {
       $.ui.toast(`teleclaude · ${bot} · a file came through an upload link: ${event.name}`);
       const prose =
@@ -11810,6 +11852,56 @@ async function stickersTool(
     lines.push(`note: ${note}`);
   }
   return { result: lines.join("\n") };
+}
+
+/** upload_link and secret_link: one ctl one-shot-link request (docs/one-shot-links.md). */
+async function oneShotLinkTool(
+  $: EngineInterface,
+  e: { agentId?: string | undefined },
+  input: Record<string, unknown>,
+  kind: "upload" | "secret",
+): Promise<{ result: string } | { deny: string }> {
+  const bot =
+    typeof input.bot === "string" && input.bot !== ""
+      ? input.bot
+      : (botOfAgent(e.agentId ?? "") ?? lastChat?.bot ?? (await defaultBot($)));
+  if (bot === undefined) {
+    return { deny: "no default bot for this project; name one" };
+  }
+  let maxBytes: number | undefined;
+  if (input.max_size !== undefined) {
+    maxBytes = sizeOf(input.max_size);
+    if (maxBytes === undefined) {
+      return { deny: "max_size must be a size such as 500MB or 2GiB" };
+    }
+  }
+  let expiresMs: number | undefined;
+  if (input.expires !== undefined) {
+    expiresMs = spanOf(input.expires);
+    if (expiresMs === undefined) {
+      return { deny: "expires must be such as 30m, 2h or 3d (5m to 7d)" };
+    }
+  }
+  const link = {
+    kind,
+    label: input.label,
+    ...compact({
+      userId: input.user_id,
+      chatId: input.chat_id,
+      threadId: input.thread_id,
+      text: input.text,
+      maxBytes,
+      expiresMs,
+      target: input.target,
+      returnUrl: input.return_url === true ? true : undefined,
+    }),
+  };
+  const result = await ctl($, ["one-shot-link"], bot, JSON.stringify(link));
+  if (!result.ok || result.oneShotLink === undefined) {
+    return { deny: failure(result) };
+  }
+  const { summary, url } = result.oneShotLink;
+  return { result: url === undefined ? summary : `${summary}\n${url}` };
 }
 
 async function appsTool(

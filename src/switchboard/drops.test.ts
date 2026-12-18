@@ -1,13 +1,25 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../shared/config.js";
 import {
+  type OneShotLinkEvent,
   parseOneShotLinkSpec,
   sanitizeFileName,
-  type UploadReceivedEvent,
+  secretNameFrom,
 } from "../shared/one-shot-links.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import type { LogRecord } from "../shared/telemetry/otlp.js";
@@ -21,14 +33,14 @@ const OWNER = 1001;
 const FRIEND = 2002;
 const PUBLIC = "https://bot.example/tlc";
 
-describe("upload links", () => {
+describe("one-shot links", () => {
   let dir: string;
   let store: MessageStore;
   let server: WebhookServer;
   let base: string;
   let drops: Drops;
   let sent: LinkDelivery[];
-  let told: { identity: string | undefined; event: UploadReceivedEvent }[];
+  let told: { identity: string | undefined; event: OneShotLinkEvent }[];
   let records: LogRecord[];
   let allowed: Set<number>;
   let clock: number;
@@ -36,6 +48,7 @@ describe("upload links", () => {
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-drops-"));
     store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    await mkdir(path.join(dir, "allowed"));
     sent = [];
     told = [];
     records = [];
@@ -44,8 +57,9 @@ describe("upload links", () => {
     drops = new Drops({
       store: store.oneShotLinks,
       publicUrl: PUBLIC,
-      config: { uploadMaxBytes: 1000 },
+      config: { uploadMaxBytes: 1000, secretFolders: [path.join(dir, "allowed")] },
       uploadsDir: path.join(dir, "uploads"),
+      secretsDir: path.join(dir, "secrets"),
       ownerId: OWNER,
       mayUse: async (userId) => allowed.has(userId),
       sendLink: async (link) => {
@@ -232,6 +246,7 @@ describe("upload links", () => {
       store: store.oneShotLinks,
       publicUrl: PUBLIC,
       uploadsDir: path.join(dir, "uploads"),
+      secretsDir: path.join(dir, "secrets"),
       ownerId: OWNER,
       mayUse: async () => true,
       sendLink: async () => {
@@ -270,6 +285,147 @@ describe("upload links", () => {
     expect((await fetch(url)).status).toBe(409);
     store.oneShotLinks.reopenBusy();
     expect((await fetch(url)).status).toBe(200);
+  });
+
+  // Secret links (#450)
+
+  const SECRET = "sk-test-VERY-SECRET-value-42";
+
+  async function mintSecret(extra: Record<string, unknown> = {}): Promise<{
+    url: string;
+    summary: string;
+  }> {
+    const outcome = await drops.mint(
+      parseOneShotLinkSpec({ kind: "secret", label: "OpenAI key", userId: FRIEND, ...extra }),
+      "identity-1",
+    );
+    const url = String(sent.at(-1)?.url).replace(PUBLIC, base);
+    return { url, summary: outcome.summary };
+  }
+
+  function sendSecret(url: string, value: string, headers: Record<string, string> = {}) {
+    return fetch(url, {
+      method: "POST",
+      body: value,
+      headers: { "x-teleclaude": "1", origin: "https://bot.example", "x-kind": "text", ...headers },
+    });
+  }
+
+  it("writes a secret once to a 0600 file, and tells only its path", async () => {
+    const { url, summary } = await mintSecret();
+    expect(sent[0]).toMatchObject({ userId: FRIEND, button: "Enter it privately" });
+    const page = await fetch(url);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('type="password"');
+    expect(html).toContain("OpenAI key");
+
+    const answer = await sendSecret(url, SECRET);
+    expect(answer.status).toBe(200);
+    const answerText = await answer.text();
+    expect(answerText).toBe('{"ok":true}');
+    expect(told).toHaveLength(1);
+    const event = told[0]?.event;
+    expect(event).toMatchObject({ type: "secret-received", label: "OpenAI key" });
+    const file = event?.path as string;
+    expect(path.dirname(file)).toBe(await realpath(path.join(dir, "secrets")));
+    expect(path.basename(file)).toMatch(/^openai-key-[0-9a-f]{8}$/);
+    expect(await readFile(file, "utf8")).toBe(SECRET);
+    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    expect((await stat(path.dirname(file))).mode & 0o777).toBe(0o700);
+    expect((await readdir(path.dirname(file))).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect((await sendSecret(url, "again")).status).toBe(409);
+    expect(await readFile(file, "utf8")).toBe(SECRET);
+
+    // The value is nowhere but the file: not in the logs, the event, the reply, the
+    // message sent, nor the store.
+    const everywhere = [
+      JSON.stringify(records),
+      JSON.stringify(told),
+      JSON.stringify(sent),
+      summary,
+      answerText,
+    ].join("\n");
+    expect(everywhere).not.toContain(SECRET);
+    store.close();
+    const raw = await readFile(path.join(dir, "bot.sqlite"));
+    expect(raw.includes(Buffer.from(SECRET))).toBe(false);
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+  });
+
+  it("writes a secret to a named target, replacing what was there", async () => {
+    const { url } = await mintSecret({ target: "openai.key" });
+    expect((await sendSecret(url, "first")).status).toBe(200);
+    const file = path.join(await realpath(path.join(dir, "secrets")), "openai.key");
+    expect(told[0]?.event.path).toBe(file);
+    const again = await mintSecret({ target: "openai.key" });
+    expect((await sendSecret(again.url, "second")).status).toBe(200);
+    expect(await readFile(file, "utf8")).toBe("second");
+    expect(told[1]?.event).toMatchObject({ replaced: true });
+  });
+
+  it("writes into an allowed folder, and nowhere else", async () => {
+    const allowedDir = path.join(dir, "allowed");
+    const target = path.join(allowedDir, "app.token");
+    const { url } = await mintSecret({ target });
+    expect((await sendSecret(url, "tok")).status).toBe(200);
+    expect(await readFile(target, "utf8")).toBe("tok");
+
+    await expect(mintSecret({ target: path.join(dir, "elsewhere.key") })).rejects.toThrow(
+      /outside the folders/,
+    );
+    await expect(mintSecret({ target: "/etc/../tmp/x" })).rejects.toThrow(/target must be/);
+    await expect(mintSecret({ target: "../x" })).rejects.toThrow(/target must be/);
+    // A link inside the allowed folder that leads out of it.
+    const outside = path.join(dir, "outside");
+    await mkdir(outside);
+    await symlink(outside, path.join(allowedDir, "out"));
+    await expect(mintSecret({ target: path.join(allowedDir, "out", "x") })).rejects.toThrow(
+      /outside the folders/,
+    );
+    // A target that is a link is not written through.
+    await writeFile(path.join(outside, "victim"), "keep");
+    await symlink(path.join(outside, "victim"), path.join(allowedDir, "victim"));
+    await expect(mintSecret({ target: path.join(allowedDir, "victim") })).rejects.toThrow(
+      /isn't a plain file/,
+    );
+    expect(await readFile(path.join(outside, "victim"), "utf8")).toBe("keep");
+  });
+
+  it("checks the target again when the secret comes", async () => {
+    const allowedDir = path.join(dir, "allowed");
+    const { url } = await mintSecret({ target: path.join(allowedDir, "late.key") });
+    await rm(allowedDir, { recursive: true });
+    const answer = await sendSecret(url, SECRET);
+    expect(answer.status).toBe(500);
+    expect(JSON.stringify(records)).not.toContain(SECRET);
+    expect(told).toEqual([]);
+    // The link is still there for another try once the folder is back.
+    await mkdir(allowedDir);
+    expect((await sendSecret(url, SECRET)).status).toBe(200);
+  });
+
+  it("refuses a secret over 64 KiB, an empty one, and one from elsewhere", async () => {
+    const { url } = await mintSecret();
+    expect((await sendSecret(url, "x".repeat(64 * 1024 + 1))).status).toBe(413);
+    expect((await sendSecret(url, "")).status).toBe(411);
+    expect((await sendSecret(url, SECRET, { origin: "https://evil.example" })).status).toBe(403);
+    expect(told).toEqual([]);
+    expect((await sendSecret(url, SECRET)).status).toBe(200);
+  });
+
+  it("validates a secret link's request", () => {
+    expect(() =>
+      parseOneShotLinkSpec({ kind: "secret", label: "x", expiresMs: 2 * 86_400_000 }),
+    ).toThrow(/a day/);
+    expect(() => parseOneShotLinkSpec({ kind: "secret", label: "x", maxBytes: 10 })).toThrow(
+      /max_size/,
+    );
+    expect(() => parseOneShotLinkSpec({ kind: "upload", label: "x", target: "a" })).toThrow(
+      /secret links/,
+    );
+    expect(secretNameFrom("My GitHub token!")).toBe("my-github-token");
+    expect(secretNameFrom("ключ")).toBe("secret");
   });
 });
 
@@ -345,5 +501,11 @@ ${links}`);
     });
     expect(config("").bots.get("alpha_bot")?.apps?.links).toBeUndefined();
     expect(() => config("      links: { upload-max-size: 30GiB }")).toThrow(/at most 20GiB/);
+    expect(
+      config("      links: { secret-folders: [/srv/keys, ~/keys] }").bots.get("alpha_bot")?.apps
+        ?.links?.secretFolders,
+    ).toEqual(["/srv/keys", path.join(homedir(), "keys")]);
+    expect(() => config("      links: { secret-folders: [relative] }")).toThrow(/absolute/);
+    expect(() => config("      links: { secret-folders: [/] }")).toThrow(/root/);
   });
 });

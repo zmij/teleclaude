@@ -2428,3 +2428,63 @@ export function uploadReceivedEvent(bot: string, upload: EnvelopeUploadReceived)
     },
   };
 }
+
+/** A secret that came through a secret link this session asked for: where it is, never what. */
+export interface EnvelopeSecretReceived {
+  label: string;
+  user: { id: number; name?: string; username?: string; access?: string };
+  handedBack?: boolean;
+  chatId?: number;
+  path: string;
+  replaced?: boolean;
+  at: number;
+  held?: boolean;
+}
+
+/**
+ * A person used this session's secret link: the value is in a 0600 file at a
+ * path. The session gets only the path, and should use the secret by path,
+ * never reading it into its context.
+ */
+export function secretReceivedEvent(bot: string, secret: EnvelopeSecretReceived): ModelEvent {
+  return {
+    source: "teleclaude",
+    kind: "secret-received",
+    attributes: {
+      bot,
+      chat: secret.chatId,
+      from: secret.handedBack === true ? undefined : secret.user.id,
+      access: secret.handedBack === true ? "none" : (secret.user.access ?? "none"),
+      replaced: secret.replaced === true,
+      held: secret.held === true,
+    },
+    guidance: [
+      "A secret came through the secret link you asked for (secret_link): it is stored in a 0600 " +
+        "file at the payload's path. You get only the path, by design: never read, print, cat, " +
+        "echo or copy its contents into this conversation, a message, a log or a commit. Use it by " +
+        "path: a config key that takes a file (such as *-file), or a script or command that reads " +
+        "the file itself.",
+      secret.handedBack === true
+        ? "You were given the link's URL rather than having it sent to a person, so whoever had " +
+          "the URL may have used it: who sent it is not known."
+        : WHO_DECIDES,
+      secret.replaced === true ? "It replaced a file that was at that path." : "",
+      secret.held === true ? "It waited while this session was away." : "",
+      "The page told the person it arrived; tell them in Telegram if the work calls for it, " +
+        "without repeating anything of the secret.",
+    ],
+    payload: {
+      label: secret.label,
+      sender:
+        secret.handedBack === true
+          ? undefined
+          : dropUndefined({
+              id: secret.user.id,
+              name: secret.user.name,
+              username: secret.user.username,
+            }),
+      path: secret.path,
+      at: new Date(secret.at).toISOString(),
+    },
+  };
+}

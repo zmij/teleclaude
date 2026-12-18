@@ -4388,7 +4388,7 @@ const APPS_KEYS = [
   "permanent",
   "links",
 ];
-const LINKS_KEYS = ["upload-max-size", "keep-uploads"];
+const LINKS_KEYS = ["upload-max-size", "keep-uploads", "secret-folders"];
 
 /** `apps.links:`: the one-shot upload (and secret) links' settings (docs/one-shot-links.md). */
 function parseLinksConfig(value: unknown, where: string): OneShotLinksConfig {
@@ -4407,6 +4407,19 @@ function parseLinksConfig(value: unknown, where: string): OneShotLinksConfig {
   }
   if (map["keep-uploads"] !== undefined) {
     config.keepUploadsMs = parseDuration(map["keep-uploads"], `${where}.keep-uploads`);
+  }
+  const folders = map["secret-folders"];
+  if (folders !== undefined && folders !== null) {
+    if (!Array.isArray(folders)) {
+      throw new ConfigError(`${where}.secret-folders must be a list of folders`);
+    }
+    config.secretFolders = folders.map((entry, index) => {
+      const resolved = resolvePath(entry, `${where}.secret-folders[${index}]`, undefined);
+      if (resolved === "/") {
+        throw new ConfigError(`${where}.secret-folders[${index}] can't be the root folder`);
+      }
+      return resolved;
+    });
   }
   return config;
 }
