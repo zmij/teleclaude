@@ -766,6 +766,29 @@ the App's entry in `apps`.
 GitHub extension off (its watches, webhooks and routes), shown there too; the bot still runs. The
 watch and webhook keys (`watch.github`, `webhooks.github`) stay where they are.
 
+### Knowledge
+
+The knowledge extension keeps what the bot's conversations are about, as concerns, for sessions to
+find ([Knowledge](knowledge.md)). Off unless its section is there:
+
+```yaml
+telegram:
+  my_bot:
+    extensions:
+      knowledge: # optional: live knowledge of what conversations are about (concerns); true for the defaults
+        model: haiku # optional: the extractor's small model; default haiku
+        debounce: 1m # optional: a conversation is extracted once quiet this long (90s, 2m, 1h); default 1m
+        idle-after: 7d # optional: an until-closed concern ends when its conversation is idle this long; default 7d
+        projects: # optional: default is one project, default, for the whole bot
+          default: # every chat no other project names; takes no chats
+            collect: [addressed, watch, agent] # optional: any of all, addressed, watch, agent; default [addressed, watch, agent]
+            max-kinds: 16 # optional: the vocabulary's cap (1-64); nothing is proposed past it; default 16
+            kinds: # the vocabulary: none built in; adopted proposals are written here
+              decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d
+          family:
+            chats: [-1001234567890] # required for any project but default: the chats it holds (a chat in one project only)
+```
+
 ## Inline mode
 
 ```yaml

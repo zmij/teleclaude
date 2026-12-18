@@ -148,6 +148,10 @@ export function triggerOf(event: RoutedEvent, people: PeopleLookup): TriggerStar
         trigger: { kind: "app", id: cut(event.app.id), ...personUser(event.user?.id) },
       };
     case "command-request":
+      if (event.side === true) {
+        // An extension's side task: put down to the extension, never to what the session works on.
+        return { trigger: { kind: "command", id: cut(event.command) }, side: "extension" };
+      }
       return {
         trigger: {
           kind: "command",

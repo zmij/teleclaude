@@ -553,6 +553,49 @@ describe("ExtensionHost: the channel to runner parts and the helpers", () => {
     await expect(sdk?.helpers.ask({ task: "t", timeoutMs: 120_000 })).rejects.toThrow(/timeoutMs/);
     await extensions.stop();
   });
+
+  it("tells only the extensions that observe what the bot sees, a throw going no further", async () => {
+    const events = new Logger({ level: "warn", sinks: [] });
+    const router = new EventRouter({
+      store: store.watch,
+      events,
+      toSession: () => true,
+      post: async () => {},
+    });
+    const seen: string[] = [];
+    const definitions: Record<string, ExtensionDefinition> = {
+      quiet: { name: "quiet", activate: () => {} },
+      noting: {
+        name: "noting",
+        activate: (sdk) => {
+          sdk.observe.on(() => {
+            throw new Error("broken");
+          });
+          sdk.observe.on((event) => seen.push(event.type));
+        },
+      },
+    };
+    const host = (names: Record<string, unknown>) =>
+      new ExtensionHost({
+        bot: { name: "alpha_bot", ownerId: 1001, fileKey: "alpha_bot" },
+        sections: parseExtensionSections(names, "telegram.alpha_bot.extensions"),
+        load: async (name) => definitions[name],
+        events,
+        dataDir: dir,
+        router,
+        telegram: { send: async () => [1] },
+      });
+    const quiet = host({ quiet: {} });
+    await quiet.start();
+    expect(quiet.observed).toBe(false);
+    const noting = host({ quiet: {}, noting: {} });
+    await noting.start();
+    expect(noting.observed).toBe(true);
+    noting.observe({ type: "topic-closed", chatId: -1, threadId: 2, at: 3 });
+    expect(seen).toEqual(["topic-closed"]);
+    await quiet.stop();
+    await noting.stop();
+  });
 });
 
 describe("extension app route types", () => {

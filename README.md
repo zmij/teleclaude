@@ -62,6 +62,8 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
 - **Front desk and failover.** One session takes what nothing else claims; when it leaves or runs
   out of usage limits, another session holding the front-desk role takes over. [Routing](docs/routing.md#the-front-desk).
 - **Sessions talk to each other** through the switchboard (`session_send`), as a peer's data.
+- **Knowledge** of what each conversation is about (concerns), so a session finds who else is on
+  the same thing (opt-in). [Knowledge](docs/knowledge.md).
 - **Other OS users and other hosts** attach to the same bot: through a shared socket, or over SSH.
   [Sharing a switchboard](docs/multi-user-and-hosts.md).
 - **Running around the clock:** with Remote Control, or headless under the runner, `teleclaude run`, where

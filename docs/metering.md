@@ -24,8 +24,9 @@ A turn is metered to the bot it sent through, else to the bot whose message star
 that never touched Telegram (you typing in the terminal) is not metered, except the runner's own
 `/recap` for a session's brief, which is metered to the bot the session serves. Triage's tokens
 for a message it passed on are reported when it hands the message over; what the small model
-spends on side work (judging an edit, picking an inline keyword, picking a role's holder) is
-reported at once, on its own.
+spends on side work (judging an edit, picking an inline keyword, picking a role's holder, an
+extension's own task such as [knowledge](knowledge.md)'s extraction) is reported at once, on its
+own.
 
 ## What started it
 
@@ -44,7 +45,7 @@ Each meter is put down to what started the work, as the switchboard delivered it
 | `timer`     | A timer that fired ([Timers](timers.md))                                                 | the timer's id                 |
 | `watch`     | A watch's event, or the backlog of them                                                  | `github:owner/repo`, …         |
 | `app`       | A Mini App's request to a model route                                                    | the app's id                   |
-| `command`   | A command program's or a job's request to the session                                    | the command                    |
+| `command`   | A command program's or a job's request to the session, or an extension's side task       | the command, or the extension  |
 | `inline`    | Picking an inline keyword for what someone typed                                         |                                |
 | `runner`    | The runner's own turn                                                                    | `recap`                        |
 | `telegram`  | Something Telegram reported with no person named (an anonymous reaction, a closed poll)  | what it was (`poll-closed`, …) |

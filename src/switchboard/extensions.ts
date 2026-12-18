@@ -28,6 +28,7 @@ import {
   type FormHandle,
   type HelperAnswer,
   type HelperAsk,
+  type ObservedEvent,
   type ReloadOutcome,
   type Restarted,
   type RoleView,
@@ -350,6 +351,8 @@ interface Loaded {
   /** What apps' `method` routes may call (`sdk.apps.methods`). */
   appMethods: Map<string, AppMethodHandler>;
   listeners: Map<string, ((data: unknown, from: RunnerPeer) => void)[]>;
+  /** What it is told of what the bot sees (`sdk.observe`). */
+  observers: ((event: ObservedEvent) => void)[];
   /** Its section as written, and as its parser returned it (both the latest after a reload). */
   section?: ExtensionSection;
   config?: unknown;
@@ -401,6 +404,7 @@ export class ExtensionHost {
       methods: new Map(),
       appMethods: new Map(),
       listeners: new Map(),
+      observers: [],
     };
     this.#loaded.set(section.name, loaded);
     try {
@@ -437,6 +441,7 @@ export class ExtensionHost {
       loaded.methods.clear();
       loaded.appMethods.clear();
       loaded.listeners.clear();
+      loaded.observers.length = 0;
       delete loaded.onPress;
       delete loaded.status;
       delete loaded.onRestarted;
@@ -803,6 +808,11 @@ export class ExtensionHost {
           deps.runners?.()?.emit(name, event, data, to);
         },
       },
+      observe: {
+        on: (handler) => {
+          loaded.observers.push(handler);
+        },
+      },
       helpers: {
         ask: async (request) => {
           if (deps.ask === undefined) {
@@ -819,6 +829,43 @@ export class ExtensionHost {
         },
       },
     };
+  }
+
+  /** Whether any extension observes what the bot sees (else nothing is built for it). */
+  get observed(): boolean {
+    for (const loaded of this.#loaded.values()) {
+      if (loaded.error === undefined && loaded.observers.length > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Tells the extensions that observe what the bot sees (`sdk.observe`) of an
+   * event; a handler's throw is logged and goes no further.
+   */
+  observe(event: ObservedEvent): void {
+    for (const loaded of this.#loaded.values()) {
+      if (loaded.error !== undefined) {
+        continue;
+      }
+      for (const handler of loaded.observers) {
+        try {
+          handler(event);
+        } catch (error) {
+          this.#deps.events.warn(
+            "extension.observe_failed",
+            "an extension failed to note an event",
+            {
+              extension: loaded.name,
+              event: event.type,
+              error: (error as Error).message,
+            },
+          );
+        }
+      }
+    }
   }
 
   /**

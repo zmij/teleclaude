@@ -1,7 +1,7 @@
 # Knowledge: concerns and their discovery: design
 
-Status: proposed. Nothing is built. The decisions marked as the owner's are binding; the rest is a
-proposal to be tested by dogfooding. Builds on [Extensions](extensions.md), [Watches](../watch.md),
+Status: step 1 built ([Steps](#steps); how to use it: [Knowledge](../knowledge.md)). The decisions
+marked as the owner's are binding; the rest is a proposal to be tested by dogfooding. Builds on [Extensions](extensions.md), [Watches](../watch.md),
 [Tags](../tags.md), [Roles](roles.md) and [Multi-session](multi-session.md). The words **bot
 config**, **switchboard**, **runner** and the others are used as defined in the
 [glossary](../glossary.md).
@@ -48,8 +48,25 @@ interface Reference {
 ```
 
 The same shape is used to publish a concern and to query for one. Identity, ownership,
-visibility, lifetime, revisions, supersession and timestamps belong to the
+visibility, lifetime, revisions, supersession, timestamps and parties belong to the
 [registry](#the-registry), not to the concern.
+
+**Parties** (the owner's addition): who is involved in a concern, people and agents alike.
+
+```typescript
+interface Party {
+  kind: "person" | "session" | "role"; // open: other kinds may follow
+  id: string; // a Telegram user id, a session's identity, a role's name
+  name?: string;
+}
+```
+
+They come from what the switchboard delivers, never from what the model or a session claims: the
+senders of the messages a concern was extracted from, the sessions on the conversation, the
+session that published it, and the sender and recipients of a `session_send` that carried it. A
+session may add parties when it publishes a concern; those are kept as **claimed**, not observed.
+Parties stay inside their project, like everything else; people are shown by their names, and
+their ids only to the owner.
 
 **Text.** One concern per text, searchable on its own: "Cancellation propagation across nested
 pipeline executions", not "Cancellation", "Working on #952" or two unrelated things joined.
@@ -155,11 +172,16 @@ The extension's own tables in the bot's store (its [storage](extensions.md#stora
 bot, partitioned by project. A record holds:
 
 - the concern;
+- its parties, each observed or claimed;
 - its project, and the conversation and session it came from (or the session that published it);
 - when it was first and last seen, and the messages it came from;
 - its lifetime and state: live, superseded (by which), ended (why).
 
 The text goes into an SQLite FTS5 index (`node:sqlite` has it).
+
+As built, the registry is a database of the extension's own (`knowledge.sqlite`, through the SDK's
+`dataPath`), not tables in the bot's store: an extension never touches the store or its schema
+([Storage](extensions.md#storage)), and its key/value storage can't carry an index.
 
 ## Discovery
 
@@ -168,7 +190,9 @@ A query is a concern, or several. **Matching** combines:
 - **references:** exact or hierarchical, weighted by their kind;
 - **text:** FTS5 ranking;
 - **kind:** the same or a compatible kind ranks higher, never excludes: a question may match a
-  decision, a risk another session's intent.
+  decision, a risk another session's intent;
+- **parties:** a shared party is a weak signal, weaker than a shared reference. A query may also
+  name a party, to find what a person or a session is involved in.
 
 A small model may re-rank the top candidates when asked. The result is a list of matches, each with
 its **evidence** (the shared references, the matching words, the kinds) and where it lives (the
@@ -183,7 +207,8 @@ reaching the other session is `session_send`, as now.
   is no better than the session's own knowledge.
 - **Related concerns on delivery** (later, if dogfooding shows it helps): a message delivered to a
   session can name the conversations elsewhere that share its concerns.
-- **`/concerns`** in Telegram, for the owner: the project's live concerns, by kind.
+- **`/concerns`** in Telegram, for the owner: the project's live concerns, by kind, with their
+  parties; it may filter by a party.
 
 ## Where this leads
 
@@ -215,9 +240,23 @@ extensions:
 
 ## Steps
 
-1. **The registry and discovery.** The generic core, the extension's tables, the extractor with
+1. **The registry and discovery** (built). The generic core, the extension's tables, the extractor with
    `addressed`, `watch` and `agent` collection, `concern_find`, `concern_publish`, `/concerns`,
-   vocabulary proposals with the owner's approval.
+   vocabulary proposals with the owner's approval. As built:
+   - the generic core is `extensions/knowledge/core/` (the model, references, matching and the
+     registry), with no import from the rest of teleclaude;
+   - `all` collection is built too; `explicit` is not (it needs the switchboard to say what was
+     handed over with a command);
+   - a conversation is a chat's topic or thread, or the messages between sessions; reply chains
+     within a topic wait for step 4;
+   - lifetimes: an age, until superseded, until closed (a topic closing, or idle past
+     `idle-after`) and judged; "until a state" waits for external sources (step 3);
+   - the extensions' SDK gained `observe` (what the bot sees: messages, the bot's own, deliveries,
+     messages between sessions, topics closing) and side tasks for the helper (`helpers.ask` with
+     `side`), metered to the extension;
+   - values chosen here, to be confirmed: `debounce` 1 minute, `idle-after` 7 days, 30 messages
+     a batch, 10 additions and 2 proposals per batch, ended concerns forgotten after 90 days, no
+     access for sandbox sessions.
 2. **Dogfooding** on teleclaude's own bot: its sessions work on several things at once, in
    different repositories and words. Record the misses (related concerns not found) and the noise
    (unrelated ones found), and refine the kinds, the text's granularity and the reference rules.
@@ -231,7 +270,7 @@ extensions:
 ## Open questions
 
 - The `max-kinds` default: 16 is the top of the owner's range; dogfooding may show it lower.
-- The extractor's debounce and batch size, and what it is given of the conversation beyond the
-  new messages.
+- The extractor's debounce and batch size (built: 1 minute and 30 messages), and what it is given
+  of the conversation beyond the new messages (built: its live concerns only).
 - The canonical form of a symbol reference.
 - Whether `all` collection is worth its cost on a busy bot, or should need a per-chat opt-in.

@@ -298,6 +298,12 @@ export interface CommandRequestEvent {
   wait: boolean;
   /** When an answer is refused (ms since epoch). */
   deadline: number;
+  /**
+   * An extension's side work (`helpers.ask` with `side`): triage answers it
+   * or nobody does, it starts no work of the session's, and its tokens are
+   * metered on their own (work `extension`).
+   */
+  side?: true;
 }
 
 /**

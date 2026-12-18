@@ -91,8 +91,10 @@ export function workStartOf(
     case "widget-query":
       return { start: sender(event.user) };
     case "app-request":
-    case "command-request":
       return { start: person(event.user) };
+    case "command-request":
+      // An extension's side task changes nothing of what the session works on.
+      return event.side === true ? undefined : { start: person(event.user) };
     case "welcome-request":
       return { start: person(event.joiner) };
     case "guard-request":

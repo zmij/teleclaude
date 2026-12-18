@@ -416,6 +416,9 @@ waits for the owner's Allow or Deny and a timeout denies it.
 - A multicast can carry a **deadline**: `session_send` `deadline` (`90s`, `5m`, `1h`; at most
   `24h`). Its recipients see it as `answer_by` with what is left of it; answer before it. A
   multicast to a role that collects gets five minutes unless you give one.
+- On a bot with the knowledge extension, `session_send` takes `concerns`: what the message is
+  about (kinds from the project's vocabulary), taken as given; the recipients don't see them. The
+  `teleclaude:extensions` skill says how to find and publish concerns.
 - Files go with a message: `session_send` with `files` (absolute paths, 1 to 10, at most 50 MB
   each). The switchboard copies them when it sends, so you may change or delete yours afterwards; a
   folder is refused (tar it and send the archive). The recipient's message lists each file with a
