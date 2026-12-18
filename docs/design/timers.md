@@ -1,6 +1,6 @@
 # Timers
 
-Status: step 1 built (session timers). The guide is [Timers](../timers.md).
+Status: steps 1 (session timers) and 2 (action timers) built. The guide is [Timers](../timers.md).
 
 ## Why
 
@@ -104,6 +104,24 @@ Checked when the timer is set and again when it fires, with the setter's rights 
 - **Fire:** a role that is no longer defined, a sandbox profile that is gone or no longer talks
   to the target: the route is refused, and the event goes to the setter instead, saying why
   (`refused`). The setter's sandbox profile and creator are recorded with the timer for this.
+
+## Action timers (step 2)
+
+`do` in a timer to set (`TimerDo`, `src/shared/timers.ts`): `close-poll` (`pollId`), `send`
+(`text`, `chatId`, `threadId`, `silent`; plain text, at most 4096 characters) or `unpin`
+(`messageId`, `chatId`). An action timer takes no route.
+
+- **Set:** the server (`#timerDo`) fills in the chat (the owner's, unless the plugin gave the
+  latest chat; a sandbox's policy fills in its default first), and checks it: `canSendTo` for a
+  chat; for a poll, that it exists and is open; for `unpin`, that this switchboard can. A sandbox's
+  request passes `sandboxTimerDo` (`sandbox-policy.ts`): its chats only (`postable`), its own polls
+  only (`madePoll`).
+- **Fire:** `#doTimer` checks again with the setter's rights then (`canSendTo`, and for a sandbox
+  `sandboxTimerDo` with its profile and creator as configured now, its polls by the store's
+  `madeBy`), then does it: `polls.close`, `messenger.send` (as the switchboard, the message noted
+  as made by the setter's identity so replies route to it), or the `unpinMessage` option
+  (`unpinChatMessage`, and the store forgets the pin). Done, nothing is delivered; refused or
+  failed, the setter gets the `timer` event with `do` and `failed`.
 
 ## Limits
 

@@ -11,6 +11,7 @@ import type { Logger } from "../shared/telemetry/logger.js";
 import {
   parseAt,
   parseDelay,
+  type TimerDo,
   TimerError,
   type TimerSetSpec,
   type TimerView,
@@ -67,6 +68,7 @@ export function timerView(timer: TimerRecord): TimerView {
       spec.when.timezone !== undefined && { timezone: spec.when.timezone }),
     route: routeWords(spec.route),
     ...(timer.firedAt !== undefined && { firedAt: timer.firedAt }),
+    ...(spec.do !== undefined && { do: spec.do }),
   };
 }
 
@@ -87,12 +89,14 @@ export class Timers {
   /**
    * Sets a timer for `setter`; a timer of its with the same name is
    * replaced. `route`: where its event goes, already resolved and allowed
-   * (unset: the setter). Throws a TimerError when its time can't be read.
+   * (unset: the setter); `action`: an action timer's action, its chat filled
+   * in and allowed. Throws a TimerError when its time can't be read.
    */
   set(
     setter: TimerSetter,
     spec: TimerSetSpec,
     route?: TimerRoute,
+    action?: TimerDo,
   ): { timer: TimerRecord; replaced?: TimerRecord } {
     const now = this.#now();
     let when: TimerRecord["spec"]["when"];
@@ -130,6 +134,7 @@ export class Timers {
         when,
         ...(spec.note !== undefined && { note: spec.note }),
         ...(route !== undefined && { route }),
+        ...(action !== undefined && { do: action }),
       },
     };
     const replaced = this.#deps.store.put(timer);
@@ -140,6 +145,7 @@ export class Timers {
       due: iso(due),
       ...("cron" in when && { cron: when.cron }),
       route: routeWords(route),
+      ...(action !== undefined && { action: action.kind }),
       ...(replaced !== undefined && { replaced: replaced.id }),
     });
     this.#deps.changed?.();

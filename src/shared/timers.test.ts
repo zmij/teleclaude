@@ -4,6 +4,7 @@ import {
   parseAt,
   parseDelay,
   parseTimerAction,
+  parseTimerDo,
   parseTimerRoute,
   parseTimerSetSpec,
   routeAsSendTarget,
@@ -152,5 +153,50 @@ describe("a timer's line", () => {
     ).toBe(
       'tm-0123456789: every "30 20 * * *" Europe/Paris, next 2026-12-24T19:30:00Z, for role coder, set by poc',
     );
+  });
+});
+
+describe("action timers' actions", () => {
+  it("reads close-poll, send and unpin", () => {
+    expect(parseTimerDo({ kind: "close_poll", pollId: "p1" })).toEqual({
+      kind: "close-poll",
+      pollId: "p1",
+    });
+    expect(
+      parseTimerDo({ kind: "send", text: "hi", chatId: -100, threadId: 4, silent: true }),
+    ).toEqual({ kind: "send", text: "hi", chatId: -100, threadId: 4, silent: true });
+    expect(parseTimerDo({ kind: "unpin", messageId: 7 })).toEqual({ kind: "unpin", messageId: 7 });
+  });
+
+  it("refuses what it can't do, or fields of another kind", () => {
+    expect(() => parseTimerDo({ kind: "delete", messageId: 7 })).toThrow(
+      "close-poll, send or unpin",
+    );
+    expect(() => parseTimerDo({ kind: "send", text: " " })).toThrow("text");
+    expect(() => parseTimerDo({ kind: "send", text: "x".repeat(4097) })).toThrow(TimerError);
+    expect(() => parseTimerDo({ kind: "unpin" })).toThrow("messageId");
+    expect(() => parseTimerDo({ kind: "unpin", messageId: 7, text: "x" })).toThrow(
+      'no field "text"',
+    );
+    expect(() => parseTimerDo({ kind: "close-poll" })).toThrow("pollId");
+  });
+
+  it("takes no route: the switchboard does it itself", () => {
+    expect(() =>
+      parseTimerSetSpec({ in: "5m", route: "poc", do: { kind: "unpin", messageId: 1 } }),
+    ).toThrow("no route");
+  });
+
+  it("is listed with what it does", () => {
+    expect(
+      describeTimer({
+        id: "tm-0123456789",
+        setBy: { kind: "session", identity: "id", name: "poc" },
+        setAt: 0,
+        next: Date.UTC(2026, 11, 24, 19, 30),
+        route: "this session",
+        do: { kind: "unpin", messageId: 7, chatId: -100 },
+      }),
+    ).toBe("tm-0123456789: at 2026-12-24T19:30:00Z, then unpin message 7 in chat -100");
   });
 });

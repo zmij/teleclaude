@@ -1883,6 +1883,9 @@ export interface EnvelopeTimer {
   recurring?: { cron: string; timezone?: string; next?: number };
   held?: boolean;
   refused?: string;
+  /** An action timer whose action was not done: the action, and why. */
+  do?: Record<string, unknown> & { kind: string };
+  failed?: string;
   /** The role it was routed to, which this session works as. */
   asRole?: string;
 }
@@ -1907,6 +1910,7 @@ export function timerEvent(bot: string, timer: EnvelopeTimer, self?: string): Mo
       held: timer.held === true,
       recurring: timer.recurring !== undefined,
       refused: timer.refused !== undefined,
+      failed: timer.failed !== undefined,
     },
     guidance: [
       own
@@ -1925,6 +1929,11 @@ export function timerEvent(bot: string, timer: EnvelopeTimer, self?: string): Mo
         ? "It recurs on its schedule (payload recurring: the next time) until it is cancelled " +
           "with the timer tool (action cancel, its id or name)."
         : "It fired once and is gone.",
+      timer.failed !== undefined
+        ? "It was an action timer: the switchboard was to do its action (payload do) itself, and " +
+          "did not (payload failed: why, refused with the setter's rights now or failed). Nothing " +
+          "was done. Decide whether it still needs doing, and tell the owner if it matters."
+        : "",
       timer.refused !== undefined
         ? "It was routed elsewhere, but that route is refused now (payload refused: why), so it " +
           "came back to the session that set it."
@@ -1949,6 +1958,8 @@ export function timerEvent(bot: string, timer: EnvelopeTimer, self?: string): Mo
               next: timer.recurring.next === undefined ? undefined : iso(timer.recurring.next),
             }),
       refused: timer.refused,
+      do: timer.do,
+      failed: timer.failed,
     }),
   };
 }

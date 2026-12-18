@@ -6425,6 +6425,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     ...(bot.setupMode && { setupMode: setupModeReason(bot.name) }),
     sessions: store.sessions,
     ...(!bot.setupMode && { timers }),
+    // An action timer's unpin (docs/timers.md#action-timers).
+    unpinMessage: async (chatId: number, messageId: number) => {
+      await telegram.callApi("unpinChatMessage", { chat_id: chatId, message_id: messageId });
+      store.markUnpinned(chatId, messageId);
+    },
     statusExtras,
     health,
     messenger: {
