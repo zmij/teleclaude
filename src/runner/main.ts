@@ -109,6 +109,7 @@ import { descendants, killTool, matchTool, systemProcessTable } from "./processe
 import {
   codexEnv,
   codexModels,
+  muteErrorLogs,
   type ProxyDeps,
   proxy,
   proxyHealth,
@@ -1078,6 +1079,20 @@ async function runRunner(run: RunArgs): Promise<number> {
       `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`,
     );
     const deps = proxyDeps();
+    // The proxy's error logs hold whole conversations: none, for installs older than that too.
+    const paths = proxyPaths(deps.home);
+    void readProxySettings(deps, paths)
+      .then(async (settings) => {
+        if (settings !== undefined) {
+          const removed = await muteErrorLogs(deps, paths);
+          if (removed > 0) {
+            log(`removed ${removed} error logs of the Codex proxy (they held whole requests)`);
+          }
+        }
+      })
+      .catch((error: unknown) =>
+        log(`stopping the Codex proxy's error logs failed: ${(error as Error).message}`),
+      );
     codex = new CodexSignIn({
       health: () => proxyHealth(deps, proxyPaths(deps.home)),
       signIn: (onCode) => signInCodex(deps, { onCode }, controller.signal),

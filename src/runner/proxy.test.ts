@@ -5,9 +5,11 @@ import {
   CODEX_DEFAULTS,
   codexEnv,
   codexModels,
+  errorLogsDir,
   installProxy,
   isCodexSignIn,
   loginOnTerminal,
+  muteErrorLogs,
   PINNED_RELEASE,
   type ProxyDeps,
   type ProxyHealth,
@@ -149,8 +151,27 @@ describe("the proxy's files", () => {
     expect(text).toContain(`- "${KEY}"`);
     expect(text).toContain("allow-remote: false");
     expect(text).toContain("disable-control-panel: true");
+    // A remembered quota refusal never refuses by itself: upstream says.
+    expect(text).toMatch(/^disable-cooling: true$/m);
     expect(text).toContain("request-log: false");
     expect(text).toContain('auth-dir: "/home/alice/a b/auth"');
+  });
+
+  it("removes the proxy's error logs and leaves their folder read-only", async () => {
+    const t = fakeProxySystem("linux");
+    const modes: [string, number][] = [];
+    t.deps.chmod = async (file, mode) => {
+      modes.push([file, mode]);
+    };
+    const logs = errorLogsDir(t.paths);
+    t.files.set(`${logs}/error-v1-messages-2026-12-18T181211-a60e9213.log`, "the conversation");
+    t.files.set(`${logs}/notes.txt`, "kept");
+    expect(await muteErrorLogs(t.deps, t.paths)).toBe(1);
+    expect([...t.files.keys()].filter((file) => file.startsWith(logs))).toEqual([
+      `${logs}/notes.txt`,
+    ]);
+    expect(t.privateFiles.has(logs)).toBe(true);
+    expect(modes).toEqual([[logs, 0o500]]);
   });
 
   it("reads proxy.json, and refuses a broken one", () => {
@@ -222,7 +243,7 @@ describe("teleclaude proxy install", () => {
     expect(system.ran[0]).toBe("/opt/homebrew/bin/brew install cliproxyapi");
     const { paths } = system;
     expect(system.privateFiles).toEqual(
-      new Set([paths.dir, paths.auth, paths.config, paths.settings]),
+      new Set([paths.dir, paths.auth, errorLogsDir(paths), paths.config, paths.settings]),
     );
     expect(JSON.parse(system.files.get(paths.settings) ?? "")).toEqual({
       binary: "/opt/homebrew/bin/cliproxyapi",
