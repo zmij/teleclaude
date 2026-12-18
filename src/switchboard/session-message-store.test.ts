@@ -200,7 +200,7 @@ describe("the messages between sessions", () => {
       1,
     );
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 65 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 66 });
     check.close();
   });
 

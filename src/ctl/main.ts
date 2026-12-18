@@ -76,8 +76,9 @@
 //       (the request as JSON on stdin: {"text","button","quantity","bots","premium","name","username"};
 //       a private chat only; the picked users come back as a users-shared event)
 //   node ctl.mjs one-shot-link --session <id> [--bot <name>]
-//       (the link as JSON on stdin: {"kind":"upload","label","userId","chatId","threadId","text",
-//       "maxBytes","expiresMs","returnUrl"}; its use comes back as an upload-received event)
+//       (the link as JSON on stdin: {"kind":"upload"|"secret","label","userId","chatId","threadId",
+//       "text","maxBytes","expiresMs","returnUrl","target"}; its use comes back as an
+//       upload-received or secret-received event, which never holds a secret's value)
 //   node ctl.mjs timer --session <id> [--bot <name>] --action=set|list|cancel
 //       (set: the timer as JSON on stdin: {"at"|"in"|"cron","timezone","name","note","route"};
 //       list: --all for every timer (the owner's sessions); cancel: --timer=<id> or --timer-name=<name>)

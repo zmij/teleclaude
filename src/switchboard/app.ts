@@ -128,7 +128,7 @@ import {
 import { ConfigReloader, sameValue } from "./config-reload.js";
 import { type Dialog, type DialogKey, Dialogs, dialogView } from "./dialogs.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
-import { Drops } from "./drops.js";
+import { Drops, type LinkSent } from "./drops.js";
 import { EditRelay } from "./edits.js";
 import { EventRouter } from "./event-router.js";
 import {
@@ -170,6 +170,7 @@ import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
 import { noticeSilent } from "./notices.js";
+import type { LinkPlace } from "./one-shot-links.js";
 import { OwnerRequests } from "./owner-requests.js";
 import { OwnerTopic } from "./owner-topic.js";
 import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
@@ -689,6 +690,8 @@ export interface SwitchboardDeps {
   appsDir?: string;
   /** Where files that come through upload links land (default: the data dir's uploads/<bot>). */
   uploadsDir?: string;
+  /** Where secrets that come through secret links are written (default: the data dir's secrets/<bot>). */
+  secretsDir?: string;
   /** Where code commands keep their files (tests use a temp dir; default the data dir's commands/<bot>). */
   commandsDir?: string;
   /** Where files handed between sessions are kept (tests use a temp dir; default the data dir's hand-offs/<bot>). */
@@ -5229,8 +5232,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    * chat, or ephemerally in a group, never publicly (a group that can't take
    * an ephemeral message gets nothing; the link goes to the private chat).
    * The button is sent as is, not stored: the link never reaches history.
+   * Says where it went, and which message carries the button.
    */
-  const sendAppLink = async (link: LinkDelivery): Promise<string> => {
+  const deliverLink = async (link: LinkDelivery): Promise<LinkSent> => {
     const replyMarkup: InlineKeyboard = {
       inline_keyboard: [[{ text: link.button, url: link.url }]],
     };
@@ -5253,7 +5257,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           by: "switchboard",
           ephemeralTo: link.userId,
         });
-        return "ephemerally in the group";
+        const last = messageIds.at(-1);
+        return {
+          where: "ephemerally in the group",
+          ...(last !== undefined && {
+            place: { chatId: link.chatId, ephemeralId: last, receiverId: link.userId },
+          }),
+        };
       }
     }
     const threadId = await dmThreads.resolve(link.userId, undefined);
@@ -5274,9 +5284,41 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       replyMarkup: privateMarkup,
     });
     recordSent({ chatId: link.userId, threadId, messageIds, text, by: "switchboard" });
-    return link.chatId !== undefined && link.chatId < 0
-      ? "in their private chat: the group can't take an ephemeral message now"
-      : "in their private chat";
+    const last = messageIds.at(-1);
+    return {
+      where:
+        link.chatId !== undefined && link.chatId < 0
+          ? "in their private chat: the group can't take an ephemeral message now"
+          : "in their private chat",
+      ...(last !== undefined && { place: { chatId: link.userId, messageId: last } }),
+    };
+  };
+  const sendAppLink = async (link: LinkDelivery): Promise<string> =>
+    (await deliverLink(link)).where;
+  /**
+   * A one-shot link was used: its message says so and loses its button
+   * (the button is the message's last part, where Telegram puts it).
+   */
+  const markLinkUsed = async (place: LinkPlace, text: string): Promise<void> => {
+    const ephemeral = "ephemeralId" in place;
+    const own = store.ownMessage(
+      place.chatId,
+      ephemeral ? { ephemeralId: place.ephemeralId } : { messageId: place.messageId },
+    );
+    if (own?.deleted === true) {
+      return;
+    }
+    await telegram.callApi(ephemeral ? "editEphemeralMessageText" : "editMessageText", {
+      chat_id: place.chatId,
+      ...(ephemeral
+        ? { receiver_user_id: place.receiverId, ephemeral_message_id: place.ephemeralId }
+        : { message_id: place.messageId }),
+      text,
+      reply_markup: { inline_keyboard: [] },
+    });
+    if (own !== undefined) {
+      store.recordEdit(own, text, "switchboard");
+    }
   };
   if (bot.apps !== undefined && bot.webhooks !== undefined) {
     // The Mini App signing key, derived once from the token; never logged.
@@ -5379,6 +5421,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           publicUrl: bot.apps.publicUrl,
           ...(bot.apps.links !== undefined && { config: bot.apps.links }),
           uploadsDir: deps.uploadsDir ?? path.join(dataDir(), "uploads", bot.fileKey),
+          secretsDir: deps.secretsDir ?? path.join(dataDir(), "secrets", bot.fileKey),
           ownerId: bot.ownerId,
           // As an app whose access lists only this person would decide.
           mayUse: async (userId) =>
@@ -5386,7 +5429,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
               { users: [userId], dm: false, group: false, chats: [] },
               userId,
             )) !== undefined,
-          sendLink: sendAppLink,
+          sendLink: deliverLink,
+          markUsed: markLinkUsed,
           sender: (userId) => {
             const known = (apps as AppsService).nameOf(userId);
             return {

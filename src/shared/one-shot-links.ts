@@ -16,6 +16,8 @@ export interface OneShotLinksConfig {
   uploadMaxBytes?: number;
   /** How long uploaded files are kept before they are deleted (`keep-uploads`). */
   keepUploadsMs?: number;
+  /** Folders a secret link may write into, besides the bot's secrets folder (`secret-folders`). */
+  secretFolders?: string[];
 }
 
 /** The largest upload unless the config says (chosen: 2 GiB). */
@@ -34,10 +36,19 @@ export const LINKS_PER_HOUR = 10;
 export const OWNER_LINKS_PER_HOUR = 30;
 /** How long a link's record stays after it ended, so a reuse answers 409 (chosen: 7 days). */
 export const LINK_RECORD_GRACE_MS = 7 * DAY_MS;
+/** The largest secret a secret link takes, typed or as a file (chosen: 64 KiB). */
+export const SECRET_MAX_BYTES = 64 * 1024;
+/** A secret link's lifetime unless the session says (chosen: 30 minutes); at most a day. */
+export const DEFAULT_SECRET_EXPIRY_MS = 30 * MINUTE_MS;
+export const MAX_SECRET_EXPIRY_MS = DAY_MS;
+
+/** A secret's file name in the bot's secrets folder: a-z, A-Z, 0-9, `.`, `_`, `-`; no leading dot. */
+export const SECRET_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
 
 /** What a session asks for: a link sent to a person, or handed back. */
 export interface OneShotLinkSpec {
-  kind: "upload";
+  /** An upload page, or a secret drop (a masked field, or a small key file). */
+  kind: "upload" | "secret";
   /** What the link is for, shown on the page and in the event (1-100 characters). */
   label: string;
   /** The person it is for (default the owner). */
@@ -47,8 +58,14 @@ export interface OneShotLinkSpec {
   threadId?: number;
   /** The message with the button (default: a short one naming the label). */
   text?: string;
-  /** The largest file, under the bot's cap. */
+  /** Uploads: the largest file, under the bot's cap. */
   maxBytes?: number;
+  /**
+   * Secrets: where the value is written. A plain name is a file in the bot's
+   * secrets folder; an absolute path must be inside one of `secret-folders`.
+   * Default: a new name in the secrets folder, from the label.
+   */
+  target?: string;
   /** How long the link works (ms). */
   expiresMs?: number;
   /** Hand the URL back instead of sending it (the session then passes it on). */
@@ -87,6 +104,28 @@ export interface UploadReceivedEvent {
   held?: boolean;
 }
 
+/**
+ * A person used a secret link: the value is in a 0600 file at `path`. The
+ * session never gets the value: not here, not in any reply or log. It uses
+ * the secret by path (a config's `*-file` key, a script reading the file).
+ */
+export interface SecretReceivedEvent {
+  type: "secret-received";
+  label: string;
+  user: { id: number; name?: string; username?: string; access?: string };
+  handedBack?: boolean;
+  chatId?: number;
+  /** The file holding it. */
+  path: string;
+  /** Whether it replaced a file that was there. */
+  replaced?: boolean;
+  at: number;
+  held?: boolean;
+}
+
+/** An event a one-shot link's use sends its session. */
+export type OneShotLinkEvent = UploadReceivedEvent | SecretReceivedEvent;
+
 /** A link's lifetime from text such as 30m, 2h or 3d. */
 export function parseLinkExpiry(value: string): number | undefined {
   const match = /^\s*(\d{1,4})\s*([mhd])\s*$/.exec(value);
@@ -103,9 +142,10 @@ export function parseOneShotLinkSpec(value: unknown): OneShotLinkSpec {
     throw new Error("the link must be an object with kind and label");
   }
   const map = value as Record<string, unknown>;
-  if (map.kind !== "upload") {
-    throw new Error("kind must be upload");
+  if (map.kind !== "upload" && map.kind !== "secret") {
+    throw new Error("kind must be upload or secret");
   }
+  const kind = map.kind;
   const label = map.label;
   if (typeof label !== "string" || label.trim() === "" || label.length > 100) {
     throw new Error("label must be 1-100 characters: what the link is for");
@@ -128,11 +168,25 @@ export function parseOneShotLinkSpec(value: unknown): OneShotLinkSpec {
   const threadId = integer("threadId", 1);
   const maxBytes = integer("maxBytes", 1);
   const expiresMs = integer("expiresMs", 1);
-  if (
-    expiresMs !== undefined &&
-    (expiresMs < MIN_LINK_EXPIRY_MS || expiresMs > MAX_LINK_EXPIRY_MS)
-  ) {
-    throw new Error("a link expires after 5 minutes at the least, 7 days at the most");
+  const longest = kind === "secret" ? MAX_SECRET_EXPIRY_MS : MAX_LINK_EXPIRY_MS;
+  if (expiresMs !== undefined && (expiresMs < MIN_LINK_EXPIRY_MS || expiresMs > longest)) {
+    throw new Error(
+      `a${kind === "secret" ? " secret" : "n upload"} link expires after 5 minutes at the least, ${kind === "secret" ? "a day" : "7 days"} at the most`,
+    );
+  }
+  if (kind === "secret" && maxBytes !== undefined) {
+    throw new Error("max_size is for upload links; a secret is at most 64 KiB");
+  }
+  const target = map.target;
+  if (target !== undefined && target !== null) {
+    if (kind !== "secret") {
+      throw new Error("target is for secret links");
+    }
+    if (typeof target !== "string" || !targetShapeOk(target)) {
+      throw new Error(
+        "target must be a name for the bot's secrets folder (letters, digits, ., _, -) or an absolute path in one of the bot's apps.links.secret-folders",
+      );
+    }
   }
   const text = map.text;
   if (text !== undefined && text !== null && (typeof text !== "string" || text.length > 1000)) {
@@ -145,7 +199,7 @@ export function parseOneShotLinkSpec(value: unknown): OneShotLinkSpec {
     throw new Error("a link handed back is sent nowhere: leave out chat_id and thread_id");
   }
   return {
-    kind: "upload",
+    kind,
     label: label.trim(),
     ...(userId !== undefined && { userId }),
     ...(typeof chatId === "number" && { chatId }),
@@ -154,7 +208,34 @@ export function parseOneShotLinkSpec(value: unknown): OneShotLinkSpec {
     ...(maxBytes !== undefined && { maxBytes }),
     ...(expiresMs !== undefined && { expiresMs }),
     ...(map.returnUrl === true && { returnUrl: true }),
+    ...(typeof target === "string" && { target }),
   };
+}
+
+/** A target's shape: a plain name, or an absolute path of plain segments (checked again on disk). */
+function targetShapeOk(target: string): boolean {
+  if (target.length > 1024) {
+    return false;
+  }
+  if (!target.startsWith("/")) {
+    return SECRET_NAME.test(target);
+  }
+  const parts = target.split("/").slice(1);
+  return (
+    parts.length > 0 &&
+    parts.every((part) => part !== "" && part !== "." && part !== ".." && !part.includes("\0"))
+  );
+}
+
+/** A file name for a secret from its label: lower-case letters, digits and -. */
+export function secretNameFrom(label: string): string {
+  const slug = label
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return slug === "" ? "secret" : slug;
 }
 
 /**

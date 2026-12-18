@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -674,6 +675,15 @@ describe("switchboard with Telegram, store and sessions", () => {
       ...(takeover && { takeover }),
     });
     return events;
+  }
+
+  /** A port nothing listens on now (the webhook listener's, for tests that call it). */
+  async function freePort(): Promise<number> {
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const { port } = probe.address() as AddressInfo;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    return port;
   }
 
   async function request(body: Parameters<SwitchboardConnection["request"]>[0]) {
@@ -11520,6 +11530,132 @@ lines.on("line", async (line) => {
         method: "setChatMenuButton",
         params: { chat_id: OWNER, menu_button: { type: "default" } },
       });
+    });
+
+    it("takes a used one-shot link's button off its message, and says it was used", async () => {
+      const port = await freePort();
+      await switchboard.stop();
+      switchboard = await startSwitchboard({
+        bot: { ...appsBot, webhooks: { host: "127.0.0.1", port, basePath: "/tlc" } },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        appsDir: path.join(dir, "apps"),
+        uploadsDir: path.join(dir, "uploads"),
+        secretsDir: path.join(dir, "secrets"),
+      });
+      await attachedSession("s1");
+      const post = (url: string, body: string, headers: Record<string, string>) =>
+        fetch(url.replace("https://apps.example.test", `http://127.0.0.1:${port}`), {
+          method: "POST",
+          body,
+          headers: { "x-teleclaude": "1", origin: "https://apps.example.test", ...headers },
+        });
+
+      // An upload link in the private chat: the message is edited, its button gone.
+      await request({
+        type: "one-shot-link",
+        sessionId: "s1",
+        link: { kind: "upload", label: "The logs", userId: OWNER },
+      });
+      expect(telegram.sent.at(-1)?.chatId).toBe(OWNER);
+      const [messageId, keyboard] = [...telegram.keyboards.entries()].at(-1) ?? [];
+      const url = keyboard?.inline_keyboard[0]?.[0]?.url as string;
+      const token = url.split("/").at(-1) as string;
+      expect(telegram.apiCalls.some((call) => call.method === "editMessageText")).toBe(false);
+      expect((await post(url, "hello", { "x-filename": "app.log" })).status).toBe(200);
+      await vi.waitFor(() =>
+        expect(telegram.apiCalls.find((call) => call.method === "editMessageText")).toEqual({
+          method: "editMessageText",
+          params: {
+            chat_id: OWNER,
+            message_id: messageId,
+            text: "The logs — uploaded: app.log (5 B).",
+            reply_markup: { inline_keyboard: [] },
+          },
+        }),
+      );
+      expect(storedSent().at(-1)).toMatchObject({ text: "The logs — uploaded: app.log (5 B)." });
+
+      // A secret link ephemerally in a group: the ephemeral message is edited.
+      telegram.botStatus = "administrator";
+      await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+      await request({
+        type: "one-shot-link",
+        sessionId: "s1",
+        link: { kind: "secret", label: "API key", userId: OWNER, chatId: GROUP },
+      });
+      expect(telegram.sent.at(-1)).toMatchObject({
+        chatId: GROUP,
+        ephemeral: { receiverId: OWNER },
+      });
+      const [ephemeralId, secretKeyboard] = [...telegram.keyboards.entries()].at(-1) ?? [];
+      const secretUrl = secretKeyboard?.inline_keyboard[0]?.[0]?.url as string;
+      const value = "sk-app-test-SECRET-123";
+      expect((await post(secretUrl, value, { "x-kind": "text" })).status).toBe(200);
+      await vi.waitFor(() =>
+        expect(
+          telegram.apiCalls.find((call) => call.method === "editEphemeralMessageText"),
+        ).toEqual({
+          method: "editEphemeralMessageText",
+          params: {
+            chat_id: GROUP,
+            receiver_user_id: OWNER,
+            ephemeral_message_id: ephemeralId,
+            text: "API key — received.",
+            reply_markup: { inline_keyboard: [] },
+          },
+        }),
+      );
+      const edits = JSON.stringify(telegram.apiCalls);
+      expect(edits).not.toContain(value);
+      expect(edits).not.toContain(token);
+      expect(edits).not.toContain(secretUrl.split("/").at(-1) as string);
+    });
+
+    it("keeps a used link's upload when its message can't be edited", async () => {
+      const port = await freePort();
+      await switchboard.stop();
+      switchboard = await startSwitchboard({
+        bot: { ...appsBot, webhooks: { host: "127.0.0.1", port, basePath: "/tlc" } },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        appsDir: path.join(dir, "apps"),
+        uploadsDir: path.join(dir, "uploads"),
+        secretsDir: path.join(dir, "secrets"),
+      });
+      const events = await attachedSession("s1");
+      telegram.apiErrors.set("editMessageText", "Bad Request: message to edit not found");
+      await request({
+        type: "one-shot-link",
+        sessionId: "s1",
+        link: { kind: "upload", label: "The logs", userId: OWNER },
+      });
+      const url = [...telegram.keyboards.values()].at(-1)?.inline_keyboard[0]?.[0]?.url as string;
+      const local = url.replace("https://apps.example.test", `http://127.0.0.1:${port}`);
+      const answer = await fetch(local, {
+        method: "POST",
+        body: "hello",
+        headers: {
+          "x-teleclaude": "1",
+          origin: "https://apps.example.test",
+          "x-filename": "app.log",
+        },
+      });
+      expect(answer.status).toBe(200);
+      await vi.waitFor(() =>
+        expect(events.some((event) => event.type === "upload-received")).toBe(true),
+      );
+      await vi.waitFor(() =>
+        expect(telegram.apiCalls.some((call) => call.method === "editMessageText")).toBe(true),
+      );
     });
 
     it("refuses app buttons when apps are not set up", async () => {

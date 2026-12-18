@@ -51,9 +51,9 @@ The shape is ready for it; what it would take:
 ## Single-use links
 
 `OneShotLinkStore` (`src/switchboard/one-shot-links.ts`, the store's table `one_shot_links`, schema
-65): a token's SHA-256, its kind, the person it is for, where it was sent, the identity of the
-session that asked, a label, the kind's own settings as JSON, when it was made and when it
-expires, and its state:
+65, with the button's message added at 66): a token's SHA-256, its kind, the person it is for,
+where it was sent, the identity of the session that asked, a label, the kind's own settings as
+JSON, when it was made and when it expires, the message that carries its button, and its state:
 
 - `open`: it can be used;
 - `busy`: a use is under way (`claim` is one `UPDATE ... WHERE state = 'open' AND expires_at > now`,
@@ -79,6 +79,23 @@ acts as that person, which is why it is only ever sent to them.
 `return_url` is the exception: the session gets the URL, and the event then says the sender is
 unknown (`handedBack`).
 
+### The button once used
+
+Sending a link records which message carries its button (`placed`: the chat and message id, or
+the group and ephemeral id; with a long text, the last part, which is where the button goes). Once
+a use succeeds, after the link is marked used and the session told, `Drops` calls `markUsed`
+without waiting for it: `editMessageText`, or `editEphemeralMessageText` for an ephemeral, with
+the new text ("<label> — uploaded: <name> (<size>)." or "<label> — received.") and an empty
+keyboard; the edit is recorded in the message's history, by `switchboard`. A failure is a warning
+(`links.unmark_failed`, with the link's short hash), never a failed use. A failed use leaves the
+button, since the link is open again.
+
+Expired links keep their buttons. Removing those would take a sweep on the prune timer over links
+that expired unused and still have a message (`state = 'open' AND expires_at <= now`, with
+`sent_chat_id` set), the same edit with "<label> — expired.", and a mark (a column, or clearing
+the `sent_*` columns) so each is edited once. Ephemeral messages may no longer be editable by then;
+those failures would be warnings too.
+
 Links are minted at most 10 per person an hour (the owner 30), counted in the table.
 
 ## Uploads
@@ -100,7 +117,33 @@ space and `._()+,@-`, others `_`, no leading dots, at most 200 bytes keeping the
 Requests from sessions of other OS users and from sandboxes are refused: the files are written
 into the owner's folders, which they can't read, and the switchboard never writes into theirs.
 
-## Values chosen
+## Secrets
+
+The same route serves `secret` links (`secret_link`). The page has a masked field (with a Show
+box) and a small file input; it posts with `fetch` (`credentials: "omit"`), `X-Kind: text|file`.
+The body is at most 64 KiB, read into a buffer that is zeroed afterwards; it is never logged,
+stored, put in an event, an IPC reply or a Telegram message. The link's record holds the target
+path, not the value.
+
+The target is fixed when the link is minted and checked again when the value comes:
+
+- by default `<secrets>/<label-slug>-<hash8>` in the bot's secrets folder (`0700`);
+- a plain name: that file in the secrets folder;
+- an absolute path: its parent's real path must be inside the secrets folder or one of the
+  configured `links: secret-folders`, with no `.`/`..` segments; an existing target must be a
+  regular file (not a link).
+
+It is written once: a `0600` temporary file opened exclusively in the same folder, synced, then
+renamed over the target. The session gets `secret-received` with the path (and `replaced` when a
+file was there), never the value.
+
+**Why not credential custody.** The custodian (`docs/design/credential-custody.md`) holds LLM
+provider plans in its own process so that their secrets never pass through the switchboard. A
+secret entered on a web page on the bot's listener passes through the switchboard's memory by
+nature, so putting it in custody would not keep that promise, and custody's plans are not general
+secrets. A later step could add a secret link whose value the switchboard hands straight to the
+custodian (a plan's setup token, say), not written to a file.
 
 Expiry 1 h (5 min to 7 d), upload cap 2 GiB (config up to 20 GiB), uploads kept 14 d, 10 links a
-person an hour (owner 30), records kept 7 d after they end, stall timeout 60 s.
+person an hour (owner 30), records kept 7 d after they end, stall timeout 60 s. Secrets: expiry 30 min (at most 1 d), at
+most 64 KiB, no allowed folders beyond the bot's own unless configured.
