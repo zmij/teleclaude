@@ -166,6 +166,33 @@ once a turn ends well, or that it gave up. `/stop` or an owner message during th
 Other kinds (authentication, billing, an invalid request) are reported with a hint and not
 retried.
 
+What the error says beyond its kind is read in `src/runner/api-errors.ts`: claude's
+`api_error_status`, `api_error_type` and `api_error_origin` on the record, and the body in its
+text, which for a session on Codex models is the proxy's (with OpenAI's inside it, sometimes as a
+JSON string in its message). Response headers never reach stream-json, so a `Retry-After` counts
+only when the body or text carries it: `resets_in_seconds`, `resets_at`, `retry_after`, "try again
+in 1m30s", the proxy's "(retry after 2h22m16s)". The provider named is the launch's (the
+supervisor passes it with each start), Claude's when `api_error_origin` is `first_party`. With a
+retry-after within 5 minutes the runner waits once until it (and 5 s), spending no attempt (at most
+10 such waits in a row); past that, or for a usage limit (`usage_limit_reached`, the proxy's
+"cooling down via provider"), it pauses as for a usage limit, but a message of the owner's ends
+that pause and goes at once; past 7 days it only says when the limit lifts. A turn the model
+answered drops a remembered usage limit, and reports the session's usage as not limited.
+
+Before such a pause (a usage limit, or a retry-after past 5 minutes) the runner checks the
+refusal against the account's limits (`src/runner/refusals.ts`): a reading at most 2 minutes old
+for the provider's source (the Codex CLI's for Codex, claude's `/usage` otherwise), through the
+bridges' `BudgetPoller` and its one-poll-per-account lock (`read({ maxAgeMs })` polls when the
+cache is older, and waits for another bridge's poll rather than take an old reading). Meanwhile
+the session waits as for a retry: `/stop` or an owner message drops the check. A reading that shows
+the account limited or a window full confirms the refusal: the pause, until the reading's reset
+when the error gives none or one more than 5 minutes off. One with every window short of full
+contradicts it: on Codex the proxy's service is restarted (`restartProxyService`, `proxy.ts`), and
+the turn goes on after 30 s, the status giving both sides; after 2 such tries in a row, the next
+refusal is believed and the pause notice names the mismatch. No reading (no CLI, a failed or stale
+poll, no subscription: an API key, a gateway, a custody plan) believes the refusal. The log has
+both sides. The counts reset when a turn goes through, a pause starts, or the runner gives up.
+
 **Rate and usage limits.** `rate_limit` is either kind. claude prints a `rate_limit_event` with
 each reading (`rate_limit_info`: `status`, `resetsAt` in seconds, `unifiedWindows` with each
 window's `utilization` as a fraction); the runner reports each to the switchboard as the session's

@@ -5,9 +5,11 @@ import {
   CODEX_DEFAULTS,
   codexEnv,
   codexModels,
+  errorLogsDir,
   installProxy,
   isCodexSignIn,
   loginOnTerminal,
+  muteErrorLogs,
   PINNED_RELEASE,
   type ProxyDeps,
   type ProxyHealth,
@@ -17,6 +19,7 @@ import {
   proxyHealth,
   proxyPaths,
   releaseAsset,
+  restartProxyService,
   signInCodex,
 } from "./proxy.js";
 import type { RunResult } from "./service.js";
@@ -149,8 +152,27 @@ describe("the proxy's files", () => {
     expect(text).toContain(`- "${KEY}"`);
     expect(text).toContain("allow-remote: false");
     expect(text).toContain("disable-control-panel: true");
+    // A remembered quota refusal never refuses by itself: upstream says.
+    expect(text).toMatch(/^disable-cooling: true$/m);
     expect(text).toContain("request-log: false");
     expect(text).toContain('auth-dir: "/home/alice/a b/auth"');
+  });
+
+  it("removes the proxy's error logs and leaves their folder read-only", async () => {
+    const t = fakeProxySystem("linux");
+    const modes: [string, number][] = [];
+    t.deps.chmod = async (file, mode) => {
+      modes.push([file, mode]);
+    };
+    const logs = errorLogsDir(t.paths);
+    t.files.set(`${logs}/error-v1-messages-2026-12-18T181211-a60e9213.log`, "the conversation");
+    t.files.set(`${logs}/notes.txt`, "kept");
+    expect(await muteErrorLogs(t.deps, t.paths)).toBe(1);
+    expect([...t.files.keys()].filter((file) => file.startsWith(logs))).toEqual([
+      `${logs}/notes.txt`,
+    ]);
+    expect(t.privateFiles.has(logs)).toBe(true);
+    expect(modes).toEqual([[logs, 0o500]]);
   });
 
   it("reads proxy.json, and refuses a broken one", () => {
@@ -222,7 +244,7 @@ describe("teleclaude proxy install", () => {
     expect(system.ran[0]).toBe("/opt/homebrew/bin/brew install cliproxyapi");
     const { paths } = system;
     expect(system.privateFiles).toEqual(
-      new Set([paths.dir, paths.auth, paths.config, paths.settings]),
+      new Set([paths.dir, paths.auth, errorLogsDir(paths), paths.config, paths.settings]),
     );
     expect(JSON.parse(system.files.get(paths.settings) ?? "")).toEqual({
       binary: "/opt/homebrew/bin/cliproxyapi",
@@ -344,6 +366,39 @@ describe("the sign-in", () => {
     expect(await loginOnTerminal(headless.deps)).toBe(false);
     expect(logins).toBe(0);
     expect(headless.errors.join("\n")).toContain("no terminal here");
+  });
+});
+
+describe("restarting the proxy's service (a stale refusal)", () => {
+  it("restarts it with the service manager and waits for it to answer", async () => {
+    const linux = fakeProxySystem("linux");
+    linux.files.set(linux.paths.settings, settingsFile("/x/cli-proxy-api"));
+    expect(await restartProxyService(linux.deps)).toEqual({ ok: true });
+    expect(linux.ran).toEqual(["systemctl --user restart teleclaude-proxy.service"]);
+    const mac = fakeProxySystem("darwin");
+    mac.files.set(mac.paths.settings, settingsFile("/x/cli-proxy-api"));
+    expect(await restartProxyService(mac.deps)).toEqual({ ok: true });
+    expect(mac.ran).toEqual(["launchctl kickstart -k gui/501/com.teleclaude.proxy"]);
+  });
+
+  it("says why when it isn't installed, the restart fails, or it doesn't answer", async () => {
+    expect(await restartProxyService(fakeProxySystem("linux").deps)).toEqual({
+      ok: false,
+      why: "the proxy isn't installed",
+    });
+    const down = fakeProxySystem("linux", { up: false });
+    down.files.set(down.paths.settings, settingsFile("/x/cli-proxy-api"));
+    expect(await restartProxyService(down.deps)).toEqual({
+      ok: false,
+      why: "restarted, but ECONNREFUSED",
+    });
+    const failing = fakeProxySystem("linux");
+    failing.files.set(failing.paths.settings, settingsFile("/x/cli-proxy-api"));
+    failing.deps.run = async () => ({ code: 5, stdout: "", stderr: "Unit not found.\nmore" });
+    expect(await restartProxyService(failing.deps)).toEqual({
+      ok: false,
+      why: "Unit not found.",
+    });
   });
 });
 

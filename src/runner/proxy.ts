@@ -18,6 +18,7 @@
 import path from "node:path";
 import type { ModelTiers } from "./runner-config.js";
 import {
+  launchdLabel,
   launchdLogs,
   type Manager,
   managerOf,
@@ -29,6 +30,7 @@ import {
   servicePath,
   servicePathCandidates,
   shellLine,
+  systemdUnitName,
   writeService,
 } from "./service.js";
 
@@ -129,13 +131,16 @@ function yamlString(value: string): string {
 
 /**
  * CLIProxyAPI's config: loopback only, the local key, no management panel (it would be
- * fetched from GitHub), Codex's commentary shown as text, the client's own tool list, and
- * no request logs (they would hold prompts and code).
+ * fetched from GitHub), Codex's commentary shown as text, the client's own tool list, no
+ * request logs (they would hold prompts and code), and no cooling: CLIProxyAPI would otherwise
+ * remember a quota refusal and answer every request with it until the reset it read, without
+ * asking OpenAI, so a plan upgraded meanwhile stayed refused. A refusal comes from upstream only.
  */
 export function proxyConfigText(options: { port: number; key: string; auth: string }): string {
   return [
     "# written by teleclaude proxy install (docs/codex.md); installing again rewrites it",
     "config-version: 8",
+    "disable-cooling: true",
     "server:",
     '  host: "127.0.0.1"',
     `  port: ${options.port}`,
@@ -422,6 +427,79 @@ export async function proxyServiceSpec(
 const UP_TRIES = 20;
 const UP_PAUSE_MS = 500;
 
+/**
+ * Restarts the proxy's service and waits for it to answer: the runner does when an API refusal
+ * looks stale (src/runner/refusals.ts), since whatever CLIProxyAPI remembers goes with it.
+ */
+export async function restartProxyService(
+  deps: Pick<ProxyDeps, "platform" | "uid" | "home" | "readFile" | "run" | "probe" | "sleep">,
+): Promise<{ ok: true } | { ok: false; why: string }> {
+  const manager = managerOf(deps.platform);
+  if (manager === undefined) {
+    return { ok: false, why: `${deps.platform} isn't supported` };
+  }
+  const settings = await readProxySettings(deps, proxyPaths(deps.home));
+  if (settings === undefined) {
+    return { ok: false, why: "the proxy isn't installed" };
+  }
+  const result =
+    manager === "systemd"
+      ? await deps.run("systemctl", ["--user", "restart", systemdUnitName(PROXY_SERVICE_NAME)])
+      : await deps.run("launchctl", [
+          "kickstart",
+          "-k",
+          `gui/${deps.uid}/${launchdLabel(PROXY_SERVICE_NAME)}`,
+        ]);
+  if (result.code !== 0) {
+    const why = result.stderr.trim().split("\n")[0] ?? "";
+    return { ok: false, why: why === "" ? `exit ${result.code}` : why.slice(0, 200) };
+  }
+  let why = "it doesn't answer";
+  for (let attempt = 0; attempt < UP_TRIES; attempt++) {
+    const probe = await deps.probe(settings.port, settings.key);
+    if (probe.ok) {
+      return { ok: true };
+    }
+    why = probe.why;
+    await deps.sleep(UP_PAUSE_MS);
+  }
+  return { ok: false, why: `restarted, but ${why}` };
+}
+
+/**
+ * Where CLIProxyAPI writes a log of each failed request, `request-log: false` or not: the whole
+ * request (the conversation, with code and files) and the answer, one file of megabytes each.
+ * No setting turns them off (`error-logs-max-files: 0` only stops their cleanup).
+ */
+export function errorLogsDir(paths: ProxyPaths): string {
+  return path.join(paths.auth, "logs");
+}
+
+/** An error log of CLIProxyAPI's (`error-v1-messages-<time>-<id>.log`). */
+const ERROR_LOG = /^error-.*\.log$/;
+
+/**
+ * Stops CLIProxyAPI's error logs (see {@link errorLogsDir}): the ones written so far go, and
+ * the folder is left readable but not writable, so it can't write more (it answers as before
+ * and only warns). Installing makes it so; the runner does again when it starts on Codex.
+ */
+export async function muteErrorLogs(
+  deps: Pick<ProxyDeps, "makePrivateDir" | "listDir" | "removeFile" | "chmod">,
+  paths: ProxyPaths,
+): Promise<number> {
+  const dir = errorLogsDir(paths);
+  await deps.makePrivateDir(dir);
+  let removed = 0;
+  for (const name of await deps.listDir(dir)) {
+    if (ERROR_LOG.test(name)) {
+      await deps.removeFile(path.join(dir, name));
+      removed += 1;
+    }
+  }
+  await deps.chmod(dir, 0o500);
+  return removed;
+}
+
 /** `teleclaude proxy install`: the binary, the config and the service; false when it failed. */
 export async function installProxy(deps: ProxyDeps, dryRun: boolean): Promise<boolean> {
   const manager = managerOf(deps.platform);
@@ -446,6 +524,7 @@ export async function installProxy(deps: ProxyDeps, dryRun: boolean): Promise<bo
   } else {
     await deps.makePrivateDir(paths.dir);
     await deps.makePrivateDir(paths.auth);
+    await muteErrorLogs(deps, paths);
     await deps.writePrivate(paths.config, proxyConfigText({ ...settings, auth: paths.auth }));
     await deps.writePrivate(paths.settings, `${JSON.stringify(settings, null, 2)}\n`);
     deps.out(`wrote ${paths.config} and ${paths.settings}\n`);

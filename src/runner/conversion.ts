@@ -8,7 +8,7 @@
  * is tested with fakes. Nothing here logs what people or Claude wrote.
  */
 
-import type { BudgetFact } from "../shared/budget.js";
+import { type BudgetFact, type BudgetSource, budgetText } from "../shared/budget.js";
 import { clockText } from "../shared/clock.js";
 import type { RunnerProgress } from "../shared/config.js";
 import type {
@@ -17,6 +17,14 @@ import type {
   QueuedMessageRef,
   SessionEvent,
 } from "../shared/protocol.js";
+import {
+  type ApiErrorInfo,
+  apiErrorHint,
+  apiErrorInfoOf,
+  apiName,
+  saidLine,
+  transientWhat,
+} from "./api-errors.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
 import { RECAP_COMMAND } from "./briefs.js";
 import { nextPlan, planButtons, planText } from "./custody.js";
@@ -40,6 +48,16 @@ import {
 import { claudeModelsOf } from "./models.js";
 import { PluginMenu } from "./plugin-menu.js";
 import type { KillOutcome, ToolMatch } from "./processes.js";
+import {
+  CODEX_READING_NOTE,
+  checkRefusal,
+  chooseReset,
+  FRESH_LIMITS_MS,
+  limitsResetOf,
+  limitsSourceOf,
+  MAX_SUSPECT_RETRIES,
+  SUSPECT_RETRY_MS,
+} from "./refusals.js";
 import {
   COMMANDS_REQUEST,
   CommandTable,
@@ -145,6 +163,14 @@ export interface ConversionDeps {
    * pause before the reset (the login moved to another subscription, say).
    */
   readBudget?(): Promise<BudgetFact | undefined>;
+  /**
+   * A reading of the limits of `source`'s account at most `maxAgeMs` old (polled now when the
+   * shared cache has none that fresh), or none: no CLI, a failed poll, no subscription to read.
+   * An API's usage-limit refusal is checked against it before the session pauses (refusals.ts).
+   */
+  readLimits?(source: BudgetSource, maxAgeMs: number): Promise<BudgetFact | undefined>;
+  /** Restarts the Codex proxy's service and waits for it to answer (a stale refusal). */
+  restartProxy?(): Promise<{ ok: true } | { ok: false; why: string }>;
   /** The session's custody plans, when it runs on them (docs/design/credential-custody.md). */
   plans?: PlanControl;
   /**
@@ -296,6 +322,20 @@ export const FIRST_RETRY_MS = 5_000;
 export const MAX_RETRY_MS = 5 * 60_000;
 /** Attempts to go on after API errors in a row before giving up. */
 export const MAX_RETRIES = 5;
+/** Waiting past an API error's retry-after before going on, for clocks that differ a little. */
+export const RETRY_AFTER_SLACK_MS = 5_000;
+/**
+ * The longest retry-after the runner waits for (a pause, past a plan's weekly window): past
+ * it, the owner is told when the limit lifts, and a message of theirs tries again.
+ */
+export const MAX_RETRY_AFTER_MS = 7 * 24 * 60 * 60_000;
+/**
+ * A retry-after past this is no short limit to retry inside, about the backoff's whole window:
+ * the session pauses until it lifts instead.
+ */
+export const BACKOFF_WINDOW_MS = MAX_RETRY_MS;
+/** Waits for a retry-after in a row (they spend no attempts) before giving up. */
+export const MAX_RETRY_AFTER_WAITS = 10;
 /** Background commands and agents remembered, to tell claude a restart stopped them. */
 export const MAX_BACKGROUND = 10;
 /** What claude is told when the runner goes on after a transient API error. */
@@ -492,6 +532,8 @@ interface Pause {
   startedAt: number;
   /** Whether a usage reading may end it before the reset. */
   early: boolean;
+  /** An API error's limit (see Conversation.#startPause): a message of the owner's ends it. */
+  refused?: boolean;
   statusId?: number | undefined;
   timer?: Timer;
   /** The next look at the budget. */
@@ -529,19 +571,6 @@ export const LIMIT_CONTINUE_PROMPT =
 /** What claude is told when the owner moved the session to another plan past a usage limit. */
 export const PLAN_CONTINUE_PROMPT =
   "A usage limit stopped your last turn; the session has moved to another plan since. Continue where you left off.";
-const API_ERROR_HINTS: Record<string, string> = {
-  authentication_failed: "Claude's login failed: log in again on this machine (claude /login).",
-  oauth_org_not_allowed: "this organisation isn't allowed for the login on this machine.",
-  account_on_hold: "the Claude account is on hold.",
-  verification_required: "the Claude account needs verification.",
-  billing_error: "a billing problem with the Claude account.",
-  rate_limit: "a usage or rate limit was reached; try again later.",
-  invalid_request: "the API refused the request as invalid.",
-  model_not_found: "the model isn't available to this login.",
-  max_output_tokens: "the answer hit the output limit; ask it to go on.",
-  cloud_credential_error: "the cloud credentials were refused.",
-};
-
 /**
  * What claude is told when the owner goes on with a turn a restart (or
  * claude's own exit) cut off, with the background work that stopped with it.
@@ -627,6 +656,16 @@ export function apiErrorOf(record: Record<string, unknown>): string | undefined 
     }
   }
   return undefined;
+}
+
+/** Whether a turn's result shows the model answered (output tokens), not a local command. */
+function answeredByModel(record: Record<string, unknown>): boolean {
+  const usage = record.usage;
+  if (usage === null || typeof usage !== "object") {
+    return false;
+  }
+  const output = (usage as { output_tokens?: unknown }).output_tokens;
+  return typeof output === "number" && output > 0;
 }
 
 /** The stdin line of a user message. */
@@ -790,6 +829,16 @@ export function formatSpan(ms: number): string {
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} m`;
 }
 
+/** When something lifts: "16:42 (in 2 h 22 m)". */
+function liftsText(at: number, now: number): string {
+  return `${clockText(at, now)} (in ${formatSpan(at - now)})`;
+}
+
+/** The text with its first letter capital. */
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /**
  * What goes to claude's stdin for one of the owner's messages: its text, and
  * what it carries (a voice transcript, a note about a file), so the session
@@ -854,6 +903,8 @@ interface Turn {
   typingTimer?: Timer | undefined;
   /** The API error that cut the turn's answer, if any. */
   apiError?: string;
+  /** What that error said: its status, type, message, limit and retry-after. */
+  apiErrorInfo?: ApiErrorInfo;
   /** line: the progress message is being sent. */
   progressSending?: boolean;
   /** each: lines not sent yet. */
@@ -919,6 +970,12 @@ export class Conversation {
   readonly #asks: Asks;
   /** API errors in a row the runner went on after. */
   #retries = 0;
+  /** Waits for an API error's retry-after in a row (they spend no attempts). */
+  #retryAfterWaits = 0;
+  /** Refusals in a row that the account's limits contradicted, tried again (refusals.ts). */
+  #suspectRefusals = 0;
+  /** Who answers the running claude: `codex` through the Codex proxy, else Anthropic. */
+  #provider: string | undefined;
   /** The wait before going on after an API error. */
   #retryTimer: Timer | undefined;
   /** The silent status message about going on after API errors, edited in place. */
@@ -956,6 +1013,8 @@ export class Conversation {
    */
   #liftedEarly = false;
   readonly #onLimits: ((reading: LimitsReading) => void) | undefined;
+  /** The latest usage reading reported, to say a limit lifted when a turn goes through. */
+  #lastLimits: LimitsReading | undefined;
   /** The session's commands as `h_` menu entries changed (session-commands.ts). */
   readonly #onMenu: ((menu: readonly MenuEntry[]) => void) | undefined;
   /** Claude's models, from the same `initialize` answer as the commands (models.ts). */
@@ -1190,9 +1249,10 @@ export class Conversation {
    */
   attach(
     write: (line: string) => void,
-    options: { connecting: boolean; pid?: number; plan?: string },
+    options: { connecting: boolean; pid?: number; plan?: string; provider?: string },
   ): void {
     this.#write = write;
+    this.#provider = options.provider;
     this.#pid = options.pid;
     // Before anything else, as the Agent SDK does: the new process's commands.
     this.#commandsRequest = undefined;
@@ -1270,6 +1330,7 @@ export class Conversation {
     this.#retryTimer?.cancel();
     this.#retryTimer = undefined;
     this.#retries = 0;
+    this.#retryAfterWaits = 0;
     this.#retryStatusId = undefined;
     this.#save();
   }
@@ -1314,6 +1375,7 @@ export class Conversation {
             ? {}
             : { resetsAt: reading.resetsAt }
           : undefined;
+        this.#lastLimits = reading;
         this.#onLimits?.(reading);
         // Nothing goes to claude while paused: a reading now is newer than the pause.
         const pause = this.#pause;
@@ -1354,7 +1416,11 @@ export class Conversation {
           // claude's own "API Error: …" text is no answer: the end of the turn
           // goes on after it, or tells the owner what went wrong.
           turn.apiError = apiError;
-          this.#deps.log(`claude reported an API error (${apiError})`);
+          const info = apiErrorInfoOf(record, this.#deps.now());
+          turn.apiErrorInfo = info;
+          this.#deps.log(
+            `claude reported an API error (${apiError}${info.status === undefined ? "" : `, ${info.status}`})`,
+          );
           return;
         }
       }
@@ -1696,6 +1762,11 @@ export class Conversation {
       return;
     }
     const pause = this.#pause;
+    if (pause?.refused === true) {
+      // An API error's limit: the plan may have changed since (an upgrade), so try now.
+      this.#endPause(pause, "message");
+      return;
+    }
     if (pause !== undefined) {
       // Out of usage limits: it waits for the reset (or the owner's Resume).
       const waiting = this.#queue.length;
@@ -2132,6 +2203,7 @@ export class Conversation {
     this.#retryTimer?.cancel();
     this.#retryTimer = undefined;
     this.#retries = 0;
+    this.#retryAfterWaits = 0;
     this.#deps.log(`not going on after the API error (${why})`);
     this.#enqueue(async () => {
       // Read here: the status may still have been on its way.
@@ -2246,9 +2318,11 @@ export class Conversation {
       this.#finish(turn, status);
       if (turn.interrupted) {
         this.#retries = 0;
+        this.#retryAfterWaits = 0;
+        this.#suspectRefusals = 0;
         this.#retryStatusId = undefined;
       } else if (turn.apiError !== undefined) {
-        this.#onApiError(turn.apiError);
+        this.#onApiError(turn.apiError, turn.apiErrorInfo);
       } else {
         this.#recovered();
         if (failed) {
@@ -2264,6 +2338,9 @@ export class Conversation {
     if (turn !== undefined && turn.apiError === undefined && !turn.interrupted) {
       // A turn went through: the usage the reading showed was real.
       this.#liftedEarly = false;
+      if (record.is_error !== true && answeredByModel(record)) {
+        this.#limitLifted();
+      }
     }
     this.#onTurnEnd?.(record, own);
     // A turn boundary: a switch of plans waiting for it goes now, and the owner's change.
@@ -2276,12 +2353,14 @@ export class Conversation {
 
   /**
    * A turn's answer was cut by an API error. A transient one (claude already
-   * retried what it retries itself): go on after a wait that doubles, telling
-   * claude to continue where it left off; re-sending the owner's message
-   * instead could repeat what it already did. Any other: tell the owner why;
-   * retrying wouldn't help.
+   * retried what it retries itself): go on, telling claude to continue where it
+   * left off; re-sending the owner's message instead could repeat what it
+   * already did. When the error says when its limit lifts, one wait until then
+   * (it spends no attempts; past {@link MAX_RETRY_AFTER_MS} the owner is told when
+   * and the runner stops); otherwise a wait that doubles. Any other: tell the
+   * owner why; retrying wouldn't help. The owner's message or /stop ends a wait.
    */
-  #onApiError(kind: string): void {
+  #onApiError(kind: string, info?: ApiErrorInfo): void {
     if (kind === "rate_limit" && this.#usageLimit !== undefined && this.#switching !== undefined) {
       // The plan ran out while a switch waited for the turn's end: it goes on on the new one.
       this.#usageLimit = undefined;
@@ -2294,39 +2373,242 @@ export class Conversation {
       this.#startPause(this.#usageLimit.resetsAt);
       return;
     }
+    const api = apiName(this.#provider ?? this.#deps.control?.model().provider, info);
+    const said = saidLine(api, info);
     if (!TRANSIENT_API_ERRORS.has(kind)) {
       this.#retries = 0;
+      this.#retryAfterWaits = 0;
       this.#retryStatusId = undefined;
-      const hint = API_ERROR_HINTS[kind] ?? "retrying won't help.";
+      const text = `⚠️ ${api} refused the turn (${kind}): ${apiErrorHint(kind, api)}${said}`;
       this.#enqueue(async () => {
-        await this.#deps.out.send(`⚠️ Claude's API refused the turn (${kind}): ${hint}`, {
-          silent: true,
-        });
+        await this.#deps.out.send(text, { silent: true });
       });
       return;
     }
+    const now = this.#deps.now();
+    const what = transientWhat(kind, api, info);
+    const retryAt = info?.retryAt !== undefined && info.retryAt > now ? info.retryAt : undefined;
+    const lifts =
+      retryAt === undefined ? "" : `${clockText(retryAt, now)} (in ${formatSpan(retryAt - now)})`;
+    if (info?.usage === true || (retryAt !== undefined && retryAt - now > BACKOFF_WINDOW_MS)) {
+      // A usage limit (the plan's window), or a limit that lifts past the backoff's window:
+      // no quick retries. The account's limits are read first (refusals.ts): a refusal they
+      // contradict is tried again soon; otherwise a pause until it lifts.
+      if (this.#deps.readLimits !== undefined) {
+        this.#checkRefusal(this.#deps.readLimits, { api, what, said, retryAt, info });
+        return;
+      }
+      this.#believeRefusal({ api, what, said, retryAt });
+      return;
+    }
+    if (retryAt !== undefined) {
+      if (this.#retryAfterWaits >= MAX_RETRY_AFTER_WAITS) {
+        this.#giveUp(
+          `⚠️ ${what} again and again (${MAX_RETRY_AFTER_WAITS} waits). Send a message to try again.${said}`,
+          `${MAX_RETRY_AFTER_WAITS} waits for the API error's retry-after`,
+        );
+        return;
+      }
+      this.#retryAfterWaits += 1;
+      const wait = retryAt - now + RETRY_AFTER_SLACK_MS;
+      this.#goOnAfter(
+        wait,
+        `⚠️ ${what}; going on at ${lifts}, when it lifts. /stop to leave it; a message of yours tries at once.${said}`,
+      );
+      return;
+    }
     if (this.#retries >= MAX_RETRIES) {
-      const statusId = this.#retryStatusId;
-      this.#retries = 0;
-      this.#retryStatusId = undefined;
-      this.#deps.log(`giving up after ${MAX_RETRIES} API errors in a row`);
-      const text = `⚠️ Claude's API kept failing (${MAX_RETRIES} attempts). Send a message to try again.`;
-      this.#enqueue(async () => {
-        if (statusId !== undefined) {
-          await this.#deps.out.edit(statusId, text);
-        } else {
-          await this.#deps.out.send(text, { silent: true });
-        }
-      });
+      this.#giveUp(
+        `⚠️ ${api} kept failing (${MAX_RETRIES} attempts). Send a message to try again.${said}`,
+        `${MAX_RETRIES} API errors in a row`,
+      );
       return;
     }
     this.#retries += 1;
     const wait = Math.min(FIRST_RETRY_MS * 2 ** (this.#retries - 1), MAX_RETRY_MS);
-    const what =
-      kind === "rate_limit"
-        ? "Claude's API is rate limiting (a short limit, not the usage limit)"
-        : "The connection to Claude's API failed";
-    const text = `⚠️ ${what}; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
+    this.#goOnAfter(
+      wait,
+      `⚠️ ${what}; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.${said}`,
+    );
+  }
+
+  /**
+   * A refusal to pause for (a usage limit, a long retry-after), believed: a pause until it
+   * lifts, or, past {@link MAX_RETRY_AFTER_MS}, the owner told when. `note` (a line of its own)
+   * says what the account's limits showed.
+   */
+  #believeRefusal(refusal: {
+    api: string;
+    what: string;
+    said: string;
+    retryAt: number | undefined;
+    note?: string;
+  }): void {
+    const { api, what, retryAt } = refusal;
+    const said = `${refusal.note ?? ""}${refusal.said}`;
+    const now = this.#deps.now();
+    if (retryAt !== undefined && retryAt - now > MAX_RETRY_AFTER_MS) {
+      const lifts = `${clockText(retryAt, now)} (in ${formatSpan(retryAt - now)})`;
+      this.#giveUp(
+        `⚠️ ${what}: it lifts at ${lifts}. Not waiting that long: send a message to try again.${said}`,
+        `the API error's limit lifts in ${formatSpan(retryAt - now)}`,
+      );
+      return;
+    }
+    this.#startPause(retryAt !== undefined && retryAt > now ? retryAt : undefined, {
+      api,
+      what,
+      said,
+    });
+  }
+
+  /**
+   * Reads the account's limits (fresh: {@link FRESH_LIMITS_MS}) before believing a refusal
+   * (refusals.ts). Meanwhile the session waits as for a retry: the owner's message or /stop
+   * ends the wait, and the reading is dropped.
+   *
+   * - The reading confirms it: a pause, until the reading's reset when the error gives none or
+   *   another.
+   * - It contradicts it: a stale refusal (a proxy's remembered one): the Codex proxy is
+   *   restarted, and the turn goes on after {@link SUSPECT_RETRY_MS}; past
+   *   {@link MAX_SUSPECT_RETRIES} such in a row, the refusal is believed, the mismatch named.
+   * - None (no CLI, a failed poll, no subscription to read): the refusal is believed.
+   */
+  #checkRefusal(
+    read: NonNullable<ConversionDeps["readLimits"]>,
+    refusal: {
+      api: string;
+      what: string;
+      said: string;
+      retryAt: number | undefined;
+      info: ApiErrorInfo | undefined;
+    },
+  ): void {
+    const provider = this.#provider ?? this.#deps.control?.model().provider;
+    const source = limitsSourceOf(provider);
+    let dropped = false;
+    // Held like a wait to go on: the session is busy, a message of the owner's or /stop drops it.
+    const hold: Timer = {
+      cancel: () => {
+        dropped = true;
+      },
+    };
+    this.#retryTimer = hold;
+    const errorSide = `${refusal.what}${refusal.retryAt === undefined ? "" : `, retry at ${new Date(refusal.retryAt).toISOString()}`}${refusal.info?.message === undefined ? "" : `: ${refusal.info.message}`}`;
+    this.#deps.log(`${refusal.api} refused (${errorSide}): reading the ${source} limits first`);
+    void (async () => {
+      let fact: BudgetFact | undefined;
+      try {
+        fact = await read(source, FRESH_LIMITS_MS);
+      } catch (error) {
+        this.#deps.log(`reading the ${source} limits failed: ${(error as Error).message}`);
+      }
+      if (dropped || this.#retryTimer !== hold) {
+        return;
+      }
+      const now = this.#deps.now();
+      const check = checkRefusal(fact, source, now);
+      const codexNote = source === "codex" ? ` (${CODEX_READING_NOTE})` : "";
+      if (check.verdict === "none") {
+        this.#retryTimer = undefined;
+        this.#deps.log(`the ${source} limits: ${check.why}; believing the refusal`);
+        this.#believeRefusal(refusal);
+        return;
+      }
+      const limitsSide = `${budgetText(check.fact, now)}, read ${formatSpan(Math.max(0, now - check.fact.at))} ago`;
+      if (check.verdict === "confirms") {
+        this.#retryTimer = undefined;
+        this.#suspectRefusals = 0;
+        const limitsAt = limitsResetOf(check.fact);
+        const reset = chooseReset(refusal.retryAt, limitsAt);
+        this.#deps.log(
+          `the ${source} limits confirm the refusal: ${limitsSide}; waiting for the ${reset.from === "limits" ? "limits'" : "error's"} reset`,
+        );
+        let resetNote = "";
+        if (reset.from === "limits" && reset.at !== undefined) {
+          resetNote =
+            refusal.retryAt === undefined
+              ? ` The reset is theirs: ${liftsText(reset.at, now)} (the error gave none).`
+              : ` Waiting for their reset at ${liftsText(reset.at, now)}, not the error's ${liftsText(refusal.retryAt, now)}.`;
+        }
+        this.#believeRefusal({
+          ...refusal,
+          retryAt: reset.at,
+          note: `\nThe account's limits agree: ${check.shows}${codexNote}.${resetNote}`,
+        });
+        return;
+      }
+      // Contradicts: every window short of full.
+      if (this.#suspectRefusals >= MAX_SUSPECT_RETRIES) {
+        this.#retryTimer = undefined;
+        this.#deps.log(
+          `the ${source} limits contradict the refusal again (${limitsSide}), after ${MAX_SUSPECT_RETRIES} tries: believing it`,
+        );
+        const proxy =
+          source === "codex" ? " the proxy's sign-in (teleclaude proxy status) and" : "";
+        this.#believeRefusal({
+          ...refusal,
+          note: `\nThe account's limits still show ${check.shows}${codexNote}, but ${refusal.api} refused ${MAX_SUSPECT_RETRIES + 1} times in a row: believing it. They disagree: check${proxy} the account.`,
+        });
+        return;
+      }
+      this.#suspectRefusals += 1;
+      const attempt = this.#suspectRefusals;
+      this.#deps.log(
+        `the ${source} limits contradict the refusal (${limitsSide}): a stale refusal, trying again (${attempt} of ${MAX_SUSPECT_RETRIES})`,
+      );
+      let restarted = "";
+      if (source === "codex" && this.#deps.restartProxy !== undefined) {
+        try {
+          const result = await this.#deps.restartProxy();
+          restarted = result.ok
+            ? "restarted the proxy, "
+            : `restarting the proxy failed (${result.why}), `;
+          this.#deps.log(
+            result.ok
+              ? "restarted the Codex proxy"
+              : `restarting the Codex proxy failed: ${result.why}`,
+          );
+        } catch (error) {
+          restarted = "restarting the proxy failed, ";
+          this.#deps.log(`restarting the Codex proxy failed: ${(error as Error).message}`);
+        }
+        if (dropped || this.#retryTimer !== hold) {
+          return;
+        }
+      }
+      this.#retryTimer = undefined;
+      const after = this.#deps.now();
+      const errorSays =
+        refusal.retryAt === undefined
+          ? ""
+          : `, retry after ${formatSpan(Math.max(0, refusal.retryAt - after))}`;
+      this.#goOnAfter(
+        SUSPECT_RETRY_MS,
+        `⚠️ ${capitalized(refusal.what)}${errorSays}. But the account's limits show ${check.shows}${codexNote}. Treating it as a stale refusal: ${restarted}trying again in ${formatSpan(SUSPECT_RETRY_MS)} (${attempt} of ${MAX_SUSPECT_RETRIES}). /stop to leave it.${refusal.said}`,
+      );
+    })();
+  }
+
+  /** Stops going on after API errors; the status says why. */
+  #giveUp(text: string, why: string): void {
+    const statusId = this.#retryStatusId;
+    this.#retries = 0;
+    this.#retryAfterWaits = 0;
+    this.#suspectRefusals = 0;
+    this.#retryStatusId = undefined;
+    this.#deps.log(`giving up after the API error: ${why}`);
+    this.#enqueue(async () => {
+      if (statusId !== undefined) {
+        await this.#deps.out.edit(statusId, text);
+      } else {
+        await this.#deps.out.send(text, { silent: true });
+      }
+    });
+  }
+
+  /** Goes on after an API error in `wait` ms, with the status `text`. */
+  #goOnAfter(wait: number, text: string): void {
     this.#deps.log(`going on after the API error in ${Math.round(wait / 1000)} s`);
     this.#enqueue(async () => {
       if (this.#retryStatusId !== undefined) {
@@ -2353,9 +2635,18 @@ export class Conversation {
    * A usage limit stopped the turn (#225, step 6): a silent "paused until"
    * notice with Resume now and Cancel; the owner's messages wait. At the
    * reset (or on Resume), claude is told to go on, then the messages follow.
+   *
+   * `refused`: the limit is what an API error said (a usage limit through the Codex proxy, a
+   * retry-after too long to retry inside): named by who refused, and a message of the owner's
+   * tries again at once, since the plan may have changed (an upgrade) since.
    */
-  #startPause(until: number | undefined): void {
+  #startPause(
+    until: number | undefined,
+    refused?: { api: string; what: string; said: string },
+  ): void {
     this.#retries = 0;
+    this.#retryAfterWaits = 0;
+    this.#suspectRefusals = 0;
     this.#retryStatusId = undefined;
     this.#pause?.timer?.cancel();
     this.#pause?.check?.cancel();
@@ -2372,12 +2663,48 @@ export class Conversation {
       startedAt: this.#deps.now(),
       early,
       ...(ranOut !== undefined && { plan: ranOut }),
+      ...(refused !== undefined && { refused: true }),
     };
     this.#pause = pause;
     const when = this.#untilText(until);
     // Not on a custody plan: the budget reading is the account-wide login's, not the plan's
-    // (`/usage` can't read a setup-token's usage). The turns' own readings still count.
+    // (`/usage` can't read a setup-token's usage). The turns' own readings still count. On
+    // Codex models it is the Codex CLI's sign-in (`codex app-server`), not the proxy's: the
+    // same account as a rule, though they can differ. CLIProxyAPI offers no reading of its own
+    // account's limits; with its cooling off (proxy.ts), a request after an early end asks
+    // OpenAI, so a wrong reading costs one refusal, and the next pause waits for the reset.
     const watched = early && this.#deps.readBudget !== undefined && plans === undefined;
+    if (refused !== undefined) {
+      // A limit an API error named: the reset ends it, or a reading showing usage available,
+      // the owner's Resume, or a message of theirs (which tries again at once).
+      const span = until === undefined ? "" : ` (in ${formatSpan(until - this.#deps.now())})`;
+      const by =
+        until === undefined
+          ? watched
+            ? " once usage is available again"
+            : undefined
+          : watched
+            ? " at the reset, or sooner once usage is available again"
+            : " at the reset";
+      this.#deps.log(
+        `paused by a limit of ${refused.api}${until === undefined ? "" : ` for ${formatSpan(until - this.#deps.now())}`}`,
+      );
+      this.#enqueue(async () => {
+        const ids = await this.#deps.out.send(
+          `⏸ Paused${when}${span}: ${refused.what}.${by === undefined ? "" : ` The session goes on by itself${by};`} a message of yours tries again at once.${refused.said}`,
+          { silent: true, buttons: pauseButtons(pause.n, next) },
+        );
+        pause.statusId = ids?.[ids.length - 1];
+      });
+      if (until !== undefined) {
+        const wait = Math.max(0, until - this.#deps.now()) + RETRY_AFTER_SLACK_MS;
+        pause.timer = this.#deps.setTimer(wait, () => this.#endPause(pause, "reset"));
+      }
+      if (watched) {
+        this.#armBudgetCheck(pause);
+      }
+      return;
+    }
     const by =
       until === undefined
         ? watched
@@ -2441,7 +2768,10 @@ export class Conversation {
    * The pause ends: at the reset, when a usage reading shows usage available,
    * on Resume now (these go on), or on Cancel (or /stop).
    */
-  #endPause(pause: Pause, how: "reset" | "available" | "resume" | "cancel" | "switch"): void {
+  #endPause(
+    pause: Pause,
+    how: "reset" | "available" | "resume" | "cancel" | "switch" | "message",
+  ): void {
     if (this.#pause !== pause) {
       return;
     }
@@ -2449,7 +2779,10 @@ export class Conversation {
     pause.timer?.cancel();
     pause.check?.cancel();
     this.#liftedEarly = how === "available";
-    if (how !== "cancel") {
+    if (how === "message") {
+      // The owner's message is the next turn instead (it can ask to go on, or not).
+      this.#usageLimit = undefined;
+    } else if (how !== "cancel") {
       this.#usageLimit = undefined;
       this.#queue.unshift({
         text: how === "switch" ? PLAN_CONTINUE_PROMPT : LIMIT_CONTINUE_PROMPT,
@@ -2457,17 +2790,19 @@ export class Conversation {
       this.#save();
     }
     this.#deps.log(`the usage-limit pause ended (${how})`);
-    const waiting = this.#queue.length - (how === "cancel" ? 0 : 1);
+    const waiting = this.#queue.length - (how === "cancel" || how === "message" ? 0 : 1);
     const text =
-      how === "reset"
-        ? "▶️ The usage limit lifted: going on."
-        : how === "available"
-          ? "▶️ Usage is available again: going on."
-          : how === "resume"
-            ? "▶️ Resumed before the usage limit's reset."
-            : how === "switch"
-              ? `🔀 Going on on plan ${this.#switching ?? "another plan"}.`
-              : `✖ Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
+      how === "message"
+        ? "↪️ Trying again now: your message goes first."
+        : how === "reset"
+          ? "▶️ The usage limit lifted: going on."
+          : how === "available"
+            ? "▶️ Usage is available again: going on."
+            : how === "resume"
+              ? "▶️ Resumed before the usage limit's reset."
+              : how === "switch"
+                ? `🔀 Going on on plan ${this.#switching ?? "another plan"}.`
+                : `✖ Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
     this.#enqueue(async () => {
       // Read here: the notice may still have been on its way.
       const statusId = pause.statusId;
@@ -2992,17 +3327,38 @@ export class Conversation {
     return until === undefined ? "" : ` until ${clockText(until, this.#deps.now())}`;
   }
 
+  /**
+   * The model answered a turn: a limit remembered from before is over, whatever its reset said
+   * (the plan may have changed). Nothing waits on a remembered limit by itself: only a fresh
+   * refusal says the session is limited.
+   */
+  #limitLifted(): void {
+    const last = this.#lastLimits;
+    if (this.#usageLimit === undefined && last?.limited !== true) {
+      return;
+    }
+    this.#usageLimit = undefined;
+    this.#deps.log("a turn went through: the usage limit remembered is over");
+    if (last?.limited === true) {
+      const lifted: LimitsReading = { windows: last.windows, limited: false };
+      this.#lastLimits = lifted;
+      this.#onLimits?.(lifted);
+    }
+  }
+
   /** A turn ended well after going on from API errors: the status says so. */
   #recovered(): void {
-    if (this.#retries === 0) {
+    if (this.#retries === 0 && this.#retryAfterWaits === 0 && this.#suspectRefusals === 0) {
       return;
     }
     const statusId = this.#retryStatusId;
     this.#retries = 0;
+    this.#retryAfterWaits = 0;
+    this.#suspectRefusals = 0;
     this.#retryStatusId = undefined;
     if (statusId !== undefined) {
       this.#enqueue(async () => {
-        await this.#deps.out.edit(statusId, "✓ Went on after a connection error.");
+        await this.#deps.out.edit(statusId, "✓ Went on after the API error.");
       });
     }
   }

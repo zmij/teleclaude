@@ -34,6 +34,15 @@ export const BUDGET_RUN_TIMEOUT_MS = 60_000;
 /** A lock older than this is taken to be left by a bridge that died. */
 const STALE_LOCK_MS = 2 * BUDGET_RUN_TIMEOUT_MS;
 
+/** A fresh read waits this long between looks at another bridge's poll... */
+const LOCK_WAIT_MS = 1_000;
+/** ...at most this many times: about a run's time. */
+const LOCK_WAITS = BUDGET_RUN_TIMEOUT_MS / LOCK_WAIT_MS;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** Runs `claude` with these arguments; resolves to its stdout. */
 export type ClaudeRunner = (args: string[], timeoutMs: number) => Promise<string>;
 
@@ -58,6 +67,8 @@ export interface BudgetPollerOptions {
   spawnCodex?: () => CodexProcess;
   log: (line: string) => void;
   clock?: () => number;
+  /** Waits between looks at another bridge's poll (a fresh read). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 interface CacheEntry {
@@ -89,19 +100,37 @@ export class BudgetPoller {
    * The account's budget: the cached reading while it is fresh (another
    * bridge's, or this one's), else a new one. Undefined when the CLI has
    * none (or another bridge is polling and nothing is cached yet).
+   *
+   * `maxAgeMs`: a reading at most this old, or none (the runner's check of an API's refusal,
+   * src/runner/refusals.ts). While another bridge polls, it waits for that poll (up to about a
+   * run's time) rather than take an older reading.
    */
-  async read(): Promise<BudgetFact | undefined> {
+  async read(options: { maxAgeMs?: number } = {}): Promise<BudgetFact | undefined> {
     if (this.#missing) {
       return undefined;
     }
-    const now = this.#clock();
-    const cached = await this.#readCache();
+    const fresh = options.maxAgeMs !== undefined;
     // A little short of the interval, so the poll that set it doesn't make the next one wait a round.
-    if (cached !== undefined && now - cached.at < this.#options.everyMs * 0.9) {
-      return cached.fact;
-    }
-    if (!(await this.#takeLock(now))) {
-      return cached?.fact;
+    const maxAge = options.maxAgeMs ?? this.#options.everyMs * 0.9;
+    for (let waited = 0; ; waited++) {
+      const now = this.#clock();
+      const cached = await this.#readCache();
+      if (cached !== undefined && now - cached.at < maxAge) {
+        return cached.fact;
+      }
+      if (await this.#takeLock(now)) {
+        break;
+      }
+      if (!fresh) {
+        return cached?.fact;
+      }
+      if (waited >= LOCK_WAITS) {
+        this.#options.log(
+          `no fresh ${this.#options.source} budget reading: another poll held the lock too long`,
+        );
+        return undefined;
+      }
+      await (this.#options.sleep ?? sleep)(LOCK_WAIT_MS);
     }
     try {
       let fact: BudgetFact | undefined;

@@ -89,5 +89,6 @@ export async function launchSettings(input: LaunchInput): Promise<LaunchSettings
     env,
     ...(credentials !== undefined && { credentials }),
     ...(plan.fresh === true && { fresh: true }),
+    provider: plan.provider,
   };
 }

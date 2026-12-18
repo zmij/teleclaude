@@ -25,7 +25,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "../bridge/budget.js";
 import { runCustodian } from "../custodian/run.js";
-import type { BudgetFact } from "../shared/budget.js";
+import type { BudgetFact, BudgetSource } from "../shared/budget.js";
 import {
   launcherPath,
   reexecNodePath,
@@ -109,11 +109,13 @@ import { descendants, killTool, matchTool, systemProcessTable } from "./processe
 import {
   codexEnv,
   codexModels,
+  muteErrorLogs,
   type ProxyDeps,
   proxy,
   proxyHealth,
   proxyPaths,
   readProxySettings,
+  restartProxyService,
   setUpCodex,
   signInCodex,
 } from "./proxy.js";
@@ -266,6 +268,49 @@ function budgetReader(
       },
     );
     return (await poller).read();
+  };
+}
+
+/** What the Codex proxy's environment adds (proxy.ts codexEnv) that says "not a subscription". */
+const CODEX_ONLY_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "TELECLAUDE_PROVIDER"];
+
+/**
+ * Fresh readings of an account's limits, for the runner's check of an API's refusal
+ * (refusals.ts): a poller per source and account, sharing the bridges' cache and lock. The
+ * source is the provider's at the refusal (a session can move between them): Codex's CLI, or
+ * claude's `/usage` for the environment without the proxy's. None when that environment has no
+ * subscription to read (an API key, a gateway, a custody plan).
+ */
+function limitsReader(
+  env: () => Readonly<Record<string, string | undefined>>,
+  everyMs: number,
+  log: (line: string) => void,
+): (source: BudgetSource, maxAgeMs: number) => Promise<BudgetFact | undefined> {
+  const pollers = new Map<string, BudgetPoller>();
+  return async (source, maxAgeMs) => {
+    const base = env();
+    let sourceEnv: Record<string, string | undefined>;
+    if (source === "codex") {
+      sourceEnv = { ...base, TELECLAUDE_PROVIDER: "codex" };
+    } else {
+      sourceEnv = { ...base };
+      if (base.TELECLAUDE_PROVIDER === "codex") {
+        for (const key of CODEX_ONLY_ENV) {
+          delete sourceEnv[key];
+        }
+      }
+    }
+    if (budgetSourceOf(sourceEnv) !== source) {
+      return undefined;
+    }
+    const account = budgetAccountOf(source, sourceEnv);
+    const key = `${source}\n${account}`;
+    let poller = pollers.get(key);
+    if (poller === undefined) {
+      poller = new BudgetPoller({ source, dir: await ensureRuntimeDir(), account, everyMs, log });
+      pollers.set(key, poller);
+    }
+    return poller.read({ maxAgeMs });
   };
 }
 
@@ -1078,6 +1123,20 @@ async function runRunner(run: RunArgs): Promise<number> {
       `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`,
     );
     const deps = proxyDeps();
+    // The proxy's error logs hold whole conversations: none, for installs older than that too.
+    const paths = proxyPaths(deps.home);
+    void readProxySettings(deps, paths)
+      .then(async (settings) => {
+        if (settings !== undefined) {
+          const removed = await muteErrorLogs(deps, paths);
+          if (removed > 0) {
+            log(`removed ${removed} error logs of the Codex proxy (they held whole requests)`);
+          }
+        }
+      })
+      .catch((error: unknown) =>
+        log(`stopping the Codex proxy's error logs failed: ${(error as Error).message}`),
+      );
     codex = new CodexSignIn({
       health: () => proxyHealth(deps, proxyPaths(deps.home)),
       signIn: (onCode) => signInCodex(deps, { onCode }, controller.signal),
@@ -1537,6 +1596,16 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log,
   );
+  // The same, read fresh for the provider an API refusal came from (refusals.ts).
+  const readLimits = limitsReader(
+    () => ({
+      ...process.env,
+      ...spec.env,
+      ...(onPlans && plan !== undefined && { [PLAN_ENV]: plan }),
+    }),
+    (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
+    log,
+  );
   // Briefs of its work in its topic (#409): its own /recap, when it goes idle after work.
   const briefs = new BriefKeeper(
     {
@@ -1570,6 +1639,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       processes: claudeProcesses(),
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...(readBudget !== undefined && { readBudget }),
+      readLimits,
+      restartProxy: () => restartProxyService(proxyDeps()),
       ...(onPlans &&
         spec.plans !== undefined &&
         plan !== undefined && {
