@@ -9,6 +9,8 @@ import { type Reply, SwitchboardError } from "../shared/client.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import {
   MAX_WRAP_COMMANDS,
+  type QueueAction,
+  type QueuedMessageRef,
   type RequestBody,
   type RunnerResult,
   type SessionEvent,
@@ -92,6 +94,9 @@ export class SwitchboardLink implements TelegramOut {
   readonly #onMessage: (message: OwnerMessage) => void;
   readonly #onDraftStopped: ((draftId: number) => void) | undefined;
   readonly #onPress: ((event: ButtonPressEvent) => void) | undefined;
+  readonly #onQueueAction:
+    | ((action: QueueAction, chatId: number, messageId: number) => void)
+    | undefined;
   readonly #onSpawn: SpawnHandler | undefined;
   readonly #spawnDefault: SpawnLifetime | undefined;
   readonly #harness: boolean;
@@ -128,6 +133,8 @@ export class SwitchboardLink implements TelegramOut {
       onDraftStopped?: (draftId: number) => void;
       /** The owner pressed a button under one of the runner's messages. */
       onPress?: (event: ButtonPressEvent) => void;
+      /** A press on a waiting message's Send now or Cancel (#214). */
+      onQueueAction?: (action: QueueAction, chatId: number, messageId: number) => void;
       /** A session asked this runner for a new one (docs/design/spawning.md). */
       onSpawn?: SpawnHandler;
       /** A spawn's lifetime when it names none (`spawn.default`): /spawn marks it. */
@@ -161,6 +168,7 @@ export class SwitchboardLink implements TelegramOut {
     this.#onMessage = options.onMessage;
     this.#onDraftStopped = options.onDraftStopped;
     this.#onPress = options.onPress;
+    this.#onQueueAction = options.onQueueAction;
     this.#onSpawn = options.onSpawn;
     this.#spawnDefault = options.spawnDefault;
     this.#harness = options.harness === true;
@@ -406,6 +414,8 @@ export class SwitchboardLink implements TelegramOut {
             this.#onMessage(event);
           } else if (event.type === "draft-stopped") {
             this.#onDraftStopped?.(event.draftId);
+          } else if (event.type === "queue-action") {
+            this.#onQueueAction?.(event.action, event.chatId, event.messageId);
           } else if (event.type === "button-press") {
             this.#onPress?.(event);
           } else if (event.type === "spawn" && connection !== undefined) {
@@ -529,6 +539,52 @@ export class SwitchboardLink implements TelegramOut {
         this.#deps.log(`sending to the owner failed: ${(error as Error).message}`);
         return undefined;
       }
+    }
+  }
+
+  /** The owner's message waits for the running turn: the switchboard marks it (#214). */
+  async queueHold(ref: QueuedMessageRef): Promise<void> {
+    const hosted = await this.#ready();
+    if (hosted === undefined) {
+      return;
+    }
+    try {
+      await hosted.connection.request({
+        type: "queue",
+        sessionId: hosted.sessionId,
+        action: "hold",
+        messages: [ref],
+      });
+    } catch (error) {
+      this.#deps.log(
+        `marking the owner's message ${ref.messageId} queued failed: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  /** Which of these waiting messages may go to claude now (#214); undefined when not asked. */
+  async queueRelease(refs: QueuedMessageRef[]): Promise<QueuedMessageRef[] | undefined> {
+    const hosted = await this.#ready();
+    if (hosted === undefined) {
+      return undefined;
+    }
+    try {
+      const reply = await hosted.connection.request({
+        type: "queue",
+        sessionId: hosted.sessionId,
+        action: "release",
+        messages: refs,
+      });
+      const released = reply.queue?.released;
+      if (released === undefined) {
+        return undefined;
+      }
+      return refs.filter((ref) =>
+        released.some((done) => done.chatId === ref.chatId && done.messageId === ref.messageId),
+      );
+    } catch (error) {
+      this.#deps.log(`checking the owner's waiting messages failed: ${(error as Error).message}`);
+      return undefined;
     }
   }
 

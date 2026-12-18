@@ -166,6 +166,7 @@ import { OwnerTopic } from "./owner-topic.js";
 import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
+import { type ChatReactionList, QueueMarks } from "./queue-marks.js";
 import { deliverRestartNotes, type RestartNotice, type RestartRequester } from "./restart-notes.js";
 import {
   addressedCommand,
@@ -1871,6 +1872,82 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       log(`setting a reaction in chat ${chatId} failed: ${(error as Error).message}`);
     }
   };
+
+  // Queued messages (#214, docs/design/queued-messages.md): the marks and buttons of
+  // messages a session holds while in a turn.
+  const queueMarks = new QueueMarks({
+    ownerId: bot.ownerId,
+    react: async (chatId, messageId, reaction) => {
+      await telegram.react(chatId, messageId, reaction);
+      store.setBotReaction(chatId, messageId, reaction, true);
+    },
+    chatReactions: async (chatId) => {
+      const chat = (await telegram.callApi("getChat", { chat_id: chatId })) as {
+        available_reactions?: ChatReactionList;
+      };
+      return chat.available_reactions;
+    },
+    describeCustomEmoji: (ids) => telegram.describeCustomEmoji(ids),
+    postButtons: async (ref, text, keyboard, ephemeralTo) => {
+      const replyMarkup = { inline_keyboard: keyboard };
+      if (ephemeralTo !== undefined) {
+        try {
+          const [id] = await telegram.send(ref.chatId, text, {
+            threadId: ref.threadId,
+            silent: true,
+            replyMarkup,
+            ephemeral: { receiverId: ephemeralTo },
+          });
+          if (id !== undefined) {
+            return { messageId: id, ephemeralTo };
+          }
+        } catch (error) {
+          // A bot that is not an administrator may not (after 15 s): in the chat instead.
+          log(`the queued buttons could not go ephemerally: ${(error as Error).message}`);
+        }
+      }
+      const [id] = await telegram.send(ref.chatId, text, {
+        threadId: ref.threadId,
+        silent: true,
+        replyTo: ref.messageId,
+        replyMarkup,
+      });
+      if (id === undefined) {
+        throw new Error("Telegram returned no message id");
+      }
+      return { messageId: id };
+    },
+    deleteButtons: async (chatId, message) => {
+      await (message.ephemeralTo !== undefined
+        ? telegram.callApi("deleteEphemeralMessage", {
+            chat_id: chatId,
+            receiver_user_id: message.ephemeralTo,
+            ephemeral_message_id: message.messageId,
+          })
+        : telegram.callApi("deleteMessage", { chat_id: chatId, message_id: message.messageId }));
+    },
+    delivered: async (ref) => {
+      typing.start(ref.chatId, ref.threadId);
+      await setReaction(ref.chatId, ref.messageId, DELIVERED_REACTION, true);
+    },
+    tell: (holder, action, ref) => server.tellQueueAction(holder, action, ref),
+    now,
+    log,
+  });
+
+  /** A press on a queued message's Send now or Cancel; returns whether it was one. */
+  const onQueuePress = (press: CallbackPress): Promise<boolean> =>
+    queueMarks.onPress({
+      data: press.data ?? "",
+      from: press.from.id,
+      answer: async (text) => {
+        try {
+          await telegram.answerCallback(press.id, text);
+        } catch (error) {
+          log(`answering a queued message's button failed: ${(error as Error).message}`);
+        }
+      },
+    });
 
   // Custom emoji lookups in flight, so each id is asked for once at a time.
   const lookups = new Map<string, Promise<void>>();
@@ -4225,6 +4302,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           // every other press as usual.
           if (
             !(await admin.onPress(press)) &&
+            !(await onQueuePress(press)) &&
             !(await onFrontDeskPress(press)) &&
             !(await onFormPress(press)) &&
             !(await onSettingsPress(press)) &&
@@ -6936,6 +7014,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();
     },
+    queueMarks,
     redactOwnerMessage: async (messageId, threadId) => {
       // The store first: once its text is blank, no history shows it, even if Telegram refuses.
       if (!store.eraseText(bot.ownerId, messageId, bot.ownerId, threadId)) {

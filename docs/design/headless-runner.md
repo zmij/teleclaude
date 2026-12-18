@@ -130,7 +130,9 @@ turn at a time (a queue of at most 20), and sends claude's text, progress and tu
 the ordinary `send`, `edit` and `chat-action` requests, as the session. The session is told about
 all this in its system prompt (`--append-system-prompt`), so it answers in its reply and not with
 `send`. `/stop` writes the stream-json control request `{"type":"control_request","request":
-{"subtype":"interrupt"}}`; claude ends the turn with `error_during_execution`.
+{"subtype":"interrupt"}}`; claude ends the turn with `error_during_execution`. A message that has
+to wait is marked queued, with Send now and Cancel, and the runner asks the switchboard before it
+writes it ([Queued messages](queued-messages.md)).
 
 **Answers stream as drafts.** The runner runs claude with `--include-partial-messages` and shows
 the text as it comes as a Telegram draft (`sendMessageDraft`, Bot API 9.3) in the owner's chat,
