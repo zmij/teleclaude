@@ -293,6 +293,9 @@ call `escalate` with what is needed and why: it goes to the owner's DM (your own
 creator sees it waiting, and the owner's answer arrives later as a message. Don't ask the creator
 to approve it: only the owner can. `app_publish` works with a folder as usual: it travels as
 contents, and the app always gets sandbox isolation and access within the sandbox's chats.
+Outside a container a sandbox runs in auto mode: a step auto mode turns down comes back as a
+denial with its reason; don't work around it, do the rest or `escalate`. A permission prompt
+waits for the owner's Allow or Deny and a timeout denies it.
 
 ## Several sessions on one bot
 

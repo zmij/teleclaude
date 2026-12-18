@@ -465,7 +465,7 @@ telegram:
         talks-to: [playground] # optional: profiles its sessions may session_send to; default its own; the front desk always
         owner-terminal: true # optional: its sessions may post to your DM and answer @all; default false
         socket: /run/teleclaude/playground.sock # optional: the link's socket; default in the runtime folder
-        container: true # optional: its runner runs in a container (bypassPermissions); default false: the harness's sandbox, prompts relayed to you
+        container: true # optional: its runner runs in a container (bypassPermissions); default false: auto mode in the harness's sandbox, prompts relayed to you
         plan: main # optional: the custody plan its runner takes, one of yours
         model: sonnet # optional: what its sessions start on
         models: { allow: ["claude-sonnet-*"], deny: [] } # optional: models it may run on; needs model

@@ -613,6 +613,8 @@ export interface SwitchboardServerOptions {
     sessionId: string,
     label: string,
     action: PermissionAction,
+    /** A sandbox session's prompt, from its runner: always the owner's, nobody else answers. */
+    options?: { sandbox?: boolean },
   ) => Promise<PermissionOutcome>;
   messenger: Messenger;
   /** Edits and deletes of the bot's own messages. */
@@ -6773,6 +6775,10 @@ export class SwitchboardServer {
       this.#sandboxReport(connection, id, claim, action);
       return;
     }
+    if (action.kind === "permission") {
+      await this.#sandboxPermission(connection, id, claim, action);
+      return;
+    }
     const creator = action.kind === "credentials" ? undefined : action.creator;
     if (
       claim.creator !== undefined &&
@@ -7223,6 +7229,58 @@ export class SwitchboardServer {
       }
     }
     return entries;
+  }
+
+  /**
+   * A permission prompt of a session the sandbox runner named (its claude asks on
+   * stdio), put to the owner through the permission relay: in the session's own
+   * topic of the owner's DM, its creator's DM showing it waiting. Only the owner's
+   * press decides; the runner only asks, waits and closes its own requests, and
+   * only for an attached session it named.
+   */
+  async #sandboxPermission(
+    connection: ConnectionId,
+    id: number,
+    claim: { profile: string; creator?: number },
+    action: Extract<SandboxRunnerAction, { kind: "permission" }>,
+  ): Promise<void> {
+    const named = this.#sandboxNamed.get(action.session);
+    if (
+      named === undefined ||
+      named.profile !== claim.profile ||
+      (claim.creator !== undefined && named.creator !== claim.creator)
+    ) {
+      this.#respond(
+        connection,
+        id,
+        "sandbox-refused",
+        `session ${action.session} is not one this runner named`,
+      );
+      return;
+    }
+    const attached = this.#attachments.attachedSession(action.session);
+    if (attached === undefined) {
+      this.#respond(connection, id, "not-attached", `session ${action.session} is not attached`);
+      return;
+    }
+    const run = this.#options.permission;
+    if (run === undefined) {
+      this.#respond(
+        connection,
+        id,
+        "permission-failed",
+        "this switchboard has no permission relay",
+      );
+      return;
+    }
+    try {
+      const permission = await run(action.session, attached.label, action.action, {
+        sandbox: true,
+      });
+      this.#write(connection, { type: "response", id, ok: true, permission });
+    } catch (error) {
+      this.#respond(connection, id, "permission-failed", error as Error);
+    }
   }
 
   /**

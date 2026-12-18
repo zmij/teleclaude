@@ -1,6 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { type Reply, SwitchboardError } from "../shared/client.js";
+import type { PermissionAction, PermissionState } from "../shared/permission.js";
 import type { RequestBody, SandboxRunnerProfile } from "../shared/protocol.js";
 import {
   modelProblem,
@@ -118,6 +119,10 @@ class FakeSwitchboard {
   profile: SandboxRunnerProfile;
   /** Repositories it gives no token for. */
   readonly noToken = new Set<string>();
+  /** What each permission `wait` answers, in turn; `pending` once they run out. */
+  readonly permissionStates: PermissionState[] = [];
+  /** The permission requests the runner made. */
+  readonly permissions: PermissionAction[] = [];
 
   constructor(profile: SandboxRunnerProfile) {
     this.profile = profile;
@@ -138,6 +143,22 @@ class FakeSwitchboard {
     if (action.kind === "report" || action.kind === "model-refused") {
       // What the runner saw of its sessions: kept in the requests, not the events.
       return {};
+    }
+    if (action.kind === "permission") {
+      const asked = action.action;
+      this.permissions.push(asked);
+      if (asked.kind === "ask") {
+        return { permission: { kind: "asked", requestId: 7, timeoutMs: 600_000 } };
+      }
+      if (asked.kind === "wait") {
+        const state = this.permissionStates.shift();
+        if (state === undefined) {
+          // Pending: a short real wait, so the runner's loop doesn't spin.
+          await new Promise((resolve) => setTimeout(resolve, 2));
+        }
+        return { permission: { kind: "state", requestId: 7, state: state ?? "pending" } };
+      }
+      return { permission: { kind: "state", requestId: 7, state: "closed" } };
     }
     this.events.push(
       `${action.kind}${"session" in action ? ` ${action.session}` : ""}${"creator" in action && action.creator !== undefined ? ` ${action.creator}` : ""}${"repo" in action ? ` ${action.repo}` : ""}`,
@@ -334,6 +355,8 @@ describe("sandboxClaudeArgs", () => {
     ]);
     const outside = sandboxClaudeArgs(playground({ container: false }), "/opt/teleclaude");
     expect(outside).not.toContain("bypassPermissions");
+    // Auto mode: what it still leaves to a person goes to the owner (the prompt tool).
+    expect(outside[outside.indexOf("--permission-mode") + 1]).toBe("auto");
     const settings = outside[outside.indexOf("--settings") + 1] as string;
     expect(JSON.parse(settings)).toEqual({
       sandbox: { enabled: true, allowUnsandboxedCommands: false },
@@ -640,6 +663,78 @@ describe("SandboxRunner", () => {
     expect(board.events[0]).toBe(`claim ${BOB}`);
     expect(children).toHaveLength(1);
     expect(runner.sessions).toEqual([String(BOB)]);
+    controller.abort();
+    await done;
+  });
+
+  it("asks on stdio outside a container and puts each prompt to the owner over the link", async () => {
+    const board = new FakeSwitchboard(
+      playground({ container: false, creators: [{ id: ALICE, name: "Alice", repos: [] }] }),
+    );
+    board.permissionStates.push("pending", "allowed", "denied");
+    const { runner, children, controller, started, settle } = harness(board);
+    const done = runner.run();
+    await started(1);
+    const child = children[0] as FakeClaude;
+    expect(child.arg("--permission-prompt-tool")).toBe("stdio");
+    expect(child.arg("--permission-mode")).toBe("auto");
+    const id = child.arg("--session-id") as string;
+    const ask = (requestId: string, input: Record<string, unknown>): void =>
+      child.emit({
+        type: "control_request",
+        request_id: requestId,
+        request: { subtype: "can_use_tool", tool_name: "Bash", input },
+      });
+    const answers = (): unknown[] =>
+      child.written
+        .map((line) => JSON.parse(line) as { type: string; response?: unknown })
+        .filter((record) => record.type === "control_response")
+        .map((record) => record.response);
+    ask("r1", { command: "git push" });
+    await settle(40);
+    expect(board.permissions[0]).toEqual({ kind: "ask", tool: "Bash", preview: "git push" });
+    const asks = board.requests.filter(
+      (r) => r.type === "sandbox-runner" && r.action.kind === "permission",
+    );
+    expect(
+      asks.every(
+        (r) => r.type === "sandbox-runner" && "session" in r.action && r.action.session === id,
+      ),
+    ).toBe(true);
+    expect(answers()).toEqual([
+      {
+        subtype: "success",
+        request_id: "r1",
+        response: { behavior: "allow", updatedInput: { command: "git push" } },
+      },
+    ]);
+    ask("r2", { command: "rm -r build" });
+    await settle(40);
+    expect(answers()[1]).toEqual({
+      subtype: "success",
+      request_id: "r2",
+      response: { behavior: "deny", message: "The owner denied this in Telegram." },
+    });
+    // A request claude cancels is closed at the switchboard, and not answered.
+    ask("r3", { command: "make" });
+    await settle(10);
+    child.emit({ type: "control_cancel_request", request_id: "r3" });
+    await settle(40);
+    expect(board.permissions.at(-1)).toEqual({ kind: "close", requestId: 7, reason: "cancelled" });
+    expect(answers()).toHaveLength(2);
+    controller.abort();
+    await done;
+  });
+
+  it("asks nothing on stdio in a container", async () => {
+    const board = new FakeSwitchboard(
+      playground({ creators: [{ id: ALICE, name: "Alice", repos: [] }] }),
+    );
+    const { runner, children, controller, started } = harness(board);
+    const done = runner.run();
+    await started(1);
+    expect(children[0]?.request.argv).not.toContain("--permission-prompt-tool");
+    expect(children[0]?.arg("--permission-mode")).toBe("bypassPermissions");
     controller.abort();
     await done;
   });

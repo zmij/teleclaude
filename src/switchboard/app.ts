@@ -6562,7 +6562,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     telemetry,
     metrics: () => telemetry.snapshot(),
     widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
-    permission: (sessionId, label, action) => permissions.handle(sessionId, label, action),
+    permission: (sessionId, label, action, options) =>
+      permissions.handle(sessionId, label, action, options),
     requestUsers: requestUsersFor,
     chatActions: {
       start: (chatId, threadId, action, ms) => typing.start(chatId, threadId, action, ms),

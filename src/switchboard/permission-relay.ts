@@ -56,6 +56,8 @@ interface RelayRequest {
   /** Part of the button data, so a stale button from before a restart never matches a new request. */
   nonce: string;
   sessionId: string;
+  /** A sandbox session's, from its runner: no app answers it, a timeout denies it. */
+  sandbox: boolean;
   /** The first line of the verdict: who asked, for which tool. */
   toolLine: string;
   preview: string;
@@ -77,6 +79,12 @@ const VERDICTS: Record<PermissionResolution, string> = {
   "closed-app": "Answered in the app",
   "closed-cancelled": "✖ Cancelled in the app",
   "closed-ended": "No longer waiting: the session detached or ended",
+};
+
+/** The verdicts that differ for a sandbox session's request, which has no app to answer it. */
+const SANDBOX_VERDICTS: Partial<Record<PermissionResolution, string>> = {
+  "timed-out": "⌛ Timed out; denied",
+  "closed-cancelled": "✖ Cancelled: the session stopped waiting",
 };
 
 /** What a sandbox's terminal shows once a request is decided (the owner's message has more). */
@@ -183,10 +191,11 @@ export class PermissionRelay {
     sessionId: string,
     label: string,
     action: PermissionAction,
+    options: { sandbox?: boolean } = {},
   ): Promise<PermissionOutcome> {
     switch (action.kind) {
       case "ask":
-        return this.#ask(sessionId, label, action);
+        return this.#ask(sessionId, label, action, options.sandbox === true);
       case "wait":
         return {
           kind: "state",
@@ -206,8 +215,10 @@ export class PermissionRelay {
     sessionId: string,
     label: string,
     action: Extract<PermissionAction, { kind: "ask" }>,
+    sandbox: boolean,
   ): Promise<PermissionOutcome> {
-    if (!this.#deps.enabled) {
+    // A sandbox's prompts always go to the owner: nobody else may answer them.
+    if (!this.#deps.enabled && !sandbox) {
       return { kind: "off", reason: "permission-relay is off for this bot" };
     }
     if (this.#deps.ownerId <= 0) {
@@ -223,7 +234,9 @@ export class PermissionRelay {
     const question = compose({
       head: `🔐 ${toolLine}`,
       preview,
-      tail: `Allow it? Answer here or in the app; the first answer counts. Waits ${minutes(timeoutMs)}.`,
+      tail: sandbox
+        ? `Allow it? Only your answer counts. Waits ${minutes(timeoutMs)}, then it is denied.`
+        : `Allow it? Answer here or in the app; the first answer counts. Waits ${minutes(timeoutMs)}.`,
     });
     let messageId: number | undefined;
     try {
@@ -256,6 +269,7 @@ export class PermissionRelay {
       id,
       nonce,
       sessionId,
+      sandbox,
       toolLine,
       preview,
       messageId,
@@ -442,7 +456,7 @@ export class PermissionRelay {
     }
     // The tool line stays, so the owner knows which request it was.
     const verdict = compose({
-      head: VERDICTS[outcome],
+      head: (request.sandbox ? SANDBOX_VERDICTS[outcome] : undefined) ?? VERDICTS[outcome],
       line: request.toolLine,
       preview: request.preview,
     });

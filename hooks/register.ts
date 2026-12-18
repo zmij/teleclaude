@@ -7428,8 +7428,9 @@ async function relayPermission(
   } catch {
     hosted = undefined;
   }
-  if (hosted === "1") {
-    // Under teleclaude run the runner asks the owner itself (its prompt tool): one place asks.
+  if (hosted === "1" || hosted === "sandbox") {
+    // Under teleclaude run (a sandbox's runner too) the runner asks the owner itself (its
+    // prompt tool): one place asks.
     return undefined;
   }
   const candidates = relayBots();
