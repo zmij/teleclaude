@@ -9,7 +9,8 @@ with the caption, and the message id. Nothing is downloaded unless Claude asks.
 - `download` writes a message's file into a directory **the session chooses** (it must exist), under
   a generated name, never the sender's file name, and returns the path, type and size.
 - The file belongs to the session, which deletes it when done; the switchboard keeps no files.
-- Telegram lets bots download at most 20 MB.
+- Telegram lets bots download at most 20 MB. For a larger file the session sends the person an
+  [upload link](one-shot-links.md) instead (`upload_link`); `download`'s refusal suggests it.
 - Video notes are only described; stickers download as `.webp`, `.tgs` or `.webm` (see
   [Stickers](stickers.md) for making and sending them). Voice messages can be downloaded, and turned into
   text with `transcribe` once [transcription](transcription.md) is set up.

@@ -8800,6 +8800,19 @@ var WELCOME_SOURCE_KEYS = [
   OWNER_INVITED
 ];
 
+// src/shared/one-shot-links.ts
+var MINUTE_MS = 6e4;
+var HOUR_MS = 60 * MINUTE_MS;
+var DAY_MS2 = 24 * HOUR_MS;
+var DEFAULT_UPLOAD_MAX_BYTES = 2 * 1024 ** 3;
+var MAX_UPLOAD_MAX_BYTES = 20 * 1024 ** 3;
+var DEFAULT_KEEP_UPLOADS_MS = 14 * DAY_MS2;
+var MIN_LINK_EXPIRY_MS = 5 * MINUTE_MS;
+var MAX_LINK_EXPIRY_MS = 7 * DAY_MS2;
+var LINK_RECORD_GRACE_MS = 7 * DAY_MS2;
+var SECRET_MAX_BYTES = 64 * 1024;
+var DEFAULT_SECRET_EXPIRY_MS = 30 * MINUTE_MS;
+
 // src/shared/reactions.ts
 var REACTION_EMOJI = [
   "\u{1F44D}",
@@ -9701,16 +9714,16 @@ function botFileKey(environment, name) {
 }
 __name(botFileKey, "botFileKey");
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
-var DAY_MS2 = 24 * 60 * 60 * 1e3;
+var DAY_MS3 = 24 * 60 * 60 * 1e3;
 var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
-var DEFAULT_RETENTION_MS = 7 * DAY_MS2;
+var DEFAULT_RETENTION_MS = 7 * DAY_MS3;
 var DURATION_UNITS = {
   h: 60 * 60 * 1e3,
-  d: DAY_MS2,
-  w: 7 * DAY_MS2,
-  m: 30 * DAY_MS2,
+  d: DAY_MS3,
+  w: 7 * DAY_MS3,
+  m: 30 * DAY_MS3,
   // months, approximated as 30 days
-  y: 365 * DAY_MS2
+  y: 365 * DAY_MS3
 };
 function parseDuration(value, where = "duration") {
   const match = typeof value === "string" ? /^\s*(\d+)\s*([hdwmy])\s*$/i.exec(value) : null;
@@ -9779,7 +9792,7 @@ var DEFAULT_ALERTS = {
 };
 var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
-var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS2;
+var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS3;
 function parsePinnedRetention(value, where) {
   if (value === void 0 || value === "forever") {
     return void 0;
@@ -12537,8 +12550,43 @@ var APPS_KEYS = [
   "storage-bytes",
   "unused-after",
   "direct-link",
-  "permanent"
+  "permanent",
+  "links"
 ];
+var LINKS_KEYS = ["upload-max-size", "keep-uploads", "secret-folders"];
+function parseLinksConfig(value, where) {
+  if (value === void 0 || value === null) {
+    return {};
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, LINKS_KEYS, where);
+  const config = {};
+  if (map2["upload-max-size"] !== void 0) {
+    const bytes = parseBytes(map2["upload-max-size"]);
+    if (bytes === void 0 || bytes > MAX_UPLOAD_MAX_BYTES) {
+      throw new ConfigError(`${where}.upload-max-size must be a size such as 2GiB (at most 20GiB)`);
+    }
+    config.uploadMaxBytes = bytes;
+  }
+  if (map2["keep-uploads"] !== void 0) {
+    config.keepUploadsMs = parseDuration(map2["keep-uploads"], `${where}.keep-uploads`);
+  }
+  const folders = map2["secret-folders"];
+  if (folders !== void 0 && folders !== null) {
+    if (!Array.isArray(folders)) {
+      throw new ConfigError(`${where}.secret-folders must be a list of folders`);
+    }
+    config.secretFolders = folders.map((entry, index) => {
+      const resolved = resolvePath(entry, `${where}.secret-folders[${index}]`, void 0);
+      if (resolved === "/") {
+        throw new ConfigError(`${where}.secret-folders[${index}] can't be the root folder`);
+      }
+      return resolved;
+    });
+  }
+  return config;
+}
+__name(parseLinksConfig, "parseLinksConfig");
 var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access", "manifest", "files"];
 var PERMANENT_OWN_FIELDS = ["id", "title", "access"];
 function parsePermanentManifest(value, at) {
@@ -12660,7 +12708,8 @@ function parseApps2(value, where, baseDir) {
     storageBytes,
     unusedAfterMs,
     ...typeof directLink === "string" && { directLink },
-    permanent
+    permanent,
+    ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) }
   };
 }
 __name(parseApps2, "parseApps");
@@ -13794,6 +13843,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.info !== void 0 && { info: message.info },
         ...message.sessionFacts !== void 0 && { sessionFacts: message.sessionFacts },
         ...message.history !== void 0 && { history: message.history },
+        ...message.sessionHistory !== void 0 && { sessionHistory: message.sessionHistory },
         ...message.count !== void 0 && { count: message.count },
         ...message.kept !== void 0 && { kept: message.kept },
         ...message.pins !== void 0 && { pins: message.pins },
@@ -13833,6 +13883,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.usersRequest !== void 0 && { usersRequest: message.usersRequest },
         ...message.timer !== void 0 && { timer: message.timer },
+        ...message.oneShotLink !== void 0 && { oneShotLink: message.oneShotLink },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },

@@ -174,8 +174,8 @@ confirm: destructive # optional: admin actions that wait for your OK in Telegram
 ```
 
 - **Storage:** one SQLite database per bot, `~/.local/share/teleclaude/<bot>.sqlite` (or under
-  `$XDG_DATA_HOME`), readable by you only: messages (received and sent), reactions, poll votes,
-  transcripts, and the access you granted. Everything but access is deleted after `retention`,
+  `$XDG_DATA_HOME`), readable by you only: messages (received and sent), the messages between
+  sessions, reactions, poll votes, transcripts, and the access you granted. Everything but access is deleted after `retention`,
   except messages kept longer or pinned ([keeping messages and pins](messages.md#keeping-messages-and-pins)).
 
 ## Sessions
@@ -707,6 +707,10 @@ telegram:
       max-app-bytes: 20MiB # optional: the files of one version; default 20MiB
       storage-bytes: 5MiB # optional: what one app's storage may hold (keys and values); default 5MiB
       unused-after: 7d # optional: scratch apps nobody opened for this long are discarded (you're told a day before); default 7d
+      links: # optional: one-shot upload and secret links (upload_link, secret_link) on the same public URL; see docs/one-shot-links.md
+        upload-max-size: 2GiB # optional: the largest file a link takes (a session may ask for less); default 2GiB, at most 20GiB
+        keep-uploads: 14d # optional: uploaded files are deleted this long after they came; default 14d
+        secret-folders: [~/.config/myapp] # optional: folders a secret link (secret_link) may write into besides the bot's secrets folder; absolute or ~/; default none
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
         board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), public or {users, dm, group, chats}
         # optional on a permanent app, to serve a folder (an example clone, say) without editing it

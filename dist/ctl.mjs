@@ -24489,6 +24489,107 @@ var WELCOME_SOURCE_KEYS = [
   OWNER_INVITED
 ];
 
+// src/shared/one-shot-links.ts
+var MINUTE_MS = 6e4;
+var HOUR_MS = 60 * MINUTE_MS;
+var DAY_MS2 = 24 * HOUR_MS;
+var DEFAULT_UPLOAD_MAX_BYTES = 2 * 1024 ** 3;
+var MAX_UPLOAD_MAX_BYTES = 20 * 1024 ** 3;
+var DEFAULT_KEEP_UPLOADS_MS = 14 * DAY_MS2;
+var MIN_LINK_EXPIRY_MS = 5 * MINUTE_MS;
+var MAX_LINK_EXPIRY_MS = 7 * DAY_MS2;
+var LINK_RECORD_GRACE_MS = 7 * DAY_MS2;
+var SECRET_MAX_BYTES = 64 * 1024;
+var DEFAULT_SECRET_EXPIRY_MS = 30 * MINUTE_MS;
+var MAX_SECRET_EXPIRY_MS = DAY_MS2;
+var SECRET_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
+function parseOneShotLinkSpec(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("the link must be an object with kind and label");
+  }
+  const map2 = value;
+  if (map2.kind !== "upload" && map2.kind !== "secret") {
+    throw new Error("kind must be upload or secret");
+  }
+  const kind = map2.kind;
+  const label = map2.label;
+  if (typeof label !== "string" || label.trim() === "" || label.length > 100) {
+    throw new Error("label must be 1-100 characters: what the link is for");
+  }
+  const integer2 = /* @__PURE__ */ __name((key, min) => {
+    const entry = map2[key];
+    if (entry === void 0 || entry === null) {
+      return void 0;
+    }
+    if (typeof entry !== "number" || !Number.isSafeInteger(entry) || entry < min) {
+      throw new Error(`${key} must be a whole number from ${min}`);
+    }
+    return entry;
+  }, "integer");
+  const userId = integer2("userId", 1);
+  const chatId2 = map2.chatId === void 0 || map2.chatId === null ? void 0 : map2.chatId;
+  if (chatId2 !== void 0 && (typeof chatId2 !== "number" || !Number.isSafeInteger(chatId2))) {
+    throw new Error("chatId must be a chat id");
+  }
+  const threadId = integer2("threadId", 1);
+  const maxBytes = integer2("maxBytes", 1);
+  const expiresMs = integer2("expiresMs", 1);
+  const longest = kind === "secret" ? MAX_SECRET_EXPIRY_MS : MAX_LINK_EXPIRY_MS;
+  if (expiresMs !== void 0 && (expiresMs < MIN_LINK_EXPIRY_MS || expiresMs > longest)) {
+    throw new Error(
+      `a${kind === "secret" ? " secret" : "n upload"} link expires after 5 minutes at the least, ${kind === "secret" ? "a day" : "7 days"} at the most`
+    );
+  }
+  if (kind === "secret" && maxBytes !== void 0) {
+    throw new Error("max_size is for upload links; a secret is at most 64 KiB");
+  }
+  const target = map2.target;
+  if (target !== void 0 && target !== null) {
+    if (kind !== "secret") {
+      throw new Error("target is for secret links");
+    }
+    if (typeof target !== "string" || !targetShapeOk(target)) {
+      throw new Error(
+        "target must be a name for the bot's secrets folder (letters, digits, ., _, -) or an absolute path in one of the bot's apps.links.secret-folders"
+      );
+    }
+  }
+  const text5 = map2.text;
+  if (text5 !== void 0 && text5 !== null && (typeof text5 !== "string" || text5.length > 1e3)) {
+    throw new Error("text must be up to 1000 characters");
+  }
+  if (map2.returnUrl !== void 0 && typeof map2.returnUrl !== "boolean") {
+    throw new Error("returnUrl must be true or false");
+  }
+  if (map2.returnUrl === true && (chatId2 !== void 0 || threadId !== void 0)) {
+    throw new Error("a link handed back is sent nowhere: leave out chat_id and thread_id");
+  }
+  return {
+    kind,
+    label: label.trim(),
+    ...userId !== void 0 && { userId },
+    ...typeof chatId2 === "number" && { chatId: chatId2 },
+    ...threadId !== void 0 && { threadId },
+    ...typeof text5 === "string" && text5.trim() !== "" && { text: text5 },
+    ...maxBytes !== void 0 && { maxBytes },
+    ...expiresMs !== void 0 && { expiresMs },
+    ...map2.returnUrl === true && { returnUrl: true },
+    ...typeof target === "string" && { target }
+  };
+}
+__name(parseOneShotLinkSpec, "parseOneShotLinkSpec");
+function targetShapeOk(target) {
+  if (target.length > 1024) {
+    return false;
+  }
+  if (!target.startsWith("/")) {
+    return SECRET_NAME.test(target);
+  }
+  const parts = target.split("/").slice(1);
+  return parts.length > 0 && parts.every((part) => part !== "" && part !== "." && part !== ".." && !part.includes("\0"));
+}
+__name(targetShapeOk, "targetShapeOk");
+
 // src/shared/reactions.ts
 var REACTION_EMOJI = [
   "\u{1F44D}",
@@ -25124,20 +25225,20 @@ function wallClock(schedule, at) {
   };
 }
 __name(wallClock, "wallClock");
-var MINUTE_MS = 6e4;
+var MINUTE_MS2 = 6e4;
 var DAY_MINUTES = 24 * 60;
-function nextDue(schedule, from, withinMs = 10 * 366 * DAY_MINUTES * MINUTE_MS) {
-  let at = Math.ceil(from / MINUTE_MS) * MINUTE_MS;
+function nextDue(schedule, from, withinMs = 10 * 366 * DAY_MINUTES * MINUTE_MS2) {
+  let at = Math.ceil(from / MINUTE_MS2) * MINUTE_MS2;
   const end = from + withinMs;
   while (at <= end) {
     const clock = wallClock(schedule, at);
     const toMidnight = DAY_MINUTES - (clock.hour * 60 + clock.minute);
     if (!clock.dateMatches && toMidnight > 60) {
-      at += (toMidnight - 60) * MINUTE_MS;
+      at += (toMidnight - 60) * MINUTE_MS2;
     } else if (!clock.dateMatches || !schedule.hours.has(clock.hour)) {
-      at += (60 - clock.minute) * MINUTE_MS;
+      at += (60 - clock.minute) * MINUTE_MS2;
     } else if (!schedule.minutes.has(clock.minute)) {
-      at += MINUTE_MS;
+      at += MINUTE_MS2;
     } else {
       return at;
     }
@@ -25761,16 +25862,16 @@ function botFileKey(environment, name) {
 }
 __name(botFileKey, "botFileKey");
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
-var DAY_MS2 = 24 * 60 * 60 * 1e3;
+var DAY_MS3 = 24 * 60 * 60 * 1e3;
 var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
-var DEFAULT_RETENTION_MS = 7 * DAY_MS2;
+var DEFAULT_RETENTION_MS = 7 * DAY_MS3;
 var DURATION_UNITS = {
   h: 60 * 60 * 1e3,
-  d: DAY_MS2,
-  w: 7 * DAY_MS2,
-  m: 30 * DAY_MS2,
+  d: DAY_MS3,
+  w: 7 * DAY_MS3,
+  m: 30 * DAY_MS3,
   // months, approximated as 30 days
-  y: 365 * DAY_MS2
+  y: 365 * DAY_MS3
 };
 function parseDuration(value, where = "duration") {
   const match = typeof value === "string" ? /^\s*(\d+)\s*([hdwmy])\s*$/i.exec(value) : null;
@@ -25839,7 +25940,7 @@ var DEFAULT_ALERTS = {
 };
 var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
-var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS2;
+var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS3;
 function parsePinnedRetention(value, where) {
   if (value === void 0 || value === "forever") {
     return void 0;
@@ -28598,8 +28699,43 @@ var APPS_KEYS = [
   "storage-bytes",
   "unused-after",
   "direct-link",
-  "permanent"
+  "permanent",
+  "links"
 ];
+var LINKS_KEYS = ["upload-max-size", "keep-uploads", "secret-folders"];
+function parseLinksConfig(value, where) {
+  if (value === void 0 || value === null) {
+    return {};
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, LINKS_KEYS, where);
+  const config = {};
+  if (map2["upload-max-size"] !== void 0) {
+    const bytes2 = parseBytes(map2["upload-max-size"]);
+    if (bytes2 === void 0 || bytes2 > MAX_UPLOAD_MAX_BYTES) {
+      throw new ConfigError(`${where}.upload-max-size must be a size such as 2GiB (at most 20GiB)`);
+    }
+    config.uploadMaxBytes = bytes2;
+  }
+  if (map2["keep-uploads"] !== void 0) {
+    config.keepUploadsMs = parseDuration(map2["keep-uploads"], `${where}.keep-uploads`);
+  }
+  const folders = map2["secret-folders"];
+  if (folders !== void 0 && folders !== null) {
+    if (!Array.isArray(folders)) {
+      throw new ConfigError(`${where}.secret-folders must be a list of folders`);
+    }
+    config.secretFolders = folders.map((entry, index) => {
+      const resolved = resolvePath(entry, `${where}.secret-folders[${index}]`, void 0);
+      if (resolved === "/") {
+        throw new ConfigError(`${where}.secret-folders[${index}] can't be the root folder`);
+      }
+      return resolved;
+    });
+  }
+  return config;
+}
+__name(parseLinksConfig, "parseLinksConfig");
 var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access", "manifest", "files"];
 var PERMANENT_OWN_FIELDS = ["id", "title", "access"];
 function parsePermanentManifest(value, at) {
@@ -28721,7 +28857,8 @@ function parseApps2(value, where, baseDir) {
     storageBytes,
     unusedAfterMs,
     ...typeof directLink === "string" && { directLink },
-    permanent
+    permanent,
+    ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) }
   };
 }
 __name(parseApps2, "parseApps");
@@ -31802,6 +31939,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.info !== void 0 && { info: message.info },
         ...message.sessionFacts !== void 0 && { sessionFacts: message.sessionFacts },
         ...message.history !== void 0 && { history: message.history },
+        ...message.sessionHistory !== void 0 && { sessionHistory: message.sessionHistory },
         ...message.count !== void 0 && { count: message.count },
         ...message.kept !== void 0 && { kept: message.kept },
         ...message.pins !== void 0 && { pins: message.pins },
@@ -31841,6 +31979,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.usersRequest !== void 0 && { usersRequest: message.usersRequest },
         ...message.timer !== void 0 && { timer: message.timer },
+        ...message.oneShotLink !== void 0 && { oneShotLink: message.oneShotLink },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },
@@ -34163,7 +34302,7 @@ var WATCH_DROPPED_SCHEMA = `
 `;
 
 // src/switchboard/usage-store.ts
-var DAY_MS3 = 24 * 60 * 60 * 1e3;
+var DAY_MS4 = 24 * 60 * 60 * 1e3;
 
 // src/switchboard/store.ts
 function dataDir(env = process.env) {
@@ -34233,6 +34372,8 @@ var options = {
   unread: { type: "boolean" },
   // history: marks nothing read (triage's look at the conversation).
   peek: { type: "boolean" },
+  // session-history: only the messages a session (by name or identity) sent or received.
+  with: { type: "string" },
   failed: { type: "boolean" },
   kept: { type: "boolean" },
   pinned: { type: "boolean" },
@@ -34766,6 +34907,23 @@ async function request(verb, sessionId) {
       }
       return { type: "commands", sessionId, commands: project.commands };
     }
+    case "session-history": {
+      const range = historyRange({
+        ids: values.ids,
+        last: values.last,
+        sinceId: values["since-id"],
+        fromId: values["from-id"],
+        toId: values["to-id"],
+        since: values.since,
+        until: values.until
+      });
+      return {
+        type: verb,
+        sessionId,
+        range,
+        ...values.with !== void 0 && values.with !== "" && { with: values.with }
+      };
+    }
     case "history":
     case "history-count": {
       const chatId2 = integer("chat", values.chat);
@@ -35029,6 +35187,18 @@ async function request(verb, sessionId) {
         ...threadId !== void 0 && { threadId },
         request: parseUsersRequestSpec(spec)
       };
+    }
+    case "one-shot-link": {
+      const input = (await readStdin()).trim();
+      let link;
+      try {
+        link = JSON.parse(input === "" ? "null" : input);
+      } catch {
+        throw new Error(
+          'one-shot-link reads the link as JSON on stdin, such as {"kind":"upload","label":"the logs"}'
+        );
+      }
+      return { type: "one-shot-link", sessionId, link: parseOneShotLinkSpec(link) };
     }
     case "timer": {
       const kind = values.action ?? "list";
@@ -35454,7 +35624,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, timer, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
+        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, one-shot-link, timer, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
       );
   }
 }

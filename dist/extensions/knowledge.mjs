@@ -7617,6 +7617,19 @@ var WELCOME_SOURCE_KEYS = [
   OWNER_INVITED
 ];
 
+// src/shared/one-shot-links.ts
+var MINUTE_MS = 6e4;
+var HOUR_MS = 60 * MINUTE_MS;
+var DAY_MS2 = 24 * HOUR_MS;
+var DEFAULT_UPLOAD_MAX_BYTES = 2 * 1024 ** 3;
+var MAX_UPLOAD_MAX_BYTES = 20 * 1024 ** 3;
+var DEFAULT_KEEP_UPLOADS_MS = 14 * DAY_MS2;
+var MIN_LINK_EXPIRY_MS = 5 * MINUTE_MS;
+var MAX_LINK_EXPIRY_MS = 7 * DAY_MS2;
+var LINK_RECORD_GRACE_MS = 7 * DAY_MS2;
+var SECRET_MAX_BYTES = 64 * 1024;
+var DEFAULT_SECRET_EXPIRY_MS = 30 * MINUTE_MS;
+
 // src/shared/custody.ts
 var import_yaml = __toESM(require_dist(), 1);
 
@@ -7659,16 +7672,16 @@ var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 var MAX_WELCOME_RETENTION_MS = 48 * 60 * 60 * 1e3;
 
 // src/shared/config.ts
-var DAY_MS2 = 24 * 60 * 60 * 1e3;
+var DAY_MS3 = 24 * 60 * 60 * 1e3;
 var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
-var DEFAULT_RETENTION_MS = 7 * DAY_MS2;
+var DEFAULT_RETENTION_MS = 7 * DAY_MS3;
 var DURATION_UNITS = {
   h: 60 * 60 * 1e3,
-  d: DAY_MS2,
-  w: 7 * DAY_MS2,
-  m: 30 * DAY_MS2,
+  d: DAY_MS3,
+  w: 7 * DAY_MS3,
+  m: 30 * DAY_MS3,
   // months, approximated as 30 days
-  y: 365 * DAY_MS2
+  y: 365 * DAY_MS3
 };
 function parseDuration(value, where = "duration") {
   const match = typeof value === "string" ? /^\s*(\d+)\s*([hdwmy])\s*$/i.exec(value) : null;
@@ -7732,7 +7745,7 @@ var DEFAULT_ALERTS = {
   cooldownMs: 30 * 60 * 1e3
 };
 var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
-var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS2;
+var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS3;
 var DEFAULT_TELEMETRY = {
   logLevel: "info",
   includeNames: false,
@@ -8708,6 +8721,34 @@ import { randomBytes as randomBytes2 } from "node:crypto";
 
 // extensions/knowledge/backfill.ts
 import { randomBytes } from "node:crypto";
+
+// extensions/knowledge/sessions.ts
+function agentConversation(from, to, roles) {
+  return roles !== void 0 && roles.length > 0 ? `agent:${from.identity}|role:${[...roles].sort().join(",")}` : `agent:${[from.identity, ...to.map((session) => session.identity)].sort().join("|")}`;
+}
+__name(agentConversation, "agentConversation");
+function sessionMessageParties(from, to, roles) {
+  return [
+    sessionParty(from),
+    ...to.map(sessionParty),
+    ...(roles ?? []).map((role) => ({ kind: "role", id: role }))
+  ];
+}
+__name(sessionMessageParties, "sessionMessageParties");
+function storedSessionMessageId(message) {
+  return `session:${message.from.identity}@${message.at}`;
+}
+__name(storedSessionMessageId, "storedSessionMessageId");
+function sessionParty(session) {
+  return {
+    kind: "session",
+    id: session.identity,
+    ...session.name !== void 0 && { name: session.name }
+  };
+}
+__name(sessionParty, "sessionParty");
+
+// extensions/knowledge/backfill.ts
 var BACKFILL_BATCH = 30;
 var BACKFILL_PACE_MS = 2e4;
 var BACKFILL_RETRY_MS = 6e4;
@@ -8763,12 +8804,13 @@ function day(at) {
 __name(day, "day");
 function pendingOf(message) {
   const own = message.via === "own";
-  const party = own ? { kind: "bot", id: "self", name: "the bot" } : {
+  const session = own ? message.session : void 0;
+  const party = own ? session !== void 0 ? sessionParty(session) : { kind: "bot", id: "self", name: "the bot" } : {
     kind: message.from.bot === true ? "bot" : "person",
     id: String(message.from.id),
     ...message.from.name !== void 0 && { name: message.from.name }
   };
-  const who = own ? "the bot" : message.from.name ?? (message.from.bot === true ? "a bot" : "a person");
+  const who = own ? session !== void 0 ? `the bot, for session ${session.name ?? session.identity}` : "the bot" : message.from.name ?? (message.from.bot === true ? "a bot" : "a person");
   return {
     id: `${message.chatId}:${message.messageId}`,
     party,
@@ -8778,6 +8820,29 @@ function pendingOf(message) {
   };
 }
 __name(pendingOf, "pendingOf");
+function pendingOfSession(message) {
+  return {
+    id: storedSessionMessageId(message),
+    party: sessionParty(message.from),
+    label: `session ${message.from.name ?? message.from.identity}`,
+    text: message.text,
+    at: message.at,
+    parties: sessionMessageParties(message.from, message.to, message.roles).slice(1)
+  };
+}
+__name(pendingOfSession, "pendingOfSession");
+function sessionConversationOf(message) {
+  return agentConversation(message.from, message.to, message.roles);
+}
+__name(sessionConversationOf, "sessionConversationOf");
+function collectsAgent(project) {
+  return project.collect.has("agent") || project.collect.has("all");
+}
+__name(collectsAgent, "collectsAgent");
+function collectsChats(project) {
+  return project.collect.has("all") || project.collect.has("addressed") || project.collect.has("watch");
+}
+__name(collectsChats, "collectsChats");
 function collects(project, message) {
   if (message.via === "own") {
     return message.switchboard !== true && (project.collect.has("all") || project.collect.has("addressed"));
@@ -8862,6 +8927,16 @@ var Backfill = class {
     const conversation = this.#deps.host.conversationOf(message.chatId, message.threadId);
     return !inSpans(readSpans(done[conversation]), message.at) && collects(project, message);
   }
+  /** Whether a stored session message is the backfill's to read: its sender's project's, not seen yet. */
+  #takesSession(project, message, live, done) {
+    if (this.#deps.host.projectOfSession(message.from.identity)?.name !== project.name) {
+      return false;
+    }
+    if (inSpans(live, message.at) || message.text.trim() === "") {
+      return false;
+    }
+    return !inSpans(readSpans(done[sessionConversationOf(message)]), message.at);
+  }
   /** What a backfill of a project would read: messages, conversations, model calls. */
   survey(project, since, until) {
     const live = this.#liveSpans();
@@ -8871,6 +8946,9 @@ var Backfill = class {
     let earliest;
     let after;
     for (; ; ) {
+      if (!collectsChats(project)) {
+        break;
+      }
       const page = this.#deps.history({
         ...since !== void 0 && { since },
         until,
@@ -8890,6 +8968,28 @@ var Backfill = class {
         break;
       }
       after = last.cursor;
+    }
+    const sessionHistory = this.#deps.sessionHistory;
+    let agentAfter;
+    while (collectsAgent(project) && sessionHistory !== void 0) {
+      const page = sessionHistory({
+        ...since !== void 0 && { since },
+        until,
+        ...agentAfter !== void 0 && { after: agentAfter },
+        limit: PAGE
+      });
+      for (const message of page) {
+        if (this.#takesSession(project, message, live, done)) {
+          const key = sessionConversationOf(message);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+          earliest = Math.min(earliest ?? message.at, message.at);
+        }
+      }
+      const last = page.at(-1);
+      if (last === void 0 || page.length < PAGE) {
+        break;
+      }
+      agentAfter = last.cursor;
     }
     let messages = 0;
     let calls = 0;
@@ -8930,20 +9030,13 @@ var Backfill = class {
       return `A backfill is running already (project ${this.#job.project}): ${this.#progressText(this.#job)}`;
     }
     const lines = [];
-    const agent = project.collect.has("agent") || project.collect.has("all");
-    const agentNote = "Messages between sessions are not stored, so they can't be backfilled: only chats' messages are read.";
-    if (!project.collect.has("all") && !project.collect.has("addressed") && !project.collect.has("watch")) {
-      return `Project ${project.name} collects only messages between sessions (agent). ${agentNote}`;
-    }
+    const agentNote = collectsAgent(project) ? "Messages between sessions are read too, each in the project its sender works in now." : void 0;
     const survey = this.survey(project, since, now);
     const from = since === void 0 ? "the whole stored history (within the bot's retention)" : `the stored history since ${new Date(since).toISOString().slice(0, 16).replace("T", " ")} UTC`;
     if (survey.messages === 0) {
       lines.push(
         `Nothing to backfill in project ${project.name} from ${from}: no stored messages its collection takes that the extension hasn't seen live or read already.`
       );
-      if (agent) {
-        lines.push(agentNote);
-      }
       return lines.join("\n");
     }
     const minutes = Math.max(1, Math.ceil(survey.calls * BACKFILL_PACE_MS / 6e4));
@@ -8952,7 +9045,7 @@ var Backfill = class {
       `${survey.messages} message(s) in ${survey.conversations} conversation(s), about ${survey.calls} call(s) of the small model (${this.#modelName()}), one conversation at a time, a call at most every ${BACKFILL_PACE_MS / 1e3} s: about ${minutes} minute(s) or more. Metered as the extension's side work; no session is asked to do anything.`,
       "Messages the extension saw live, or that an earlier backfill read, are skipped."
     );
-    if (agent) {
+    if (agentNote !== void 0) {
       lines.push(agentNote);
     }
     if (this.#deps.host.vocabularySize(project.name) === 0) {
@@ -9192,12 +9285,104 @@ var Backfill = class {
       this.#running = false;
     }
   }
-  /** One batch of one conversation: read on from the cursor, extract, note what was read. */
+  /**
+   * One batch of one conversation: the chats' first, then (for a project
+   * that collects them) the messages between sessions.
+   */
   async #step(job) {
     const project = this.#deps.host.config().projects.get(job.project);
     if (project === void 0) {
       throw new JobEnd(`ended: project ${job.project} is no longer in the config`);
     }
+    if (job.agent !== true) {
+      const step = collectsChats(project) ? await this.#chatStep(job, project) : { finished: true, called: false };
+      if (!step.finished || !collectsAgent(project) || this.#deps.sessionHistory === void 0) {
+        return step;
+      }
+      job.agent = true;
+      delete job.conversation;
+      this.#save();
+      if (step.called) {
+        return { finished: false, called: true };
+      }
+    }
+    return this.#agentStep(job, project);
+  }
+  /** One batch of one session conversation: read on from the cursor, extract, note what was read. */
+  async #agentStep(job, project) {
+    const sessionHistory = this.#deps.sessionHistory;
+    if (sessionHistory === void 0) {
+      return { finished: true, called: false };
+    }
+    const live = this.#liveSpans();
+    const done = this.#done(job.project);
+    const since = job.since ?? 0;
+    const batch = [];
+    let cursor = job.agentCursor;
+    let exhausted = false;
+    read: for (; ; ) {
+      const page = sessionHistory({
+        ...job.since !== void 0 && { since: job.since },
+        until: job.until,
+        ...cursor !== void 0 && { after: cursor },
+        limit: PAGE
+      });
+      for (const message of page) {
+        const conversation2 = sessionConversationOf(message);
+        if (conversation2 !== job.conversation) {
+          if (batch.length > 0) {
+            break read;
+          }
+          if (job.conversation !== void 0) {
+            this.#markDone(job.project, job.conversation, [since, job.until]);
+            job.done.conversations += 1;
+          }
+          job.conversation = conversation2;
+        }
+        cursor = message.cursor;
+        if (this.#takesSession(project, message, live, done)) {
+          batch.push(message);
+          if (batch.length >= BACKFILL_BATCH) {
+            break read;
+          }
+        }
+      }
+      if (page.length < PAGE) {
+        exhausted = true;
+        break;
+      }
+    }
+    const conversation = job.conversation;
+    if (batch.length > 0 && conversation !== void 0) {
+      for (const message of batch) {
+        this.#deps.host.given(job.project, conversation, message);
+      }
+      const changed = await this.#deps.host.extract(
+        job.project,
+        conversation,
+        batch.map(pendingOfSession)
+      );
+      job.done.calls += 1;
+      job.done.messages += batch.length;
+      job.done.concerns += changed;
+    }
+    if (cursor !== void 0) {
+      job.agentCursor = cursor;
+    }
+    if (conversation !== void 0) {
+      if (exhausted) {
+        this.#markDone(job.project, conversation, [since, job.until]);
+        job.done.conversations += 1;
+        delete job.conversation;
+      } else if (cursor !== void 0) {
+        this.#markDone(job.project, conversation, [since, cursor.at]);
+      }
+    }
+    this.#save();
+    return { finished: exhausted, called: batch.length > 0 };
+  }
+  /** One batch of one chat conversation: read on from the cursor, extract, note what was read. */
+  async #chatStep(job, project) {
     const live = this.#liveSpans();
     const done = this.#done(job.project);
     const scope = this.#scope(project);
@@ -9541,14 +9726,6 @@ function chatConversation(chatId, threadId) {
   return `chat:${chatId}:${threadId ?? 0}`;
 }
 __name(chatConversation, "chatConversation");
-function sessionParty(session) {
-  return {
-    kind: "session",
-    id: session.identity,
-    ...session.name !== void 0 && { name: session.name }
-  };
-}
-__name(sessionParty, "sessionParty");
 function escapeHtml2(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -9581,6 +9758,15 @@ var Knowledge = class {
       host: {
         config: /* @__PURE__ */ __name(() => this.#config, "config"),
         projectOfChat: /* @__PURE__ */ __name((chatId) => this.projectOfChat(chatId), "projectOfChat"),
+        projectOfSession: /* @__PURE__ */ __name((identity) => this.#projectOfSession(identity), "projectOfSession"),
+        given: /* @__PURE__ */ __name((project, conversation, message) => this.#given(project, conversation, {
+          from: message.from,
+          to: message.to,
+          ...message.roles !== void 0 && { roles: message.roles },
+          concerns: message.concerns,
+          id: storedSessionMessageId(message),
+          at: message.at
+        }), "given"),
         vocabularySize: /* @__PURE__ */ __name((project) => this.vocabulary(project).size, "vocabularySize"),
         conversationOf: chatConversation,
         extract: /* @__PURE__ */ __name((project, conversation, messages) => this.extractHistory(project, conversation, messages), "extract"),
@@ -9588,6 +9774,7 @@ var Knowledge = class {
         earliest: /* @__PURE__ */ __name(() => deps.registry.earliest(), "earliest")
       },
       history: deps.history,
+      ...deps.sessionHistory !== void 0 && { sessionHistory: deps.sessionHistory },
       storage: deps.storage,
       owner: deps.owner,
       send: deps.send,
@@ -9755,47 +9942,18 @@ var Knowledge = class {
     }
   }
   #onSessionMessage(event) {
+    this.backfill.noteLive(event.at);
     const project = this.#projectOfSession(event.from.identity);
     if (project === void 0) {
       return;
     }
-    const conversation = event.roles !== void 0 && event.roles.length > 0 ? `agent:${event.from.identity}|role:${[...event.roles].sort().join(",")}` : `agent:${[event.from.identity, ...event.to.map((to) => to.identity)].sort().join("|")}`;
-    const parties = [
-      sessionParty(event.from),
-      ...event.to.map(sessionParty),
-      ...(event.roles ?? []).map((role) => ({ kind: "role", id: role }))
-    ];
+    const conversation = agentConversation(event.from, event.to, event.roles);
     const id = `session:${event.from.identity}@${event.at}`;
     this.#onConversation(project.name, conversation, event.from);
     for (const to of event.to) {
       this.#onConversation(project.name, conversation, to);
     }
-    const vocabulary = this.vocabulary(project.name);
-    let refused = 0;
-    for (const entry of event.concerns ?? []) {
-      try {
-        const concern = checkConcern(entry);
-        if (!vocabulary.has(concern.kind)) {
-          refused += 1;
-          continue;
-        }
-        this.#register(project.name, conversation, concern, {
-          origin: "given",
-          session: event.from.identity,
-          parties,
-          messages: [id],
-          at: event.at
-        });
-      } catch {
-        refused += 1;
-      }
-    }
-    if (refused > 0) {
-      this.#deps.log.info("knowledge.given_refused", "concerns a session gave were refused", {
-        project: project.name,
-        refused
-      });
-    }
+    this.#given(project.name, conversation, { ...event, id });
     if (project.collect.has("agent") || project.collect.has("all")) {
       this.#collect(project.name, conversation, {
         id,
@@ -9803,6 +9961,39 @@ var Knowledge = class {
         label: `session ${event.from.name ?? event.from.identity}`,
         text: event.text,
         at: event.at
+      });
+    }
+  }
+  /** A session message's own word on what it is about: taken as given. */
+  #given(project, conversation, message) {
+    if (message.concerns === void 0 || message.concerns.length === 0) {
+      return;
+    }
+    const parties = sessionMessageParties(message.from, message.to, message.roles);
+    const vocabulary = this.vocabulary(project);
+    let refused = 0;
+    for (const entry of message.concerns) {
+      try {
+        const concern = checkConcern(entry);
+        if (!vocabulary.has(concern.kind)) {
+          refused += 1;
+          continue;
+        }
+        this.#register(project, conversation, concern, {
+          origin: "given",
+          session: message.from.identity,
+          parties,
+          messages: [message.id],
+          at: message.at
+        });
+      } catch {
+        refused += 1;
+      }
+    }
+    if (refused > 0) {
+      this.#deps.log.info("knowledge.given_refused", "concerns a session gave were refused", {
+        project,
+        refused
       });
     }
   }
@@ -9936,7 +10127,7 @@ var Knowledge = class {
     const of = /* @__PURE__ */ __name((refs) => {
       const from = refs.map((ref) => byRef.get(ref)).filter((m) => m !== void 0);
       const parties = /* @__PURE__ */ new Map();
-      for (const party of [...from.map((m) => m.party), ...sessions]) {
+      for (const party of [...from.flatMap((m) => [m.party, ...m.parties ?? []]), ...sessions]) {
         if (!(party.kind === "bot" && party.id === "self")) {
           parties.set(partyKey(party), party);
         }
@@ -10587,6 +10778,7 @@ function knowledgeExtension(options = {}, handle = {}) {
         send: /* @__PURE__ */ __name((chatId, text, sendOptions) => sdk.telegram.send(chatId, text, sendOptions), "send"),
         edit: /* @__PURE__ */ __name((chatId, messageId, text, editOptions) => sdk.telegram.edit(chatId, messageId, text, editOptions), "edit"),
         history: /* @__PURE__ */ __name((query) => sdk.history.messages(query), "history"),
+        sessionHistory: /* @__PURE__ */ __name((query) => sdk.history.sessionMessages(query), "sessionHistory"),
         button: /* @__PURE__ */ __name((text, data) => sdk.buttons.callback(text, data), "button"),
         writeKind: /* @__PURE__ */ __name(async (project, kind, kindConfig) => {
           await sdk.settings.edit("owner", [
