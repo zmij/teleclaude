@@ -32,6 +32,7 @@ import type { TopicWatch } from "../src/shared/topic-watch.js";
 import type { WelcomeConfig, WelcomeRules } from "../src/shared/welcome.js";
 import {
   MAX_MENU_COMMANDS,
+  PRUNE_INTERVAL_MS,
   runnerMenu,
   STALE_SETTLE_MS,
   type Switchboard,
@@ -11656,6 +11657,81 @@ lines.on("line", async (line) => {
       await vi.waitFor(() =>
         expect(telegram.apiCalls.some((call) => call.method === "editMessageText")).toBe(true),
       );
+    });
+
+    it("takes an expired one-shot link's button off on the hourly sweep", async () => {
+      const port = await freePort();
+      await switchboard.stop();
+      let clock = Date.now();
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        switchboard = await startSwitchboard({
+          bot: { ...appsBot, webhooks: { host: "127.0.0.1", port, basePath: "/tlc" } },
+          telegram,
+          store,
+          socketPath,
+          idleTimeoutMs: 60_000,
+          onIdle: () => {},
+          log: () => {},
+          appsDir: path.join(dir, "apps"),
+          uploadsDir: path.join(dir, "uploads"),
+          secretsDir: path.join(dir, "secrets"),
+          now: () => clock,
+        });
+        await attachedSession("s1");
+        telegram.botStatus = "administrator";
+        await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+        await request({
+          type: "one-shot-link",
+          sessionId: "s1",
+          link: { kind: "upload", label: "The logs", userId: OWNER },
+        });
+        const [messageId] = [...telegram.keyboards.keys()].slice(-1);
+        await request({
+          type: "one-shot-link",
+          sessionId: "s1",
+          link: { kind: "secret", label: "API key", userId: OWNER, chatId: GROUP },
+        });
+        const [ephemeralId] = [...telegram.keyboards.keys()].slice(-1);
+        const edits = () =>
+          telegram.apiCalls.filter((call) => call.method.startsWith("edit")).map((call) => call);
+
+        // Not expired yet: the sweep leaves them.
+        await vi.advanceTimersByTimeAsync(PRUNE_INTERVAL_MS);
+        expect(edits()).toEqual([]);
+
+        clock += 2 * 60 * 60 * 1000;
+        await vi.advanceTimersByTimeAsync(PRUNE_INTERVAL_MS);
+        // The oldest expiry first: the secret link's 30 minutes.
+        expect(edits()).toEqual([
+          {
+            method: "editEphemeralMessageText",
+            params: {
+              chat_id: GROUP,
+              receiver_user_id: OWNER,
+              ephemeral_message_id: ephemeralId,
+              text: "API key — expired.",
+              reply_markup: { inline_keyboard: [] },
+            },
+          },
+          {
+            method: "editMessageText",
+            params: {
+              chat_id: OWNER,
+              message_id: messageId,
+              text: "The logs — expired.",
+              reply_markup: { inline_keyboard: [] },
+            },
+          },
+        ]);
+        expect(storedSent().some((row) => row.text === "The logs — expired.")).toBe(true);
+
+        // Each once.
+        await vi.advanceTimersByTimeAsync(PRUNE_INTERVAL_MS);
+        expect(edits()).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("refuses app buttons when apps are not set up", async () => {

@@ -35,6 +35,7 @@ import {
   type OneShotLinkStore,
   shortHash,
 } from "./one-shot-links.js";
+import { classifySendFailure } from "./refusal.js";
 
 /**
  * One-shot links (docs/one-shot-links.md): a session asks for one
@@ -82,10 +83,11 @@ export interface DropsDeps {
    */
   sendLink: (link: LinkDelivery) => Promise<LinkSent>;
   /**
-   * Takes the button off the message that carried a link once it is used, and
-   * replaces its text. Failures are logged; they never fail the use.
+   * Takes the button off the message that carried a link once the link is
+   * useless (used or expired), and replaces its text. Failures are logged;
+   * they never fail a use.
    */
-  markUsed?: (place: LinkPlace, text: string) => Promise<void>;
+  markEnded?: (place: LinkPlace, text: string) => Promise<void>;
   /** A person's name and access, for the event (display data only). */
   sender: (userId: number) => { name?: string; username?: string; access?: string };
   /** Tells the session under an identity (held while it is away). */
@@ -117,9 +119,23 @@ function failure(status: number, message: string): EndpointAnswer {
 /** Why a secret could not be written, said to the person and the log (never with the value). */
 class SecretTargetError extends Error {}
 
+/**
+ * How many times an expired link's message is tried when the edit fails for
+ * a passing reason (a network error, Telegram's rate limit or a server
+ * error), once a sweep; a refusal ends it at once.
+ */
+export const EXPIRED_EDIT_ATTEMPTS = 3;
+
+/** The most expired links' messages one sweep edits (the rest wait for the next). */
+const EXPIRED_SWEEP_BATCH = 50;
+
 export class Drops {
   readonly #deps: DropsDeps;
   readonly #now: () => number;
+  /** Links whose message is being edited now (a sweep and a press at once edit once). */
+  readonly #ending = new Set<string>();
+  /** Failed attempts at an expired link's message, for passing reasons (in memory). */
+  readonly #attempts = new Map<string, number>();
 
   constructor(deps: DropsDeps) {
     this.#deps = deps;
@@ -246,8 +262,13 @@ export class Drops {
     };
   }
 
-  /** Forgets links that ended a while ago, and uploads older than `keep-uploads`. */
+  /**
+   * Takes the buttons off links that expired unused (their messages say they
+   * expired), forgets links that ended a while ago, and uploads older than
+   * `keep-uploads`.
+   */
   async prune(): Promise<void> {
+    await this.sweepExpired();
     const now = this.#now();
     const forgotten = this.#deps.store.prune(now - LINK_RECORD_GRACE_MS);
     if (forgotten > 0) {
@@ -340,6 +361,10 @@ export class Drops {
     const link = this.#deps.store.get(hash);
     const refusal = await this.#refusal(link);
     if (refusal !== undefined || link === undefined) {
+      if (refusal?.[0] === 410 && link !== undefined) {
+        // Pressed after it expired: its button goes now, before the sweep would.
+        void this.#end(hash, link, "expired");
+      }
       request.discard();
       const [status, message] = refusal ?? [404, "There is no such link."];
       return page ? messagePage(status, message) : failure(status, message);
@@ -373,6 +398,13 @@ export class Drops {
       : await this.#upload(request, token, hash, link);
   }
 
+  /** Edits the messages of links that expired unused: their buttons go. */
+  async sweepExpired(): Promise<void> {
+    for (const { hash, link } of this.#deps.store.expiredPlaced(this.#now(), EXPIRED_SWEEP_BATCH)) {
+      await this.#end(hash, link, "expired");
+    }
+  }
+
   /** Why a link can't be used now, as a status and a message for the person. */
   async #refusal(link: OneShotLink | undefined): Promise<[number, string] | undefined> {
     if (link === undefined) {
@@ -399,16 +431,58 @@ export class Drops {
    * Not awaited by the use; a failure is a warning.
    */
   #markUsed(hash: string, link: OneShotLink, text: string): void {
-    const markUsed = this.#deps.markUsed;
-    if (link.sent === undefined || markUsed === undefined) {
+    void this.#end(hash, link, "used", text);
+  }
+
+  /**
+   * A link became useless (used, or expired unused): the message that
+   * carried it loses its button and says so. Tried once; an expired link's
+   * message is tried again by later sweeps only after a passing failure, up
+   * to {@link EXPIRED_EDIT_ATTEMPTS}. After that, or once done or refused, the
+   * message is forgotten, so it is never edited twice. Never throws.
+   */
+  async #end(
+    hash: string,
+    link: OneShotLink,
+    why: "used" | "expired",
+    text = `${link.label} — expired.`,
+  ): Promise<void> {
+    const markEnded = this.#deps.markEnded;
+    if (link.sent === undefined || markEnded === undefined || this.#ending.has(hash)) {
       return;
     }
-    markUsed(link.sent, text).catch((error: unknown) => {
-      this.#deps.events.warn("links.unmark_failed", "the used link's button could not be removed", {
+    this.#ending.add(hash);
+    try {
+      await markEnded(link.sent, text);
+      this.#deps.store.unplace(hash);
+      this.#attempts.delete(hash);
+      this.#deps.events.debug("links.button_removed", "a useless link's button was removed", {
         link: hash.slice(0, 8),
-        error: (error as Error).message,
+        why,
       });
-    });
+    } catch (error) {
+      const attempts = (this.#attempts.get(hash) ?? 0) + 1;
+      const passing = classifySendFailure(error).kind === "retry";
+      const again = why === "expired" && passing && attempts < EXPIRED_EDIT_ATTEMPTS;
+      if (again) {
+        this.#attempts.set(hash, attempts);
+      } else {
+        this.#deps.store.unplace(hash);
+        this.#attempts.delete(hash);
+      }
+      this.#deps.events.warn(
+        "links.unmark_failed",
+        "a useless link's button could not be removed",
+        {
+          link: hash.slice(0, 8),
+          why,
+          error: (error as Error).message,
+          ...(again && { attempt: attempts }),
+        },
+      );
+    } finally {
+      this.#ending.delete(hash);
+    }
   }
 
   #told(link: OneShotLink): {

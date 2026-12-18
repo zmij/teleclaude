@@ -79,22 +79,31 @@ acts as that person, which is why it is only ever sent to them.
 `return_url` is the exception: the session gets the URL, and the event then says the sender is
 unknown (`handedBack`).
 
-### The button once used
+### The button once useless
 
 Sending a link records which message carries its button (`placed`: the chat and message id, or
-the group and ephemeral id; with a long text, the last part, which is where the button goes). Once
-a use succeeds, after the link is marked used and the session told, `Drops` calls `markUsed`
+the group and ephemeral id; with a long text, the last part, which is where the button goes). The
+rule is that the button goes when the link becomes useless: used, or expired unused.
+
+Once a use succeeds, after the link is marked used and the session told, `Drops` calls `markEnded`
 without waiting for it: `editMessageText`, or `editEphemeralMessageText` for an ephemeral, with
 the new text ("<label> — uploaded: <name> (<size>)." or "<label> — received.") and an empty
 keyboard; the edit is recorded in the message's history, by `switchboard`. A failure is a warning
 (`links.unmark_failed`, with the link's short hash), never a failed use. A failed use leaves the
 button, since the link is open again.
 
-Expired links keep their buttons. Removing those would take a sweep on the prune timer over links
-that expired unused and still have a message (`state = 'open' AND expires_at <= now`, with
-`sent_chat_id` set), the same edit with "<label> — expired.", and a mark (a column, or clearing
-the `sent_*` columns) so each is edited once. Ephemeral messages may no longer be editable by then;
-those failures would be warnings too.
+Expired links: `Drops.prune`, on the hourly prune timer, first sweeps links that expired unused and
+still have a message (`expiredPlaced`: `state = 'open' AND expires_at <= now` with `sent_chat_id`
+set, the oldest first, 50 a sweep) and makes the same edit with "<label> — expired.". A link
+pressed after it expired still answers 410, and its edit is made then, without waiting for the
+sweep. Each message is edited once: after an attempt the link's `sent_*` columns are cleared
+(`unplace`), so no store step was needed. The exception is a passing failure of an expired link's
+edit (a network error, Telegram's 429 or a 5xx, as `classifySendFailure` in `refusal.ts` tells
+them): it is tried again by the next sweeps, three attempts in all (counted in memory, so a restart
+may give it three more), then forgotten. A refusal (a 400 such as a deleted message, or an
+ephemeral Telegram no longer lets the bot edit) ends it at the first attempt. A used link's edit is
+tried once. A sweep and a press at the same moment edit once (an in-memory set of links being
+edited). An edit that changes nothing ("message is not modified") counts as done.
 
 Links are minted at most 10 per person an hour (the owner 30), counted in the table.
 

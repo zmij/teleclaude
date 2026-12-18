@@ -169,6 +169,33 @@ export class OneShotLinkStore {
     };
   }
 
+  /**
+   * Links that expired unused and still have a message with their button,
+   * the oldest first.
+   */
+  expiredPlaced(now: number, limit: number): { hash: string; link: OneShotLink }[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT token_hash FROM one_shot_links
+         WHERE state = 'open' AND expires_at <= ? AND sent_chat_id IS NOT NULL
+         ORDER BY expires_at LIMIT ?`,
+      )
+      .all(now, limit) as { token_hash: string }[];
+    return rows.flatMap(({ token_hash: hash }) => {
+      const link = this.get(hash);
+      return link === undefined ? [] : [{ hash, link }];
+    });
+  }
+
+  /** Forgets the message of a link's button (it was edited, or can't be). */
+  unplace(hash: string): void {
+    this.#db
+      .prepare(
+        "UPDATE one_shot_links SET sent_chat_id = NULL, sent_message_id = NULL, sent_ephemeral_id = NULL WHERE token_hash = ?",
+      )
+      .run(hash);
+  }
+
   /** Records where the link's button went. */
   placed(hash: string, place: LinkPlace): void {
     this.#db

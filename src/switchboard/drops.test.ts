@@ -27,6 +27,7 @@ import type { LinkDelivery } from "./apps-service.js";
 import { Drops } from "./drops.js";
 import { HttpRoutes } from "./http-routes.js";
 import type { LinkPlace } from "./one-shot-links.js";
+import { hashLinkToken } from "./one-shot-links.js";
 import { MessageStore } from "./store.js";
 import { WebhookServer } from "./webhook-server.js";
 
@@ -44,6 +45,9 @@ describe("one-shot links", () => {
   let told: { identity: string | undefined; event: OneShotLinkEvent }[];
   let used: { place: LinkPlace; text: string }[];
   let markFails: boolean;
+  /** The edit fails for a passing reason (a network error), this many more times. */
+  let markFlaky: number;
+  let markTries: number;
   let records: LogRecord[];
   let allowed: Set<number>;
   let clock: number;
@@ -56,6 +60,8 @@ describe("one-shot links", () => {
     told = [];
     used = [];
     markFails = false;
+    markFlaky = 0;
+    markTries = 0;
     records = [];
     allowed = new Set([OWNER, FRIEND]);
     clock = Date.now();
@@ -77,9 +83,16 @@ describe("one-shot links", () => {
               : { chatId: link.chatId, ephemeralId: 900 + sent.length, receiverId: link.userId },
         };
       },
-      markUsed: async (place, text) => {
+      markEnded: async (place, text) => {
+        markTries++;
         if (markFails) {
-          throw new Error("message to edit not found");
+          throw Object.assign(new Error("Bad Request: message to edit not found"), {
+            error_code: 400,
+          });
+        }
+        if (markFlaky > 0) {
+          markFlaky--;
+          throw Object.assign(new Error("Network request failed"), { name: "HttpError" });
         }
         used.push({ place, text });
       },
@@ -294,6 +307,79 @@ describe("one-shot links", () => {
     const warned = records.find((r) => r.event === "links.unmark_failed");
     expect(warned?.level).toBe("warn");
     expect(JSON.stringify(records)).not.toContain(token);
+  });
+
+  it("takes an expired link's button off on the sweep, once", async () => {
+    const url = await mint();
+    const token = url.split("/").pop() as string;
+    await drops.prune();
+    expect(used).toEqual([]);
+    clock += 2 * 3_600_000;
+    await drops.prune();
+    expect(used).toEqual([
+      { place: { chatId: FRIEND, messageId: 101 }, text: "the logs — expired." },
+    ]);
+    expect(store.oneShotLinks.get(hashLinkToken(token))?.sent).toBeUndefined();
+    await drops.prune();
+    expect(used).toHaveLength(1);
+    // Pressed afterwards: still 410, and nothing more to edit.
+    expect((await fetch(url)).status).toBe(410);
+    await drops.prune();
+    expect(used).toHaveLength(1);
+  });
+
+  it("takes the button off when an expired link is pressed, before the sweep", async () => {
+    const url = await mint();
+    clock += 2 * 3_600_000;
+    const page = await fetch(url);
+    expect(page.status).toBe(410);
+    await vi.waitFor(() => expect(used).toHaveLength(1));
+    expect(used[0]?.text).toBe("the logs — expired.");
+    await drops.prune();
+    expect(used).toHaveLength(1);
+  });
+
+  it("leaves used, open and handed-back links to themselves on the sweep", async () => {
+    const usedUrl = await mint();
+    expect((await upload(usedUrl, "data")).status).toBe(200);
+    await vi.waitFor(() => expect(used).toHaveLength(1));
+    await mint({ expiresMs: 3 * 3_600_000 });
+    await drops.mint(
+      parseOneShotLinkSpec({ kind: "upload", label: "x", returnUrl: true }),
+      "identity-1",
+    );
+    clock += 2 * 3_600_000;
+    await drops.prune();
+    expect(used).toHaveLength(1);
+  });
+
+  it("tries an expired link's message once when Telegram refuses the edit", async () => {
+    markFails = true;
+    await mint();
+    clock += 2 * 3_600_000;
+    await drops.prune();
+    await drops.prune();
+    expect(markTries).toBe(1);
+    expect(records.filter((r) => r.event === "links.unmark_failed")).toHaveLength(1);
+    expect(records.find((r) => r.event === "links.unmark_failed")?.level).toBe("warn");
+  });
+
+  it("tries again on later sweeps after network errors, three times at most", async () => {
+    markFlaky = 10;
+    await mint();
+    clock += 2 * 3_600_000;
+    for (let sweep = 0; sweep < 5; sweep++) {
+      await drops.prune();
+    }
+    expect(markTries).toBe(3);
+    expect(used).toEqual([]);
+
+    markFlaky = 1;
+    await mint({ label: "the dump" });
+    clock += 2 * 3_600_000;
+    await drops.prune();
+    await drops.prune();
+    expect(used.map((edit) => edit.text)).toEqual(["the dump — expired."]);
   });
 
   it("has no button to remove when the URL was handed back", async () => {

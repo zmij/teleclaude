@@ -5296,10 +5296,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const sendAppLink = async (link: LinkDelivery): Promise<string> =>
     (await deliverLink(link)).where;
   /**
-   * A one-shot link was used: its message says so and loses its button
-   * (the button is the message's last part, where Telegram puts it).
+   * A one-shot link became useless (used or expired): its message says so
+   * and loses its button (the button is the message's last part, where
+   * Telegram puts it). An edit that changes nothing is done already.
    */
-  const markLinkUsed = async (place: LinkPlace, text: string): Promise<void> => {
+  const markLinkEnded = async (place: LinkPlace, text: string): Promise<void> => {
     const ephemeral = "ephemeralId" in place;
     const own = store.ownMessage(
       place.chatId,
@@ -5308,14 +5309,21 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     if (own?.deleted === true) {
       return;
     }
-    await telegram.callApi(ephemeral ? "editEphemeralMessageText" : "editMessageText", {
-      chat_id: place.chatId,
-      ...(ephemeral
-        ? { receiver_user_id: place.receiverId, ephemeral_message_id: place.ephemeralId }
-        : { message_id: place.messageId }),
-      text,
-      reply_markup: { inline_keyboard: [] },
-    });
+    try {
+      await telegram.callApi(ephemeral ? "editEphemeralMessageText" : "editMessageText", {
+        chat_id: place.chatId,
+        ...(ephemeral
+          ? { receiver_user_id: place.receiverId, ephemeral_message_id: place.ephemeralId }
+          : { message_id: place.messageId }),
+        text,
+        reply_markup: { inline_keyboard: [] },
+      });
+    } catch (error) {
+      if (/message is not modified/i.test((error as Error).message)) {
+        return;
+      }
+      throw error;
+    }
     if (own !== undefined) {
       store.recordEdit(own, text, "switchboard");
     }
@@ -5430,7 +5438,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
               userId,
             )) !== undefined,
           sendLink: deliverLink,
-          markUsed: markLinkUsed,
+          markEnded: markLinkEnded,
           sender: (userId) => {
             const known = (apps as AppsService).nameOf(userId);
             return {
