@@ -41,6 +41,8 @@ import {
   type SourceWatch,
   type StoredMessage,
   type StoredMessagesQuery,
+  type StoredSessionMessagesQuery,
+  type StoredSessionMessageView,
   type TakenDocument,
   type TelegramCommandDefinition,
   type TelegramCommandRun,
@@ -62,6 +64,7 @@ import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
 import { routeProblem } from "./http-routes.js";
 import type { HeadSide } from "./runner-channel.js";
+import type { SessionMessageCursor, StoredSessionMessage } from "./session-message-store.js";
 import {
   type BotSettingEdit,
   type SettingsWritten,
@@ -280,6 +283,13 @@ export interface ExtensionHostDeps {
   };
   /** Reads the bot's stored messages (`sdk.history`; default: none). */
   history?: (query: StoreQuery) => StoredRow[];
+  /** Reads the stored messages between sessions (`sdk.history.sessionMessages`; default: none). */
+  sessionHistory?: (query: {
+    since?: number | undefined;
+    until?: number | undefined;
+    after?: SessionMessageCursor | undefined;
+    limit: number;
+  }) => StoredSessionMessage[];
   /** The bot's Mini Apps, once they are there (none without `apps:`). */
   apps?: () => HostApps | undefined;
   /** The bundled extensions' manifests (default: none). */
@@ -842,6 +852,7 @@ export class ExtensionHost {
       },
       history: {
         messages: (query) => readHistory(deps, query),
+        sessionMessages: (query) => readSessionHistory(deps, query),
       },
       helpers: {
         ask: async (request) => {
@@ -1659,9 +1670,38 @@ export function readHistory(
           switchboard: true,
         }),
       ...(row.forwarded === true && { forwarded: true }),
+      ...(own && row.session !== undefined && { session: row.session }),
     });
   }
   return messages;
+}
+
+/** `sdk.history.sessionMessages`: the stored messages between sessions, as extensions see them. */
+export function readSessionHistory(
+  deps: Pick<ExtensionHostDeps, "sessionHistory">,
+  query: StoredSessionMessagesQuery,
+): StoredSessionMessageView[] {
+  if (deps.sessionHistory === undefined) {
+    return [];
+  }
+  return deps
+    .sessionHistory({
+      since: query.since,
+      until: query.until,
+      after: query.after,
+      limit: query.limit,
+    })
+    .map((message) => ({
+      cursor: { conversation: message.conversation, at: message.at, seq: message.id },
+      conversation: message.conversation,
+      at: message.at,
+      from: message.from,
+      to: message.to.map((to) => ({ identity: to.identity, name: to.name })),
+      ...(message.target.kind === "roles" && { roles: [...message.target.roles] }),
+      ...(message.replyTo !== undefined && { replyTo: message.replyTo }),
+      text: message.text,
+      ...(message.concerns !== undefined && { concerns: message.concerns }),
+    }));
 }
 
 /** Telegram's keyboard for an extension's buttons (their data already prefixed). */

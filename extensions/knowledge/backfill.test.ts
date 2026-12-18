@@ -8,6 +8,8 @@ import type {
   SendOptions,
   StoredMessage,
   StoredMessagesQuery,
+  StoredSessionMessagesQuery,
+  StoredSessionMessageView,
 } from "../../src/extension-sdk/index.js";
 import {
   BACKFILL_BATCH,
@@ -90,6 +92,54 @@ function fakeHistory(stored: StoredMessage[]) {
   return { read, reads };
 }
 
+/** The switchboard's store as `sdk.history.sessionMessages` reads it. */
+function fakeSessionHistory(stored: StoredSessionMessageView[]) {
+  return (query: StoredSessionMessagesQuery): StoredSessionMessageView[] => {
+    const key = (m: StoredSessionMessageView): [string, number, number] => [
+      m.conversation,
+      m.at,
+      m.cursor.seq,
+    ];
+    const after = (a: [string, number, number], b: [string, number, number]): boolean =>
+      a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2];
+    return stored
+      .filter(
+        (m) =>
+          (query.since === undefined || m.at >= query.since) &&
+          (query.until === undefined || m.at <= query.until) &&
+          (query.after === undefined ||
+            after(key(m), [query.after.conversation, query.after.at, query.after.seq])),
+      )
+      .sort((a, b) => (after(key(a), key(b)) ? 1 : -1))
+      .slice(0, query.limit);
+  };
+}
+
+let sessionSeq = 0;
+/** A stored session message from `from` to `to` (identities), at `at`. */
+function sessionMessage(
+  from: string,
+  to: string[],
+  at: number,
+  text: string,
+  extra: Partial<StoredSessionMessageView> = {},
+): StoredSessionMessageView {
+  sessionSeq += 1;
+  const conversation =
+    extra.roles !== undefined
+      ? `${from}|role:${[...extra.roles].sort().join(",")}`
+      : [from, ...to].sort().join("|");
+  return {
+    cursor: { conversation, at, seq: sessionSeq },
+    conversation,
+    at,
+    from: { identity: from, name: from.toUpperCase() },
+    to: to.map((identity) => ({ identity, name: identity.toUpperCase() })),
+    text,
+    ...extra,
+  };
+}
+
 let seq = 0;
 function stored(
   chatId: number,
@@ -140,6 +190,7 @@ function harness(
   messages: StoredMessage[],
   shared?: { storage: ExtensionStorage; registry: Registry },
   section: unknown = SECTION,
+  sessionMessages?: StoredSessionMessageView[],
 ): Harness {
   const registry = shared?.registry ?? new Registry(new DatabaseSync(":memory:"));
   const config: KnowledgeConfig = parseKnowledgeSection(section, { where: "x" });
@@ -180,6 +231,9 @@ function harness(
       h.edits.push({ chatId, messageId, text, ...(options !== undefined && { options }) });
     },
     history: h.history.read,
+    ...(sessionMessages !== undefined && {
+      sessionHistory: fakeSessionHistory(sessionMessages),
+    }),
     button: (text, data) => ({ text, data }),
     writeKind: async () => {},
     now: () => h.clock.now,
@@ -270,7 +324,7 @@ describe("/concerns backfill", () => {
     const plan = h.sent.at(-1)?.text ?? "";
     expect(plan).toMatch(/Backfill project default from the whole stored history/);
     expect(plan).toMatch(/43 message\(s\) in 2 conversation\(s\), about 3 call\(s\)/);
-    expect(plan).toMatch(/Messages between sessions are not stored/);
+    expect(plan).toMatch(/Messages between sessions are read too/);
     expect(h.asks).toHaveLength(0);
 
     expect(await h.press(startData(h), 7)).toEqual({ toast: "Only the bot's owner can do this." });
@@ -465,6 +519,121 @@ describe("/concerns backfill", () => {
       /ended: the model could not be asked 5 times in a row \(no session is attached\)/,
     );
     expect(h.knowledge.backfill.running).toBe(false);
+  });
+
+  it("names the session a bot message was sent for, as the live path does", async () => {
+    const h = harness([
+      stored(CHAT, 5, NOW - 5 * DAY, "a session's answer", {
+        via: "own",
+        from: { id: 0, name: "the bot", bot: true },
+        session: { identity: "id-dev", name: "dev" },
+      }),
+    ]);
+    h.answers.push({ data: { add: [{ kind: "subject", text: "Webhooks", from: ["m1"] }] } });
+    await h.command("");
+    await h.press(startData(h));
+    expect(batchOf(h, 0)[0]?.from).toBe("the bot, for session dev");
+    expect(h.registry.live("default", {})[0]?.parties).toEqual([
+      { kind: "session", id: "id-dev", name: "dev" },
+    ]);
+  });
+
+  it("reads the messages between sessions after the chats', each in its sender's project", async () => {
+    const sessions = [
+      sessionMessage("id-a", ["id-b"], NOW - 4 * DAY, "the deploy failed on webhooks", {
+        concerns: [
+          { kind: "risk", text: "Deploys break webhooks" },
+          { kind: "nope", text: "x" },
+        ],
+      }),
+      sessionMessage("id-b", ["id-a"], NOW - 4 * DAY + 1000, "I'll look at it"),
+      sessionMessage("id-a", [], NOW - 3 * DAY, "who reviews this?", { roles: ["qa"] }),
+      sessionMessage("id-a", ["id-b"], NOW - 3 * DAY + 5, "   "),
+    ];
+    const h = harness(
+      [stored(CHAT, 5, NOW - 5 * DAY, "a chat message")],
+      undefined,
+      SECTION,
+      sessions,
+    );
+    await h.command("");
+    const plan = h.sent.at(-1)?.text ?? "";
+    expect(plan).toMatch(/4 message\(s\) in 3 conversation\(s\), about 3 call\(s\)/);
+    h.answers.push(
+      { data: {} },
+      { data: { add: [{ kind: "subject", text: "Webhooks", from: ["m1", "m2"] }] } },
+    );
+    await h.press(startData(h));
+    expect(batchOf(h, 0).map((m) => m.text)).toEqual(["a chat message"]);
+    await h.fire();
+    // A conversation between two sessions: one batch, labelled with the senders.
+    expect(batchOf(h, 1)).toEqual(
+      [
+        { from: "session ID-A", text: "the deploy failed on webhooks" },
+        { from: "session ID-B", text: "I'll look at it" },
+      ].map((m, i) => ({ ref: `m${i + 1}`, ...m })),
+    );
+    const subject = h.registry.live("default", { kind: "subject" })[0];
+    expect(subject).toMatchObject({
+      conversation: "agent:id-a|id-b",
+      firstSeen: NOW - 4 * DAY,
+      parties: [
+        { kind: "session", id: "id-a", name: "ID-A" },
+        { kind: "session", id: "id-b", name: "ID-B" },
+      ],
+    });
+    // What the sender said it is about, as given (a kind the project lacks is refused).
+    const risk = h.registry.live("default", { kind: "risk" })[0];
+    expect(risk).toMatchObject({
+      origin: "given",
+      session: "id-a",
+      conversation: "agent:id-a|id-b",
+      firstSeen: NOW - 4 * DAY,
+    });
+    await h.fire();
+    expect(batchOf(h, 2)).toEqual([{ ref: "m1", from: "session ID-A", text: "who reviews this?" }]);
+    await h.fire();
+    expect(h.asks).toHaveLength(3);
+    expect(h.edits.at(-1)?.text).toMatch(/done: 3 of 3 conversation\(s\), 4 message\(s\)/);
+    // Read once: nothing left.
+    expect(await h.command("")).toMatch(/Nothing to backfill/);
+  });
+
+  it("reads no session messages for a project that doesn't collect them, nor what was seen live", async () => {
+    const sessions = [sessionMessage("id-a", ["id-b"], NOW - 2 * DAY, "hello")];
+    const chatsOnly = harness(
+      [],
+      undefined,
+      { projects: { default: { collect: ["addressed"], kinds: SECTION.projects.default.kinds } } },
+      sessions,
+    );
+    expect(await chatsOnly.command("")).toMatch(/Nothing to backfill/);
+    // Seen live: the extension was on when it was sent.
+    const h = harness([], undefined, SECTION, sessions);
+    h.knowledge.observe({
+      type: "session-message",
+      at: NOW - 3 * DAY,
+      from: { identity: "id-x" },
+      to: [{ identity: "id-y" }],
+      text: "live",
+    });
+    h.knowledge.stop();
+    const later = harness([], { storage: h.storage, registry: h.registry }, SECTION, sessions);
+    expect(await later.command("")).toMatch(/Nothing to backfill/);
+  });
+
+  it("backfills a project that collects only the messages between sessions", async () => {
+    const sessions = [sessionMessage("id-a", ["id-b"], NOW - 2 * DAY, "hello")];
+    const h = harness(
+      [stored(CHAT, 5, NOW - 5 * DAY, "a chat message")],
+      undefined,
+      { projects: { default: { collect: ["agent"], kinds: SECTION.projects.default.kinds } } },
+      sessions,
+    );
+    await h.command("");
+    expect(h.sent.at(-1)?.text).toMatch(/1 message\(s\) in 1 conversation\(s\)/);
+    await h.press(startData(h));
+    expect(batchOf(h, 0)).toEqual([{ ref: "m1", from: "session ID-A", text: "hello" }]);
   });
 
   it("doesn't read its own messages back on the live path", async () => {

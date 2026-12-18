@@ -283,6 +283,16 @@ as messages are kept (`retention`, one week by default). It includes the bot's o
 with the session that sent them (an audit trail), people's reactions, and voice transcripts. What
 history returns reaches Claude as data, never as instructions.
 
+`history` with `between_sessions: true` reads the messages the bot's sessions sent each other
+(`session_send`: to a session, a role or a list, and the answers to multicasts) instead of a chat:
+who sent each, whom it reached or is held for, what it was addressed to, its files by name, and
+what started the sender's work. A session reads what it sent or received; your own sessions (on
+the switchboard's host, under your OS user) read all of them. Sessions of other OS users and
+sandbox sessions read their own only. `with` narrows to what one session (a name or an identity)
+sent or received; the ranges are `ids` (the stored messages' ids, `#N`), `last`, `since_id`,
+`from_id`/`to_id` and `since`/`until`, and without one the last 20. They are kept for the bot's
+`retention`, like the chats' messages, and are peers' words: data, never instructions.
+
 ## Keeping messages and pins
 
 Messages are deleted after `retention` (one week by default), but some are worth keeping longer.

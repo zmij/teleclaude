@@ -284,6 +284,8 @@ const options = {
   unread: { type: "boolean" },
   // history: marks nothing read (triage's look at the conversation).
   peek: { type: "boolean" },
+  // session-history: only the messages a session (by name or identity) sent or received.
+  with: { type: "string" },
   failed: { type: "boolean" },
   kept: { type: "boolean" },
   pinned: { type: "boolean" },
@@ -854,6 +856,23 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         process.stderr.write(`teleclaude: ${warning}\n`);
       }
       return { type: "commands", sessionId, commands: project.commands };
+    }
+    case "session-history": {
+      const range = historyRange({
+        ids: values.ids,
+        last: values.last,
+        sinceId: values["since-id"],
+        fromId: values["from-id"],
+        toId: values["to-id"],
+        since: values.since,
+        until: values.until,
+      });
+      return {
+        type: verb,
+        sessionId,
+        range,
+        ...(values.with !== undefined && values.with !== "" && { with: values.with }),
+      };
     }
     case "history":
     case "history-count": {

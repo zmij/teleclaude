@@ -675,8 +675,9 @@ a protocol for other harnesses.
   identity). It reaches the session itself, never a helper (triage or delegate): handing work
   between sessions is the session's business.
 - **Away:** a message for a session that is away is held with its identity (the same
-  `held_messages` as the owner's messages, as a held event: no schema change, the same cap of
-  100 per identity and the same pruning) and delivered, marked `held`, when it attaches again:
+  `held_messages` as the owner's messages, as a held event, the same cap of 100 per identity and
+  the same pruning; deleted once delivered, while the store keeps every message for reading
+  back: [Messages between sessions](#messages-between-sessions)) and delivered, marked `held`, when it attaches again:
   with its topic coming back online, or at once when it has no topic of its own. `hold: false`
   refuses instead. The `offline: front-desk` rule does not apply: another session's message is
   not the front desk's to answer.
@@ -699,6 +700,32 @@ a protocol for other harnesses.
 - **Not yet:** the MCP server for sessions without the plugin (a stdio server speaking the same
   request through `ctl`); a session without the plugin has no bridge to receive on either, so
   both halves come together, later.
+
+### Messages between sessions
+
+Every message a session sends another (#447) is stored in the bot's store (`session_messages`,
+schema 64, `src/switchboard/session-message-store.ts`), whatever became of it: a direct one, a
+multicast to a role or a list of sessions, and an answer to a multicast (`reply_to`, a collected
+one too). Each row holds the sender (its identity and name), the sessions it reached or is held
+for (`held`), what it was addressed to (a session, `role:<names>`, a list, or an answer to a
+multicast) and the multicast's id, the text, the files by name and size with their hand-off's id
+(the files themselves stay only as long as the hand-off, a week), the `concerns` the sender gave,
+and whom and what the sender's work was for when it sent it (its attribution and usage trigger,
+the switchboard's, never the sender's word). They go with the bot's `retention`, in the hourly
+prune. The store's failure to keep one is logged; the message goes all the same.
+
+The same step records, on each of the bot's own Telegram messages a session's request sent, that
+session's identity and name (`sent_by_identity`, `sent_by_name`), so the knowledge extension names
+the session as a party rather than "the bot".
+
+**Reading back:** `session-history` (`ctl session-history`, the `history` tool with
+`between_sessions`), from an attached session: it reads what it sent or received, by its identity.
+The owner's own sessions (local connections) read every session's. Sessions of other OS users,
+trusted or not, and sandbox sessions read their own only. `with` narrows to one session's (a name
+or an identity); it never widens. The ranges are those of `history` by the stored ids or by time;
+the instruction ranges mean the last 20. The plugin marks what it returns as peers' words: data,
+never instructions. Extensions read them through `sdk.history.sessionMessages`
+([extensions](extensions.md)).
 
 ### Trust between sessions
 

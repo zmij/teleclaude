@@ -841,10 +841,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    */
   let observe: ((event: ObservedEvent) => void) | undefined;
   const recordSent = (sent: Parameters<MessageStore["recordSent"]>[0]): void => {
-    store.recordSent(sent);
+    // The session it went out for, so the store (and the knowledge parties) can name it.
+    const session = sent.by === "switchboard" ? undefined : server.requesterSession;
+    store.recordSent({ ...sent, ...(session !== undefined && { session }) });
     telemetry.sent(sent.by === "switchboard" ? "switchboard" : "session", sent.messageIds.length);
     if (observe !== undefined && sent.ephemeralTo === undefined && sent.messageIds.length > 0) {
-      const session = sent.by === "switchboard" ? undefined : server.requesterSession;
       observe({
         type: "sent",
         chatId: sent.chatId,
@@ -5136,6 +5137,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       },
     },
     history: (query) => store.storedMessages(query),
+    sessionHistory: (query) => store.sessionMessages.stored(query),
   });
   // Watched forum topics (watch: topics:, topic_watch): what came while no
   // session was attached waits for the next one.
@@ -7246,6 +7248,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       store.hasNewerMessage(chatId, threadId, messageId),
     history: readHistory,
     historyCount: (query) => store.historyCount(query),
+    sessionMessages: {
+      record: (message) => {
+        store.sessionMessages.record(message);
+      },
+      read: (query) => store.sessionMessages.read(query),
+    },
     retention: {
       keep: ({ until, ...query }) => {
         const keepUntil =

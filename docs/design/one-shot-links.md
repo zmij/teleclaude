@@ -51,7 +51,7 @@ The shape is ready for it; what it would take:
 ## Single-use links
 
 `OneShotLinkStore` (`src/switchboard/one-shot-links.ts`, the store's table `one_shot_links`, schema
-64): a token's SHA-256, its kind, the person it is for, where it was sent, the identity of the
+65): a token's SHA-256, its kind, the person it is for, where it was sent, the identity of the
 session that asked, a label, the kind's own settings as JSON, when it was made and when it
 expires, and its state:
 
