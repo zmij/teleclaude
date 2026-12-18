@@ -5,7 +5,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import type { AppInfo as ExtensionAppInfo, ExtensionButton } from "../extension-sdk/index.js";
 import { askCustodian, claudeCredentials, OAUTH_TOKEN_ENV } from "../runner/custody.js";
-import type { AppsAction } from "../shared/apps.js";
+import { type AppsAction, followsTarget } from "../shared/apps.js";
 import { approveLabel } from "../shared/buttons.js";
 import {
   type CodeCommandSpec,
@@ -4742,6 +4742,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             },
             directLink: (appId, param) => apps?.directLink({ id: appId }, param),
             list: () => (apps?.live() ?? []).map(extensionAppInfo),
+            // An extension's event, to the live apps whose manifest follows its source.
+            follow: (source, target, event) => {
+              for (const app of apps?.live() ?? []) {
+                if (followsTarget(app.spec, source, target)) {
+                  apps?.channels.push(app.id, { channel: "app", ...event });
+                }
+              }
+            },
           },
     // Extensions' forms (sdk.forms), on the same engine and wiring as /spawn.
     forms: (extension, definition) => {

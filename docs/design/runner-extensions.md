@@ -326,7 +326,9 @@ both ways          {type: "part-event", extension, event, data}  (a request one 
   sees it.
 
 This is the "calling an extension's methods" item that [Extensions](extensions.md#mini-apps-using-extensions)
-plans for Mini Apps, brought forward with runner parts as its first callers, and two-way.
+plans for Mini Apps, brought forward with runner parts as its first callers, and two-way. Mini Apps
+got it since ([#419](https://github.com/zmij/teleclaude/issues/419)), from a list of their own
+(`sdk.apps.methods`): a method registered for runner parts is never an app's.
 
 ### How the GitHub extension uses it
 

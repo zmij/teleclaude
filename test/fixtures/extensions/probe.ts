@@ -63,6 +63,14 @@ export default defineExtension<ProbeConfig>({
         json: { tag: request.route.params.tag, path: request.path },
       }),
     });
+    sdk.apps.methods.register("echo", async (input, call) => ({
+      input,
+      app: call.app.id,
+      ...(call.person !== undefined && { user: call.person.userId }),
+    }));
+    sdk.apps.methods.register("broken", async () => {
+      throw new Error("inside detail");
+    });
     sdk.apps.pages.register({
       path: "hello",
       session: false,

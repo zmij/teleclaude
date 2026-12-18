@@ -154,6 +154,17 @@ export interface AppSpec {
   storage: Record<string, StorageNamespace>;
   /** The app's own storage cap, when lower than the config's `storage-bytes`. */
   storageBytes?: number;
+  /**
+   * The extensions' event sources its live events follow (`follow`,
+   * docs/apps.md#following-an-extensions-events), by source name: every
+   * target, or only those listed.
+   */
+  follow?: Record<string, AppFollow>;
+}
+
+/** What an app follows of one event source: its targets (every one when absent). */
+export interface AppFollow {
+  targets?: string[];
 }
 
 /** A permanent app in the config (`apps.permanent`). */
@@ -602,6 +613,7 @@ const MANIFEST_KEYS = [
   "storage",
   "storage-bytes",
   "routes",
+  "follow",
 ];
 
 /** What a publish (or a permanent app's config) sets over the manifest. */
@@ -730,6 +742,10 @@ export function parseAppSpec(
     }
   }
   const routes = parseRoutes(map.routes, storage, errors, options.routeTypes);
+  const follow = parseFollow(map.follow, errors);
+  if (access === "public" && follow !== undefined) {
+    errors.push("a public app can't follow event sources: visitors are unidentified");
+  }
   if (access === "public") {
     // Public visitors are nobody in particular: with path isolation they get
     // files and GET static-json only, so an app that needs more can't be public.
@@ -760,7 +776,74 @@ export function parseAppSpec(
     routes,
     storage,
     ...(storageBytes !== undefined && { storageBytes }),
+    ...(follow !== undefined && { follow }),
   };
+}
+
+/** An event source's name, as extensions name theirs. */
+const SOURCE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * `follow`: the event sources whose events the app's live channel gets, as
+ * `{"<source>": true}` (every target) or `{"<source>": {"targets": [...]}}`.
+ * A source no extension on the bot has is kept: its events just never come.
+ */
+function parseFollow(value: unknown, errors: string[]): Record<string, AppFollow> | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    errors.push("follow must be an object of event sources");
+    return undefined;
+  }
+  const out: Record<string, AppFollow> = {};
+  for (const [source, entry] of Object.entries(value as Record<string, unknown>)) {
+    const at = `follow.${source}`;
+    if (!SOURCE_NAME.test(source)) {
+      errors.push(`${at}: not an event source's name (a-z, 0-9 and -)`);
+      continue;
+    }
+    if (entry === true) {
+      out[source] = {};
+      continue;
+    }
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      errors.push(`${at} must be true or {"targets": [...]}`);
+      continue;
+    }
+    const map = entry as Record<string, unknown>;
+    const unknown = Object.keys(map).filter((key) => key !== "targets");
+    if (unknown.length > 0) {
+      errors.push(`${at}: unknown ${unknown.join(", ")} (targets)`);
+    }
+    const targets = map.targets;
+    if (targets === undefined) {
+      out[source] = {};
+      continue;
+    }
+    if (
+      !Array.isArray(targets) ||
+      targets.length === 0 ||
+      !targets.every((target) => typeof target === "string" && target.trim() !== "")
+    ) {
+      errors.push(`${at}.targets must be a list of the source's targets (such as owner/repo)`);
+      continue;
+    }
+    out[source] = { targets: targets.map((target) => (target as string).trim()) };
+  }
+  return Object.keys(out).length === 0 ? undefined : out;
+}
+
+/** Whether an app follows an event source's target (docs/apps.md#following-an-extensions-events). */
+export function followsTarget(spec: AppSpec, source: string, target: string): boolean {
+  const follow = spec.follow?.[source];
+  if (follow === undefined) {
+    return false;
+  }
+  return (
+    follow.targets === undefined ||
+    follow.targets.some((given) => given.toLowerCase() === target.toLowerCase())
+  );
 }
 
 const NAMESPACE_KEYS = ["scope", "read", "write", "max-keys", "max-value", "notify"];

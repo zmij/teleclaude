@@ -568,11 +568,14 @@ function registerSpawnMethods(
       throw new Error(`${repo} is not in the bot's extensions.github.repos`);
     }
   };
-  sdk.methods.register("open-items", async (input) => {
+  const openItems = async (input: unknown) => {
     const asked = parseOpenItemsInput(input);
     allowed(asked.repo);
     return items.page(asked.repo, asked.kind, asked.offset, asked.limit);
-  });
+  };
+  sdk.methods.register("open-items", openItems);
+  // The same list for Mini Apps' `method` routes (a board's open pull requests), POSTed as JSON.
+  sdk.apps.methods.register("open-items", openItems);
   sdk.methods.register("issue-branch", async (input) => {
     const asked = parseIssueBranchInput(input);
     allowed(asked.repo);

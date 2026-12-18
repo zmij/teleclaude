@@ -4,8 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import {
   type AppInfo,
+  type AppMethodHandler,
   type AppPageDefinition,
   type AppPushEvent,
+  type AppRouteAnswer,
   type AppRouteTypeDefinition,
   type ButtonAnswer,
   type ButtonPress,
@@ -73,6 +75,11 @@ import type { InlineKeyboard } from "./telegram.js";
  * One extension failing (unknown, a bad section, a throw in `activate`) is
  * reported in status and doctor; the bot and the other extensions carry on.
  */
+
+/** The core's app route type that calls an extension's app method. */
+export const APP_METHOD_ROUTE_TYPE = "method";
+/** Names of the methods extensions offer apps. */
+const APP_METHOD_NAME = /^[a-z][a-z0-9-]{0,47}$/;
 
 /** The prefix of an extension button's callback data: `x:<extension>:<data>`. */
 export const EXTENSION_BUTTON_PREFIX = "x:";
@@ -217,6 +224,11 @@ export interface HostApps {
   canOpen: (appId: string, userId: number) => Promise<boolean>;
   directLink: (appId: string, param?: string) => string | undefined;
   list?: () => AppInfo[];
+  /**
+   * An event source's event, for the live apps that follow the source and its
+   * target (their manifest's `follow`): pushed on each one's `app` channel.
+   */
+  follow?: (source: string, target: string, event: { type: string; data: unknown }) => void;
 }
 
 export interface ExtensionHostDeps {
@@ -335,6 +347,8 @@ interface Loaded {
   onPress?: (press: ButtonPress) => Promise<ButtonAnswer | undefined>;
   /** What its runner parts may call, and the events it listens to from them. */
   methods: Map<string, (input: unknown, from: RunnerPeer) => Promise<unknown>>;
+  /** What apps' `method` routes may call (`sdk.apps.methods`). */
+  appMethods: Map<string, AppMethodHandler>;
   listeners: Map<string, ((data: unknown, from: RunnerPeer) => void)[]>;
   /** Its section as written, and as its parser returned it (both the latest after a reload). */
   section?: ExtensionSection;
@@ -385,6 +399,7 @@ export class ExtensionHost {
       telegramCommands: new Map(),
       sessionCommands: new Map(),
       methods: new Map(),
+      appMethods: new Map(),
       listeners: new Map(),
     };
     this.#loaded.set(section.name, loaded);
@@ -420,6 +435,7 @@ export class ExtensionHost {
       loaded.telegramCommands.clear();
       loaded.sessionCommands.clear();
       loaded.methods.clear();
+      loaded.appMethods.clear();
       loaded.listeners.clear();
       delete loaded.onPress;
       delete loaded.status;
@@ -637,6 +653,9 @@ export class ExtensionHost {
           if (!EXTENSION_NAME.test(definition.type)) {
             throw new Error(`${name}: ${definition.type} is not a route type name`);
           }
+          if (definition.type === APP_METHOD_ROUTE_TYPE) {
+            throw new Error(`${name}: the app route type ${APP_METHOD_ROUTE_TYPE} is the core's`);
+          }
           unique(this.#routeTypes, definition.type, "app route type");
           this.#routeTypes.set(definition.type, { extension: name, definition });
         },
@@ -666,6 +685,15 @@ export class ExtensionHost {
         canOpen: async (appId, userId) => (await deps.apps?.()?.canOpen(appId, userId)) ?? false,
         directLink: (appId, param) => deps.apps?.()?.directLink(appId, param),
         list: () => deps.apps?.()?.list?.() ?? [],
+        methods: {
+          register: (method, handler) => {
+            if (!APP_METHOD_NAME.test(method)) {
+              throw new Error(`${name}: ${method} is not an app method's name (a-z, 0-9 and -)`);
+            }
+            unique(loaded.appMethods, method, "app method");
+            loaded.appMethods.set(method, handler);
+          },
+        },
       },
       forms: {
         register: (definition) => {
@@ -935,10 +963,39 @@ export class ExtensionHost {
         } finally {
           pending.delete(key);
         }
+        this.#followers(sourceName, event);
       },
       queue: (target) =>
         this.#deps.router.queueCounts(sourceName).get(target) ?? { queued: 0, dropped: 0 },
     };
+  }
+
+  /**
+   * Hands an event source's event to the apps that follow it
+   * (docs/design/extensions.md#mini-apps-using-extensions): on their `app`
+   * channel, as `source.<name>` with the event's own fields. People outside
+   * wrote them: pages show them as text.
+   */
+  #followers(sourceName: string, event: SourceEvent): void {
+    try {
+      this.#deps.apps?.()?.follow?.(sourceName, event.target, {
+        type: `source.${sourceName}`,
+        data: {
+          source: sourceName,
+          target: event.target,
+          at: event.at,
+          summary: event.summary,
+          ...(event.url !== undefined && { url: event.url }),
+          ...(event.fields !== undefined && { fields: event.fields }),
+          ...(event.data !== undefined && { data: event.data }),
+        },
+      });
+    } catch (error) {
+      this.#deps.events.warn("extension.follow_failed", "an event did not reach its apps", {
+        source: sourceName,
+        error: (error as Error).message,
+      });
+    }
   }
 
   #claim(
@@ -1054,15 +1111,82 @@ export class ExtensionHost {
     return parent?.under === true ? parent : undefined;
   }
 
-  /** An app route type, if an extension registered it. */
+  /** An app route type, if an extension registered it (or the core's `method`). */
   appRouteType(type: string): AppRouteTypeDefinition | undefined {
-    return this.#routeTypes.get(type)?.definition;
+    return type === APP_METHOD_ROUTE_TYPE
+      ? this.#methodRouteType
+      : this.#routeTypes.get(type)?.definition;
   }
 
-  /** The route types extensions registered, for checking app manifests. */
+  /** The route types extensions registered, and the core's `method`, for checking app manifests. */
   appRouteTypes(): ReadonlyMap<string, AppRouteTypeDefinition> {
-    return new Map([...this.#routeTypes].map(([type, { definition }]) => [type, definition]));
+    return new Map([
+      [APP_METHOD_ROUTE_TYPE, this.#methodRouteType],
+      ...[...this.#routeTypes].map(
+        ([type, { definition }]) => [type, definition] as [string, AppRouteTypeDefinition],
+      ),
+    ]);
   }
+
+  /**
+   * The core's `method` route type (docs/design/extensions.md#mini-apps-using-extensions):
+   * an app's route that calls a method an extension registered for apps
+   * (`sdk.apps.methods`). Its input is the POST's JSON body, or the GET's query
+   * (each name once, as a string); its answer is what the method returns.
+   */
+  readonly #methodRouteType: AppRouteTypeDefinition = {
+    type: APP_METHOD_ROUTE_TYPE,
+    methods: ["POST", "GET"],
+    check: (params) => {
+      const problems: string[] = [];
+      for (const key of Object.keys(params)) {
+        if (key !== "extension" && key !== "method") {
+          problems.push(`unknown ${key} (type, extension, method)`);
+        }
+      }
+      if (typeof params.extension !== "string" || !EXTENSION_NAME.test(params.extension)) {
+        problems.push("extension must name an extension");
+      }
+      if (typeof params.method !== "string" || !APP_METHOD_NAME.test(params.method)) {
+        problems.push("method must name one of its app methods (a-z, 0-9 and -)");
+      }
+      return problems;
+    },
+    handle: async (request) => {
+      const extension = String(request.route.params.extension);
+      const method = String(request.route.params.method);
+      const loaded = this.#loaded.get(extension);
+      const unavailable = (message: string): AppRouteAnswer => ({
+        status: 503,
+        json: { error: { code: "unavailable", message } },
+      });
+      if (loaded === undefined || loaded.error !== undefined || loaded.definition === undefined) {
+        return unavailable(`the ${extension} extension is off on this bot`);
+      }
+      const handler = loaded.appMethods.get(method);
+      if (handler === undefined) {
+        return {
+          status: 404,
+          json: {
+            error: { code: "not_found", message: `${extension} has no app method ${method}` },
+          },
+        };
+      }
+      if (request.path.length > 0) {
+        return {
+          status: 404,
+          json: { error: { code: "not_found", message: `${request.route.name} takes no path` } },
+        };
+      }
+      const input =
+        request.method === "GET" ? Object.fromEntries(request.query.entries()) : request.body;
+      const result = await handler(input, {
+        app: request.app,
+        ...(request.person !== undefined && { person: request.person }),
+      });
+      return { status: 200, json: result ?? null };
+    },
+  };
 
   /**
    * The route types app manifests may name: those registered, and those of
