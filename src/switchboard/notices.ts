@@ -46,7 +46,9 @@ export type NoticeKind =
   /** The group watch is on in a group while the bot's privacy mode hides plain `@all` there. */
   | "all-watch"
   /** Triage handed a message to a role with no holder available (`unavailable: { warn-owner }`). */
-  | "handoff-unavailable";
+  | "handoff-unavailable"
+  /** A group became a supergroup with a new id; the config may still name the old one. */
+  | "chat-migrated";
 
 export interface NoticePolicy {
   /**
@@ -82,6 +84,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   budget: { quiet: false },
   "all-watch": { quiet: true },
   "handoff-unavailable": { quiet: false },
+  "chat-migrated": { quiet: false },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */

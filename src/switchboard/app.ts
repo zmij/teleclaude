@@ -111,6 +111,12 @@ import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { withAttribution } from "./attribution.js";
 import { BoostService } from "./boosts.js";
+import {
+  ChatMigrations,
+  configMentions,
+  migrationOfMessage,
+  migrationPort,
+} from "./chat-migration.js";
 import { cleanForm } from "./clean-form.js";
 import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
@@ -815,7 +821,26 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     recreate: (identity) => dmTopics.recreate(bot.ownerId, sessionRole(identity)),
     othersKnown: (identity) => dmTopics.hasOtherSession(identity),
   };
-  const telegram = dmTopicPort(deps.telegram, dmThreads);
+  // A group that became a supergroup (#438): its rows move to the new id and
+  // the owner is told once; a send to the old id goes again to the new one.
+  const migrations = new ChatMigrations({
+    move: ({ from, to }) => store.moveChat(from, to),
+    title: ({ from, to }) => store.chatTitle(to, from),
+    configMentions: (id) => configMentions(bot, id),
+    tellOwner: async (text) => {
+      await sendText(bot.ownerId, text, undefined, "switchboard", {
+        silent: noticeSilent("chat-migrated", bot.quietNotices),
+      });
+    },
+    log,
+  });
+  const telegram = migrationPort(dmTopicPort(deps.telegram, dmThreads), async (migration) => {
+    try {
+      await migrations.handle(migration);
+    } catch (error) {
+      log(`moving chat ${migration.from} to ${migration.to} failed: ${(error as Error).message}`);
+    }
+  });
   /**
    * A message outside every topic of a private chat with topics is General's,
    * where the switchboard's own answers go and where Telegram reports the
@@ -843,7 +868,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    * once they have started, and only when one of them asked.
    */
   let observe: ((event: ObservedEvent) => void) | undefined;
-  const recordSent = (sent: Parameters<MessageStore["recordSent"]>[0]): void => {
+  const recordSent = (given: Parameters<MessageStore["recordSent"]>[0]): void => {
+    // A send to a group that became a supergroup went to its new id (chat-migration.ts).
+    const movedTo = migrations.movedTo(given.chatId);
+    const sent = movedTo === undefined ? given : { ...given, chatId: movedTo };
     // The session it went out for, so the store (and the knowledge parties) can name it.
     const session = sent.by === "switchboard" ? undefined : server.requesterSession;
     store.recordSent({ ...sent, ...(session !== undefined && { session }) });
@@ -3648,6 +3676,16 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const handle = async (update: TgMessage): Promise<void> => {
     if (bot.setupMode) {
       return handleSetup(update);
+    }
+    // The group became a supergroup: Telegram's service message, not anyone's words.
+    const migration = migrationOfMessage(update);
+    if (migration !== undefined) {
+      try {
+        await migrations.handle(migration, update.chat.title);
+      } catch (error) {
+        log(`moving chat ${migration.from} to ${migration.to} failed: ${(error as Error).message}`);
+      }
+      return;
     }
     const received = await withGeneralThread(update);
     if (received.chat.type === "private") {

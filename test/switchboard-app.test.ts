@@ -152,7 +152,17 @@ class FakeTelegram implements TelegramPort {
   readonly goneThreads = new Set<number>();
   #nextTopic = 500;
 
+  /** Basic groups that became supergroups: a send to the old id fails as Telegram's does. */
+  readonly migratedChats = new Map<number, number>();
+
   async send(chatId: number, text: string, options: SendOptions = {}) {
+    const migratedTo = this.migratedChats.get(chatId);
+    if (migratedTo !== undefined) {
+      throw Object.assign(new Error("Bad Request: group chat was upgraded to a supergroup chat"), {
+        error_code: 400,
+        parameters: { migrate_to_chat_id: migratedTo },
+      });
+    }
     const { ephemeral, replyMarkup } = options;
     let { threadId } = options;
     if (threadId !== undefined && this.goneThreads.has(threadId)) {
@@ -757,6 +767,73 @@ describe("switchboard with Telegram, store and sessions", () => {
     await switchboard.stop();
     store.close();
     await rm(dir, { recursive: true, force: true });
+  });
+
+  describe("a group's migration to a supergroup (#438)", () => {
+    const OLD = -4242;
+    const NEW = -1004242;
+    const inOld = (from: number, text: string): TgMessage => ({
+      ...inGroup(from, text),
+      chat: { id: OLD, type: "group", title: "Family" },
+    });
+    const service = (
+      chat: TgMessage["chat"],
+      fields: Pick<TgMessage, "migrate_to_chat_id" | "migrate_from_chat_id">,
+    ): TgMessage => ({
+      message_id: nextId++,
+      date: 1_700_000_000,
+      chat,
+      from: { id: FRIEND, first_name: "friend" },
+      ...fields,
+    });
+    const rowsIn = (chatId: number) => {
+      const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+      try {
+        return (
+          db.prepare("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?").get(chatId) as {
+            n: number;
+          }
+        ).n;
+      } finally {
+        db.close();
+      }
+    };
+    const notices = () =>
+      telegram.sent.filter((s) => s.chatId === OWNER && s.text.includes("became a supergroup"));
+
+    it("moves the chat's rows and tells the owner once, for both service messages", async () => {
+      await telegram.receive(inOld(FRIEND, "@test_bot hi"));
+      const before = rowsIn(OLD);
+      expect(before).toBeGreaterThan(0);
+      await telegram.receive(
+        service({ id: OLD, type: "group", title: "Family" }, { migrate_to_chat_id: NEW }),
+      );
+      await telegram.receive(
+        service({ id: NEW, type: "supergroup", title: "Family" }, { migrate_from_chat_id: OLD }),
+      );
+      expect(rowsIn(OLD)).toBe(0);
+      expect(rowsIn(NEW)).toBe(before);
+      await vi.waitFor(() => expect(notices()).toHaveLength(1));
+      expect(notices()[0]?.text).toContain(`“Family”`);
+      expect(notices()[0]?.text).toContain(`from ${OLD} to ${NEW}`);
+    });
+
+    it("sends again to the new id when Telegram says the group was upgraded", async () => {
+      await attachedSession("a");
+      await telegram.receive(inOld(FRIEND, "@test_bot hi"));
+      telegram.migratedChats.set(OLD, NEW);
+      await request({ type: "send", sessionId: "a", text: "hello again", chatId: OLD });
+      expect(telegram.sent.filter((s) => s.text === "hello again")).toEqual([
+        expect.objectContaining({ chatId: NEW }),
+      ]);
+      expect(rowsIn(OLD)).toBe(0);
+      await vi.waitFor(() => expect(notices()).toHaveLength(1));
+      // The service message arriving after it tells nobody again.
+      await telegram.receive(
+        service({ id: NEW, type: "supergroup", title: "Family" }, { migrate_from_chat_id: OLD }),
+      );
+      expect(notices()).toHaveLength(1);
+    });
   });
 
   describe("dms: routes for other people's private chats", () => {
