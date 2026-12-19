@@ -15445,7 +15445,13 @@ async function triageCommandRequest(
     return "the small model could not do the task";
   }
   if (parsed.text === undefined && parsed.data === undefined) {
-    return "the small model's answer had neither text nor data";
+    if (event.side !== true) {
+      return "the small model's answer had neither text nor data";
+    }
+    // An extension's side task: a small model often answers with the JSON the
+    // task asked for, unwrapped. It is the answer (paid for already): take the
+    // whole object as the data rather than throw it away.
+    parsed = { data: parsed };
   }
   const answered = await ctl(
     $,
