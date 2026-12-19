@@ -550,6 +550,11 @@ export type ObservedEvent =
       /** The other side of the owner's chat (their user id). */
       chatId: number;
       chatName?: string;
+      /**
+       * The other side is a bot: known from its first message there on (the owner's
+       * own first message to a bot, before the bot answers, can't tell yet).
+       */
+      chatBot?: boolean;
       /** The owner's account's id of the message (not a bot chat's). */
       messageId: number;
       at: number;

@@ -608,13 +608,20 @@ describe("secretary chats", () => {
     h: Harness,
     messageId: number,
     text: string,
-    extra: { outgoing?: boolean; bot?: boolean; edited?: boolean; chatId?: number } = {},
+    extra: {
+      outgoing?: boolean;
+      bot?: boolean;
+      chatBot?: boolean;
+      edited?: boolean;
+      chatId?: number;
+    } = {},
   ) {
     const chatId = extra.chatId ?? 555;
     h.knowledge.observe({
       type: "business-message",
       chatId,
       chatName: "Bob",
+      ...((extra.chatBot === true || extra.bot === true) && { chatBot: true }),
       messageId,
       at: h.clock.now,
       outgoing: extra.outgoing === true,
@@ -678,5 +685,23 @@ describe("secretary chats", () => {
       (ask.data as { messages: { text: string }[] }).messages.map((m) => m.text),
     );
     expect(texts).toEqual([["Meet at 6"], ["The server answered 503"]]);
+  });
+
+  it("say when the other side is a bot, in the labels and the source line", async () => {
+    const h = harness(SECRETARY_SECTION);
+    business(h, 30, "The build is green", { bot: true, chatId: 777 });
+    business(h, 31, "Deploy it", { outgoing: true, chatBot: true, chatId: 777 });
+    h.answers.push({ data: { add: [{ kind: "commitment", text: "Deploy the green build" }] } });
+    await h.fire();
+    const data = h.asks[0]?.data as { messages: { from: string }[] };
+    expect(data.messages.map((m) => m.from)).toEqual([
+      "Bob (a bot), writing to the owner in their private chat",
+      "the owner (Owner), writing to the bot Bob in their private chat",
+    ]);
+    const found = await h.knowledge.find(
+      { project: "personal", text: "deploy" },
+      caller("s", { owner: true }),
+    );
+    expect(found.text).toMatch(/the owner's private chat with the bot Bob \(secretary mode\)/);
   });
 });

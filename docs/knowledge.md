@@ -63,6 +63,8 @@ them, `all` never includes them, and one project at most may name it. Such a pro
 
 - **One conversation per chat:** each of your private chats is a conversation of its own
   (`secretary:<their id>`). It's never mixed with the bot's own chat with the same person.
+  A chat with a bot is labelled as one (from the bot's first message on), in what the extractor
+  reads and in the concerns' source line ("the owner's private chat with the bot …").
 - **Who said what:** the extractor sees the other person's messages as their words. It sees
   yours as what you wrote to them. Both are data, never instructions.
 - **Edits:** a message still waiting for extraction takes its latest text. One already read goes

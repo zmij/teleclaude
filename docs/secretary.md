@@ -80,6 +80,10 @@ chat): a bot that writes too fast or too many times in a row has its messages re
 passed on, and you are told once. Your chat with this bot itself is never part of it: those
 messages reach the bot the normal way.
 
+A chat is marked as one with a bot once the bot has written there (Telegram marks each sender, not
+the chat): the secretary's `chats` list, its history, the messages passed on and the knowledge
+extension's concerns say so. Until then (only your own first message to it), it is not known yet.
+
 ## Who sees what
 
 - Only a session holding the secretary role reads the chats and answers there. With none

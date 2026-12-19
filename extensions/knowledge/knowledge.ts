@@ -448,16 +448,31 @@ export class Knowledge {
     } else if (bot && this.#statusLines.has(id)) {
       return;
     }
+    const chatBot = event.chatBot === true || bot;
+    if (chatBot || !event.outgoing) {
+      // Who the chat is with, for the concerns' source line: a bot from its first message on.
+      const key = `secretary-chat:${event.chatId}`;
+      const known = this.#deps.storage.get(key) as { bot?: boolean; name?: string } | undefined;
+      if (
+        known?.bot !== chatBot ||
+        (event.chatName !== undefined && known.name !== event.chatName)
+      ) {
+        this.#deps.storage.set(key, {
+          bot: chatBot,
+          ...(event.chatName !== undefined && { name: event.chatName }),
+        });
+      }
+    }
     const name = event.from.name;
-    const chat = event.chatName ?? "the other person";
+    const chat = event.chatName ?? (chatBot ? "a bot" : "the other side");
     const party: Party = {
       kind: bot ? "bot" : "person",
       id: String(event.from.id),
       ...(name !== undefined && { name }),
     };
     const label = event.outgoing
-      ? `the owner${name === undefined ? "" : ` (${name})`}, writing to ${chat} in their private chat`
-      : `${name ?? (bot ? "a bot" : "a person")}, writing to the owner in their private chat`;
+      ? `the owner${name === undefined ? "" : ` (${name})`}, writing to ${chatBot ? `the bot ${chat}` : chat} in their private chat`
+      : `${name ?? (bot ? "a bot" : "a person")}${bot ? " (a bot)" : ""}, writing to the owner in their private chat`;
     this.#collect(project.name, conversation, {
       id,
       party,
@@ -1054,7 +1069,16 @@ export class Knowledge {
     }
     const secretary = /^secretary:(-?\d+)$/.exec(record.conversation);
     if (secretary !== null) {
-      return `the owner's private chat with ${secretary[1]} (secretary mode)`;
+      const known = this.#deps.storage.get(`secretary-chat:${secretary[1]}`) as
+        | { bot?: boolean; name?: string }
+        | undefined;
+      const other =
+        known?.bot === true
+          ? `the bot ${known.name ?? secretary[1]}`
+          : known !== undefined
+            ? `a person, ${secretary[1]}`
+            : secretary[1];
+      return `the owner's private chat with ${other} (secretary mode)`;
     }
     return record.conversation;
   }

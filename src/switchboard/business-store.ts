@@ -125,7 +125,10 @@ export interface BusinessChatRow {
   chatId: number;
   name?: string;
   username?: string;
+  /** The other side wrote, as a bot. */
   bot: boolean;
+  /** The other side wrote, not as a bot. Neither: only the owner has written so far. */
+  person: boolean;
   messages: number;
   last: number;
 }
@@ -360,6 +363,7 @@ export class BusinessStore {
       .prepare(
         `SELECT chat_id, MAX(chat_name) AS name, MAX(chat_username) AS username,
                 MAX(CASE WHEN outgoing = 0 THEN from_bot ELSE 0 END) AS bot,
+                MAX(CASE WHEN outgoing = 0 AND from_bot = 0 THEN 1 ELSE 0 END) AS person,
                 COUNT(*) AS messages, MAX(date) AS last
          FROM business_messages WHERE connection_id = ? GROUP BY chat_id ORDER BY last DESC`,
       )
@@ -368,6 +372,7 @@ export class BusinessStore {
       name: string | null;
       username: string | null;
       bot: number;
+      person: number;
       messages: number;
       last: number;
     }[];
@@ -376,6 +381,7 @@ export class BusinessStore {
       ...(row.name !== null && { name: row.name }),
       ...(row.username !== null && { username: row.username }),
       bot: row.bot === 1,
+      person: row.bot !== 1 && row.person === 1,
       messages: row.messages,
       last: row.last,
     }));

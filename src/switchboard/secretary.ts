@@ -509,10 +509,13 @@ export class Secretary {
     );
     if (!sentByThisBot && before?.byBot !== true) {
       // What the bot sent as the owner is its own words, not the owner's: not observed.
+      // A chat with a bot is known by this message or by any earlier one from its bot.
+      const chatBot = fromBot || this.#deps.store.isBotChat(connection.id, message.chat.id);
       this.#deps.observe?.({
         type: "business-message",
         chatId: message.chat.id,
         ...(message.chat.name !== undefined && { chatName: message.chat.name }),
+        ...(chatBot && { chatBot: true }),
         messageId: message.messageId,
         at: edited ? (message.editDate ?? message.date) : message.date,
         outgoing,
@@ -692,6 +695,7 @@ export class Secretary {
     name?: string;
     username?: string;
     bot: boolean;
+    person: boolean;
     messages: number;
     last: number;
   }): BusinessChatSummary {
@@ -704,6 +708,7 @@ export class Secretary {
       ...(chat.name !== undefined && { name: chat.name }),
       ...(chat.username !== undefined && { username: chat.username }),
       ...(chat.bot && { bot: true }),
+      ...(chat.person && { person: true }),
       allowed: entry !== undefined,
       reply: entry?.reply === true,
       messages: chat.messages,
