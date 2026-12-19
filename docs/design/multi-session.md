@@ -385,7 +385,10 @@ poll, or presses on its buttons there, go to that session as today, marked as da
 ### The rules
 
 The switchboard routes each update in a group, and each of the owner's DMs, to one session, by the
-first rule that applies:
+first rule that applies. **With secretary mode** (`secretary:` configured and a session holding
+the secretary role attached), the owner's DM that no rule gives to a session goes to that holder
+instead of the front desk ([secretary mode](secretary.md#decisions)); groups and other people's
+DMs stay with the front desk. The rules, in order:
 
 1. **Topic binding.** In the owner's DM, each session's own topic goes to that session, and
    General and Status to the front desk; nothing there is bound by hand. In groups, a forum topic bound to a

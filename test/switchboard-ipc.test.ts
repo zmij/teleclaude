@@ -3356,6 +3356,41 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     expect(replies).toEqual([[77, "hi"]]);
   });
 
+  it("gives the owner's DM to the secretary role when one is attached, else the front desk", async () => {
+    await start(undefined, {
+      roles: {
+        default: "generic",
+        defined: new Map([
+          ["front-desk", { dispatch: "one-active" as const }],
+          ["secretary", { dispatch: "first-available" as const }],
+        ]),
+      },
+      secretary: {
+        role: () => "secretary",
+        connections: () => [],
+        chats: () => [],
+        history: () => ({ action: "history", chat: undefined, messages: [] }),
+        reply: async () => 1,
+      },
+    });
+    const a = await session("a");
+    await attach("a", "alpha");
+    // No holder attached: the front desk keeps the owner's DM.
+    await server.deliverMessage(incoming("before"));
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["before"]));
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "b", identity: { name: "beta" }, roles: ["secretary"] });
+    await server.deliverMessage(incoming("to the secretary"));
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["to the secretary"]));
+    expect(
+      b.events.flatMap((event) => (event.type === "message" ? [event.role ?? null] : [])),
+    ).toEqual(["secretary"]);
+    // Groups stay with the front desk.
+    await server.deliverMessage(incoming("in a group", -100));
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["before", "in a group"]));
+    expect(texts(b.events)).toEqual(["to the secretary"]);
+  });
+
   it("routes role: to the role's holder and session: to the session (roles, step 2)", async () => {
     await start(undefined, { roles: ROLES });
     const { a, b } = await two();

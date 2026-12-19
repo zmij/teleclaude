@@ -30,6 +30,13 @@ document is the design of teleclaude's side. The user guide is [Secretary mode](
   owner's personal chats go only to a session holding that role: never to the front desk, never
   to a stand-in, never to a lone session that doesn't hold it. With no holder attached they are
   kept for the role.
+- **The owner's private chat with the bot goes to the secretary** (owner, 2026-12-19: "front
+  desk handles groups and non-owner DMs; secretary if present handles owner DMs; when secretary
+  is not set up, it's front desk"). With `secretary:` configured and a session holding the role
+  attached, the owner's DM goes to it wherever it would otherwise go to the front desk; the
+  topic, reply, origin and watch rules come first as before. With no holder attached, or without
+  `secretary:`, the front desk keeps it. Routing the rest of the secretary's traffic to several
+  roles is [#468](https://github.com/zmij/teleclaude/issues/468).
 - **Discovery always, handling by config.** The bot always records which accounts connected it,
   with what rights, and tells the owner of every change. What it does with the chats is the
   config's `secretary:` section: without it nothing of the chats is recorded.
