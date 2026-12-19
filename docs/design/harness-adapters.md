@@ -179,10 +179,11 @@ without an equivalent says so as a capability, and nothing is allowed silently i
 ## Installation
 
 teleclaude is moving beyond being a Claude Code plugin: a runner driving Codex, or another
-harness, needs no Claude Code at all. So it gets a second way to install besides the plugin: a
-script shipped with each release, run as `curl <release script> | bash`, that installs the
-runner, the switchboard and the MCP server (and the plugin, where Claude Code is installed). The
-plugin stays the way in for interactive Claude Code sessions.
+harness, needs no Claude Code at all. So it gets a second way to install besides the plugin: an
+installation script, published by teleclaude's releases with each version, run as
+`curl <the release's installation script> | bash`. It installs the runner, the switchboard and the
+MCP server (and the plugin, where Claude Code is installed). The plugin stays the way in for
+interactive Claude Code sessions.
 
 ## Protocol versions
 
@@ -205,7 +206,7 @@ a dependency.
 
 ## Open questions
 
-- **The release script:** what it installs where, how it updates (today's self-update follows
+- **The installation script:** what it installs where, how it updates (today's self-update follows
   Claude Code's plugin cache), and how it and the plugin share one installation.
 - **Hooks:** the list, as needs show.
 
@@ -218,4 +219,4 @@ a dependency.
 3. The teleclaude MCP server, holding the tools; the mod uses it.
 4. Stall checks and limit readings on neutral events, their specifics in the Claude adapter.
 5. The Codex adapter: a runner session on `codex app-server`.
-6. The release script, so a runner without Claude Code can be installed.
+6. The installation script, published by the releases, so a runner without Claude Code can be installed.
