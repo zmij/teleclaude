@@ -88,6 +88,8 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no switchboard runs):
   asks the running switchboard to stop (the status board notes "Restarting (requested by …)."), or stops it
   by signal if it does not answer, starts a fresh one with the current build and attaches this
   session again, with its project commands and delegation. It works after a plugin reload too.
+  A session that is not attached to the bot only restarts it and stays detached: the sessions
+  attached there start the fresh switchboard and attach again by themselves.
   From Telegram, the owner sends
   [`/restart_switchboard`](command-reference.md#in-telegram-the-bots-own-commands) in their private
   chat with the bot; the attached sessions' bridges start the new switchboard, and the chat says
@@ -107,6 +109,12 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no switchboard runs):
 - **The bot ignores group messages.** It only takes mentions and replies to its own messages, from
   you or users with group access. To see other group messages at all, disable its privacy mode in
   BotFather (`/setprivacy`).
+- **A group became a supergroup** (turning on topics, for one, does that) **and got a new id.**
+  Telegram tells the bot, and the switchboard moves what it kept of the group (history, kept and
+  pinned messages, polls, watches, timers, dialogues and so on) to the new id, once, and sends you
+  a message in your private chat with the group's title, the old and the new id, and the places in
+  the bot's config that still name the old id. It never rewrites the config: change those entries
+  to the new id yourself. A message sent to the old id meanwhile goes to the new one.
 - **No reactions from a group.** Telegram reports reactions in groups only to administrators.
 - **A stale lock.** Each bot has a lock file next to its log. A lock left by a process that no
   longer runs is detected and replaced on the next start; there is nothing to delete by hand.

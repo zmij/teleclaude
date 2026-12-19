@@ -265,8 +265,9 @@ until nothing runs, waits or is undecided. Then it stops claude as on SIGTERM an
 version's `dist/teleclaude.mjs` in its own place, with the same arguments (`process.execve`, so the
 PID, which systemd and launchd watch, stays; a child process where Node lacks it). The new run
 resumes the session, links again, and posts a silent "↻ The runner updated itself: 0.1.143 →
-0.1.144". Only a runner running from Claude Code's plugin cache follows updates; one started from
-a checkout or a copy says so in its log and stays. `--no-updates` or `runner: updates: false`
+0.1.144". The owner's `/restart_runner` and `SIGUSR2` take the same path on request (below).
+Only a runner running from Claude Code's plugin cache follows updates; one started from a
+checkout or a copy says so in its log and stays. `--no-updates` or `runner: updates: false`
 turns it off.
 
 **Stall checks.** A turn can hang: the API stops answering mid-response, or a command never ends.
@@ -305,13 +306,35 @@ loses its buttons; so it does when the turn ends. `runner: stall:` sets the thre
 false` turns the checks off, and `--stall-model`, `--stall-tool` and `--no-stall-checks` override
 the config for one run.
 
-**One terminal bot per runner session.** The runner links to one bot, its own (`--bot`, else the
-runner config's first, else the project's), and that bot's owner chat is the terminal. The
-session itself can attach to any number of bots: the runner writes a `/teleclaude connect <bot>`
-for each bot in the runner config, its own first; on the others it is an ordinary attached
-session. Planned ([#287](https://github.com/zmij/teleclaude/issues/287), the owner's decision): every attached bot's owner chat becomes a
-terminal too, one runner link per bot, each with its bot's `runner:` settings; a permission
-prompt goes to all of them and the first answer decides. Several sessions sharing one bot (a topic each) came with
+**A terminal in every attached bot** ([#287](https://github.com/zmij/teleclaude/issues/287)).
+The session attaches to every bot in the runner config: the runner writes a `/teleclaude connect
+<bot>` for each, its own (`--bot`, else the runner config's first, else the project's) first. The
+runner links to each of them as the session's runner (`SwitchboardLink` in `src/runner/link.ts`
+keeps one connection per bot), so every bot's owner chat is a terminal: the owner's messages come
+from any of them, and turns, drafts, progress, questions and permission requests go to all of
+them, each in the session's topic there.
+
+- **The own bot's terminal leads.** A send returns the own bot's message ids, and the other
+  terminals' ids are kept against them (`KEPT_COPIES`, the latest thousand messages): an edit
+  reaches every copy, and a press under another bot's copy reaches the conversation with the
+  lead's id. When the own bot's chat doesn't take a message, the first other copy leads, under
+  an id of the runner's own (negative). The other terminals' sends and edits go in order behind
+  the conversation's, never holding it up; a terminal whose link is down, or where the session
+  hasn't attached, is waited for once, then skipped until it comes back.
+- **The owner's messages from another bot** carry its name (`bot` on the message and on its
+  queue reference): their ids are that chat's, so transcripts, redactions and the waiting
+  messages' marks (#214) go to that bot's switchboard, and the prompt names the bot for the
+  session's tools.
+- **Permission requests and questions** go to every terminal; the first press, in whichever chat,
+  answers, and every copy is edited to show the outcome, its buttons gone.
+- **Each bot's `runner: drafts:`** holds in its own chat: drafts where it is on, "typing…" where
+  it is off (the conversation drafts while any terminal takes them). A bot that refuses a draft
+  gets "typing…" for the rest of that turn.
+- **What only one bot does stays with the own bot:** the session's settings that act on claude
+  rather than on a chat (`progress`, `stall`, `updates`, `brief`) are the own bot's, as are the
+  runner's own notices (its self-update, the Codex sign-in) and the extension parts' channel.
+
+Several sessions sharing one bot (a topic each) came with
 [#225](https://github.com/zmij/teleclaude/issues/225); see [the multi-session design](multi-session.md).
 `--role <role>` (repeatable) sets the roles on the runner's own bot, the runner config the ones
 on each bot; they reach the plugin in `TELECLAUDE_ROLES` (`bot=role,role;bot=role`), which it
@@ -564,6 +587,18 @@ owner's messages meanwhile, so the next turn runs after the change.
   can't be kept (no runner config: it holds until the runner restarts) or won't win at the next
   start (a `--model` or `--codex` on the command line).
 - **`/restart_session`** starts claude again, `--resume`d: the same conversation in a new process.
+- **`/restart_runner`** restarts the whole runner in its own place
+  ([#283](https://github.com/zmij/teleclaude/issues/283)): the restart of an update (**Updates**
+  above), asked for. It waits until every session is idle (checked at once, at
+  each session's turn end and every minute), stops them as on SIGTERM, and runs the installed
+  plugin version (its own when it doesn't follow updates) with the same arguments, so the
+  config is read again; the PID stays, so a service manager sees nothing. Back, it posts a
+  silent "↻ The runner restarted (0.1.270)." `SIGUSR2` asks the same: the runner puts its PID in
+  its sessions' environment (`TELECLAUDE_RUNNER_PID`), so a session the owner asks runs
+  `kill -USR2 "$TELECLAUDE_RUNNER_PID"`, and the release script signals each runner. Not SIGHUP,
+  which a closed terminal sends. A sandbox runner takes `SIGUSR2` too, without waiting for idle
+  (it has no owner's terminal and no view of its sessions' queues): its sessions stop as on
+  SIGTERM, then it runs again the same way; its creators' sessions don't get its PID.
 - **`/clear`** starts claude again without `--resume`: the state's session id is dropped and claude
   starts a new conversation. The session keeps its name, identity, topic, roles and folder; what
   the owner sent meanwhile goes to the new conversation.

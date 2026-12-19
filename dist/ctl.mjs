@@ -23810,11 +23810,20 @@ function parseCommandAnswer(value) {
   if (typeof map2.request !== "string" || !/^c[A-Za-z0-9_-]{8,40}$/.test(map2.request)) {
     throw new Error("request must be the id from the command request");
   }
+  if (map2.error !== void 0) {
+    if (typeof map2.error !== "string" || map2.error.trim() === "" || map2.error.length > 1e3) {
+      throw new Error("error must be a non-empty text of up to 1000 characters");
+    }
+    if (map2.text !== void 0 || map2.data !== void 0) {
+      throw new Error("give text and/or data, or error (why there is no answer), not both");
+    }
+    return { request: map2.request, error: map2.error };
+  }
   if (map2.text !== void 0 && (typeof map2.text !== "string" || map2.text.length > 4096)) {
     throw new Error("text must be a text of up to 4096 characters");
   }
   if (map2.text === void 0 && map2.data === void 0) {
-    throw new Error("give text, data or both");
+    throw new Error("give text, data or both, or error (why there is no answer)");
   }
   if (map2.data !== void 0 && JSON.stringify(map2.data).length > 256 * 1024) {
     throw new Error("data must be JSON of at most 256 KiB");
@@ -26439,7 +26448,11 @@ function parseConfigBody(text5, source, managed, options2) {
         const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
         const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps2(bot.apps, `${where}.apps`, baseOf("apps"));
-        const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
+        const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(
+          bot.extensions,
+          `${where}.extensions`,
+          (name2) => settings.fileExtensions?.has(name2) === true ? settings.dir : baseOf("extensions")
+        );
         if (settings.keys.has("extension-paths")) {
           throw new ConfigError(
             `${where}.extension-paths may not be in a settings file; keep it in the private config file`
@@ -27492,7 +27505,7 @@ function parseExtensionPaths(value, where) {
   return paths;
 }
 __name(parseExtensionPaths, "parseExtensionPaths");
-function parseExtensionSections(value, where, baseDir) {
+function parseExtensionSections(value, where, base) {
   const map2 = expectMap2(value, where);
   const sections = [];
   for (const [name, section] of Object.entries(map2)) {
@@ -27504,6 +27517,7 @@ function parseExtensionSections(value, where, baseDir) {
     if (section === false) {
       continue;
     }
+    const baseDir = typeof base === "function" ? base(name) : base;
     sections.push({
       name,
       value: section === true || section === null ? {} : section,
@@ -29427,11 +29441,35 @@ function withSettings(entry, where, source, read) {
     if (key === "settings") {
       throw new ConfigError(`${file}: a settings file may not point to another settings file`);
     }
-    if (Object.hasOwn(own, key)) {
+    if (Object.hasOwn(own, key) && key !== "extensions") {
       throw new ConfigError(
         `${where}: ${key} is set both in ${source} and in ${file}; keep it in one place`
       );
     }
+  }
+  const fileExtensionsMap = values2.extensions !== void 0 && values2.extensions !== null ? expectMap2(values2.extensions, `${file}: extensions`) : {};
+  if (Object.hasOwn(fileExtensionsMap, "github")) {
+    throw new ConfigError(
+      `${file}: extensions.github may not be in a settings file (it holds the Apps' keys); keep it in ${source}`
+    );
+  }
+  if (Object.hasOwn(own, "extensions") && Object.hasOwn(values2, "extensions")) {
+    const inConfig = expectMap2(own.extensions, `${where}.extensions`);
+    const inFile = expectMap2(values2.extensions, `${file}: extensions`);
+    for (const name of Object.keys(inFile)) {
+      if (Object.hasOwn(inConfig, name)) {
+        throw new ConfigError(
+          `${where}: extensions.${name} is set both in ${source} and in ${file}; keep it in one place`
+        );
+      }
+    }
+    const { extensions: _fileOnes, ...rest } = values2;
+    return {
+      bot: { ...own, ...rest, extensions: { ...inConfig, ...inFile } },
+      keys: new Set(Object.keys(rest)),
+      fileExtensions: new Set(Object.keys(inFile)),
+      dir: path4.dirname(file)
+    };
   }
   return {
     bot: { ...own, ...values2 },

@@ -315,10 +315,12 @@ runner with a message naming the file and the key.
 <bot>` per bot into claude's input, its own bot first, and passes the roles per bot in
 `TELECLAUDE_ROLES` (`bot=role,role;bot=role`; the plugin still takes a bare `role,role` as for
 every bot). The **runner's own bot** is `--bot`'s, else the first listed, else the project's:
-the runner's own link to the switchboard, and so the session's terminal (the owner's private chat),
-is on that bot only, and the bot config's `runner:` settings are its. `--role` replaces the
-config's roles on the runner's own bot only. On the other bots the owner's private chat reaches
-the session as plugin events, as for any attached session.
+its terminal leads the others, and its bot config's `runner:` settings that act on the session
+(progress, stall checks, updates, briefs) are the session's. `--role` replaces the config's roles
+on the runner's own bot only. Every listed bot's owner private chat is a terminal too
+([#287](https://github.com/zmij/teleclaude/issues/287)): the runner links to each bot, and the
+session's turns, drafts (per that bot's `runner: drafts:`), questions and permission prompts go to
+all of them ([the runner](headless-runner.md)).
 
 ### Peer sessions
 
@@ -409,7 +411,9 @@ None at the moment. Resolved:
 - **The runner config's spawn keys** are built, defined by [spawning](spawning.md#config) (`spawn.root`,
   `spawn.default`; a spawn inherits its runner's config). Any other claude argument (the
   permission mode, MCP servers, ...) goes in `harness.args`.
-- **The terminal with several bots** (decided, planned: [#287](https://github.com/zmij/teleclaude/issues/287)): a runner attached to
+- **The terminal with several bots** (built: [#287](https://github.com/zmij/teleclaude/issues/287)): a runner attached to
   several bots gets a terminal in the owner's private chat of each of them, not only its own
-  bot's: one runner link per bot, each bot's `runner:` settings for its own terminal, and a
-  permission prompt sent to every terminal, decided by the first answer.
+  bot's: one runner link per bot, each bot's `runner: drafts:` for its own terminal, and a
+  permission prompt sent to every terminal, decided by the first answer and shown decided in
+  all. The settings that act on the session rather than a chat (progress, stall checks,
+  updates, briefs) stay the runner's own bot's.

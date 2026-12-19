@@ -9702,7 +9702,6 @@ __name(checkExtraction, "checkExtraction");
 
 // extensions/knowledge/knowledge.ts
 var MAX_BATCH = 30;
-var ASK_TIMEOUT_MS = 6e4;
 var PRUNE_AFTER_MS = 90 * 24 * 60 * 60 * 1e3;
 var SWEEP_EVERY_MS = 6e4;
 var MAX_REMEMBERED = 500;
@@ -9736,6 +9735,10 @@ var Knowledge = class {
   }
   #deps;
   #batches = /* @__PURE__ */ new Map();
+  /** Projects with a batch at the model now: one at a time each. */
+  #busy = /* @__PURE__ */ new Set();
+  /** What waits for each busy project's turn, in order. */
+  #waiting = /* @__PURE__ */ new Map();
   /** The sessions seen on each conversation (`project|conversation`). */
   #sessionsOn = /* @__PURE__ */ new Map();
   /** Each session's latest conversation, by its identity. */
@@ -10045,17 +10048,30 @@ var Knowledge = class {
   /** Extracts a conversation's waiting messages now. */
   async flush(key) {
     const batch = this.#batches.get(key);
-    if (batch === void 0 || batch.running || batch.messages.length === 0 || this.#stopped) {
+    if (batch === void 0 || batch.messages.length === 0 || this.#stopped) {
+      return;
+    }
+    if (batch.running) {
+      batch.again = true;
       return;
     }
     batch.timer?.cancel();
     delete batch.timer;
-    const messages = batch.messages.splice(0, MAX_BATCH);
     batch.running = true;
+    const turn = this.#turn(batch.project);
+    if (turn !== void 0) {
+      await turn;
+    }
+    let messages = [];
+    let failed = false;
     try {
-      await this.#extract(batch.project, batch.conversation, messages);
-      this.#stats.batches += 1;
+      if (!this.#stopped) {
+        messages = batch.messages.splice(0, MAX_BATCH);
+        await this.#extract(batch.project, batch.conversation, messages);
+        this.#stats.batches += 1;
+      }
     } catch (error) {
+      failed = true;
       this.#stats.failed += 1;
       this.#stats.lastError = error.message;
       batch.messages.unshift(...messages);
@@ -10072,13 +10088,43 @@ var Knowledge = class {
         }
       );
     } finally {
+      this.#endTurn(batch.project);
       batch.running = false;
-      if (batch.messages.length === 0 && batch.timer === void 0) {
+      const again = batch.again === true;
+      delete batch.again;
+      if (this.#stopped) {
+      } else if (batch.messages.length === 0 && batch.timer === void 0) {
         this.#batches.delete(key);
-      } else if (batch.messages.length >= MAX_BATCH && this.#stats.lastError === void 0) {
+      } else if (!failed && (batch.messages.length >= MAX_BATCH || again)) {
         void this.flush(key);
       }
     }
+  }
+  /** Takes the project's turn with the model: undefined when taken now, else when it comes. */
+  #turn(project) {
+    if (!this.#busy.has(project)) {
+      this.#busy.add(project);
+      return void 0;
+    }
+    return new Promise((resolve) => {
+      const queue = this.#waiting.get(project) ?? [];
+      queue.push(resolve);
+      this.#waiting.set(project, queue);
+    });
+  }
+  /** Hands the project's turn to the next waiting, if any. */
+  #endTurn(project) {
+    const queue = this.#waiting.get(project);
+    const next = queue?.shift();
+    if (next === void 0) {
+      this.#busy.delete(project);
+      this.#waiting.delete(project);
+      return;
+    }
+    if (queue?.length === 0) {
+      this.#waiting.delete(project);
+    }
+    next();
   }
   /**
    * Extracts a batch of a conversation's messages. Live, everything is noted
@@ -10112,7 +10158,6 @@ var Knowledge = class {
       task: EXTRACTOR_TASK,
       data: extractorData(vocabulary, live, batch, mayPropose),
       model: this.#config.model,
-      timeoutMs: ASK_TIMEOUT_MS,
       side: true
     });
     this.#stats.lastError = void 0;
@@ -10198,9 +10243,20 @@ var Knowledge = class {
     if (messages.length === 0) {
       return 0;
     }
-    const changed = await this.#extract(project, conversation, messages, true);
-    this.#stats.batches += 1;
-    return changed;
+    const turn = this.#turn(project);
+    if (turn !== void 0) {
+      await turn;
+    }
+    try {
+      if (this.#stopped) {
+        throw new Error("the knowledge extension stopped");
+      }
+      const changed = await this.#extract(project, conversation, messages, true);
+      this.#stats.batches += 1;
+      return changed;
+    } finally {
+      this.#endTurn(project);
+    }
   }
   /** Ends what outlived its kind's lifetime; forgets what ended long ago. */
   #sweep(project) {
@@ -10709,6 +10765,11 @@ None.`, {
       batch.timer?.cancel();
     }
     this.#batches.clear();
+    const waiting = [...this.#waiting.values()].flat();
+    this.#waiting.clear();
+    for (const go of waiting) {
+      go();
+    }
   }
 };
 

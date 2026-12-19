@@ -12,12 +12,57 @@ able to talk to you through your Telegram bot. It covers Linux (systemd user ser
 
 The plugin's runner, [`teleclaude run`](#the-teleclaude-runner), replaces the
 `screen` for the headless variant, and [`teleclaude service`](#the-short-way-teleclaude-service)
-writes and starts the service for either variant. A guided setup around them (the bot, the owner,
-the plugin) is planned; see [its design](design/service-setup.md).
+writes and starts the service for either variant. [`teleclaude setup`](#the-guided-way-teleclaude-setup)
+does all of it for the runner, asking as it goes ([its design](design/service-setup.md)).
 
 In both, the teleclaude plugin is loaded into the session and starts the bot's switchboard on demand,
 and each service sets which bot its sessions use, so two projects can use two different bots on the
 same machine.
+
+## The guided way: `teleclaude setup`
+
+If you'd rather not write configs and units yourself, install Claude Code, run `claude` once to log
+in, make a bot with [@BotFather](https://t.me/BotFather), and run:
+
+```sh
+claude plugin marketplace add zmij/teleclaude
+claude plugin install teleclaude@teleclaude
+"$(claude plugin list --json | node -p 'JSON.parse(require("fs").readFileSync(0)).find((p) => p.id === "teleclaude@teleclaude").installPath')/bin/teleclaude" setup
+```
+
+(The last line finds the installed plugin and runs its `teleclaude` once; setup puts the command in
+`~/.local/bin`, so later it is just `teleclaude`. In a Claude Code session, `teleclaude` is on
+`PATH` already.) Setup asks its questions in the terminal and walks through:
+
+1. **Checks:** Node.js 24 or later, and Claude Code installed.
+2. **The bot:** its token from BotFather, read without showing it, checked with Telegram and written
+   to `~/.config/teleclaude/config.yaml` (created readable by you only; an existing file is edited in
+   place, comments kept, with a backup next to it). A bot already there can be picked instead.
+3. **You, the owner:** it asks you to send `/start` to the bot, shows who wrote, and asks
+   "Is this you?". It waits for that until it comes, or until you press Ctrl-C. No ids to look up.
+4. **The plugin:** installed if it isn't, and the `teleclaude` command in `~/.local/bin`
+   (what `/teleclaude install-cli` writes), which the service runs.
+5. **The project:** its folder, and what the session may do without asking you (`acceptEdits` by
+   default; it asks you in Telegram for the rest). It writes the session's
+   [runner config](#the-runner-config) to `~/.config/teleclaude/services/<name>.yaml`, or uses the
+   project's own `.teleclaude.yaml`. If Claude Code doesn't trust the folder yet, it offers to open
+   Claude Code there so you can answer its trust question once.
+6. **The service:** [`teleclaude service install`](#the-short-way-teleclaude-service), so a systemd
+   user unit or a launchd agent named after the folder (`--name` sets another), started at once and
+   at each login.
+
+Then write to your bot. Running it again changes nothing that is already right, and asks before
+replacing anything (another token for the same bot, a session config or a service it finds). It
+never prints the token. Codex models are left out; `teleclaude service install --codex` adds them
+later.
+
+```sh
+teleclaude setup status               # the config's bots (never a token), the plugin, the services
+teleclaude setup uninstall myproject  # stops and removes the service and its session config
+teleclaude setup --dir ~/src/myproject --name myproject  # the folder and the name, unasked
+```
+
+`uninstall` asks first, and leaves `config.yaml`, the plugin and the conversation alone.
 
 ## The short way: `teleclaude service`
 
@@ -321,7 +366,7 @@ extension-paths: # optional: runner parts of your own, loaded from a folder inst
   jira: ~/teleclaude-extensions/jira # holds the built runner.mjs; relative paths from this file's folder
 teleclaude:
   bots: # the bots to attach to, and the session's roles on each
-    my_bot: { roles: [designer] } # the first is the runner's own: its owner's chat is the terminal
+    my_bot: { roles: [designer] } # the first is the runner's own; every bot's owner chat is a terminal
     other_bot: {} # no roles: the bot's default role
 ```
 
@@ -352,11 +397,14 @@ project's bot). `--role` sets the roles on that bot only, replacing the config's
 bots keep the config's. `--bot` naming a bot the config doesn't list makes that one the runner's
 own, with `--role`'s roles only, and the listed ones are attached too.
 
-Only the runner's own bot is the session's terminal: your private chat with it is where the
-session's turns, drafts, questions and permission requests go, and the bot config's `runner:`
-settings are that bot's. On the other bots the session is attached like any other session: your
-private chat with them reaches it as ordinary Telegram messages, which it answers with its tools.
-(Planned: a terminal in every attached bot's private chat, [#287](https://github.com/zmij/teleclaude/issues/287).)
+Every listed bot's private chat with you is the session's terminal
+([#287](https://github.com/zmij/teleclaude/issues/287)): you can write to the session in any of
+them, and its turns, drafts, questions and permission requests go to all of them (in the session's
+topic in each). A permission request is answered by the first press, in whichever chat; the
+request then shows the answer, without its buttons, in all of them. Each bot's `runner: drafts:`
+holds in its own chat ("typing…" there when it is off); the other `runner:` settings (`progress`,
+`stall`, `updates`, `brief`) act on the session itself and are the runner's own bot's. The
+runner's own notices (its self-update, the Codex sign-in) go to its own bot's chat only.
 
 #### Spawned sessions
 
@@ -614,6 +662,12 @@ Under the runner, your private chat with the bot is the session's terminal:
   drops. When Claude Code installs a newer teleclaude, the runner restarts itself on it as soon
   as nothing runs, and says so with one silent message; `--no-updates` or `updates: false` keeps
   it on the version it started with.
+- **`/restart_runner`** in the session's topic restarts the whole runner, with every session of
+  it, as soon as nothing runs in any of them: on the installed teleclaude version (unless
+  updates are off), its config read again, no `systemctl restart` needed. `kill -USR2 <pid>`
+  asks the same, from a script or from the session itself: the runner's sessions find its PID in
+  `TELECLAUDE_RUNNER_PID`, so you can ask the session to restart its runner. A sandbox runner
+  takes `SIGUSR2` too, and restarts once its sessions' current turns end, as on SIGTERM.
 - **Stalls.** When a turn gets no output from Claude's API for 2 minutes, or a command runs for
   10 minutes (a read or search for 2), you get one quiet message about it, and the progress line
   shows "⏳ ▶️ pnpm test · 14 m". Its buttons: 🔪 Kill ends that command (and what it started),

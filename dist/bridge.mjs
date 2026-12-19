@@ -10290,7 +10290,11 @@ function parseConfigBody(text4, source, managed, options) {
         const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
         const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps2(bot.apps, `${where}.apps`, baseOf("apps"));
-        const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
+        const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(
+          bot.extensions,
+          `${where}.extensions`,
+          (name2) => settings.fileExtensions?.has(name2) === true ? settings.dir : baseOf("extensions")
+        );
         if (settings.keys.has("extension-paths")) {
           throw new ConfigError(
             `${where}.extension-paths may not be in a settings file; keep it in the private config file`
@@ -11343,7 +11347,7 @@ function parseExtensionPaths(value, where) {
   return paths;
 }
 __name(parseExtensionPaths, "parseExtensionPaths");
-function parseExtensionSections(value, where, baseDir) {
+function parseExtensionSections(value, where, base) {
   const map2 = expectMap2(value, where);
   const sections = [];
   for (const [name, section] of Object.entries(map2)) {
@@ -11355,6 +11359,7 @@ function parseExtensionSections(value, where, baseDir) {
     if (section === false) {
       continue;
     }
+    const baseDir = typeof base === "function" ? base(name) : base;
     sections.push({
       name,
       value: section === true || section === null ? {} : section,
@@ -13278,11 +13283,35 @@ function withSettings(entry, where, source, read) {
     if (key === "settings") {
       throw new ConfigError(`${file}: a settings file may not point to another settings file`);
     }
-    if (Object.hasOwn(own, key)) {
+    if (Object.hasOwn(own, key) && key !== "extensions") {
       throw new ConfigError(
         `${where}: ${key} is set both in ${source} and in ${file}; keep it in one place`
       );
     }
+  }
+  const fileExtensionsMap = values2.extensions !== void 0 && values2.extensions !== null ? expectMap2(values2.extensions, `${file}: extensions`) : {};
+  if (Object.hasOwn(fileExtensionsMap, "github")) {
+    throw new ConfigError(
+      `${file}: extensions.github may not be in a settings file (it holds the Apps' keys); keep it in ${source}`
+    );
+  }
+  if (Object.hasOwn(own, "extensions") && Object.hasOwn(values2, "extensions")) {
+    const inConfig = expectMap2(own.extensions, `${where}.extensions`);
+    const inFile = expectMap2(values2.extensions, `${file}: extensions`);
+    for (const name of Object.keys(inFile)) {
+      if (Object.hasOwn(inConfig, name)) {
+        throw new ConfigError(
+          `${where}: extensions.${name} is set both in ${source} and in ${file}; keep it in one place`
+        );
+      }
+    }
+    const { extensions: _fileOnes, ...rest } = values2;
+    return {
+      bot: { ...own, ...rest, extensions: { ...inConfig, ...inFile } },
+      keys: new Set(Object.keys(rest)),
+      fileExtensions: new Set(Object.keys(inFile)),
+      dir: path3.dirname(file)
+    };
   }
   return {
     bot: { ...own, ...values2 },

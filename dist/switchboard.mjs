@@ -10248,13 +10248,13 @@ var require_context = __commonJS({
        */
       deleteAllMessageReactions(other, signal) {
         var _a, _b, _c, _d;
-        const chatId2 = orThrow(this.chatId, "deleteAllMessageReactions");
+        const chatId3 = orThrow(this.chatId, "deleteAllMessageReactions");
         const actor = (_c = (_b = (_a = this.messageReaction) === null || _a === void 0 ? void 0 : _a.actor_chat) !== null && _b !== void 0 ? _b : this.senderChat) !== null && _c !== void 0 ? _c : (_d = this.pollAnswer) === null || _d === void 0 ? void 0 : _d.voter_chat;
         if (actor !== void 0) {
-          return this.api.deleteAllMessageReactionsChat(chatId2, actor.id, other, signal);
+          return this.api.deleteAllMessageReactionsChat(chatId3, actor.id, other, signal);
         }
         const userId = orThrow(this.from, "deleteAllMessageReactions").id;
-        return this.api.deleteAllMessageReactionsUser(chatId2, userId, other, signal);
+        return this.api.deleteAllMessageReactionsUser(chatId3, userId, other, signal);
       }
       /**
        * Use this method to remove up to 10000 recent reactions in a group or a supergroup chat added by a given user. The bot must have the 'can_delete_messages' administrator right in the chat. Returns True on success.
@@ -26575,7 +26575,7 @@ function parseAppsAction(value) {
       if (userId !== void 0 && userId <= 0) {
         throw new Error("userId must be a Telegram user id");
       }
-      const chatId2 = integer("chatId");
+      const chatId3 = integer("chatId");
       const threadId = integer("threadId");
       const linkText = text8("text", 512);
       const param = text8("param", 64);
@@ -26585,14 +26585,14 @@ function parseAppsAction(value) {
       if (map2.shared !== void 0 && typeof map2.shared !== "boolean") {
         throw new Error("shared must be true or false");
       }
-      if (map2.shared === true && (chatId2 === void 0 || chatId2 >= 0 || userId !== void 0)) {
+      if (map2.shared === true && (chatId3 === void 0 || chatId3 >= 0 || userId !== void 0)) {
         throw new Error("shared goes with a group's chatId and no userId: anyone there may tap it");
       }
       return {
         kind: "link",
         app: app(),
         ...userId !== void 0 && { userId },
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
         ...linkText !== void 0 && { text: linkText },
         ...param !== void 0 && { param },
@@ -26796,8 +26796,8 @@ __name(mergePatch, "mergePatch");
 
 // src/shared/boosts.ts
 var BOOST_THANKS_ROUTES = ["deterministic"];
-function boostRules(config, chatId2) {
-  return config?.groups.get(chatId2) ?? config?.default;
+function boostRules(config, chatId3) {
+  return config?.groups.get(chatId3) ?? config?.default;
 }
 __name(boostRules, "boostRules");
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
@@ -26874,11 +26874,20 @@ function parseCommandAnswer(value) {
   if (typeof map2.request !== "string" || !/^c[A-Za-z0-9_-]{8,40}$/.test(map2.request)) {
     throw new Error("request must be the id from the command request");
   }
+  if (map2.error !== void 0) {
+    if (typeof map2.error !== "string" || map2.error.trim() === "" || map2.error.length > 1e3) {
+      throw new Error("error must be a non-empty text of up to 1000 characters");
+    }
+    if (map2.text !== void 0 || map2.data !== void 0) {
+      throw new Error("give text and/or data, or error (why there is no answer), not both");
+    }
+    return { request: map2.request, error: map2.error };
+  }
   if (map2.text !== void 0 && (typeof map2.text !== "string" || map2.text.length > 4096)) {
     throw new Error("text must be a text of up to 4096 characters");
   }
   if (map2.text === void 0 && map2.data === void 0) {
-    throw new Error("give text, data or both");
+    throw new Error("give text, data or both, or error (why there is no answer)");
   }
   if (map2.data !== void 0 && JSON.stringify(map2.data).length > 256 * 1024) {
     throw new Error("data must be JSON of at most 256 KiB");
@@ -26908,8 +26917,8 @@ var GUARD_DECISIONS = ["approve", "decline", "queue"];
 var GUARD_ROUTES = ["deterministic", "triage"];
 var GUARD_SOURCE_KEYS = ["owner-invited", "link", "direct"];
 var DEFAULT_GUARD_MAX_PER_MINUTE = 20;
-function guardRules(config, chatId2) {
-  return config === void 0 ? void 0 : config.groups.get(chatId2) ?? config.default;
+function guardRules(config, chatId3) {
+  return config === void 0 ? void 0 : config.groups.get(chatId3) ?? config.default;
 }
 __name(guardRules, "guardRules");
 function guardAnswerFor(rules, level, ownerInvited, viaLink) {
@@ -27772,8 +27781,8 @@ function parseOneShotLinkSpec(value) {
     return entry;
   }, "integer");
   const userId = integer("userId", 1);
-  const chatId2 = map2.chatId === void 0 || map2.chatId === null ? void 0 : map2.chatId;
-  if (chatId2 !== void 0 && (typeof chatId2 !== "number" || !Number.isSafeInteger(chatId2))) {
+  const chatId3 = map2.chatId === void 0 || map2.chatId === null ? void 0 : map2.chatId;
+  if (chatId3 !== void 0 && (typeof chatId3 !== "number" || !Number.isSafeInteger(chatId3))) {
     throw new Error("chatId must be a chat id");
   }
   const threadId = integer("threadId", 1);
@@ -27806,14 +27815,14 @@ function parseOneShotLinkSpec(value) {
   if (map2.returnUrl !== void 0 && typeof map2.returnUrl !== "boolean") {
     throw new Error("returnUrl must be true or false");
   }
-  if (map2.returnUrl === true && (chatId2 !== void 0 || threadId !== void 0)) {
+  if (map2.returnUrl === true && (chatId3 !== void 0 || threadId !== void 0)) {
     throw new Error("a link handed back is sent nowhere: leave out chat_id and thread_id");
   }
   return {
     kind,
     label: label.trim(),
     ...userId !== void 0 && { userId },
-    ...typeof chatId2 === "number" && { chatId: chatId2 },
+    ...typeof chatId3 === "number" && { chatId: chatId3 },
     ...threadId !== void 0 && { threadId },
     ...typeof text8 === "string" && text8.trim() !== "" && { text: text8 },
     ...maxBytes !== void 0 && { maxBytes },
@@ -29125,16 +29134,16 @@ __name(describeTagWatch, "describeTagWatch");
 var TOPIC_EVENTS = ["message", "topic-closed", "topic-reopened", "topic-renamed"];
 var MAX_SESSION_TOPIC_WATCHES = 20;
 var MAX_QUEUED_TOPIC_EVENTS = 100;
-function topicKey(chatId2, threadId) {
-  return `${chatId2}:${threadId}`;
+function topicKey(chatId3, threadId) {
+  return `${chatId3}:${threadId}`;
 }
 __name(topicKey, "topicKey");
-function topicWatchName(chatId2, threadId) {
-  return `topic_${Math.abs(chatId2)}_${threadId}`;
+function topicWatchName(chatId3, threadId) {
+  return `topic_${Math.abs(chatId3)}_${threadId}`;
 }
 __name(topicWatchName, "topicWatchName");
-function findTopicWatch(watches, chatId2, threadId) {
-  return threadId === void 0 ? void 0 : watches.find((watch) => watch.chatId === chatId2 && watch.threadId === threadId);
+function findTopicWatch(watches, chatId3, threadId) {
+  return threadId === void 0 ? void 0 : watches.find((watch) => watch.chatId === chatId3 && watch.threadId === threadId);
 }
 __name(findTopicWatch, "findTopicWatch");
 function applySessionTopicWatches(config, session) {
@@ -29243,8 +29252,8 @@ function answerForSource(answer2, source) {
 __name(answerForSource, "answerForSource");
 var DEFAULT_WELCOME_MAX_PER_MINUTE = 5;
 var MAX_WELCOME_RETENTION_MS = 48 * 60 * 60 * 1e3;
-function welcomeRules(config, chatId2) {
-  return config.groups.get(chatId2) ?? config.default;
+function welcomeRules(config, chatId3) {
+  return config.groups.get(chatId3) ?? config.default;
 }
 __name(welcomeRules, "welcomeRules");
 function welcomesAnyone(rules) {
@@ -29718,8 +29727,8 @@ var DEFAULT_STRANGERS = {
   askOwner: true,
   groups: /* @__PURE__ */ new Map()
 };
-function strangerRules(config, chatId2) {
-  return config.groups.get(chatId2) ?? config;
+function strangerRules(config, chatId3) {
+  return config.groups.get(chatId3) ?? config;
 }
 __name(strangerRules, "strangerRules");
 var DEFAULT_STATUS_MESSAGE = {
@@ -30231,7 +30240,11 @@ function parseConfigBody(text8, source, managed, options) {
         const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
         const apps2 = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps2(bot.apps, `${where}.apps`, baseOf("apps"));
-        const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
+        const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(
+          bot.extensions,
+          `${where}.extensions`,
+          (name2) => settings.fileExtensions?.has(name2) === true ? settings.dir : baseOf("extensions")
+        );
         if (settings.keys.has("extension-paths")) {
           throw new ConfigError(
             `${where}.extension-paths may not be in a settings file; keep it in the private config file`
@@ -31204,7 +31217,7 @@ function parseExtensionPaths(value, where) {
   return paths;
 }
 __name(parseExtensionPaths, "parseExtensionPaths");
-function parseExtensionSections(value, where, baseDir) {
+function parseExtensionSections(value, where, base) {
   const map2 = expectMap2(value, where);
   const sections = [];
   for (const [name, section] of Object.entries(map2)) {
@@ -31216,6 +31229,7 @@ function parseExtensionSections(value, where, baseDir) {
     if (section === false) {
       continue;
     }
+    const baseDir = typeof base === "function" ? base(name) : base;
     sections.push({
       name,
       value: section === true || section === null ? {} : section,
@@ -31569,14 +31583,14 @@ function parseStrangers(value, where) {
   const groups = /* @__PURE__ */ new Map();
   if (map2.groups !== void 0 && map2.groups !== null) {
     for (const [key, entry] of Object.entries(expectMap2(map2.groups, `${where}.groups`))) {
-      const chatId2 = Number(key);
+      const chatId3 = Number(key);
       const at = `${where}.groups.${key}`;
-      if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
+      if (!Number.isSafeInteger(chatId3) || chatId3 >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
       const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, ["route", "refusal", "rate-per-hour"], at);
-      groups.set(chatId2, parseStrangerRules(rules, base, at));
+      groups.set(chatId3, parseStrangerRules(rules, base, at));
     }
   }
   return {
@@ -31626,14 +31640,14 @@ function parseBoosts(value, where) {
   const groups = /* @__PURE__ */ new Map();
   if (map2.groups !== void 0 && map2.groups !== null) {
     for (const [key, entry] of Object.entries(expectMap2(map2.groups, `${where}.groups`))) {
-      const chatId2 = Number(key);
+      const chatId3 = Number(key);
       const at = `${where}.groups.${key}`;
-      if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
+      if (!Number.isSafeInteger(chatId3) || chatId3 >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
       const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, BOOST_RULE_KEYS, at);
-      groups.set(chatId2, parseBoostRules(rules, hasDefault ? base : void 0, at));
+      groups.set(chatId3, parseBoostRules(rules, hasDefault ? base : void 0, at));
     }
   }
   return { ...hasDefault && { default: base }, groups };
@@ -31720,14 +31734,14 @@ function parseWelcome(value, where, baseDir) {
   const groups = /* @__PURE__ */ new Map();
   if (map2.groups !== void 0 && map2.groups !== null) {
     for (const [key, entry] of Object.entries(expectMap2(map2.groups, `${where}.groups`))) {
-      const chatId2 = Number(key);
+      const chatId3 = Number(key);
       const at = `${where}.groups.${key}`;
-      if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
+      if (!Number.isSafeInteger(chatId3) || chatId3 >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
       const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS], at);
-      groups.set(chatId2, parseWelcomeRules(rules, hasDefault ? base : void 0, at, baseDir));
+      groups.set(chatId3, parseWelcomeRules(rules, hasDefault ? base : void 0, at, baseDir));
     }
   }
   return { ...hasDefault && { default: base }, groups };
@@ -31943,14 +31957,14 @@ function parseGuard(value, where, baseDir) {
   const groups = /* @__PURE__ */ new Map();
   if (map2.groups !== void 0 && map2.groups !== null) {
     for (const [key, entry] of Object.entries(expectMap2(map2.groups, `${where}.groups`))) {
-      const chatId2 = Number(key);
+      const chatId3 = Number(key);
       const at = `${where}.groups.${key}`;
-      if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
+      if (!Number.isSafeInteger(chatId3) || chatId3 >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
       const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS], at);
-      groups.set(chatId2, parseGuardRules(rules, hasDefault ? base : void 0, at, baseDir));
+      groups.set(chatId3, parseGuardRules(rules, hasDefault ? base : void 0, at, baseDir));
     }
   }
   return { ...hasDefault && { default: base }, groups };
@@ -32078,15 +32092,15 @@ function parseAllWatch(value, where) {
   const groups = [];
   for (const [chatKey, on] of Object.entries(expectMap2(value, where))) {
     const at = `${where}.${chatKey}`;
-    const chatId2 = Number(chatKey);
-    if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
+    const chatId3 = Number(chatKey);
+    if (!Number.isSafeInteger(chatId3) || chatId3 >= 0) {
       throw new ConfigError(`${at}: the group watch is keyed by a group's chat id (negative)`);
     }
     if (typeof on !== "boolean") {
       throw new ConfigError(`${at}: must be true (the owner's @all fans out here) or false`);
     }
     if (on) {
-      groups.push(chatId2);
+      groups.push(chatId3);
     }
   }
   return groups;
@@ -32096,8 +32110,8 @@ function parseTopicWatches(value, where, baseDir) {
   const watches = [];
   for (const [chatKey, topics] of Object.entries(expectMap2(value, where))) {
     const at = `${where}.${chatKey}`;
-    const chatId2 = Number(chatKey);
-    if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
+    const chatId3 = Number(chatKey);
+    if (!Number.isSafeInteger(chatId3) || chatId3 >= 0) {
       throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
     }
     for (const [threadKey, entry] of Object.entries(expectMap2(topics, at))) {
@@ -32107,7 +32121,7 @@ function parseTopicWatches(value, where, baseDir) {
         throw new ConfigError(`${entryAt}: a topic is keyed by its thread id`);
       }
       watches.push(
-        parseTopicWatch(chatId2, threadId, entry ?? {}, entryAt, { files: true, baseDir })
+        parseTopicWatch(chatId3, threadId, entry ?? {}, entryAt, { files: true, baseDir })
       );
     }
   }
@@ -32116,7 +32130,7 @@ function parseTopicWatches(value, where, baseDir) {
 __name(parseTopicWatches, "parseTopicWatches");
 var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "session", "role", "from", "events"];
 var TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
-function parseTopicWatch(chatId2, threadId, value, where, options = {}) {
+function parseTopicWatch(chatId3, threadId, value, where, options = {}) {
   const map2 = expectMap2(value, where);
   rejectUnknownKeys(
     map2,
@@ -32134,7 +32148,7 @@ function parseTopicWatch(chatId2, threadId, value, where, options = {}) {
   });
   const definition = looseRouteDefinition(spec);
   const watch = {
-    chatId: chatId2,
+    chatId: chatId3,
     threadId,
     route: spec.route,
     from: "all",
@@ -33154,11 +33168,35 @@ function withSettings(entry, where, source, read) {
     if (key === "settings") {
       throw new ConfigError(`${file}: a settings file may not point to another settings file`);
     }
-    if (Object.hasOwn(own, key)) {
+    if (Object.hasOwn(own, key) && key !== "extensions") {
       throw new ConfigError(
         `${where}: ${key} is set both in ${source} and in ${file}; keep it in one place`
       );
     }
+  }
+  const fileExtensionsMap = values2.extensions !== void 0 && values2.extensions !== null ? expectMap2(values2.extensions, `${file}: extensions`) : {};
+  if (Object.hasOwn(fileExtensionsMap, "github")) {
+    throw new ConfigError(
+      `${file}: extensions.github may not be in a settings file (it holds the Apps' keys); keep it in ${source}`
+    );
+  }
+  if (Object.hasOwn(own, "extensions") && Object.hasOwn(values2, "extensions")) {
+    const inConfig = expectMap2(own.extensions, `${where}.extensions`);
+    const inFile = expectMap2(values2.extensions, `${file}: extensions`);
+    for (const name of Object.keys(inFile)) {
+      if (Object.hasOwn(inConfig, name)) {
+        throw new ConfigError(
+          `${where}: extensions.${name} is set both in ${source} and in ${file}; keep it in one place`
+        );
+      }
+    }
+    const { extensions: _fileOnes, ...rest } = values2;
+    return {
+      bot: { ...own, ...rest, extensions: { ...inConfig, ...inFile } },
+      keys: new Set(Object.keys(rest)),
+      fileExtensions: new Set(Object.keys(inFile)),
+      dir: path5.dirname(file)
+    };
   }
   return {
     bot: { ...own, ...values2 },
@@ -33375,8 +33413,8 @@ function needsConfirmation(action, policy) {
   return policy === "always" || spec.destructive === true;
 }
 __name(needsConfirmation, "needsConfirmation");
-function apiCall(action, chatId2) {
-  const chat = { chat_id: chatId2 };
+function apiCall(action, chatId3) {
+  const chat = { chat_id: chatId3 };
   switch (action.kind) {
     case "topic-create":
       return {
@@ -35449,7 +35487,7 @@ function parseStickersAction(value) {
     case "info":
       return { kind, op: "info", name };
     case "send": {
-      const chatId2 = optionalInteger(map2, "chatId");
+      const chatId3 = optionalInteger(map2, "chatId");
       const threadId = optionalInteger(map2, "threadId");
       const replyTo = optionalInteger(map2, "replyTo");
       return {
@@ -35457,7 +35495,7 @@ function parseStickersAction(value) {
         op: "send",
         name,
         position: position(),
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
         ...replyTo !== void 0 && { replyTo }
       };
@@ -35516,8 +35554,8 @@ function parseSource(value) {
   if (messageId === void 0 || messageId <= 0) {
     throw new Error("source must be {path} or {messageId, chatId?}");
   }
-  const chatId2 = optionalInteger(map2, "chatId");
-  return { messageId, ...chatId2 !== void 0 && { chatId: chatId2 } };
+  const chatId3 = optionalInteger(map2, "chatId");
+  return { messageId, ...chatId3 !== void 0 && { chatId: chatId3 } };
 }
 __name(parseSource, "parseSource");
 function parseCleanup(value) {
@@ -35815,8 +35853,8 @@ function parseTimerDo(value) {
       throw new TimerError(`do ${kind} has no field ${JSON.stringify(key)}`);
     }
   }
-  const chatId2 = integerOf(record3, "chatId");
-  const chat = chatId2 === void 0 ? {} : { chatId: chatId2 };
+  const chatId3 = integerOf(record3, "chatId");
+  const chat = chatId3 === void 0 ? {} : { chatId: chatId3 };
   switch (kind) {
     case "close-poll": {
       const pollId = optionalText(record3, "pollId", 128)?.trim();
@@ -36148,6 +36186,10 @@ var RUNNER_COMMANDS = [
     description: "Start the session's claude again, resumed (runner session)"
   },
   { command: "clear", description: "Start a new conversation in the session (runner session)" },
+  {
+    command: "restart_runner",
+    description: "Restart the runner with all its sessions once idle, its config read again (runner session)"
+  },
   {
     command: "progress",
     description: "Show or switch how much tool activity the session shows (runner session)"
@@ -36888,27 +36930,27 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, role: role ?? "" };
     }
     case "handoff-refusal": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const messageId = optionalInteger2(record3, "messageId");
-      if (chatId2 === void 0 || messageId === void 0) {
+      if (chatId3 === void 0 || messageId === void 0) {
         throw new ProtocolError("chatId and messageId are required");
       }
       if (record3.failed !== void 0) {
         if (record3.failed !== true || record3.text !== void 0) {
           throw new ProtocolError("failed must be true, and comes without text");
         }
-        return { id, type, sessionId, chatId: chatId2, messageId, failed: true };
+        return { id, type, sessionId, chatId: chatId3, messageId, failed: true };
       }
       const text8 = record3.text;
       if (typeof text8 !== "string" || text8.trim() === "" || text8.length > 4096) {
         throw new ProtocolError("text must be the refusal (up to 4096 characters)");
       }
-      return { id, type, sessionId, chatId: chatId2, messageId, text: text8.trim() };
+      return { id, type, sessionId, chatId: chatId3, messageId, text: text8.trim() };
     }
     case "handoff-message": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const messageId = optionalInteger2(record3, "messageId");
-      if (chatId2 === void 0 || messageId === void 0) {
+      if (chatId3 === void 0 || messageId === void 0) {
         throw new ProtocolError("chatId and messageId are required");
       }
       const role = record3.role;
@@ -36923,7 +36965,7 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        chatId: chatId2,
+        chatId: chatId3,
         messageId,
         role,
         ...typeof holder === "string" && { holder: holder.trim() }
@@ -37064,11 +37106,11 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, settings };
     }
     case "info": {
-      const chatId2 = optionalInteger2(record3, "chatId");
-      return { id, type, sessionId, ...chatId2 !== void 0 && { chatId: chatId2 } };
+      const chatId3 = optionalInteger2(record3, "chatId");
+      return { id, type, sessionId, ...chatId3 !== void 0 && { chatId: chatId3 } };
     }
     case "download": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const messageId = optionalInteger2(record3, "messageId");
       if (messageId === void 0) {
         throw new ProtocolError("messageId is required");
@@ -37077,13 +37119,13 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         messageId,
         ...record3.contents === true ? { contents: true } : { dir: field(record3, "dir", SEND_MEDIA_LIMITS.path) }
       };
     }
     case "transcribe": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const messageId = optionalInteger2(record3, "messageId");
       if (messageId === void 0) {
         throw new ProtocolError("messageId is required");
@@ -37095,7 +37137,7 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         messageId,
         ...record3.retry === true && { retry: true }
       };
@@ -37131,7 +37173,7 @@ function parseRequestKind(record3) {
           `caption must be a text of up to ${SEND_MEDIA_LIMITS.caption} characters`
         );
       }
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const threadId = optionalInteger2(record3, "threadId");
       return {
         id,
@@ -37139,7 +37181,7 @@ function parseRequestKind(record3) {
         sessionId,
         files: parsed,
         ...typeof caption === "string" && caption !== "" && { caption },
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
         ...record3.silent === true && { silent: true },
         ...record3.spoiler === true && { spoiler: true },
@@ -37167,7 +37209,7 @@ function parseRequestKind(record3) {
         throw error2 instanceof PollSpecError ? new ProtocolError(error2.message) : error2;
       }
     case "react": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const messageId = optionalInteger2(record3, "messageId");
       if (messageId === void 0) {
         throw new ProtocolError("messageId is required");
@@ -37189,14 +37231,14 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         messageId,
         ...typeof emoji === "string" && { emoji },
         ...typeof customEmojiId === "string" && { customEmojiId }
       };
     }
     case "chat-action": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const threadId = optionalInteger2(record3, "threadId");
       if (record3.stop !== void 0 && typeof record3.stop !== "boolean") {
         throw new ProtocolError("stop must be true or false");
@@ -37222,7 +37264,7 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
         ...action !== void 0 && { action },
         ...durationMs !== void 0 && !stop && { durationMs },
@@ -37231,13 +37273,13 @@ function parseRequestKind(record3) {
     }
     case "reactions-subscribe":
     case "reactions-unsubscribe": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const messageId = optionalInteger2(record3, "messageId");
       return {
         id,
         type,
         sessionId,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...messageId !== void 0 && { messageId }
       };
     }
@@ -37261,7 +37303,7 @@ function parseRequestKind(record3) {
     }
     case "history":
     case "history-count": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const threadId = optionalInteger2(record3, "threadId");
       for (const flag3 of ["unread", "kept", "pinned", "peek"]) {
         if (record3[flag3] !== void 0 && typeof record3[flag3] !== "boolean") {
@@ -37279,7 +37321,7 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
         range: parseHistoryRange(record3.range),
         ...record3.unread === true && { unread: true },
@@ -37290,14 +37332,14 @@ function parseRequestKind(record3) {
       };
     }
     case "keep": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const threadId = optionalInteger2(record3, "threadId");
       const ephemeralId = optionalInteger2(record3, "ephemeralId");
       return {
         id,
         type,
         sessionId,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
         range: parseHistoryRange(record3.range),
         ...ephemeralId !== void 0 && { ephemeralId },
@@ -37309,7 +37351,7 @@ function parseRequestKind(record3) {
       if (typeof action !== "string" || !PINS_ACTIONS.includes(action)) {
         throw new ProtocolError(`action must be one of ${PINS_ACTIONS.join(", ")}`);
       }
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const before = optionalInteger2(record3, "before");
       const limit = optionalInteger2(record3, "limit");
       let messageIds;
@@ -37322,13 +37364,13 @@ function parseRequestKind(record3) {
       if (limit !== void 0 && (limit < 1 || limit > 200)) {
         throw new ProtocolError("limit must be 1-200");
       }
-      if (action === "refresh" && chatId2 === void 0) {
+      if (action === "refresh" && chatId3 === void 0) {
         throw new ProtocolError("refresh needs a chatId");
       }
-      if ((action === "release" || action === "delete") && chatId2 === void 0 && messageIds === void 0 && before === void 0) {
+      if ((action === "release" || action === "delete") && chatId3 === void 0 && messageIds === void 0 && before === void 0) {
         throw new ProtocolError(`${action} needs a chatId, messageIds or before`);
       }
-      if (messageIds !== void 0 && chatId2 === void 0) {
+      if (messageIds !== void 0 && chatId3 === void 0) {
         throw new ProtocolError("messageIds need a chatId");
       }
       return {
@@ -37336,15 +37378,15 @@ function parseRequestKind(record3) {
         type,
         sessionId,
         action,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...messageIds !== void 0 && { messageIds },
         ...before !== void 0 && { before },
         ...limit !== void 0 && { limit }
       };
     }
     case "topics": {
-      const chatId2 = optionalInteger2(record3, "chatId");
-      return { id, type, sessionId, ...chatId2 !== void 0 && { chatId: chatId2 } };
+      const chatId3 = optionalInteger2(record3, "chatId");
+      return { id, type, sessionId, ...chatId3 !== void 0 && { chatId: chatId3 } };
     }
     case "contacts": {
       const kind = record3.kind ?? "all";
@@ -37361,14 +37403,14 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, query: parseLogsQuery(record3.query) };
     case "send": {
       const text8 = record3.fanOut !== void 0 && record3.text === "" ? "" : field(record3, "text", LIMITS.text);
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const threadId = optionalInteger2(record3, "threadId");
       return {
         id,
         type,
         sessionId,
         text: text8,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
         ...notifyReactions(record3) && { notifyReactions: true },
         ...ephemeralTarget(record3),
@@ -37382,7 +37424,7 @@ function parseRequestKind(record3) {
     }
     case "forward": {
       const fromChatId = optionalInteger2(record3, "fromChatId");
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const threadId = optionalInteger2(record3, "threadId");
       const ids = record3.messageIds;
       if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_FORWARD || !ids.every((value) => Number.isSafeInteger(value) && value > 0)) {
@@ -37402,7 +37444,7 @@ function parseRequestKind(record3) {
         sessionId,
         ...fromChatId !== void 0 && { fromChatId },
         messageIds,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
         ...record3.copy === true && { copy: true },
         ...record3.protect === true && { protect: true },
@@ -37410,7 +37452,7 @@ function parseRequestKind(record3) {
       };
     }
     case "draft": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const threadId = optionalInteger2(record3, "threadId");
       const draftId = record3.draftId;
       if (typeof draftId !== "number" || !Number.isSafeInteger(draftId) || draftId <= 0 || draftId > MAX_DRAFT_ID) {
@@ -37431,7 +37473,7 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
         draftId,
         text: record3.text,
@@ -37440,7 +37482,7 @@ function parseRequestKind(record3) {
       };
     }
     case "edit": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const ref = ownMessageRef(record3);
       const text8 = record3.text === void 0 ? void 0 : field(record3, "text", LIMITS.text);
       const caption = record3.caption;
@@ -37470,7 +37512,7 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...ref,
         ...text8 !== void 0 && { text: text8 },
         ...typeof caption === "string" && { caption },
@@ -37480,7 +37522,7 @@ function parseRequestKind(record3) {
       };
     }
     case "delete-own": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const ephemeralId = optionalInteger2(record3, "ephemeralId");
       const ids = record3.messageIds;
       if (ids === void 0 === (ephemeralId === void 0)) {
@@ -37493,20 +37535,20 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...chatId3 !== void 0 && { chatId: chatId3 },
         ...ids !== void 0 && { messageIds: [...new Set(ids)] },
         ...ephemeralId !== void 0 && { ephemeralId }
       };
     }
     case "widget": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       try {
         const action = parseWidgetAction(record3.action);
         const reply = replyChoiceOption(record3, false);
         if (reply.reply !== void 0 && action.kind !== "create") {
           throw new ProtocolError("reply goes only with a widget's create");
         }
-        return { id, type, sessionId, ...chatId2 !== void 0 && { chatId: chatId2 }, action, ...reply };
+        return { id, type, sessionId, ...chatId3 !== void 0 && { chatId: chatId3 }, action, ...reply };
       } catch (error2) {
         if (error2 instanceof WidgetError) {
           throw new ProtocolError(error2.message);
@@ -37517,9 +37559,9 @@ function parseRequestKind(record3) {
     case "owner-request":
       return { id, type, sessionId, text: field(record3, "text", MAX_OWNER_REQUEST) };
     case "request-users": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const threadId = optionalInteger2(record3, "threadId");
-      if (chatId2 !== void 0 && chatId2 <= 0) {
+      if (chatId3 !== void 0 && chatId3 <= 0) {
         throw new ProtocolError("a request-users keyboard works in private chats only");
       }
       try {
@@ -37527,7 +37569,7 @@ function parseRequestKind(record3) {
           id,
           type,
           sessionId,
-          ...chatId2 !== void 0 && { chatId: chatId2 },
+          ...chatId3 !== void 0 && { chatId: chatId3 },
           ...threadId !== void 0 && { threadId },
           request: parseUsersRequestSpec(record3.request)
         };
@@ -37566,7 +37608,7 @@ function parseRequestKind(record3) {
       }
     }
     case "admin": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       let action;
       try {
         action = parseAdminAction(record3.action);
@@ -37576,7 +37618,7 @@ function parseRequestKind(record3) {
         }
         throw error2;
       }
-      return { id, type, sessionId, ...chatId2 !== void 0 && { chatId: chatId2 }, action };
+      return { id, type, sessionId, ...chatId3 !== void 0 && { chatId: chatId3 }, action };
     }
     case "access": {
       const { action, target, who: who2, scope: scope2 } = record3;
@@ -37627,17 +37669,17 @@ function parseRequestKind(record3) {
       if (typeof action !== "string" || !ALL_WATCH_ACTIONS.includes(action)) {
         throw new ProtocolError(`action must be one of ${ALL_WATCH_ACTIONS.join(", ")}`);
       }
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       if (action === "list") {
-        if (chatId2 !== void 0) {
+        if (chatId3 !== void 0) {
           throw new ProtocolError("list takes no chatId");
         }
         return { id, type, sessionId, action };
       }
-      if (chatId2 === void 0 || chatId2 >= 0) {
+      if (chatId3 === void 0 || chatId3 >= 0) {
         throw new ProtocolError(`${action} needs chatId, a group's chat id (negative)`);
       }
-      return { id, type, sessionId, action, chatId: chatId2 };
+      return { id, type, sessionId, action, chatId: chatId3 };
     }
     case "runtime-settings": {
       const { action, expect } = record3;
@@ -37804,12 +37846,12 @@ function parseRequestKind(record3) {
       };
     }
     case "button-presses": {
-      const chatId2 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record3, "chatId");
       const messageId = optionalInteger2(record3, "messageId");
       if (messageId === void 0 || messageId <= 0) {
         throw new ProtocolError("messageId must be the id of a message with buttons");
       }
-      return { id, type, sessionId, ...chatId2 !== void 0 && { chatId: chatId2 }, messageId };
+      return { id, type, sessionId, ...chatId3 !== void 0 && { chatId: chatId3 }, messageId };
     }
     default:
       throw new ProtocolError(`unknown request type: ${String(type).slice(0, 32)}`);
@@ -37826,9 +37868,9 @@ function parseQueuedMessages(value) {
       throw new ProtocolError("each message must be an object");
     }
     const ref = item;
-    const chatId2 = ref.chatId;
+    const chatId3 = ref.chatId;
     const messageId = ref.messageId;
-    if (typeof chatId2 !== "number" || !Number.isSafeInteger(chatId2) || chatId2 === 0) {
+    if (typeof chatId3 !== "number" || !Number.isSafeInteger(chatId3) || chatId3 === 0) {
       throw new ProtocolError("chatId must be a chat id");
     }
     if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
@@ -37837,7 +37879,7 @@ function parseQueuedMessages(value) {
     const threadId = optionalInteger2(ref, "threadId");
     const fromId = optionalInteger2(ref, "fromId");
     return {
-      chatId: chatId2,
+      chatId: chatId3,
       messageId,
       ...threadId !== void 0 && { threadId },
       ...fromId !== void 0 && { fromId }
@@ -38172,10 +38214,10 @@ function parseLogsQuery(value) {
       throw new ProtocolError("ids must be an object");
     }
     const ids = q.ids;
-    const chatId2 = optionalInteger2(ids, "chatId");
+    const chatId3 = optionalInteger2(ids, "chatId");
     const userId = optionalInteger2(ids, "userId");
     out.ids = {
-      ...chatId2 !== void 0 && { chatId: chatId2 },
+      ...chatId3 !== void 0 && { chatId: chatId3 },
       ...userId !== void 0 && { userId },
       ...typeof ids.session === "string" && ids.session.length <= 200 && { session: ids.session },
       ...typeof ids.requestId === "string" && ids.requestId.length <= 200 && { requestId: ids.requestId }
@@ -40294,8 +40336,8 @@ function extensionFor(media) {
   return (media.mime !== void 0 ? MIME_EXTENSIONS[media.mime.toLowerCase()] : void 0) ?? KIND_EXTENSIONS[media.kind] ?? "bin";
 }
 __name(extensionFor, "extensionFor");
-function downloadName(chatId2, messageId, media) {
-  const chat = String(chatId2).replace("-", "m");
+function downloadName(chatId3, messageId, media) {
+  const chat = String(chatId3).replace("-", "m");
   return `telegram-${chat}-${messageId}-${media.kind}.${extensionFor(media)}`;
 }
 __name(downloadName, "downloadName");
@@ -40692,14 +40734,14 @@ var WelcomeService = class {
    * Whether welcomes are on in a group, and why not, for `info`: a line for
    * people, or undefined when the bot has no welcome settings for the group.
    */
-  describe(chatId2) {
+  describe(chatId3) {
     const config = this.#deps.config();
-    const rules = config === void 0 ? void 0 : welcomeRules(config, chatId2);
+    const rules = config === void 0 ? void 0 : welcomeRules(config, chatId3);
     if (!welcomesAnyone(rules)) {
       return void 0;
     }
     const levels = [...rules.levels.keys()].join(", ");
-    return this.#allowed(chatId2) ? `active (${levels})` : `configured (${levels}) but off: the bot needs Telegram's "send welcome messages" admin right here`;
+    return this.#allowed(chatId3) ? `active (${levels})` : `configured (${levels}) but off: the bot needs Telegram's "send welcome messages" admin right here`;
   }
   /** A membership update: welcomes the person when it is a join that should be welcomed. */
   async onMembership(update) {
@@ -40710,22 +40752,22 @@ var WelcomeService = class {
     if (user.is_bot === true || !isJoin(update.old, update.new)) {
       return;
     }
-    const chatId2 = update.chat.id;
+    const chatId3 = update.chat.id;
     const config = this.#deps.config();
-    const rules = config === void 0 ? void 0 : welcomeRules(config, chatId2);
+    const rules = config === void 0 ? void 0 : welcomeRules(config, chatId3);
     if (rules === void 0 || !welcomesAnyone(rules)) {
       return;
     }
-    if (!this.#allowed(chatId2)) {
-      if (!this.#warned.has(chatId2)) {
-        this.#warned.add(chatId2);
+    if (!this.#allowed(chatId3)) {
+      if (!this.#warned.has(chatId3)) {
+        this.#warned.add(chatId3);
         this.#deps.log(
-          `welcome: not welcoming in chat ${chatId2}: the bot lacks Telegram's ${WELCOME_RIGHT} right there`
+          `welcome: not welcoming in chat ${chatId3}: the bot lacks Telegram's ${WELCOME_RIGHT} right there`
         );
       }
       return;
     }
-    this.#warned.delete(chatId2);
+    this.#warned.delete(chatId3);
     const level = this.#levelOf(user.id);
     const source = joinSourceOf(update, this.#deps.ownerId);
     const levelAnswer = rules.levels.get(level);
@@ -40734,21 +40776,21 @@ var WelcomeService = class {
       return;
     }
     const now = this.#now();
-    const key = `${chatId2}:${user.id}`;
+    const key = `${chatId3}:${user.id}`;
     const seen = this.#recent.get(key);
     if (seen !== void 0 && now - seen < DEDUPE_MS) {
       return;
     }
     this.#recent.set(key, now);
     this.#forgetOld(now);
-    if (!this.#underRate(chatId2, rules.maxPerMinute, now)) {
+    if (!this.#underRate(chatId3, rules.maxPerMinute, now)) {
       this.#deps.log(
-        `welcome: not welcoming a join in chat ${chatId2}: over ${rules.maxPerMinute} welcomes a minute`
+        `welcome: not welcoming a join in chat ${chatId3}: over ${rules.maxPerMinute} welcomes a minute`
       );
       return;
     }
     const joinedAt = update.date * 1e3;
-    const rejoin = this.#deps.store.welcomedBefore(chatId2, user.id) > 0 || this.#deps.wasMemberBefore(chatId2, user.id, joinedAt);
+    const rejoin = this.#deps.store.welcomedBefore(chatId3, user.id) > 0 || this.#deps.wasMemberBefore(chatId3, user.id, joinedAt);
     const joiner = {
       id: user.id,
       ...user.first_name !== void 0 && { firstName: user.first_name },
@@ -40758,7 +40800,7 @@ var WelcomeService = class {
     const values2 = welcomeValues(joiner, update.chat.title, source);
     const visibility = answer2.visibility ?? rules.visibility;
     const where = {
-      chatId: chatId2,
+      chatId: chatId3,
       ...rules.topic !== void 0 && { threadId: rules.topic },
       visibility,
       ...rules.retentionMs !== void 0 && { retentionMs: rules.retentionMs }
@@ -40772,7 +40814,7 @@ var WelcomeService = class {
     const event = {
       type: "welcome-request",
       welcomeId,
-      chatId: chatId2,
+      chatId: chatId3,
       ...update.chat.title !== void 0 && { title: update.chat.title },
       route: answer2.route,
       level,
@@ -40825,11 +40867,11 @@ var WelcomeService = class {
     }
     this.#pending.delete(welcomeId);
     clearTimeout(pending3.timer);
-    const chatId2 = pending3.event.chatId;
+    const chatId3 = pending3.event.chatId;
     const userId = pending3.event.joiner.id;
     const ids = await this.#send(
       {
-        chatId: chatId2,
+        chatId: chatId3,
         ...pending3.threadId !== void 0 && { threadId: pending3.threadId },
         ...pending3.visibility === "ephemeral" && { ephemeralTo: userId },
         text: { text: trimmed, entities: [] },
@@ -40838,17 +40880,17 @@ var WelcomeService = class {
       },
       pending3.retentionMs
     );
-    this.#deps.store.noteWelcomed(chatId2, userId, this.#now());
+    this.#deps.store.noteWelcomed(chatId3, userId, this.#now());
     return {
-      summary: `welcomed ${userId} in chat ${chatId2} (${ids.length} message${ids.length === 1 ? "" : "s"}${pending3.visibility === "ephemeral" ? ", ephemeral" : ""})`
+      summary: `welcomed ${userId} in chat ${chatId3} (${ids.length} message${ids.length === 1 ? "" : "s"}${pending3.visibility === "ephemeral" ? ", ephemeral" : ""})`
     };
   }
   /** Waiting welcomes (for tests). */
   get pendingCount() {
     return this.#pending.size;
   }
-  #allowed(chatId2) {
-    const membership = this.#deps.membership(chatId2);
+  #allowed(chatId3) {
+    const membership = this.#deps.membership(chatId3);
     return membership !== void 0 && membership.status === "administrator" && membership.rights.includes(WELCOME_RIGHT);
   }
   #levelOf(userId) {
@@ -40858,14 +40900,14 @@ var WelcomeService = class {
     const access2 = this.#deps.access();
     return access2.dmUsers.has(userId) || access2.groupUsers.has(userId) ? "allowed" : "stranger";
   }
-  #underRate(chatId2, max, now) {
-    const times = (this.#rate.get(chatId2) ?? []).filter((t) => now - t < 6e4);
+  #underRate(chatId3, max, now) {
+    const times = (this.#rate.get(chatId3) ?? []).filter((t) => now - t < 6e4);
     if (times.length >= max) {
-      this.#rate.set(chatId2, times);
+      this.#rate.set(chatId3, times);
       return false;
     }
     times.push(now);
-    this.#rate.set(chatId2, times);
+    this.#rate.set(chatId3, times);
     return true;
   }
   #forgetOld(now) {
@@ -40916,22 +40958,22 @@ var WelcomeService = class {
     }
     this.#pending.delete(welcomeId);
     clearTimeout(pending3.timer);
-    const chatId2 = pending3.event.chatId;
+    const chatId3 = pending3.event.chatId;
     if (this.#stopped) {
       return;
     }
     if (pending3.answer.text === void 0) {
       this.#deps.log(
-        `welcome: no welcome in chat ${chatId2}: ${why}, and no text is set to fall back on`
+        `welcome: no welcome in chat ${chatId3}: ${why}, and no text is set to fall back on`
       );
       return;
     }
-    this.#deps.log(`welcome: posting the settings' text in chat ${chatId2}: ${why}`);
+    this.#deps.log(`welcome: posting the settings' text in chat ${chatId3}: ${why}`);
     await this.#postFromSettings(
       { ...pending3.answer, route: "deterministic" },
       pending3.values,
       {
-        chatId: chatId2,
+        chatId: chatId3,
         ...pending3.threadId !== void 0 && { threadId: pending3.threadId },
         visibility: pending3.visibility,
         ...pending3.retentionMs !== void 0 && { retentionMs: pending3.retentionMs }
@@ -41031,9 +41073,9 @@ var AdminService = class {
     this.#timers.clear();
   }
   /** Handles a session's admin request. Throws {@link AdminRefusal} when refused. */
-  async request(chatId2, action, requestedBy) {
+  async request(chatId3, action, requestedBy) {
     const spec = ACTIONS[action.kind];
-    const chat = spec.noChat === true ? void 0 : await this.#checkChat(chatId2, action);
+    const chat = spec.noChat === true ? void 0 : await this.#checkChat(chatId3, action);
     const where = chat === void 0 ? "the bot" : chat.label;
     const summary = describeAction(action, where);
     if (action.kind === "member-events") {
@@ -41090,37 +41132,37 @@ var AdminService = class {
       throw new AdminRefusal(`${summary} failed: ${message}`);
     }
   }
-  async #checkChat(chatId2, action) {
-    if (chatId2 === void 0) {
+  async #checkChat(chatId3, action) {
+    if (chatId3 === void 0) {
       throw new AdminRefusal("this action needs a chat (chat_id)");
     }
     const spec = ACTIONS[action.kind];
-    const isPrivate = chatId2 > 0;
+    const isPrivate = chatId3 > 0;
     if (isPrivate) {
       if (spec.privateOk !== true) {
         throw new AdminRefusal(`${action.kind} works in groups only`);
       }
-      if (!this.#deps.canSendTo(chatId2)) {
+      if (!this.#deps.canSendTo(chatId3)) {
         throw new AdminRefusal(
           "sessions may act only in the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
         );
       }
       return {
-        id: chatId2,
-        label: chatId2 === this.#deps.ownerId ? "the owner's chat" : `chat ${chatId2}`
+        id: chatId3,
+        label: chatId3 === this.#deps.ownerId ? "the owner's chat" : `chat ${chatId3}`
       };
     }
-    const membership = this.#deps.admin.membership(chatId2);
+    const membership = this.#deps.admin.membership(chatId3);
     const addedByOwner = membership?.byId === this.#deps.ownerId;
-    if (!this.#deps.canSendTo(chatId2) && !addedByOwner) {
+    if (!this.#deps.canSendTo(chatId3) && !addedByOwner) {
       throw new AdminRefusal(
         "sessions may act only in chats where an allowed user addressed the bot, and groups the bot is in"
       );
     }
-    const rights = await this.#botRights(chatId2);
-    const label = rights.title !== void 0 ? `"${rights.title}"` : `chat ${chatId2}`;
+    const rights = await this.#botRights(chatId3);
+    const label = rights.title !== void 0 ? `"${rights.title}"` : `chat ${chatId3}`;
     if (spec.local === true) {
-      return { id: chatId2, label };
+      return { id: chatId3, label };
     }
     const isAdmin = rights.status === "administrator" || rights.status === "creator";
     if (spec.read !== true && !isAdmin) {
@@ -41136,19 +41178,19 @@ var AdminService = class {
         `the bot lacks the admin right ${spec.right} in ${label}; an administrator can grant it`
       );
     }
-    return { id: chatId2, label };
+    return { id: chatId3, label };
   }
-  async #botRights(chatId2) {
-    const cached = this.#rights.get(chatId2);
+  async #botRights(chatId3) {
+    const cached = this.#rights.get(chatId3);
     if (cached !== void 0 && this.#now() - cached.at < RIGHTS_TTL_MS) {
       return cached;
     }
     let info2;
     try {
-      info2 = await this.#deps.telegram.describeGroup(chatId2, this.#deps.botId);
+      info2 = await this.#deps.telegram.describeGroup(chatId3, this.#deps.botId);
     } catch (error2) {
       throw new AdminRefusal(
-        `cannot read the bot's rights in chat ${chatId2}: ${error2.message}`
+        `cannot read the bot's rights in chat ${chatId3}: ${error2.message}`
       );
     }
     const rights = {
@@ -41158,7 +41200,7 @@ var AdminService = class {
       ...info2.title !== void 0 && { title: info2.title },
       at: this.#now()
     };
-    this.#rights.set(chatId2, rights);
+    this.#rights.set(chatId3, rights);
     return rights;
   }
   async #askOwner(id, summary, requestedBy, [yes, no2] = ["\u2705 Confirm", "\u2716 Cancel"]) {
@@ -41212,12 +41254,12 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
       detail: "the owner did not confirm in time"
     });
   }
-  async #closeConfirmation(chatId2, messageId) {
-    if (chatId2 === void 0 || messageId === void 0) {
+  async #closeConfirmation(chatId3, messageId) {
+    if (chatId3 === void 0 || messageId === void 0) {
       return;
     }
     try {
-      await this.#deps.telegram.removeButtons(chatId2, messageId);
+      await this.#deps.telegram.removeButtons(chatId3, messageId);
     } catch (error2) {
       this.#deps.log(`removing confirmation buttons failed: ${error2.message}`);
     }
@@ -41284,7 +41326,7 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     return true;
   }
   /** Performs an action (already checked and, where needed, confirmed). */
-  async #execute(chatId2, action) {
+  async #execute(chatId3, action) {
     const telegram = this.#deps.telegram;
     if (action.kind === "grant-access") {
       const grant = this.#deps.grantAccess;
@@ -41305,15 +41347,15 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
       if (!info2.isFile() || info2.size > MAX_PHOTO_BYTES2) {
         throw new Error("the photo must be a file of at most 10 MB");
       }
-      await telegram.setChatPhoto(chatId2 ?? 0, action.path);
+      await telegram.setChatPhoto(chatId3 ?? 0, action.path);
       return { summary: "chat photo changed" };
     }
-    const call = apiCall(action, chatId2 ?? 0);
+    const call = apiCall(action, chatId3 ?? 0);
     if (call === void 0) {
       throw new Error(`${action.kind} has no Bot API call`);
     }
     const result = await telegram.callApi(call.method, call.params);
-    const id = chatId2 ?? 0;
+    const id = chatId3 ?? 0;
     if (action.kind === "pin") {
       this.#deps.pinned?.(id, action.messageId);
     }
@@ -44088,19 +44130,19 @@ var AppsService = class {
     if (access2.group && (bot === "group" || bot === "both")) {
       return "group";
     }
-    for (const chatId2 of access2.chats) {
-      if (await this.#isMember(chatId2, userId)) {
+    for (const chatId3 of access2.chats) {
+      if (await this.#isMember(chatId3, userId)) {
         return "chat";
       }
     }
     return void 0;
   }
-  async #isMember(chatId2, userId) {
+  async #isMember(chatId3, userId) {
     const check = this.#deps.isMember;
     if (check === void 0) {
       return false;
     }
-    const key = `${chatId2}:${userId}`;
+    const key = `${chatId3}:${userId}`;
     const known2 = this.#members.get(key);
     const now = this.#now();
     if (known2 !== void 0 && now - known2.at < MEMBER_TTL_MS) {
@@ -44108,7 +44150,7 @@ var AppsService = class {
     }
     let member = false;
     try {
-      member = await check(chatId2, userId);
+      member = await check(chatId3, userId);
     } catch {
       member = false;
     }
@@ -44165,8 +44207,8 @@ var AppsService = class {
   }
   /** `app_link` with shared: one direct link in a group, for whoever there may open the app. */
   async #linkShared(app, action) {
-    const chatId2 = action.chatId;
-    if (chatId2 === void 0 || chatId2 >= 0) {
+    const chatId3 = action.chatId;
+    if (chatId3 === void 0 || chatId3 >= 0) {
       throw new AppsError("a shared link goes in a group: give the group's chat_id");
     }
     const post = this.#deps.postShared;
@@ -44181,13 +44223,13 @@ var AppsService = class {
         `only the owner may open ${app.id}; change its access before sharing it in a group`
       );
     }
-    const wait = this.#rateLimit(chatId2);
+    const wait = this.#rateLimit(chatId3);
     if (wait !== void 0) {
-      throw new AppsError(`too many shared links in ${chatId2}; try again in ${wait} min`);
+      throw new AppsError(`too many shared links in ${chatId3}; try again in ${wait} min`);
     }
     try {
       await post({
-        chatId: chatId2,
+        chatId: chatId3,
         ...action.threadId !== void 0 && { threadId: action.threadId },
         text: action.text ?? `${app.title}: tap the button to open it here in Telegram (for those who may open it).`,
         button: `Open ${app.title}`.slice(0, 64),
@@ -44198,10 +44240,10 @@ var AppsService = class {
     }
     this.#deps.events.info("apps.link_shared", "a direct link was posted in a group", {
       app: app.id,
-      chat_id: chatId2
+      chat_id: chatId3
     });
     return {
-      summary: `Posted a direct link to ${app.id} in ${chatId2}: anyone there may tap it, and each person is checked against its access (${describeAccess(app.spec.access)}) when it opens.`
+      summary: `Posted a direct link to ${app.id} in ${chatId3}: anyone there may tap it, and each person is checked against its access (${describeAccess(app.spec.access)}) when it opens.`
     };
   }
   async #sendTicket(app, target) {
@@ -44465,12 +44507,12 @@ var AppsService = class {
    * one is set up, else a button whose press sends the presser their own
    * entry link (as the app's command does). Throws AppsError for an unknown app.
    */
-  appButton(appId, chatId2) {
+  appButton(appId, chatId3) {
     const app = this.#apps.get(appId);
     if (app === void 0 || app.discardedAt !== void 0) {
       throw new AppsError(`there is no app ${appId}`);
     }
-    if (chatId2 > 0 && this.launches) {
+    if (chatId3 > 0 && this.launches) {
       return { web_app: { url: this.url(app) } };
     }
     const direct = this.directLink(app);
@@ -46088,14 +46130,14 @@ var BoostService = class {
   }
   /** A `chat_boost` or `removed_chat_boost` update. */
   async onBoost(update) {
-    const chatId2 = update.chat.id;
+    const chatId3 = update.chat.id;
     const user = update.user;
     const who2 = {
       ...user !== void 0 && { userId: user.id },
       ...user?.username !== void 0 && { username: user.username }
     };
     const attributes = {
-      chat_id: chatId2,
+      chat_id: chatId3,
       boost_source: update.source,
       ...user !== void 0 && { user_id: user.id },
       ...user?.username !== void 0 && { username: user.username },
@@ -46103,7 +46145,7 @@ var BoostService = class {
     };
     if (update.kind === "added") {
       this.#deps.store.added({
-        chatId: chatId2,
+        chatId: chatId3,
         boostId: update.boostId,
         ...who2,
         source: update.source,
@@ -46112,20 +46154,20 @@ var BoostService = class {
       });
     } else {
       this.#deps.store.removed({
-        chatId: chatId2,
+        chatId: chatId3,
         boostId: update.boostId,
         ...who2,
         source: update.source,
         removedAt: update.removedAt * 1e3
       });
     }
-    const count3 = this.#deps.store.active(chatId2, this.#now()).length;
+    const count3 = this.#deps.store.active(chatId3, this.#now()).length;
     this.#deps.events.info(
       update.kind === "added" ? "chat.boost.added" : "chat.boost.removed",
       update.kind === "added" ? "a group was boosted" : "a group boost was removed",
       { ...attributes, boosts_active: count3 }
     );
-    const rules = boostRules(this.#deps.config(), chatId2);
+    const rules = boostRules(this.#deps.config(), chatId3);
     if (rules === void 0) {
       return;
     }
@@ -46154,9 +46196,9 @@ var BoostService = class {
     });
   }
   /** The group's active boosts and boosters, for `info`; undefined when none are known. */
-  describe(chatId2) {
+  describe(chatId3) {
     const now = this.#now();
-    const boosters = this.#deps.store.boosters(chatId2, now);
+    const boosters = this.#deps.store.boosters(chatId3, now);
     const total = boosters.reduce((sum, b) => sum + b.boosts, 0);
     if (total === 0) {
       return void 0;
@@ -46217,6 +46259,303 @@ function boostValues(user, group, count3) {
   };
 }
 __name(boostValues, "boostValues");
+
+// src/switchboard/chat-migration.ts
+function chatId2(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value !== 0 ? value : void 0;
+}
+__name(chatId2, "chatId");
+function migrationOfMessage(message) {
+  const to = chatId2(message.migrate_to_chat_id);
+  if (to !== void 0) {
+    return { from: message.chat.id, to };
+  }
+  const from = chatId2(message.migrate_from_chat_id);
+  return from === void 0 ? void 0 : { from, to: message.chat.id };
+}
+__name(migrationOfMessage, "migrationOfMessage");
+function migratedTo(error2) {
+  const record3 = error2 ?? {};
+  return record3.error_code === 400 ? chatId2(record3.parameters?.migrate_to_chat_id) : void 0;
+}
+__name(migratedTo, "migratedTo");
+var CHAT_COLUMNS = [
+  { table: "messages", column: "chat_id" },
+  { table: "polls", column: "chat_id" },
+  { table: "reactions", column: "chat_id" },
+  { table: "reaction_counts", column: "chat_id", keyed: true },
+  { table: "reaction_subscriptions", column: "chat_id", keyed: true },
+  { table: "topics", column: "chat_id", keyed: true },
+  { table: "buttons", column: "chat_id" },
+  { table: "button_presses", column: "chat_id" },
+  { table: "bot_membership", column: "chat_id", keyed: true },
+  { table: "member_events", column: "chat_id" },
+  { table: "member_watches", column: "chat_id", keyed: true },
+  { table: "admin_actions", column: "chat_id" },
+  { table: "admin_actions", column: "confirm_chat" },
+  { table: "all_watches", column: "chat_id", keyed: true },
+  { table: "access_requests", column: "last_chat_id" },
+  { table: "boosts", column: "chat_id", keyed: true },
+  { table: "dialogs", column: "chat_id" },
+  { table: "dialog_messages", column: "chat_id", keyed: true },
+  { table: "dm_topics", column: "chat_id", keyed: true },
+  { table: "fan_outs", column: "chat_id" },
+  { table: "join_requests", column: "chat_id", keyed: true },
+  { table: "moved_messages", column: "chat_id", keyed: true },
+  { table: "one_shot_links", column: "chat_id" },
+  { table: "one_shot_links", column: "sent_chat_id" },
+  { table: "restart_notes", column: "chat_id" },
+  { table: "welcomes", column: "chat_id", keyed: true },
+  { table: "welcome_messages", column: "chat_id", keyed: true },
+  { table: "widgets", column: "chat_id" }
+];
+var CHAT_JSON_COLUMNS = [
+  { table: "timers", key: "id", column: "spec" },
+  { table: "identity_settings", key: "identity", column: "settings" }
+];
+function replaceNumber(value, from, to) {
+  if (value === from) {
+    return to;
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map((item) => {
+      const replaced = replaceNumber(item, from, to);
+      changed ||= replaced !== void 0;
+      return replaced ?? item;
+    });
+    return changed ? next : void 0;
+  }
+  if (value !== null && typeof value === "object") {
+    let changed = false;
+    const next = {};
+    for (const [key, item] of Object.entries(value)) {
+      const replaced = replaceNumber(item, from, to);
+      changed ||= replaced !== void 0;
+      next[key] = replaced ?? item;
+    }
+    return changed ? next : void 0;
+  }
+  return void 0;
+}
+__name(replaceNumber, "replaceNumber");
+function rekeyChat(db, from, to) {
+  const moved = {};
+  const count3 = /* @__PURE__ */ __name((table, changes) => {
+    if (Number(changes) > 0) {
+      moved[table] = (moved[table] ?? 0) + Number(changes);
+    }
+  }, "count");
+  if (from === to) {
+    return moved;
+  }
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const { table, column, keyed } of CHAT_COLUMNS) {
+      const update = db.prepare(`UPDATE OR IGNORE "${table}" SET "${column}" = ? WHERE "${column}" = ?`).run(to, from);
+      count3(table, update.changes);
+      if (keyed) {
+        db.prepare(`DELETE FROM "${table}" WHERE "${column}" = ?`).run(from);
+      }
+    }
+    const prefix2 = `${from}:`;
+    const made = db.prepare("UPDATE OR IGNORE made_by SET key = ? || substr(key, ?) WHERE substr(key, 1, ?) = ?").run(`${to}:`, prefix2.length + 1, prefix2.length, prefix2);
+    count3("made_by", made.changes);
+    db.prepare("DELETE FROM made_by WHERE substr(key, 1, ?) = ?").run(prefix2.length, prefix2);
+    for (const { table, key, column } of CHAT_JSON_COLUMNS) {
+      const rows = db.prepare(`SELECT "${key}" AS k, "${column}" AS v FROM "${table}" WHERE "${column}" LIKE ?`).all(`%${from}%`);
+      const write2 = db.prepare(`UPDATE "${table}" SET "${column}" = ? WHERE "${key}" = ?`);
+      for (const row of rows) {
+        let parsed;
+        try {
+          parsed = JSON.parse(row.v);
+        } catch {
+          continue;
+        }
+        const replaced = replaceNumber(parsed, from, to);
+        if (replaced !== void 0) {
+          count3(table, write2.run(JSON.stringify(replaced), row.k).changes);
+        }
+      }
+    }
+    db.exec("COMMIT");
+  } catch (error2) {
+    db.exec("ROLLBACK");
+    throw error2;
+  }
+  return moved;
+}
+__name(rekeyChat, "rekeyChat");
+function storedChatTitle(db, ...chats) {
+  for (const chat of chats) {
+    const membership = db.prepare("SELECT title FROM bot_membership WHERE chat_id = ? AND title IS NOT NULL").get(chat);
+    if (membership !== void 0) {
+      return membership.title;
+    }
+    const message = db.prepare(
+      "SELECT chat_title FROM messages WHERE chat_id = ? AND chat_title IS NOT NULL ORDER BY id DESC LIMIT 1"
+    ).get(chat);
+    if (message !== void 0) {
+      return message.chat_title;
+    }
+  }
+  return void 0;
+}
+__name(storedChatTitle, "storedChatTitle");
+function kebab(key) {
+  return key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+}
+__name(kebab, "kebab");
+function configMentions(config, id) {
+  const found = [];
+  const seen = /* @__PURE__ */ new Set();
+  const walk2 = /* @__PURE__ */ __name((value, path30) => {
+    if (value === id || typeof value === "string" && value.trim() === String(id)) {
+      found.push(path30 || "(top)");
+      return;
+    }
+    if (value === null || typeof value !== "object" || seen.has(value)) {
+      return;
+    }
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const [index, item] of value.entries()) {
+        walk2(item, `${path30}[${index}]`);
+      }
+    } else if (value instanceof Map) {
+      for (const [key, item] of value) {
+        if (key === id) {
+          found.push(`${path30}[${String(key)}]`);
+        }
+        walk2(item, path30 === "" ? String(key) : `${path30}.${String(key)}`);
+      }
+    } else if (value instanceof Set) {
+      if (value.has(id)) {
+        found.push(path30);
+      }
+      for (const item of value) {
+        if (item !== null && typeof item === "object") {
+          walk2(item, `${path30}[]`);
+        }
+      }
+    } else if (Object.getPrototypeOf(value) === Object.prototype) {
+      for (const [key, item] of Object.entries(value)) {
+        walk2(item, path30 === "" ? kebab(key) : `${path30}.${kebab(key)}`);
+      }
+    }
+  }, "walk");
+  walk2(config, "");
+  return found;
+}
+__name(configMentions, "configMentions");
+function migrationNotice(migration, title2, moved, mentions) {
+  const name = title2 === void 0 ? "A group" : `The group \u201C${title2}\u201D`;
+  const rows = Object.values(moved).reduce((sum, n) => sum + n, 0);
+  const lines = [
+    `${name} became a supergroup: its chat id changed from ${migration.from} to ${migration.to}.`,
+    rows > 0 ? `What the bot kept of it (history, polls, watches and the rest) moved to the new id.` : "The bot had nothing stored for it."
+  ];
+  if (mentions.length > 0) {
+    lines.push(
+      "",
+      `The bot's config still names the old id; change it to ${migration.to} there:`,
+      ...mentions.map((where) => `\u2022 ${where}`)
+    );
+  }
+  return lines.join("\n");
+}
+__name(migrationNotice, "migrationNotice");
+function migrationPort(port, migrated) {
+  async function retried(chat, go) {
+    try {
+      return await go(void 0);
+    } catch (error2) {
+      const to = migratedTo(error2);
+      if (to === void 0 || typeof chat !== "number" || chat === to) {
+        throw error2;
+      }
+      await migrated({ from: chat, to });
+      return go(to);
+    }
+  }
+  __name(retried, "retried");
+  const byFirst = /* @__PURE__ */ new Set(["send", "sendMedia", "sendPhotoFile", "sendTyping"]);
+  const byParams = /* @__PURE__ */ new Set(["sendPoll", "callApi", "callApiWithFiles"]);
+  return new Proxy(port, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (typeof value !== "function") {
+        return value;
+      }
+      const method = value.bind(target);
+      if (typeof property === "string" && byFirst.has(property)) {
+        return (...args) => retried(args[0], (to) => method(...to === void 0 ? args : [to, ...args.slice(1)]));
+      }
+      if (typeof property === "string" && byParams.has(property)) {
+        const at = property === "sendPoll" ? 0 : 1;
+        return (...args) => {
+          const params = args[at];
+          return retried(params?.chat_id, (to) => {
+            if (to === void 0) {
+              return method(...args);
+            }
+            const next = [...args];
+            next[at] = { ...params, chat_id: to };
+            return method(...next);
+          });
+        };
+      }
+      return method;
+    }
+  });
+}
+__name(migrationPort, "migrationPort");
+var ChatMigrations = class {
+  static {
+    __name(this, "ChatMigrations");
+  }
+  /** Old chat id → new, for the migrations handled since the switchboard started. */
+  #handled = /* @__PURE__ */ new Map();
+  #deps;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /**
+   * The new id of a chat whose migration was handled: a send retried to it is
+   * recorded there, not under the old id the caller named.
+   */
+  movedTo(from) {
+    return this.#handled.get(from);
+  }
+  /** Moves the chat's rows and tells the owner, the first time this pair is seen. */
+  async handle(migration, title2) {
+    if (this.#handled.get(migration.from) === migration.to || migration.from === migration.to) {
+      return;
+    }
+    const deps = this.#deps;
+    const name = title2 ?? deps.title(migration);
+    this.#handled.set(migration.from, migration.to);
+    let moved;
+    try {
+      moved = deps.move(migration);
+    } catch (error2) {
+      this.#handled.delete(migration.from);
+      throw error2;
+    }
+    deps.log(
+      `chat ${migration.from} became supergroup ${migration.to}: moved ${JSON.stringify(moved)}`
+    );
+    try {
+      await deps.tellOwner(
+        migrationNotice(migration, name, moved, deps.configMentions(migration.from))
+      );
+    } catch (error2) {
+      deps.log(
+        `telling the owner about chat ${migration.from}'s migration failed: ${error2.message}`
+      );
+    }
+  }
+};
 
 // src/switchboard/form-engine.ts
 var RESTARTING_LINE = "\u{1F504} Restarting the switchboard\u2026";
@@ -46486,9 +46825,9 @@ ${line}`);
     }
   }
   /** Takes the buttons off a message whose edit or delete failed. */
-  async #strip(chatId2, messageId) {
+  async #strip(chatId3, messageId) {
     try {
-      await this.#port.removeButtons(chatId2, messageId);
+      await this.#port.removeButtons(chatId3, messageId);
     } catch (error2) {
       if (/message is not modified/i.test(error2.message)) {
         return;
@@ -47732,8 +48071,11 @@ var CodeCommands = class {
       { system: true, by: `timer ${timer.name ?? timer.id}` }
     );
   }
-  /** Records a model's answer to a push. Throws with why it can't be. */
-  answer(request, answer2, by) {
+  /**
+   * Records a model's answer to a push, or (`error`) why it has none: a
+   * waiting push is given up at once. Throws with why it can't be.
+   */
+  answer(request, reply, by) {
     this.#prunePushes();
     const pending3 = this.#pushes.get(request);
     if (pending3 === void 0) {
@@ -47745,6 +48087,19 @@ var CodeCommands = class {
     if (pending3.timer !== void 0) {
       clearTimeout(pending3.timer);
     }
+    if (reply.error !== void 0) {
+      this.#deps.events.info("commands.declined", "a push of a code command was not answered", {
+        command: pending3.command,
+        by: by ?? "unknown",
+        error: reply.error.slice(0, 200)
+      });
+      pending3.resolve?.({ declined: reply.error });
+      return `declined request ${request}`;
+    }
+    const answer2 = {
+      ...reply.text !== void 0 && { text: reply.text },
+      ...reply.data !== void 0 && { data: reply.data }
+    };
     this.#deps.events.info("commands.answered", "a push of a code command was answered", {
       command: pending3.command,
       by: by ?? "unknown"
@@ -47765,10 +48120,29 @@ var CodeCommands = class {
     return `answered request ${request} (data only: nothing was sent)`;
   }
   /**
+   * The attached sessions changed: an extension's ask that went to a session
+   * no longer among them is given up (the extension may ask again later).
+   */
+  sessionsChanged(sessionIds) {
+    const attached = new Set(sessionIds);
+    for (const [id, pending3] of this.#pushes) {
+      if (pending3.session !== void 0 && !attached.has(pending3.session)) {
+        this.#pushes.delete(id);
+        if (pending3.timer !== void 0) {
+          clearTimeout(pending3.timer);
+        }
+        pending3.resolve?.({ declined: "the session that had it detached" });
+      }
+    }
+  }
+  /**
    * An extension's task for the triage helper (`helpers.ask`,
    * docs/design/runner-extensions.md): a push that waits, in the owner's
    * private chat, named after the extension. Rejects at once when no session
-   * is attached, and when no answer came within `timeoutMs`.
+   * is attached, when the session declines it, when the session it went to
+   * detaches, and when no answer came within `timeoutMs` (when given: without
+   * one it has no deadline, so an answer the model is working on is never
+   * thrown away).
    */
   async ask(extension, request) {
     if (request.model !== void 0 && !/^[\w.:-]{1,64}$/.test(request.model)) {
@@ -47779,7 +48153,8 @@ var CodeCommands = class {
     }
     this.#prunePushes();
     const id = `c${randomBytes10(12).toString("base64url")}`;
-    const deadline2 = this.#now() + request.timeoutMs;
+    const timeoutMs = request.timeoutMs;
+    const deadline2 = timeoutMs === void 0 ? void 0 : this.#now() + timeoutMs;
     const chat = { id: this.#deps.ownerId, type: "private" };
     const pending3 = {
       command: extension,
@@ -47791,17 +48166,18 @@ var CodeCommands = class {
         by: `extension ${extension}`
       },
       wait: true,
-      deadline: deadline2
+      ...deadline2 !== void 0 && { deadline: deadline2 }
     };
     const answer2 = new Promise((resolve2) => {
       pending3.resolve = resolve2;
-      pending3.timer = setTimeout(() => {
-        this.#pushes.delete(id);
-        resolve2(void 0);
-      }, request.timeoutMs);
-      pending3.timer.unref();
+      if (timeoutMs !== void 0) {
+        pending3.timer = setTimeout(() => {
+          this.#pushes.delete(id);
+          resolve2(void 0);
+        }, timeoutMs);
+        pending3.timer.unref();
+      }
     });
-    this.#pushes.set(id, pending3);
     const event = {
       type: "command-request",
       request: id,
@@ -47813,9 +48189,14 @@ var CodeCommands = class {
       chat,
       user: { id: this.#deps.ownerId, access: "owner" },
       wait: true,
-      deadline: deadline2,
+      ...deadline2 !== void 0 && { deadline: deadline2 },
       ...request.side === true && { side: true }
     };
+    const session = this.#deps.host.attachedSession?.();
+    if (session !== void 0) {
+      pending3.session = session;
+    }
+    this.#pushes.set(id, pending3);
     if (!this.#deps.host.notifySession(event)) {
       this.#pushes.delete(id);
       clearTimeout(pending3.timer);
@@ -47824,6 +48205,9 @@ var CodeCommands = class {
     const got = await answer2;
     if (got === void 0) {
       throw new Error("no answer came in time");
+    }
+    if ("declined" in got) {
+      throw new Error(`not answered: ${got.declined}`);
     }
     return got;
   }
@@ -47836,7 +48220,7 @@ var CodeCommands = class {
       if (pending3.timer !== void 0) {
         clearTimeout(pending3.timer);
       }
-      pending3.resolve?.(void 0);
+      pending3.resolve?.({ declined: "the switchboard stopped" });
       this.#pushes.delete(id);
     }
   }
@@ -48209,7 +48593,7 @@ var CodeCommands = class {
     if (toOwner) {
       this.#countOwnerSend(name);
     }
-    const chatId2 = toOwner ? this.#deps.ownerId : target.chatId;
+    const chatId3 = toOwner ? this.#deps.ownerId : target.chatId;
     let threadId = toOwner ? void 0 : target.threadId;
     let choice;
     if (topic !== void 0) {
@@ -48217,13 +48601,13 @@ var CodeCommands = class {
       if (choose === void 0) {
         throw new CallError("this switchboard cannot send to topics");
       }
-      choice = await choose(chatId2, topic, this.#mayCreateTopic(name));
+      choice = await choose(chatId3, topic, this.#mayCreateTopic(name));
       if (choice.created === true) {
         this.#topicsMade.get(name)?.push(this.#now());
       }
       threadId = choice.threadId ?? threadId;
     }
-    const where = toOwner ? { chatId: chatId2, threadId, userId: target.userId, replyToEphemeral: void 0, by: target.by } : { ...target, threadId };
+    const where = toOwner ? { chatId: chatId3, threadId, userId: target.userId, replyToEphemeral: void 0, by: target.by } : { ...target, threadId };
     const reply = toOwner ? {} : replyOf(args, invocation);
     const personal = personalMessageOf(invocation);
     const group = invocation.chat !== void 0 && invocation.chat.type !== "private";
@@ -48556,6 +48940,9 @@ var CodeCommands = class {
     if (got === void 0) {
       throw new CallError("no answer came in time");
     }
+    if ("declined" in got) {
+      throw new CallError(`not answered: ${got.declined}`);
+    }
     return { request, ...got };
   }
   async #stickers(name, invocation, target, args) {
@@ -48679,7 +49066,7 @@ var CodeCommands = class {
   #prunePushes() {
     const now = this.#now();
     for (const [id, pending3] of this.#pushes) {
-      if (!pending3.wait && pending3.deadline <= now) {
+      if (!pending3.wait && pending3.deadline !== void 0 && pending3.deadline <= now) {
         this.#pushes.delete(id);
       }
     }
@@ -48970,8 +49357,8 @@ var CommandTopics = class {
    * Where a message to `chatId` with `topic: name` goes. `mayCreate` is false
    * when the command has created enough topics for now.
    */
-  async choose(chatId2, name, mayCreate) {
-    if (chatId2 === this.#deps.ownerId) {
+  async choose(chatId3, name, mayCreate) {
+    if (chatId3 === this.#deps.ownerId) {
       try {
         const threadId = await this.#deps.dmTopics.named(name);
         return threadId === void 0 ? { note: "the owner's chat has no topics: sent to the chat" } : { threadId };
@@ -48979,12 +49366,12 @@ var CommandTopics = class {
         return { note: `${error2.message}: sent to the chat` };
       }
     }
-    if (chatId2 > 0) {
+    if (chatId3 > 0) {
       return { note: "named topics are kept only in the owner's private chat: sent to the chat" };
     }
     let group;
     try {
-      group = await this.#deps.describeGroup(chatId2);
+      group = await this.#deps.describeGroup(chatId3);
     } catch (error2) {
       return { note: `cannot tell whether the chat has topics (${error2.message})` };
     }
@@ -48992,7 +49379,7 @@ var CommandTopics = class {
       return { note: "the chat has no topics: sent to the chat" };
     }
     const wanted = name.trim().toLowerCase();
-    const known2 = this.#deps.seen(chatId2).find((topic) => !topic.closed && topic.name?.trim().toLowerCase() === wanted);
+    const known2 = this.#deps.seen(chatId3).find((topic) => !topic.closed && topic.name?.trim().toLowerCase() === wanted);
     if (known2 !== void 0) {
       return { threadId: known2.threadId };
     }
@@ -49005,12 +49392,12 @@ var CommandTopics = class {
       return { note: `the command created enough topics for now: sent to this thread` };
     }
     try {
-      const threadId = await this.#deps.create(chatId2, name.trim());
-      this.#deps.remember(chatId2, threadId, name.trim());
+      const threadId = await this.#deps.create(chatId3, name.trim());
+      this.#deps.remember(chatId3, threadId, name.trim());
       return { threadId, created: true };
     } catch (error2) {
       this.#deps.log(
-        `creating topic "${name.trim()}" in ${chatId2} failed: ${error2.message}`
+        `creating topic "${name.trim()}" in ${chatId3} failed: ${error2.message}`
       );
       return {
         note: `creating the topic failed (${error2.message}): sent to this thread`
@@ -50112,18 +50499,18 @@ var DialogStore = class {
     this.#db.prepare("DELETE FROM dialog_messages WHERE dialog_id = ?").run(id);
   }
   /** Ties a message to a dialog. */
-  note(id, chatId2, messageId, kind) {
+  note(id, chatId3, messageId, kind) {
     this.#db.prepare(
       `INSERT OR REPLACE INTO dialog_messages (chat_id, message_id, kind, dialog_id)
          VALUES (?, ?, ?, ?)`
-    ).run(chatId2, messageId, kind, id);
+    ).run(chatId3, messageId, kind, id);
   }
   /** The dialog a message is tied to, if it is still open. */
-  byMessage(chatId2, messageId, kind) {
+  byMessage(chatId3, messageId, kind) {
     const row = this.#db.prepare(
       `SELECT c.* FROM dialog_messages m JOIN dialogs c ON c.id = m.dialog_id
          WHERE m.chat_id = ? AND m.message_id = ? AND m.kind = ?`
-    ).get(chatId2, messageId, kind);
+    ).get(chatId3, messageId, kind);
     return row === void 0 ? void 0 : fromRow(row);
   }
   /** Those idle past their expiry at `now`. */
@@ -50218,9 +50605,9 @@ var Dialogs = class {
     return open10.at(-1);
   }
   /** The open dialog that took a message, if any. */
-  takenBy(chatId2, messageId) {
+  takenBy(chatId3, messageId) {
     this.#expire();
-    return this.#store.byMessage(chatId2, messageId, "taken");
+    return this.#store.byMessage(chatId3, messageId, "taken");
   }
   /**
    * Opens a dialog for the command at the key. Another command's open
@@ -51143,8 +51530,8 @@ var SwitchboardTelemetry = class {
 // src/switchboard/unrecognised.ts
 function describeUpdate(raw) {
   const type = Object.keys(raw).find((key) => key !== "update_id") ?? "unknown";
-  const chatId2 = chatIdOf(raw[type]);
-  return { type, ...chatId2 !== void 0 && { chatId: chatId2 } };
+  const chatId3 = chatIdOf(raw[type]);
+  return { type, ...chatId3 !== void 0 && { chatId: chatId3 } };
 }
 __name(describeUpdate, "describeUpdate");
 function chatIdOf(payload) {
@@ -51274,9 +51661,9 @@ var UNRECOGNISED_WINDOW_MS = 60 * 60 * 1e3;
 // src/switchboard/telegram.ts
 var MAX_MESSAGE_LENGTH = 4096;
 var MissingThreadError = class extends Error {
-  constructor(chatId2, threadId) {
-    super(`thread ${threadId} in chat ${chatId2} not found`);
-    this.chatId = chatId2;
+  constructor(chatId3, threadId) {
+    super(`thread ${threadId} in chat ${chatId3} not found`);
+    this.chatId = chatId3;
     this.threadId = threadId;
     this.name = "MissingThreadError";
   }
@@ -51399,15 +51786,15 @@ function parseGenerationStopped(raw) {
     return void 0;
   }
   const r = raw;
-  const chatId2 = r.chat?.id;
-  if (typeof chatId2 !== "number" || !Number.isSafeInteger(chatId2)) {
+  const chatId3 = r.chat?.id;
+  if (typeof chatId3 !== "number" || !Number.isSafeInteger(chatId3)) {
     return void 0;
   }
   if (typeof r.draft_id !== "number" || !Number.isSafeInteger(r.draft_id)) {
     return void 0;
   }
   return {
-    chatId: chatId2,
+    chatId: chatId3,
     ...typeof r.message_thread_id === "number" && { threadId: r.message_thread_id },
     draftId: r.draft_id
   };
@@ -51527,7 +51914,7 @@ var Telegram = class {
     }
     return size;
   }
-  async sendMedia(chatId2, files, options) {
+  async sendMedia(chatId3, files, options) {
     if (options.replyMarkup !== void 0 && files.length > 1) {
       throw new Error(
         "Telegram puts no buttons under an album: send one file, or a text with them"
@@ -51538,7 +51925,7 @@ var Telegram = class {
         "Telegram cannot send an album ephemerally: send the files one at a time, or publicly"
       );
     }
-    const send = /* @__PURE__ */ __name((threadId) => files.length === 1 ? this.#sendOne(chatId2, files[0], options, threadId).then((id) => [id]) : this.#sendAlbum(chatId2, files, options, threadId), "send");
+    const send = /* @__PURE__ */ __name((threadId) => files.length === 1 ? this.#sendOne(chatId3, files[0], options, threadId).then((id) => [id]) : this.#sendAlbum(chatId3, files, options, threadId), "send");
     try {
       return await send(options.threadId);
     } catch (error2) {
@@ -51546,17 +51933,17 @@ var Telegram = class {
         throw error2;
       }
       if (options.strictThread === true) {
-        throw new MissingThreadError(chatId2, options.threadId);
+        throw new MissingThreadError(chatId3, options.threadId);
       }
       this.#log(
-        `thread ${options.threadId} in chat ${chatId2} is gone; sending to the chat instead`
+        `thread ${options.threadId} in chat ${chatId3} is gone; sending to the chat instead`
       );
       return send(void 0);
     }
   }
-  async sendPhotoFile(chatId2, photo, options) {
+  async sendPhotoFile(chatId3, photo, options) {
     const input = "path" in photo ? new import_grammy.InputFile(photo.path) : photo.fileId;
-    const sent = await this.#api.sendPhoto(chatId2, input, {
+    const sent = await this.#api.sendPhoto(chatId3, input, {
       ...options.caption !== void 0 && { caption: options.caption },
       ...options.threadId !== void 0 && { message_thread_id: options.threadId },
       ...ephemeralParams(options.ephemeral)
@@ -51564,7 +51951,7 @@ var Telegram = class {
     const fileId = sent.photo?.at(-1)?.file_id;
     return { messageId: sentId(sent, options.ephemeral), ...fileId !== void 0 && { fileId } };
   }
-  async #sendOne(chatId2, file, options, threadId) {
+  async #sendOne(chatId3, file, options, threadId) {
     const input = new import_grammy.InputFile(file.path);
     const common = {
       ...options.caption !== void 0 && { caption: options.caption },
@@ -51582,24 +51969,24 @@ var Telegram = class {
     const sent = await (async () => {
       switch (file.kind) {
         case "photo":
-          return this.#api.sendPhoto(chatId2, input, { ...common, ...spoiler });
+          return this.#api.sendPhoto(chatId3, input, { ...common, ...spoiler });
         case "video":
-          return this.#api.sendVideo(chatId2, input, { ...common, ...spoiler });
+          return this.#api.sendVideo(chatId3, input, { ...common, ...spoiler });
         case "animation":
-          return this.#api.sendAnimation(chatId2, input, { ...common, ...spoiler });
+          return this.#api.sendAnimation(chatId3, input, { ...common, ...spoiler });
         case "audio":
-          return this.#api.sendAudio(chatId2, input, common);
+          return this.#api.sendAudio(chatId3, input, common);
         case "voice":
-          return this.#api.sendVoice(chatId2, input, common);
+          return this.#api.sendVoice(chatId3, input, common);
         case "document":
-          return this.#api.sendDocument(chatId2, input, common);
+          return this.#api.sendDocument(chatId3, input, common);
         case "sticker": {
           const {
             caption: _caption,
             caption_entities: _entities,
             ...rest
           } = common;
-          return this.#api.sendSticker(chatId2, input, rest);
+          return this.#api.sendSticker(chatId3, input, rest);
         }
       }
     })();
@@ -51608,7 +51995,7 @@ var Telegram = class {
     }
     return sentId(sent, options.ephemeral);
   }
-  async #sendAlbum(chatId2, files, options, threadId) {
+  async #sendAlbum(chatId3, files, options, threadId) {
     const media = files.map((file, index) => {
       const item = {
         type: file.kind,
@@ -51622,7 +52009,7 @@ var Telegram = class {
       };
       return item;
     });
-    const sent = await this.#api.sendMediaGroup(chatId2, media, {
+    const sent = await this.#api.sendMediaGroup(chatId3, media, {
       ...threadId !== void 0 && { message_thread_id: threadId },
       ...options.silent === true && { disable_notification: true },
       ...replyParams(options)
@@ -51633,9 +52020,9 @@ var Telegram = class {
     }
     return sent.map((message) => message.message_id);
   }
-  async react(chatId2, messageId, reaction) {
+  async react(chatId3, messageId, reaction) {
     await this.#api.setMessageReaction(
-      chatId2,
+      chatId3,
       messageId,
       // Emoji are checked against Telegram's list by callers; grammY types them
       // as a union of those.
@@ -51655,10 +52042,10 @@ var Telegram = class {
     }
     return result;
   }
-  async sendTyping(chatId2, threadId, action = "typing") {
+  async sendTyping(chatId3, threadId, action = "typing") {
     try {
       await this.#api.sendChatAction(
-        chatId2,
+        chatId3,
         action,
         threadId === void 0 ? {} : { message_thread_id: threadId }
       );
@@ -51666,10 +52053,10 @@ var Telegram = class {
       if (threadId === void 0 || !isMissingThread(error2)) {
         throw error2;
       }
-      await this.#api.sendChatAction(chatId2, action);
+      await this.#api.sendChatAction(chatId3, action);
     }
   }
-  async send(chatId2, text8, options = {}) {
+  async send(chatId3, text8, options = {}) {
     const { ephemeral } = options;
     const replyMarkup = options.replyMarkup ?? options.replyKeyboard ?? (options.forceReply === void 0 ? void 0 : {
       force_reply: true,
@@ -51706,7 +52093,7 @@ var Telegram = class {
       };
       const sendPart = /* @__PURE__ */ __name(async () => {
         try {
-          return await this.#api.sendMessage(chatId2, part2, {
+          return await this.#api.sendMessage(chatId3, part2, {
             ...thread !== void 0 && { message_thread_id: thread },
             ...extra
           });
@@ -51715,11 +52102,11 @@ var Telegram = class {
             throw error2;
           }
           if (options.strictThread === true && ids.length === 0) {
-            throw new MissingThreadError(chatId2, thread);
+            throw new MissingThreadError(chatId3, thread);
           }
-          this.#log(`thread ${thread} in chat ${chatId2} is gone; sending to the chat instead`);
+          this.#log(`thread ${thread} in chat ${chatId3} is gone; sending to the chat instead`);
           thread = void 0;
-          return this.#api.sendMessage(chatId2, part2, extra);
+          return this.#api.sendMessage(chatId3, part2, extra);
         }
       }, "sendPart");
       let sent;
@@ -51752,8 +52139,8 @@ var Telegram = class {
       text8 === void 0 ? {} : { text: text8, ...alert === true && { show_alert: true } }
     );
   }
-  async removeButtons(chatId2, messageId) {
-    await this.#api.editMessageReplyMarkup(chatId2, messageId, {
+  async removeButtons(chatId3, messageId) {
+    await this.#api.editMessageReplyMarkup(chatId3, messageId, {
       reply_markup: { inline_keyboard: [] }
     });
   }
@@ -51785,8 +52172,8 @@ var Telegram = class {
       ...replyFallback !== void 0 && { replyFallback }
     };
   }
-  async stopPoll(chatId2, messageId) {
-    return await this.#api.stopPoll(chatId2, messageId);
+  async stopPoll(chatId3, messageId) {
+    return await this.#api.stopPoll(chatId3, messageId);
   }
   async describeBot() {
     const me = await this.#api.getMe();
@@ -51818,10 +52205,10 @@ var Telegram = class {
       }
     });
   }
-  async describeGroup(chatId2, botId) {
+  async describeGroup(chatId3, botId) {
     const [chat, member] = await Promise.all([
-      this.#api.getChat(chatId2),
-      this.#api.getChatMember(chatId2, botId)
+      this.#api.getChat(chatId3),
+      this.#api.getChatMember(chatId3, botId)
     ]);
     const switchedOn = /* @__PURE__ */ __name((value) => Object.entries(value ?? {}).filter(([key, on]) => key.startsWith("can_") && on === true).map(([key]) => key), "switchedOn");
     return {
@@ -51835,8 +52222,8 @@ var Telegram = class {
       memberPermissions: switchedOn(chat.permissions)
     };
   }
-  async memberStatus(chatId2, userId) {
-    return (await this.#api.getChatMember(chatId2, userId)).status;
+  async memberStatus(chatId3, userId) {
+    return (await this.#api.getChatMember(chatId3, userId)).status;
   }
   async callApi(method, params) {
     return callRaw(this.#api, method, params);
@@ -51844,8 +52231,8 @@ var Telegram = class {
   async callApiWithFiles(method, params) {
     return this.callApi(method, withInputFiles(params));
   }
-  async setChatPhoto(chatId2, path30) {
-    await this.#api.setChatPhoto(chatId2, new import_grammy.InputFile(path30));
+  async setChatPhoto(chatId3, path30) {
+    await this.#api.setChatPhoto(chatId3, new import_grammy.InputFile(path30));
   }
   async setCommands(commands, scope2) {
     const list2 = commands.map(({ command, description, ephemeral }) => ({
@@ -52262,52 +52649,52 @@ var DmTopicStore = class {
   constructor(db) {
     this.#db = db;
   }
-  get(chatId2, role) {
-    const row = this.#db.prepare("SELECT thread_id FROM dm_topics WHERE chat_id = ? AND role = ?").get(chatId2, role);
+  get(chatId3, role) {
+    const row = this.#db.prepare("SELECT thread_id FROM dm_topics WHERE chat_id = ? AND role = ?").get(chatId3, role);
     return row?.thread_id;
   }
-  set(chatId2, role, threadId, at = Date.now()) {
+  set(chatId3, role, threadId, at = Date.now()) {
     this.#db.prepare(
       `INSERT INTO dm_topics (chat_id, role, thread_id, created_at) VALUES (?, ?, ?, ?)
          ON CONFLICT (chat_id, role) DO UPDATE SET thread_id = excluded.thread_id,
            created_at = excluded.created_at`
-    ).run(chatId2, role, threadId, at);
+    ).run(chatId3, role, threadId, at);
   }
   /** How many named topics (`topic:<name>`) a chat has. */
-  namedCount(chatId2) {
-    const row = this.#db.prepare("SELECT COUNT(*) AS n FROM dm_topics WHERE chat_id = ? AND role LIKE 'topic:%'").get(chatId2);
+  namedCount(chatId3) {
+    const row = this.#db.prepare("SELECT COUNT(*) AS n FROM dm_topics WHERE chat_id = ? AND role LIKE 'topic:%'").get(chatId3);
     return row.n;
   }
   /** The role a thread of a chat has, if it is one of the standing topics. */
-  roleOf(chatId2, threadId) {
-    const row = this.#db.prepare("SELECT role FROM dm_topics WHERE chat_id = ? AND thread_id = ?").get(chatId2, threadId);
+  roleOf(chatId3, threadId) {
+    const row = this.#db.prepare("SELECT role FROM dm_topics WHERE chat_id = ? AND thread_id = ?").get(chatId3, threadId);
     return row?.role;
   }
   /** The identity whose own topic a thread of a chat is, if any (#225). */
-  sessionOf(chatId2, threadId) {
+  sessionOf(chatId3, threadId) {
     const row = this.#db.prepare(
       "SELECT role FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'session:%'"
-    ).get(chatId2, threadId);
+    ).get(chatId3, threadId);
     return row?.role.slice("session:".length);
   }
   /**
    * Makes a thread an identity's own topic: a runner session's named topic
    * becomes its session topic, so each session has one.
    */
-  adopt(chatId2, identity, threadId, at = Date.now()) {
-    this.#db.prepare("DELETE FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'topic:%'").run(chatId2, threadId);
-    this.set(chatId2, sessionRole(identity), threadId, at);
+  adopt(chatId3, identity, threadId, at = Date.now()) {
+    this.#db.prepare("DELETE FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'topic:%'").run(chatId3, threadId);
+    this.set(chatId3, sessionRole(identity), threadId, at);
   }
   /** Whether a session other than `identity` has its own topic in a chat. */
-  hasOtherSession(chatId2, identity) {
+  hasOtherSession(chatId3, identity) {
     const row = this.#db.prepare(
       "SELECT 1 AS found FROM dm_topics WHERE chat_id = ? AND role LIKE 'session:%' AND role != ? LIMIT 1"
-    ).get(chatId2, sessionRole(identity));
+    ).get(chatId3, sessionRole(identity));
     return row !== void 0;
   }
   /** Forgets an identity's own topic (the identity was forgotten). */
-  dropSession(chatId2, identity) {
-    this.#db.prepare("DELETE FROM dm_topics WHERE chat_id = ? AND role = ?").run(chatId2, sessionRole(identity));
+  dropSession(chatId3, identity) {
+    this.#db.prepare("DELETE FROM dm_topics WHERE chat_id = ? AND role = ?").run(chatId3, sessionRole(identity));
   }
 };
 var TOPICS_ENABLED_TTL_MS = 10 * 6e4;
@@ -52346,12 +52733,12 @@ var DmTopics = class {
     this.#deps = deps;
   }
   /** The roles a private chat gets: Status only in the owner's, unless turned off. */
-  roles(chatId2) {
-    return chatId2 === this.#deps.ownerId && this.#deps.noStatus !== true ? ["general", "status"] : ["general"];
+  roles(chatId3) {
+    return chatId3 === this.#deps.ownerId && this.#deps.noStatus !== true ? ["general", "status"] : ["general"];
   }
   /** Whether a chat gets standing topics at all (before asking Telegram). */
-  #eligible(chatId2) {
-    return this.#deps.disabled !== true && chatId2 > 0 && (chatId2 === this.#deps.ownerId || this.#deps.hasDmAccess(chatId2));
+  #eligible(chatId3) {
+    return this.#deps.disabled !== true && chatId3 > 0 && (chatId3 === this.#deps.ownerId || this.#deps.hasDmAccess(chatId3));
   }
   async #topicsEnabled() {
     const now = this.#deps.now();
@@ -52371,8 +52758,8 @@ var DmTopics = class {
     return value;
   }
   /** Whether a private chat has topics: eligible, and the bot's private chats have them. */
-  async threaded(chatId2) {
-    return this.#eligible(chatId2) && await this.#topicsEnabled();
+  async threaded(chatId3) {
+    return this.#eligible(chatId3) && await this.#topicsEnabled();
   }
   /** Whether standing topics are turned off in the config. */
   get disabled() {
@@ -52389,24 +52776,24 @@ var DmTopics = class {
    * Undefined when the owner's chat has no topics or creating failed.
    */
   async sessionTopic(identity, name, adoptNamed = false) {
-    const chatId2 = this.#deps.ownerId;
-    if (!await this.threaded(chatId2)) {
+    const chatId3 = this.#deps.ownerId;
+    if (!await this.threaded(chatId3)) {
       return void 0;
     }
     const role = sessionRole(identity);
-    const known2 = this.known(chatId2, role);
+    const known2 = this.known(chatId3, role);
     if (known2 !== void 0) {
       return known2;
     }
     const label = cleanTopicName(name);
     if (adoptNamed && label !== void 0) {
-      const named3 = this.known(chatId2, `topic:${label}`);
+      const named3 = this.known(chatId3, `topic:${label}`);
       if (named3 !== void 0) {
         this.adopt(identity, named3);
         return named3;
       }
     }
-    return this.#create(chatId2, role, label ?? topicName(role));
+    return this.#create(chatId3, role, label ?? topicName(role));
   }
   /** The identity whose own topic a thread of the owner's chat is. */
   sessionOf(threadId) {
@@ -52448,32 +52835,32 @@ var DmTopics = class {
     if (trimmed === "" || trimmed.length > TOPIC_NAME_MAX || /[\r\n]/.test(trimmed)) {
       throw new Error(`a topic name is 1 to ${TOPIC_NAME_MAX} characters on one line`);
     }
-    const chatId2 = this.#deps.ownerId;
-    if (!await this.threaded(chatId2)) {
+    const chatId3 = this.#deps.ownerId;
+    if (!await this.threaded(chatId3)) {
       return void 0;
     }
     const role = `topic:${trimmed}`;
-    const known2 = this.known(chatId2, role);
+    const known2 = this.known(chatId3, role);
     if (known2 !== void 0) {
       return known2;
     }
-    if (this.#deps.store.namedCount(chatId2) >= MAX_NAMED_TOPICS) {
+    if (this.#deps.store.namedCount(chatId3) >= MAX_NAMED_TOPICS) {
       throw new Error(`the owner's chat has ${MAX_NAMED_TOPICS} named topics already`);
     }
-    return this.#create(chatId2, role);
+    return this.#create(chatId3, role);
   }
   /** A known standing topic, without creating anything. */
-  known(chatId2, role) {
+  known(chatId3, role) {
     try {
-      return this.#deps.store.get(chatId2, role);
+      return this.#deps.store.get(chatId3, role);
     } catch {
       return void 0;
     }
   }
   /** Whether a thread is one of a chat's standing topics. */
-  roleOf(chatId2, threadId) {
+  roleOf(chatId3, threadId) {
     try {
-      return this.#deps.store.roleOf(chatId2, threadId);
+      return this.#deps.store.roleOf(chatId3, threadId);
     } catch {
       return void 0;
     }
@@ -52483,52 +52870,52 @@ var DmTopics = class {
    * when the chat gets none (no topics, no DM access, turned off) or creating
    * it failed.
    */
-  async thread(chatId2, role) {
+  async thread(chatId3, role) {
     if (role === "status" && this.#deps.noStatus === true) {
-      return this.thread(chatId2, "general");
+      return this.thread(chatId3, "general");
     }
-    if (!this.#eligible(chatId2) || !this.roles(chatId2).includes(role)) {
+    if (!this.#eligible(chatId3) || !this.roles(chatId3).includes(role)) {
       return void 0;
     }
     if (!await this.#topicsEnabled()) {
       return void 0;
     }
-    return this.known(chatId2, role) ?? await this.#create(chatId2, role);
+    return this.known(chatId3, role) ?? await this.#create(chatId3, role);
   }
   /** Creates every standing topic a chat is missing (a person's first message). */
-  async ensure(chatId2) {
+  async ensure(chatId3) {
     try {
-      for (const role of this.roles(chatId2)) {
-        await this.thread(chatId2, role);
+      for (const role of this.roles(chatId3)) {
+        await this.thread(chatId3, role);
       }
     } catch (error2) {
-      this.#deps.log(`setting up the topics of chat ${chatId2} failed: ${error2.message}`);
+      this.#deps.log(`setting up the topics of chat ${chatId3} failed: ${error2.message}`);
     }
   }
   /** A standing topic Telegram says is gone: created again. */
-  async recreate(chatId2, role) {
-    if (!this.#eligible(chatId2) || !await this.#topicsEnabled()) {
+  async recreate(chatId3, role) {
+    if (!this.#eligible(chatId3) || !await this.#topicsEnabled()) {
       return void 0;
     }
-    this.#deps.log(`the ${topicName(role)} topic in chat ${chatId2} is gone; creating it again`);
-    this.#failedAt.delete(`${chatId2}:${role}`);
+    this.#deps.log(`the ${topicName(role)} topic in chat ${chatId3} is gone; creating it again`);
+    this.#failedAt.delete(`${chatId3}:${role}`);
     const identity = role.startsWith("session:") ? role.slice("session:".length) : void 0;
     const name = identity === void 0 ? void 0 : this.#deps.sessionName?.(identity);
     const label = name === void 0 ? void 0 : cleanTopicName(name);
-    return this.#create(chatId2, role, label ?? topicName(role));
+    return this.#create(chatId3, role, label ?? topicName(role));
   }
   /** Posts a new topic's first message; a failure is logged, the topic kept. */
-  async #intro(chatId2, threadId, role, name) {
+  async #intro(chatId3, threadId, role, name) {
     try {
-      await this.#deps.intro?.(chatId2, threadId, role, name);
+      await this.#deps.intro?.(chatId3, threadId, role, name);
     } catch (error2) {
       this.#deps.log(
-        `the first message of the ${name} topic in chat ${chatId2} failed: ${error2.message}`
+        `the first message of the ${name} topic in chat ${chatId3} failed: ${error2.message}`
       );
     }
   }
-  #create(chatId2, role, name = topicName(role)) {
-    const key = `${chatId2}:${role}`;
+  #create(chatId3, role, name = topicName(role)) {
+    const key = `${chatId3}:${role}`;
     const failed = this.#failedAt.get(key);
     if (failed !== void 0 && this.#deps.now() - failed < CREATE_RETRY_MS) {
       return Promise.resolve(void 0);
@@ -52539,15 +52926,15 @@ var DmTopics = class {
     }
     const creating = (async () => {
       try {
-        const threadId = await this.#deps.create(chatId2, name);
-        this.#deps.store.set(chatId2, role, threadId, this.#deps.now());
+        const threadId = await this.#deps.create(chatId3, name);
+        this.#deps.store.set(chatId3, role, threadId, this.#deps.now());
         this.#failedAt.delete(key);
-        await this.#intro(chatId2, threadId, role, name);
+        await this.#intro(chatId3, threadId, role, name);
         return threadId;
       } catch (error2) {
         this.#failedAt.set(key, this.#deps.now());
         this.#deps.log(
-          `creating the ${name} topic in chat ${chatId2} failed: ${error2.message}`
+          `creating the ${name} topic in chat ${chatId3} failed: ${error2.message}`
         );
         return void 0;
       } finally {
@@ -52574,53 +52961,53 @@ var DmThreads = class {
     return this.#topics;
   }
   /** The thread a message to `chatId` goes to: the one given, else as above. */
-  async resolve(chatId2, threadId) {
-    if (threadId !== void 0 || chatId2 <= 0) {
+  async resolve(chatId3, threadId) {
+    if (threadId !== void 0 || chatId3 <= 0) {
       return threadId;
     }
-    if (chatId2 === this.#ownerId) {
+    if (chatId3 === this.#ownerId) {
       const active = this.#owner.current();
       if (active !== void 0) {
         return active;
       }
     }
-    return this.#topics.thread(chatId2, "general");
+    return this.#topics.thread(chatId3, "general");
   }
   /**
    * Whether a thread is one the switchboard picked or keeps (a standing topic or
    * the owner's active one), so a send there should learn when it is gone
    * instead of quietly landing outside every topic.
    */
-  ours(chatId2, threadId) {
-    if (threadId === void 0 || chatId2 <= 0) {
+  ours(chatId3, threadId) {
+    if (threadId === void 0 || chatId3 <= 0) {
       return false;
     }
-    return this.#topics.roleOf(chatId2, threadId) !== void 0 || chatId2 === this.#ownerId && this.#owner.current() === threadId;
+    return this.#topics.roleOf(chatId3, threadId) !== void 0 || chatId3 === this.#ownerId && this.#owner.current() === threadId;
   }
   /**
    * A thread Telegram says is gone: a standing topic is created again; the
    * owner's active topic is forgotten for General. Undefined: send to the chat.
    */
-  async replacement(chatId2, threadId) {
-    const role = this.#topics.roleOf(chatId2, threadId);
+  async replacement(chatId3, threadId) {
+    const role = this.#topics.roleOf(chatId3, threadId);
     if (role !== void 0) {
-      return this.#topics.recreate(chatId2, role);
+      return this.#topics.recreate(chatId3, role);
     }
-    if (chatId2 === this.#ownerId && this.#owner.current() === threadId) {
+    if (chatId3 === this.#ownerId && this.#owner.current() === threadId) {
       this.#owner.gone(threadId);
-      return this.#topics.thread(chatId2, "general");
+      return this.#topics.thread(chatId3, "general");
     }
     return void 0;
   }
 };
 function dmTopicPort(port, threads) {
-  async function deliver(chatId2, options, go) {
-    if (options.ephemeral !== void 0 || chatId2 <= 0) {
+  async function deliver(chatId3, options, go) {
+    if (options.ephemeral !== void 0 || chatId3 <= 0) {
       return go(options);
     }
-    const threadId = await threads.resolve(chatId2, options.threadId);
+    const threadId = await threads.resolve(chatId3, options.threadId);
     const resolved = threadId === void 0 ? options : { ...options, threadId };
-    if (!threads.ours(chatId2, threadId)) {
+    if (!threads.ours(chatId3, threadId)) {
       return go(resolved);
     }
     try {
@@ -52629,14 +53016,14 @@ function dmTopicPort(port, threads) {
       if (!(error2 instanceof MissingThreadError) || threadId === void 0) {
         throw error2;
       }
-      const next = await threads.replacement(chatId2, threadId);
+      const next = await threads.replacement(chatId3, threadId);
       const { threadId: _gone, ...rest } = resolved;
       return go(next === void 0 ? rest : { ...rest, threadId: next });
     }
   }
   __name(deliver, "deliver");
-  const send = /* @__PURE__ */ __name((chatId2, text8, options = {}) => deliver(chatId2, options, (o) => port.send(chatId2, text8, o)), "send");
-  const sendMedia2 = /* @__PURE__ */ __name((chatId2, files, options) => deliver(chatId2, options, (o) => port.sendMedia(chatId2, files, o)), "sendMedia");
+  const send = /* @__PURE__ */ __name((chatId3, text8, options = {}) => deliver(chatId3, options, (o) => port.send(chatId3, text8, o)), "send");
+  const sendMedia2 = /* @__PURE__ */ __name((chatId3, files, options) => deliver(chatId3, options, (o) => port.sendMedia(chatId3, files, o)), "sendMedia");
   return new Proxy(port, {
     get(target, property) {
       if (property === "send") {
@@ -52662,76 +53049,199 @@ import { pipeline as pipeline2 } from "node:stream/promises";
 // src/switchboard/drop-pages.ts
 import { randomBytes as randomBytes11 } from "node:crypto";
 var STYLE = `
-body{font:16px/1.45 system-ui,sans-serif;margin:0;padding:1.5em;max-width:36em;color:#222;background:#fafafa}
-@media (prefers-color-scheme:dark){body{color:#eee;background:#1c1c1e}input,textarea{color:#eee;background:#2c2c2e}}
-h1{font-size:1.25em;margin:0 0 .5em}
-p.small{font-size:.9em;opacity:.75}
-button{font:inherit;padding:.5em 1.2em;margin-top:1em;border-radius:.4em;border:1px solid #888;cursor:pointer}
-progress{width:100%;height:1.2em;margin-top:1em}
-#result{margin-top:1em;font-weight:600}
+:root{--bg:#f2f2f7;--card:#fff;--text:#1c1c1e;--muted:#6e6e73;--line:#d1d1d6;--accent:#2a8bf2;--accent-soft:rgba(42,139,242,.1);--ok:#34c759;--bad:#ff3b30;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--text:#f2f2f7;--muted:#98989f;--line:#3a3a3c;--accent:#4ea1ff;--accent-soft:rgba(78,161,255,.14)}}
+*{box-sizing:border-box}
+body{font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1rem;color:var(--text);background:var(--bg)}
+main{width:100%;max-width:30rem;background:var(--card);border-radius:1.25rem;padding:1.5rem;box-shadow:0 1px 3px rgba(0,0,0,.08),0 8px 24px rgba(0,0,0,.06)}
+h1{font-size:1.3rem;line-height:1.25;margin:0 0 .35rem;overflow-wrap:anywhere}
+.sub{color:var(--muted);font-size:.9rem;margin:0 0 1.25rem}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.35rem;text-align:center;min-height:11rem;padding:1.5rem 1rem;border:2px dashed var(--line);border-radius:1rem;cursor:pointer;transition:border-color .15s,background .15s}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop.small{min-height:5.5rem;padding:1rem}
+.drop svg{width:2.5rem;height:2.5rem;color:var(--accent)}
+.drop strong{font-size:1.05rem}
+.drop span{color:var(--muted);font-size:.9rem}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.file{display:flex;align-items:center;gap:.75rem;padding:.85rem 1rem;border:1px solid var(--line);border-radius:1rem}
+.file svg{flex:none;width:2rem;height:2rem;color:var(--accent)}
+.file .meta{flex:1;min-width:0}
+.file .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.file .size{color:var(--muted);font-size:.85rem}
+.link{font:inherit;font-size:.9rem;color:var(--accent);background:none;border:0;padding:.25rem;cursor:pointer}
+.primary{display:block;width:100%;margin-top:1rem;font:inherit;font-weight:600;font-size:1.05rem;padding:.85rem;border:0;border-radius:.85rem;color:#fff;background:var(--accent);cursor:pointer}
+.primary:disabled{opacity:.45;cursor:default}
+.secondary{display:block;width:100%;margin-top:.6rem;font:inherit;padding:.7rem;border:1px solid var(--line);border-radius:.85rem;color:var(--text);background:none;cursor:pointer}
+.track{height:.6rem;margin-top:1rem;border-radius:.3rem;background:var(--line);overflow:hidden}
+.fill{height:100%;width:0;border-radius:.3rem;background:var(--accent);transition:width .2s}
+.stats{display:flex;justify-content:space-between;gap:1rem;margin-top:.5rem;color:var(--muted);font-size:.85rem;font-variant-numeric:tabular-nums}
+.stats b{color:var(--text)}
+.msg{margin-top:1rem;padding:.75rem 1rem;border-radius:.85rem;font-size:.95rem}
+.msg.bad{color:var(--bad);background:rgba(255,59,48,.1)}
+.done{text-align:center;padding:1rem 0 .5rem}
+.done svg{width:3.5rem;height:3.5rem;color:var(--ok)}
+.done h2{font-size:1.2rem;margin:.5rem 0 .25rem}
+.done p{color:var(--muted);margin:0;overflow-wrap:anywhere}
+.field{position:relative;margin-top:.25rem}
+.field input{width:100%;font:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;padding:.8rem 3.2rem .8rem 1rem;border:1px solid var(--line);border-radius:.85rem;color:var(--text);background:none}
+.field input:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+.field button{position:absolute;right:.4rem;top:50%;transform:translateY(-50%);width:2.4rem;height:2.4rem;border:0;border-radius:.6rem;background:none;color:var(--muted);cursor:pointer}
+.field button svg{width:1.3rem;height:1.3rem}
+.or{display:flex;align-items:center;gap:.75rem;margin:1rem 0;color:var(--muted);font-size:.85rem}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.foot{display:flex;gap:.5rem;align-items:flex-start;margin:1.25rem 0 0;color:var(--muted);font-size:.8rem}
+.foot svg{flex:none;width:1rem;height:1rem;margin-top:.1rem}
+[hidden]{display:none!important}
+`;
+var ICON_UPLOAD = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>`;
+var ICON_FILE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>`;
+var ICON_DONE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>`;
+var ICON_LOCK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>`;
+var ICON_EYE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+var COMMON_SCRIPT = `
+const $ = (id) => document.getElementById(id);
+const size = (n) => {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return (i === 0 || n >= 10 || Number.isInteger(n) ? Math.round(n) : n.toFixed(1)) + " " + units[i];
+};
+const expires = Number(document.body.dataset.expires);
+if (expires) {
+  const at = new Date(expires);
+  const sameDay = at.toDateString() === new Date().toDateString();
+  $("expires").textContent = (sameDay ? "today at " : "") + at.toLocaleString(undefined, sameDay ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+const dropOn = (zone, pick) => {
+  let depth = 0;
+  const over = (on) => zone.classList.toggle("over", on);
+  // Anywhere on the page: a file dropped next to the zone must not open in the browser.
+  addEventListener("dragover", (e) => { e.preventDefault(); });
+  addEventListener("drop", (e) => { e.preventDefault(); depth = 0; over(false); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f && !zone.closest("[hidden]")) pick(f); });
+  addEventListener("dragenter", (e) => { e.preventDefault(); depth++; over(true); });
+  addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; over(false); } });
+};
+const problem = (text) => { const m = $("problem"); m.textContent = text; m.hidden = !text; };
 `;
 var UPLOAD_SCRIPT = `
-const form = document.getElementById("form");
-const file = document.getElementById("file");
-const bar = document.getElementById("bar");
-const result = document.getElementById("result");
 const max = Number(document.body.dataset.max);
-const say = (text) => { result.textContent = text; };
-const size = (n) => n < 1024 ** 2 ? (n / 1024).toFixed(0) + " KB" : n < 1024 ** 3 ? (n / 1024 ** 2).toFixed(1) + " MB" : (n / 1024 ** 3).toFixed(2) + " GB";
-form.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const picked = file.files && file.files[0];
-  if (!picked) { say("Pick a file first."); return; }
-  if (picked.size > max) { say("That file is " + size(picked.size) + "; this link takes up to " + size(max) + "."); return; }
-  if (picked.size === 0) { say("That file is empty."); return; }
-  form.querySelector("button").disabled = true;
-  file.disabled = true;
-  bar.hidden = false;
-  say("Uploading\u2026");
-  const xhr = new XMLHttpRequest();
+const input = $("file");
+let picked = null;
+let xhr = null;
+const choose = (f) => {
+  problem("");
+  if (f.size === 0) { problem("That file is empty."); return; }
+  if (f.size > max) { problem(f.name + " is " + size(f.size) + "; this link takes up to " + size(max) + "."); return; }
+  picked = f;
+  $("name").textContent = f.name;
+  $("name").title = f.name;
+  $("size").textContent = size(f.size);
+  $("send").textContent = "Upload " + size(f.size);
+  $("drop").hidden = true;
+  $("picked").hidden = false;
+  $("send").disabled = false;
+};
+input.addEventListener("change", () => { if (input.files[0]) choose(input.files[0]); input.value = ""; });
+dropOn($("drop"), choose);
+$("change").addEventListener("click", () => input.click());
+const idle = () => {
+  xhr = null;
+  $("progress").hidden = true;
+  $("cancel").hidden = true;
+  $("send").hidden = false;
+  $("change").hidden = false;
+  onbeforeunload = null;
+};
+$("cancel").addEventListener("click", () => { if (xhr) xhr.abort(); });
+$("send").addEventListener("click", () => {
+  if (!picked) return;
+  problem("");
+  $("send").hidden = true;
+  $("change").hidden = true;
+  $("progress").hidden = false;
+  $("cancel").hidden = false;
+  onbeforeunload = (e) => { e.preventDefault(); return ""; };
+  const started = performance.now();
+  xhr = new XMLHttpRequest();
   xhr.open("POST", location.pathname);
   xhr.setRequestHeader("X-Teleclaude", "1");
   xhr.setRequestHeader("X-Filename", encodeURIComponent(picked.name));
   xhr.setRequestHeader("Content-Type", "application/octet-stream");
-  xhr.upload.onprogress = (e) => { if (e.lengthComputable) { bar.max = e.total; bar.value = e.loaded; } };
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable) return;
+    const share = e.loaded / e.total;
+    $("fill").style.width = (share * 100).toFixed(1) + "%";
+    $("percent").textContent = Math.floor(share * 100) + "%";
+    const seconds = (performance.now() - started) / 1000;
+    const rate = seconds > 0.5 ? e.loaded / seconds : 0;
+    let left = "";
+    if (rate > 0 && e.loaded < e.total) {
+      const s = (e.total - e.loaded) / rate;
+      left = s < 60 ? Math.max(1, Math.round(s)) + " s left" : s < 3600 ? Math.round(s / 60) + " min left" : (s / 3600).toFixed(1) + " h left";
+    }
+    $("rate").textContent = size(e.loaded) + " of " + size(e.total) + (rate ? " \xB7 " + size(rate) + "/s" : "") + (left ? " \xB7 " + left : "");
+  };
   xhr.onload = () => {
     let answer = {};
     try { answer = JSON.parse(xhr.responseText); } catch {}
-    if (xhr.status === 200) { bar.value = bar.max; say("Done: " + (answer.name || picked.name) + " (" + size(answer.size || picked.size) + ") was received. You can close this page."); return; }
-    say(answer.error || ("The upload failed (" + xhr.status + ")."));
-    if (xhr.status !== 409 && xhr.status !== 410 && xhr.status !== 403) { form.querySelector("button").disabled = false; file.disabled = false; }
+    const status = xhr.status;
+    idle();
+    if (status === 200) {
+      $("form").hidden = true;
+      $("doneText").textContent = (answer.name || picked.name) + " \xB7 " + size(answer.size || picked.size);
+      $("done").hidden = false;
+      return;
+    }
+    problem(answer.error || ("The upload failed (" + status + ")."));
+    if (status === 409 || status === 410 || status === 403) { $("send").disabled = true; $("change").hidden = true; }
   };
-  xhr.onerror = () => { say("The upload was cut off. Try again."); form.querySelector("button").disabled = false; file.disabled = false; };
+  xhr.onerror = () => { idle(); problem("The upload was cut off. Try again."); };
+  xhr.onabort = () => { idle(); problem("Upload cancelled. The link still works."); };
   xhr.send(picked);
 });
 `;
 var SECRET_SCRIPT = `
-const form = document.getElementById("form");
-const value = document.getElementById("value");
-const file = document.getElementById("file");
-const show = document.getElementById("show");
-const result = document.getElementById("result");
 const max = Number(document.body.dataset.max);
-const say = (text) => { result.textContent = text; };
-show.addEventListener("change", () => { value.type = show.checked ? "text" : "password"; });
-form.addEventListener("submit", async (event) => {
+const value = $("value");
+const input = $("file");
+let picked = null;
+$("show").addEventListener("click", () => {
+  const shown = value.type === "password";
+  value.type = shown ? "text" : "password";
+  $("show").setAttribute("aria-pressed", String(shown));
+  $("show").title = shown ? "Hide" : "Show";
+});
+const choose = (f) => {
+  problem("");
+  if (f.size === 0) { problem("That file is empty."); return; }
+  if (f.size > max) { problem(f.name + " is too large for a secret (" + size(max) + " at most)."); return; }
+  picked = f;
+  $("name").textContent = f.name;
+  $("size").textContent = size(f.size);
+  $("drop").hidden = true;
+  $("picked").hidden = false;
+  value.disabled = true;
+};
+input.addEventListener("change", () => { if (input.files[0]) choose(input.files[0]); input.value = ""; });
+dropOn($("drop"), choose);
+$("clear").addEventListener("click", () => { picked = null; $("picked").hidden = true; $("drop").hidden = false; value.disabled = false; });
+$("form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const picked = file.files && file.files[0];
+  problem("");
   let body;
   let kind;
   if (picked) {
-    if (picked.size > max) { say("That file is too large for a secret (64 KB at most)."); return; }
     body = new Uint8Array(await picked.arrayBuffer());
     kind = "file";
   } else {
     body = new TextEncoder().encode(value.value);
     kind = "text";
   }
-  if (body.length === 0) { say("Type it in, or pick a file."); return; }
-  if (body.length > max) { say("That is too long for a secret (64 KB at most)."); return; }
-  const button = form.querySelector("button");
+  if (body.length === 0) { problem("Type it in, or drop a file."); return; }
+  if (body.length > max) { body.fill(0); problem("That is too long for a secret (" + size(max) + " at most)."); return; }
+  const button = $("send");
   button.disabled = true;
-  say("Sending\u2026");
+  button.textContent = "Sending\u2026";
   let answer = {};
   let status = 0;
   try {
@@ -52746,19 +53256,22 @@ form.addEventListener("submit", async (event) => {
     status = response.status;
     try { answer = await response.json(); } catch {}
   } catch {
-    say("It didn't get through. Try again.");
+    body.fill(0);
+    problem("It didn't get through. Try again.");
     button.disabled = false;
+    button.textContent = "Send securely";
     return;
   }
   body.fill(0);
   if (status === 200) {
     value.value = "";
-    file.value = "";
-    form.hidden = true;
-    say("Received and stored on the bot's machine. Nobody can read it back from here. You can close this page.");
+    picked = null;
+    $("form").hidden = true;
+    $("done").hidden = false;
     return;
   }
-  say(answer.error || ("It failed (" + status + ")."));
+  problem(answer.error || ("It failed (" + status + ")."));
+  button.textContent = "Send securely";
   if (status !== 409 && status !== 410 && status !== 403) { button.disabled = false; }
 });
 `;
@@ -52782,7 +53295,7 @@ function shell(title2, body, attributes = "", script) {
     status: 200,
     contentType: "text/html; charset=utf-8",
     headers: pageHeaders(nonce),
-    body: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>${escapeHtml3(title2)}</title><style>${STYLE}</style><body${attributes}>${body}` + (script === void 0 ? "" : `<script nonce="${nonce}">${script}</script>`) + "</body></html>"
+    body: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>${escapeHtml3(title2)}</title><style>${STYLE}</style><body${attributes}><main>${body}</main>` + (script === void 0 ? "" : `<script nonce="${nonce}">${COMMON_SCRIPT}${script}</script>`) + "</body></html>"
   };
 }
 __name(shell, "shell");
@@ -52793,11 +53306,16 @@ function messagePage(status, message) {
   };
 }
 __name(messagePage, "messagePage");
+function subLine(what, expiresText) {
+  return `<p class="sub">${escapeHtml3(what)} \xB7 works once \xB7 expires <span id="expires">${escapeHtml3(expiresText)}</span></p>`;
+}
+__name(subLine, "subLine");
+var PROBLEM = `<div id="problem" class="msg bad" role="alert" hidden></div>`;
 function secretPage(view) {
   return shell(
     view.label,
-    `<h1>${escapeHtml3(view.label)}</h1><p>Enter it here, not in the chat. It goes straight to the bot's machine, never through Telegram, and is stored in a file only that machine's owner can read; nobody, the bot included, shows it back. The link works once, until ${escapeHtml3(view.expiresText)}.</p><form id="form" autocomplete="off"><input id="value" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%;font:inherit;padding:.4em" aria-label="The secret"><label class="small"><input id="show" type="checkbox"> Show</label><p class="small">Or a file, such as a key file (up to 64 KB): <input id="file" type="file"></p><button type="submit">Send it</button></form><p id="result" role="status"></p>`,
-    ` data-max="${view.maxBytes}"`,
+    `<h1>${escapeHtml3(view.label)}</h1>` + subLine("Enter a secret", view.expiresText) + `<form id="form" autocomplete="off"><label class="visually-hidden" for="value">The secret</label><div class="field"><input id="value" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste or type it here" autofocus><button type="button" id="show" title="Show" aria-pressed="false">${ICON_EYE}</button></div><div class="or">or a key file</div><label id="drop" class="drop small" for="file"><strong>Drop a file here</strong><span>or tap to choose \xB7 up to ${escapeHtml3(sizeText(view.maxBytes))}</span></label><input id="file" class="visually-hidden" type="file"><div id="picked" class="file" hidden>${ICON_FILE}<div class="meta"><div id="name" class="name"></div><div id="size" class="size"></div></div><button type="button" id="clear" class="link">Remove</button></div>` + PROBLEM + `<button id="send" class="primary" type="submit">Send securely</button></form><div id="done" class="done" hidden>${ICON_DONE}<h2>Received</h2><p>It's stored on the bot's machine. Nobody can read it back from here. You can close this page.</p></div><p class="foot">${ICON_LOCK}<span>It goes straight to the bot's machine, never through Telegram, into a file only its owner can read. Please don't send secrets in the chat.</span></p>`,
+    ` data-max="${view.maxBytes}"${view.expiresAt === void 0 ? "" : ` data-expires="${view.expiresAt}"`}`,
     SECRET_SCRIPT
   );
 }
@@ -52805,12 +53323,24 @@ __name(secretPage, "secretPage");
 function uploadPage(view) {
   return shell(
     view.label,
-    `<h1>${escapeHtml3(view.label)}</h1><p>Pick a file to send. Files up to ${escapeHtml3(view.maxText)}; the link works once, until ${escapeHtml3(view.expiresText)}.</p><form id="form"><input id="file" type="file" required><br><button type="submit">Upload</button></form><progress id="bar" value="0" max="1" hidden></progress><p id="result" role="status"></p><p class="small">The file goes to the bot's machine, not through Telegram.</p>`,
-    ` data-max="${view.maxBytes}"`,
+    `<h1>${escapeHtml3(view.label)}</h1>` + subLine(`Up to ${sizeText(view.maxBytes)}`, view.expiresText) + `<div id="form"><label id="drop" class="drop" for="file">${ICON_UPLOAD}<strong>Drop a file here</strong><span>or tap to choose one</span></label><input id="file" class="visually-hidden" type="file"><div id="picked" class="file" hidden>${ICON_FILE}<div class="meta"><div id="name" class="name"></div><div id="size" class="size"></div></div><button type="button" id="change" class="link">Change</button></div><div id="progress" hidden><div class="track"><div id="fill" class="fill"></div></div><div class="stats"><b id="percent">0%</b><span id="rate"></span></div></div>` + PROBLEM + `<button id="send" class="primary" type="button" disabled>Upload</button><button id="cancel" class="secondary" type="button" hidden>Cancel</button></div><div id="done" class="done" hidden>${ICON_DONE}<h2>Uploaded</h2><p id="doneText"></p><p>You can close this page.</p></div><p class="foot">${ICON_LOCK}<span>The file goes straight to the bot's machine, not through Telegram.</span></p>`,
+    ` data-max="${view.maxBytes}"${view.expiresAt === void 0 ? "" : ` data-expires="${view.expiresAt}"`}`,
     UPLOAD_SCRIPT
   );
 }
 __name(uploadPage, "uploadPage");
+function sizeText(bytes2) {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let n = bytes2;
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  const shown = i === 0 || n >= 10 || Number.isInteger(n) ? String(Math.round(n)) : n.toFixed(1);
+  return `${shown} ${units[i]}`;
+}
+__name(sizeText, "sizeText");
 
 // src/switchboard/http-routes.ts
 import { Transform as Transform2 } from "node:stream";
@@ -53448,11 +53978,17 @@ var Drops = class {
       request.discard();
       const expiresText = `${new Date(link.expiresAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
       const max = Number(link.spec.maxBytes) || this.maxUploadBytes;
-      const answer2 = link.kind === "secret" ? secretPage({ label: link.label, maxBytes: SECRET_MAX_BYTES, expiresText }) : uploadPage({
+      const answer2 = link.kind === "secret" ? secretPage({
+        label: link.label,
+        maxBytes: SECRET_MAX_BYTES,
+        expiresText,
+        expiresAt: link.expiresAt
+      }) : uploadPage({
         label: link.label,
         maxBytes: max,
         maxText: formatBytes(max),
-        expiresText
+        expiresText,
+        expiresAt: link.expiresAt
       });
       return request.method === "HEAD" ? { ...answer2, body: "" } : answer2;
     }
@@ -54727,7 +55263,7 @@ var ExtensionHost = class {
         }, "onPress")
       },
       telegram: {
-        send: /* @__PURE__ */ __name((chatId2, text8, options = {}) => deps.telegram.send(chatId2, text8, { ...options, ...withButtons(name, options) }), "send"),
+        send: /* @__PURE__ */ __name((chatId3, text8, options = {}) => deps.telegram.send(chatId3, text8, { ...options, ...withButtons(name, options) }), "send"),
         owner: /* @__PURE__ */ __name((text8, options = {}) => deps.telegram.send(deps.bot.ownerId, text8, { ...options, ...withButtons(name, options) }), "owner"),
         ownerFile: /* @__PURE__ */ __name(async (file, caption) => {
           if (deps.telegram.sendFile === void 0) {
@@ -54736,11 +55272,11 @@ var ExtensionHost = class {
           return deps.telegram.sendFile(deps.bot.ownerId, file, caption);
         }, "ownerFile"),
         takeOwnerDocument: /* @__PURE__ */ __name((claim) => host.#claim(name, claim), "takeOwnerDocument"),
-        edit: /* @__PURE__ */ __name(async (chatId2, messageId, text8, options = {}) => {
+        edit: /* @__PURE__ */ __name(async (chatId3, messageId, text8, options = {}) => {
           if (deps.telegram.edit === void 0) {
             throw new Error("this bot can't edit extensions' messages");
           }
-          await deps.telegram.edit(chatId2, messageId, text8, {
+          await deps.telegram.edit(chatId3, messageId, text8, {
             ...options.format !== void 0 && { format: options.format },
             buttons: prefixed(name, options.buttons ?? [])
           });
@@ -54797,7 +55333,7 @@ var ExtensionHost = class {
           if (deps.ask === void 0) {
             throw new Error("this switchboard has no helpers to ask");
           }
-          if (!Number.isFinite(request.timeoutMs) || request.timeoutMs < 1e3 || request.timeoutMs > MAX_CHANNEL_TIMEOUT_MS) {
+          if (request.timeoutMs !== void 0 && (!Number.isFinite(request.timeoutMs) || request.timeoutMs < 1e3 || request.timeoutMs > MAX_CHANNEL_TIMEOUT_MS)) {
             throw new Error(`timeoutMs must be 1000 to ${MAX_CHANNEL_TIMEOUT_MS}`);
           }
           return deps.ask(name, request);
@@ -55734,14 +56270,14 @@ var GuardService = class {
     return rules !== void 0 && this.#allowed(update.chat.id);
   }
   /** Whether the guard is on in a group, and why not, for `info`; undefined when not configured. */
-  describe(chatId2) {
-    const rules = guardRules(this.#deps.config(), chatId2);
+  describe(chatId3) {
+    const rules = guardRules(this.#deps.config(), chatId3);
     if (rules === void 0) {
       return void 0;
     }
-    const queued = this.#deps.store.queuedCount(chatId2);
+    const queued = this.#deps.store.queuedCount(chatId3);
     const waiting = queued > 0 ? `; ${queued} queued for a person` : "";
-    return this.#allowed(chatId2) ? `active (${describeGuardRules(rules)})${waiting}` : `configured (${describeGuardRules(rules)}) but answers only guard queries here: for other join requests the bot needs Telegram's "invite users" admin right${waiting}`;
+    return this.#allowed(chatId3) ? `active (${describeGuardRules(rules)})${waiting}` : `configured (${describeGuardRules(rules)}) but answers only guard queries here: for other join requests the bot needs Telegram's "invite users" admin right${waiting}`;
   }
   /** A join request: decided, or handed to the model, when the guard answers it. */
   async onJoinRequest(update) {
@@ -55751,13 +56287,13 @@ var GuardService = class {
       }
       return;
     }
-    const chatId2 = update.chat.id;
+    const chatId3 = update.chat.id;
     const user = update.from;
     const now = this.#now();
     const query = update.queryId !== void 0;
     const name = nameOf(user);
     this.#deps.store.requested({
-      chatId: chatId2,
+      chatId: chatId3,
       userId: user.id,
       ...user.username !== void 0 && { username: user.username },
       ...name !== void 0 && { name },
@@ -55765,7 +56301,7 @@ var GuardService = class {
       requestedAt: update.date * 1e3,
       query
     });
-    const rules = guardRules(this.#deps.config(), chatId2);
+    const rules = guardRules(this.#deps.config(), chatId3);
     if (rules === void 0) {
       await this.#decide(update, "queue", "default", "no guard settings for this group", rules);
       return;
@@ -55777,7 +56313,7 @@ var GuardService = class {
       await this.#decide(update, answer2.decision, "settings", void 0, rules);
       return;
     }
-    if (!this.#underRate(chatId2, rules.maxPerMinute, now)) {
+    if (!this.#underRate(chatId3, rules.maxPerMinute, now)) {
       await this.#decide(
         update,
         answer2.decision,
@@ -55802,11 +56338,11 @@ var GuardService = class {
     const event = {
       type: "guard-request",
       requestId,
-      chatId: chatId2,
+      chatId: chatId3,
       ...update.chat.title !== void 0 && { title: update.chat.title },
       route: "triage",
       level,
-      rejoin: this.#deps.wasMemberBefore(chatId2, user.id, update.date * 1e3),
+      rejoin: this.#deps.wasMemberBefore(chatId3, user.id, update.date * 1e3),
       source,
       applicant,
       instructions: definition?.instructions ?? "",
@@ -55853,14 +56389,14 @@ var GuardService = class {
     if (update.kind !== "member" || update.viaJoinRequest !== true) {
       return;
     }
-    const chatId2 = update.chat.id;
+    const chatId3 = update.chat.id;
     const userId = update.new.user.id;
-    const record3 = this.#deps.store.get(chatId2, userId);
+    const record3 = this.#deps.store.get(chatId3, userId);
     if (record3 === void 0 || record3.status !== "queued") {
       return;
     }
     const by = update.from.id !== userId ? update.from : void 0;
-    this.#deps.store.decided(chatId2, userId, {
+    this.#deps.store.decided(chatId3, userId, {
       decision: "approve",
       by: by?.id === this.#deps.ownerId ? "owner" : record3.decidedBy ?? "settings",
       ...record3.reason !== void 0 && { reason: record3.reason },
@@ -55888,10 +56424,10 @@ var GuardService = class {
       await this.#deps.answerPress(press.id, "Only the bot's owner can decide this.");
       return true;
     }
-    const chatId2 = Number(match[1]);
+    const chatId3 = Number(match[1]);
     const userId = Number(match[2]);
     const approve = match[3] === "a";
-    const record3 = this.#deps.store.get(chatId2, userId);
+    const record3 = this.#deps.store.get(chatId3, userId);
     const messageId = record3?.ownerMessageId ?? press.message?.message_id;
     if (record3 === void 0 || record3.status !== "queued") {
       await this.#deps.answerPress(press.id, "This request is no longer open.");
@@ -55902,14 +56438,14 @@ var GuardService = class {
     }
     try {
       if (approve) {
-        await this.#deps.approve(chatId2, userId);
+        await this.#deps.approve(chatId3, userId);
       } else {
-        await this.#deps.decline(chatId2, userId);
+        await this.#deps.decline(chatId3, userId);
       }
     } catch (error2) {
       const message = error2.message;
       const gone = /HIDE_REQUESTER_MISSING|USER_ALREADY_PARTICIPANT|not found/i.test(message);
-      this.#deps.store.decided(chatId2, userId, {
+      this.#deps.store.decided(chatId3, userId, {
         decision: "queue",
         by: record3.decidedBy ?? "settings",
         ...record3.reason !== void 0 && { reason: record3.reason },
@@ -55927,7 +56463,7 @@ var GuardService = class {
         );
       } else {
         this.#deps.events.warn("guard.press_failed", "deciding a queued join request failed", {
-          chat_id: chatId2,
+          chat_id: chatId3,
           user_id: userId,
           error: message
         });
@@ -55935,14 +56471,14 @@ var GuardService = class {
       return true;
     }
     const at = this.#now();
-    this.#deps.store.decided(chatId2, userId, {
+    this.#deps.store.decided(chatId3, userId, {
       decision: approve ? "approve" : "decline",
       by: "owner",
       at,
       status: approve ? "approved" : "declined"
     });
     this.#deps.events.info("guard.decision", "the owner decided a queued join request", {
-      chat_id: chatId2,
+      chat_id: chatId3,
       user_id: userId,
       decision: approve ? "approve" : "decline",
       decided_by: "owner"
@@ -55975,7 +56511,7 @@ var GuardService = class {
   }
   /** Carries a decision out, records it, and tells the owner and the session. */
   async #decide(update, decision, by, reason, rules) {
-    const chatId2 = update.chat.id;
+    const chatId3 = update.chat.id;
     const userId = update.from.id;
     let status = decision === "approve" ? "approved" : decision === "decline" ? "declined" : "queued";
     let failed;
@@ -55983,16 +56519,16 @@ var GuardService = class {
       if (update.queryId !== void 0) {
         await this.#deps.answerQuery(update.queryId, decision);
       } else if (decision === "approve") {
-        await this.#deps.approve(chatId2, userId);
+        await this.#deps.approve(chatId3, userId);
       } else if (decision === "decline") {
-        await this.#deps.decline(chatId2, userId);
+        await this.#deps.decline(chatId3, userId);
       }
     } catch (error2) {
       failed = error2.message;
       status = "queued";
     }
     const at = this.#now();
-    this.#deps.store.decided(chatId2, userId, {
+    this.#deps.store.decided(chatId3, userId, {
       decision: failed === void 0 ? decision : "queue",
       by,
       ...reason !== void 0 && { reason },
@@ -56000,7 +56536,7 @@ var GuardService = class {
       status
     });
     const attributes = {
-      chat_id: chatId2,
+      chat_id: chatId3,
       user_id: userId,
       username: update.from.username,
       decision,
@@ -56021,7 +56557,7 @@ var GuardService = class {
     };
     const name = nameOf(update.from);
     this.#deps.notifySession({
-      chatId: chatId2,
+      chatId: chatId3,
       ...update.chat.title !== void 0 && { title: update.chat.title },
       user: {
         id: userId,
@@ -56036,44 +56572,44 @@ var GuardService = class {
     if (notify === "off" || notify === "queued" && status !== "queued") {
       return;
     }
-    const record3 = this.#deps.store.get(chatId2, userId);
+    const record3 = this.#deps.store.get(chatId3, userId);
     if (record3 === void 0 || userId === this.#deps.ownerId) {
       return;
     }
-    const buttons = status === "queued" && this.#allowed(chatId2);
+    const buttons = status === "queued" && this.#allowed(chatId3);
     try {
       const id = await this.#deps.tellOwner(
         ownerNotice(record3, verdict, update, failed, buttons),
-        buttons ? keyboardFor(chatId2, userId) : void 0,
+        buttons ? keyboardFor(chatId3, userId) : void 0,
         status === "queued",
         status === "queued" && rules?.notifySound === true
       );
-      this.#deps.store.setOwnerMessage(chatId2, userId, id);
+      this.#deps.store.setOwnerMessage(chatId3, userId, id);
     } catch (error2) {
       this.#deps.events.warn(
         "guard.notice_failed",
         "telling the owner about a join request failed",
         {
-          chat_id: chatId2,
+          chat_id: chatId3,
           error: error2.message
         }
       );
     }
   }
-  #warnIfOff(chatId2) {
-    const rules = guardRules(this.#deps.config(), chatId2);
-    if (rules === void 0 || this.#allowed(chatId2) || this.#warned.has(chatId2)) {
+  #warnIfOff(chatId3) {
+    const rules = guardRules(this.#deps.config(), chatId3);
+    if (rules === void 0 || this.#allowed(chatId3) || this.#warned.has(chatId3)) {
       return;
     }
-    this.#warned.add(chatId2);
+    this.#warned.add(chatId3);
     this.#deps.events.warn(
       "guard.no_right",
-      `not answering join requests in chat ${chatId2}: the bot lacks Telegram's ${INVITE_RIGHT} right there`,
-      { chat_id: chatId2 }
+      `not answering join requests in chat ${chatId3}: the bot lacks Telegram's ${INVITE_RIGHT} right there`,
+      { chat_id: chatId3 }
     );
   }
-  #allowed(chatId2) {
-    const membership = this.#deps.membership(chatId2);
+  #allowed(chatId3) {
+    const membership = this.#deps.membership(chatId3);
     return membership !== void 0 && (membership.status === "creator" || membership.status === "administrator" && membership.rights.includes(INVITE_RIGHT));
   }
   #levelOf(userId) {
@@ -56083,14 +56619,14 @@ var GuardService = class {
     const access2 = this.#deps.access();
     return access2.dmUsers.has(userId) || access2.groupUsers.has(userId) ? "allowed" : "stranger";
   }
-  #underRate(chatId2, max, now) {
-    const times = (this.#rate.get(chatId2) ?? []).filter((t) => now - t < 6e4);
+  #underRate(chatId3, max, now) {
+    const times = (this.#rate.get(chatId3) ?? []).filter((t) => now - t < 6e4);
     if (times.length >= max) {
-      this.#rate.set(chatId2, times);
+      this.#rate.set(chatId3, times);
       return false;
     }
     times.push(now);
-    this.#rate.set(chatId2, times);
+    this.#rate.set(chatId3, times);
     return true;
   }
   async #edit(messageId, text8, keyboard) {
@@ -56114,12 +56650,12 @@ function sourceOf(update, ownerId) {
   };
 }
 __name(sourceOf, "sourceOf");
-function keyboardFor(chatId2, userId) {
+function keyboardFor(chatId3, userId) {
   return {
     inline_keyboard: [
       [
-        { text: "\u2705 Approve", callback_data: `g:${chatId2}:${userId}:a` },
-        { text: "\u26D4 Decline", callback_data: `g:${chatId2}:${userId}:d` }
+        { text: "\u2705 Approve", callback_data: `g:${chatId3}:${userId}:a` },
+        { text: "\u26D4 Decline", callback_data: `g:${chatId3}:${userId}:d` }
       ]
     ]
   };
@@ -57682,47 +58218,47 @@ var MembershipLearner = class {
    * membership, start a lookup in the background (never awaited by the
    * caller). Returns the lookup's promise, or undefined when none starts.
    */
-  observe(chatId2) {
-    if (chatId2 >= 0 || this.#deps.membership(chatId2) !== void 0) {
+  observe(chatId3) {
+    if (chatId3 >= 0 || this.#deps.membership(chatId3) !== void 0) {
       return void 0;
     }
-    if (this.#inFlight.has(chatId2)) {
+    if (this.#inFlight.has(chatId3)) {
       return void 0;
     }
-    const retryAt = this.#retryAt.get(chatId2);
+    const retryAt = this.#retryAt.get(chatId3);
     if (retryAt !== void 0 && this.#now() < retryAt) {
       return void 0;
     }
-    const lookup = this.#learn(chatId2).finally(() => this.#inFlight.delete(chatId2));
-    this.#inFlight.set(chatId2, lookup);
+    const lookup = this.#learn(chatId3).finally(() => this.#inFlight.delete(chatId3));
+    this.#inFlight.set(chatId3, lookup);
     return lookup;
   }
   /** Looks up the given groups one after another (those still without a record). */
   async backfill(chatIds) {
-    for (const chatId2 of chatIds) {
-      await this.observe(chatId2);
+    for (const chatId3 of chatIds) {
+      await this.observe(chatId3);
     }
   }
   /** Settles once every lookup now running has finished (for tests and shutdown). */
   async idle() {
     await Promise.all(this.#inFlight.values());
   }
-  async #learn(chatId2) {
+  async #learn(chatId3) {
     let info2;
     try {
-      info2 = await this.#deps.lookup(chatId2);
+      info2 = await this.#deps.lookup(chatId3);
     } catch (error2) {
-      this.#retryAt.set(chatId2, this.#now() + this.#retryMs);
-      this.#deps.report({ kind: "failed", chatId: chatId2, error: error2.message });
+      this.#retryAt.set(chatId3, this.#now() + this.#retryMs);
+      this.#deps.report({ kind: "failed", chatId: chatId3, error: error2.message });
       return;
     }
-    this.#retryAt.delete(chatId2);
+    this.#retryAt.delete(chatId3);
     try {
-      if (this.#deps.membership(chatId2) !== void 0) {
+      if (this.#deps.membership(chatId3) !== void 0) {
         return;
       }
       this.#deps.setMembership({
-        chatId: chatId2,
+        chatId: chatId3,
         chatType: info2.type,
         ...info2.title !== void 0 && { title: info2.title },
         status: info2.status,
@@ -57730,11 +58266,11 @@ var MembershipLearner = class {
         updatedAt: this.#now()
       });
     } catch (error2) {
-      this.#retryAt.set(chatId2, this.#now() + this.#retryMs);
-      this.#deps.report({ kind: "failed", chatId: chatId2, error: error2.message });
+      this.#retryAt.set(chatId3, this.#now() + this.#retryMs);
+      this.#deps.report({ kind: "failed", chatId: chatId3, error: error2.message });
       return;
     }
-    this.#deps.report({ kind: "learned", chatId: chatId2, status: info2.status });
+    this.#deps.report({ kind: "learned", chatId: chatId3, status: info2.status });
   }
 };
 
@@ -57759,7 +58295,8 @@ var NOTICE_POLICY = {
   roles: { quiet: true },
   budget: { quiet: false },
   "all-watch": { quiet: true },
-  "handoff-unavailable": { quiet: false }
+  "handoff-unavailable": { quiet: false },
+  "chat-migrated": { quiet: false }
 };
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
@@ -57905,10 +58442,10 @@ ${shorten(request.ask.text)}`
     }
     return true;
   }
-  async #edit(chatId2, messageId, text8) {
+  async #edit(chatId3, messageId, text8) {
     try {
       await this.#deps.telegram.callApi("editMessageText", {
-        chat_id: chatId2,
+        chat_id: chatId3,
         message_id: messageId,
         text: text8,
         reply_markup: { inline_keyboard: [] }
@@ -57946,8 +58483,8 @@ var OwnerTopic = class {
     this.#load = load;
   }
   /** Notes a message the owner sent in their private chat with the bot. */
-  seen(chatId2, fromId, threadId) {
-    if (chatId2 === this.#ownerId && fromId === this.#ownerId) {
+  seen(chatId3, fromId, threadId) {
+    if (chatId3 === this.#ownerId && fromId === this.#ownerId) {
       this.#thread = threadId;
     }
   }
@@ -57969,8 +58506,8 @@ var OwnerTopic = class {
     }
   }
   /** The thread a message to `chatId` goes to: the one given, else the owner's. */
-  resolve(chatId2, threadId) {
-    return threadId !== void 0 || chatId2 !== this.#ownerId ? threadId : this.current();
+  resolve(chatId3, threadId) {
+    return threadId !== void 0 || chatId3 !== this.#ownerId ? threadId : this.current();
   }
 };
 
@@ -57990,18 +58527,18 @@ var PeerGuard = class {
     this.#now = now;
   }
   /** A person (not a bot) wrote in the chat: the chain starts over. */
-  human(chatId2) {
-    const state = this.#chats.get(chatId2);
+  human(chatId3) {
+    const state = this.#chats.get(chatId3);
     if (state !== void 0) {
       state.chain = 0;
       state.holding = false;
     }
   }
   /** Whether a peer message that would be delivered in this chat may go; counts it if so. */
-  admit(chatId2) {
+  admit(chatId3) {
     const now = this.#now();
-    const state = this.#chats.get(chatId2) ?? { recent: [], chain: 0, holding: false };
-    this.#chats.set(chatId2, state);
+    const state = this.#chats.get(chatId3) ?? { recent: [], chain: 0, holding: false };
+    this.#chats.set(chatId3, state);
     state.recent = state.recent.filter((at) => now - at < MINUTE_MS4);
     const verdict = state.chain >= this.#limits.maxChain ? "peer-loop" : state.recent.length >= this.#limits.ratePerMinute ? "peer-rate-limited" : "deliver";
     if (verdict === "deliver") {
@@ -58416,11 +58953,11 @@ var PollManager = class {
     return this.#deps.now?.() ?? Date.now();
   }
   /** Sends a poll, as a reply to `replyTo` when given. */
-  async create(spec, chatId2, replyTo) {
+  async create(spec, chatId3, replyTo) {
     const now = this.#now();
     const closesAt = spec.closeAfterMs === void 0 ? void 0 : now + spec.closeAfterMs;
     const args = {
-      chat_id: chatId2,
+      chat_id: chatId3,
       question: spec.question,
       options: spec.options.map((text8) => ({ text: text8 })),
       is_anonymous: spec.anonymous ?? false,
@@ -58449,7 +58986,7 @@ var PollManager = class {
     const { messageId, poll, replyFallback } = await this.#deps.telegram.sendPoll(args);
     this.#deps.store.insert({
       id: poll.id,
-      chatId: chatId2,
+      chatId: chatId3,
       threadId: spec.threadId,
       messageId,
       question: poll.question,
@@ -58747,7 +59284,7 @@ var ANSWER_CANCEL = "Cancelled: the session won't see it.";
 var ANSWER_SEND_NOW = "Interrupting the session's turn to deliver it.";
 var ANSWER_SENDING = "Already on its way.";
 var ANSWER_NO_SESSION = "The session holding it is not connected now.";
-var keyOf = /* @__PURE__ */ __name((chatId2, messageId) => `${chatId2}:${messageId}`, "keyOf");
+var keyOf = /* @__PURE__ */ __name((chatId3, messageId) => `${chatId3}:${messageId}`, "keyOf");
 async function chooseMark(allowed, describe3) {
   if (allowed === void 0) {
     return FALLBACK_MARK;
@@ -58781,8 +59318,8 @@ var QueueMarks = class {
     return this.#entries.size;
   }
   /** Whether the message is queued, and by whom. */
-  holderOf(chatId2, messageId) {
-    return this.#entries.get(keyOf(chatId2, messageId))?.holder;
+  holderOf(chatId3, messageId) {
+    return this.#entries.get(keyOf(chatId3, messageId))?.holder;
   }
   /**
    * The session `holder` holds these messages: each is marked and gets its
@@ -58890,9 +59427,9 @@ var QueueMarks = class {
     if (match === null) {
       return false;
     }
-    const chatId2 = Number(match[2]);
+    const chatId3 = Number(match[2]);
     const messageId = Number(match[3]);
-    const key = keyOf(chatId2, messageId);
+    const key = keyOf(chatId3, messageId);
     const entry = this.#entries.get(key);
     if (entry === void 0) {
       const done = this.#done.get(key);
@@ -58912,7 +59449,7 @@ var QueueMarks = class {
       await press.answer(ANSWER_CANCEL);
       if (entry.mark !== void 0) {
         try {
-          await this.#deps.react(chatId2, messageId, void 0);
+          await this.#deps.react(chatId3, messageId, void 0);
         } catch (error2) {
           this.#deps.log(
             `clearing the queued mark on message ${messageId} failed: ${error2.message}`
@@ -58961,22 +59498,22 @@ var QueueMarks = class {
     }
   }
   /** The chat's mark, from its limits as last read (read again once they are old). */
-  async #markFor(chatId2) {
-    const known2 = this.#limits.get(chatId2);
+  async #markFor(chatId3) {
+    const known2 = this.#limits.get(chatId3);
     if (known2 !== void 0 && this.#deps.now() - known2.at < CHAT_LIMITS_TTL_MS) {
       return known2.mark;
     }
     let mark3;
     try {
       mark3 = await chooseMark(
-        await this.#deps.chatReactions(chatId2),
+        await this.#deps.chatReactions(chatId3),
         (ids) => this.#deps.describeCustomEmoji(ids)
       );
     } catch (error2) {
-      this.#deps.log(`reading chat ${chatId2}'s reactions failed: ${error2.message}`);
+      this.#deps.log(`reading chat ${chatId3}'s reactions failed: ${error2.message}`);
       mark3 = FALLBACK_MARK;
     }
-    this.#limits.set(chatId2, { mark: mark3, at: this.#deps.now() });
+    this.#limits.set(chatId3, { mark: mark3, at: this.#deps.now() });
     return mark3;
   }
   /**
@@ -59530,14 +60067,14 @@ var AllWatchStore = class {
     const rows = this.#db.prepare("SELECT chat_id, watched FROM all_watches ORDER BY updated_at, chat_id").all();
     return rows.map((row) => ({ chatId: row.chat_id, watched: row.watched === 1 }));
   }
-  set(chatId2, watched) {
+  set(chatId3, watched) {
     this.#db.prepare(
       `INSERT INTO all_watches (chat_id, watched, updated_at) VALUES (?, ?, ?)
          ON CONFLICT (chat_id) DO UPDATE SET watched = excluded.watched, updated_at = excluded.updated_at`
-    ).run(chatId2, watched ? 1 : 0, this.#now());
+    ).run(chatId3, watched ? 1 : 0, this.#now());
   }
-  delete(chatId2) {
-    this.#db.prepare("DELETE FROM all_watches WHERE chat_id = ?").run(chatId2);
+  delete(chatId3) {
+    this.#db.prepare("DELETE FROM all_watches WHERE chat_id = ?").run(chatId3);
   }
 };
 var MemoryAllWatches = class {
@@ -59546,14 +60083,14 @@ var MemoryAllWatches = class {
   }
   #changes = /* @__PURE__ */ new Map();
   list() {
-    return [...this.#changes].map(([chatId2, watched]) => ({ chatId: chatId2, watched }));
+    return [...this.#changes].map(([chatId3, watched]) => ({ chatId: chatId3, watched }));
   }
-  set(chatId2, watched) {
-    this.#changes.delete(chatId2);
-    this.#changes.set(chatId2, watched);
+  set(chatId3, watched) {
+    this.#changes.delete(chatId3);
+    this.#changes.set(chatId3, watched);
   }
-  delete(chatId2) {
-    this.#changes.delete(chatId2);
+  delete(chatId3) {
+    this.#changes.delete(chatId3);
   }
 };
 var AllWatch = class {
@@ -59588,30 +60125,30 @@ var AllWatch = class {
     }
   }
   /** Whether the owner's `@all` fans out in this group. */
-  watches(chatId2) {
-    const change = this.#keeper.list().find((entry) => entry.chatId === chatId2);
-    return change !== void 0 ? change.watched : this.#config.has(chatId2);
+  watches(chatId3) {
+    const change = this.#keeper.list().find((entry) => entry.chatId === chatId3);
+    return change !== void 0 ? change.watched : this.#config.has(chatId3);
   }
   /** Turns the group watch on or off in a group: kept only where it differs from the config. */
-  set(chatId2, watched) {
-    if (this.#config.has(chatId2) === watched) {
-      this.#keeper.delete(chatId2);
+  set(chatId3, watched) {
+    if (this.#config.has(chatId3) === watched) {
+      this.#keeper.delete(chatId3);
     } else {
-      this.#keeper.set(chatId2, watched);
+      this.#keeper.set(chatId3, watched);
     }
   }
   /** The groups watched (config first, then the owner's), and the configured ones turned off. */
   report(title2 = () => void 0) {
     const changes = new Map(this.#keeper.list().map((entry2) => [entry2.chatId, entry2.watched]));
-    const entry = /* @__PURE__ */ __name((chatId2, source) => {
-      const name = title2(chatId2);
-      return { chatId: chatId2, source, ...name !== void 0 && { title: name } };
+    const entry = /* @__PURE__ */ __name((chatId3, source) => {
+      const name = title2(chatId3);
+      return { chatId: chatId3, source, ...name !== void 0 && { title: name } };
     }, "entry");
     const watched = [
-      ...[...this.#config].filter((chatId2) => changes.get(chatId2) !== false).map((chatId2) => entry(chatId2, "config")),
-      ...[...changes].filter(([chatId2, on]) => on && !this.#config.has(chatId2)).map(([chatId2]) => entry(chatId2, "tool"))
+      ...[...this.#config].filter((chatId3) => changes.get(chatId3) !== false).map((chatId3) => entry(chatId3, "config")),
+      ...[...changes].filter(([chatId3, on]) => on && !this.#config.has(chatId3)).map(([chatId3]) => entry(chatId3, "tool"))
     ];
-    const off = [...this.#config].filter((chatId2) => changes.get(chatId2) === false).map((chatId2) => entry(chatId2, "config"));
+    const off = [...this.#config].filter((chatId3) => changes.get(chatId3) === false).map((chatId3) => entry(chatId3, "config"));
     return { watched, off };
   }
 };
@@ -61673,16 +62210,16 @@ function defaultChat(context) {
   return context.creator !== void 0 && !context.creatorConnected ? context.ownerId : context.creator;
 }
 __name(defaultChat, "defaultChat");
-function postable(chatId2, context) {
-  return chatsOf(context).has(chatId2) || context.ownerTerminal && chatId2 === context.ownerId;
+function postable(chatId3, context) {
+  return chatsOf(context).has(chatId3) || context.ownerTerminal && chatId3 === context.ownerId;
 }
 __name(postable, "postable");
-function readable(chatId2, context) {
-  return chatsOf(context).has(chatId2);
+function readable(chatId3, context) {
+  return chatsOf(context).has(chatId3);
 }
 __name(readable, "readable");
-function outside(chatId2, context) {
-  return `chat ${chatId2} is outside sandbox ${context.profile.name}: only its chats (${[
+function outside(chatId3, context) {
+  return `chat ${chatId3} is outside sandbox ${context.profile.name}: only its chats (${[
     ...chatsOf(context)
   ].join(", ")})`;
 }
@@ -61690,15 +62227,15 @@ __name(outside, "outside");
 var NAME_A_CHAT = "name the chat (chat_id): a sandbox session has no default chat";
 function inChat(kind) {
   return (request, context) => {
-    const chatId2 = request.chatId ?? defaultChat(context);
-    if (chatId2 === void 0) {
+    const chatId3 = request.chatId ?? defaultChat(context);
+    if (chatId3 === void 0) {
       return no(NAME_A_CHAT);
     }
-    const fits = kind === "post" ? postable(chatId2, context) : readable(chatId2, context);
+    const fits = kind === "post" ? postable(chatId3, context) : readable(chatId3, context);
     if (!fits) {
-      return no(outside(chatId2, context));
+      return no(outside(chatId3, context));
     }
-    return { ok: true, request: { ...request, chatId: chatId2 } };
+    return { ok: true, request: { ...request, chatId: chatId3 } };
   };
 }
 __name(inChat, "inChat");
@@ -61840,24 +62377,24 @@ var RULES = {
     if (context.creator === void 0) {
       return no("a sandbox session with no creator asks no one to share users");
     }
-    const chatId2 = request.chatId ?? context.creator;
-    if (chatId2 !== context.creator) {
+    const chatId3 = request.chatId ?? context.creator;
+    if (chatId3 !== context.creator) {
       return no("a sandbox session asks for users only in its creator's DM");
     }
     if (!context.creatorConnected) {
       return no("its creator has not opened their private chat with the bot yet");
     }
-    return { ok: true, request: { ...request, chatId: chatId2 } };
+    return { ok: true, request: { ...request, chatId: chatId3 } };
   }, "request-users"),
   "poll-create": /* @__PURE__ */ __name((request, context) => {
-    const chatId2 = request.poll.chatId ?? defaultChat(context);
-    if (chatId2 === void 0) {
+    const chatId3 = request.poll.chatId ?? defaultChat(context);
+    if (chatId3 === void 0) {
       return no(NAME_A_CHAT);
     }
-    if (!readable(chatId2, context)) {
-      return no(outside(chatId2, context));
+    if (!readable(chatId3, context)) {
+      return no(outside(chatId3, context));
     }
-    return { ok: true, request: { ...request, poll: { ...request.poll, chatId: chatId2 } } };
+    return { ok: true, request: { ...request, poll: { ...request.poll, chatId: chatId3 } } };
   }, "poll-create"),
   "poll-close": /* @__PURE__ */ __name((request, context) => context.madePoll(request.pollId) ? { ok: true, request } : no("a sandbox session closes only its own polls"), "poll-close"),
   "poll-results": /* @__PURE__ */ __name((request, context) => context.madePoll(request.pollId) ? { ok: true, request } : no("a sandbox session reads only its own polls"), "poll-results"),
@@ -61870,9 +62407,9 @@ var RULES = {
     if (to === void 0 || from === void 0) {
       return no(NAME_A_CHAT);
     }
-    for (const chatId2 of [to, from]) {
-      if (!readable(chatId2, context)) {
-        return no(outside(chatId2, context));
+    for (const chatId3 of [to, from]) {
+      if (!readable(chatId3, context)) {
+        return no(outside(chatId3, context));
       }
     }
     return { ok: true, request: { ...request, chatId: to, fromChatId: from } };
@@ -61909,14 +62446,14 @@ function sandboxTimerDo(action, context) {
   if (action.kind === "close-poll") {
     return context.madePoll(action.pollId) ? { ok: true, do: action } : { ok: false, reason: "a sandbox session closes only its own polls" };
   }
-  const chatId2 = action.chatId ?? defaultChat(context);
-  if (chatId2 === void 0) {
+  const chatId3 = action.chatId ?? defaultChat(context);
+  if (chatId3 === void 0) {
     return { ok: false, reason: NAME_A_CHAT };
   }
-  if (!postable(chatId2, context)) {
-    return { ok: false, reason: outside(chatId2, context) };
+  if (!postable(chatId3, context)) {
+    return { ok: false, reason: outside(chatId3, context) };
   }
-  return { ok: true, do: { ...action, chatId: chatId2 } };
+  return { ok: true, do: { ...action, chatId: chatId3 } };
 }
 __name(sandboxTimerDo, "sandboxTimerDo");
 function githubToken(request, context) {
@@ -61969,10 +62506,10 @@ __name(apps, "apps");
 function sandboxAppAccess(context) {
   const chats = [...chatsOf(context)];
   return {
-    users: chats.filter((chatId2) => chatId2 > 0),
+    users: chats.filter((chatId3) => chatId3 > 0),
     dm: false,
     group: false,
-    chats: chats.filter((chatId2) => chatId2 < 0)
+    chats: chats.filter((chatId3) => chatId3 < 0)
   };
 }
 __name(sandboxAppAccess, "sandboxAppAccess");
@@ -62654,18 +63191,18 @@ var UnansweredPeers = class {
 };
 
 // src/switchboard/usage-triggers.ts
-function messageKey(chatId2, messageId) {
-  return `${chatId2}:${messageId}`;
+function messageKey(chatId3, messageId) {
+  return `${chatId3}:${messageId}`;
 }
 __name(messageKey, "messageKey");
 function cut(id) {
   return id.length > MAX_TRIGGER_ID ? id.slice(0, MAX_TRIGGER_ID) : id;
 }
 __name(cut, "cut");
-function place(chatId2, threadId) {
+function place(chatId3, threadId) {
   return {
-    ...typeof chatId2 === "number" && Number.isSafeInteger(chatId2) && { chatId: chatId2 },
-    ...typeof chatId2 === "number" && typeof threadId === "number" && Number.isSafeInteger(threadId) && { threadId }
+    ...typeof chatId3 === "number" && Number.isSafeInteger(chatId3) && { chatId: chatId3 },
+    ...typeof chatId3 === "number" && typeof threadId === "number" && Number.isSafeInteger(threadId) && { threadId }
   };
 }
 __name(place, "place");
@@ -63056,17 +63593,17 @@ function appKey(appId) {
   return `app:${appId}`;
 }
 __name(appKey, "appKey");
-function usersRequestKey(chatId2, requestId) {
-  return `users:${chatId2}:${requestId}`;
+function usersRequestKey(chatId3, requestId) {
+  return `users:${chatId3}:${requestId}`;
 }
 __name(usersRequestKey, "usersRequestKey");
-function messageLink(chatId2, messageId) {
-  const id = String(-chatId2);
-  return messageId !== void 0 && chatId2 < 0 && id.startsWith("100") && id.length > 3 ? `https://t.me/c/${id.slice(3)}/${messageId}` : void 0;
+function messageLink(chatId3, messageId) {
+  const id = String(-chatId3);
+  return messageId !== void 0 && chatId3 < 0 && id.startsWith("100") && id.length > 3 ? `https://t.me/c/${id.slice(3)}/${messageId}` : void 0;
 }
 __name(messageLink, "messageLink");
-function createdKey(chatId2, messageId) {
-  return `${chatId2}:${messageId}`;
+function createdKey(chatId3, messageId) {
+  return `${chatId3}:${messageId}`;
 }
 __name(createdKey, "createdKey");
 var TOPIC_STATUS_MARKS = {
@@ -63974,8 +64511,8 @@ var SwitchboardServer = class {
     return false;
   }
   /** Whether the owner's `@all` fans out in this group (the group watch; off unless set). */
-  watchesAll(chatId2) {
-    return chatId2 < 0 && this.#allWatch.watches(chatId2);
+  watchesAll(chatId3) {
+    return chatId3 < 0 && this.#allWatch.watches(chatId3);
   }
   /**
    * The group watch, each watched group marked when the bot can't read its
@@ -64252,10 +64789,10 @@ var SwitchboardServer = class {
     this.#roleQueue.set(sessionId, queue);
   }
   /** A session answered in a chat: what it got there as the front desk is answered. */
-  #answeredIn(sessionId, chatId2) {
+  #answeredIn(sessionId, chatId3) {
     const handoffable = this.#handoffable.get(sessionId);
     for (const [key, record3] of handoffable ?? []) {
-      if (record3.message.chat.id === chatId2) {
+      if (record3.message.chat.id === chatId3) {
         handoffable?.delete(key);
       }
     }
@@ -64263,7 +64800,7 @@ var SwitchboardServer = class {
     if (queue === void 0) {
       return;
     }
-    const left = queue.filter((queued) => queued.message.chat.id !== chatId2);
+    const left = queue.filter((queued) => queued.message.chat.id !== chatId3);
     if (left.length === 0) {
       this.#roleQueue.delete(sessionId);
     } else {
@@ -66123,18 +66660,18 @@ var SwitchboardServer = class {
    * `reply` for a post that answers a message: a fan-out answer, or one
    * where the session was handed a message since it last posted there.
    */
-  #attributionFor(sessionId, chatId2, threadId, post) {
-    const answered = this.#takeDelivered(sessionId, chatId2, threadId);
+  #attributionFor(sessionId, chatId3, threadId, post) {
+    const answered = this.#takeDelivered(sessionId, chatId3, threadId);
     if (post.ephemeral) {
       return void 0;
     }
-    if (chatId2 === this.#options.ownerChatId) {
+    if (chatId3 === this.#options.ownerChatId) {
       const identity = this.#identities.get(sessionId)?.id;
       const own = identity === void 0 ? void 0 : this.#options.sessionTopics?.known(identity);
       if (own === void 0 || threadId === own) {
         return void 0;
       }
-    } else if (!(chatId2 < 0 && post.answersFanOut)) {
+    } else if (!(chatId3 < 0 && post.answersFanOut)) {
       return void 0;
     }
     return attributionLine(
@@ -66292,8 +66829,8 @@ var SwitchboardServer = class {
     return treated.treatment === "instructions" ? { ...rest, treatment: "instructions", trust: treated.trust } : { ...rest, treatment: "data" };
   }
   /** Notes which session a message was handed to (see #handedTo). */
-  #noteHanded(chatId2, messageId, sessionId) {
-    const key = `${chatId2}:${messageId}`;
+  #noteHanded(chatId3, messageId, sessionId) {
+    const key = `${chatId3}:${messageId}`;
     this.#handedTo.delete(key);
     this.#handedTo.set(key, sessionId);
     while (this.#handedTo.size > MAX_HANDED_MESSAGES) {
@@ -66305,8 +66842,8 @@ var SwitchboardServer = class {
     }
   }
   /** The session a message was handed to, while it is remembered. */
-  handedTo(chatId2, messageId) {
-    return this.#handedTo.get(`${chatId2}:${messageId}`);
+  handedTo(chatId3, messageId) {
+    return this.#handedTo.get(`${chatId3}:${messageId}`);
   }
   /**
    * Tells the session holding a queued message of a press on its buttons
@@ -66404,16 +66941,16 @@ var SwitchboardServer = class {
    * conversation went on after it), or none. An error when `latest` has
    * nothing to reply to.
    */
-  #replyFor(sessionId, chatId2, threadId, choice) {
+  #replyFor(sessionId, chatId3, threadId, choice) {
     if (choice === "none") {
       return {};
     }
     if (typeof choice === "number") {
       return { replyTo: choice };
     }
-    const latest = this.#latestDelivered.get(sessionId)?.get(placeKey(chatId2, threadId));
+    const latest = this.#latestDelivered.get(sessionId)?.get(placeKey(chatId3, threadId));
     if (choice === "latest") {
-      const where = `chat ${chatId2}${threadId === void 0 ? "" : ` (thread ${threadId})`}`;
+      const where = `chat ${chatId3}${threadId === void 0 ? "" : ` (thread ${threadId})`}`;
       if (latest === void 0) {
         return {
           error: `no message was handed to this session in ${where}: give reply_to a message id, or leave it out`
@@ -66429,14 +66966,14 @@ var SwitchboardServer = class {
     if (latest === void 0 || latest.messageId === void 0 || latest.posted || Date.now() - latest.at > REPLY_WINDOW_MS) {
       return {};
     }
-    if (chatId2 > 0 && this.#options.newerMessage?.(chatId2, threadId, latest.messageId) !== true) {
+    if (chatId3 > 0 && this.#options.newerMessage?.(chatId3, threadId, latest.messageId) !== true) {
       return {};
     }
     return { replyTo: latest.messageId };
   }
   /** Notes a public post of a session's in a place: the default reply there is used up. */
-  #notePosted(sessionId, chatId2, threadId) {
-    const latest = this.#latestDelivered.get(sessionId)?.get(placeKey(chatId2, threadId));
+  #notePosted(sessionId, chatId3, threadId) {
+    const latest = this.#latestDelivered.get(sessionId)?.get(placeKey(chatId3, threadId));
     if (latest !== void 0) {
       latest.posted = true;
     }
@@ -66480,18 +67017,18 @@ var SwitchboardServer = class {
    * `unavailable:` entry takes the message instead: its answer is sent and
    * the owner warned, as set, and it goes nowhere.
    */
-  async #handOffMessage(sessionId, chatId2, messageId, role, holder) {
+  async #handOffMessage(sessionId, chatId3, messageId, role, holder) {
     const allowed = this.#options.botSettings?.().delegate?.triage?.handoff ?? [];
     const entry = allowed.find((candidate) => candidate.role === role);
     if (entry === void 0) {
       return `${role} is not a role the bot's delegation.triage.handoff names`;
     }
     const kept = this.#handoffable.get(sessionId);
-    const key = createdKey(chatId2, messageId);
+    const key = createdKey(chatId3, messageId);
     const record3 = kept?.get(key);
     if (record3 === void 0 || Date.now() - record3.at > HANDOFF_WINDOW_MS) {
       kept?.delete(key);
-      return `message ${messageId} in chat ${chatId2} was not routed to this session, or it was answered already`;
+      return `message ${messageId} in chat ${chatId3} was not routed to this session, or it was answered already`;
     }
     const from = this.#sessionName(sessionId, this.#attachments.bySession(sessionId));
     if (this.#heldBy(sessionId).includes(role)) {
@@ -66505,7 +67042,7 @@ var SwitchboardServer = class {
         this.#roleQueue.set(
           sessionId,
           queue.filter(
-            (queued) => queued.message.chat.id !== chatId2 || queued.message.messageId !== messageId
+            (queued) => queued.message.chat.id !== chatId3 || queued.message.messageId !== messageId
           )
         );
       }
@@ -66520,7 +67057,7 @@ var SwitchboardServer = class {
       taken();
       const outcome = await this.#handOffUnavailable(message, role, from, why, entry.unavailable);
       this.#log(
-        `a hand-off from ${from} to ${role} found no available holder (${why}); message ${messageId} in chat ${chatId2} went nowhere${outcome.answered ? ", answered" : ""}${outcome.ownerWarned ? ", the owner warned" : ""}`
+        `a hand-off from ${from} to ${role} found no available holder (${why}); message ${messageId} in chat ${chatId3} went nowhere${outcome.answered ? ", answered" : ""}${outcome.ownerWarned ? ", the owner warned" : ""}`
       );
       if (outcome.triageAnswers === true) {
         const pendingKey = `${sessionId}:${key}`;
@@ -66580,7 +67117,7 @@ var SwitchboardServer = class {
     const to = [decision.session, ...also].map(
       (session) => this.#sessionName(session.sessionId, session)
     );
-    this.#log(`${from} handed message ${messageId} in chat ${chatId2} to ${role}: ${to.join(", ")}`);
+    this.#log(`${from} handed message ${messageId} in chat ${chatId3} to ${role}: ${to.join(", ")}`);
     return { role, to };
   }
   /**
@@ -66682,8 +67219,8 @@ var SwitchboardServer = class {
     });
     this.#queueForRole(front.sessionId, moved);
   }
-  #takeDelivered(sessionId, chatId2, threadId) {
-    return this.#deliveredTo.get(sessionId)?.delete(placeKey(chatId2, threadId)) ?? false;
+  #takeDelivered(sessionId, chatId3, threadId) {
+    return this.#deliveredTo.get(sessionId)?.delete(placeKey(chatId3, threadId)) ?? false;
   }
   /** The session whose runner a connection is, if it is one. */
   #runnerSession(connection) {
@@ -66695,12 +67232,12 @@ var SwitchboardServer = class {
     return void 0;
   }
   /** Remembers the attribution of sent posts, so an edit keeps it. */
-  #noteAttributed(chatId2, messageIds, attribution) {
+  #noteAttributed(chatId3, messageIds, attribution) {
     if (attribution === void 0) {
       return;
     }
     for (const messageId of messageIds) {
-      this.#attributed.set(createdKey(chatId2, messageId), attribution);
+      this.#attributed.set(createdKey(chatId3, messageId), attribution);
     }
     while (this.#attributed.size > MAX_ATTRIBUTED) {
       const oldest = this.#attributed.keys().next().value;
@@ -66710,12 +67247,12 @@ var SwitchboardServer = class {
       this.#attributed.delete(oldest);
     }
   }
-  #ownThread(sessionId, chatId2, request) {
+  #ownThread(sessionId, chatId3, request) {
     if (request.threadId !== void 0 || request.toUserId !== void 0) {
       return request.threadId;
     }
     const identity = this.#identities.get(sessionId)?.id;
-    if (chatId2 !== this.#options.ownerChatId || identity === void 0) {
+    if (chatId3 !== this.#options.ownerChatId || identity === void 0) {
       return void 0;
     }
     return this.#options.sessionTopics?.known(identity);
@@ -66787,8 +67324,8 @@ var SwitchboardServer = class {
    * the runner that sent it hears of it. Anyone else's chat, or a draft no
    * runner sent, is ignored. Returns whether a runner was told.
    */
-  draftStopped(chatId2, draftId) {
-    if (chatId2 !== this.#options.ownerChatId) {
+  draftStopped(chatId3, draftId) {
+    if (chatId3 !== this.#options.ownerChatId) {
       return false;
     }
     const connection = this.#runnerDrafts.get(draftId);
@@ -66825,9 +67362,9 @@ var SwitchboardServer = class {
   usersShared(event) {
     this.notifyAttached(event);
   }
-  #noteRunnerButtons(chatId2, messageIds, connection) {
+  #noteRunnerButtons(chatId3, messageIds, connection) {
     for (const messageId of messageIds) {
-      const key = `${chatId2}:${messageId}`;
+      const key = `${chatId3}:${messageId}`;
       this.#runnerButtons.delete(key);
       this.#runnerButtons.set(key, connection);
     }
@@ -67071,6 +67608,10 @@ var SwitchboardServer = class {
   get attachedLabel() {
     return this.#attachments.attached?.label;
   }
+  /** Session id of the front desk (where events with no route go), if any is attached. */
+  get attachedSessionId() {
+    return this.#attachments.attached?.sessionId;
+  }
   /**
    * The owner's `/frontdesk` in a session's own topic (#225, step 5): makes
    * the session attached under that identity the front desk. Nothing changes
@@ -67259,8 +67800,8 @@ var SwitchboardServer = class {
    * The session a watched topic's messages go to (#225, rule 4): the one that
    * watches it, unless the config does (then the front desk).
    */
-  #topicWatchOwner(chatId2, threadId) {
-    const key = topicKey(chatId2, threadId);
+  #topicWatchOwner(chatId3, threadId) {
+    const key = topicKey(chatId3, threadId);
     if ((this.#options.topicWatches ?? []).some((w) => topicKey(w.chatId, w.threadId) === key)) {
       return void 0;
     }
@@ -67270,8 +67811,8 @@ var SwitchboardServer = class {
    * Ends every session's watch on a topic (it was closed) and tells each
    * attached session that had one; returns whether any was told.
    */
-  endSessionTopicWatch(chatId2, threadId, event) {
-    const key = topicKey(chatId2, threadId);
+  endSessionTopicWatch(chatId3, threadId, event) {
+    const key = topicKey(chatId3, threadId);
     const told = [];
     for (const [sessionId, watches] of this.#topicWatches) {
       const kept = watches.filter((watch) => topicKey(watch.chatId, watch.threadId) !== key);
@@ -68166,7 +68707,7 @@ var SwitchboardServer = class {
     if (chats === void 0) {
       return contacts;
     }
-    const groups = [...chats].filter((chatId2) => chatId2 < 0);
+    const groups = [...chats].filter((chatId3) => chatId3 < 0);
     const seen = this.#options.sendersIn?.(groups) ?? /* @__PURE__ */ new Set();
     return {
       users: contacts.users.filter((user) => chats.has(user.id) || seen.has(user.id)),
@@ -68596,11 +69137,11 @@ var SwitchboardServer = class {
       ...(profile.models?.allow ?? []).map((pattern) => `allow ${pattern}`),
       ...(profile.models?.deny ?? []).map((pattern) => `deny ${pattern}`)
     ].join(", ");
-    const tell = /* @__PURE__ */ __name(async (chatId2, text8) => {
+    const tell = /* @__PURE__ */ __name(async (chatId3, text8) => {
       try {
-        await this.#options.messenger.send(chatId2, text8, void 0, "switchboard");
+        await this.#options.messenger.send(chatId3, text8, void 0, "switchboard");
       } catch (error2) {
-        this.#log(`telling ${chatId2} of a refused model failed: ${error2.message}`);
+        this.#log(`telling ${chatId3} of a refused model failed: ${error2.message}`);
       }
     }, "tell");
     if (creator !== void 0 && this.#creatorConnected(profile, creator.id)) {
@@ -69054,7 +69595,7 @@ var SwitchboardServer = class {
           owner: ownerLevel,
           ...sandbox && { sandbox: true },
           ...this.settingsRights(sessionId) && { settings: true },
-          maySendTo: /* @__PURE__ */ __name((chatId2) => this.#options.canSendTo(chatId2), "maySendTo")
+          maySendTo: /* @__PURE__ */ __name((chatId3) => this.#options.canSendTo(chatId3), "maySendTo")
         };
         const extensionAnswer = hosted === void 0 ? { text: "this bot has no extensions", error: true } : request.type === "extension-call" ? await hosted.call(request.tool, request.input, caller) : { text: await hosted.command(request.extension, request.line, caller) };
         this.#write(connection, { type: "response", id, ok: true, extensionAnswer });
@@ -70114,8 +70655,8 @@ var SwitchboardServer = class {
         }
         try {
           if (request.type === "poll-create") {
-            const chatId2 = request.poll.chatId ?? this.#options.ownerChatId;
-            if (!this.#options.canSendTo(chatId2)) {
+            const chatId3 = request.poll.chatId ?? this.#options.ownerChatId;
+            if (!this.#options.canSendTo(chatId3)) {
               this.#respond(
                 connection,
                 id,
@@ -70124,19 +70665,19 @@ var SwitchboardServer = class {
               );
               return;
             }
-            const reply = this.#replyFor(sessionId, chatId2, request.poll.threadId, request.reply);
+            const reply = this.#replyFor(sessionId, chatId3, request.poll.threadId, request.reply);
             if ("error" in reply) {
               this.#respond(connection, id, "poll-failed", reply.error);
               return;
             }
-            const poll = await polls.create(request.poll, chatId2, reply.replyTo);
-            this.#notePosted(sessionId, chatId2, request.poll.threadId);
+            const poll = await polls.create(request.poll, chatId3, reply.replyTo);
+            this.#notePosted(sessionId, chatId3, request.poll.threadId);
             this.#noteCreated(sessionId, [
               `poll:${poll.id}`,
               createdKey(poll.chatId, poll.messageId)
             ]);
             if (request.notifyReactions === true) {
-              this.#options.reactions?.subscribe(chatId2, poll.messageId);
+              this.#options.reactions?.subscribe(chatId3, poll.messageId);
             }
             this.#write(connection, { type: "response", id, ok: true, poll });
           } else if (request.type === "poll-close") {
@@ -70169,8 +70710,8 @@ var SwitchboardServer = class {
           );
           return;
         }
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
-        if (!this.#options.canSendTo(chatId2)) {
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -70185,7 +70726,7 @@ var SwitchboardServer = class {
           return;
         }
         const lookup = {
-          chatId: chatId2,
+          chatId: chatId3,
           ...request.threadId !== void 0 && { threadId: request.threadId },
           range: request.range,
           ...request.unread === true && { unread: true },
@@ -70201,7 +70742,7 @@ var SwitchboardServer = class {
               type: "response",
               id,
               ok: true,
-              count: { chatId: chatId2, ...count3 }
+              count: { chatId: chatId3, ...count3 }
             });
           } else {
             const page2 = await history(lookup);
@@ -70209,7 +70750,7 @@ var SwitchboardServer = class {
               type: "response",
               id,
               ok: true,
-              history: { chatId: chatId2, ...page2 }
+              history: { chatId: chatId3, ...page2 }
             });
           }
         } catch (error2) {
@@ -70227,8 +70768,8 @@ var SwitchboardServer = class {
           );
           return;
         }
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
-        if (!this.#options.canSendTo(chatId2)) {
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -70244,13 +70785,13 @@ var SwitchboardServer = class {
         }
         try {
           const result = retention.keep({
-            chatId: chatId2,
+            chatId: chatId3,
             ...request.threadId !== void 0 && { threadId: request.threadId },
             range: request.range,
             ...request.ephemeralId !== void 0 && { ephemeralId: request.ephemeralId },
             until: request.until
           });
-          this.#write(connection, { type: "response", id, ok: true, kept: { chatId: chatId2, ...result } });
+          this.#write(connection, { type: "response", id, ok: true, kept: { chatId: chatId3, ...result } });
         } catch (error2) {
           this.#respond(connection, id, "retention-failed", error2);
         }
@@ -70266,7 +70807,7 @@ var SwitchboardServer = class {
           );
           return;
         }
-        const allowed = /* @__PURE__ */ __name((chatId2) => this.#options.canSendTo(chatId2), "allowed");
+        const allowed = /* @__PURE__ */ __name((chatId3) => this.#options.canSendTo(chatId3), "allowed");
         if (request.chatId !== void 0 && !allowed(request.chatId)) {
           this.#respond(
             connection,
@@ -70314,8 +70855,8 @@ var SwitchboardServer = class {
           );
           return;
         }
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
-        if (!this.#options.canSendTo(chatId2)) {
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -70330,7 +70871,7 @@ var SwitchboardServer = class {
           return;
         }
         try {
-          this.#write(connection, { type: "response", id, ok: true, topics: topics(chatId2) });
+          this.#write(connection, { type: "response", id, ok: true, topics: topics(chatId3) });
         } catch (error2) {
           this.#respond(connection, id, "history-failed", error2);
         }
@@ -70395,8 +70936,8 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
-        if (!this.#options.canSendTo(chatId2)) {
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -70416,7 +70957,7 @@ var SwitchboardServer = class {
           return;
         }
         try {
-          const transcript = await transcribe({ ...request, chatId: chatId2 });
+          const transcript = await transcribe({ ...request, chatId: chatId3 });
           this.#write(connection, { type: "response", id, ok: true, transcript });
         } catch (error2) {
           this.#respond(connection, id, "transcribe-failed", error2);
@@ -70457,8 +70998,8 @@ var SwitchboardServer = class {
           }
         }
         const toOrigin = fanOut !== void 0 && (request.chatId === void 0 || request.chatId === fanOut.chatId);
-        const chatId2 = toOrigin ? fanOut.chatId : request.chatId ?? this.#options.ownerChatId;
-        if (!this.#options.canSendTo(chatId2)) {
+        const chatId3 = toOrigin ? fanOut.chatId : request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -70477,7 +71018,7 @@ var SwitchboardServer = class {
             if (request.contents === true) {
               const kept = await media.download({
                 ...request,
-                chatId: chatId2,
+                chatId: chatId3,
                 dir: await this.#transfers.dir()
               });
               const transfer = await this.#transfers.downloaded(connection, kept.path);
@@ -70485,7 +71026,7 @@ var SwitchboardServer = class {
               this.#write(connection, { type: "response", id, ok: true, download: download2 });
               return;
             }
-            const download = await media.download({ ...request, chatId: chatId2 });
+            const download = await media.download({ ...request, chatId: chatId3 });
             this.#write(connection, { type: "response", id, ok: true, download });
           } catch (error2) {
             this.#respond(connection, id, "download-failed", error2);
@@ -70493,7 +71034,7 @@ var SwitchboardServer = class {
           return;
         }
         try {
-          this.#answeredIn(sessionId, chatId2);
+          this.#answeredIn(sessionId, chatId3);
           const collecting = toOrigin && request.toUserId === void 0 ? this.#collections.get(fanOut.id) : void 0;
           let collected;
           let replyTo;
@@ -70520,7 +71061,7 @@ var SwitchboardServer = class {
           } else if (toOrigin && request.toUserId === void 0) {
             replyTo = fanOut.messageId;
           }
-          const threadId = toOrigin ? request.threadId ?? fanOut.threadId : this.#ownThread(sessionId, chatId2, request);
+          const threadId = toOrigin ? request.threadId ?? fanOut.threadId : this.#ownThread(sessionId, chatId3, request);
           const files = request.files.map(
             (file) => file.upload === void 0 ? file : {
               path: this.#transfers.uploaded(connection, file.upload),
@@ -70528,14 +71069,14 @@ var SwitchboardServer = class {
             }
           );
           if (fanOut === void 0 && request.toUserId === void 0) {
-            const reply = this.#replyFor(sessionId, chatId2, threadId, request.reply);
+            const reply = this.#replyFor(sessionId, chatId3, threadId, request.reply);
             if ("error" in reply) {
               this.#respond(connection, id, "send-failed", reply.error);
               return;
             }
             replyTo = reply.replyTo;
           }
-          const attribution = this.#attributionFor(sessionId, chatId2, threadId, {
+          const attribution = this.#attributionFor(sessionId, chatId3, threadId, {
             answersFanOut: toOrigin,
             ephemeral: request.toUserId !== void 0
           });
@@ -70544,7 +71085,7 @@ var SwitchboardServer = class {
           const sent = await media.send({
             ...collecting === void 0 ? plain3 : rest,
             files,
-            chatId: chatId2,
+            chatId: chatId3,
             ...threadId !== void 0 && { threadId },
             ...replyTo !== void 0 && { replyTo },
             ...attribution !== void 0 && { attribution }
@@ -70552,19 +71093,19 @@ var SwitchboardServer = class {
           if (collected !== void 0) {
             sent.collected = collected;
           }
-          this.#noteAttributed(chatId2, sent.messageIds, attribution);
+          this.#noteAttributed(chatId3, sent.messageIds, attribution);
           if (sent.messageIds.length > 0) {
-            this.#notePosted(sessionId, chatId2, threadId);
+            this.#notePosted(sessionId, chatId3, threadId);
           }
           if (request.notifyReactions === true) {
             for (const messageId of sent.messageIds) {
-              this.#options.reactions?.subscribe(chatId2, messageId);
+              this.#options.reactions?.subscribe(chatId3, messageId);
             }
           }
           if (request.toUserId === void 0) {
             this.#noteCreated(
               sessionId,
-              sent.messageIds.map((messageId) => createdKey(chatId2, messageId))
+              sent.messageIds.map((messageId) => createdKey(chatId3, messageId))
             );
           }
           if (fanOut !== void 0) {
@@ -71004,8 +71545,8 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
-        if (!this.#options.canSendTo(chatId2)) {
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -71014,7 +71555,7 @@ var SwitchboardServer = class {
           );
           return;
         }
-        const presses = this.#options.buttonPresses?.(chatId2, request.messageId) ?? [];
+        const presses = this.#options.buttonPresses?.(chatId3, request.messageId) ?? [];
         this.#write(connection, { type: "response", id, ok: true, presses });
         return;
       }
@@ -71083,8 +71624,8 @@ var SwitchboardServer = class {
           );
           return;
         }
-        const chatId2 = toOrigin ? fanOut.chatId : request.chatId ?? this.#options.ownerChatId;
-        if (!this.#options.canSendTo(chatId2)) {
+        const chatId3 = toOrigin ? fanOut.chatId : request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -71093,12 +71634,12 @@ var SwitchboardServer = class {
           );
           return;
         }
-        this.#answeredIn(sessionId, chatId2);
-        const threadId = toOrigin ? request.threadId ?? fanOut.threadId : this.#ownThread(sessionId, chatId2, request);
+        this.#answeredIn(sessionId, chatId3);
+        const threadId = toOrigin ? request.threadId ?? fanOut.threadId : this.#ownThread(sessionId, chatId3, request);
         const fromRunner = this.#runners.get(sessionId)?.connection === connection;
         const reply = fanOut !== void 0 || request.toUserId !== void 0 ? {} : this.#replyFor(
           sessionId,
-          chatId2,
+          chatId3,
           threadId,
           request.reply ?? (fromRunner ? "none" : void 0)
         );
@@ -71111,7 +71652,7 @@ var SwitchboardServer = class {
         try {
           const messenger = this.#options.messenger;
           const replyTo = toOrigin && request.toUserId === void 0 ? fanOut.messageId : reply.replyTo;
-          attribution = this.#attributionFor(sessionId, chatId2, threadId, {
+          attribution = this.#attributionFor(sessionId, chatId3, threadId, {
             answersFanOut: toOrigin,
             ephemeral: request.toUserId !== void 0
           });
@@ -71124,7 +71665,7 @@ var SwitchboardServer = class {
           };
           if (messenger.sendStyled !== void 0) {
             sent = await messenger.sendStyled(
-              chatId2,
+              chatId3,
               request.text,
               threadId,
               {
@@ -71138,7 +71679,7 @@ var SwitchboardServer = class {
             );
           } else if (request.toUserId !== void 0 && messenger.sendEphemeral !== void 0) {
             sent = await messenger.sendEphemeral(
-              chatId2,
+              chatId3,
               request.text,
               threadId,
               { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral },
@@ -71148,7 +71689,7 @@ var SwitchboardServer = class {
           } else {
             sent = {
               messageIds: await messenger.send(
-                chatId2,
+                chatId3,
                 withAttributionPlain(request.text, attribution),
                 threadId,
                 "session",
@@ -71160,23 +71701,23 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "send-failed", error2);
           return;
         }
-        this.#noteAttributed(chatId2, sent.messageIds, attribution);
+        this.#noteAttributed(chatId3, sent.messageIds, attribution);
         if (sent.messageIds.length > 0 && !fromRunner) {
-          this.#notePosted(sessionId, chatId2, threadId);
+          this.#notePosted(sessionId, chatId3, threadId);
         }
         if (request.notifyReactions === true) {
           for (const messageId of sent.messageIds) {
-            this.#options.reactions?.subscribe(chatId2, messageId);
+            this.#options.reactions?.subscribe(chatId3, messageId);
           }
         }
         if (request.toUserId === void 0) {
           this.#noteCreated(
             sessionId,
-            sent.messageIds.map((messageId) => createdKey(chatId2, messageId))
+            sent.messageIds.map((messageId) => createdKey(chatId3, messageId))
           );
         }
         if (request.buttons !== void 0 && request.toUserId === void 0 && this.#runners.get(sessionId)?.connection === connection) {
-          this.#noteRunnerButtons(chatId2, sent.messageIds, connection);
+          this.#noteRunnerButtons(chatId3, sent.messageIds, connection);
         }
         if (fanOut !== void 0) {
           this.#claimAnswered(fanOut.id, sessionId);
@@ -71190,7 +71731,7 @@ var SwitchboardServer = class {
           return;
         }
         const fromChatId = request.fromChatId ?? this.#options.ownerChatId;
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
         if (!this.#options.canSendTo(fromChatId)) {
           this.#respond(
             connection,
@@ -71200,7 +71741,7 @@ var SwitchboardServer = class {
           );
           return;
         }
-        if (!this.#options.canSendTo(chatId2)) {
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -71219,7 +71760,7 @@ var SwitchboardServer = class {
           messageIds = await forward({
             fromChatId,
             messageIds: request.messageIds,
-            chatId: chatId2,
+            chatId: chatId3,
             threadId: request.threadId,
             copy: request.copy === true,
             protect: request.protect === true,
@@ -71231,7 +71772,7 @@ var SwitchboardServer = class {
         }
         this.#noteCreated(
           sessionId,
-          messageIds.map((messageId) => createdKey(chatId2, messageId))
+          messageIds.map((messageId) => createdKey(chatId3, messageId))
         );
         this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
         return;
@@ -71274,12 +71815,12 @@ var SwitchboardServer = class {
         if (byRunner && request.canStop === true) {
           this.#noteRunnerDraft(request.draftId, connection);
         }
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
-        if (chatId2 <= 0) {
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
+        if (chatId3 <= 0) {
           this.#respond(connection, id, "chat-not-allowed", "drafts work in private chats only");
           return;
         }
-        if (!this.#options.canSendTo(chatId2)) {
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -71290,7 +71831,7 @@ var SwitchboardServer = class {
         }
         try {
           await draft({
-            chatId: chatId2,
+            chatId: chatId3,
             threadId: request.threadId ?? (byRunner ? runner.threadId : void 0),
             draftId: request.draftId,
             text: request.text,
@@ -71310,8 +71851,8 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
-        if (!this.#options.canSendTo(chatId2)) {
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -71331,11 +71872,11 @@ var SwitchboardServer = class {
           return;
         }
         try {
-          const attribution = request.type === "edit" && request.messageId !== void 0 ? this.#attributed.get(createdKey(chatId2, request.messageId)) : void 0;
-          const outcome = request.type === "edit" ? await own.edit(chatId2, {
+          const attribution = request.type === "edit" && request.messageId !== void 0 ? this.#attributed.get(createdKey(chatId3, request.messageId)) : void 0;
+          const outcome = request.type === "edit" ? await own.edit(chatId3, {
             ...request,
             ...attribution !== void 0 && { attribution }
-          }) : await own.delete(chatId2, request);
+          }) : await own.delete(chatId3, request);
           this.#write(connection, { type: "response", id, ok: true, own: outcome });
         } catch (error2) {
           this.#respond(connection, id, "send-failed", error2);
@@ -71347,8 +71888,8 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
-        if (!this.#options.canSendTo(chatId2)) {
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -71362,12 +71903,12 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "send-failed", "this switchboard cannot show chat actions");
           return;
         }
-        const threadId = this.#ownThread(sessionId, chatId2, request);
+        const threadId = this.#ownThread(sessionId, chatId3, request);
         if (request.stop === true || request.action === void 0) {
-          chatActions.stop(chatId2, threadId);
+          chatActions.stop(chatId3, threadId);
         } else {
           chatActions.start(
-            chatId2,
+            chatId3,
             threadId,
             request.action,
             request.durationMs ?? CHAT_ACTION_DEFAULT_MS
@@ -71381,8 +71922,8 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
-        if (chatId2 <= 0) {
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
+        if (chatId3 <= 0) {
           this.#respond(
             connection,
             id,
@@ -71391,7 +71932,7 @@ var SwitchboardServer = class {
           );
           return;
         }
-        if (!this.#options.canSendTo(chatId2)) {
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -71408,13 +71949,13 @@ var SwitchboardServer = class {
         try {
           const asked = await requestUsers({
             sessionId,
-            chatId: chatId2,
-            threadId: this.#ownThread(sessionId, chatId2, request),
+            chatId: chatId3,
+            threadId: this.#ownThread(sessionId, chatId3, request),
             spec: request.request
           });
           this.#noteCreated(sessionId, [
-            usersRequestKey(chatId2, asked.requestId),
-            createdKey(chatId2, asked.messageId)
+            usersRequestKey(chatId3, asked.requestId),
+            createdKey(chatId3, asked.messageId)
           ]);
           this.#write(connection, { type: "response", id, ok: true, usersRequest: asked });
         } catch (error2) {
@@ -71429,8 +71970,8 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const chatId2 = request.chatId ?? this.#options.ownerChatId;
-        if (!this.#options.canSendTo(chatId2)) {
+        const chatId3 = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId3)) {
           this.#respond(
             connection,
             id,
@@ -71452,7 +71993,7 @@ var SwitchboardServer = class {
         if (request.type === "react") {
           try {
             await reactions.react(
-              chatId2,
+              chatId3,
               request.messageId,
               request.customEmojiId !== void 0 ? customReaction(request.customEmojiId) : request.emoji
             );
@@ -71461,12 +72002,12 @@ var SwitchboardServer = class {
             return;
           }
         } else if (request.type === "reactions-subscribe") {
-          reactions.subscribe(chatId2, request.messageId);
+          reactions.subscribe(chatId3, request.messageId);
           if (request.messageId !== void 0) {
-            this.#noteCreated(sessionId, [createdKey(chatId2, request.messageId)]);
+            this.#noteCreated(sessionId, [createdKey(chatId3, request.messageId)]);
           }
         } else {
-          reactions.unsubscribe(chatId2, request.messageId);
+          reactions.unsubscribe(chatId3, request.messageId);
         }
         this.#write(connection, { type: "response", id, ok: true });
         return;
@@ -72374,14 +72915,14 @@ var SwitchboardServer = class {
       }
       return poll.closedAt === void 0 ? action : `poll ${action.pollId} is closed already`;
     }
-    const chatId2 = action.chatId ?? this.#options.ownerChatId;
-    const problem = this.#timerChatProblem(action.kind, chatId2);
-    return problem ?? { ...action, chatId: chatId2 };
+    const chatId3 = action.chatId ?? this.#options.ownerChatId;
+    const problem = this.#timerChatProblem(action.kind, chatId3);
+    return problem ?? { ...action, chatId: chatId3 };
   }
   /** Why an action timer may not post (or unpin) in a chat now; undefined when it may. */
-  #timerChatProblem(kind, chatId2) {
-    if (!this.#options.canSendTo(chatId2)) {
-      return `the bot may not post in chat ${chatId2}: only the owner's chat, chats where an allowed user addressed it, and groups it is in`;
+  #timerChatProblem(kind, chatId3) {
+    if (!this.#options.canSendTo(chatId3)) {
+      return `the bot may not post in chat ${chatId3}: only the owner's chat, chats where an allowed user addressed it, and groups it is in`;
     }
     if (kind === "unpin" && this.#options.unpinMessage === void 0) {
       return "this switchboard can't unpin messages";
@@ -72455,9 +72996,9 @@ var SwitchboardServer = class {
         return;
       }
       case "send": {
-        const chatId2 = action.chatId ?? this.#options.ownerChatId;
+        const chatId3 = action.chatId ?? this.#options.ownerChatId;
         const messageIds = await this.#options.messenger.send(
-          chatId2,
+          chatId3,
           action.text,
           action.threadId,
           "switchboard",
@@ -72466,7 +73007,7 @@ var SwitchboardServer = class {
         try {
           this.#options.sessions?.noteMade?.(
             identity,
-            messageIds.map((messageId) => createdKey(chatId2, messageId))
+            messageIds.map((messageId) => createdKey(chatId3, messageId))
           );
         } catch (error2) {
           this.#log(`recording a timer's message failed: ${error2.message}`);
@@ -73446,7 +73987,7 @@ var SwitchboardServer = class {
    * {@link Collection.render}, never parsed again.
    */
   async #renderChatCollection(collecting) {
-    const { collection, chatId: chatId2, threadId } = collecting;
+    const { collection, chatId: chatId3, threadId } = collecting;
     if (!collection.answered && !collection.complete) {
       return;
     }
@@ -73459,10 +74000,10 @@ var SwitchboardServer = class {
         const extras = {
           ...collecting.replyTo !== void 0 && { replyTo: collecting.replyTo }
         };
-        const messageIds = messenger.sendStyled !== void 0 ? (await messenger.sendStyled(chatId2, chunk2.text, threadId, {
+        const messageIds = messenger.sendStyled !== void 0 ? (await messenger.sendStyled(chatId3, chunk2.text, threadId, {
           ...extras,
           formatted: chunk2
-        })).messageIds : await messenger.send(chatId2, chunk2.text, threadId, "switchboard", extras);
+        })).messageIds : await messenger.send(chatId3, chunk2.text, threadId, "switchboard", extras);
         const [messageId] = messageIds;
         if (messageId === void 0) {
           return;
@@ -73477,11 +74018,11 @@ var SwitchboardServer = class {
       if (own === void 0) {
         continue;
       }
-      await own.edit(chatId2, {
+      await own.edit(chatId3, {
         id: 0,
         type: "edit",
         sessionId: "switchboard",
-        chatId: chatId2,
+        chatId: chatId3,
         messageId: posted.messageId,
         text: chunk2.text,
         formatted: chunk2
@@ -74162,9 +74703,9 @@ var SwitchboardServer = class {
     }
   }
   /** Sends one of the switchboard's own notices, as loudly as NOTICE_POLICY and `quiet-notices` say. */
-  async #notice(kind, chatId2, text8, threadId) {
+  async #notice(kind, chatId3, text8, threadId) {
     const board = this.#options.statusBoard;
-    if (board !== void 0 && chatId2 === this.#options.ownerChatId && board.handles(kind)) {
+    if (board !== void 0 && chatId3 === this.#options.ownerChatId && board.handles(kind)) {
       try {
         await board.event(kind, text8);
       } catch (error2) {
@@ -74175,7 +74716,7 @@ var SwitchboardServer = class {
     const silent = noticeSilent(kind, this.#options.quietNotices ?? true);
     let thread = threadId;
     const topics = this.#options.sessionTopics;
-    if (thread === void 0 && topics !== void 0 && chatId2 === this.#options.ownerChatId && LIFECYCLE_NOTICES.has(kind)) {
+    if (thread === void 0 && topics !== void 0 && chatId3 === this.#options.ownerChatId && LIFECYCLE_NOTICES.has(kind)) {
       try {
         if (this.#attachments.attachedAll().length >= 2) {
           await topics.enable();
@@ -74187,14 +74728,14 @@ var SwitchboardServer = class {
     }
     try {
       await this.#options.messenger.send(
-        chatId2,
+        chatId3,
         text8,
         thread,
         "switchboard",
         silent ? { silent: true } : void 0
       );
     } catch (error2) {
-      this.#log(`sending a notice to chat ${chatId2} failed: ${error2.message}`);
+      this.#log(`sending a notice to chat ${chatId3} failed: ${error2.message}`);
     }
   }
   #respond(connection, id, error2, cause) {
@@ -74352,8 +74893,8 @@ function chatsOf2(action) {
   return chats;
 }
 __name(chatsOf2, "chatsOf");
-function withDefaultChat(action, chatId2) {
-  const fill = /* @__PURE__ */ __name((source) => "messageId" in source ? { ...source, chatId: source.chatId ?? chatId2 } : source, "fill");
+function withDefaultChat(action, chatId3) {
+  const fill = /* @__PURE__ */ __name((source) => "messageId" in source ? { ...source, chatId: source.chatId ?? chatId3 } : source, "fill");
   if (action.kind === "create") {
     return { ...action, source: fill(action.source) };
   }
@@ -74369,7 +74910,7 @@ function withDefaultChat(action, chatId2) {
     case "thumbnail":
       return action.source === void 0 ? action : { ...action, source: fill(action.source) };
     case "send":
-      return { ...action, chatId: action.chatId ?? chatId2 };
+      return { ...action, chatId: action.chatId ?? chatId3 };
     default:
       return action;
   }
@@ -74389,8 +74930,8 @@ function splitQueueHolder(holder) {
 __name(splitQueueHolder, "splitQueueHolder");
 var REPLY_WINDOW_MS = 10 * 6e4;
 var MAX_ATTRIBUTED = 2e3;
-function placeKey(chatId2, threadId) {
-  return `${chatId2}:${threadId ?? ""}`;
+function placeKey(chatId3, threadId) {
+  return `${chatId3}:${threadId ?? ""}`;
 }
 __name(placeKey, "placeKey");
 var SHORT_LIVED_EVENTS = /* @__PURE__ */ new Set([
@@ -77147,9 +77688,9 @@ var StickerService = class {
         return this.#info(name);
       case "send": {
         const sticker = await this.#at(name, action.position);
-        const chatId2 = action.chatId ?? this.#o.defaultChat();
+        const chatId3 = action.chatId ?? this.#o.defaultChat();
         const sent = await this.#call("sendSticker", {
-          chat_id: chatId2,
+          chat_id: chatId3,
           sticker: sticker.file_id,
           ...action.threadId !== void 0 && { message_thread_id: action.threadId },
           ...action.replyTo !== void 0 && {
@@ -77166,7 +77707,7 @@ var StickerService = class {
         if (messageId !== void 0) {
           const media = sent === void 0 ? void 0 : mediaOf(sent);
           this.#o.recordSent?.({
-            chatId: chatId2,
+            chatId: chatId3,
             threadId: action.threadId,
             messageIds: [messageId],
             text: "[file]",
@@ -77176,7 +77717,7 @@ var StickerService = class {
           });
         }
         return {
-          summary: `sent sticker ${action.position} of ${name} to chat ${chatId2}` + (messageId !== void 0 ? ` (message #${messageId})` : "") + (action.replyTo !== void 0 && replyFallback === void 0 ? `, a reply to message #${action.replyTo}` : ""),
+          summary: `sent sticker ${action.position} of ${name} to chat ${chatId3}` + (messageId !== void 0 ? ` (message #${messageId})` : "") + (action.replyTo !== void 0 && replyFallback === void 0 ? `, a reply to message #${action.replyTo}` : ""),
           ...messageId !== void 0 && { messageId },
           ...replyFallback !== void 0 && { replyFallback }
         };
@@ -77284,14 +77825,14 @@ var StickerService = class {
   }
   /** Posts to the stash chat silently, deleting the message at once; returns what Telegram sent. */
   async #postToStash(via, method, payload) {
-    const chatId2 = via === "owner" ? this.#o.ownerId : via.chatId;
+    const chatId3 = via === "owner" ? this.#o.ownerId : via.chatId;
     const sent = await this.#call(method, {
-      chat_id: chatId2,
+      chat_id: chatId3,
       ...payload,
       disable_notification: true
     });
     if (typeof sent?.message_id === "number") {
-      await this.#call("deleteMessage", { chat_id: chatId2, message_id: sent.message_id }).catch(
+      await this.#call("deleteMessage", { chat_id: chatId3, message_id: sent.message_id }).catch(
         () => void 0
       );
     }
@@ -77435,10 +77976,10 @@ var StickerService = class {
     return readFile10(file);
   }
   #media(source) {
-    const chatId2 = source.chatId ?? this.#o.defaultChat();
-    const media = this.#o.mediaFor(chatId2, source.messageId);
+    const chatId3 = source.chatId ?? this.#o.defaultChat();
+    const media = this.#o.mediaFor(chatId3, source.messageId);
     if (media === void 0) {
-      throw new Error(`message ${source.messageId} in chat ${chatId2} has no stored media`);
+      throw new Error(`message ${source.messageId} in chat ${chatId3} has no stored media`);
     }
     return media;
   }
@@ -77628,10 +78169,10 @@ var AdminStore = class {
       m.updatedAt
     );
   }
-  membership(chatId2) {
+  membership(chatId3) {
     const row = this.#db.prepare(
       "SELECT chat_id, chat_type, title, status, rights, by_id, updated_at FROM bot_membership WHERE chat_id = ?"
-    ).get(chatId2);
+    ).get(chatId3);
     return row === void 0 ? void 0 : toMembership(row);
   }
   /** Chats the bot belongs to (not left or kicked), most recently changed first. */
@@ -77642,12 +78183,12 @@ var AdminStore = class {
     ).all();
     return rows.map(toMembership);
   }
-  recordMemberEvent(chatId2, event) {
+  recordMemberEvent(chatId3, event) {
     this.#db.prepare(
       `INSERT INTO member_events (chat_id, kind, user_id, user_name, username, old_status, status, by_id, detail, source, at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
-      chatId2,
+      chatId3,
       event.kind,
       event.user.id,
       event.user.name ?? null,
@@ -77664,21 +78205,21 @@ var AdminStore = class {
    * Whether the stored member events show this person in the group before
    * `before` (ms): any change that left them a member, or out of it again.
    */
-  wasMemberBefore(chatId2, userId, before) {
+  wasMemberBefore(chatId3, userId, before) {
     return this.#db.prepare(
       `SELECT 1 FROM member_events WHERE chat_id = ? AND user_id = ? AND kind = 'change'
              AND at < ? AND (status IN ('member', 'administrator', 'creator', 'restricted')
                OR old_status IN ('member', 'administrator', 'creator', 'restricted'))
            LIMIT 1`
-    ).get(chatId2, userId, before) !== void 0;
+    ).get(chatId3, userId, before) !== void 0;
   }
   /** The latest member events of a chat, newest first; `joinsOnly`: only joins with a known source. */
-  memberEvents(chatId2, limit, joinsOnly = false) {
+  memberEvents(chatId3, limit, joinsOnly = false) {
     const rows = this.#db.prepare(
       `SELECT kind, user_id, user_name, username, old_status, status, by_id, detail, source, at
          FROM member_events WHERE chat_id = ? ${joinsOnly ? "AND source IS NOT NULL" : ""}
          ORDER BY at DESC, id DESC LIMIT ?`
-    ).all(chatId2, limit);
+    ).all(chatId3, limit);
     return rows.map((r) => {
       const source = r.source === null ? void 0 : readSource(r.source);
       return {
@@ -77697,25 +78238,25 @@ var AdminStore = class {
       };
     });
   }
-  watchMembers(chatId2, at = Date.now()) {
-    this.#db.prepare("INSERT OR IGNORE INTO member_watches (chat_id, created_at) VALUES (?, ?)").run(chatId2, at);
+  watchMembers(chatId3, at = Date.now()) {
+    this.#db.prepare("INSERT OR IGNORE INTO member_watches (chat_id, created_at) VALUES (?, ?)").run(chatId3, at);
   }
-  unwatchMembers(chatId2) {
-    return Number(this.#db.prepare("DELETE FROM member_watches WHERE chat_id = ?").run(chatId2).changes) > 0;
+  unwatchMembers(chatId3) {
+    return Number(this.#db.prepare("DELETE FROM member_watches WHERE chat_id = ?").run(chatId3).changes) > 0;
   }
-  watchesMembers(chatId2) {
-    return this.#db.prepare("SELECT 1 FROM member_watches WHERE chat_id = ?").get(chatId2) !== void 0;
+  watchesMembers(chatId3) {
+    return this.#db.prepare("SELECT 1 FROM member_watches WHERE chat_id = ?").get(chatId3) !== void 0;
   }
   /** Records an admin action a session asked for; returns its id. */
-  recordAction(chatId2, action, summary, requestedBy, status, at = Date.now()) {
+  recordAction(chatId3, action, summary, requestedBy, status, at = Date.now()) {
     const result = this.#db.prepare(
       `INSERT INTO admin_actions (chat_id, kind, action, summary, requested_by, status, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(chatId2 ?? null, action.kind, JSON.stringify(action), summary, requestedBy, status, at);
+    ).run(chatId3 ?? null, action.kind, JSON.stringify(action), summary, requestedBy, status, at);
     return Number(result.lastInsertRowid);
   }
-  setConfirmMessage(id, chatId2, messageId) {
-    this.#db.prepare("UPDATE admin_actions SET confirm_chat = ?, confirm_msg = ? WHERE id = ?").run(chatId2, messageId, id);
+  setConfirmMessage(id, chatId3, messageId) {
+    this.#db.prepare("UPDATE admin_actions SET confirm_chat = ?, confirm_msg = ? WHERE id = ?").run(chatId3, messageId, id);
   }
   /**
    * Finishes an action that is pending or running; false when it was already
@@ -78178,18 +78719,18 @@ var BoostStore = class {
     );
   }
   /** The group's boosts that are active at `now`: added, not removed, not expired. */
-  active(chatId2, now = Date.now()) {
+  active(chatId3, now = Date.now()) {
     const rows = this.#db.prepare(
       `SELECT * FROM boosts WHERE chat_id = ? AND removed_at IS NULL
          AND added_at IS NOT NULL AND (expires_at IS NULL OR expires_at > ?)
          ORDER BY added_at`
-    ).all(chatId2, now);
+    ).all(chatId3, now);
     return rows.map(toRecord);
   }
   /** Who holds the group's active boosts, most boosts first. */
-  boosters(chatId2, now = Date.now()) {
+  boosters(chatId3, now = Date.now()) {
     const byUser = /* @__PURE__ */ new Map();
-    for (const boost of this.active(chatId2, now)) {
+    for (const boost of this.active(chatId3, now)) {
       const key = boost.userId === void 0 ? "?" : String(boost.userId);
       const entry = byUser.get(key) ?? {
         ...boost.userId !== void 0 && { userId: boost.userId },
@@ -78282,12 +78823,12 @@ var FanOutStore = class {
    * from it, and the store has it from the owner (an `all` dispatch kept as a
    * fan-out may come from someone else).
    */
-  fromOwner(chatId2, messageId, ownerId) {
+  fromOwner(chatId3, messageId, ownerId) {
     return this.#db.prepare(
       `SELECT 1 FROM fan_outs f JOIN messages m
              ON m.chat_id = f.chat_id AND m.message_id = f.message_id
            WHERE f.chat_id = ? AND f.message_id = ? AND m.sender_id = ? LIMIT 1`
-    ).get(chatId2, messageId, ownerId) !== void 0;
+    ).get(chatId3, messageId, ownerId) !== void 0;
   }
   /** Drops the fan-outs made before `before` (the bot's retention); returns how many. */
   pruneBefore(before) {
@@ -78367,7 +78908,7 @@ var GuardStore = class {
     );
   }
   /** The decision on a request, and the status it leaves it in. */
-  decided(chatId2, userId, decision) {
+  decided(chatId3, userId, decision) {
     this.#db.prepare(
       `UPDATE join_requests SET decision = ?, decided_by = ?, reason = ?, decided_at = ?, status = ?
          WHERE chat_id = ? AND user_id = ?`
@@ -78377,26 +78918,26 @@ var GuardStore = class {
       decision.reason ?? null,
       decision.at,
       decision.status,
-      chatId2,
+      chatId3,
       userId
     );
   }
   /** The owner's message about a request (its buttons decide it). */
-  setOwnerMessage(chatId2, userId, messageId) {
-    this.#db.prepare("UPDATE join_requests SET owner_message_id = ? WHERE chat_id = ? AND user_id = ?").run(messageId, chatId2, userId);
+  setOwnerMessage(chatId3, userId, messageId) {
+    this.#db.prepare("UPDATE join_requests SET owner_message_id = ? WHERE chat_id = ? AND user_id = ?").run(messageId, chatId3, userId);
   }
-  get(chatId2, userId) {
-    const row = this.#db.prepare("SELECT * FROM join_requests WHERE chat_id = ? AND user_id = ?").get(chatId2, userId);
+  get(chatId3, userId) {
+    const row = this.#db.prepare("SELECT * FROM join_requests WHERE chat_id = ? AND user_id = ?").get(chatId3, userId);
     return row === void 0 ? void 0 : fromRow3(row);
   }
   /** The group's requests, newest first. */
-  recent(chatId2, limit = 5) {
-    const rows = this.#db.prepare("SELECT * FROM join_requests WHERE chat_id = ? ORDER BY requested_at DESC LIMIT ?").all(chatId2, limit);
+  recent(chatId3, limit = 5) {
+    const rows = this.#db.prepare("SELECT * FROM join_requests WHERE chat_id = ? ORDER BY requested_at DESC LIMIT ?").all(chatId3, limit);
     return rows.map(fromRow3);
   }
   /** How many of the group's requests wait for a person (queued). */
-  queuedCount(chatId2) {
-    const row = this.#db.prepare("SELECT count(*) AS n FROM join_requests WHERE chat_id = ? AND status = 'queued'").get(chatId2);
+  queuedCount(chatId3) {
+    const row = this.#db.prepare("SELECT count(*) AS n FROM join_requests WHERE chat_id = ? AND status = 'queued'").get(chatId3);
     return row.n;
   }
 };
@@ -78501,8 +79042,8 @@ var PollStore = class {
     return { ...toSummary(row), voters: this.voters(id) };
   }
   /** The poll the bot sent as message `messageId` in a chat, without voters. */
-  byMessage(chatId2, messageId) {
-    const row = this.#db.prepare("SELECT * FROM polls WHERE chat_id = ? AND message_id = ?").get(chatId2, messageId);
+  byMessage(chatId3, messageId) {
+    const row = this.#db.prepare("SELECT * FROM polls WHERE chat_id = ? AND message_id = ?").get(chatId3, messageId);
     return row === void 0 ? void 0 : toSummary(row);
   }
   /** Polls, latest first (at most `limit`); only open ones with `openOnly`. */
@@ -80343,23 +80884,23 @@ var WelcomeStore = class {
     this.#db = db;
   }
   /** How many times this person was welcomed in this group before (0: never). */
-  welcomedBefore(chatId2, userId) {
-    const row = this.#db.prepare("SELECT count FROM welcomes WHERE chat_id = ? AND user_id = ?").get(chatId2, userId);
+  welcomedBefore(chatId3, userId) {
+    const row = this.#db.prepare("SELECT count FROM welcomes WHERE chat_id = ? AND user_id = ?").get(chatId3, userId);
     return row?.count ?? 0;
   }
   /** Counts a welcome of this person in this group. */
-  noteWelcomed(chatId2, userId, at = Date.now()) {
+  noteWelcomed(chatId3, userId, at = Date.now()) {
     this.#db.prepare(
       `INSERT INTO welcomes (chat_id, user_id, count, first_at, last_at) VALUES (?, ?, 1, ?, ?)
          ON CONFLICT (chat_id, user_id) DO UPDATE SET count = count + 1, last_at = excluded.last_at`
-    ).run(chatId2, userId, at, at);
+    ).run(chatId3, userId, at, at);
   }
   /** A welcome message to delete at `deleteAt`. */
-  scheduleDelete(chatId2, messageId, deleteAt) {
+  scheduleDelete(chatId3, messageId, deleteAt) {
     this.#db.prepare(
       `INSERT INTO welcome_messages (chat_id, message_id, delete_at) VALUES (?, ?, ?)
          ON CONFLICT (chat_id, message_id) DO UPDATE SET delete_at = excluded.delete_at`
-    ).run(chatId2, messageId, deleteAt);
+    ).run(chatId3, messageId, deleteAt);
   }
   /** Welcome messages due for deletion by `now`, oldest first. */
   dueDeletes(now, limit = 50) {
@@ -80375,8 +80916,8 @@ var WelcomeStore = class {
     return row?.at ?? void 0;
   }
   /** Forgets a welcome message (deleted, or no longer deletable). */
-  dropDelete(chatId2, messageId) {
-    this.#db.prepare("DELETE FROM welcome_messages WHERE chat_id = ? AND message_id = ?").run(chatId2, messageId);
+  dropDelete(chatId3, messageId) {
+    this.#db.prepare("DELETE FROM welcome_messages WHERE chat_id = ? AND message_id = ?").run(chatId3, messageId);
   }
 };
 
@@ -80500,17 +81041,17 @@ var WidgetStore = class {
     return row === void 0 ? void 0 : toWidget(row);
   }
   /** The widget in a message, if the bot sent one there. */
-  byMessage(chatId2, messageId) {
+  byMessage(chatId3, messageId) {
     const row = this.#db.prepare(
       "SELECT * FROM widgets WHERE chat_id = ? AND message_id = ? AND removed_at IS NULL ORDER BY id DESC LIMIT 1"
-    ).get(chatId2, messageId);
+    ).get(chatId3, messageId);
     return row === void 0 ? void 0 : toWidget(row);
   }
   /** Widgets not removed, newest first; optionally in one chat. */
-  list(chatId2) {
-    const rows = chatId2 === void 0 ? this.#db.prepare("SELECT * FROM widgets WHERE removed_at IS NULL ORDER BY id DESC").all() : this.#db.prepare(
+  list(chatId3) {
+    const rows = chatId3 === void 0 ? this.#db.prepare("SELECT * FROM widgets WHERE removed_at IS NULL ORDER BY id DESC").all() : this.#db.prepare(
       "SELECT * FROM widgets WHERE chat_id = ? AND removed_at IS NULL ORDER BY id DESC"
-    ).all(chatId2);
+    ).all(chatId3);
     return rows.map(toWidget);
   }
   setData(id, data, at) {
@@ -80810,8 +81351,8 @@ function upgradeTags(db) {
   }
 }
 __name(upgradeTags, "upgradeTags");
-function scopeOf2(chatId2, threadId) {
-  return threadId === void 0 ? { scope: "chat_id = ?", params: [chatId2] } : { scope: "chat_id = ? AND thread_id = ?", params: [chatId2, threadId] };
+function scopeOf2(chatId3, threadId) {
+  return threadId === void 0 ? { scope: "chat_id = ?", params: [chatId3] } : { scope: "chat_id = ? AND thread_id = ?", params: [chatId3, threadId] };
 }
 __name(scopeOf2, "scopeOf");
 var MEDIA_COLUMNS = "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji, transcript, transcript_status";
@@ -81140,10 +81681,10 @@ var MessageStore = class _MessageStore {
    * messages (whose thread id is the topic's).
    */
   #noteTopic(message, at) {
-    const chatId2 = message.chat.id;
+    const chatId3 = message.chat.id;
     const general = message.general_forum_topic_hidden !== void 0 ? 1 : message.general_forum_topic_unhidden !== void 0 ? 0 : void 0;
     if (general !== void 0) {
-      this.#upsertTopic(chatId2, GENERAL_TOPIC, at, { name: "General", hidden: general });
+      this.#upsertTopic(chatId3, GENERAL_TOPIC, at, { name: "General", hidden: general });
     }
     const thread = message.is_topic_message ? message.message_thread_id : void 0;
     if (thread === void 0) {
@@ -81152,7 +81693,7 @@ var MessageStore = class _MessageStore {
     const created = message.forum_topic_created;
     const edited = message.forum_topic_edited;
     const icon = /* @__PURE__ */ __name((service) => service?.icon_custom_emoji_id === void 0 ? void 0 : service.icon_custom_emoji_id === "" ? null : service.icon_custom_emoji_id, "icon");
-    this.#upsertTopic(chatId2, thread, at, {
+    this.#upsertTopic(chatId3, thread, at, {
       activity: message.date * 1e3,
       ...created !== void 0 && {
         name: created.name,
@@ -81166,8 +81707,8 @@ var MessageStore = class _MessageStore {
       ...message.forum_topic_reopened !== void 0 && { closed: 0 }
     });
   }
-  #upsertTopic(chatId2, threadId, at, change) {
-    this.#db.prepare("INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at) VALUES (?, ?, ?)").run(chatId2, threadId, at);
+  #upsertTopic(chatId3, threadId, at, change) {
+    this.#db.prepare("INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at) VALUES (?, ?, ?)").run(chatId3, threadId, at);
     const sets = ["updated_at = ?"];
     const values2 = [at];
     const set = /* @__PURE__ */ __name((column, value) => {
@@ -81186,48 +81727,48 @@ var MessageStore = class _MessageStore {
       sets.push("last_activity = max(coalesce(last_activity, 0), ?)");
       values2.push(change.activity);
     }
-    this.#db.prepare(`UPDATE topics SET ${sets.join(", ")} WHERE chat_id = ? AND thread_id = ?`).run(...values2, chatId2, threadId);
+    this.#db.prepare(`UPDATE topics SET ${sets.join(", ")} WHERE chat_id = ? AND thread_id = ?`).run(...values2, chatId3, threadId);
   }
   /** Records a topic change the bot made itself (an admin action), as a service message would. */
-  updateTopic(chatId2, threadId, change, at = Date.now()) {
-    this.#upsertTopic(chatId2, threadId, at, change);
+  updateTopic(chatId3, threadId, change, at = Date.now()) {
+    this.#upsertTopic(chatId3, threadId, at, change);
   }
   /** Forgets a topic the bot deleted. */
-  forgetTopic(chatId2, threadId) {
-    this.#db.prepare("DELETE FROM topics WHERE chat_id = ? AND thread_id = ?").run(chatId2, threadId);
+  forgetTopic(chatId3, threadId) {
+    this.#db.prepare("DELETE FROM topics WHERE chat_id = ? AND thread_id = ?").run(chatId3, threadId);
   }
   /** Notes that a tag's action moved a message: the original and its forward in the topic. */
-  recordMove(chatId2, oldId, newId, threadId, tag, at = Date.now()) {
+  recordMove(chatId3, oldId, newId, threadId, tag, at = Date.now()) {
     this.#db.prepare(
       `INSERT OR REPLACE INTO moved_messages (chat_id, old_id, new_id, thread_id, tag, moved_at)
          VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(chatId2, oldId, newId, threadId, tag, at);
+    ).run(chatId3, oldId, newId, threadId, tag, at);
   }
   /** Where a moved message went: the forward's id and topic, if it was moved. */
-  movedTo(chatId2, oldId) {
-    const row = this.#db.prepare("SELECT new_id, thread_id FROM moved_messages WHERE chat_id = ? AND old_id = ?").get(chatId2, oldId);
+  movedTo(chatId3, oldId) {
+    const row = this.#db.prepare("SELECT new_id, thread_id FROM moved_messages WHERE chat_id = ? AND old_id = ?").get(chatId3, oldId);
     return row === void 0 ? void 0 : { newId: row.new_id, threadId: row.thread_id };
   }
   /** A topic's name, when the bot has seen it named. */
-  topicName(chatId2, threadId) {
+  topicName(chatId3, threadId) {
     if (threadId === void 0) {
       return void 0;
     }
-    const row = this.#db.prepare("SELECT name FROM topics WHERE chat_id = ? AND thread_id = ?").get(chatId2, threadId);
+    const row = this.#db.prepare("SELECT name FROM topics WHERE chat_id = ? AND thread_id = ?").get(chatId3, threadId);
     return row?.name ?? void 0;
   }
   /** Whether the bot has seen a topic closed (and not reopened since). */
-  topicClosed(chatId2, threadId) {
-    const row = this.#db.prepare("SELECT closed FROM topics WHERE chat_id = ? AND thread_id = ?").get(chatId2, threadId);
+  topicClosed(chatId3, threadId) {
+    const row = this.#db.prepare("SELECT closed FROM topics WHERE chat_id = ? AND thread_id = ?").get(chatId3, threadId);
     return row?.closed === 1;
   }
   /** The topics the bot has seen in a chat, most recently active first. */
-  topics(chatId2) {
+  topics(chatId3) {
     const rows = this.#db.prepare(
       `SELECT thread_id, name, icon_color, icon_custom_emoji_id, closed, hidden, last_activity
          FROM topics WHERE chat_id = ?
          ORDER BY coalesce(last_activity, updated_at) DESC, thread_id`
-    ).all(chatId2);
+    ).all(chatId3);
     return rows.map((row) => ({
       threadId: row.thread_id,
       ...row.name !== null && { name: row.name },
@@ -81239,11 +81780,11 @@ var MessageStore = class _MessageStore {
     }));
   }
   /** The media of a stored message (latest copy, by Telegram message id in a chat). */
-  mediaFor(chatId2, messageId) {
+  mediaFor(chatId3, messageId) {
     const row = this.#db.prepare(
       `SELECT ${MEDIA_COLUMNS} FROM messages JOIN media ON media.message_row = messages.id
          WHERE chat_id = ? AND message_id = ? ORDER BY messages.id DESC LIMIT 1`
-    ).get(chatId2, messageId);
+    ).get(chatId3, messageId);
     return row === void 0 || row.kind === null ? void 0 : toMediaInfo(row);
   }
   /** When the switchboard received an ephemeral message in a chat (ms since epoch), if it did. */
@@ -81253,42 +81794,42 @@ var MessageStore = class _MessageStore {
    * conversation went on after it (docs/messages.md#replies). Ephemeral and
    * deleted messages don't count.
    */
-  hasNewerMessage(chatId2, threadId, messageId) {
+  hasNewerMessage(chatId3, threadId, messageId) {
     const row = this.#db.prepare(
       `SELECT 1 FROM messages WHERE chat_id = ? AND thread_id IS ? AND message_id > ?
          AND ephemeral_id IS NULL AND receiver_id IS NULL AND deleted_at IS NULL LIMIT 1`
-    ).get(chatId2, threadId ?? null, messageId);
+    ).get(chatId3, threadId ?? null, messageId);
     return row !== void 0;
   }
-  ephemeralReceivedAt(chatId2, ephemeralId) {
+  ephemeralReceivedAt(chatId3, ephemeralId) {
     const row = this.#db.prepare(
       `SELECT received_at FROM messages WHERE chat_id = ? AND ephemeral_id = ?
          AND action != 'sent' ORDER BY id DESC LIMIT 1`
-    ).get(chatId2, ephemeralId);
+    ).get(chatId3, ephemeralId);
     return row?.received_at;
   }
   /**
    * The thread of a sender's latest stored message in a chat: undefined when it
    * was in none, or nothing from them is stored.
    */
-  lastThreadFrom(chatId2, senderId) {
+  lastThreadFrom(chatId3, senderId) {
     const row = this.#db.prepare(
       "SELECT thread_id FROM messages WHERE chat_id = ? AND sender_id = ? ORDER BY id DESC LIMIT 1"
-    ).get(chatId2, senderId);
+    ).get(chatId3, senderId);
     return row?.thread_id ?? void 0;
   }
   /** The thread a stored message was in, if any. */
-  threadOf(chatId2, messageId) {
+  threadOf(chatId3, messageId) {
     const row = this.#db.prepare(
       "SELECT thread_id FROM messages WHERE chat_id = ? AND message_id = ? ORDER BY id DESC LIMIT 1"
-    ).get(chatId2, messageId);
+    ).get(chatId3, messageId);
     return row?.thread_id ?? void 0;
   }
   /**
    * Stores a transcript (or the error of a failed attempt) on a stored
    * message's media; returns whether there was such media to store it on.
    */
-  saveTranscript(chatId2, messageId, result, at = Date.now()) {
+  saveTranscript(chatId3, messageId, result, at = Date.now()) {
     const changed = this.#db.prepare(
       `UPDATE media SET transcript = ?, transcript_status = ?, transcribed_at = ?
          WHERE message_row IN (SELECT id FROM messages WHERE chat_id = ? AND message_id = ?)`
@@ -81296,7 +81837,7 @@ var MessageStore = class _MessageStore {
       result.ok ? result.text : result.error,
       result.ok ? "ok" : "failed",
       at,
-      chatId2,
+      chatId3,
       messageId
     );
     return Number(changed.changes) > 0;
@@ -81340,12 +81881,12 @@ var MessageStore = class _MessageStore {
    * The bot's status message in a chat (#80): the latest message it sent as
    * `status` that isn't known to be deleted.
    */
-  statusMessage(chatId2) {
+  statusMessage(chatId3) {
     const row = this.#db.prepare(
       `SELECT id, message_id, text, pinned_at, thread_id FROM messages
          WHERE chat_id = ? AND sent_by = 'status' AND deleted_at IS NULL
          ORDER BY id DESC LIMIT 1`
-    ).get(chatId2);
+    ).get(chatId3);
     return row === void 0 ? void 0 : {
       row: row.id,
       messageId: row.message_id,
@@ -81355,22 +81896,22 @@ var MessageStore = class _MessageStore {
     };
   }
   /** Records a new status message, kept past the bot's retention so a restart finds it. */
-  recordStatusMessage(chatId2, messageId, text8, at = Date.now(), threadId) {
-    this.recordSent({ chatId: chatId2, threadId, messageIds: [messageId], text: text8, by: "status" }, at);
+  recordStatusMessage(chatId3, messageId, text8, at = Date.now(), threadId) {
+    this.recordSent({ chatId: chatId3, threadId, messageIds: [messageId], text: text8, by: "status" }, at);
     this.#db.prepare(
       `UPDATE messages SET keep_until = ?, keep_reason = 'status'
          WHERE chat_id = ? AND message_id = ? AND sent_by = 'status'`
-    ).run(KEEP_FOREVER, chatId2, messageId);
+    ).run(KEEP_FOREVER, chatId3, messageId);
   }
   /**
    * A person's edit of a message a code command's dialog took
    * (docs/design/dialogs.md): the new text, marked edited.
    */
-  recordDialogEdit(chatId2, messageId, text8, at = Date.now()) {
+  recordDialogEdit(chatId3, messageId, text8, at = Date.now()) {
     this.#db.prepare(
       `UPDATE messages SET text = ?, edited_at = ?
          WHERE chat_id = ? AND message_id = ? AND action = 'dialog'`
-    ).run(text8, at, chatId2, messageId);
+    ).run(text8, at, chatId3, messageId);
   }
   /**
    * A person edited a message the store kept (#214): its new text, marked
@@ -81378,13 +81919,13 @@ var MessageStore = class _MessageStore {
    * or undefined when the store has no such received message (past retention,
    * or never kept). The bot's own messages and dialogs' answers are not this.
    */
-  recordReceivedEdit(chatId2, messageId, text8, by, at = Date.now()) {
+  recordReceivedEdit(chatId3, messageId, text8, by, at = Date.now()) {
     const row = this.#db.prepare(
       `SELECT id, text FROM messages
          WHERE chat_id = ? AND message_id = ? AND action NOT IN ('sent', 'dialog')
            AND ephemeral_id IS NULL
          ORDER BY id DESC LIMIT 1`
-    ).get(chatId2, messageId);
+    ).get(chatId3, messageId);
     if (row === void 0) {
       return void 0;
     }
@@ -81399,12 +81940,12 @@ var MessageStore = class _MessageStore {
     this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text8, at, row);
   }
   /** A message the bot unpinned: no longer pinned as far as the store knows. */
-  markUnpinned(chatId2, messageId) {
+  markUnpinned(chatId3, messageId) {
     this.#db.prepare(
       `UPDATE messages SET pinned_at = NULL, pinned_by = NULL, pinned_by_username = NULL,
            pin_source = NULL
          WHERE chat_id = ? AND message_id = ?`
-    ).run(chatId2, messageId);
+    ).run(chatId3, messageId);
   }
   /**
    * A status message Telegram no longer lets the bot edit: an ordinary switchboard
@@ -81421,20 +81962,20 @@ var MessageStore = class _MessageStore {
    * Records the pinned intro of the owner's General topic (#225), kept past
    * the bot's retention so it can be edited when the front desk moves.
    */
-  recordIntroMessage(chatId2, messageId, text8, threadId, at = Date.now()) {
-    this.recordSent({ chatId: chatId2, threadId, messageIds: [messageId], text: text8, by: "intro" }, at);
+  recordIntroMessage(chatId3, messageId, text8, threadId, at = Date.now()) {
+    this.recordSent({ chatId: chatId3, threadId, messageIds: [messageId], text: text8, by: "intro" }, at);
     this.#db.prepare(
       `UPDATE messages SET keep_until = ?, keep_reason = 'intro'
          WHERE chat_id = ? AND message_id = ? AND sent_by = 'intro'`
-    ).run(KEEP_FOREVER, chatId2, messageId);
+    ).run(KEEP_FOREVER, chatId3, messageId);
   }
   /** The latest General intro recorded in a chat that isn't known to be deleted. */
-  introMessage(chatId2) {
+  introMessage(chatId3) {
     const row = this.#db.prepare(
       `SELECT id, message_id, text FROM messages
          WHERE chat_id = ? AND sent_by = 'intro' AND deleted_at IS NULL
          ORDER BY id DESC LIMIT 1`
-    ).get(chatId2);
+    ).get(chatId3);
     return row === void 0 ? void 0 : { row: row.id, messageId: row.message_id, text: row.text ?? "" };
   }
   /**
@@ -81444,7 +81985,7 @@ var MessageStore = class _MessageStore {
    * App buttons go out as `appButton` says for this chat; without it they are
    * refused (apps aren't set up).
    */
-  createButtons(chatId2, rows, once, at = Date.now(), who2 = "access", appButton) {
+  createButtons(chatId3, rows, once, at = Date.now(), who2 = "access", appButton) {
     const targets = /* @__PURE__ */ new Map();
     for (const button of rows.flat()) {
       if ("app" in button && !targets.has(button.app)) {
@@ -81468,7 +82009,7 @@ var MessageStore = class _MessageStore {
         const reply = isCallbackButton(button) ? button.reply ?? null : null;
         const buttonWho = isCallbackButton(button) ? button.who ?? who2 : "access";
         const result = insert.run(
-          chatId2,
+          chatId3,
           r * 100 + c,
           kind,
           button.text,
@@ -81519,7 +82060,7 @@ var MessageStore = class _MessageStore {
    * under the message the press came from (data from Telegram is checked,
    * never trusted).
    */
-  pressedButton(data, chatId2, messageId, ephemeral) {
+  pressedButton(data, chatId3, messageId, ephemeral) {
     const match = /^b:(\d{1,15})$/.exec(data ?? "");
     if (match === null) {
       return void 0;
@@ -81529,7 +82070,7 @@ var MessageStore = class _MessageStore {
                 who, removed_at
          FROM buttons WHERE id = ? AND kind IN ('callback', 'app', 'approve')`
     ).get(Number(match[1]));
-    if (row === void 0 || row.chat_id !== chatId2 || row.message_id !== messageId || row.ephemeral === 1 !== ephemeral) {
+    if (row === void 0 || row.chat_id !== chatId3 || row.message_id !== messageId || row.ephemeral === 1 !== ephemeral) {
       return void 0;
     }
     return {
@@ -81554,18 +82095,18 @@ var MessageStore = class _MessageStore {
    * One of the bot's own messages in a chat, by its message id or (for an
    * ephemeral one) its ephemeral id; undefined when the bot did not send it.
    */
-  ownMessage(chatId2, ref) {
+  ownMessage(chatId3, ref) {
     const row = "messageId" in ref ? this.#db.prepare(
       `SELECT id, chat_id, message_id, ephemeral_id, receiver_id, thread_id, text, sent_at,
                       deleted_at
                FROM messages WHERE chat_id = ? AND action = 'sent' AND message_id = ?
                ORDER BY id DESC LIMIT 1`
-    ).get(chatId2, ref.messageId) : this.#db.prepare(
+    ).get(chatId3, ref.messageId) : this.#db.prepare(
       `SELECT id, chat_id, message_id, ephemeral_id, receiver_id, thread_id, text, sent_at,
                       deleted_at
                FROM messages WHERE chat_id = ? AND action = 'sent' AND ephemeral_id = ?
                ORDER BY id DESC LIMIT 1`
-    ).get(chatId2, ref.ephemeralId);
+    ).get(chatId3, ref.ephemeralId);
     if (row === void 0 || "messageId" in ref && ref.messageId === 0) {
       return void 0;
     }
@@ -81619,11 +82160,11 @@ var MessageStore = class _MessageStore {
    * history may show it. Only a message `senderId` sent in that chat and
    * thread (none: outside any topic); false when there is none.
    */
-  eraseText(chatId2, messageId, senderId, threadId, at = Date.now()) {
+  eraseText(chatId3, messageId, senderId, threadId, at = Date.now()) {
     const result = this.#db.prepare(
       `UPDATE messages SET text = NULL, deleted_at = COALESCE(deleted_at, ?)
          WHERE chat_id = ? AND message_id = ? AND sender_id = ? AND thread_id IS ? AND action != 'sent'`
-    ).run(at, chatId2, messageId, senderId, threadId ?? null);
+    ).run(at, chatId3, messageId, senderId, threadId ?? null);
     return Number(result.changes) > 0;
   }
   /** Records a press of a callback button. */
@@ -81644,17 +82185,17 @@ var MessageStore = class _MessageStore {
     );
   }
   /** Marks the buttons under a message as taken off it. */
-  markButtonsRemoved(chatId2, messageId, ephemeral, at = Date.now()) {
+  markButtonsRemoved(chatId3, messageId, ephemeral, at = Date.now()) {
     this.#db.prepare(
       "UPDATE buttons SET removed_at = ? WHERE chat_id = ? AND message_id = ? AND ephemeral = ? AND removed_at IS NULL"
-    ).run(at, chatId2, messageId, ephemeral ? 1 : 0);
+    ).run(at, chatId3, messageId, ephemeral ? 1 : 0);
   }
   /** The buttons under a message, in order (texts), and whether they were removed. */
-  buttonsOn(chatId2, messageId, ephemeral) {
+  buttonsOn(chatId3, messageId, ephemeral) {
     const rows = this.#db.prepare(
       `SELECT text, removed_at FROM buttons
          WHERE chat_id = ? AND message_id = ? AND ephemeral = ? ORDER BY position`
-    ).all(chatId2, messageId, ephemeral ? 1 : 0);
+    ).all(chatId3, messageId, ephemeral ? 1 : 0);
     if (rows.length === 0) {
       return void 0;
     }
@@ -81664,12 +82205,12 @@ var MessageStore = class _MessageStore {
     };
   }
   /** Presses of the buttons under a message, oldest first. */
-  buttonPresses(chatId2, messageId) {
+  buttonPresses(chatId3, messageId) {
     const rows = this.#db.prepare(
       `SELECT b.text, b.label, p.user_id, p.user_name, p.username, p.allowed, p.refused, p.at
          FROM button_presses p JOIN buttons b ON b.id = p.button_id
          WHERE p.chat_id = ? AND p.message_id = ? ORDER BY p.id`
-    ).all(chatId2, messageId);
+    ).all(chatId3, messageId);
     return rows.map((row) => ({
       text: row.text,
       label: row.label ?? row.text,
@@ -81687,23 +82228,23 @@ var MessageStore = class _MessageStore {
    * Records the bot's own reaction on a message (`undefined` when cleared);
    * `auto` marks one teleclaude set by itself, as opposed to a session's.
    */
-  setBotReaction(chatId2, messageId, emoji, auto) {
+  setBotReaction(chatId3, messageId, emoji, auto) {
     this.#db.prepare(
       `UPDATE messages SET bot_reaction = ?, bot_reaction_auto = ?
          WHERE id = (SELECT max(id) FROM messages WHERE chat_id = ? AND message_id = ?)`
-    ).run(emoji ?? null, auto ? 1 : 0, chatId2, messageId);
+    ).run(emoji ?? null, auto ? 1 : 0, chatId3, messageId);
   }
   /** Instructions in a chat still carrying the reaction teleclaude set by itself (not a session's). */
-  autoReacted(chatId2, emoji) {
+  autoReacted(chatId3, emoji) {
     const rows = this.#db.prepare(
       `SELECT message_id FROM messages WHERE chat_id = ? AND action = 'forward'
          AND bot_reaction = ? AND bot_reaction_auto = 1`
-    ).all(chatId2, emoji);
+    ).all(chatId3, emoji);
     return rows.map((row) => row.message_id);
   }
   /** Whether the bot sent this message (it is in the store as sent). */
-  sentByBot(chatId2, messageId) {
-    return this.#db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? AND action = 'sent'").get(chatId2, messageId) !== void 0;
+  sentByBot(chatId3, messageId) {
+    return this.#db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? AND action = 'sent'").get(chatId3, messageId) !== void 0;
   }
   /** Records a change of someone's reaction. */
   recordReaction(change) {
@@ -81723,17 +82264,17 @@ var MessageStore = class _MessageStore {
     );
   }
   /** Records the anonymous reaction totals Telegram reports for a message. */
-  recordReactionCounts(chatId2, messageId, counts, at = Date.now()) {
+  recordReactionCounts(chatId3, messageId, counts, at = Date.now()) {
     this.#db.prepare(
       `INSERT INTO reaction_counts (chat_id, message_id, counts, at) VALUES (?, ?, ?, ?)
          ON CONFLICT (chat_id, message_id) DO UPDATE SET counts = excluded.counts, at = excluded.at`
-    ).run(chatId2, messageId, JSON.stringify(counts), at);
+    ).run(chatId3, messageId, JSON.stringify(counts), at);
   }
   /**
    * Current reactions on messages of a chat: each person's latest change,
    * merged with anonymous totals (the larger count wins).
    */
-  reactionsOn(chatId2, messageIds) {
+  reactionsOn(chatId3, messageIds) {
     const result = /* @__PURE__ */ new Map();
     if (messageIds.length === 0) {
       return result;
@@ -81746,7 +82287,7 @@ var MessageStore = class _MessageStore {
                        WHERE q.chat_id = r.chat_id AND q.message_id = r.message_id
                          AND coalesce(q.user_id, -1) = coalesce(r.user_id, -1)
                          AND coalesce(q.actor, '') = coalesce(r.actor, ''))`
-    ).all(chatId2, ...messageIds);
+    ).all(chatId3, ...messageIds);
     const tallies = /* @__PURE__ */ new Map();
     const tally = /* @__PURE__ */ __name((messageId) => {
       let map2 = tallies.get(messageId);
@@ -81767,7 +82308,7 @@ var MessageStore = class _MessageStore {
     }
     const counts = this.#db.prepare(
       `SELECT message_id, counts FROM reaction_counts WHERE chat_id = ? AND message_id IN (${marks})`
-    ).all(chatId2, ...messageIds);
+    ).all(chatId3, ...messageIds);
     for (const row of counts) {
       for (const { reaction, count: count3 } of JSON.parse(row.counts)) {
         const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
@@ -81788,31 +82329,31 @@ var MessageStore = class _MessageStore {
     return result;
   }
   /** Subscribes to reactions on a message, or (no message id) on every message of a chat. */
-  subscribeReactions(chatId2, messageId, at = Date.now()) {
+  subscribeReactions(chatId3, messageId, at = Date.now()) {
     this.#db.prepare(
       `INSERT INTO reaction_subscriptions (chat_id, message_id, created_at) VALUES (?, ?, ?)
          ON CONFLICT DO NOTHING`
-    ).run(chatId2, messageId ?? 0, at);
+    ).run(chatId3, messageId ?? 0, at);
   }
   /** Ends a subscription; without a message id, every subscription in the chat. Returns how many. */
-  unsubscribeReactions(chatId2, messageId) {
-    const result = messageId === void 0 ? this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ?").run(chatId2) : this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ? AND message_id = ?").run(chatId2, messageId);
+  unsubscribeReactions(chatId3, messageId) {
+    const result = messageId === void 0 ? this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ?").run(chatId3) : this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ? AND message_id = ?").run(chatId3, messageId);
     return Number(result.changes);
   }
   /** Whether reactions on a message are subscribed to (the message itself, or its whole chat). */
-  reactionsSubscribed(chatId2, messageId) {
+  reactionsSubscribed(chatId3, messageId) {
     return this.#db.prepare(
       "SELECT 1 FROM reaction_subscriptions WHERE chat_id = ? AND message_id IN (?, 0) LIMIT 1"
-    ).get(chatId2, messageId) !== void 0;
+    ).get(chatId3, messageId) !== void 0;
   }
   /** Unread forwarded messages in a chat (and thread, if given). */
-  unreadCount(chatId2, threadId) {
-    const { scope: scope2, params } = scopeOf2(chatId2, threadId);
+  unreadCount(chatId3, threadId) {
+    const { scope: scope2, params } = scopeOf2(chatId3, threadId);
     const row = this.#db.prepare(`SELECT count(*) AS n FROM messages WHERE ${scope2} AND ${UNREAD}`).get(...params);
     return row.n;
   }
   /** Marks forwarded messages of a chat read; returns the ids that were unread. */
-  markRead(chatId2, messageIds, at = Date.now()) {
+  markRead(chatId3, messageIds, at = Date.now()) {
     if (messageIds.length === 0) {
       return [];
     }
@@ -81820,15 +82361,15 @@ var MessageStore = class _MessageStore {
     const rows = this.#db.prepare(
       `UPDATE messages SET read_at = ? WHERE chat_id = ? AND ${UNREAD}
          AND message_id IN (${marks}) RETURNING message_id`
-    ).all(at, chatId2, ...messageIds);
+    ).all(at, chatId3, ...messageIds);
     return rows.map((row) => row.message_id);
   }
   /**
    * When a chat (and thread) last received a message, and when its latest
    * delivered message (instruction) arrived; ms since epoch.
    */
-  activity(chatId2, threadId) {
-    const { scope: scope2, params } = scopeOf2(chatId2, threadId);
+  activity(chatId3, threadId) {
+    const { scope: scope2, params } = scopeOf2(chatId3, threadId);
     const row = this.#db.prepare(
       `SELECT max(received_at) AS last,
                 max(CASE WHEN action = 'forward' THEN received_at END) AS instruction
@@ -81992,8 +82533,8 @@ var MessageStore = class _MessageStore {
    * `pollMessageId` in the chat, and its option with that persistent id.
    * Only the persistent id when the bot does not know the poll or option.
    */
-  optionReply(chatId2, pollMessageId, persistentId) {
-    const poll = this.polls.byMessage(chatId2, pollMessageId);
+  optionReply(chatId3, pollMessageId, persistentId) {
+    const poll = this.polls.byMessage(chatId3, pollMessageId);
     const option = poll?.options.find((candidate) => candidate.persistentId === persistentId);
     if (poll === void 0 || option === void 0) {
       return { persistentId };
@@ -82007,13 +82548,13 @@ var MessageStore = class _MessageStore {
     };
   }
   /** Messages replying to options of the poll sent as `pollMessageId`, oldest first. */
-  optionReplies(chatId2, pollMessageId) {
+  optionReplies(chatId3, pollMessageId) {
     const rows = this.#db.prepare(
       `SELECT reply_to_option, message_id, sender_id, sender_name, sender_username, sent_at, text
          FROM messages
          WHERE chat_id = ? AND reply_to = ? AND reply_to_option IS NOT NULL AND action != 'sent'
          ORDER BY id`
-    ).all(chatId2, pollMessageId);
+    ).all(chatId3, pollMessageId);
     return rows.map((row) => ({
       persistentId: row.reply_to_option,
       messageId: row.message_id,
@@ -82341,8 +82882,8 @@ var MessageStore = class _MessageStore {
     ) > 0;
   }
   /** Whether a message is stored (by its Telegram id in a chat). */
-  hasMessage(chatId2, messageId) {
-    return this.#db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? LIMIT 1").get(chatId2, messageId) !== void 0;
+  hasMessage(chatId3, messageId) {
+    return this.#db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? LIMIT 1").get(chatId3, messageId) !== void 0;
   }
   /**
    * Marks a stored message pinned (who pinned it, when, how the bot learned
@@ -82455,15 +82996,15 @@ var MessageStore = class _MessageStore {
     ).all(...chatIds);
     return new Set(rows.map((row) => row.sender_id));
   }
-  canReplyTo(chatId2, ownerId) {
-    return chatId2 === ownerId || this.#forwardedInChat.get(chatId2) !== void 0 || this.isGroupMember(chatId2);
+  canReplyTo(chatId3, ownerId) {
+    return chatId3 === ownerId || this.#forwardedInChat.get(chatId3) !== void 0 || this.isGroupMember(chatId3);
   }
   /** Whether the bot is, as last recorded, a member or administrator of a group. */
-  isGroupMember(chatId2) {
-    if (chatId2 >= 0) {
+  isGroupMember(chatId3) {
+    if (chatId3 >= 0) {
       return false;
     }
-    const status = this.admin.membership(chatId2)?.status;
+    const status = this.admin.membership(chatId3)?.status;
     return status === "member" || status === "administrator" || status === "creator";
   }
   /**
@@ -82646,11 +83187,11 @@ var MessageStore = class _MessageStore {
    * an instruction, or for a watched hashtag), or held back as a backlog that
    * would have been.
    */
-  wasAddressed(chatId2, messageId) {
+  wasAddressed(chatId3, messageId) {
     return this.#db.prepare(
       `SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ?
              AND action IN ('forward', 'tagged', 'stale') LIMIT 1`
-    ).get(chatId2, messageId) !== void 0;
+    ).get(chatId3, messageId) !== void 0;
   }
   /** Allows a peer bot (or updates its name). */
   grantPeer(peer, at = Date.now()) {
@@ -82756,6 +83297,17 @@ var MessageStore = class _MessageStore {
     } catch {
       return false;
     }
+  }
+  /**
+   * Moves a group's rows to its new id when it became a supergroup
+   * (chat-migration.ts): one transaction, idempotent. How many rows moved, per table.
+   */
+  moveChat(from, to) {
+    return rekeyChat(this.#db, from, to);
+  }
+  /** The title the store last saw for any of these chats. */
+  chatTitle(...chats) {
+    return storedChatTitle(this.#db, ...chats);
   }
   close() {
     this.#db.close();
@@ -83175,12 +83727,12 @@ function hashtagsOf(message) {
   return [...tags];
 }
 __name(hashtagsOf, "hashtagsOf");
-function matchTags(tags, watches, chatId2, allowed, stranger = false) {
+function matchTags(tags, watches, chatId3, allowed, stranger = false) {
   if (tags.length === 0) {
     return { matched: [], others: [] };
   }
   const matched = byPriority(watches).filter(
-    (watch) => tags.includes(watch.tag) && (watch.chats === void 0 || watch.chats.includes(chatId2))
+    (watch) => tags.includes(watch.tag) && (watch.chats === void 0 || watch.chats.includes(chatId3))
   );
   const primary = matched.find(
     (watch) => watch.route !== void 0 || stranger && watch.stranger?.route !== void 0
@@ -83309,16 +83861,16 @@ var TopicQueue = class {
   event(event) {
     this.#enqueue(event.chatId, event.threadId, { kind: "event", event });
   }
-  #enqueue(chatId2, threadId, item) {
+  #enqueue(chatId3, threadId, item) {
     const dropped = this.#deps.store.enqueue(
       TOPIC_SOURCE,
-      topicKey(chatId2, threadId),
+      topicKey(chatId3, threadId),
       JSON.stringify(item),
       this.#deps.now(),
       MAX_QUEUED_TOPIC_EVENTS
     );
     this.#deps.events.info("topic_watch.queued", "no session attached: kept for the next one", {
-      chat_id: chatId2,
+      chat_id: chatId3,
       thread_id: threadId,
       kind: item.kind,
       ...dropped > 0 && { dropped }
@@ -84003,12 +84555,12 @@ var TypingIndicator = class {
    * Starts (or extends) the status in a chat and thread, replacing whatever
    * status this indicator showed there; `timeoutMs` overrides its time limit.
    */
-  start(chatId2, threadId, action = "typing", timeoutMs = this.#timeoutMs) {
-    const key = keyOf2(chatId2, threadId);
+  start(chatId3, threadId, action = "typing", timeoutMs = this.#timeoutMs) {
+    const key = keyOf2(chatId3, threadId);
     this.#clear(key);
     const send = /* @__PURE__ */ __name(() => {
-      this.#send(chatId2, threadId, action).catch((error2) => {
-        this.#log(`showing "${action}" in chat ${chatId2} failed: ${error2.message}`);
+      this.#send(chatId3, threadId, action).catch((error2) => {
+        this.#log(`showing "${action}" in chat ${chatId3} failed: ${error2.message}`);
       });
     }, "send");
     send();
@@ -84019,13 +84571,13 @@ var TypingIndicator = class {
     this.#active.set(key, { interval, timeout });
   }
   /** Stops the status for a chat: in one thread, or in all its threads. */
-  stop(chatId2, threadId) {
+  stop(chatId3, threadId) {
     if (threadId !== void 0) {
-      this.#clear(keyOf2(chatId2, threadId));
+      this.#clear(keyOf2(chatId3, threadId));
       return;
     }
     for (const key of [...this.#active.keys()]) {
-      if (key === `${chatId2}` || key.startsWith(`${chatId2}:`)) {
+      if (key === `${chatId3}` || key.startsWith(`${chatId3}:`)) {
         this.#clear(key);
       }
     }
@@ -84048,8 +84600,8 @@ var TypingIndicator = class {
     }
   }
 };
-function keyOf2(chatId2, threadId) {
-  return threadId === void 0 ? `${chatId2}` : `${chatId2}:${threadId}`;
+function keyOf2(chatId3, threadId) {
+  return threadId === void 0 ? `${chatId3}` : `${chatId3}:${threadId}`;
 }
 __name(keyOf2, "keyOf");
 
@@ -84138,7 +84690,7 @@ var UserRequests = class {
     this.#nextId = options.nextId ?? (() => randomInt(1, 2 ** 31 - 1));
   }
   /** Opens requests sent together in one chat (one keyboard); their ids, in order. */
-  open(chatId2, data) {
+  open(chatId3, data) {
     this.#prune();
     const ids = [];
     for (let i = 0; i < data.length; i++) {
@@ -84150,7 +84702,7 @@ var UserRequests = class {
     }
     const at = this.#now();
     ids.forEach((id, i) => {
-      this.#open.set(id, { chatId: chatId2, data: data[i], at, group: ids });
+      this.#open.set(id, { chatId: chatId3, data: data[i], at, group: ids });
     });
     while (this.#open.size > MAX_OPEN_USERS_REQUESTS) {
       const oldest = this.#open.keys().next().value;
@@ -84162,10 +84714,10 @@ var UserRequests = class {
     return ids;
   }
   /** Takes an answered request: its data, closing the others on its keyboard. */
-  take(chatId2, requestId) {
+  take(chatId3, requestId) {
     this.#prune();
     const open10 = this.#open.get(requestId);
-    if (open10 === void 0 || open10.chatId !== chatId2) {
+    if (open10 === void 0 || open10.chatId !== chatId3) {
       return void 0;
     }
     for (const id of open10.group) {
@@ -84567,10 +85119,10 @@ var WidgetService = class {
     }, this.#deps.inertAfterMs ?? WIDGET_INERT_AFTER_MS);
     this.#inertTimer.unref();
   }
-  async run(chatId2, action, createdBy) {
+  async run(chatId3, action, createdBy) {
     switch (action.kind) {
       case "create":
-        return this.#create(chatId2, action, createdBy);
+        return this.#create(chatId3, action, createdBy);
       case "update":
         return this.#update(this.#widget(action.widgetId), action);
       case "stop":
@@ -84729,8 +85281,8 @@ var WidgetService = class {
     }
     return widget;
   }
-  async #create(chatId2, action, createdBy) {
-    if (!this.#deps.canSendTo(chatId2)) {
+  async #create(chatId3, action, createdBy) {
+    if (!this.#deps.canSendTo(chatId3)) {
       throw new WidgetError(
         "widgets go only to the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
       );
@@ -84739,7 +85291,7 @@ var WidgetService = class {
     const sizes = checkLayout(html);
     const interactive = action.interactive ?? true;
     const sent = await this.#sendWidget({
-      chat_id: chatId2,
+      chat_id: chatId3,
       ...action.threadId !== void 0 && { message_thread_id: action.threadId },
       html,
       ...action.width !== void 0 && { width: action.width },
@@ -84763,7 +85315,7 @@ var WidgetService = class {
     });
     const now = this.#now();
     const id = this.#deps.store.add({
-      chatId: chatId2,
+      chatId: chatId3,
       ...action.threadId !== void 0 && { threadId: action.threadId },
       messageId: sent.message_id,
       layoutPath: action.layoutPath,
@@ -84786,7 +85338,7 @@ var WidgetService = class {
     this.#events.info("widget.created", "sent a widget", {
       widget_id: id,
       widget_type: widget.type,
-      chat_id: chatId2,
+      chat_id: chatId3,
       ...action.threadId !== void 0 && { thread_id: action.threadId },
       message_id: sent.message_id,
       interactive,
@@ -85283,11 +85835,11 @@ function staleNotice(count3) {
 }
 __name(staleNotice, "staleNotice");
 var PHOTO_CAPTION_CHARS = 1024;
-function topicLink(chatId2, threadId, botUsername) {
-  if (chatId2 > 0) {
+function topicLink(chatId3, threadId, botUsername) {
+  if (chatId3 > 0) {
     return `https://t.me/${botUsername}/${threadId}`;
   }
-  const id = String(-chatId2);
+  const id = String(-chatId3);
   return id.startsWith("100") && id.length > 3 ? `https://t.me/c/${id.slice(3)}/${threadId}` : void 0;
 }
 __name(topicLink, "topicLink");
@@ -85312,9 +85864,9 @@ async function startSwitchboard(deps) {
       const access2 = store.accessOf(userId, bot.ownerId);
       return access2 === "owner" || access2 === "dm" || access2 === "both";
     }, "hasDmAccess"),
-    create: /* @__PURE__ */ __name(async (chatId2, name) => {
+    create: /* @__PURE__ */ __name(async (chatId3, name) => {
       const topic = await deps.telegram.callApi("createForumTopic", {
-        chat_id: chatId2,
+        chat_id: chatId3,
         name
       });
       if (typeof topic?.message_thread_id !== "number") {
@@ -85324,19 +85876,19 @@ async function startSwitchboard(deps) {
     }, "create"),
     // Telegram clients hide a topic with no message in it, so every topic the
     // switchboard creates gets a first message (#225).
-    intro: /* @__PURE__ */ __name(async (chatId2, threadId, role, name) => {
+    intro: /* @__PURE__ */ __name(async (chatId3, threadId, role, name) => {
       const text8 = dmTopicIntro(
         role,
         name,
-        chatId2 === bot.ownerId,
+        chatId3 === bot.ownerId,
         server.attachedLabel,
         role.startsWith("session:") && server.ownerWalledOff(role.slice("session:".length))
       );
-      const [messageId] = await deps.telegram.send(chatId2, text8, { threadId, silent: true });
-      if (role === "general" && chatId2 === bot.ownerId && messageId !== void 0) {
-        store.recordIntroMessage(chatId2, messageId, text8, threadId, now());
+      const [messageId] = await deps.telegram.send(chatId3, text8, { threadId, silent: true });
+      if (role === "general" && chatId3 === bot.ownerId && messageId !== void 0) {
+        store.recordIntroMessage(chatId3, messageId, text8, threadId, now());
         await deps.telegram.callApi("pinChatMessage", {
-          chat_id: chatId2,
+          chat_id: chatId3,
           message_id: messageId,
           disable_notification: true
         });
@@ -85380,7 +85932,24 @@ async function startSwitchboard(deps) {
     recreate: /* @__PURE__ */ __name((identity2) => dmTopics.recreate(bot.ownerId, sessionRole(identity2)), "recreate"),
     othersKnown: /* @__PURE__ */ __name((identity2) => dmTopics.hasOtherSession(identity2), "othersKnown")
   };
-  const telegram = dmTopicPort(deps.telegram, dmThreads);
+  const migrations = new ChatMigrations({
+    move: /* @__PURE__ */ __name(({ from, to }) => store.moveChat(from, to), "move"),
+    title: /* @__PURE__ */ __name(({ from, to }) => store.chatTitle(to, from), "title"),
+    configMentions: /* @__PURE__ */ __name((id) => configMentions(bot, id), "configMentions"),
+    tellOwner: /* @__PURE__ */ __name(async (text8) => {
+      await sendText(bot.ownerId, text8, void 0, "switchboard", {
+        silent: noticeSilent("chat-migrated", bot.quietNotices)
+      });
+    }, "tellOwner"),
+    log: log2
+  });
+  const telegram = migrationPort(dmTopicPort(deps.telegram, dmThreads), async (migration) => {
+    try {
+      await migrations.handle(migration);
+    } catch (error2) {
+      log2(`moving chat ${migration.from} to ${migration.to} failed: ${error2.message}`);
+    }
+  });
   const withGeneralThread = /* @__PURE__ */ __name(async (message) => {
     if (message.chat.type !== "private" || message.is_topic_message === true) {
       return message;
@@ -85394,7 +85963,9 @@ async function startSwitchboard(deps) {
   const telemetry = deps.telemetry ?? new SwitchboardTelemetry();
   const adminSpans = /* @__PURE__ */ new Map();
   let observe;
-  const recordSent = /* @__PURE__ */ __name((sent) => {
+  const recordSent = /* @__PURE__ */ __name((given) => {
+    const movedTo = migrations.movedTo(given.chatId);
+    const sent = movedTo === void 0 ? given : { ...given, chatId: movedTo };
     const session = sent.by === "switchboard" ? void 0 : server.requesterSession;
     store.recordSent({ ...sent, ...session !== void 0 && { session } });
     telemetry.sent(sent.by === "switchboard" ? "switchboard" : "session", sent.messageIds.length);
@@ -85419,8 +85990,8 @@ async function startSwitchboard(deps) {
   const identity = await telegram.identify();
   events.info("telegram.identity", "connected to Telegram", { bot_id: identity.id });
   const membership = new MembershipLearner({
-    lookup: /* @__PURE__ */ __name((chatId2) => telegram.describeGroup(chatId2, identity.id), "lookup"),
-    membership: /* @__PURE__ */ __name((chatId2) => store.admin.membership(chatId2), "membership"),
+    lookup: /* @__PURE__ */ __name((chatId3) => telegram.describeGroup(chatId3, identity.id), "lookup"),
+    membership: /* @__PURE__ */ __name((chatId3) => store.admin.membership(chatId3), "membership"),
     setMembership: /* @__PURE__ */ __name((m) => store.admin.setMembership(m), "setMembership"),
     report: /* @__PURE__ */ __name((outcome) => {
       if (outcome.kind === "learned") {
@@ -85446,7 +86017,7 @@ async function startSwitchboard(deps) {
     store: store.stickers,
     botUsername: /* @__PURE__ */ __name(() => identity.username, "botUsername"),
     ownerId: bot.ownerId,
-    mediaFor: /* @__PURE__ */ __name((chatId2, messageId) => store.mediaFor(chatId2, messageId), "mediaFor"),
+    mediaFor: /* @__PURE__ */ __name((chatId3, messageId) => store.mediaFor(chatId3, messageId), "mediaFor"),
     defaultChat: /* @__PURE__ */ __name(() => bot.ownerId, "defaultChat"),
     recordSent,
     // Code commands' stickers and photos for inline answers (inline.sticker-stash: where they go).
@@ -85467,14 +86038,14 @@ async function startSwitchboard(deps) {
   let recentForward;
   const transcription = new Transcription(bot.transcribe, log2, deps.transcriptionInstall);
   const typing = new TypingIndicator(
-    (chatId2, threadId, action) => telegram.sendTyping(chatId2, threadId, action),
+    (chatId3, threadId, action) => telegram.sendTyping(chatId3, threadId, action),
     {
       ...deps.typingTimeoutMs !== void 0 && { timeoutMs: deps.typingTimeoutMs },
       log: log2
     }
   );
   const recording = new TypingIndicator(
-    (chatId2, threadId, action) => telegram.sendTyping(chatId2, threadId, action),
+    (chatId3, threadId, action) => telegram.sendTyping(chatId3, threadId, action),
     { log: log2 }
   );
   const transcriber = new Transcriber({
@@ -85485,16 +86056,16 @@ async function startSwitchboard(deps) {
     ...deps.transcribeCommand !== void 0 && { command: deps.transcribeCommand },
     log: log2
   });
-  const transcribeNote = /* @__PURE__ */ __name(async (chatId2, messageId, retry, threadId = store.threadOf(chatId2, messageId)) => {
+  const transcribeNote = /* @__PURE__ */ __name(async (chatId3, messageId, retry, threadId = store.threadOf(chatId3, messageId)) => {
     if (messageId === 0) {
       throw new TranscribeError("an ephemeral message's voice note cannot be transcribed");
     }
-    const media = store.mediaFor(chatId2, messageId);
+    const media = store.mediaFor(chatId3, messageId);
     if (media === void 0) {
-      throw new TranscribeError(`message ${messageId} in chat ${chatId2} has no stored media`);
+      throw new TranscribeError(`message ${messageId} in chat ${chatId3} has no stored media`);
     }
     const result = /* @__PURE__ */ __name((text8, stored) => ({
-      chatId: chatId2,
+      chatId: chatId3,
       messageId,
       kind: media.kind === "video_note" ? "video_note" : "voice",
       ...media.duration !== void 0 && { duration: media.duration },
@@ -85510,7 +86081,7 @@ async function startSwitchboard(deps) {
       );
     }
     recording.start(
-      chatId2,
+      chatId3,
       threadId,
       media.kind === "video_note" ? "record_video_note" : "record_voice"
     );
@@ -85518,33 +86089,33 @@ async function startSwitchboard(deps) {
     try {
       const text8 = await telemetry.tracer.withSpan(
         "transcribe",
-        { attributes: { chat_id: chatId2, message_id: messageId, "media.kind": media.kind } },
+        { attributes: { chat_id: chatId3, message_id: messageId, "media.kind": media.kind } },
         () => transcriber.transcribe(media)
       );
       telemetry.transcription("ok", (performance.now() - started) / 1e3);
-      store.saveTranscript(chatId2, messageId, { ok: true, text: text8 });
+      store.saveTranscript(chatId3, messageId, { ok: true, text: text8 });
       return result(text8, false);
     } catch (error2) {
       if (error2 instanceof TranscribeError && error2.ran) {
         telemetry.transcription("failed", (performance.now() - started) / 1e3);
-        store.saveTranscript(chatId2, messageId, { ok: false, error: error2.message });
+        store.saveTranscript(chatId3, messageId, { ok: false, error: error2.message });
       }
       throw error2;
     } finally {
-      recording.stop(chatId2, threadId);
+      recording.stop(chatId3, threadId);
     }
   }, "transcribeNote");
-  const autoTranscribe = /* @__PURE__ */ __name(async (chatId2, messageId, threadId, media) => {
+  const autoTranscribe = /* @__PURE__ */ __name(async (chatId3, messageId, threadId, media) => {
     const auto = bot.transcribe?.autoMaxMs;
     if (auto === void 0 || !transcriber.accepts(media, auto)) {
       return media;
     }
     try {
-      await transcribeNote(chatId2, messageId, false, threadId);
+      await transcribeNote(chatId3, messageId, false, threadId);
     } catch (error2) {
       log2(`transcribing a delivered note failed: ${error2.message}`);
     }
-    return store.mediaFor(chatId2, messageId) ?? media;
+    return store.mediaFor(chatId3, messageId) ?? media;
   }, "autoTranscribe");
   const describeDelivered = /* @__PURE__ */ __name((media) => {
     const summary = toDescription(media);
@@ -85555,13 +86126,13 @@ async function startSwitchboard(deps) {
     return via === void 0 ? session : `${via}, ${session}`;
   }, "sessionBy");
   const userRequests = new UserRequests();
-  const sendWithKeyboard = /* @__PURE__ */ __name(async (chatId2, text8, threadId, by, keyboard) => {
-    const thread = await dmThreads.resolve(chatId2, threadId);
-    const messageIds = await telegram.send(chatId2, text8, {
+  const sendWithKeyboard = /* @__PURE__ */ __name(async (chatId3, text8, threadId, by, keyboard) => {
+    const thread = await dmThreads.resolve(chatId3, threadId);
+    const messageIds = await telegram.send(chatId3, text8, {
       threadId: thread,
       replyKeyboard: keyboard
     });
-    recordSent({ chatId: chatId2, threadId: thread, messageIds, text: text8, by });
+    recordSent({ chatId: chatId3, threadId: thread, messageIds, text: text8, by });
     return messageIds;
   }, "sendWithKeyboard");
   const allowPick = /* @__PURE__ */ __name(async (message, pick2) => {
@@ -85621,22 +86192,22 @@ async function startSwitchboard(deps) {
     }
     const shared = parseUsersShared(message.users_shared);
     const from = message.from;
-    const chatId2 = message.chat.id;
-    if (shared === void 0 || from === void 0 || message.chat.type !== "private" || from.id !== chatId2) {
-      log2(`a users_shared message in chat ${chatId2} could not be read; dropped`);
+    const chatId3 = message.chat.id;
+    if (shared === void 0 || from === void 0 || message.chat.type !== "private" || from.id !== chatId3) {
+      log2(`a users_shared message in chat ${chatId3} could not be read; dropped`);
       return true;
     }
     const threadId = threadOf(message);
     const answer2 = /* @__PURE__ */ __name(async (text8) => {
       try {
-        await sendWithKeyboard(chatId2, text8, threadId, "switchboard", REMOVE_KEYBOARD);
+        await sendWithKeyboard(chatId3, text8, threadId, "switchboard", REMOVE_KEYBOARD);
       } catch (error2) {
-        log2(`answering shared users in chat ${chatId2} failed: ${error2.message}`);
+        log2(`answering shared users in chat ${chatId3} failed: ${error2.message}`);
       }
     }, "answer");
-    const purpose = userRequests.take(chatId2, shared.requestId);
+    const purpose = userRequests.take(chatId3, shared.requestId);
     if (purpose === void 0) {
-      log2(`shared users for request ${shared.requestId}, which is not open, in chat ${chatId2}`);
+      log2(`shared users for request ${shared.requestId}, which is not open, in chat ${chatId3}`);
       await answer2(
         "That request is no longer open, so nothing was passed on. Ask again if it is still needed."
       );
@@ -85660,7 +86231,7 @@ async function startSwitchboard(deps) {
     const thread = threadId ?? purpose.threadId;
     server.usersShared({
       type: "users-shared",
-      chatId: chatId2,
+      chatId: chatId3,
       ...thread !== void 0 && { threadId: thread },
       requestId: shared.requestId,
       messageId: purpose.messageId ?? 0,
@@ -85672,21 +86243,21 @@ async function startSwitchboard(deps) {
     );
     return true;
   }, "onUsersShared");
-  const appButtonsIn = /* @__PURE__ */ __name((chatId2) => {
+  const appButtonsIn = /* @__PURE__ */ __name((chatId3) => {
     const service = apps2;
-    return service === void 0 ? void 0 : (appId) => service.appButton(appId, chatId2);
+    return service === void 0 ? void 0 : (appId) => service.appButton(appId, chatId3);
   }, "appButtonsIn");
-  const withButtons2 = /* @__PURE__ */ __name(async (chatId2, options, ephemeral, send) => {
+  const withButtons2 = /* @__PURE__ */ __name(async (chatId3, options, ephemeral, send) => {
     if (options?.buttons === void 0) {
       return send(void 0);
     }
     const { keyboard, ids } = store.createButtons(
-      chatId2,
+      chatId3,
       options.buttons,
       options.once === true,
       Date.now(),
       options.who,
-      appButtonsIn(chatId2)
+      appButtonsIn(chatId3)
     );
     let messageIds;
     try {
@@ -85703,13 +86274,13 @@ async function startSwitchboard(deps) {
     }
     return messageIds;
   }, "withButtons");
-  const sendText = /* @__PURE__ */ __name(async (chatId2, text8, threadId, by, extras) => {
-    threadId = await dmThreads.resolve(chatId2, threadId);
+  const sendText = /* @__PURE__ */ __name(async (chatId3, text8, threadId, by, extras) => {
+    threadId = await dmThreads.resolve(chatId3, threadId);
     const messageIds = await withButtons2(
-      chatId2,
+      chatId3,
       extras,
       false,
-      (keyboard) => telegram.send(chatId2, text8, {
+      (keyboard) => telegram.send(chatId3, text8, {
         threadId,
         replyMarkup: keyboard,
         silent: extras?.silent,
@@ -85717,57 +86288,57 @@ async function startSwitchboard(deps) {
         ...extras?.replyStrict === true && { replyStrict: true }
       })
     );
-    recordSent({ chatId: chatId2, threadId, messageIds, text: text8, by });
+    recordSent({ chatId: chatId3, threadId, messageIds, text: text8, by });
     return messageIds;
   }, "sendText");
   const adminStatus = /* @__PURE__ */ new Map();
-  const adminOrUnknown = /* @__PURE__ */ __name(async (chatId2) => {
-    const known2 = adminStatus.get(chatId2);
+  const adminOrUnknown = /* @__PURE__ */ __name(async (chatId3) => {
+    const known2 = adminStatus.get(chatId3);
     if (known2 !== void 0 && Date.now() - known2.at < ADMIN_STATUS_TTL_MS) {
       return known2.admin;
     }
     try {
-      const status = await telegram.memberStatus(chatId2, identity.id);
+      const status = await telegram.memberStatus(chatId3, identity.id);
       const admin2 = status === "administrator" || status === "creator";
-      adminStatus.set(chatId2, { admin: admin2, at: Date.now() });
+      adminStatus.set(chatId3, { admin: admin2, at: Date.now() });
       return admin2;
     } catch (error2) {
-      log2(`checking the bot's status in chat ${chatId2} failed: ${error2.message}`);
+      log2(`checking the bot's status in chat ${chatId3} failed: ${error2.message}`);
       return void 0;
     }
   }, "adminOrUnknown");
-  const isAdmin = /* @__PURE__ */ __name(async (chatId2) => {
-    const admin2 = await adminOrUnknown(chatId2);
+  const isAdmin = /* @__PURE__ */ __name(async (chatId3) => {
+    const admin2 = await adminOrUnknown(chatId3);
     if (admin2 === void 0) {
-      adminStatus.set(chatId2, { admin: false, at: Date.now() });
+      adminStatus.set(chatId3, { admin: false, at: Date.now() });
     }
     return admin2 ?? false;
   }, "isAdmin");
-  const planEphemeral = /* @__PURE__ */ __name(async (chatId2, target) => {
-    if (chatId2 > 0) {
+  const planEphemeral = /* @__PURE__ */ __name(async (chatId3, target) => {
+    if (chatId3 > 0) {
       return { fallback: "a private chat is private already: sent there as an ordinary message" };
     }
-    const receivedAt = target.replyToEphemeral === void 0 ? void 0 : store.ephemeralReceivedAt(chatId2, target.replyToEphemeral);
+    const receivedAt = target.replyToEphemeral === void 0 ? void 0 : store.ephemeralReceivedAt(chatId3, target.replyToEphemeral);
     if (receivedAt !== void 0 && Date.now() - receivedAt < EPHEMERAL_REPLY_WINDOW_MS - EPHEMERAL_REPLY_MARGIN_MS) {
       return { ephemeral: { receiverId: target.toUserId, replyTo: target.replyToEphemeral } };
     }
-    if (await isAdmin(chatId2)) {
+    if (await isAdmin(chatId3)) {
       return { ephemeral: { receiverId: target.toUserId } };
     }
     return {
       fallback: "the bot is not an administrator in this chat, and Telegram allows an ephemeral answer only within 15 seconds of the message it answers: sent publicly instead"
     };
   }, "planEphemeral");
-  const sendEphemeralText = /* @__PURE__ */ __name(async (chatId2, text8, threadId, target, by, extras) => {
-    const plan = await planEphemeral(chatId2, target);
+  const sendEphemeralText = /* @__PURE__ */ __name(async (chatId3, text8, threadId, target, by, extras) => {
+    const plan = await planEphemeral(chatId3, target);
     let fallback = "fallback" in plan ? plan.fallback : void 0;
     if ("ephemeral" in plan) {
       try {
         const ephemeralIds = await withButtons2(
-          chatId2,
+          chatId3,
           extras,
           true,
-          (keyboard) => telegram.send(chatId2, text8, {
+          (keyboard) => telegram.send(chatId3, text8, {
             threadId,
             ephemeral: plan.ephemeral,
             replyMarkup: keyboard,
@@ -85775,7 +86346,7 @@ async function startSwitchboard(deps) {
           })
         );
         recordSent({
-          chatId: chatId2,
+          chatId: chatId3,
           threadId,
           messageIds: ephemeralIds,
           text: text8,
@@ -85787,8 +86358,8 @@ async function startSwitchboard(deps) {
         fallback = `Telegram refused the ephemeral message (${error2.message}): sent publicly instead`;
       }
     }
-    const messageIds = await sendText(chatId2, text8, threadId, by, extras);
-    return { messageIds, ...fallback !== void 0 && chatId2 < 0 && { fallback } };
+    const messageIds = await sendText(chatId3, text8, threadId, by, extras);
+    return { messageIds, ...fallback !== void 0 && chatId3 < 0 && { fallback } };
   }, "sendEphemeralText");
   const formatFor = /* @__PURE__ */ __name((text8, format) => {
     try {
@@ -85827,7 +86398,7 @@ async function startSwitchboard(deps) {
       return run4(void 0);
     }
   }, "withEntities");
-  const sendStyled = /* @__PURE__ */ __name(async (chatId2, text8, threadId, by, extras, target) => {
+  const sendStyled = /* @__PURE__ */ __name(async (chatId3, text8, threadId, by, extras, target) => {
     const plain3 = extras?.formatted !== void 0 ? { formatted: extras.formatted } : formatFor(text8, extras?.format);
     const styled = { ...plain3, formatted: withAttribution(plain3.formatted, extras?.attribution) };
     let formatFallback = styled.fallback;
@@ -85835,12 +86406,12 @@ async function startSwitchboard(deps) {
     let replyLinked = true;
     const linkPreview = linkPreviewOptions(extras?.linkPreview);
     const sendWith = /* @__PURE__ */ __name((ephemeral) => withButtons2(
-      chatId2,
+      chatId3,
       extras,
       ephemeral !== void 0,
       (keyboard) => withEntities(
         styled.formatted.entities,
-        (entities) => telegram.send(chatId2, styled.formatted.text, {
+        (entities) => telegram.send(chatId3, styled.formatted.text, {
           threadId,
           ephemeral,
           replyMarkup: keyboard,
@@ -85864,12 +86435,12 @@ async function startSwitchboard(deps) {
     let outcome;
     let fallback;
     if (target !== void 0) {
-      const plan = await planEphemeral(chatId2, target);
+      const plan = await planEphemeral(chatId3, target);
       if ("ephemeral" in plan) {
         try {
           const ephemeralIds = await sendWith(plan.ephemeral);
           recordSent({
-            chatId: chatId2,
+            chatId: chatId3,
             threadId,
             messageIds: ephemeralIds,
             text: styled.formatted.text,
@@ -85886,8 +86457,8 @@ async function startSwitchboard(deps) {
     }
     if (outcome === void 0) {
       const messageIds = await sendWith(void 0);
-      recordSent({ chatId: chatId2, threadId, messageIds, text: styled.formatted.text, by });
-      outcome = { messageIds, ...fallback !== void 0 && chatId2 < 0 && { fallback } };
+      recordSent({ chatId: chatId3, threadId, messageIds, text: styled.formatted.text, by });
+      outcome = { messageIds, ...fallback !== void 0 && chatId3 < 0 && { fallback } };
       if (extras?.replyTo !== void 0) {
         if (replyLinked) {
           outcome.repliedTo = extras.replyTo;
@@ -85907,12 +86478,12 @@ async function startSwitchboard(deps) {
       } else {
         try {
           await telegram.callApi("pinChatMessage", {
-            chat_id: chatId2,
+            chat_id: chatId3,
             message_id: first,
             disable_notification: true
           });
           outcome.pinned = true;
-          ownPin(chatId2, first);
+          ownPin(chatId3, first);
         } catch (error2) {
           outcome.pinFailed = error2.message;
         }
@@ -85920,13 +86491,13 @@ async function startSwitchboard(deps) {
     }
     return outcome;
   }, "sendStyled");
-  const ownOrFail = /* @__PURE__ */ __name((chatId2, ref) => {
+  const ownOrFail = /* @__PURE__ */ __name((chatId3, ref) => {
     const key = ref.messageId !== void 0 ? { messageId: ref.messageId } : { ephemeralId: ref.ephemeralId };
-    const own = store.ownMessage(chatId2, key);
+    const own = store.ownMessage(chatId3, key);
     const name = ref.messageId !== void 0 ? `#${ref.messageId}` : `#e${ref.ephemeralId}`;
     if (own === void 0) {
       throw new Error(
-        `${name} is not a message this bot sent in chat ${chatId2}: only the bot's own messages can be changed`
+        `${name} is not a message this bot sent in chat ${chatId3}: only the bot's own messages can be changed`
       );
     }
     if (own.deleted) {
@@ -85979,14 +86550,14 @@ async function startSwitchboard(deps) {
     await answered(request.chatId);
     return messageIds;
   }, "forwardMessages");
-  const editOwn = /* @__PURE__ */ __name(async (chatId2, request) => {
-    const { own, name } = ownOrFail(chatId2, request);
+  const editOwn = /* @__PURE__ */ __name(async (chatId3, request) => {
+    const { own, name } = ownOrFail(chatId3, request);
     const ephemeral = own.ephemeralId !== void 0;
     const target = ephemeral ? {
-      chat_id: chatId2,
+      chat_id: chatId3,
       receiver_user_id: own.receiverId,
       ephemeral_message_id: own.ephemeralId
-    } : { chat_id: chatId2, message_id: own.messageId };
+    } : { chat_id: chatId3, message_id: own.messageId };
     const source = request.text ?? request.caption;
     const formatted = request.formatted !== void 0 ? { formatted: request.formatted } : source === void 0 ? void 0 : formatFor(source, request.format);
     const styled = formatted === void 0 ? void 0 : { ...formatted, formatted: withAttribution(formatted.formatted, request.attribution) };
@@ -85997,12 +86568,12 @@ async function startSwitchboard(deps) {
     let created;
     if (request.buttons !== void 0) {
       created = store.createButtons(
-        chatId2,
+        chatId3,
         request.buttons,
         false,
         Date.now(),
         request.who,
-        appButtonsIn(chatId2)
+        appButtonsIn(chatId3)
       );
     }
     const markup = created !== void 0 ? { reply_markup: created.keyboard } : request.removeButtons === true ? { reply_markup: { inline_keyboard: [] } } : {};
@@ -86052,7 +86623,7 @@ async function startSwitchboard(deps) {
     }
     const messageKey2 = ephemeral ? own.ephemeralId : own.messageId;
     if (created !== void 0 || request.removeButtons === true) {
-      store.markButtonsRemoved(chatId2, messageKey2, ephemeral);
+      store.markButtonsRemoved(chatId3, messageKey2, ephemeral);
     }
     if (created !== void 0) {
       store.attachButtons(created.ids, messageKey2, ephemeral);
@@ -86069,11 +86640,11 @@ async function startSwitchboard(deps) {
       ...formatFallback !== void 0 && { formatFallback }
     };
   }, "editOwn");
-  const deleteOwn = /* @__PURE__ */ __name(async (chatId2, request) => {
+  const deleteOwn = /* @__PURE__ */ __name(async (chatId3, request) => {
     if (request.ephemeralId !== void 0) {
-      const { own, name } = ownOrFail(chatId2, { ephemeralId: request.ephemeralId });
+      const { own, name } = ownOrFail(chatId3, { ephemeralId: request.ephemeralId });
       await telegram.callApi("deleteEphemeralMessage", {
-        chat_id: chatId2,
+        chat_id: chatId3,
         receiver_user_id: own.receiverId,
         ephemeral_message_id: own.ephemeralId
       });
@@ -86081,16 +86652,16 @@ async function startSwitchboard(deps) {
       return { summary: `deleted ${name}` };
     }
     const ids = request.messageIds ?? [];
-    const owns = ids.map((messageId) => ownOrFail(chatId2, { messageId }).own);
+    const owns = ids.map((messageId) => ownOrFail(chatId3, { messageId }).own);
     if (bot.confirm === "always") {
       const outcome = await admin.request(
-        chatId2,
+        chatId3,
         { kind: "delete-messages", messageIds: ids },
         sessionBy()
       );
       return { summary: outcome.summary };
     }
-    await telegram.callApi("deleteMessages", { chat_id: chatId2, message_ids: ids });
+    await telegram.callApi("deleteMessages", { chat_id: chatId3, message_ids: ids });
     store.markDeleted(owns.map((own) => own.row));
     return { summary: `deleted ${ids.map((id) => `#${id}`).join(", ")}` };
   }, "deleteOwn");
@@ -86108,17 +86679,17 @@ async function startSwitchboard(deps) {
     await sendText(message.chat.id, text8, threadOf(message), "switchboard");
   }, "answerIn");
   const photoIds = /* @__PURE__ */ new Map();
-  const sendConfiguredPhoto = /* @__PURE__ */ __name(async (chatId2, file, key, options) => {
+  const sendConfiguredPhoto = /* @__PURE__ */ __name(async (chatId3, file, key, options) => {
     const cached = photoIds.get(key);
     if (cached !== void 0) {
       try {
-        return (await telegram.sendPhotoFile(chatId2, { fileId: cached }, options)).messageId;
+        return (await telegram.sendPhotoFile(chatId3, { fileId: cached }, options)).messageId;
       } catch (error2) {
         log2(`resending a cached picture failed (${error2.message}); uploading it again`);
         photoIds.delete(key);
       }
     }
-    const sent = await telegram.sendPhotoFile(chatId2, { path: file }, options);
+    const sent = await telegram.sendPhotoFile(chatId3, { path: file }, options);
     if (sent.fileId !== void 0) {
       photoIds.set(key, sent.fileId);
     }
@@ -86148,13 +86719,13 @@ async function startSwitchboard(deps) {
       }
       return;
     }
-    const chatId2 = message.chat.id;
+    const chatId3 = message.chat.id;
     const threadId = threadOf(message);
     const caption = text8 !== void 0 && text8.length <= PHOTO_CAPTION_CHARS ? text8 : void 0;
     let ephemeral;
     let ephemeralTo;
     if (isEphemeral(message) && message.from !== void 0) {
-      const plan = await planEphemeral(chatId2, {
+      const plan = await planEphemeral(chatId3, {
         toUserId: message.from.id,
         replyToEphemeral: message.ephemeral_message_id
       });
@@ -86168,12 +86739,12 @@ async function startSwitchboard(deps) {
     const describe4 = `[photo ${path29.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
     let sent;
     try {
-      sent = await sendConfiguredPhoto(chatId2, photo, key, { caption, threadId, ephemeral });
+      sent = await sendConfiguredPhoto(chatId3, photo, key, { caption, threadId, ephemeral });
     } catch (error2) {
       if (ephemeral === void 0) {
         log2(`sending the picture of a configured response failed: ${error2.message}`);
         if (text8 !== void 0) {
-          await sendText(chatId2, text8, threadId, "switchboard");
+          await sendText(chatId3, text8, threadId, "switchboard");
         }
         return;
       }
@@ -86182,10 +86753,10 @@ async function startSwitchboard(deps) {
       );
       ephemeral = void 0;
       ephemeralTo = void 0;
-      sent = await sendConfiguredPhoto(chatId2, photo, key, { caption, threadId });
+      sent = await sendConfiguredPhoto(chatId3, photo, key, { caption, threadId });
     }
     recordSent({
-      chatId: chatId2,
+      chatId: chatId3,
       threadId,
       messageIds: [sent],
       text: describe4,
@@ -86196,10 +86767,10 @@ async function startSwitchboard(deps) {
       await answerIn(message, text8);
     }
   }, "answerResponse");
-  const setReaction = /* @__PURE__ */ __name(async (chatId2, messageId, reaction, auto) => {
+  const setReaction = /* @__PURE__ */ __name(async (chatId3, messageId, reaction, auto) => {
     try {
-      await telegram.react(chatId2, messageId, reaction);
-      store.setBotReaction(chatId2, messageId, reaction, auto);
+      await telegram.react(chatId3, messageId, reaction);
+      store.setBotReaction(chatId3, messageId, reaction, auto);
     } catch (error2) {
       if (!auto) {
         if (reaction !== void 0 && customEmojiIdOf(reaction) !== void 0 && /REACTION_INVALID/.test(error2.message)) {
@@ -86207,17 +86778,17 @@ async function startSwitchboard(deps) {
         }
         throw error2;
       }
-      log2(`setting a reaction in chat ${chatId2} failed: ${error2.message}`);
+      log2(`setting a reaction in chat ${chatId3} failed: ${error2.message}`);
     }
   }, "setReaction");
   const queueMarks = new QueueMarks({
     ownerId: bot.ownerId,
-    react: /* @__PURE__ */ __name(async (chatId2, messageId, reaction) => {
-      await telegram.react(chatId2, messageId, reaction);
-      store.setBotReaction(chatId2, messageId, reaction, true);
+    react: /* @__PURE__ */ __name(async (chatId3, messageId, reaction) => {
+      await telegram.react(chatId3, messageId, reaction);
+      store.setBotReaction(chatId3, messageId, reaction, true);
     }, "react"),
-    chatReactions: /* @__PURE__ */ __name(async (chatId2) => {
-      const chat = await telegram.callApi("getChat", { chat_id: chatId2 });
+    chatReactions: /* @__PURE__ */ __name(async (chatId3) => {
+      const chat = await telegram.callApi("getChat", { chat_id: chatId3 });
       return chat.available_reactions;
     }, "chatReactions"),
     describeCustomEmoji: /* @__PURE__ */ __name((ids) => telegram.describeCustomEmoji(ids), "describeCustomEmoji"),
@@ -86249,12 +86820,12 @@ async function startSwitchboard(deps) {
       }
       return { messageId: id };
     }, "postButtons"),
-    deleteButtons: /* @__PURE__ */ __name(async (chatId2, message) => {
+    deleteButtons: /* @__PURE__ */ __name(async (chatId3, message) => {
       await (message.ephemeralTo !== void 0 ? telegram.callApi("deleteEphemeralMessage", {
-        chat_id: chatId2,
+        chat_id: chatId3,
         receiver_user_id: message.ephemeralTo,
         ephemeral_message_id: message.messageId
-      }) : telegram.callApi("deleteMessage", { chat_id: chatId2, message_id: message.messageId }));
+      }) : telegram.callApi("deleteMessage", { chat_id: chatId3, message_id: message.messageId }));
     }, "deleteButtons"),
     delivered: /* @__PURE__ */ __name(async (ref) => {
       typing.start(ref.chatId, ref.threadId);
@@ -86306,10 +86877,10 @@ async function startSwitchboard(deps) {
     }
     return Promise.all(pending3).then(() => void 0);
   }, "lookUpCustomEmoji");
-  const answered = /* @__PURE__ */ __name(async (chatId2) => {
-    typing.stop(chatId2);
-    for (const messageId of store.autoReacted(chatId2, DELIVERED_REACTION)) {
-      await setReaction(chatId2, messageId, ANSWERED_REACTION, true);
+  const answered = /* @__PURE__ */ __name(async (chatId3) => {
+    typing.stop(chatId3);
+    for (const messageId of store.autoReacted(chatId3, DELIVERED_REACTION)) {
+      await setReaction(chatId3, messageId, ANSWERED_REACTION, true);
     }
   }, "answered");
   const frontDeskOffers = /* @__PURE__ */ new Map();
@@ -86786,7 +87357,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return true;
     }
     await answer2("Saving\u2026");
-    const chatId2 = press.message?.chat.id ?? bot.ownerId;
+    const chatId3 = press.message?.chat.id ?? bot.ownerId;
     const threadId = press.message?.is_topic_message ? press.message.message_thread_id : void 0;
     let text8;
     try {
@@ -86795,7 +87366,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       log2(`/settings save failed: ${error2.message}`);
       text8 = `Not saved: ${error2.message}`;
     }
-    await sendText(chatId2, text8, threadId, "switchboard");
+    await sendText(chatId3, text8, threadId, "switchboard");
     return true;
   }, "onSettingsPress");
   const onFormPress = /* @__PURE__ */ __name(async (press) => {
@@ -87026,11 +87597,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const backlogs = /* @__PURE__ */ new Map();
   const settleMs = deps.staleSettleMs ?? STALE_SETTLE_MS;
   const holdStale = /* @__PURE__ */ __name((message, decision) => {
-    const chatId2 = message.chat.id;
-    let backlog = backlogs.get(chatId2);
+    const chatId3 = message.chat.id;
+    let backlog = backlogs.get(chatId3);
     if (backlog === void 0) {
       backlog = { forwards: [], answers: /* @__PURE__ */ new Map() };
-      backlogs.set(chatId2, backlog);
+      backlogs.set(chatId3, backlog);
     }
     if (decision.action === "forward") {
       backlog.forwards.push(message);
@@ -87040,9 +87611,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     clearTimeout(backlog.timer);
     backlog.timer = setTimeout(() => {
-      backlogs.delete(chatId2);
+      backlogs.delete(chatId3);
       flushStale(backlog).catch(
-        (error2) => log2(`summarising a backlog in chat ${chatId2} failed: ${error2.message}`)
+        (error2) => log2(`summarising a backlog in chat ${chatId3} failed: ${error2.message}`)
       );
     }, settleMs);
     backlog.timer.unref();
@@ -87056,14 +87627,14 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (last === void 0) {
       return;
     }
-    const chatId2 = last.chat.id;
+    const chatId3 = last.chat.id;
     const threadId = threadOf(last);
     events.info("backlog.held", "late messages kept, not delivered", {
-      chat_id: chatId2,
+      chat_id: chatId3,
       count: forwards.length
     });
     if (server.attachedLabel === void 0) {
-      await sendText(chatId2, NO_SESSION_REPLY, threadId, "switchboard");
+      await sendText(chatId3, NO_SESSION_REPLY, threadId, "switchboard");
       return;
     }
     const times = forwards.map((message) => message.date * 1e3);
@@ -87083,7 +87654,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       newest: Math.max(...times),
       ids: forwards.filter((message) => !isEphemeral(message)).map((m) => m.message_id)
     });
-    await sendText(chatId2, staleNotice(forwards.length), threadId, "switchboard", {
+    await sendText(chatId3, staleNotice(forwards.length), threadId, "switchboard", {
       silent: noticeSilent("offline-backlog", bot.quietNotices)
     });
   }, "flushStale");
@@ -87097,12 +87668,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     return bot.pinsFrom === "owner" ? userId === bot.ownerId : isAllowed(userId);
   }, "pinCounts");
   const storePin = /* @__PURE__ */ __name((pinned, pin) => {
-    const chatId2 = pinned.chat.id;
-    if (!store.hasMessage(chatId2, pinned.message_id) && pinned.date > 0) {
+    const chatId3 = pinned.chat.id;
+    if (!store.hasMessage(chatId3, pinned.message_id) && pinned.date > 0) {
       store.record(pinned, { action: "ignore", reason: "pinned" });
     }
     const marked = store.markPinned({
-      chatId: chatId2,
+      chatId: chatId3,
       messageId: pinned.message_id,
       at: pin.at,
       ...pin.by !== void 0 && { by: pin.by.id },
@@ -87112,7 +87683,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (marked) {
       telemetry.pinRecorded(pin.source);
       events.info("store.pinned", "a pinned message is kept by the pin retention", {
-        chat_id: chatId2,
+        chat_id: chatId3,
         message_id: pinned.message_id,
         source: pin.source
       });
@@ -87125,9 +87696,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     storePin(pinned, { at: service.date * 1e3, by: service.from, source: "service" });
   }, "onPinned");
-  const ownPin = /* @__PURE__ */ __name((chatId2, messageId) => {
+  const ownPin = /* @__PURE__ */ __name((chatId3, messageId) => {
     const marked = store.markPinned({
-      chatId: chatId2,
+      chatId: chatId3,
       messageId,
       at: Date.now(),
       by: identity.id,
@@ -87138,8 +87709,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       telemetry.pinRecorded("bot");
     }
   }, "ownPin");
-  const readTopPin = /* @__PURE__ */ __name(async (chatId2) => {
-    const chat = await telegram.callApi("getChat", { chat_id: chatId2 });
+  const readTopPin = /* @__PURE__ */ __name(async (chatId3) => {
+    const chat = await telegram.callApi("getChat", { chat_id: chatId3 });
     const pinned = chat?.pinned_message;
     if (pinned === void 0 || pinned.message_id === 0) {
       return void 0;
@@ -87388,18 +87959,18 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
   }, "onStranger");
   const moveWarned = /* @__PURE__ */ new Set();
-  const tagMovesIn = /* @__PURE__ */ __name((chatId2) => {
+  const tagMovesIn = /* @__PURE__ */ __name((chatId3) => {
     const moving = tagWatches().filter(
-      (watch) => watch.actions !== void 0 && (watch.chats === void 0 || watch.chats.includes(chatId2))
+      (watch) => watch.actions !== void 0 && (watch.chats === void 0 || watch.chats.includes(chatId3))
     );
     if (moving.length === 0) {
       return void 0;
     }
     const tags = moving.map((watch) => `#${watch.tag} \u2192 topic ${watch.actions?.moveToTopic}`);
-    return canDeleteIn(chatId2) ? `active (${tags.join(", ")})` : `off: the bot is not an administrator with the delete messages right (${tags.join(", ")})`;
+    return canDeleteIn(chatId3) ? `active (${tags.join(", ")})` : `off: the bot is not an administrator with the delete messages right (${tags.join(", ")})`;
   }, "tagMovesIn");
-  const canDeleteIn = /* @__PURE__ */ __name((chatId2) => {
-    const membership2 = store.admin.membership(chatId2);
+  const canDeleteIn = /* @__PURE__ */ __name((chatId3) => {
+    const membership2 = store.admin.membership(chatId3);
     return membership2 !== void 0 && membership2.status === "administrator" && membership2.rights.includes("can_delete_messages");
   }, "canDeleteIn");
   const moveTagged = /* @__PURE__ */ __name(async (message) => {
@@ -87524,6 +88095,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (bot.setupMode) {
       return handleSetup(update);
     }
+    const migration = migrationOfMessage(update);
+    if (migration !== void 0) {
+      try {
+        await migrations.handle(migration, update.chat.title);
+      } catch (error2) {
+        log2(`moving chat ${migration.from} to ${migration.to} failed: ${error2.message}`);
+      }
+      return;
+    }
     const received = await withGeneralThread(update);
     if (received.chat.type === "private") {
       ownerTopic.seen(received.chat.id, received.from?.id, threadOf(received));
@@ -87557,9 +88137,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       {
         ...access2,
         // A reply to a message that reached the session continues the conversation.
-        wasAddressed: /* @__PURE__ */ __name((chatId2, messageId) => store.wasAddressed(chatId2, messageId), "wasAddressed"),
+        wasAddressed: /* @__PURE__ */ __name((chatId3, messageId) => store.wasAddressed(chatId3, messageId), "wasAddressed"),
         // ...but not one to the owner's @all: answers to it come from the sessions.
-        ownerFanOut: /* @__PURE__ */ __name((chatId2, messageId) => store.fanOuts.fromOwner(chatId2, messageId, bot.ownerId), "ownerFanOut")
+        ownerFanOut: /* @__PURE__ */ __name((chatId3, messageId) => store.fanOuts.fromOwner(chatId3, messageId, bot.ownerId), "ownerFanOut")
       },
       commands()
     );
@@ -88049,16 +88629,16 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       void alerts.raise("polling", pollingStopDetail(end));
     }
   }, "onEnd");
-  const describe3 = /* @__PURE__ */ __name(async (chatId2) => {
-    if (chatId2 !== void 0) {
-      const known2 = store.knownGroups().find((group) => group.id === chatId2);
+  const describe3 = /* @__PURE__ */ __name(async (chatId3) => {
+    if (chatId3 !== void 0) {
+      const known2 = store.knownGroups().find((group) => group.id === chatId3);
       try {
-        const group = await telegram.describeGroup(chatId2, identity.id);
-        const welcoming = welcome.describe(chatId2);
-        const guarding = guard.describe(chatId2);
-        const moves = tagMovesIn(chatId2);
-        const boosted = boosts.describe(chatId2);
-        const joins = recentJoins(store.admin.memberEvents(chatId2, RECENT_JOINS, true));
+        const group = await telegram.describeGroup(chatId3, identity.id);
+        const welcoming = welcome.describe(chatId3);
+        const guarding = guard.describe(chatId3);
+        const moves = tagMovesIn(chatId3);
+        const boosted = boosts.describe(chatId3);
+        const joins = recentJoins(store.admin.memberEvents(chatId3, RECENT_JOINS, true));
         return {
           kind: "group",
           group: {
@@ -88073,7 +88653,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       } catch (error2) {
         return {
           kind: "group",
-          group: known2 ?? { id: chatId2, type: "unknown" },
+          group: known2 ?? { id: chatId3, type: "unknown" },
           error: error2.message
         };
       }
@@ -88104,8 +88684,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     };
   }, "describe");
   const polls = new PollManager({
-    optionReplies: /* @__PURE__ */ __name((chatId2, messageId) => store.optionReplies(chatId2, messageId), "optionReplies"),
-    topicName: /* @__PURE__ */ __name((chatId2, threadId) => store.topicName(chatId2, threadId), "topicName"),
+    optionReplies: /* @__PURE__ */ __name((chatId3, messageId) => store.optionReplies(chatId3, messageId), "optionReplies"),
+    topicName: /* @__PURE__ */ __name((chatId3, threadId) => store.topicName(chatId3, threadId), "topicName"),
     telegram: {
       // A poll is the session asking in the chat: recorded, and an answer there.
       sendPoll: /* @__PURE__ */ __name(async (args) => {
@@ -88120,7 +88700,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         await answered(args.chat_id);
         return sent;
       }, "sendPoll"),
-      stopPoll: /* @__PURE__ */ __name((chatId2, messageId) => telegram.stopPoll(chatId2, messageId), "stopPoll")
+      stopPoll: /* @__PURE__ */ __name((chatId3, messageId) => telegram.stopPoll(chatId3, messageId), "stopPoll")
     },
     store: store.polls,
     isAllowed,
@@ -88279,7 +88859,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const widgets = new WidgetService({
     callApi: /* @__PURE__ */ __name((method, params) => telegram.callApi(method, params), "callApi"),
     store: store.widgets,
-    canSendTo: /* @__PURE__ */ __name((chatId2) => store.canReplyTo(chatId2, bot.ownerId), "canSendTo"),
+    canSendTo: /* @__PURE__ */ __name((chatId3) => store.canReplyTo(chatId3, bot.ownerId), "canSendTo"),
     accessOf: /* @__PURE__ */ __name(() => store.access(bot.ownerId), "accessOf"),
     senderAccess: accessOf,
     notify: /* @__PURE__ */ __name((event) => {
@@ -88304,19 +88884,19 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     botId: identity.id,
     ownerId: bot.ownerId,
     policy: bot.confirm,
-    canSendTo: /* @__PURE__ */ __name((chatId2) => store.canReplyTo(chatId2, bot.ownerId), "canSendTo"),
+    canSendTo: /* @__PURE__ */ __name((chatId3) => store.canReplyTo(chatId3, bot.ownerId), "canSendTo"),
     // A session's confirmation goes to its own topic of the owner's DM.
     ownerThread: /* @__PURE__ */ __name(() => server.ownerTopicFor(server.requesterSessionId), "ownerThread"),
     topics: {
-      update: /* @__PURE__ */ __name((chatId2, threadId, change) => store.updateTopic(chatId2, threadId, change), "update"),
-      forget: /* @__PURE__ */ __name((chatId2, threadId) => store.forgetTopic(chatId2, threadId), "forget")
+      update: /* @__PURE__ */ __name((chatId3, threadId, change) => store.updateTopic(chatId3, threadId, change), "update"),
+      forget: /* @__PURE__ */ __name((chatId3, threadId) => store.forgetTopic(chatId3, threadId), "forget")
     },
     accessOf,
-    pinned: /* @__PURE__ */ __name((chatId2, messageId) => ownPin(chatId2, messageId), "pinned"),
-    joined: /* @__PURE__ */ __name((chatId2) => {
-      readTopPin(chatId2).catch((error2) => {
+    pinned: /* @__PURE__ */ __name((chatId3, messageId) => ownPin(chatId3, messageId), "pinned"),
+    joined: /* @__PURE__ */ __name((chatId3) => {
+      readTopPin(chatId3).catch((error2) => {
         events.warn("store.top_pin_failed", "reading a group's pinned message failed", {
-          chat_id: chatId2,
+          chat_id: chatId3,
           error: error2.message
         });
       });
@@ -88406,23 +88986,23 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       server.notifyAttached(event);
       return true;
     }, "toSession"),
-    post: /* @__PURE__ */ __name(async (chatId2, threadId, text8, extra) => {
+    post: /* @__PURE__ */ __name(async (chatId3, threadId, text8, extra) => {
       if (Array.isArray(extra)) {
-        const messageIds2 = await telegram.send(chatId2, text8.text, {
+        const messageIds2 = await telegram.send(chatId3, text8.text, {
           threadId,
           entities: text8.entities,
           silent: true,
           replyMarkup: extensionKeyboard(extra)
         });
-        recordSent({ chatId: chatId2, threadId, messageIds: messageIds2, text: text8.text, by: "switchboard" });
+        recordSent({ chatId: chatId3, threadId, messageIds: messageIds2, text: text8.text, by: "switchboard" });
         return;
       }
-      const messageIds = await telegram.send(chatId2, text8.text, {
+      const messageIds = await telegram.send(chatId3, text8.text, {
         threadId,
         entities: text8.entities,
         silent: true
       });
-      recordSent({ chatId: chatId2, threadId, messageIds, text: text8.text, by: "switchboard" });
+      recordSent({ chatId: chatId3, threadId, messageIds, text: text8.text, by: "switchboard" });
     }, "post"),
     now
   });
@@ -88453,16 +89033,16 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
   }, "restartWithNotice");
   const restartSwitchboardCommand = /* @__PURE__ */ __name(async (message) => {
-    const chatId2 = message.chat.id;
+    const chatId3 = message.chat.id;
     const threadId = threadOf(message);
-    const messageId = await formSend(chatId2, threadId, { html: RESTARTING_LINE });
+    const messageId = await formSend(chatId3, threadId, { html: RESTARTING_LINE });
     void restartWithNotice({ kind: "owner" }, "/restart_switchboard", {
-      chatId: chatId2,
+      chatId: chatId3,
       ...threadId !== void 0 && { threadId },
       messageId
     }).catch(async (error2) => {
       log2(`/restart_switchboard failed: ${error2.message}`);
-      await formPort.edit(chatId2, messageId, {
+      await formPort.edit(chatId3, messageId, {
         html: `\u274C The restart failed: ${escapeHtml2(error2.message)}`
       }).catch(() => {
       });
@@ -88655,9 +89235,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
     telegram: {
-      send: /* @__PURE__ */ __name(async (chatId2, text8, options) => {
+      send: /* @__PURE__ */ __name(async (chatId3, text8, options) => {
         const formatted = formatText(text8, options.format);
-        const messageIds = await telegram.send(chatId2, formatted.text, {
+        const messageIds = await telegram.send(chatId3, formatted.text, {
           threadId: options.threadId,
           entities: formatted.entities,
           ...options.silent === true && { silent: true },
@@ -88666,7 +89246,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           }
         });
         recordSent({
-          chatId: chatId2,
+          chatId: chatId3,
           threadId: options.threadId,
           messageIds,
           text: formatted.text,
@@ -88674,13 +89254,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         });
         return messageIds;
       }, "send"),
-      sendFile: /* @__PURE__ */ __name(async (chatId2, file, caption) => {
-        const messageIds = await telegram.sendMedia(chatId2, [{ path: file, kind: "document" }], {
+      sendFile: /* @__PURE__ */ __name(async (chatId3, file, caption) => {
+        const messageIds = await telegram.sendMedia(chatId3, [{ path: file, kind: "document" }], {
           ...caption !== void 0 && { caption },
           silent: true
         });
         recordSent({
-          chatId: chatId2,
+          chatId: chatId3,
           threadId: void 0,
           messageIds,
           text: caption ?? "",
@@ -88700,14 +89280,14 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           await rm14(dir, { recursive: true, force: true });
         }
       }, "download"),
-      deleteMessage: /* @__PURE__ */ __name(async (chatId2, messageId) => {
-        await telegram.callApi("deleteMessage", { chat_id: chatId2, message_id: messageId });
+      deleteMessage: /* @__PURE__ */ __name(async (chatId3, messageId) => {
+        await telegram.callApi("deleteMessage", { chat_id: chatId3, message_id: messageId });
       }, "deleteMessage"),
       // An extension's progress message, edited as it goes (knowledge's backfill).
-      edit: /* @__PURE__ */ __name(async (chatId2, messageId, text8, options) => {
+      edit: /* @__PURE__ */ __name(async (chatId3, messageId, text8, options) => {
         const formatted = formatText(text8, options.format);
         await telegram.callApi("editMessageText", {
-          chat_id: chatId2,
+          chat_id: chatId3,
           message_id: messageId,
           text: formatted.text,
           ...formatted.entities !== void 0 && formatted.entities.length > 0 && { entities: formatted.entities },
@@ -88734,18 +89314,18 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     now
   });
   const onTopicService = /* @__PURE__ */ __name((message, threadId) => {
-    const chatId2 = message.chat.id;
-    const watch = findTopicWatch(server.topicWatches, chatId2, threadId);
+    const chatId3 = message.chat.id;
+    const watch = findTopicWatch(server.topicWatches, chatId3, threadId);
     const event = message.forum_topic_closed !== void 0 ? "topic-closed" : message.forum_topic_reopened !== void 0 ? "topic-reopened" : message.forum_topic_edited?.name !== void 0 ? "topic-renamed" : void 0;
     if (event === void 0) {
       return;
     }
-    const topic = store.topicName(chatId2, threadId);
+    const topic = store.topicName(chatId3, threadId);
     if (event === "topic-closed") {
-      observe?.({ type: "topic-closed", chatId: chatId2, threadId, at: message.date * 1e3 });
-      server.endSessionTopicWatch(chatId2, threadId, {
+      observe?.({ type: "topic-closed", chatId: chatId3, threadId, at: message.date * 1e3 });
+      server.endSessionTopicWatch(chatId3, threadId, {
         type: "topic-watch-ended",
-        chatId: chatId2,
+        chatId: chatId3,
         threadId,
         ...topic !== void 0 && { topic },
         reason: "closed"
@@ -88757,7 +89337,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     const by = message.from;
     if (by?.id === identity.id) {
       events.debug("topic_watch.own_event", "the bot changed a watched topic itself", {
-        chat_id: chatId2,
+        chat_id: chatId3,
         thread_id: threadId,
         event
       });
@@ -88766,7 +89346,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     const name = senderName(by);
     const sessionEvent = {
       type: "topic-watch-event",
-      chatId: chatId2,
+      chatId: chatId3,
       ...message.chat.title !== void 0 && { chatTitle: message.chat.title },
       threadId,
       ...topic !== void 0 && { topic },
@@ -88776,7 +89356,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       ...routeNames(watch)
     };
     events.info("topic_watch.event", "a watched topic changed", {
-      chat_id: chatId2,
+      chat_id: chatId3,
       thread_id: threadId,
       event
     });
@@ -88873,8 +89453,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       store: store.apps,
       ownerId: bot.ownerId,
       accessOf: /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId), "accessOf"),
-      isMember: /* @__PURE__ */ __name(async (chatId2, userId) => ["creator", "administrator", "member", "restricted"].includes(
-        await telegram.memberStatus(chatId2, userId)
+      isMember: /* @__PURE__ */ __name(async (chatId3, userId) => ["creator", "administrator", "member", "restricted"].includes(
+        await telegram.memberStatus(chatId3, userId)
       ), "isMember"),
       sendLink: sendAppLink,
       postShared: /* @__PURE__ */ __name(async (post) => {
@@ -88894,9 +89474,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         });
       }, "postShared"),
       botUsername: /* @__PURE__ */ __name(() => identity.username, "botUsername"),
-      setMenuButton: /* @__PURE__ */ __name(async (chatId2, app) => {
+      setMenuButton: /* @__PURE__ */ __name(async (chatId3, app) => {
         await telegram.callApi("setChatMenuButton", {
-          ...chatId2 !== void 0 && { chat_id: chatId2 },
+          ...chatId3 !== void 0 && { chat_id: chatId3 },
           menu_button: app === void 0 ? { type: "default" } : { type: "web_app", text: app.text, web_app: { url: app.url } }
         });
       }, "setMenuButton"),
@@ -89093,22 +89673,22 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const commandTopics = new CommandTopics({
     ownerId: bot.ownerId,
     dmTopics,
-    describeGroup: /* @__PURE__ */ __name(async (chatId2) => {
-      const info2 = await telegram.describeGroup(chatId2, identity.id);
+    describeGroup: /* @__PURE__ */ __name(async (chatId3) => {
+      const info2 = await telegram.describeGroup(chatId3, identity.id);
       return {
         isForum: info2.isForum,
         canCreate: info2.status === "creator" || info2.status === "administrator" && info2.rights.includes("can_manage_topics")
       };
     }, "describeGroup"),
-    seen: /* @__PURE__ */ __name((chatId2) => store.topics(chatId2), "seen"),
-    create: /* @__PURE__ */ __name(async (chatId2, name) => {
-      const topic = await telegram.callApi("createForumTopic", { chat_id: chatId2, name });
+    seen: /* @__PURE__ */ __name((chatId3) => store.topics(chatId3), "seen"),
+    create: /* @__PURE__ */ __name(async (chatId3, name) => {
+      const topic = await telegram.callApi("createForumTopic", { chat_id: chatId3, name });
       if (typeof topic?.message_thread_id !== "number") {
         throw new Error("Telegram returned no topic");
       }
       return topic.message_thread_id;
     }, "create"),
-    remember: /* @__PURE__ */ __name((chatId2, threadId, name) => store.updateTopic(chatId2, threadId, { name }, now()), "remember"),
+    remember: /* @__PURE__ */ __name((chatId3, threadId, name) => store.updateTopic(chatId3, threadId, { name }, now()), "remember"),
     log: log2
   });
   const dialogs = new Dialogs({
@@ -89124,12 +89704,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       (button) => button.url !== void 0 ? { text: button.text, url: button.url } : button.webApp !== void 0 ? { text: button.text, web_app: { url: button.webApp } } : button.copy !== void 0 ? { text: button.text, copy_text: { text: button.copy } } : { text: button.text, callback_data: button.data ?? "" }
     )
   ), "formKeyboard");
-  const formSend = /* @__PURE__ */ __name(async (chatId2, threadId, message, forceReply) => {
+  const formSend = /* @__PURE__ */ __name(async (chatId3, threadId, message, forceReply) => {
     const styled = formatFor(message.html, "html");
-    const thread = await dmThreads.resolve(chatId2, threadId);
+    const thread = await dmThreads.resolve(chatId3, threadId);
     const messageIds = await withEntities(
       styled.formatted.entities,
-      (entities) => telegram.send(chatId2, styled.formatted.text, {
+      (entities) => telegram.send(chatId3, styled.formatted.text, {
         threadId: thread,
         entities,
         ...message.rows !== void 0 && {
@@ -89141,7 +89721,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }
     );
     recordSent({
-      chatId: chatId2,
+      chatId: chatId3,
       threadId: thread,
       messageIds,
       text: styled.formatted.text,
@@ -89155,13 +89735,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }, "formSend");
   const formPort = {
     ownerId: bot.ownerId,
-    send: /* @__PURE__ */ __name((chatId2, threadId, message) => formSend(chatId2, threadId, message), "send"),
-    edit: /* @__PURE__ */ __name(async (chatId2, messageId, message) => {
+    send: /* @__PURE__ */ __name((chatId3, threadId, message) => formSend(chatId3, threadId, message), "send"),
+    edit: /* @__PURE__ */ __name(async (chatId3, messageId, message) => {
       const styled = formatFor(message.html, "html");
       await withEntities(
         styled.formatted.entities,
         (entities) => telegram.callApi("editMessageText", {
-          chat_id: chatId2,
+          chat_id: chatId3,
           message_id: messageId,
           text: styled.formatted.text,
           ...entities !== void 0 && { entities },
@@ -89171,12 +89751,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         }
       );
     }, "edit"),
-    removeButtons: /* @__PURE__ */ __name((chatId2, messageId) => telegram.removeButtons(chatId2, messageId), "removeButtons"),
-    prompt: /* @__PURE__ */ __name((chatId2, threadId, text8, placeholder) => formSend(chatId2, threadId, { html: escapeHtml2(text8) }, { placeholder }), "prompt"),
-    delete: /* @__PURE__ */ __name(async (chatId2, messageId) => {
-      await telegram.callApi("deleteMessage", { chat_id: chatId2, message_id: messageId });
+    removeButtons: /* @__PURE__ */ __name((chatId3, messageId) => telegram.removeButtons(chatId3, messageId), "removeButtons"),
+    prompt: /* @__PURE__ */ __name((chatId3, threadId, text8, placeholder) => formSend(chatId3, threadId, { html: escapeHtml2(text8) }, { placeholder }), "prompt"),
+    delete: /* @__PURE__ */ __name(async (chatId3, messageId) => {
+      await telegram.callApi("deleteMessage", { chat_id: chatId3, message_id: messageId });
     }, "delete"),
-    dialog: /* @__PURE__ */ __name((name, chatId2, threadId, prompt, id) => {
+    dialog: /* @__PURE__ */ __name((name, chatId3, threadId, prompt, id) => {
       const open10 = id === void 0 ? void 0 : dialogs.byId(id);
       if (open10 !== void 0) {
         dialogs.prompt(open10.id, prompt);
@@ -89185,7 +89765,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }
       return dialogs.start(
         name,
-        { chatId: chatId2, threadId, userId: bot.ownerId },
+        { chatId: chatId3, threadId, userId: bot.ownerId },
         { chatType: "private", user: {}, timeoutMs: FORM_PROMPT_MS, prompt }
       ).id;
     }, "dialog"),
@@ -89384,6 +89964,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         server.notifyAttached(event);
         return true;
       }, "notifySession"),
+      attachedSession: /* @__PURE__ */ __name(() => server.attachedSessionId, "attachedSession"),
       sendAnswer: /* @__PURE__ */ __name(async (target, text8) => {
         await sendText(target.chatId, text8, target.threadId, target.by);
       }, "sendAnswer"),
@@ -89394,7 +89975,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         list: /* @__PURE__ */ __name((command) => stickers.stashed(command), "list"),
         file: /* @__PURE__ */ __name((command, id) => stickers.stashedFile(command, id), "file")
       },
-      topic: /* @__PURE__ */ __name((chatId2, name, mayCreate) => commandTopics.choose(chatId2, name, mayCreate), "topic"),
+      topic: /* @__PURE__ */ __name((chatId3, name, mayCreate) => commandTopics.choose(chatId3, name, mayCreate), "topic"),
       chatAction: /* @__PURE__ */ __name((target, action, ms) => {
         if (action === void 0) {
           typing.stop(target.chatId, target.threadId);
@@ -89718,8 +90299,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     });
   }, "onEdited");
   const editedMessages = /* @__PURE__ */ new Map();
-  const editPayload = /* @__PURE__ */ __name(async (chatId2, messageId, text8) => {
-    const key = `${chatId2}:${messageId}`;
+  const editPayload = /* @__PURE__ */ __name(async (chatId3, messageId, text8) => {
+    const key = `${chatId3}:${messageId}`;
     const edited = editedMessages.get(key);
     editedMessages.delete(key);
     if (edited === void 0 || edited.chat.type === "channel") {
@@ -89731,8 +90312,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const edits = new EditRelay({
     config: /* @__PURE__ */ __name(() => bot.deliverEdits, "config"),
     allowed: isAllowed,
-    queuedBy: /* @__PURE__ */ __name((chatId2, messageId) => queueMarks.holderOf(chatId2, messageId), "queuedBy"),
-    handedTo: /* @__PURE__ */ __name((chatId2, messageId) => server.handedTo(chatId2, messageId), "handedTo"),
+    queuedBy: /* @__PURE__ */ __name((chatId3, messageId) => queueMarks.holderOf(chatId3, messageId), "queuedBy"),
+    handedTo: /* @__PURE__ */ __name((chatId3, messageId) => server.handedTo(chatId3, messageId), "handedTo"),
     replaceQueued: /* @__PURE__ */ __name(async (holder, edit) => {
       const message = await editPayload(edit.chatId, edit.messageId, edit.text);
       return message !== void 0 && server.deliverEdit({ holder }, { type: "message-edit", message, queued: true });
@@ -89766,12 +90347,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     config: /* @__PURE__ */ __name(() => bot.welcome, "config"),
     ownerId: bot.ownerId,
     access: /* @__PURE__ */ __name(() => store.access(bot.ownerId), "access"),
-    membership: /* @__PURE__ */ __name((chatId2) => store.admin.membership(chatId2), "membership"),
+    membership: /* @__PURE__ */ __name((chatId3) => store.admin.membership(chatId3), "membership"),
     store: store.welcome,
-    wasMemberBefore: /* @__PURE__ */ __name((chatId2, userId, before) => store.admin.wasMemberBefore(chatId2, userId, before), "wasMemberBefore"),
+    wasMemberBefore: /* @__PURE__ */ __name((chatId3, userId, before) => store.admin.wasMemberBefore(chatId3, userId, before), "wasMemberBefore"),
     post: postWelcome,
-    deleteMessage: /* @__PURE__ */ __name(async (chatId2, messageId) => {
-      await telegram.callApi("deleteMessage", { chat_id: chatId2, message_id: messageId });
+    deleteMessage: /* @__PURE__ */ __name(async (chatId3, messageId) => {
+      await telegram.callApi("deleteMessage", { chat_id: chatId3, message_id: messageId });
     }, "deleteMessage"),
     toHelpers: /* @__PURE__ */ __name((event) => {
       if (!server.isAttached) {
@@ -89788,17 +90369,17 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     config: /* @__PURE__ */ __name(() => bot.guard, "config"),
     ownerId: bot.ownerId,
     access: /* @__PURE__ */ __name(() => store.access(bot.ownerId), "access"),
-    membership: /* @__PURE__ */ __name((chatId2) => store.admin.membership(chatId2), "membership"),
+    membership: /* @__PURE__ */ __name((chatId3) => store.admin.membership(chatId3), "membership"),
     store: store.guard,
-    wasMemberBefore: /* @__PURE__ */ __name((chatId2, userId, before) => store.admin.wasMemberBefore(chatId2, userId, before), "wasMemberBefore"),
+    wasMemberBefore: /* @__PURE__ */ __name((chatId3, userId, before) => store.admin.wasMemberBefore(chatId3, userId, before), "wasMemberBefore"),
     answerQuery: /* @__PURE__ */ __name(async (queryId, result) => {
       await telegram.callApi("answerChatJoinRequestQuery", { query_id: queryId, result });
     }, "answerQuery"),
-    approve: /* @__PURE__ */ __name(async (chatId2, userId) => {
-      await telegram.callApi("approveChatJoinRequest", { chat_id: chatId2, user_id: userId });
+    approve: /* @__PURE__ */ __name(async (chatId3, userId) => {
+      await telegram.callApi("approveChatJoinRequest", { chat_id: chatId3, user_id: userId });
     }, "approve"),
-    decline: /* @__PURE__ */ __name(async (chatId2, userId) => {
-      await telegram.callApi("declineChatJoinRequest", { chat_id: chatId2, user_id: userId });
+    decline: /* @__PURE__ */ __name(async (chatId3, userId) => {
+      await telegram.callApi("declineChatJoinRequest", { chat_id: chatId3, user_id: userId });
     }, "decline"),
     toHelpers: /* @__PURE__ */ __name((event) => {
       if (!server.isAttached) {
@@ -89993,10 +90574,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         return { ok: true, exitCode: 0, timedOut: false, calls: 0 };
       }
       const job = jobs.get(name);
-      const chatId2 = job.chatId ?? bot.ownerId;
+      const chatId3 = job.chatId ?? bot.ownerId;
       return codeCommands.job(name, job.code, scheduled, {
         user: { id: bot.ownerId, access: "owner" },
-        chat: { id: chatId2, type: chatTypeOf(chatId2) },
+        chat: { id: chatId3, type: chatTypeOf(chatId3) },
         ...job.threadId !== void 0 && { thread: job.threadId }
       });
     }, "run")
@@ -90061,9 +90642,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }, "runCodeTimer");
   const burst = { ...FORWARD_BURST, ...deps.forwardBurst };
   const sleep = /* @__PURE__ */ __name((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)), "sleep");
-  const awaitBurst = /* @__PURE__ */ __name(async (chatId2, threadId) => {
+  const awaitBurst = /* @__PURE__ */ __name(async (chatId3, threadId) => {
     for (; ; ) {
-      const { lastAt, instructionAt } = store.activity(chatId2, threadId);
+      const { lastAt, instructionAt } = store.activity(chatId3, threadId);
       const now2 = Date.now();
       if (instructionAt === void 0 || lastAt === void 0) {
         return;
@@ -90352,36 +90933,36 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     ...!bot.setupMode && { timers },
     // An action timer's unpin (docs/timers.md#action-timers).
     runCodeTimer,
-    unpinMessage: /* @__PURE__ */ __name(async (chatId2, messageId) => {
-      await telegram.callApi("unpinChatMessage", { chat_id: chatId2, message_id: messageId });
-      store.markUnpinned(chatId2, messageId);
+    unpinMessage: /* @__PURE__ */ __name(async (chatId3, messageId) => {
+      await telegram.callApi("unpinChatMessage", { chat_id: chatId3, message_id: messageId });
+      store.markUnpinned(chatId3, messageId);
     }, "unpinMessage"),
     statusExtras,
     health,
     messenger: {
-      send: /* @__PURE__ */ __name(async (chatId2, text8, threadId, from, extras) => {
+      send: /* @__PURE__ */ __name(async (chatId3, text8, threadId, from, extras) => {
         if (from === "switchboard") {
-          return sendText(chatId2, text8, threadId, "switchboard", extras);
+          return sendText(chatId3, text8, threadId, "switchboard", extras);
         }
-        const messageIds = await sendText(chatId2, text8, threadId, sessionBy(extras?.via), extras);
-        await answered(chatId2);
+        const messageIds = await sendText(chatId3, text8, threadId, sessionBy(extras?.via), extras);
+        await answered(chatId3);
         return messageIds;
       }, "send"),
-      sendStyled: /* @__PURE__ */ __name(async (chatId2, text8, threadId, extras, target) => {
+      sendStyled: /* @__PURE__ */ __name(async (chatId3, text8, threadId, extras, target) => {
         const sent = await sendStyled(
-          chatId2,
+          chatId3,
           text8,
           threadId,
           sessionBy(extras.via),
           extras,
           target
         );
-        await answered(chatId2);
+        await answered(chatId3);
         return sent;
       }, "sendStyled"),
-      sendEphemeral: /* @__PURE__ */ __name(async (chatId2, text8, threadId, target, from = "session", extras) => {
+      sendEphemeral: /* @__PURE__ */ __name(async (chatId3, text8, threadId, target, from = "session", extras) => {
         const sent = await sendEphemeralText(
-          chatId2,
+          chatId3,
           text8,
           threadId,
           target,
@@ -90389,19 +90970,19 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           extras
         );
         if (from === "session") {
-          await answered(chatId2);
+          await answered(chatId3);
         }
         return sent;
       }, "sendEphemeral")
     },
     ownMessages: {
-      edit: /* @__PURE__ */ __name((chatId2, request) => editOwn(chatId2, request), "edit"),
-      delete: /* @__PURE__ */ __name((chatId2, request) => deleteOwn(chatId2, request), "delete")
+      edit: /* @__PURE__ */ __name((chatId3, request) => editOwn(chatId3, request), "edit"),
+      delete: /* @__PURE__ */ __name((chatId3, request) => deleteOwn(chatId3, request), "delete")
     },
     forward: /* @__PURE__ */ __name((request) => forwardMessages(request), "forward"),
     draft: /* @__PURE__ */ __name((request) => showDraft(request), "draft"),
     ...bot.streamDrafts === true && { streamDrafts: true },
-    buttonPresses: /* @__PURE__ */ __name((chatId2, messageId) => store.buttonPresses(chatId2, messageId), "buttonPresses"),
+    buttonPresses: /* @__PURE__ */ __name((chatId3, messageId) => store.buttonPresses(chatId3, messageId), "buttonPresses"),
     meter: /* @__PURE__ */ __name((sessionId, attachedLabel, meter, message, trigger) => {
       const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);
       store.usage.add(meter, { id: sessionId, label }, message, Date.now(), trigger);
@@ -90460,14 +91041,14 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       },
       ask
     ), "access"),
-    admin: /* @__PURE__ */ __name(async (chatId2, action) => {
+    admin: /* @__PURE__ */ __name(async (chatId3, action) => {
       const span = telemetry.tracer.start(`admin ${action.kind}`, {
-        attributes: { "admin.kind": action.kind, ...chatId2 !== void 0 && { chat_id: chatId2 } }
+        attributes: { "admin.kind": action.kind, ...chatId3 !== void 0 && { chat_id: chatId3 } }
       });
       try {
         const outcome = await telemetry.tracer.run(
           span,
-          () => admin.request(chatId2, action, sessionBy())
+          () => admin.request(chatId3, action, sessionBy())
         );
         if (outcome.status === "pending" && outcome.actionId !== void 0 && span.recording) {
           span.setAttribute("admin.confirmation", true);
@@ -90484,23 +91065,23 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "admin"),
     telemetry,
     metrics: /* @__PURE__ */ __name(() => telemetry.snapshot(), "metrics"),
-    widgets: /* @__PURE__ */ __name((chatId2, action) => widgets.run(chatId2, action, sessionBy()), "widgets"),
+    widgets: /* @__PURE__ */ __name((chatId3, action) => widgets.run(chatId3, action, sessionBy()), "widgets"),
     permission: /* @__PURE__ */ __name((sessionId, label, action, options) => permissions.handle(sessionId, label, action, options), "permission"),
     requestUsers: requestUsersFor,
     chatActions: {
-      start: /* @__PURE__ */ __name((chatId2, threadId, action, ms) => typing.start(chatId2, threadId, action, ms), "start"),
-      stop: /* @__PURE__ */ __name((chatId2, threadId) => typing.stop(chatId2, threadId), "stop")
+      start: /* @__PURE__ */ __name((chatId3, threadId, action, ms) => typing.start(chatId3, threadId, action, ms), "start"),
+      stop: /* @__PURE__ */ __name((chatId3, threadId) => typing.stop(chatId3, threadId), "stop")
     },
     reactions: {
-      react: /* @__PURE__ */ __name((chatId2, messageId, emoji) => setReaction(chatId2, messageId, emoji, false), "react"),
-      subscribe: /* @__PURE__ */ __name((chatId2, messageId) => store.subscribeReactions(chatId2, messageId), "subscribe"),
-      unsubscribe: /* @__PURE__ */ __name((chatId2, messageId) => store.unsubscribeReactions(chatId2, messageId), "unsubscribe")
+      react: /* @__PURE__ */ __name((chatId3, messageId, emoji) => setReaction(chatId3, messageId, emoji, false), "react"),
+      subscribe: /* @__PURE__ */ __name((chatId3, messageId) => store.subscribeReactions(chatId3, messageId), "subscribe"),
+      unsubscribe: /* @__PURE__ */ __name((chatId3, messageId) => store.unsubscribeReactions(chatId3, messageId), "unsubscribe")
     },
     ownerChatId: bot.ownerId,
     accessOf,
     fanOuts: store.fanOuts,
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
-    groupTitle: /* @__PURE__ */ __name((chatId2) => store.knownGroups().find((group) => group.id === chatId2)?.title, "groupTitle"),
+    groupTitle: /* @__PURE__ */ __name((chatId3) => store.knownGroups().find((group) => group.id === chatId3)?.title, "groupTitle"),
     runtimeSettings: {
       report: /* @__PURE__ */ __name(() => runtimeSettings.report(), "report"),
       save: /* @__PURE__ */ __name((expect) => runtimeSettings.save(expect), "save")
@@ -90508,10 +91089,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     readsGroups: /* @__PURE__ */ __name(async (chatIds) => {
       const all = (await deps.telegram.describeBot()).canReadAllGroupMessages;
       const reads = /* @__PURE__ */ new Map();
-      for (const chatId2 of chatIds) {
-        const admin2 = all ? true : await adminOrUnknown(chatId2);
+      for (const chatId3 of chatIds) {
+        const admin2 = all ? true : await adminOrUnknown(chatId3);
         if (admin2 !== void 0) {
-          reads.set(chatId2, admin2);
+          reads.set(chatId3, admin2);
         }
       }
       return reads;
@@ -90552,8 +91133,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     ...statusBoard !== void 0 && { statusBoard },
     tagWatches: bot.tags,
     ...bot.watch?.topics !== void 0 && { topicWatches: bot.watch.topics },
-    topicClosed: /* @__PURE__ */ __name((chatId2, threadId) => store.topicClosed(chatId2, threadId), "topicClosed"),
-    canSendTo: /* @__PURE__ */ __name((chatId2) => store.canReplyTo(chatId2, bot.ownerId), "canSendTo"),
+    topicClosed: /* @__PURE__ */ __name((chatId3, threadId) => store.topicClosed(chatId3, threadId), "topicClosed"),
+    canSendTo: /* @__PURE__ */ __name((chatId3) => store.canReplyTo(chatId3, bot.ownerId), "canSendTo"),
     polling: {
       get active() {
         return telegram.polling;
@@ -90567,15 +91148,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     },
     describe: describe3,
     polls: {
-      create: /* @__PURE__ */ __name((spec, chatId2, replyTo) => polls.create(spec, chatId2, replyTo), "create"),
+      create: /* @__PURE__ */ __name((spec, chatId3, replyTo) => polls.create(spec, chatId3, replyTo), "create"),
       close: /* @__PURE__ */ __name((id) => polls.close(id, "session"), "close"),
       results: /* @__PURE__ */ __name((id) => polls.results(id), "results"),
       list: /* @__PURE__ */ __name((openOnly) => polls.list(openOnly), "list")
     },
-    topics: /* @__PURE__ */ __name((chatId2) => ({
-      chatId: chatId2,
-      topics: store.topics(chatId2).map((topic) => {
-        const link = topicLink(chatId2, topic.threadId, identity.username);
+    topics: /* @__PURE__ */ __name((chatId3) => ({
+      chatId: chatId3,
+      topics: store.topics(chatId3).map((topic) => {
+        const link = topicLink(chatId3, topic.threadId, identity.username);
         return link === void 0 ? topic : { ...topic, link };
       })
     }), "topics"),
@@ -90585,7 +91166,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return queryLogs(logFiles(file, telemetry2.logFiles), query, { bot: bot.name });
     }, "logs"),
     contacts: /* @__PURE__ */ __name((kind, limit) => store.contacts(bot.ownerId, kind, limit), "contacts"),
-    newerMessage: /* @__PURE__ */ __name((chatId2, threadId, messageId) => store.hasNewerMessage(chatId2, threadId, messageId), "newerMessage"),
+    newerMessage: /* @__PURE__ */ __name((chatId3, threadId, messageId) => store.hasNewerMessage(chatId3, threadId, messageId), "newerMessage"),
     history: readHistory2,
     historyCount: /* @__PURE__ */ __name((query) => store.historyCount(query), "historyCount"),
     sessionMessages: {
@@ -90604,10 +91185,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           until: keepUntil === null ? "default" : until === "forever" ? "forever" : keepUntil
         };
       }, "keep"),
-      pins: /* @__PURE__ */ __name((chatId2, limit, allowed) => store.pins(chatId2 !== void 0 ? [chatId2] : store.pinnedChats().filter(allowed), limit), "pins"),
-      refreshPins: /* @__PURE__ */ __name(async (chatId2) => {
-        await readTopPin(chatId2);
-        return store.pins([chatId2]);
+      pins: /* @__PURE__ */ __name((chatId3, limit, allowed) => store.pins(chatId3 !== void 0 ? [chatId3] : store.pinnedChats().filter(allowed), limit), "pins"),
+      refreshPins: /* @__PURE__ */ __name(async (chatId3) => {
+        await readTopPin(chatId3);
+        return store.pins([chatId3]);
       }, "refreshPins"),
       prunePins: /* @__PURE__ */ __name(({ chatIds, messageIds, before, action }) => {
         const changed = store.prunePins({ chatIds, messageIds, pinnedBefore: before, action });
@@ -90716,6 +91297,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "onKept"),
     onSessionsChange: /* @__PURE__ */ __name((sessionIds) => {
       permissions.sessionsChanged(sessionIds);
+      codeCommands.sessionsChanged(sessionIds);
     }, "onSessionsChange"),
     onAttachedChange: /* @__PURE__ */ __name((label, sessionId) => {
       widgets.setDriver(label === void 0 ? void 0 : `session ${label}`);
@@ -90782,7 +91364,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       override: /* @__PURE__ */ __name(() => store.settings.budgetAlertOverride(), "override"),
       clear: /* @__PURE__ */ __name(() => store.settings.clearBudgetAlert(), "clear")
     },
-    groupTitle: /* @__PURE__ */ __name((chatId2) => store.knownGroups().find((group) => group.id === chatId2)?.title, "groupTitle"),
+    groupTitle: /* @__PURE__ */ __name((chatId3) => store.knownGroups().find((group) => group.id === chatId3)?.title, "groupTitle"),
     now,
     log: log2
   });
@@ -90874,9 +91456,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     notes: store.restartNotes,
     version: buildLabel(build),
     now,
-    edit: /* @__PURE__ */ __name((chatId2, messageId, html) => formPort.edit(chatId2, messageId, { html }), "edit"),
-    send: /* @__PURE__ */ __name(async (chatId2, threadId, html) => {
-      await formSend(chatId2, threadId, { html });
+    edit: /* @__PURE__ */ __name((chatId3, messageId, html) => formPort.edit(chatId3, messageId, { html }), "edit"),
+    send: /* @__PURE__ */ __name(async (chatId3, threadId, html) => {
+      await formSend(chatId3, threadId, { html });
     }, "send"),
     notify: /* @__PURE__ */ __name(async (requester, restarted) => requester.kind === "extension" ? extensions.restarted(requester.name, restarted) : requester.kind === "command" ? runRestarted(requester.name, restarted) : false, "notify"),
     log: /* @__PURE__ */ __name((event, text8, attributes) => events.info(event, text8, attributes), "log")
@@ -90949,8 +91531,8 @@ async function boundedStop(step, ms, failed) {
   }
 }
 __name(boundedStop, "boundedStop");
-function chatTypeOf(chatId2) {
-  return chatId2 > 0 ? "private" : String(chatId2).startsWith("-100") ? "supergroup" : "group";
+function chatTypeOf(chatId3) {
+  return chatId3 > 0 ? "private" : String(chatId3).startsWith("-100") ? "supergroup" : "group";
 }
 __name(chatTypeOf, "chatTypeOf");
 var SETUP_REPLY_INTERVAL_MS = 60 * 1e3;
