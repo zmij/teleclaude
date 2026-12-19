@@ -13,7 +13,7 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *     idle-after: 7d
  *     projects:
  *       default:
- *         collect: [addressed, watch, agent]
+ *         collect: [addressed, watch, agent] # secretary: the owner's secretary-mode chats
  *         max-kinds: 16
  *         kinds:
  *           decision: { description: "A design choice made", lifetime: until-superseded }
@@ -34,8 +34,13 @@ export interface KindConfig {
   lifetime: Lifetime;
 }
 
-/** What reaches the extractor (docs/design/knowledge.md#collection). */
-export const COLLECT_POLICIES = ["all", "addressed", "watch", "agent"] as const;
+/**
+ * What reaches the extractor (docs/design/knowledge.md#collection). `secretary`
+ * is the owner's own private chats recorded in secretary mode
+ * (docs/knowledge.md#secretary-chats): only where named, never part of `all`,
+ * and in one project at most.
+ */
+export const COLLECT_POLICIES = ["all", "addressed", "watch", "agent", "secretary"] as const;
 export type CollectPolicy = (typeof COLLECT_POLICIES)[number];
 
 export interface ProjectConfig {
@@ -150,10 +155,12 @@ function parseProject(name: string, value: unknown, where: string): ProjectConfi
       `${where}.${DEFAULT_PROJECT} takes no chats: it holds every chat no other project names`,
     );
   }
-  if (name !== DEFAULT_PROJECT && chats.length === 0) {
+  const collect = map.collect ?? DEFAULT_COLLECT;
+  // A project of the owner's secretary chats alone holds none of the bot's own chats.
+  const secretaryOnly = Array.isArray(collect) && collect.includes("secretary");
+  if (name !== DEFAULT_PROJECT && chats.length === 0 && !secretaryOnly) {
     throw new Error(`${where}.${name}.chats must name the chats the project holds`);
   }
-  const collect = map.collect ?? DEFAULT_COLLECT;
   if (
     !Array.isArray(collect) ||
     !collect.every((entry) => (COLLECT_POLICIES as readonly unknown[]).includes(entry))
@@ -219,8 +226,17 @@ export function parseKnowledgeSection(section: unknown, place: ConfigPlace): Kno
   }
   const projects = new Map<string, ProjectConfig>();
   const owners = new Map<number, string>();
+  let secretary: string | undefined;
   for (const [name, entry] of Object.entries(projectsValue)) {
     const project = parseProject(name, entry, `${where}.projects`);
+    if (project.collect.has("secretary")) {
+      if (secretary !== undefined) {
+        throw new Error(
+          `${where}.projects: the owner's secretary chats go to one project, not both ${secretary} and ${name}`,
+        );
+      }
+      secretary = name;
+    }
     for (const chat of project.chats) {
       const other = owners.get(chat);
       if (other !== undefined) {

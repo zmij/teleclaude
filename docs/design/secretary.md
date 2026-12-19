@@ -101,6 +101,17 @@ stays until retention removes the row, with its earlier versions.
   A reply is refused unless the chat is on the allowlist with `reply: true`, and the connection is
   enabled and has `can_reply`.
 - **`info`** lists the connections and whether `secretary:` is configured.
+- **`business-message`** (switchboard to extensions, `sdk.observe`): every recorded message and
+  edit, except what the bot sent as the owner. The knowledge extension classifies them into
+  concerns only for a project whose `collect` names `secretary`
+  ([Knowledge: secretary chats](../knowledge.md#secretary-chats)).
+
+## Recorded, classified, then acted on
+
+The owner's decision (2026-12-19): the messages are recorded and classified as concerns first,
+without being passed to a session. The secretary acting on them is a separate step, triggered
+automatically: a message goes into a digest, is flagged to the owner, or gets an automatic reply.
+Routing chats to the role (`chats:`) stays for experiments.
 
 ## Stages
 

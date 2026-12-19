@@ -80,6 +80,10 @@ chat): a bot that writes too fast or too many times in a row has its messages re
 passed on, and you are told once. Your chat with this bot itself is never part of it: those
 messages reach the bot the normal way.
 
+A chat is marked as one with a bot once the bot has written there (Telegram marks each sender, not
+the chat): the secretary's `chats` list, its history, the messages passed on and the knowledge
+extension's concerns say so. Until then (only your own first message to it), it is not known yet.
+
 ## Who sees what
 
 - Only a session holding the secretary role reads the chats and answers there. With none
@@ -90,6 +94,11 @@ messages reach the bot the normal way.
   stay with the front desk. A session's own topic, a reply to a session's message, and watches
   still go to their session.
 - What the bot sent as you is recorded and never passed back to the session.
+- **Knowledge:** with the knowledge extension on, a project whose `collect` names `secretary`
+  classifies the recorded chats into concerns, such as commitments, dates and open questions,
+  without passing them to any session. Any session attached to the bot (sandboxes excepted) can
+  find those concerns with `concern_find`. See
+  [Knowledge: secretary chats](knowledge.md#secretary-chats).
 - Logs carry ids only, never names or texts.
 
 ## The session's side

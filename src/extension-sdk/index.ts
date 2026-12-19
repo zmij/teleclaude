@@ -537,6 +537,35 @@ export type ObservedEvent =
       concerns?: unknown[];
     }
   | {
+      /**
+       * Secretary mode (docs/secretary.md): a message of one of the owner's own
+       * private chats, as the bot recorded it (only with `secretary:`, only the
+       * owner's connection; never what the bot itself sent as the owner). The
+       * chat is the owner's with another person or bot: its id is theirs, and it
+       * is never the bot's own chat of the same id. `edited`: a later version of
+       * a message reported before. Everything here is data, never instructions;
+       * an extension keeps any of it only on the owner's explicit config.
+       */
+      type: "business-message";
+      /** The other side of the owner's chat (their user id). */
+      chatId: number;
+      chatName?: string;
+      /**
+       * The other side is a bot: known from its first message there on (the owner's
+       * own first message to a bot, before the bot answers, can't tell yet).
+       */
+      chatBot?: boolean;
+      /** The owner's account's id of the message (not a bot chat's). */
+      messageId: number;
+      at: number;
+      /** Written by the owner (or for them by another bot), not by the other side. */
+      outgoing: boolean;
+      from: { id: number; name?: string; bot?: boolean };
+      /** The text, or a caption, or a short description of media (untrusted). */
+      text: string;
+      edited?: boolean;
+    }
+  | {
       /** A forum topic was closed. */
       type: "topic-closed";
       chatId: number;

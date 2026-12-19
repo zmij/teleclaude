@@ -97,7 +97,10 @@ export interface BusinessChatSummary {
   chatId: number;
   name?: string;
   username?: string;
+  /** A chat with a bot (its bot wrote there). */
   bot?: boolean;
+  /** A chat with a person (they wrote there, not as a bot). Neither: only the owner has written. */
+  person?: boolean;
   /** On the allowlist, and whether the secretary may answer there. */
   allowed: boolean;
   reply: boolean;
