@@ -472,6 +472,8 @@ export interface IncomingMessage {
   /** Telegram's message id in the chat (for download); absent for ephemeral messages. */
   messageId?: number;
   media?: MediaSummary;
+  /** Telegram's `media_group_id`: the album the message is one file of. */
+  mediaGroup?: string;
   /** Set on ephemeral messages: only the sender and the bot see them. */
   ephemeral?: { id: number };
   /** The bot's ephemeral message it replies to. */

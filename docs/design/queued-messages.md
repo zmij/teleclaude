@@ -1,8 +1,9 @@
 # Queued messages
 
 Status: built (marks, Send now and Cancel, in every session kind; [edits](#edits), opt-in). The issue is [#214](https://github.com/zmij/teleclaude/issues/214); the
-owner's decisions are in its comments ("Decisions, round 1"). The guide is
-[Messages](../messages.md#while-the-session-is-busy).
+owner's decisions are in its comments ("Decisions, round 1"). Since then the owner decided that a
+runner session's messages go to Claude as soon as they come ([Runner sessions: at
+once](#runner-sessions-at-once)). The guide is [Messages](../messages.md#while-the-session-is-busy).
 
 ## Why
 
@@ -20,8 +21,9 @@ when its turn ends.
   loop is in a turn (`turn.start` to `turn.complete`), and submits what it holds when the turn
   ends: one message as before, several in one prompt, oldest first ("came while you were busy").
   Messages for helpers (triage, delegates) are not held; only what goes to the main session is.
-- **Runner sessions**: the runner already queues the owner's DMs (`src/runner/conversion.ts`),
-  writing one to claude's stdin per turn. A message that has to wait there is marked the same way.
+- **Runner sessions**: the owner's messages go to claude's stdin at once, mid-turn too
+  ([below](#runner-sessions-at-once)). The runner queues one (`src/runner/conversion.ts`) only
+  while claude can't take it, and marks it the same way.
 - **Sandbox sessions**: a creator's DM is their sandbox's terminal and reaches the session's
   plugin, so the plugin's queue covers it; the sandbox policy lets the session mark its own
   messages (`queue`), and only those.
@@ -77,7 +79,7 @@ Only the message's sender and the owner may press; anyone else is told so.
 - **Send now**: the holder interrupts the running turn (the plugin with `$.turn.abort`, the runner
   with the same interrupt as `/stop`), and the message goes next. The plugin releases everything it
   holds when the turn ends, so the messages queued before it go with it, in order; the runner puts
-  the message first and goes on with the rest one turn at a time.
+  the message (or its album) first, and the rest follow it into its turn.
 - A press after delivery answers "Already delivered"; after a cancel, "Already cancelled".
 
 On delivery or cancel the button message is deleted rather than edited: the mark (👀, or none)
@@ -88,10 +90,57 @@ says what happened, and a chat of spent "Queued" notes would be noise.
 Ephemeral messages (they take no reactions) and messages without an id wait the same way, without
 a mark or buttons. Messages held for an away session (`held-messages`) are delivered as before.
 
+## Runner sessions: at once
+
+The owner's report: an album of five photos sent to a busy runner session became five "⏳ Queued"
+messages with five pairs of buttons. The owner decided that the messages should go to the agent
+as soon as they are submitted.
+
+**What claude does with a message mid-turn** (measured with Claude Code 2.1.341, `claude -p
+--input-format stream-json --output-format stream-json --verbose`): a user line written to stdin
+while a turn runs is queued by claude and taken into the running turn at its next tool boundary,
+after the tool's result, as interactive Claude Code does; the turn ends with one `result` for both.
+When no tool call is left (the model is writing its answer), it runs as a turn of its own after the
+current one: a second `system`/`init` and a second `result`. An `interrupt` keeps it: claude ends
+the turn and runs it next. With `--replay-user-messages`, claude echoes each user message
+(`"isReplay": true`, the content as written) when it takes it: at a turn's start, or after the
+tool result it was taken in at. Local commands (`/cost`) echo nothing.
+
+So the runner:
+
+- writes the owner's own words (not a `/` command for claude, and not its own prompts: the
+  restart's or the limit's note to go on, a reload) to claude at once, while a turn of the
+  session's runs or is about to start; not into its own muted turns (the connect, a recap), a turn
+  being stopped, nor while it waits after an API error or a usage limit, is restarting claude, or
+  the session is stopped or switching plans;
+- runs claude with `--replay-user-messages` and keeps each message written mid-turn until claude
+  echoes it (matched by its text; the turn's own first message is told apart, as it echoes first).
+  A turn that ends with some not echoed leaves the session busy: claude runs them next. Should
+  claude go first (a crash, a restart), they go to the next claude, ahead of what waits; the state
+  file keeps them for the same reason;
+- marks nothing it wrote. It still queues, and marks, what it holds while claude can't take it; the
+  ones behind the first follow it straight away.
+
+What it costs: a written message can't be taken back, so Cancel and Send now are only for the
+messages the runner holds. The model sees a mid-turn message attached after a tool's result; in one
+of the measured runs Haiku took it for text inside the tool's output and set it aside. The owner's
+messages are framed as theirs (`ownerPrompt`), which a larger model reads better, but it is
+claude's presentation, not the runner's.
+
+**Albums.** Telegram sends each file of an album as its own message with the same
+`media_group_id`; the switchboard passes it on as the message's `mediaGroup`. The runner marks a
+held album once, on its first file: Cancel or Send now there acts on all its files, a release the
+switchboard refuses drops them all, and a usage pause's "⏸ Queued" notice comes once.
+
+**Plugin sessions** are unchanged: the plugin still holds what comes during a turn. The same could
+be done there by submitting with `$.prompt.submit` at once (the engine's queue takes a prompt in
+mid-turn the same way, if it behaves as `-p` does; to be measured), dropping the hold.
+
 ## Restarts
 
 The runner keeps a marked message's ids in its state file, so after a restart it still asks the
-switchboard before the message goes (a Cancel pressed meanwhile holds). The plugin's queue lives in
+switchboard before the message goes (a Cancel pressed meanwhile holds). Messages it wrote that
+claude had not taken yet are kept too, and go to the next claude. The plugin's queue lives in
 the session; if the session ends, what it held is lost, as the engine's queue was. The switchboard
 keeps its marks in memory: after a switchboard restart, presses on older buttons answer "no longer
 queued" and releases let everything through.

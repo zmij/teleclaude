@@ -141,6 +141,8 @@ export interface TgMessage extends TgMedia {
   from?: TgUser | undefined;
   text?: string | undefined;
   caption?: string | undefined;
+  /** The album the message is one file of: each file of an album comes as its own message. */
+  media_group_id?: string | undefined;
   /** When it was last edited (seconds since epoch), on an `edited_message`. */
   edit_date?: number | undefined;
   entities?: TgEntity[] | undefined;

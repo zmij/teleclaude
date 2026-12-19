@@ -471,6 +471,8 @@ export interface MessagePayload {
   /** Telegram's message id in the chat (for download); absent for ephemeral messages. */
   messageId?: number;
   media?: MediaSummary;
+  /** Telegram's `media_group_id`: the album the message is one file of. */
+  mediaGroup?: string;
   /**
    * Set when the message is ephemeral: only its sender and the bot see it
    * (`id` is its ephemeral message id). Answers go back ephemerally.

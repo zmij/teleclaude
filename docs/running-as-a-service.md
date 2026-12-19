@@ -306,7 +306,7 @@ makes the agent run a command twice. `teleclaude --help` lists the rest.
 claude's own arguments come from two places only: the [runner config](#the-runner-config) and
 what follows `--`, such as `teleclaude run -- --permission-mode auto`. The flags the runner sets
 itself are refused there with an error: `-p`, `--input-format`, `--output-format`, `--verbose`,
-`--include-partial-messages`, `--permission-prompt-tool`, `--append-system-prompt`, `--resume`,
+`--replay-user-messages`, `--include-partial-messages`, `--permission-prompt-tool`, `--append-system-prompt`, `--resume`,
 `--continue` and `--session-id`.
 
 Claude Code sessions have `teleclaude` on `PATH` already. For your shell and for services, run

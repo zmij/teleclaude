@@ -15,6 +15,7 @@ export const OWNED_FLAGS: ReadonlyMap<string, string> = new Map([
   ["--input-format", "the runner talks to claude in stream-json"],
   ["--output-format", "the runner reads claude's stream-json"],
   ["--verbose", "the runner needs claude's every event"],
+  ["--replay-user-messages", "the runner reads when claude takes each message"],
   ["--include-partial-messages", "the runner sets it for the live draft"],
   ["--permission-prompt-tool", "the runner answers claude's permission prompts"],
   ["--append-system-prompt", "the runner tells the session it runs under the runner"],

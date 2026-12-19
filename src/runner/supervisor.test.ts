@@ -174,6 +174,7 @@ describe("claudeArgs", () => {
       "--allowedTools",
       "mcp__teleclaude__*",
       "--verbose",
+      "--replay-user-messages",
       "--include-partial-messages",
       "--permission-prompt-tool",
       "stdio",
