@@ -2173,6 +2173,40 @@ describe("a bot's settings file", () => {
     );
   });
 
+  it("splits extensions between the config and the settings file, one place each", async () => {
+    await writeFile(
+      file,
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    settings: repo/s.yaml\n    extensions:\n      alpha:\n        key: secret.pem\n`,
+    );
+    await chmod(file, 0o600);
+    await writeFile(path.join(repo, "s.yaml"), "extensions:\n  beta:\n    kinds: [x]\n");
+    const config = await loadConfig(file);
+    const sections = config.bots.get("a")?.extensions ?? [];
+    expect(sections.map((section) => section.name)).toEqual(["alpha", "beta"]);
+    expect(sections.find((section) => section.name === "alpha")?.baseDir).toBeUndefined();
+    expect(sections.find((section) => section.name === "beta")?.baseDir).toBe(repo);
+  });
+
+  it("refuses the github extension in the settings file", async () => {
+    await writeConfig("repo/s.yaml");
+    await writeFile(path.join(repo, "s.yaml"), "extensions:\n  github:\n    apps: {}\n");
+    await expect(loadConfig(file)).rejects.toThrow(
+      /extensions\.github may not be in a settings file/,
+    );
+  });
+
+  it("refuses the same extension in both the config and the settings file", async () => {
+    await writeFile(
+      file,
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    settings: repo/s.yaml\n    extensions:\n      alpha: {}\n`,
+    );
+    await chmod(file, 0o600);
+    await writeFile(path.join(repo, "s.yaml"), "extensions:\n  alpha: {}\n");
+    await expect(loadConfig(file)).rejects.toThrow(
+      /extensions\.alpha is set both in .*config\.yaml and in .*s\.yaml/,
+    );
+  });
+
   it("refuses a settings file pointing to another", async () => {
     await writeConfig("repo/s.yaml");
     await writeFile(path.join(repo, "s.yaml"), "settings: other.yaml\n");

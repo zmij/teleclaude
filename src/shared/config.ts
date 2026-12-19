@@ -1514,7 +1514,9 @@ function parseConfigBody(
         const extensions =
           bot.extensions === undefined || bot.extensions === null
             ? undefined
-            : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
+            : parseExtensionSections(bot.extensions, `${where}.extensions`, (name) =>
+                settings.fileExtensions?.has(name) === true ? settings.dir : baseOf("extensions"),
+              );
         if (settings.keys.has("extension-paths")) {
           throw new ConfigError(
             `${where}.extension-paths may not be in a settings file; keep it in the private config file`,
@@ -2915,7 +2917,7 @@ export function parseExtensionPaths(value: unknown, where: string): Map<string, 
 export function parseExtensionSections(
   value: unknown,
   where: string,
-  baseDir?: string,
+  base?: string | ((name: string) => string | undefined),
 ): ExtensionSection[] {
   const map = expectMap(value, where);
   const sections: ExtensionSection[] = [];
@@ -2928,6 +2930,7 @@ export function parseExtensionSections(
     if (section === false) {
       continue;
     }
+    const baseDir = typeof base === "function" ? base(name) : base;
     sections.push({
       name,
       value: section === true || section === null ? {} : section,
@@ -5319,7 +5322,13 @@ function withSettings(
   where: string,
   source: string,
   read: (file: string) => string,
-): { bot: Record<string, unknown>; keys: ReadonlySet<string>; dir?: string } {
+): {
+  bot: Record<string, unknown>;
+  keys: ReadonlySet<string>;
+  /** The extensions whose sections came from the settings file, when `extensions` is split. */
+  fileExtensions?: ReadonlySet<string>;
+  dir?: string;
+} {
   const { settings, ...own } = entry;
   if (settings === undefined) {
     return { bot: own, keys: new Set() };
@@ -5354,11 +5363,41 @@ function withSettings(
     if (key === "settings") {
       throw new ConfigError(`${file}: a settings file may not point to another settings file`);
     }
-    if (Object.hasOwn(own, key)) {
+    if (Object.hasOwn(own, key) && key !== "extensions") {
       throw new ConfigError(
         `${where}: ${key} is set both in ${source} and in ${file}; keep it in one place`,
       );
     }
+  }
+  const fileExtensionsMap =
+    values.extensions !== undefined && values.extensions !== null
+      ? expectMap(values.extensions, `${file}: extensions`)
+      : {};
+  if (Object.hasOwn(fileExtensionsMap, "github")) {
+    throw new ConfigError(
+      `${file}: extensions.github may not be in a settings file (it holds the Apps' keys); keep it in ${source}`,
+    );
+  }
+  // Extensions may be split: one extension's section in config.yaml (its
+  // secrets, such as the github extension's Apps), another's in the settings
+  // file. Only the same extension in both places is refused.
+  if (Object.hasOwn(own, "extensions") && Object.hasOwn(values, "extensions")) {
+    const inConfig = expectMap(own.extensions, `${where}.extensions`);
+    const inFile = expectMap(values.extensions, `${file}: extensions`);
+    for (const name of Object.keys(inFile)) {
+      if (Object.hasOwn(inConfig, name)) {
+        throw new ConfigError(
+          `${where}: extensions.${name} is set both in ${source} and in ${file}; keep it in one place`,
+        );
+      }
+    }
+    const { extensions: _fileOnes, ...rest } = values;
+    return {
+      bot: { ...own, ...rest, extensions: { ...inConfig, ...inFile } },
+      keys: new Set(Object.keys(rest)),
+      fileExtensions: new Set(Object.keys(inFile)),
+      dir: path.dirname(file),
+    };
   }
   return {
     bot: { ...own, ...values },

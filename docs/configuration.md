@@ -94,7 +94,9 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
   `config.yaml`. A relative `settings:` path resolves against `config.yaml`'s folder, and relative
   paths inside the file (`delegate.instructions`, a tag's `instructions-file`, a command's
   `photo` and `handler.dir`, `transcribe.venv`) against the settings file's own folder. A key may be set in
-  `config.yaml` or in the settings file, not both. The file needs no `chmod 600`, as it holds no
+  `config.yaml` or in the settings file, not both; `extensions` is the exception, split per
+  extension: one extension's section in `config.yaml` (the github extension, with its keys), another's
+  (such as `knowledge`) in the settings file, but not the same extension in both. The file needs no `chmod 600`, as it holds no
   secrets; it is read when the switchboard starts, so restart the switchboard after changing it. See
   [Delegating](delegation.md#keeping-settings-in-a-repository).
 
