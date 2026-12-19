@@ -6,8 +6,9 @@ Status: proposal, under discussion; a parallel track to the rest of the runner's
 Today the runner drives one harness, Claude Code, and a session on Codex models is still Claude
 Code, talking to OpenAI through a translating proxy ([CLIProxyAPI](../codex.md)). Codex models
 do poorly there: they run in a harness, a tool set and prompts made for Claude. This document
-proposes to drive each harness natively, behind one abstraction, starting with Codex's own CLI,
-and to split the runner into parts with one job each.
+proposes to drive each harness natively, behind one abstraction, and to split the runner into
+parts with one job each. Claude Code and Codex's own CLI come first; the list of harnesses is
+open, and nothing here assumes it ends at two.
 
 ## Responsibilities
 
@@ -17,8 +18,9 @@ The owner's split:
   instructions and every other event for the session), controls the session's permissions in the
   harness, handles the harness's hooks, and collects and streams the session's output. It talks to
   the bot's switchboard.
-- **The Telegram operations a session uses stay in MCP:** `send`, `reply`, `poll`, `history` and
-  the rest are tools the session calls, whatever the harness.
+- **The Telegram operations a session uses belong to MCP:** `send`, `reply`, `poll`, `history`
+  and the rest are tools of teleclaude's MCP server, whatever the harness. The plugin's mod uses
+  them; it no longer defines them.
 - **Event delivery through the mod stays in the plugin, for interactive Claude Code sessions**
   only (the bridge, toasts, `$.prompt.submit` between turns). It is not used in headless mode:
   when the runner manages a session, every event reaches it through the harness's input, never
@@ -42,7 +44,7 @@ The owner's split:
                  │  HarnessSession                │
        ┌─────────▼────────────────────────────────┴──┐
        │ harness host: adapter + supervisor          │──── control: permissions,
-       │ claude (stream-json) │ codex (app-server)   │     questions, hooks
+       │ claude │ codex │ ...                         │     questions, hooks
        └─────────────────────────────────────────────┘
 ```
 
@@ -76,7 +78,8 @@ A sketch, to be settled when the Claude adapter is carved out:
 
 ```ts
 interface HarnessAdapter {
-  readonly kind: "claude" | "codex";
+  /** The harness: "claude", "codex", and whatever comes next. */
+  readonly id: string;
   /** Exhaustive, no defaults: a new capability is a compile error in every adapter. */
   readonly capabilities: HarnessCapabilities;
   /** The process to start: argv, env, resume id, the session's MCP servers and instructions. */
@@ -111,7 +114,7 @@ The session's events, a closed set with a raw record kept for logs only:
 | `agent`                   | a subagent: id, description, start or end                                           |
 | `control`, `control-gone` | a permission request, a question or a hook to answer; its cancellation              |
 | `turn-end`                | outcome `ok`, `failed`, `cancelled` or `unknown` (absent is unknown, not success); an API error's kind and details |
-| `usage`, `limits`         | tokens; the account's limits reading (today's `LimitsReading`)                      |
+| `usage`, `limits`         | tokens; the account's limits, as the harness reports them (today's `LimitsReading`) |
 
 A tool's kind is one of `command`, `edit`, `read`, `search`, `web`, `mcp`, `todo`, `question`,
 `other`: progress lines are written from the kind and title, not from Claude's tool names
@@ -151,6 +154,36 @@ used. Configuration goes per launch and per thread, never by editing `~/.codex/c
 A thread is resumed only when no other app-server holds it (`thread/loaded/list`): one process
 writes a thread.
 
+## Hooks
+
+The runner answers the harness's hooks through its adapter (Claude Code's `hook_callback`
+requests, Codex's hooks). Which hooks it handles is left open until a need shows; a harness
+without an equivalent says so as a capability, and nothing is allowed silently in its place.
+
+## What moves into the adapters
+
+- **Stall checks** become harness-agnostic: the checker works on the neutral events (a turn's
+  silence, a tool call's age by its kind, a subagent's own output, background work). What is
+  specific goes to the adapter: which tools are quick, whether a background command still runs,
+  and how to find and kill a stalled command (today's Bash kill follows how claude starts a
+  command).
+- **Limits:** reading the account's limits is the harness's business. Each adapter reports them as
+  `limits` events and answers a fresh reading on request (today's `readLimits`), from its own
+  source: claude's `rate_limit_event` and `/usage`, Codex's `account/rateLimits/*`. The pause and
+  the check of a refusal against a reading stay in the runner.
+- **Custody plans** become harness-specific: credentials are the harness's, so custody gets
+  adapters of its own, one per harness that has plans to hold.
+- **Harness commands and skills** (`/h_`, the plugin menu, briefs through `/recap`) are naturally
+  harness-specific; considered separately.
+
+## Installation
+
+teleclaude is moving beyond being a Claude Code plugin: a runner driving Codex, or another
+harness, needs no Claude Code at all. So it gets a second way to install besides the plugin: a
+script shipped with each release, run as `curl <release script> | bash`, that installs the
+runner, the switchboard and the MCP server (and the plugin, where Claude Code is installed). The
+plugin stays the way in for interactive Claude Code sessions.
+
 ## Protocol versions
 
 Neither harness's wire protocol is pinned, and none of their generated types are vendored. The
@@ -167,21 +200,14 @@ a dependency.
 - Experimental harness features.
 - ACP ([Agent Client Protocol](https://agentclientprotocol.com)) as the common layer: its Claude
   and Codex adapters wrap the same native interfaces and lose steering, the richer approvals and
-  detailed usage. It may come later as one generic adapter for other harnesses (Gemini CLI,
-  opencode).
+  detailed usage. An ACP adapter may still be one of the adapters, for harnesses that speak it
+  natively (Gemini CLI, opencode, ...), next to native ones where a harness offers more.
 
 ## Open questions
 
-- **One definition of each tool.** The mod registers teleclaude's tools for interactive Claude
-  Code (`hooks/register.ts`, which can't import); headless sessions take them from an MCP server.
-  How both keep one definition: a shared catalog, generated into the mod?
-- **Hooks:** which ones the runner handles, per harness, and what a harness without an
-  equivalent does (a capability, never a silent allow).
-- **Harness-specific features:** the stall checks' Bash kill (it follows how claude starts a
-  command), the `/h_` commands and the plugin menu, briefs through `/recap`, custody plans
-  (Anthropic only). Each is a capability, or stays with its adapter.
-- **Codex limits:** the app-server's own readings could replace the budget polled from the Codex
-  CLI for proxy sessions.
+- **The release script:** what it installs where, how it updates (today's self-update follows
+  Claude Code's plugin cache), and how it and the plugin share one installation.
+- **Hooks:** the list, as needs show.
 
 ## Steps
 
@@ -189,5 +215,7 @@ a dependency.
    hold it.
 2. Split the input, output and link parts along the interface; event delivery for headless
    sessions through the input part, the mod's delivery off there.
-3. The teleclaude MCP server for headless sessions.
-4. The Codex adapter: a runner session on `codex app-server`.
+3. The teleclaude MCP server, holding the tools; the mod uses it.
+4. Stall checks and limit readings on neutral events, their specifics in the Claude adapter.
+5. The Codex adapter: a runner session on `codex app-server`.
+6. The release script, so a runner without Claude Code can be installed.
