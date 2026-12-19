@@ -105,16 +105,16 @@ interface HarnessSession {
 
 The session's events, a closed set with a raw record kept for logs only:
 
-| Event                     | Carries                                                                             |
-| ------------------------- | ----------------------------------------------------------------------------------- |
-| `session`                 | the harness's session id (it may change)                                            |
-| `text-delta`, `text`      | the answer as it is written, and each finished block; the subagent, when not top level |
-| `reasoning`               | a summary, when the harness gives one                                               |
-| `tool`                    | id, kind, a short title, start or end, ok or failed, the subagent                   |
-| `agent`                   | a subagent: id, description, start or end                                           |
-| `control`, `control-gone` | a permission request, a question or a hook to answer; its cancellation              |
+| Event                     | Carries                                                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `session`                 | the harness's session id (it may change)                                                                           |
+| `text-delta`, `text`      | the answer as it is written, and each finished block; the subagent, when not top level                             |
+| `reasoning`               | a summary, when the harness gives one                                                                              |
+| `tool`                    | id, kind, a short title, start or end, ok or failed, the subagent                                                  |
+| `agent`                   | a subagent: id, description, start or end                                                                          |
+| `control`, `control-gone` | a permission request, a question or a hook to answer; its cancellation                                             |
 | `turn-end`                | outcome `ok`, `failed`, `cancelled` or `unknown` (absent is unknown, not success); an API error's kind and details |
-| `usage`, `limits`         | tokens; the account's limits, as the harness reports them (today's `LimitsReading`) |
+| `usage`, `limits`         | tokens; the account's limits, as the harness reports them (today's `LimitsReading`)                                |
 
 A tool's kind is one of `command`, `edit`, `read`, `search`, `web`, `mcp`, `todo`, `question`,
 `other`: progress lines are written from the kind and title, not from Claude's tool names
@@ -137,17 +137,17 @@ it already does in part for runner sessions (`TELECLAUDE_RUNNER`).
 use. `codex exec --json` and the TypeScript Codex SDK built on it start a process a turn, can't
 steer, and refuse every approval, so they are not used.
 
-| The runner needs             | app-server                                                                   |
-| ---------------------------- | ---------------------------------------------------------------------------- |
-| start, resume                | `thread/start`, `thread/resume` (unfinished items come again as `item/started`) |
-| a turn, its model and effort | `turn/start` with `model` and `effort`                                       |
-| input mid-turn               | `turn/steer` with `expectedTurnId`                                           |
-| stop                         | `turn/interrupt`                                                             |
-| output                       | `item/started`, `item/completed`, `item/agentMessage/delta`, `turn/completed` |
-| permissions                  | its requests to us: `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval`; MCP approvals as `mcpServer/elicitation/request` |
-| teleclaude's tools, our instructions | the thread's `config` (`mcp_servers`), `developerInstructions`        |
-| usage, limits                | `thread/tokenUsage/updated`, `account/rateLimits/updated`, `account/rateLimits/read` |
-| sign-in                      | `account/read`, `account/login/start`                                        |
+| The runner needs                     | app-server                                                                                                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| start, resume                        | `thread/start`, `thread/resume` (unfinished items come again as `item/started`)                                                                                                      |
+| a turn, its model and effort         | `turn/start` with `model` and `effort`                                                                                                                                               |
+| input mid-turn                       | `turn/steer` with `expectedTurnId`                                                                                                                                                   |
+| stop                                 | `turn/interrupt`                                                                                                                                                                     |
+| output                               | `item/started`, `item/completed`, `item/agentMessage/delta`, `turn/completed`                                                                                                        |
+| permissions                          | its requests to us: `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval`; MCP approvals as `mcpServer/elicitation/request` |
+| teleclaude's tools, our instructions | the thread's `config` (`mcp_servers`), `developerInstructions`                                                                                                                       |
+| usage, limits                        | `thread/tokenUsage/updated`, `account/rateLimits/updated`, `account/rateLimits/read`                                                                                                 |
+| sign-in                              | `account/read`, `account/login/start`                                                                                                                                                |
 
 Only the stable surface: experimental methods and fields (`dynamicTools` among them) are not
 used. Configuration goes per launch and per thread, never by editing `~/.codex/config.toml`.
