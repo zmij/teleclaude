@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { loadConfig } from "../shared/config.js";
 import { ConfigEditError } from "../shared/config-edit.js";
+import type { SecretaryChatSetting, SecretaryConfig } from "../shared/secretary.js";
 import { formatSettingsReport } from "../shared/settings.js";
 import { AllWatch, MemoryAllWatches } from "./all-watch.js";
 import { type BudgetAlertSetting, RuntimeSettings } from "./runtime-settings.js";
@@ -220,6 +221,93 @@ describe("RuntimeSettings", () => {
     const loaded = (await loadConfig(file)).bots.get("alpha_bot");
     expect(loaded?.watch?.all).toEqual([-1002]);
     expect(loaded?.budgetAlert).toBe(true);
+  });
+
+  it("lists and saves secretary chats' switches into the settings file's list", async () => {
+    const settingsFile = path.join(dir, "alpha.yaml");
+    await writeFile(
+      settingsFile,
+      [
+        "roles:",
+        "  secretary: { dispatch: first-available }",
+        "secretary:",
+        "  chats: # the routed ones",
+        "    - 77",
+        '    - { chat: "@pal", reply: true }',
+        "",
+      ].join("\n"),
+      { mode: 0o644 },
+    );
+    await writeFile(
+      file,
+      `telegram:\n  alpha_bot:\n    api-key: "${TOKEN}"\n    owner-id: 1001\n    settings: alpha.yaml\n`,
+      { mode: 0o600 },
+    );
+    const configured = (await loadConfig(file)).bots.get("alpha_bot")?.secretary;
+    expect(configured?.chats).toEqual([
+      { id: 77, route: true, reply: false },
+      { username: "pal", route: true, reply: true },
+    ]);
+    let secretary: SecretaryConfig | undefined = configured;
+    let overrides: SecretaryChatSetting[] = [
+      { key: "77", route: false, reply: true },
+      { key: "@pal", route: false, reply: false },
+      { key: "88", route: false, reply: true },
+      // Matches the config: not listed, not saved.
+      { key: "@nobody", route: false, reply: false },
+    ];
+    const keeper = new MemoryAllWatches();
+    const settings = new RuntimeSettings({
+      bot: BOT,
+      configFile: file,
+      allWatch: new AllWatch([], keeper),
+      budgetAlert: budget(false),
+      secretaryChats: {
+        configured: () => secretary,
+        adoptConfig: (written) => {
+          secretary = written;
+        },
+        overrides: () => overrides,
+        clear: () => {
+          overrides = [];
+        },
+      },
+      now: () => T,
+    });
+    const report = await settings.report();
+    expect(report.overrides).toEqual([
+      {
+        setting: "secretary.chats.77",
+        by: "/secretary",
+        config: "route on, reply off",
+        runtime: "route off, reply on",
+      },
+      {
+        setting: "secretary.chats.@pal",
+        by: "/secretary",
+        config: "route on, reply on",
+        runtime: "route off, reply off",
+      },
+      {
+        setting: "secretary.chats.88",
+        by: "/secretary",
+        config: "not set",
+        runtime: "route off, reply on",
+      },
+    ]);
+    expect(report.files).toEqual([settingsFile]);
+    await settings.save(report.fingerprint);
+    const written = await readFile(settingsFile, "utf8");
+    expect(written).toContain("# the routed ones");
+    expect(parse(written).secretary.chats).toEqual([
+      { chat: 77, route: false, reply: true },
+      { chat: 88, route: false, reply: true },
+    ]);
+    expect(overrides).toEqual([]);
+    expect(secretary?.chats).toEqual([
+      { id: 77, route: false, reply: true },
+      { id: 88, route: false, reply: true },
+    ]);
   });
 
   it("can't save a managed bot's settings: it has no section of its own", async () => {

@@ -1055,7 +1055,7 @@ ${text}`).bots.get("a");
     expect(() => bot("    secretary: {}")).toThrow(/routes name role secretary/);
     expect(
       bot(
-        `${roles}    secretary:\n      role: assistant\n      retention: 30d\n      deletions: notify\n      refusal: "Not this bot, sorry."\n      chats:\n        - 123\n        - "@Some_Friend"\n        - { chat: "@helper_bot", reply: true }`,
+        `${roles}    secretary:\n      role: assistant\n      retention: 30d\n      deletions: notify\n      refusal: "Not this bot, sorry."\n      chats:\n        - 123\n        - "@Some_Friend"\n        - { chat: "@helper_bot", reply: true }\n        - { chat: 9, route: false, reply: true }`,
       )?.secretary,
     ).toEqual({
       role: "assistant",
@@ -1063,9 +1063,10 @@ ${text}`).bots.get("a");
       deletions: "notify",
       refusal: "Not this bot, sorry.",
       chats: [
-        { id: 123, reply: false },
-        { username: "some_friend", reply: false },
-        { username: "helper_bot", reply: true },
+        { id: 123, route: true, reply: false },
+        { username: "some_friend", route: true, reply: false },
+        { username: "helper_bot", route: true, reply: true },
+        { id: 9, route: false, reply: true },
       ],
     });
     expect(() => bot("    secretary:\n      chats: [-5]")).toThrow(/user id .* or an @username/);

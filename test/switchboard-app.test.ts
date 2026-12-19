@@ -1526,6 +1526,7 @@ describe("switchboard with Telegram, store and sessions", () => {
           "reload_config",
           "restart_switchboard",
           "timers",
+          "secretary",
         ],
       },
     ]);
@@ -1851,7 +1852,7 @@ describe("switchboard with Telegram, store and sessions", () => {
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
     expect(ownerMenu().slice(-9)).toEqual([
-      "timers",
+      "secretary",
       "reload_plugins",
       "reload_skills",
       "model",

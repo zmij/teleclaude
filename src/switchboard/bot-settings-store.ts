@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BUDGET_SEVERITIES, type BudgetSeverity } from "../shared/budget.js";
+import type { SecretaryChatSetting } from "../shared/secretary.js";
+
+/** The key prefix of a secretary chat's runtime settings (`secretary-chat:<id or @username>`). */
+const SECRETARY_CHAT = "secretary-chat:";
 
 /**
  * Schema 54: the owner's own settings of the bot, changed by their commands
@@ -86,6 +90,50 @@ export class BotSettingsStore {
 
   setBriefChoice(slot: string, on: boolean, now = Date.now()): void {
     this.#set(`brief:${slot}`, on ? "on" : "off", now);
+  }
+
+  /**
+   * The owner's runtime changes of secretary chats (`/secretary`, the
+   * `secretary` tool's `set`): each chat's two switches, winning over
+   * `secretary.chats`.
+   */
+  secretaryChats(): SecretaryChatSetting[] {
+    const rows = this.#db
+      .prepare("SELECT key, value FROM bot_settings WHERE key LIKE ? ORDER BY updated_at")
+      .all(`${SECRETARY_CHAT}%`) as { key: string; value: string }[];
+    const settings: SecretaryChatSetting[] = [];
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.value) as { route?: unknown; reply?: unknown };
+        if (typeof parsed.route === "boolean" && typeof parsed.reply === "boolean") {
+          settings.push({
+            key: row.key.slice(SECRETARY_CHAT.length),
+            route: parsed.route,
+            reply: parsed.reply,
+          });
+        }
+      } catch {
+        // A value this version can't read: the config decides for that chat.
+      }
+    }
+    return settings;
+  }
+
+  setSecretaryChat(setting: SecretaryChatSetting, now = Date.now()): void {
+    this.#set(
+      `${SECRETARY_CHAT}${setting.key}`,
+      JSON.stringify({ route: setting.route, reply: setting.reply }),
+      now,
+    );
+  }
+
+  /** Drops a chat's runtime settings (one key), or all of them: the config decides again. */
+  clearSecretaryChat(key?: string): void {
+    if (key === undefined) {
+      this.#db.prepare("DELETE FROM bot_settings WHERE key LIKE ?").run(`${SECRETARY_CHAT}%`);
+    } else {
+      this.#delete(`${SECRETARY_CHAT}${key}`);
+    }
   }
 
   #get(key: string): string | undefined {

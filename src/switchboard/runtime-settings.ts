@@ -3,8 +3,10 @@
  *
  * The owner changes some of the bot's settings at runtime, kept in its store,
  * and those win over the config: the group watch (`all_watch`, the store's
- * `all_watches`, over `watch: all:`) and budget alerts (`/budget_alert`, the
- * store's `bot_settings`, over `budget-alert`). This lists them next to what
+ * `all_watches`, over `watch: all:`), budget alerts (`/budget_alert`, the
+ * store's `bot_settings`, over `budget-alert`) and secretary chats
+ * (`/secretary`, the `secretary` tool's `set`, the store's `bot_settings`,
+ * over `secretary.chats`). This lists them next to what
  * the config says, and saves them: writes them into the owner's config (its
  * comments and layout kept, a backup first, read back and put back when it
  * doesn't load; src/shared/config-edit.ts), then drops them from the store
@@ -19,7 +21,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { type Document, isMap, isScalar, YAMLMap } from "yaml";
+import { type Document, isMap, isScalar, isSeq, YAMLMap, YAMLSeq } from "yaml";
 import {
   type BotConfig,
   botSettingsFile,
@@ -33,13 +35,30 @@ import {
   replaceFile,
   writeConfigEdit,
 } from "../shared/config-edit.js";
+import {
+  parseSecretaryChatKey,
+  type SecretaryChatSetting,
+  type SecretaryConfig,
+  secretaryChatOf,
+} from "../shared/secretary.js";
 import type { SettingsOverride, SettingsReport } from "../shared/settings.js";
 import type { AllWatch } from "./all-watch.js";
 
 /** One runtime setting that differs from the config, as saved. */
 export type RuntimeOverride =
   | { kind: "all-watch"; chatId: number; watched: boolean }
-  | { kind: "budget-alert"; on: boolean };
+  | { kind: "budget-alert"; on: boolean }
+  | { kind: "secretary-chat"; key: string; route: boolean; reply: boolean };
+
+/** The secretary chats' runtime settings over the config's `secretary.chats`. */
+export interface SecretaryChatsSetting {
+  /** The config's `secretary:` in force (none: no secretary mode, nothing to save). */
+  configured(): SecretaryConfig | undefined;
+  /** The config was written: its `secretary:` in force now. */
+  adoptConfig(secretary: SecretaryConfig | undefined): void;
+  overrides(): SecretaryChatSetting[];
+  clear(): void;
+}
 
 /** The budget alert setting: the config's value in force, and the owner's choice. */
 export interface BudgetAlertSetting {
@@ -56,6 +75,7 @@ export interface RuntimeSettingsDeps {
   configFile: string;
   allWatch: AllWatch;
   budgetAlert: BudgetAlertSetting;
+  secretaryChats?: SecretaryChatsSetting;
   /** A group's title, when known. */
   groupTitle?: (chatId: number) => string | undefined;
   now?: () => number;
@@ -65,7 +85,11 @@ export interface RuntimeSettingsDeps {
 }
 
 /** The top-level keys of a bot's section the overrides are written to. */
-const KEYS = { "all-watch": "watch", "budget-alert": "budget-alert" } as const;
+const KEYS = {
+  "all-watch": "watch",
+  "budget-alert": "budget-alert",
+  "secretary-chat": "secretary",
+} as const;
 
 export class RuntimeSettings {
   readonly #deps: RuntimeSettingsDeps;
@@ -87,6 +111,20 @@ export class RuntimeSettings {
     const on = budgetAlert.override();
     if (on !== undefined && on !== budgetAlert.configured()) {
       overrides.push({ kind: "budget-alert", on });
+    }
+    const secretary = this.#deps.secretaryChats;
+    const secretaryConfig = secretary?.configured();
+    if (secretary !== undefined && secretaryConfig !== undefined) {
+      for (const setting of secretary.overrides()) {
+        const chat = parseSecretaryChatKey(setting.key);
+        const entry = chat === undefined ? undefined : secretaryChatOf(secretaryConfig, chat);
+        if (
+          chat !== undefined &&
+          ((entry?.route ?? false) !== setting.route || (entry?.reply ?? false) !== setting.reply)
+        ) {
+          overrides.push({ kind: "secretary-chat", ...setting });
+        }
+      }
     }
     return overrides;
   }
@@ -181,6 +219,10 @@ export class RuntimeSettings {
       budgetAlert.adoptConfig(bot.budgetAlert === true);
       budgetAlert.clear();
     }
+    if (overrides.some((override) => override.kind === "secretary-chat")) {
+      this.#deps.secretaryChats?.adoptConfig(bot.secretary);
+      this.#deps.secretaryChats?.clear();
+    }
     this.#deps.log?.(
       `settings saved to ${plan.map((edit) => edit.file).join(", ")}: ${overrides.length} runtime setting(s)`,
     );
@@ -203,6 +245,19 @@ export class RuntimeSettings {
   }
 
   #describe(override: RuntimeOverride): SettingsOverride {
+    if (override.kind === "secretary-chat") {
+      const chat = parseSecretaryChatKey(override.key);
+      const entry =
+        chat === undefined
+          ? undefined
+          : secretaryChatOf(this.#deps.secretaryChats?.configured(), chat);
+      return {
+        setting: `secretary.chats.${override.key}`,
+        by: "/secretary",
+        config: entry === undefined ? "not set" : switches(entry),
+        runtime: switches(override),
+      };
+    }
     if (override.kind === "budget-alert") {
       return {
         setting: "budget-alert",
@@ -277,6 +332,8 @@ export class RuntimeSettings {
       const { edit, base } = target(KEYS[override.kind]);
       if (override.kind === "budget-alert") {
         setScalar(edit.doc, [...base, "budget-alert"], override.on);
+      } else if (override.kind === "secretary-chat") {
+        setSecretaryChat(edit.doc, [...base, "secretary", "chats"], override);
       } else {
         const all = mapAt(edit.doc, [...base, "watch", "all"]);
         const pair = all.items.find(
@@ -357,6 +414,19 @@ export function fingerprint(overrides: readonly RuntimeOverride[]): string {
 /** Throws unless the loaded bot says what each override says. */
 function verify(bot: BotConfig, overrides: readonly RuntimeOverride[]): void {
   for (const override of overrides) {
+    if (override.kind === "secretary-chat") {
+      const chat = parseSecretaryChatKey(override.key);
+      const entry = chat === undefined ? undefined : secretaryChatOf(bot.secretary, chat);
+      if (
+        (entry?.route ?? false) !== override.route ||
+        (entry?.reply ?? false) !== override.reply
+      ) {
+        throw new ConfigEditError(
+          `the written config doesn't say secretary.chats.${override.key}: ${switches(override)}`,
+        );
+      }
+      continue;
+    }
     const actual =
       override.kind === "budget-alert"
         ? bot.budgetAlert === true
@@ -367,6 +437,66 @@ function verify(bot: BotConfig, overrides: readonly RuntimeOverride[]): void {
         override.kind === "budget-alert" ? "budget-alert" : `watch.all.${override.chatId}`;
       throw new ConfigEditError(`the written config doesn't say ${key}: ${wanted}`);
     }
+  }
+}
+
+/** A chat's two switches in words. */
+function switches(chat: { route: boolean; reply: boolean }): string {
+  return `route ${chat.route ? "on" : "off"}, reply ${chat.reply ? "on" : "off"}`;
+}
+
+/**
+ * Writes a chat's switches into `secretary.chats` (a list): its entry
+ * replaced, or added; dropped when both are off (a chat not listed is
+ * recorded only, with no answers).
+ */
+function setSecretaryChat(
+  doc: Document,
+  keys: readonly string[],
+  setting: { key: string; route: boolean; reply: boolean },
+): void {
+  const chat = parseSecretaryChatKey(setting.key);
+  if (chat === undefined) {
+    throw new ConfigEditError(`secretary.chats: ${setting.key} isn't a user id or an @username`);
+  }
+  ensureParents(doc, keys);
+  let list = doc.getIn(keys, true);
+  if (list === undefined || (isScalar(list) && list.value === null)) {
+    list = new YAMLSeq();
+    doc.setIn(keys, list);
+  }
+  if (!isSeq(list)) {
+    throw new ConfigEditError(`${keys.join(".")} isn't a list; fix it first`);
+  }
+  const matches = (value: unknown): boolean => {
+    if ("id" in chat) {
+      return value === chat.id;
+    }
+    return typeof value === "string" && value.toLowerCase() === `@${chat.username}`;
+  };
+  const index = list.items.findIndex((item) => {
+    if (isScalar(item)) {
+      return matches(item.value);
+    }
+    if (isMap(item)) {
+      const named = item.get("chat", true);
+      return isScalar(named) && matches(named.value);
+    }
+    return false;
+  });
+  const named = "id" in chat ? chat.id : `@${chat.username}`;
+  if (!setting.route && !setting.reply) {
+    if (index >= 0) {
+      list.items.splice(index, 1);
+    }
+    return;
+  }
+  const node = doc.createNode({ chat: named, route: setting.route, reply: setting.reply });
+  node.flow = true;
+  if (index >= 0) {
+    list.items[index] = node;
+  } else {
+    list.items.push(node);
   }
 }
 
