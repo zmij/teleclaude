@@ -361,6 +361,17 @@ describe("ctl command line", () => {
     });
   });
 
+  it("builds secretary requests and refuses an unknown action", () => {
+    expect(run(["secretary", "--session=s"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["secretary", "--session=s", "--action=forget"]).out).toMatchObject({
+      ok: false,
+      message: "--action must be connections, chats, history or reply",
+    });
+  });
+
   it("checks download and send-media arguments before reaching the switchboard", () => {
     expect(run(["download", "--session=s", "--message=5"]).out).toMatchObject({
       ok: false,

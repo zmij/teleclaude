@@ -76,6 +76,7 @@ import {
   type InlineState,
   type KeepResult,
   type KeepUntil,
+  MAX_HISTORY_MESSAGES,
   type MeantFor,
   type MediaSummary,
   type Meter,
@@ -143,6 +144,12 @@ import {
   sandboxRoles,
   sandboxSessionName,
 } from "../shared/sandboxes.js";
+import type {
+  BusinessChatSummary,
+  BusinessConnectionInfo,
+  BusinessMessageEvent,
+  SecretaryResult,
+} from "../shared/secretary.js";
 import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
 import {
   type RoleFitIssue,
@@ -873,6 +880,18 @@ export interface SwitchboardServerOptions {
   logs?: (query: LogsQuery) => Promise<LogsResult>;
   /** The topics the bot has seen in a chat, with links. */
   topics?: (chatId: number) => TopicsResult;
+  /**
+   * Secretary mode (docs/design/secretary.md): `role` is the configured
+   * secretary role now (none: not configured); the rest answer its requests,
+   * throwing to refuse.
+   */
+  secretary?: {
+    role(): string | undefined;
+    connections(): BusinessConnectionInfo[];
+    chats(): BusinessChatSummary[];
+    history(chatId: number, limit: number): SecretaryResult;
+    reply(chatId: number, text: string): Promise<number>;
+  };
   /** The bot's reactions, and which messages' reactions the session hears about. */
   reactions?: {
     /** `reaction`: an emoji, a custom emoji as `custom:<id>`, or `undefined` to clear. */
@@ -1340,6 +1359,8 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "handoff",
   "all-watch",
   "runtime-settings",
+  // The owner's personal chats (secretary mode).
+  "secretary",
 ]);
 
 /**
@@ -1364,6 +1385,7 @@ const SANDBOX_DENIED_TOOLS = [
   "manage_topics",
   "restart",
   "secret_link",
+  "secretary",
   "spawn",
   "sticker_create",
   "sticker_pack",
@@ -3757,7 +3779,9 @@ export class SwitchboardServer {
       all.length === 1 &&
       lone !== undefined &&
       !this.#roleMatters(lone) &&
-      this.#sandboxOf(lone.sessionId) === undefined
+      this.#sandboxOf(lone.sessionId) === undefined &&
+      // The owner's own chats go to a secretary role holder only, lone or not.
+      (role !== this.#options.secretary?.role() || this.#heldBy(lone.sessionId).includes(role))
     ) {
       // It takes everything; work routed to a role it holds still says so (#255).
       return this.#heldBy(lone.sessionId).includes(role)
@@ -3772,8 +3796,11 @@ export class SwitchboardServer {
     if (holders.length === 0) {
       // Nobody holds it: a role nobody ever held has a stand-in take its work
       // (#261, answer 3); one that had holders keeps it (its offline rule).
+      // The secretary role's work (the owner's own chats) waits for a holder: no stand-in.
       const standIn =
-        this.#roleEverHeld(role) || this.#roleOfflineRule(role) !== "hold"
+        this.#roleEverHeld(role) ||
+        this.#roleOfflineRule(role) !== "hold" ||
+        role === this.#options.secretary?.role()
           ? undefined
           : this.#roleStandIn(role);
       return standIn === undefined
@@ -5935,6 +5962,19 @@ export class SwitchboardServer {
       }
       this.#runnerDrafts.delete(oldest);
     }
+  }
+
+  /**
+   * A message of the owner's own chats (secretary mode) goes only to a session
+   * holding the secretary role: with none attached it is kept for the role,
+   * never handed to the front desk or a lone session without the role.
+   */
+  deliverSecretary(event: BusinessMessageEvent): void {
+    if (this.#roleHolders(event.role).length === 0) {
+      this.#hold(roleHeldKey(event.role), { heldEvent: { ...event, asRole: event.role } });
+      return;
+    }
+    this.notifyAttached(event);
   }
 
   /**
@@ -9787,6 +9827,9 @@ export class SwitchboardServer {
         }
         return;
       }
+      case "secretary":
+        await this.#secretaryRequest(connection, id, sessionId, request);
+        return;
       case "contacts": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(
@@ -14203,6 +14246,105 @@ export class SwitchboardServer {
     }
   }
 
+  /**
+   * Secretary mode's requests (docs/design/secretary.md): the connections for
+   * any attached session; the owner's recorded chats, their history and
+   * replies on the owner's behalf only for a session holding the secretary role.
+   */
+  async #secretaryRequest(
+    connection: ConnectionId,
+    id: number,
+    sessionId: string,
+    request: Extract<Request, { type: "secretary" }>,
+  ): Promise<void> {
+    const secretary = this.#options.secretary;
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(
+        connection,
+        id,
+        "not-attached",
+        "only an attached session can use secretary mode",
+      );
+      return;
+    }
+    if (secretary === undefined) {
+      this.#respond(connection, id, "disabled", "this switchboard has no secretary mode");
+      return;
+    }
+    if (request.action === "connections") {
+      this.#write(connection, {
+        type: "response",
+        id,
+        ok: true,
+        secretary: {
+          action: "connections",
+          connections: secretary.connections(),
+          configured: secretary.role() !== undefined,
+        },
+      });
+      return;
+    }
+    const role = secretary.role();
+    if (role === undefined) {
+      this.#respond(
+        connection,
+        id,
+        "disabled",
+        "secretary mode is not configured for this bot (secretary:), so nothing is recorded",
+      );
+      return;
+    }
+    if (!this.#heldBy(sessionId).includes(role)) {
+      this.#respond(
+        connection,
+        id,
+        "not-attached",
+        `the owner's chats are for the ${role} role only; this session does not hold it`,
+      );
+      return;
+    }
+    try {
+      switch (request.action) {
+        case "chats":
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            secretary: { action: "chats", chats: secretary.chats() },
+          });
+          return;
+        case "history":
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            secretary: secretary.history(
+              request.chatId as number,
+              Math.min(request.limit ?? MAX_HISTORY_MESSAGES, MAX_HISTORY_MESSAGES),
+            ),
+          });
+          return;
+        case "reply": {
+          const messageId = await secretary.reply(request.chatId as number, request.text ?? "");
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            secretary: { action: "reply", messageId },
+          });
+          return;
+        }
+      }
+    } catch (error) {
+      this.#respond(
+        connection,
+        id,
+        request.action === "reply" ? "send-failed" : "history-failed",
+        error as Error,
+      );
+    }
+  }
+
   #respond(connection: ConnectionId, id: number, error: ErrorCode, cause: Error | string): void {
     const context = this.#requestContext.getStore();
     if (context !== undefined) {
@@ -14515,6 +14657,7 @@ function routedNamesOf(event: SessionEvent): RouteNames | undefined {
     case "widget-query":
     case "welcome-request":
     case "guard-request":
+    case "business-message":
       return routeNames(event);
     default:
       return undefined;

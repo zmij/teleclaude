@@ -8,6 +8,7 @@ import { ChannelError } from "../src/shared/extension-channel.js";
 import { isUuid } from "../src/shared/identity.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { RoleDefinition } from "../src/shared/roles.js";
+import type { BusinessMessageEvent } from "../src/shared/secretary.js";
 import {
   type DraftRequest,
   frontDeskLimitWarning,
@@ -3294,6 +3295,65 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     await server.deliverMessage(inThread("all of you"), { role: "everyone" });
     await vi.waitFor(() => expect(texts(b.events)).toEqual(["two", "all of you"]));
     expect(texts(a.events)).toEqual(["one", "three", "all of you"]);
+  });
+
+  it("gives secretary mode's chats only to the secretary role (secretary)", async () => {
+    const replies: [number, string][] = [];
+    await start(undefined, {
+      roles: {
+        default: "generic",
+        defined: new Map([
+          ["front-desk", { dispatch: "one-active" as const }],
+          ["secretary", { dispatch: "first-available" as const }],
+        ]),
+      },
+      secretary: {
+        role: () => "secretary",
+        connections: () => [],
+        chats: () => [],
+        history: () => ({ action: "history", chat: undefined, messages: [] }),
+        reply: async (chatId, text) => {
+          replies.push([chatId, text]);
+          return 7;
+        },
+      },
+    });
+    const a = await session("a");
+    await attach("a", "alpha");
+    const event: BusinessMessageEvent = {
+      type: "business-message",
+      role: "secretary",
+      chat: { id: 77 },
+      message: { chatId: 77, messageId: 1, direction: "incoming", kind: "text", date: 1 },
+      canReply: true,
+    };
+    // Nobody holds the role: kept for it, never the front desk's.
+    server.deliverSecretary(event);
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "b", identity: { name: "beta" }, roles: ["secretary"] });
+    await vi.waitFor(() => expect(JSON.stringify(b.events)).toContain('"business-message"'));
+    server.deliverSecretary({ ...event, message: { ...event.message, messageId: 2 } });
+    await vi.waitFor(() =>
+      expect(b.events).toContainEqual(
+        expect.objectContaining({ type: "business-message", asRole: "secretary" }),
+      ),
+    );
+    expect(a.events.some((e) => e.type === "business-message")).toBe(false);
+    // Connections for any session; the chats and replies for the role only.
+    const listed = await ctl({ type: "secretary", sessionId: "a", action: "connections" });
+    expect(listed.secretary).toEqual({ action: "connections", connections: [], configured: true });
+    await expect(
+      ctl({ type: "secretary", sessionId: "a", action: "reply", chatId: 77, text: "hi" }),
+    ).rejects.toThrow(/for the secretary role only/);
+    const sent = await ctl({
+      type: "secretary",
+      sessionId: "b",
+      action: "reply",
+      chatId: 77,
+      text: "hi",
+    });
+    expect(sent.secretary).toEqual({ action: "reply", messageId: 7 });
+    expect(replies).toEqual([[77, "hi"]]);
   });
 
   it("routes role: to the role's holder and session: to the session (roles, step 2)", async () => {

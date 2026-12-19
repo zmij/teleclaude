@@ -37,6 +37,7 @@ import {
 } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { BOT_SETTINGS_SCHEMA, BotSettingsStore, BudgetAlertStore } from "./bot-settings-store.js";
+import { BUSINESS_SCHEMA, BusinessStore } from "./business-store.js";
 import { rekeyChat, storedChatTitle } from "./chat-migration.js";
 import { DIALOGS_SCHEMA, DialogStore } from "./dialogs.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
@@ -122,7 +123,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 66;
+const SCHEMA_VERSION = 67;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -828,6 +829,8 @@ export class MessageStore {
   readonly restartNotes: RestartNoteStore;
   /** The messages between sessions (`session_send`), within the bot's retention. */
   readonly sessionMessages: SessionMessageStore;
+  /** Secretary mode: business connections and the owner's chats (business-store.ts). */
+  readonly business: BusinessStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -863,6 +866,7 @@ export class MessageStore {
     this.privateChats = new PrivateChatStore(db);
     this.restartNotes = new RestartNoteStore(db);
     this.sessionMessages = new SessionMessageStore(db);
+    this.business = new BusinessStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -1011,6 +1015,10 @@ export class MessageStore {
       if (!linkColumns.some((column) => column.name === "sent_chat_id")) {
         db.exec(`BEGIN; ${ONE_SHOT_LINKS_SENT_STEP} COMMIT;`);
       }
+    }
+    if (version < 67) {
+      // 66 → 67: secretary mode's business connections and messages (business-store.ts).
+      db.exec(BUSINESS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

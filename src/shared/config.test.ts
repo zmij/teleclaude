@@ -1041,6 +1041,32 @@ ${text}`).bots.get("a");
     ignores("    peers:\n      allow: [x]", /ignored unknown key "allow"/);
   });
 
+  it("reads secretary: with its role, an optional allowlist and retention", () => {
+    expect(bot("")?.secretary).toBeUndefined();
+    const roles =
+      "    roles:\n      secretary: { dispatch: all }\n      assistant: { dispatch: all }\n";
+    expect(bot(`${roles}    secretary: {}`)?.secretary).toEqual({ role: "secretary", chats: [] });
+    expect(() => bot("    secretary: {}")).toThrow(/routes name role secretary/);
+    expect(
+      bot(
+        `${roles}    secretary:\n      role: assistant\n      retention: 30d\n      chats:\n        - 123\n        - "@Some_Friend"\n        - { chat: "@helper_bot", reply: true }`,
+      )?.secretary,
+    ).toEqual({
+      role: "assistant",
+      retentionMs: 30 * 86_400_000,
+      chats: [
+        { id: 123, reply: false },
+        { username: "some_friend", reply: false },
+        { username: "helper_bot", reply: true },
+      ],
+    });
+    expect(() => bot("    secretary:\n      chats: [-5]")).toThrow(/user id .* or an @username/);
+    expect(() => bot("    secretary:\n      chats:\n        - { chat: 5, reply: yes }")).toThrow(
+      /reply must be true or false/,
+    );
+    expect(() => bot("    secretary:\n      role: Bad Role")).toThrow(/role name/);
+  });
+
   it("keeps one status message per bot by default; status-message turns it off or tunes it", () => {
     const tenMinutes = 10 * 60 * 1000;
     expect(bot("")?.statusMessage).toEqual({

@@ -200,6 +200,7 @@ import {
   type TgUser,
 } from "./routing.js";
 import { RuntimeSettings } from "./runtime-settings.js";
+import { Secretary } from "./secretary.js";
 import {
   type AttributionOption,
   type DraftRequest,
@@ -3381,6 +3382,29 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
   };
 
+  // Secretary mode (docs/design/secretary.md): `secretary:` may change on a reload.
+  let liveSecretary = bot.secretary;
+  const secretary = new Secretary({
+    botId: identity.id,
+    ownerId: bot.ownerId,
+    config: () => liveSecretary,
+    store: store.business,
+    // Its own guard: business chats share ids with the bot's own chats.
+    peerGuard: new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now),
+    callApi: (method, params) => telegram.callApi(method, params),
+    tellOwner: async (text, kind) => {
+      await sendText(bot.ownerId, text, undefined, "switchboard", {
+        silent: noticeSilent(
+          kind === "connection" ? "secretary-connection" : "peer-guard",
+          bot.quietNotices,
+        ),
+      });
+    },
+    deliver: (event) => server.deliverSecretary(event),
+    log: (event, text, attributes) => events.info(event, text, attributes),
+    now,
+  });
+
   const strangerGate = new StrangerGate(now);
   const accessRequests = new AccessRequests({
     store,
@@ -4443,6 +4467,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       }
     }
     const grants = store.grants();
+    const connections = secretary.connections();
     const label = server.attachedLabel;
     return {
       kind: "bot",
@@ -4464,6 +4489,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           group: grants.filter((grant) => grant.group).length,
         },
         groups: store.knownGroups(),
+        ...(connections.length > 0 && {
+          business: { connections, configured: liveSecretary !== undefined },
+        }),
       },
     };
   };
@@ -4662,6 +4690,16 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           }
         } catch (error) {
           log(`handling an edited message failed: ${(error as Error).message}`);
+        }
+      },
+      async (update) => {
+        // Secretary mode: connections are always discovered; chats per `secretary:`.
+        try {
+          if (!bot.setupMode) {
+            await secretary.onUpdate(update);
+          }
+        } catch (error) {
+          log(`handling a business update failed: ${(error as Error).message}`);
         }
       },
     );
@@ -4914,6 +4952,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         return found;
       }),
     parts: [
+      {
+        // Read per update and request: live.
+        keys: ["secretary"],
+        apply: async (next) => {
+          liveSecretary = next.secretary;
+          return { applied: ["secretary"], restart: [] };
+        },
+      },
       {
         keys: ["extensions"],
         check: (next) => extensions.checkSections(next.extensions ?? []),
@@ -6609,6 +6655,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     if (removed > 0) {
       events.info("store.pruned", "deleted messages past the retention period", { count: removed });
     }
+    // Secretary mode's chats: their own retention, else the bot's.
+    const business = store.business.pruneBefore(
+      now - (liveSecretary?.retentionMs ?? bot.retentionMs),
+    );
+    if (business > 0) {
+      events.info("store.business-pruned", "deleted business messages past their retention", {
+        count: business,
+      });
+    }
     if (bot.usageRetentionMs !== undefined) {
       const rollups = store.usage.pruneBefore(now - bot.usageRetentionMs);
       if (rollups > 0) {
@@ -7323,6 +7378,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       close: (id) => polls.close(id, "session"),
       results: (id) => polls.results(id),
       list: (openOnly) => polls.list(openOnly),
+    },
+    secretary: {
+      role: () => liveSecretary?.role,
+      connections: () => secretary.connections(),
+      chats: () => secretary.chats(),
+      history: (chatId, limit) => secretary.history(chatId, limit),
+      reply: (chatId, text) => secretary.reply(chatId, text),
     },
     topics: (chatId) => ({
       chatId,

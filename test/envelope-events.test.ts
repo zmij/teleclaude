@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   adminEvent,
   appRequestEvent,
+  businessMessageEvent,
   buttonPressEvent,
   commandRequestEvent,
   type EventAttribution,
@@ -325,6 +326,26 @@ const KINDS: [string, ModelEvent][] = [
     ),
   ],
   ["github-backlog", githubBacklogEvent("tcldbot", { events: [githubItem], count: 3 })],
+  [
+    "business-message",
+    businessMessageEvent(
+      "tcldbot",
+      {
+        chat: { id: 77, name: EVIL, username: "friend" },
+        message: {
+          chatId: 77,
+          messageId: 5,
+          direction: "incoming",
+          from: { id: 77, name: EVIL },
+          text: EVIL,
+          kind: "text",
+          date: NOW,
+        },
+        canReply: true,
+      },
+      "mcp__teleclaude__secretary",
+    ),
+  ],
   [
     "topic-renamed",
     topicChangeEvent(

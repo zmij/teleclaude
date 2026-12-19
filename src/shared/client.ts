@@ -42,6 +42,7 @@ import {
   type RunnerResult,
   type SandboxHealth,
   type SandboxRunnerResult,
+  type SecretaryResult,
   type SendOutcome,
   type SessionEvent,
   type SessionHistoryResult,
@@ -121,6 +122,7 @@ export interface Reply {
   contacts?: ContactsResult;
   logs?: LogsResult;
   topics?: TopicsResult;
+  secretary?: SecretaryResult;
   presses?: ButtonPress[];
   usage?: UsageReport;
   extensions?: ExtensionsResult;
@@ -307,6 +309,7 @@ export class SwitchboardConnection {
         ...(message.contacts !== undefined && { contacts: message.contacts }),
         ...(message.logs !== undefined && { logs: message.logs }),
         ...(message.topics !== undefined && { topics: message.topics }),
+        ...(message.secretary !== undefined && { secretary: message.secretary }),
         ...(message.presses !== undefined && { presses: message.presses }),
         ...(message.usage !== undefined && { usage: message.usage }),
         ...(message.extensions !== undefined && { extensions: message.extensions }),

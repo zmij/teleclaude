@@ -96,6 +96,7 @@ import {
 } from "./routes.js";
 import { parseSandboxes, type SandboxesConfig } from "./sandboxes.js";
 import { parseSchedule, type Schedule } from "./schedule.js";
+import { DEFAULT_SECRETARY_ROLE, type SecretaryChat, type SecretaryConfig } from "./secretary.js";
 import { parseFilter } from "./session-filter.js";
 import { type InstructionsFromEntry, PEOPLE_ACCESS, TRIGGER_KINDS } from "./session-trust.js";
 import {
@@ -408,6 +409,12 @@ export interface BotConfig {
    * store and managed with /allow and /revoke. Defaults when absent.
    */
   peers?: PeerLimits;
+  /**
+   * Secretary mode (`secretary:`, docs/secretary.md): the chats of the owner's
+   * account connection that go to the secretary role. Absent: connections are
+   * discovered and reported, their messages neither recorded nor routed.
+   */
+  secretary?: SecretaryConfig;
   /**
    * One status message in the owner's chat, edited in place, instead of a
    * message per lifecycle notice (`status-message`, default on). Absent means
@@ -1456,6 +1463,7 @@ function parseConfigBody(
             "alerts",
             "tags",
             "peers",
+            "secretary",
             "status-message",
             "deliver-edits",
             "strangers",
@@ -1572,6 +1580,10 @@ function parseConfigBody(
             ? undefined
             : parseBoosts(bot.boosts, `${where}.boosts`);
         const peers = parsePeerLimits(bot.peers, `${where}.peers`);
+        const secretary =
+          bot.secretary === undefined || bot.secretary === null
+            ? undefined
+            : parseSecretary(bot.secretary, `${where}.secretary`);
         const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
         const deliverEdits = parseDeliverEdits(bot["deliver-edits"], `${where}.deliver-edits`);
         const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -1783,6 +1795,7 @@ function parseConfigBody(
           alerts,
           tags,
           peers,
+          ...(secretary !== undefined && { secretary }),
           statusMessage,
           ...(deliverEdits !== undefined && { deliverEdits }),
           strangers,
@@ -3230,6 +3243,50 @@ function parseAlerts(value: unknown, where: string): AlertsConfig {
         ? DEFAULT_ALERTS.cooldownMs
         : parseShortDuration(map.cooldown, `${where}.cooldown`),
   };
+}
+
+/**
+ * A bot's `secretary:`: `role` (default `secretary`), `retention`, and `chats`,
+ * the allowlist: each a user id, an `@username`, or `{ chat, reply }`.
+ */
+export function parseSecretary(value: unknown, where: string): SecretaryConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["role", "chats", "retention"], where);
+  const role = map.role ?? DEFAULT_SECRETARY_ROLE;
+  if (typeof role !== "string" || !/^[a-z][a-z0-9-]*$/.test(role)) {
+    throw new ConfigError(`${where}.role must be a role name (lowercase letters, digits and -)`);
+  }
+  const list = map.chats ?? [];
+  if (!Array.isArray(list)) {
+    throw new ConfigError(
+      `${where}.chats must be a list of user ids, @usernames or { chat, reply }`,
+    );
+  }
+  const chats: SecretaryChat[] = list.map((entry: unknown, index) => {
+    const at = `${where}.chats[${index}]`;
+    let chat: unknown = entry;
+    let reply = false;
+    if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+      const item = entry as Record<string, unknown>;
+      rejectUnknownKeys(item, ["chat", "reply"], at);
+      chat = item.chat;
+      const given = item.reply ?? false;
+      if (typeof given !== "boolean") {
+        throw new ConfigError(`${at}.reply must be true or false`);
+      }
+      reply = given;
+    }
+    if (typeof chat === "number" && Number.isSafeInteger(chat) && chat > 0) {
+      return { id: chat, reply };
+    }
+    if (typeof chat === "string" && /^@[A-Za-z0-9_]{3,64}$/.test(chat)) {
+      return { username: chat.slice(1).toLowerCase(), reply };
+    }
+    throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
+  });
+  const retentionMs =
+    map.retention === undefined ? undefined : parseDuration(map.retention, `${where}.retention`);
+  return { role, chats, ...(retentionMs !== undefined && { retentionMs }) };
 }
 
 /** A bot's `peers:`: `rate-per-minute` and `max-chain`, positive whole numbers. */

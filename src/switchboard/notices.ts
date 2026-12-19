@@ -48,7 +48,9 @@ export type NoticeKind =
   /** Triage handed a message to a role with no holder available (`unavailable: { warn-owner }`). */
   | "handoff-unavailable"
   /** A group became a supergroup with a new id; the config may still name the old one. */
-  | "chat-migrated";
+  | "chat-migrated"
+  /** An account connected the bot through Chat Automation (secretary mode), or changed or ended it. */
+  | "secretary-connection";
 
 export interface NoticePolicy {
   /**
@@ -85,6 +87,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   "all-watch": { quiet: true },
   "handoff-unavailable": { quiet: false },
   "chat-migrated": { quiet: false },
+  "secretary-connection": { quiet: false },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */
