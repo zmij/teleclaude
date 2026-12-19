@@ -37,7 +37,12 @@ import {
 } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { BOT_SETTINGS_SCHEMA, BotSettingsStore, BudgetAlertStore } from "./bot-settings-store.js";
-import { BUSINESS_SCHEMA, BusinessStore } from "./business-store.js";
+import {
+  BUSINESS_EDITS_COLUMNS,
+  BUSINESS_EDITS_STEP,
+  BUSINESS_SCHEMA,
+  BusinessStore,
+} from "./business-store.js";
 import { rekeyChat, storedChatTitle } from "./chat-migration.js";
 import { DIALOGS_SCHEMA, DialogStore } from "./dialogs.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
@@ -123,7 +128,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 67;
+const SCHEMA_VERSION = 68;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1019,6 +1024,16 @@ export class MessageStore {
     if (version < 67) {
       // 66 → 67: secretary mode's business connections and messages (business-store.ts).
       db.exec(BUSINESS_SCHEMA);
+    }
+    if (version < 68) {
+      // 67 → 68: business messages' earlier versions, routed marks, strangers' refusals.
+      db.exec(BUSINESS_EDITS_STEP);
+      for (const [table, column, statement] of BUSINESS_EDITS_COLUMNS) {
+        const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

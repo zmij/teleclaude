@@ -29,6 +29,8 @@ export interface BusinessMessageUpdate {
   text?: string;
   /** What it is: text, photo, voice, … (the first content field it has). */
   kind: string;
+  /** It was forwarded: someone else's words (its edits are recorded, never passed on). */
+  forwarded?: boolean;
 }
 
 export type BusinessUpdate =
@@ -166,6 +168,7 @@ export function parseBusinessMessage(raw: unknown): BusinessMessageUpdate | unde
     ...(sender !== undefined && isId(sender.id) && { senderBusinessBot: sender.id }),
     ...(text !== undefined && { text }),
     kind,
+    ...(r.forward_origin !== undefined && { forwarded: true }),
   };
 }
 

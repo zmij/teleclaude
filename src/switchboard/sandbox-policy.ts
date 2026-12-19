@@ -170,8 +170,8 @@ const RULES: { [K in Request["type"]]: Rule } = {
   access: refuse(`access ${OWNER_ONLY}`),
   bots: refuse(`bots ${OWNER_ONLY}`),
   logs: refuse(`logs ${OWNER_ONLY}`),
-  // The owner's personal chats (secretary mode) are not a sandbox's.
-  secretary: refuse(`secretary ${OWNER_ONLY}`),
+  // The owner's personal chats (secretary mode): the switchboard checks the role.
+  secretary: allow,
   "guard-decide": refuse(`guard-decide ${OWNER_ONLY}`),
   "welcome-post": refuse(`welcome-post ${OWNER_ONLY}`),
   inline: refuse(`inline ${OWNER_ONLY}`),

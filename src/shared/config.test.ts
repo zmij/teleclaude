@@ -21,6 +21,7 @@ import {
   Secret,
   warningsFor,
 } from "./config.js";
+import { DEFAULT_SECRETARY_REFUSAL } from "./secretary.js";
 
 // Fake tokens in the shape BotFather issues.
 const mkdirIn = (dir: string, name: string) => mkdir(path.join(dir, name));
@@ -1045,15 +1046,22 @@ ${text}`).bots.get("a");
     expect(bot("")?.secretary).toBeUndefined();
     const roles =
       "    roles:\n      secretary: { dispatch: all }\n      assistant: { dispatch: all }\n";
-    expect(bot(`${roles}    secretary: {}`)?.secretary).toEqual({ role: "secretary", chats: [] });
+    expect(bot(`${roles}    secretary: {}`)?.secretary).toEqual({
+      role: "secretary",
+      chats: [],
+      deletions: "record",
+      refusal: DEFAULT_SECRETARY_REFUSAL,
+    });
     expect(() => bot("    secretary: {}")).toThrow(/routes name role secretary/);
     expect(
       bot(
-        `${roles}    secretary:\n      role: assistant\n      retention: 30d\n      chats:\n        - 123\n        - "@Some_Friend"\n        - { chat: "@helper_bot", reply: true }`,
+        `${roles}    secretary:\n      role: assistant\n      retention: 30d\n      deletions: notify\n      refusal: "Not this bot, sorry."\n      chats:\n        - 123\n        - "@Some_Friend"\n        - { chat: "@helper_bot", reply: true }`,
       )?.secretary,
     ).toEqual({
       role: "assistant",
       retentionMs: 30 * 86_400_000,
+      deletions: "notify",
+      refusal: "Not this bot, sorry.",
       chats: [
         { id: 123, reply: false },
         { username: "some_friend", reply: false },
@@ -1065,6 +1073,8 @@ ${text}`).bots.get("a");
       /reply must be true or false/,
     );
     expect(() => bot("    secretary:\n      role: Bad Role")).toThrow(/role name/);
+    expect(() => bot(`${roles}    secretary:\n      deletions: route`)).toThrow(/record or notify/);
+    expect(() => bot(`${roles}    secretary:\n      refusal: ""`)).toThrow(/non-empty text/);
   });
 
   it("keeps one status message per bot by default; status-message turns it off or tunes it", () => {

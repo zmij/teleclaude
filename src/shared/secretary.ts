@@ -23,9 +23,18 @@ export interface SecretaryConfig {
   chats: readonly SecretaryChat[];
   /** How long the connection's messages are kept (ms); absent: the bot's retention. */
   retentionMs?: number;
+  /** Deletions in routed chats: `record` (default, kept only) or `notify` (also told to the role). */
+  deletions: "record" | "notify";
+  /** The text sent to someone else who connects the bot (at most once a day each). */
+  refusal: string;
 }
 
 export const DEFAULT_SECRETARY_ROLE = "secretary";
+
+/** What someone other than the owner is told when they connect the bot, at most once a day. */
+export const DEFAULT_SECRETARY_REFUSAL =
+  "Hello! This bot is a personal assistant for its owner's own account and can't work for other " +
+  "accounts. Please disconnect it in Settings > Chat Automation (Telegram Business). Thank you!";
 
 /** The allowlist entry a chat matches, by id or by username (any case). */
 export function secretaryChatOf(
@@ -79,6 +88,8 @@ export interface BusinessMessageRecord {
   date: number;
   editedAt?: number;
   deletedAt?: number;
+  /** An edited message's earlier versions, oldest first (kept as a record, never overwritten). */
+  versions?: { kind: string; text?: string; validFrom: number; replacedAt: number }[];
 }
 
 /** A chat of the connection, as the history lists them. */
@@ -116,6 +127,12 @@ export interface BusinessMessageEvent {
   message: BusinessMessageRecord;
   /** An edit of a message routed before. */
   edited?: boolean;
+  /** For an edit: the text the role got before, for the plugin to judge whether the meaning changed. */
+  previous?: string;
+  /** For an edit: the small model that judges it (the bot's `deliver-edits`). */
+  model?: string;
+  /** The messages were deleted in the chat (`secretary.deletions: notify`); `message` is the first. */
+  deleted?: number[];
   /** Whether the secretary may answer in this chat now (allowlist, connection rights). */
   canReply: boolean;
 }

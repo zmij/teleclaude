@@ -96,7 +96,12 @@ import {
 } from "./routes.js";
 import { parseSandboxes, type SandboxesConfig } from "./sandboxes.js";
 import { parseSchedule, type Schedule } from "./schedule.js";
-import { DEFAULT_SECRETARY_ROLE, type SecretaryChat, type SecretaryConfig } from "./secretary.js";
+import {
+  DEFAULT_SECRETARY_REFUSAL,
+  DEFAULT_SECRETARY_ROLE,
+  type SecretaryChat,
+  type SecretaryConfig,
+} from "./secretary.js";
 import { parseFilter } from "./session-filter.js";
 import { type InstructionsFromEntry, PEOPLE_ACCESS, TRIGGER_KINDS } from "./session-trust.js";
 import {
@@ -3246,12 +3251,22 @@ function parseAlerts(value: unknown, where: string): AlertsConfig {
 }
 
 /**
- * A bot's `secretary:`: `role` (default `secretary`), `retention`, and `chats`,
- * the allowlist: each a user id, an `@username`, or `{ chat, reply }`.
+ * A bot's `secretary:`: `role` (default `secretary`), `retention`, `deletions`
+ * (`record` or `notify`), `refusal` (the text for others who connect the
+ * bot), and `chats`, the allowlist: each a user id, an `@username`, or
+ * `{ chat, reply }`.
  */
 export function parseSecretary(value: unknown, where: string): SecretaryConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["role", "chats", "retention"], where);
+  rejectUnknownKeys(map, ["role", "chats", "retention", "deletions", "refusal"], where);
+  const deletions = map.deletions ?? "record";
+  if (deletions !== "record" && deletions !== "notify") {
+    throw new ConfigError(`${where}.deletions must be record or notify`);
+  }
+  const refusal = map.refusal ?? DEFAULT_SECRETARY_REFUSAL;
+  if (typeof refusal !== "string" || refusal.trim() === "") {
+    throw new ConfigError(`${where}.refusal must be a non-empty text`);
+  }
   const role = map.role ?? DEFAULT_SECRETARY_ROLE;
   if (typeof role !== "string" || !/^[a-z][a-z0-9-]*$/.test(role)) {
     throw new ConfigError(`${where}.role must be a role name (lowercase letters, digits and -)`);
@@ -3286,7 +3301,7 @@ export function parseSecretary(value: unknown, where: string): SecretaryConfig {
   });
   const retentionMs =
     map.retention === undefined ? undefined : parseDuration(map.retention, `${where}.retention`);
-  return { role, chats, ...(retentionMs !== undefined && { retentionMs }) };
+  return { role, chats, deletions, refusal, ...(retentionMs !== undefined && { retentionMs }) };
 }
 
 /** A bot's `peers:`: `rate-per-minute` and `max-chain`, positive whole numbers. */

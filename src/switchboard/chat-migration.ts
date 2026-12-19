@@ -94,6 +94,7 @@ export const UNMOVED_CHAT_COLUMNS: readonly { table: string; column: string }[] 
   { table: "usage_daily", column: "chat_id" },
   { table: "business_connections", column: "user_chat_id" },
   { table: "business_messages", column: "chat_id" },
+  { table: "business_message_edits", column: "chat_id" },
 ];
 
 /** JSON columns whose values may name a chat (a timer's action, a session's topic watches). */

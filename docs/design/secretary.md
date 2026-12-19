@@ -44,8 +44,20 @@ document is the design of teleclaude's side. The user guide is [Secretary mode](
 - **Chats with bots are not ignored:** they go by the peer settings. A bot chat on the allowlist is
   routed under the peer loop guards (`peers: rate-per-minute`, `max-chain`), counted per business
   chat; the owner writing there starts the chain over.
-- **Personal chats are not for sandboxes or other OS users.** The `secretary` request is refused
-  to sandbox sessions and to sessions of other OS users.
+- **The role decides, not the kind of session.** Whoever holds the secretary role may use the
+  `secretary` request, a sandbox session or another OS user's included: the owner gives the role.
+- **Nothing recorded is overwritten (evidence).** Every earlier version of an edited message is
+  kept (`business_message_edits`), and a deleted message keeps its text, marked deleted, until
+  retention removes it.
+- **Edits follow the bot's own edit rules.** An edit of a message the role got goes through the
+  same relay as edits in the bot's chats (`deliver-edits`, `edits.ts`): off by default, debounced,
+  judged by a small model in the plugin, never for forwarded messages or ones over a day old.
+- **Deletions are recorded only** by default; `secretary.deletions: notify` passes them on for
+  the chats on the allowlist.
+- **Others who connect the bot are refused politely,** with a fixed text (`secretary.refusal`,
+  default in English) in their chat with the bot, at most once a day each (owner's choice); no
+  model reads anything of theirs. The owner's connection notices are silent, like the bot's other
+  notices.
 
 ## Data
 
@@ -55,8 +67,13 @@ message: the direction, whether the bot sent it, the sender, the kind, the text 
 and deletion times). They never mix with `messages`, and their chat ids are never checked against
 access lists: a person's chat with the owner is not their chat with the bot.
 
+Schema 68 adds `business_message_edits` (each earlier version of an edited message: its kind,
+text, and when it was written and replaced), `business_messages.routed` (the message went to the
+role, so its edits may follow it) and `business_connections.refused_at` (when its user was last
+refused).
+
 Retention is `secretary.retention`, else the bot's. Deleted messages are marked, and their text
-stays until retention removes the row.
+stays until retention removes the row, with its earlier versions.
 
 ## Loop guards
 
