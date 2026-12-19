@@ -84,6 +84,11 @@ messages reach the bot the normal way.
 
 - Only a session holding the secretary role reads the chats and answers there. With none
   attached, the routed messages are kept for the role; they never go to the front desk.
+- **Your own private chat with the bot** goes to the session holding the secretary role while
+  one is attached: it is the session that talks to you. With none attached, or without
+  `secretary:`, the front desk gets it, as for any bot. Groups and other people's private chats
+  stay with the front desk. A session's own topic, a reply to a session's message, and watches
+  still go to their session.
 - What the bot sent as you is recorded and never passed back to the session.
 - Logs carry ids only, never names or texts.
 

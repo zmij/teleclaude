@@ -2329,7 +2329,7 @@ export class SwitchboardServer {
         : undefined;
     const offline = (identity: string): OfflineRule => this.#offlineRule(identity);
     const roleOffline = (role: string): OfflineRule => this.#roleOfflineRule(role);
-    const first =
+    const decided =
       dmTarget !== undefined
         ? // Someone else's private chat a session or role is named for: only that rule.
           decideRoute({ target: dmTarget, offline, roleOffline })
@@ -2342,6 +2342,7 @@ export class SwitchboardServer {
             offline,
             roleOffline,
           });
+    const first = notOwner ? decided : this.#ownerDmToSecretary(message, decided);
     if (!this.#isPickRoute(first)) {
       return this.#deliverDecided(message, first);
     }
@@ -2359,6 +2360,34 @@ export class SwitchboardServer {
         await this.#pickedRoute(first, pickWorkOfMessage(message), user),
       ),
     );
+  }
+
+  /**
+   * The owner's private chat with the bot, left to the front desk by every
+   * other rule, goes to the secretary role when secretary mode is configured
+   * (`secretary:`) and a session holding the role is attached; otherwise the
+   * front desk keeps it (docs/design/secretary.md). Groups and other people's
+   * private chats stay with the front desk.
+   */
+  #ownerDmToSecretary(
+    message: IncomingMessage,
+    decided: RouteDecision<Registration>,
+  ): RouteDecision<Registration> {
+    if (
+      decided.action !== "deliver" ||
+      decided.rule !== "front-desk" ||
+      decided.meantFor !== undefined ||
+      message.chat.type !== "private" ||
+      message.chat.id !== message.from.id
+    ) {
+      return decided;
+    }
+    const role = this.#options.secretary?.role();
+    if (role === undefined || this.#roleHolders(role).length === 0) {
+      return decided;
+    }
+    const target = this.#routeTarget({ role }, true);
+    return target === undefined ? decided : decideRoute({ target });
   }
 
   /**
