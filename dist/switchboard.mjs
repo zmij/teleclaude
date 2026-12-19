@@ -1017,14 +1017,14 @@ var require_Collection = __commonJS({
 var require_stringifyComment = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/stringify/stringifyComment.js"(exports) {
     "use strict";
-    var stringifyComment = /* @__PURE__ */ __name((str) => str.replace(/^(?!$)(?: $)?/gm, "#"), "stringifyComment");
+    var stringifyComment = /* @__PURE__ */ __name((str2) => str2.replace(/^(?!$)(?: $)?/gm, "#"), "stringifyComment");
     function indentComment(comment, indent) {
       if (/^\n+$/.test(comment))
         return comment.substring(1);
       return indent ? comment.replace(/^(?! *$)/gm, indent) : comment;
     }
     __name(indentComment, "indentComment");
-    var lineComment = /* @__PURE__ */ __name((str, indent, comment) => str.endsWith("\n") ? indentComment(comment, indent) : comment.includes("\n") ? "\n" + indentComment(comment, indent) : (str.endsWith(" ") ? "" : " ") + comment, "lineComment");
+    var lineComment = /* @__PURE__ */ __name((str2, indent, comment) => str2.endsWith("\n") ? indentComment(comment, indent) : comment.includes("\n") ? "\n" + indentComment(comment, indent) : (str2.endsWith(" ") ? "" : " ") + comment, "lineComment");
     exports.indentComment = indentComment;
     exports.lineComment = lineComment;
     exports.stringifyComment = stringifyComment;
@@ -1180,16 +1180,16 @@ var require_stringifyString = __commonJS({
       lineWidth: ctx.options.lineWidth,
       minContentWidth: ctx.options.minContentWidth
     }), "getFoldOptions");
-    var containsDocumentMarker = /* @__PURE__ */ __name((str) => /^(%|---|\.\.\.)/m.test(str), "containsDocumentMarker");
-    function lineLengthOverLimit(str, lineWidth, indentLength) {
+    var containsDocumentMarker = /* @__PURE__ */ __name((str2) => /^(%|---|\.\.\.)/m.test(str2), "containsDocumentMarker");
+    function lineLengthOverLimit(str2, lineWidth, indentLength) {
       if (!lineWidth || lineWidth < 0)
         return false;
       const limit = lineWidth - indentLength;
-      const strLen = str.length;
+      const strLen = str2.length;
       if (strLen <= limit)
         return false;
       for (let i = 0, start = 0; i < strLen; ++i) {
-        if (str[i] === "\n") {
+        if (str2[i] === "\n") {
           if (i - start > limit)
             return true;
           start = i + 1;
@@ -1207,11 +1207,11 @@ var require_stringifyString = __commonJS({
       const { implicitKey } = ctx;
       const minMultiLineLength = ctx.options.doubleQuotedMinMultiLineLength;
       const indent = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
-      let str = "";
+      let str2 = "";
       let start = 0;
       for (let i = 0, ch = json2[i]; ch; ch = json2[++i]) {
         if (ch === " " && json2[i + 1] === "\\" && json2[i + 2] === "n") {
-          str += json2.slice(start, i) + "\\ ";
+          str2 += json2.slice(start, i) + "\\ ";
           i += 1;
           start = i;
           ch = "\\";
@@ -1220,38 +1220,38 @@ var require_stringifyString = __commonJS({
           switch (json2[i + 1]) {
             case "u":
               {
-                str += json2.slice(start, i);
+                str2 += json2.slice(start, i);
                 const code4 = json2.substr(i + 2, 4);
                 switch (code4) {
                   case "0000":
-                    str += "\\0";
+                    str2 += "\\0";
                     break;
                   case "0007":
-                    str += "\\a";
+                    str2 += "\\a";
                     break;
                   case "000b":
-                    str += "\\v";
+                    str2 += "\\v";
                     break;
                   case "001b":
-                    str += "\\e";
+                    str2 += "\\e";
                     break;
                   case "0085":
-                    str += "\\N";
+                    str2 += "\\N";
                     break;
                   case "00a0":
-                    str += "\\_";
+                    str2 += "\\_";
                     break;
                   case "2028":
-                    str += "\\L";
+                    str2 += "\\L";
                     break;
                   case "2029":
-                    str += "\\P";
+                    str2 += "\\P";
                     break;
                   default:
                     if (code4.substr(0, 2) === "00")
-                      str += "\\x" + code4.substr(2);
+                      str2 += "\\x" + code4.substr(2);
                     else
-                      str += json2.substr(i, 6);
+                      str2 += json2.substr(i, 6);
                 }
                 i += 5;
                 start = i + 1;
@@ -1261,14 +1261,14 @@ var require_stringifyString = __commonJS({
               if (implicitKey || json2[i + 2] === '"' || json2.length < minMultiLineLength) {
                 i += 1;
               } else {
-                str += json2.slice(start, i) + "\n\n";
+                str2 += json2.slice(start, i) + "\n\n";
                 while (json2[i + 2] === "\\" && json2[i + 3] === "n" && json2[i + 4] !== '"') {
-                  str += "\n";
+                  str2 += "\n";
                   i += 2;
                 }
-                str += indent;
+                str2 += indent;
                 if (json2[i + 2] === " ")
-                  str += "\\";
+                  str2 += "\\";
                 i += 1;
                 start = i + 1;
               }
@@ -1277,8 +1277,8 @@ var require_stringifyString = __commonJS({
               i += 1;
           }
       }
-      str = start ? str + json2.slice(start) : json2;
-      return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent, foldFlowLines.FOLD_QUOTED, getFoldOptions(ctx, false));
+      str2 = start ? str2 + json2.slice(start) : json2;
+      return implicitKey ? str2 : foldFlowLines.foldFlowLines(str2, indent, foldFlowLines.FOLD_QUOTED, getFoldOptions(ctx, false));
     }
     __name(doubleQuotedString, "doubleQuotedString");
     function singleQuotedString(value, ctx) {
@@ -1410,15 +1410,15 @@ ${indent}${start}${value}${end}`;
           return quotedString(value, ctx);
         }
       }
-      const str = value.replace(/\n+/g, `$&
+      const str2 = value.replace(/\n+/g, `$&
 ${indent}`);
       if (actualString) {
-        const test = /* @__PURE__ */ __name((tag) => tag.default && tag.tag !== "tag:yaml.org,2002:str" && tag.test?.test(str), "test");
+        const test = /* @__PURE__ */ __name((tag) => tag.default && tag.tag !== "tag:yaml.org,2002:str" && tag.test?.test(str2), "test");
         const { compat, tags } = ctx.doc.schema;
         if (tags.some(test) || compat?.some(test))
           return quotedString(value, ctx);
       }
-      return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
+      return implicitKey ? str2 : foldFlowLines.foldFlowLines(str2, indent, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
     }
     __name(plainString, "plainString");
     function stringifyString(item, ctx, onComment, onChompKeep) {
@@ -1575,11 +1575,11 @@ var require_stringify = __commonJS({
       const props = stringifyProps(node, tagObj, ctx);
       if (props.length > 0)
         ctx.indentAtStart = (ctx.indentAtStart ?? 0) + props.length + 1;
-      const str = typeof tagObj.stringify === "function" ? tagObj.stringify(node, ctx, onComment, onChompKeep) : identity.isScalar(node) ? stringifyString.stringifyString(node, ctx, onComment, onChompKeep) : node.toString(ctx, onComment, onChompKeep);
+      const str2 = typeof tagObj.stringify === "function" ? tagObj.stringify(node, ctx, onComment, onChompKeep) : identity.isScalar(node) ? stringifyString.stringifyString(node, ctx, onComment, onChompKeep) : node.toString(ctx, onComment, onChompKeep);
       if (!props)
-        return str;
-      return identity.isScalar(node) || str[0] === "{" || str[0] === "[" ? `${props} ${str}` : `${props}
-${ctx.indent}${str}`;
+        return str2;
+      return identity.isScalar(node) || str2[0] === "{" || str2[0] === "[" ? `${props} ${str2}` : `${props}
+${ctx.indent}${str2}`;
     }
     __name(stringify2, "stringify");
     exports.createStringifyContext = createStringifyContext;
@@ -1615,8 +1615,8 @@ var require_stringifyPair = __commonJS({
       });
       let keyCommentDone = false;
       let chompKeep = false;
-      let str = stringify2.stringify(key, ctx, () => keyCommentDone = true, () => chompKeep = true);
-      if (!explicitKey && !ctx.inFlow && str.length > 1024) {
+      let str2 = stringify2.stringify(key, ctx, () => keyCommentDone = true, () => chompKeep = true);
+      if (!explicitKey && !ctx.inFlow && str2.length > 1024) {
         if (simpleKeys)
           throw new Error("With simple keys, single line scalar must not span more than 1024 characters");
         explicitKey = true;
@@ -1625,27 +1625,27 @@ var require_stringifyPair = __commonJS({
         if (allNullValues || value == null) {
           if (keyCommentDone && onComment)
             onComment();
-          return str === "" ? "?" : explicitKey ? `? ${str}` : str;
+          return str2 === "" ? "?" : explicitKey ? `? ${str2}` : str2;
         }
       } else if (allNullValues && !simpleKeys || value == null && explicitKey) {
-        str = `? ${str}`;
+        str2 = `? ${str2}`;
         if (keyComment && !keyCommentDone) {
-          str += stringifyComment.lineComment(str, ctx.indent, commentString(keyComment));
+          str2 += stringifyComment.lineComment(str2, ctx.indent, commentString(keyComment));
         } else if (chompKeep && onChompKeep)
           onChompKeep();
-        return str;
+        return str2;
       }
       if (keyCommentDone)
         keyComment = null;
       if (explicitKey) {
         if (keyComment)
-          str += stringifyComment.lineComment(str, ctx.indent, commentString(keyComment));
-        str = `? ${str}
+          str2 += stringifyComment.lineComment(str2, ctx.indent, commentString(keyComment));
+        str2 = `? ${str2}
 ${indent}:`;
       } else {
-        str = `${str}:`;
+        str2 = `${str2}:`;
         if (keyComment)
-          str += stringifyComment.lineComment(str, ctx.indent, commentString(keyComment));
+          str2 += stringifyComment.lineComment(str2, ctx.indent, commentString(keyComment));
       }
       let vsb, vcb, valueComment;
       if (identity.isNode(value)) {
@@ -1661,7 +1661,7 @@ ${indent}:`;
       }
       ctx.implicitKey = false;
       if (!explicitKey && !keyComment && identity.isScalar(value))
-        ctx.indentAtStart = str.length + 1;
+        ctx.indentAtStart = str2.length + 1;
       chompKeep = false;
       if (!indentSeq && indentStep.length >= 2 && !ctx.inFlow && !explicitKey && identity.isSeq(value) && !value.flow && !value.tag && !value.anchor) {
         ctx.indent = ctx.indent.substring(2);
@@ -1705,16 +1705,16 @@ ${ctx.indent}`;
       } else if (valueStr === "" || valueStr[0] === "\n") {
         ws = "";
       }
-      str += ws + valueStr;
+      str2 += ws + valueStr;
       if (ctx.inFlow) {
         if (valueCommentDone && onComment)
           onComment();
       } else if (valueComment && !valueCommentDone) {
-        str += stringifyComment.lineComment(str, ctx.indent, commentString(valueComment));
+        str2 += stringifyComment.lineComment(str2, ctx.indent, commentString(valueComment));
       } else if (chompKeep && onChompKeep) {
         onChompKeep();
       }
-      return str;
+      return str2;
     }
     __name(stringifyPair, "stringifyPair");
     exports.stringifyPair = stringifyPair;
@@ -1954,31 +1954,31 @@ var require_stringifyCollection = __commonJS({
           }
         }
         chompKeep = false;
-        let str2 = stringify2.stringify(item, itemCtx, () => comment2 = null, () => chompKeep = true);
+        let str3 = stringify2.stringify(item, itemCtx, () => comment2 = null, () => chompKeep = true);
         if (comment2)
-          str2 += stringifyComment.lineComment(str2, itemIndent, commentString(comment2));
+          str3 += stringifyComment.lineComment(str3, itemIndent, commentString(comment2));
         if (chompKeep && comment2)
           chompKeep = false;
-        lines.push(blockItemPrefix + str2);
+        lines.push(blockItemPrefix + str3);
       }
-      let str;
+      let str2;
       if (lines.length === 0) {
-        str = flowChars.start + flowChars.end;
+        str2 = flowChars.start + flowChars.end;
       } else {
-        str = lines[0];
+        str2 = lines[0];
         for (let i = 1; i < lines.length; ++i) {
           const line = lines[i];
-          str += line ? `
+          str2 += line ? `
 ${indent}${line}` : "\n";
         }
       }
       if (comment) {
-        str += "\n" + stringifyComment.indentComment(commentString(comment), indent);
+        str2 += "\n" + stringifyComment.indentComment(commentString(comment), indent);
         if (onComment)
           onComment();
       } else if (chompKeep && onChompKeep)
         onChompKeep();
-      return str;
+      return str2;
     }
     __name(stringifyBlockCollection, "stringifyBlockCollection");
     function stringifyFlowCollection({ items }, ctx, { flowChars, itemIndent }) {
@@ -2022,21 +2022,21 @@ ${indent}${line}` : "\n";
         }
         if (comment)
           reqNewline = true;
-        let str = stringify2.stringify(item, itemCtx, () => comment = null);
-        reqNewline || (reqNewline = lines.length > linesAtValue || str.includes("\n"));
+        let str2 = stringify2.stringify(item, itemCtx, () => comment = null);
+        reqNewline || (reqNewline = lines.length > linesAtValue || str2.includes("\n"));
         if (i < items.length - 1) {
-          str += ",";
+          str2 += ",";
         } else if (ctx.options.trailingComma) {
           if (ctx.options.lineWidth > 0) {
-            reqNewline || (reqNewline = lines.reduce((sum, line) => sum + line.length + 2, 2) + (str.length + 2) > ctx.options.lineWidth);
+            reqNewline || (reqNewline = lines.reduce((sum, line) => sum + line.length + 2, 2) + (str2.length + 2) > ctx.options.lineWidth);
           }
           if (reqNewline) {
-            str += ",";
+            str2 += ",";
           }
         }
         if (comment)
-          str += stringifyComment.lineComment(str, itemIndent, commentString(comment));
-        lines.push(str);
+          str2 += stringifyComment.lineComment(str2, itemIndent, commentString(comment));
+        lines.push(str2);
         linesAtValue = lines.length;
       }
       const { start, end } = flowChars;
@@ -2048,11 +2048,11 @@ ${indent}${line}` : "\n";
           reqNewline = ctx.options.lineWidth > 0 && len > ctx.options.lineWidth;
         }
         if (reqNewline) {
-          let str = start;
+          let str2 = start;
           for (const line of lines)
-            str += line ? `
+            str2 += line ? `
 ${indentStep}${indent}${line}` : "\n";
-          return `${str}
+          return `${str2}
 ${indent}${end}`;
         } else {
           return `${start}${fcPadding}${lines.join(" ")}${fcPadding}${end}`;
@@ -2394,7 +2394,7 @@ var require_string = __commonJS({
       identify: /* @__PURE__ */ __name((value) => typeof value === "string", "identify"),
       default: true,
       tag: "tag:yaml.org,2002:str",
-      resolve: /* @__PURE__ */ __name((str) => str, "resolve"),
+      resolve: /* @__PURE__ */ __name((str2) => str2, "resolve"),
       stringify(item, ctx, onComment, onChompKeep) {
         ctx = Object.assign({ actualString: true }, ctx);
         return stringifyString.stringifyString(item, ctx, onComment, onChompKeep);
@@ -2432,7 +2432,7 @@ var require_bool = __commonJS({
       default: true,
       tag: "tag:yaml.org,2002:bool",
       test: /^(?:[Tt]rue|TRUE|[Ff]alse|FALSE)$/,
-      resolve: /* @__PURE__ */ __name((str) => new Scalar.Scalar(str[0] === "t" || str[0] === "T"), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2) => new Scalar.Scalar(str2[0] === "t" || str2[0] === "T"), "resolve"),
       stringify({ source, value }, ctx) {
         if (source && boolTag.test.test(source)) {
           const sv = source[0] === "t" || source[0] === "T";
@@ -2485,7 +2485,7 @@ var require_float = __commonJS({
       default: true,
       tag: "tag:yaml.org,2002:float",
       test: /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/,
-      resolve: /* @__PURE__ */ __name((str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY, "resolve"),
+      resolve: /* @__PURE__ */ __name((str2) => str2.slice(-3).toLowerCase() === "nan" ? NaN : str2[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY, "resolve"),
       stringify: stringifyNumber.stringifyNumber
     };
     var floatExp = {
@@ -2494,7 +2494,7 @@ var require_float = __commonJS({
       tag: "tag:yaml.org,2002:float",
       format: "EXP",
       test: /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+$/,
-      resolve: /* @__PURE__ */ __name((str) => parseFloat(str), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2) => parseFloat(str2), "resolve"),
       stringify(node) {
         const num = Number(node.value);
         return isFinite(num) ? num.toExponential() : stringifyNumber.stringifyNumber(node);
@@ -2505,11 +2505,11 @@ var require_float = __commonJS({
       default: true,
       tag: "tag:yaml.org,2002:float",
       test: /^[-+]?(?:\.[0-9]+|[0-9]+\.[0-9]*)$/,
-      resolve(str) {
-        const node = new Scalar.Scalar(parseFloat(str));
-        const dot = str.indexOf(".");
-        if (dot !== -1 && str[str.length - 1] === "0")
-          node.minFractionDigits = str.length - dot - 1;
+      resolve(str2) {
+        const node = new Scalar.Scalar(parseFloat(str2));
+        const dot = str2.indexOf(".");
+        if (dot !== -1 && str2[str2.length - 1] === "0")
+          node.minFractionDigits = str2.length - dot - 1;
         return node;
       },
       stringify: stringifyNumber.stringifyNumber
@@ -2526,7 +2526,7 @@ var require_int = __commonJS({
     "use strict";
     var stringifyNumber = require_stringifyNumber();
     var intIdentify = /* @__PURE__ */ __name((value) => typeof value === "bigint" || Number.isInteger(value), "intIdentify");
-    var intResolve = /* @__PURE__ */ __name((str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), "intResolve");
+    var intResolve = /* @__PURE__ */ __name((str2, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str2) : parseInt(str2.substring(offset), radix), "intResolve");
     function intStringify(node, radix, prefix2) {
       const { value } = node;
       if (intIdentify(value) && value >= 0)
@@ -2540,7 +2540,7 @@ var require_int = __commonJS({
       tag: "tag:yaml.org,2002:int",
       format: "OCT",
       test: /^0o[0-7]+$/,
-      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 2, 8, opt), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2, _onError, opt) => intResolve(str2, 2, 8, opt), "resolve"),
       stringify: /* @__PURE__ */ __name((node) => intStringify(node, 8, "0o"), "stringify")
     };
     var int = {
@@ -2548,7 +2548,7 @@ var require_int = __commonJS({
       default: true,
       tag: "tag:yaml.org,2002:int",
       test: /^[-+]?[0-9]+$/,
-      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 0, 10, opt), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2, _onError, opt) => intResolve(str2, 0, 10, opt), "resolve"),
       stringify: stringifyNumber.stringifyNumber
     };
     var intHex = {
@@ -2557,7 +2557,7 @@ var require_int = __commonJS({
       tag: "tag:yaml.org,2002:int",
       format: "HEX",
       test: /^0x[0-9a-fA-F]+$/,
-      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 2, 16, opt), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2, _onError, opt) => intResolve(str2, 2, 16, opt), "resolve"),
       stringify: /* @__PURE__ */ __name((node) => intStringify(node, 16, "0x"), "stringify")
     };
     exports.int = int;
@@ -2611,7 +2611,7 @@ var require_schema2 = __commonJS({
         identify: /* @__PURE__ */ __name((value) => typeof value === "string", "identify"),
         default: true,
         tag: "tag:yaml.org,2002:str",
-        resolve: /* @__PURE__ */ __name((str) => str, "resolve"),
+        resolve: /* @__PURE__ */ __name((str2) => str2, "resolve"),
         stringify: stringifyJSON
       },
       {
@@ -2628,7 +2628,7 @@ var require_schema2 = __commonJS({
         default: true,
         tag: "tag:yaml.org,2002:bool",
         test: /^true$|^false$/,
-        resolve: /* @__PURE__ */ __name((str) => str === "true", "resolve"),
+        resolve: /* @__PURE__ */ __name((str2) => str2 === "true", "resolve"),
         stringify: stringifyJSON
       },
       {
@@ -2636,7 +2636,7 @@ var require_schema2 = __commonJS({
         default: true,
         tag: "tag:yaml.org,2002:int",
         test: /^-?(?:0|[1-9][0-9]*)$/,
-        resolve: /* @__PURE__ */ __name((str, _onError, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str, 10), "resolve"),
+        resolve: /* @__PURE__ */ __name((str2, _onError, { intAsBigInt }) => intAsBigInt ? BigInt(str2) : parseInt(str2, 10), "resolve"),
         stringify: /* @__PURE__ */ __name(({ value }) => intIdentify(value) ? value.toString() : JSON.stringify(value), "stringify")
       },
       {
@@ -2644,7 +2644,7 @@ var require_schema2 = __commonJS({
         default: true,
         tag: "tag:yaml.org,2002:float",
         test: /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?$/,
-        resolve: /* @__PURE__ */ __name((str) => parseFloat(str), "resolve"),
+        resolve: /* @__PURE__ */ __name((str2) => parseFloat(str2), "resolve"),
         stringify: stringifyJSON
       }
     ];
@@ -2652,9 +2652,9 @@ var require_schema2 = __commonJS({
       default: true,
       tag: "",
       test: /^/,
-      resolve(str, onError) {
-        onError(`Unresolved plain scalar ${JSON.stringify(str)}`);
-        return str;
+      resolve(str2, onError) {
+        onError(`Unresolved plain scalar ${JSON.stringify(str2)}`);
+        return str2;
       }
     };
     var schema = [map2.map, seq.seq].concat(jsonScalars, jsonError);
@@ -2686,10 +2686,10 @@ var require_binary = __commonJS({
         if (typeof node_buffer.Buffer === "function") {
           return node_buffer.Buffer.from(src, "base64");
         } else if (typeof atob === "function") {
-          const str = atob(src.replace(/[\n\r]/g, ""));
-          const buffer = new Uint8Array(str.length);
-          for (let i = 0; i < str.length; ++i)
-            buffer[i] = str.charCodeAt(i);
+          const str2 = atob(src.replace(/[\n\r]/g, ""));
+          const buffer = new Uint8Array(str2.length);
+          for (let i = 0; i < str2.length; ++i)
+            buffer[i] = str2.charCodeAt(i);
           return buffer;
         } else {
           onError("This environment does not support reading binary tags; either Buffer or atob is required");
@@ -2700,28 +2700,28 @@ var require_binary = __commonJS({
         if (!value)
           return "";
         const buf = value;
-        let str;
+        let str2;
         if (typeof node_buffer.Buffer === "function") {
-          str = buf instanceof node_buffer.Buffer ? buf.toString("base64") : node_buffer.Buffer.from(buf.buffer).toString("base64");
+          str2 = buf instanceof node_buffer.Buffer ? buf.toString("base64") : node_buffer.Buffer.from(buf.buffer).toString("base64");
         } else if (typeof btoa === "function") {
           let s = "";
           for (let i = 0; i < buf.length; ++i)
             s += String.fromCharCode(buf[i]);
-          str = btoa(s);
+          str2 = btoa(s);
         } else {
           throw new Error("This environment does not support writing binary tags; either Buffer or btoa is required");
         }
         type ?? (type = Scalar.Scalar.BLOCK_LITERAL);
         if (type !== Scalar.Scalar.QUOTE_DOUBLE) {
           const lineWidth = Math.max(ctx.options.lineWidth - ctx.indent.length, ctx.options.minContentWidth);
-          const n = Math.ceil(str.length / lineWidth);
+          const n = Math.ceil(str2.length / lineWidth);
           const lines = new Array(n);
           for (let i = 0, o = 0; i < n; ++i, o += lineWidth) {
-            lines[i] = str.substr(o, lineWidth);
+            lines[i] = str2.substr(o, lineWidth);
           }
-          str = lines.join(type === Scalar.Scalar.BLOCK_LITERAL ? "\n" : " ");
+          str2 = lines.join(type === Scalar.Scalar.BLOCK_LITERAL ? "\n" : " ");
         }
-        return stringifyString.stringifyString({ comment, type, value: str }, ctx, onComment, onChompKeep);
+        return stringifyString.stringifyString({ comment, type, value: str2 }, ctx, onComment, onChompKeep);
       }
     };
     exports.binary = binary;
@@ -2933,7 +2933,7 @@ var require_float2 = __commonJS({
       default: true,
       tag: "tag:yaml.org,2002:float",
       test: /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/,
-      resolve: /* @__PURE__ */ __name((str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY, "resolve"),
+      resolve: /* @__PURE__ */ __name((str2) => str2.slice(-3).toLowerCase() === "nan" ? NaN : str2[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY, "resolve"),
       stringify: stringifyNumber.stringifyNumber
     };
     var floatExp = {
@@ -2942,7 +2942,7 @@ var require_float2 = __commonJS({
       tag: "tag:yaml.org,2002:float",
       format: "EXP",
       test: /^[-+]?(?:[0-9][0-9_]*)?(?:\.[0-9_]*)?[eE][-+]?[0-9]+$/,
-      resolve: /* @__PURE__ */ __name((str) => parseFloat(str.replace(/_/g, "")), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2) => parseFloat(str2.replace(/_/g, "")), "resolve"),
       stringify(node) {
         const num = Number(node.value);
         return isFinite(num) ? num.toExponential() : stringifyNumber.stringifyNumber(node);
@@ -2953,11 +2953,11 @@ var require_float2 = __commonJS({
       default: true,
       tag: "tag:yaml.org,2002:float",
       test: /^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*$/,
-      resolve(str) {
-        const node = new Scalar.Scalar(parseFloat(str.replace(/_/g, "")));
-        const dot = str.indexOf(".");
+      resolve(str2) {
+        const node = new Scalar.Scalar(parseFloat(str2.replace(/_/g, "")));
+        const dot = str2.indexOf(".");
         if (dot !== -1) {
-          const f = str.substring(dot + 1).replace(/_/g, "");
+          const f = str2.substring(dot + 1).replace(/_/g, "");
           if (f[f.length - 1] === "0")
             node.minFractionDigits = f.length;
         }
@@ -2977,35 +2977,35 @@ var require_int2 = __commonJS({
     "use strict";
     var stringifyNumber = require_stringifyNumber();
     var intIdentify = /* @__PURE__ */ __name((value) => typeof value === "bigint" || Number.isInteger(value), "intIdentify");
-    function intResolve(str, offset, radix, { intAsBigInt }) {
-      const sign = str[0];
+    function intResolve(str2, offset, radix, { intAsBigInt }) {
+      const sign = str2[0];
       if (sign === "-" || sign === "+")
         offset += 1;
-      str = str.substring(offset).replace(/_/g, "");
+      str2 = str2.substring(offset).replace(/_/g, "");
       if (intAsBigInt) {
         switch (radix) {
           case 2:
-            str = `0b${str}`;
+            str2 = `0b${str2}`;
             break;
           case 8:
-            str = `0o${str}`;
+            str2 = `0o${str2}`;
             break;
           case 16:
-            str = `0x${str}`;
+            str2 = `0x${str2}`;
             break;
         }
-        const n2 = BigInt(str);
+        const n2 = BigInt(str2);
         return sign === "-" ? BigInt(-1) * n2 : n2;
       }
-      const n = parseInt(str, radix);
+      const n = parseInt(str2, radix);
       return sign === "-" ? -1 * n : n;
     }
     __name(intResolve, "intResolve");
     function intStringify(node, radix, prefix2) {
       const { value } = node;
       if (intIdentify(value)) {
-        const str = value.toString(radix);
-        return value < 0 ? "-" + prefix2 + str.substr(1) : prefix2 + str;
+        const str2 = value.toString(radix);
+        return value < 0 ? "-" + prefix2 + str2.substr(1) : prefix2 + str2;
       }
       return stringifyNumber.stringifyNumber(node);
     }
@@ -3016,7 +3016,7 @@ var require_int2 = __commonJS({
       tag: "tag:yaml.org,2002:int",
       format: "BIN",
       test: /^[-+]?0b[0-1_]+$/,
-      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 2, 2, opt), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2, _onError, opt) => intResolve(str2, 2, 2, opt), "resolve"),
       stringify: /* @__PURE__ */ __name((node) => intStringify(node, 2, "0b"), "stringify")
     };
     var intOct = {
@@ -3025,7 +3025,7 @@ var require_int2 = __commonJS({
       tag: "tag:yaml.org,2002:int",
       format: "OCT",
       test: /^[-+]?0[0-7_]+$/,
-      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 1, 8, opt), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2, _onError, opt) => intResolve(str2, 1, 8, opt), "resolve"),
       stringify: /* @__PURE__ */ __name((node) => intStringify(node, 8, "0"), "stringify")
     };
     var int = {
@@ -3033,7 +3033,7 @@ var require_int2 = __commonJS({
       default: true,
       tag: "tag:yaml.org,2002:int",
       test: /^[-+]?[0-9][0-9_]*$/,
-      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 0, 10, opt), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2, _onError, opt) => intResolve(str2, 0, 10, opt), "resolve"),
       stringify: stringifyNumber.stringifyNumber
     };
     var intHex = {
@@ -3042,7 +3042,7 @@ var require_int2 = __commonJS({
       tag: "tag:yaml.org,2002:int",
       format: "HEX",
       test: /^[-+]?0x[0-9a-fA-F_]+$/,
-      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 2, 16, opt), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2, _onError, opt) => intResolve(str2, 2, 16, opt), "resolve"),
       stringify: /* @__PURE__ */ __name((node) => intStringify(node, 16, "0x"), "stringify")
     };
     exports.int = int;
@@ -3149,9 +3149,9 @@ var require_timestamp = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/yaml-1.1/timestamp.js"(exports) {
     "use strict";
     var stringifyNumber = require_stringifyNumber();
-    function parseSexagesimal(str, asBigInt) {
-      const sign = str[0];
-      const parts = sign === "-" || sign === "+" ? str.substring(1) : str;
+    function parseSexagesimal(str2, asBigInt) {
+      const sign = str2[0];
+      const parts = sign === "-" || sign === "+" ? str2.substring(1) : str2;
       const num = /* @__PURE__ */ __name((n) => asBigInt ? BigInt(n) : Number(n), "num");
       const res = parts.replace(/_/g, "").split(":").reduce((res2, p) => res2 * num(60) + num(p), num(0));
       return sign === "-" ? num(-1) * res : res;
@@ -3190,7 +3190,7 @@ var require_timestamp = __commonJS({
       tag: "tag:yaml.org,2002:int",
       format: "TIME",
       test: /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+$/,
-      resolve: /* @__PURE__ */ __name((str, _onError, { intAsBigInt }) => parseSexagesimal(str, intAsBigInt), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2, _onError, { intAsBigInt }) => parseSexagesimal(str2, intAsBigInt), "resolve"),
       stringify: stringifySexagesimal
     };
     var floatTime = {
@@ -3199,7 +3199,7 @@ var require_timestamp = __commonJS({
       tag: "tag:yaml.org,2002:float",
       format: "TIME",
       test: /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*$/,
-      resolve: /* @__PURE__ */ __name((str) => parseSexagesimal(str, false), "resolve"),
+      resolve: /* @__PURE__ */ __name((str2) => parseSexagesimal(str2, false), "resolve"),
       stringify: stringifySexagesimal
     };
     var timestamp = {
@@ -3210,8 +3210,8 @@ var require_timestamp = __commonJS({
       // may be omitted altogether, resulting in a date format. In such a case, the time part is
       // assumed to be 00:00:00Z (start of day, UTC).
       test: RegExp("^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})(?:(?:t|T|[ \\t]+)([0-9]{1,2}):([0-9]{1,2}):([0-9]{1,2}(\\.[0-9]+)?)(?:[ \\t]*(Z|[-+][012]?[0-9](?::[0-9]{2})?))?)?$"),
-      resolve(str) {
-        const match = str.match(timestamp.test);
+      resolve(str2) {
+        const match = str2.match(timestamp.test);
         if (!match)
           throw new Error("!!timestamp expects a date, starting with yyyy-mm-dd");
         const [, year, month, day, hour, minute, second] = match.map(Number);
@@ -11571,13 +11571,13 @@ var require_ms = __commonJS({
         "val is not a non-empty string or a valid number. val=" + JSON.stringify(val)
       );
     };
-    function parse5(str) {
-      str = String(str);
-      if (str.length > 100) {
+    function parse5(str2) {
+      str2 = String(str2);
+      if (str2.length > 100) {
         return;
       }
       var match = /^(-?(?:\d+)?\.?\d+) *(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|years?|yrs?|y)?$/i.exec(
-        str
+        str2
       );
       if (!match) {
         return;
@@ -12205,7 +12205,7 @@ var require_node = __commonJS({
     var { formatters } = module.exports;
     formatters.o = function(v) {
       this.inspectOpts.colors = this.useColors;
-      return util.inspect(v, this.inspectOpts).split("\n").map((str) => str.trim()).join(" ");
+      return util.inspect(v, this.inspectOpts).split("\n").map((str2) => str2.trim()).join(" ");
     };
     formatters.O = function(v) {
       this.inspectOpts.colors = this.useColors;
@@ -13229,8 +13229,8 @@ var require_tr46 = __commonJS({
       TRANSITIONAL: 0,
       NONTRANSITIONAL: 1
     };
-    function normalize(str) {
-      return str.split("\0").map(function(s) {
+    function normalize(str2) {
+      return str2.split("\0").map(function(s) {
         return s.normalize("NFC");
       }).join("\0");
     }
@@ -13402,8 +13402,8 @@ var require_url_state_machine = __commonJS({
       wss: 443
     };
     var failure3 = /* @__PURE__ */ Symbol("failure");
-    function countSymbols(str) {
-      return punycode.ucs2.decode(str).length;
+    function countSymbols(str2) {
+      return punycode.ucs2.decode(str2).length;
     }
     __name(countSymbols, "countSymbols");
     function at(input, idx) {
@@ -13478,15 +13478,15 @@ var require_url_state_machine = __commonJS({
     __name(percentEncode, "percentEncode");
     function utf8PercentEncode(c) {
       const buf = new Buffer(c);
-      let str = "";
+      let str2 = "";
       for (let i = 0; i < buf.length; ++i) {
-        str += percentEncode(buf[i]);
+        str2 += percentEncode(buf[i]);
       }
-      return str;
+      return str2;
     }
     __name(utf8PercentEncode, "utf8PercentEncode");
-    function utf8PercentDecode(str) {
-      const input = new Buffer(str);
+    function utf8PercentDecode(str2) {
+      const input = new Buffer(str2);
       const output = [];
       for (let i = 0; i < input.length; ++i) {
         if (input[i] !== 37) {
@@ -15202,18 +15202,18 @@ var require_lib2 = __commonJS({
       }
       const ct = headers.get("content-type");
       let charset = "utf-8";
-      let res, str;
+      let res, str2;
       if (ct) {
         res = /charset=([^;]*)/i.exec(ct);
       }
-      str = buffer.slice(0, 1024).toString();
-      if (!res && str) {
-        res = /<meta.+?charset=(['"])(.+?)\1/i.exec(str);
+      str2 = buffer.slice(0, 1024).toString();
+      if (!res && str2) {
+        res = /<meta.+?charset=(['"])(.+?)\1/i.exec(str2);
       }
-      if (!res && str) {
-        res = /<meta[\s]+?http-equiv=(['"])content-type\1[\s]+?content=(['"])(.+?)\2/i.exec(str);
+      if (!res && str2) {
+        res = /<meta[\s]+?http-equiv=(['"])content-type\1[\s]+?content=(['"])(.+?)\2/i.exec(str2);
         if (!res) {
-          res = /<meta[\s]+?content=(['"])(.+?)\1[\s]+?http-equiv=(['"])content-type\3/i.exec(str);
+          res = /<meta[\s]+?content=(['"])(.+?)\1[\s]+?http-equiv=(['"])content-type\3/i.exec(str2);
           if (res) {
             res.pop();
           }
@@ -15222,8 +15222,8 @@ var require_lib2 = __commonJS({
           res = /charset=(.*)/i.exec(res.pop());
         }
       }
-      if (!res && str) {
-        res = /<\?xml.+?encoding=(['"])(.+?)\1/i.exec(str);
+      if (!res && str2) {
+        res = /<\?xml.+?encoding=(['"])(.+?)\1/i.exec(str2);
       }
       if (res) {
         charset = res.pop();
@@ -16304,10 +16304,10 @@ var require_payload = __commonJS({
       return payload instanceof types_js_1.InputFile || typeof payload === "object" && payload !== null && Object.values(payload).some((v) => Array.isArray(v) ? v.some(requiresFormDataUpload) : v instanceof types_js_1.InputFile || requiresFormDataUpload(v));
     }
     __name(requiresFormDataUpload, "requiresFormDataUpload");
-    function str(value) {
+    function str2(value) {
       return JSON.stringify(value, (_, v) => v !== null && v !== void 0 ? v : void 0);
     }
-    __name(str, "str");
+    __name(str2, "str");
     function createJsonPayload(payload) {
       return {
         method: "POST",
@@ -16315,7 +16315,7 @@ var require_payload = __commonJS({
           "content-type": "application/json",
           connection: "keep-alive"
         },
-        body: str(payload)
+        body: str2(payload)
       };
     }
     __name(createJsonPayload, "createJsonPayload");
@@ -16364,7 +16364,7 @@ var require_payload = __commonJS({
           continue;
         if (!first)
           yield separator;
-        yield valuePart(key, value instanceof types_js_1.InputFile ? value.toJSON() : typeof value === "object" ? str(value) : value);
+        yield valuePart(key, value instanceof types_js_1.InputFile ? value.toJSON() : typeof value === "object" ? str2(value) : value);
         first = false;
       }
       for (const { id, origin, file } of files) {
@@ -27341,23 +27341,23 @@ function parseLinkPreview(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("linkPreview must be true, false or {url?, above?, large?}");
   }
-  const record3 = value;
-  const unknown = Object.keys(record3).filter((key) => !["url", "above", "large"].includes(key));
+  const record4 = value;
+  const unknown = Object.keys(record4).filter((key) => !["url", "above", "large"].includes(key));
   if (unknown.length > 0) {
     throw new Error(`linkPreview: unknown field(s) ${unknown.join(", ")}`);
   }
-  if (record3.url !== void 0 && (typeof record3.url !== "string" || record3.url.length > 2048 || !SAFE_URL.test(record3.url))) {
+  if (record4.url !== void 0 && (typeof record4.url !== "string" || record4.url.length > 2048 || !SAFE_URL.test(record4.url))) {
     throw new Error("linkPreview.url must be an https:// or http:// address");
   }
   for (const key of ["above", "large"]) {
-    if (record3[key] !== void 0 && typeof record3[key] !== "boolean") {
+    if (record4[key] !== void 0 && typeof record4[key] !== "boolean") {
       throw new Error(`linkPreview.${key} must be true or false`);
     }
   }
   return {
-    ...typeof record3.url === "string" && { url: record3.url },
-    ...record3.above === true && { above: true },
-    ...record3.large === true && { large: true }
+    ...typeof record4.url === "string" && { url: record4.url },
+    ...record4.above === true && { above: true },
+    ...record4.large === true && { large: true }
   };
 }
 __name(parseLinkPreview, "parseLinkPreview");
@@ -28676,6 +28676,20 @@ function nextDue(schedule, from, withinMs = 10 * 366 * DAY_MINUTES * MINUTE_MS2)
 }
 __name(nextDue, "nextDue");
 
+// src/shared/secretary.ts
+var DEFAULT_SECRETARY_ROLE = "secretary";
+var DEFAULT_SECRETARY_REFUSAL = "Hello! This bot is a personal assistant for its owner's own account and can't work for other accounts. Please disconnect it in Settings > Chat Automation (Telegram Business). Thank you!";
+function secretaryChatOf(config, chat) {
+  if (config === void 0) {
+    return void 0;
+  }
+  const username = chat.username?.toLowerCase();
+  return config.chats.find(
+    (entry) => entry.id !== void 0 && entry.id === chat.id || entry.username !== void 0 && username !== void 0 && entry.username === username
+  );
+}
+__name(secretaryChatOf, "secretaryChatOf");
+
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
   "os",
@@ -28808,13 +28822,13 @@ function parseWorkAttribution(value) {
   if (typeof value !== "object" || value === null) {
     return { kind: "unknown" };
   }
-  const record3 = value;
-  if (record3.kind === "trigger") {
-    const trigger = record3.trigger;
+  const record4 = value;
+  if (record4.kind === "trigger") {
+    const trigger = record4.trigger;
     return TRIGGER_KINDS.includes(trigger) ? { kind: "trigger", trigger } : { kind: "unknown" };
   }
-  if (record3.kind === "person") {
-    const { id, access: access2 } = record3;
+  if (record4.kind === "person") {
+    const { id, access: access2 } = record4;
     if (typeof id !== "number" || !Number.isSafeInteger(id) || !(access2 === "owner" || access2 === "dm" || access2 === "group" || access2 === "both" || access2 === "stranger")) {
       return { kind: "unknown" };
     }
@@ -28822,7 +28836,7 @@ function parseWorkAttribution(value) {
       kind: "person",
       id,
       access: access2,
-      ...record3.creator === true && { creator: true }
+      ...record4.creator === true && { creator: true }
     };
   }
   return { kind: "unknown" };
@@ -29400,8 +29414,8 @@ function checkData(name, value, limit = WIDGET_LIMITS.data) {
   return value;
 }
 __name(checkData, "checkData");
-function positiveInt(record3, name) {
-  const value = record3[name];
+function positiveInt(record4, name) {
+  const value = record4[name];
   if (value === void 0) {
     return void 0;
   }
@@ -29411,8 +29425,8 @@ function positiveInt(record3, name) {
   return value;
 }
 __name(positiveInt, "positiveInt");
-function widgetId(record3) {
-  const id = positiveInt(record3, "widgetId");
+function widgetId(record4) {
+  const id = positiveInt(record4, "widgetId");
   if (id === void 0) {
     throw new WidgetError("widgetId is required: the id create or list gave");
   }
@@ -29423,15 +29437,15 @@ function parseWidgetAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new WidgetError("the widget action must be an object with a kind");
   }
-  const record3 = value;
-  switch (record3.kind) {
+  const record4 = value;
+  switch (record4.kind) {
     case "create": {
-      const path30 = record3.layoutPath;
+      const path30 = record4.layoutPath;
       if (typeof path30 !== "string" || !path30.startsWith("/") || path30.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
-      const width = positiveInt(record3, "width");
-      const height = positiveInt(record3, "height");
+      const width = positiveInt(record4, "width");
+      const height = positiveInt(record4, "height");
       if (width !== void 0 && (width < WIDGET_LIMITS.minWidth || width > WIDGET_LIMITS.maxWidth)) {
         throw new WidgetError(`width must be ${WIDGET_LIMITS.minWidth}-${WIDGET_LIMITS.maxWidth}`);
       }
@@ -29440,87 +29454,87 @@ function parseWidgetAction(value) {
           `height must be ${WIDGET_LIMITS.minHeight}-${WIDGET_LIMITS.maxHeight}`
         );
       }
-      const caption = record3.caption;
+      const caption = record4.caption;
       if (caption !== void 0 && (typeof caption !== "string" || caption.length > WIDGET_LIMITS.caption)) {
         throw new WidgetError(`caption must be text of up to ${WIDGET_LIMITS.caption} characters`);
       }
-      if (record3.interactive !== void 0 && typeof record3.interactive !== "boolean") {
+      if (record4.interactive !== void 0 && typeof record4.interactive !== "boolean") {
         throw new WidgetError("interactive must be true or false");
       }
-      if (record3.silent !== void 0 && typeof record3.silent !== "boolean") {
+      if (record4.silent !== void 0 && typeof record4.silent !== "boolean") {
         throw new WidgetError("silent must be true or false");
       }
-      if (record3.type !== void 0 && !isWidgetType(record3.type)) {
+      if (record4.type !== void 0 && !isWidgetType(record4.type)) {
         throw new WidgetError(
           "type must be 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit"
         );
       }
-      const threadId = positiveInt(record3, "threadId");
+      const threadId = positiveInt(record4, "threadId");
       return {
         kind: "create",
         layoutPath: path30,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
-        ...record3.publicData !== void 0 && {
-          publicData: checkData("publicData", record3.publicData)
+        ...record4.publicData !== void 0 && {
+          publicData: checkData("publicData", record4.publicData)
         },
-        ...record3.chatData !== void 0 && { chatData: checkData("chatData", record3.chatData) },
+        ...record4.chatData !== void 0 && { chatData: checkData("chatData", record4.chatData) },
         ...typeof caption === "string" && caption !== "" && { caption },
-        ...typeof record3.type === "string" && { type: record3.type },
-        ...typeof record3.interactive === "boolean" && { interactive: record3.interactive },
-        ...record3.inertData !== void 0 && {
-          inertData: checkData("inertData", record3.inertData)
+        ...typeof record4.type === "string" && { type: record4.type },
+        ...typeof record4.interactive === "boolean" && { interactive: record4.interactive },
+        ...record4.inertData !== void 0 && {
+          inertData: checkData("inertData", record4.inertData)
         },
-        ...record3.silent === true && { silent: true }
+        ...record4.silent === true && { silent: true }
       };
     }
     case "update": {
-      const id = widgetId(record3);
-      if (record3.publicData === void 0 && record3.chatData === void 0) {
+      const id = widgetId(record4);
+      if (record4.publicData === void 0 && record4.chatData === void 0) {
         throw new WidgetError("an update needs publicData, chatData or both");
       }
       return {
         kind: "update",
         widgetId: id,
-        ...record3.publicData !== void 0 && {
-          publicData: checkData("publicData", record3.publicData)
+        ...record4.publicData !== void 0 && {
+          publicData: checkData("publicData", record4.publicData)
         },
-        ...record3.chatData !== void 0 && { chatData: checkData("chatData", record3.chatData) }
+        ...record4.chatData !== void 0 && { chatData: checkData("chatData", record4.chatData) }
       };
     }
     case "stop":
     case "resume":
     case "remove":
     case "resend":
-      return { kind: record3.kind, widgetId: widgetId(record3) };
+      return { kind: record4.kind, widgetId: widgetId(record4) };
     case "answer": {
-      const queryId = record3.queryId;
+      const queryId = record4.queryId;
       if (typeof queryId !== "string" || queryId === "" || queryId.length > 256) {
         throw new WidgetError("queryId is required: the id of the widget's request");
       }
-      if (record3.by !== void 0 && !isWidgetRoute(record3.by)) {
+      if (record4.by !== void 0 && !isWidgetRoute(record4.by)) {
         throw new WidgetError(`by must be one of ${WIDGET_ROUTES.join(", ")}`);
       }
       return {
         kind: "answer",
         queryId,
-        ...record3.data !== void 0 && {
-          data: checkData("data", record3.data, WIDGET_LIMITS.answer)
+        ...record4.data !== void 0 && {
+          data: checkData("data", record4.data, WIDGET_LIMITS.answer)
         },
-        ...isWidgetRoute(record3.by) && { by: record3.by }
+        ...isWidgetRoute(record4.by) && { by: record4.by }
       };
     }
     case "handler": {
-      const type = record3.type;
+      const type = record4.type;
       if (type !== "*" && !isWidgetType(type)) {
         throw new WidgetError("type must be a widget type, or * for types without their own");
       }
-      const route2 = record3.route;
+      const route2 = record4.route;
       if (route2 !== "config" && !isWidgetRoute(route2)) {
         throw new WidgetError(`route must be one of ${WIDGET_ROUTES.join(", ")} or config`);
       }
-      const model = record3.model;
+      const model = record4.model;
       if (model !== void 0 && (typeof model !== "string" || model === "" || model.length > 128)) {
         throw new WidgetError("model must be a model name");
       }
@@ -29547,17 +29561,17 @@ var OLD_HANDLERS = {
   agent: "delegate",
   triage: "triage"
 };
-function parseHandlerConfig(record3, where, fallback, readInstructions) {
-  if (record3.handler !== void 0) {
-    const route2 = typeof record3.handler === "string" ? OLD_HANDLERS[record3.handler] : void 0;
+function parseHandlerConfig(record4, where, fallback, readInstructions) {
+  if (record4.handler !== void 0) {
+    const route2 = typeof record4.handler === "string" ? OLD_HANDLERS[record4.handler] : void 0;
     throw new WidgetError(
-      route2 !== void 0 ? `${where}: handler: ${record3.handler} is now route: ${route2}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
+      route2 !== void 0 ? `${where}: handler: ${record4.handler} is now route: ${route2}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
     );
   }
-  checkUnknownKeys(record3, HANDLER_KEYS, where, (message) => new WidgetError(message));
+  checkUnknownKeys(record4, HANDLER_KEYS, where, (message) => new WidgetError(message));
   let spec;
   try {
-    spec = parseLooseRouteSpec(record3, where, {
+    spec = parseLooseRouteSpec(record4, where, {
       allowed: WIDGET_ROUTES,
       default: fallback,
       refused: { deterministic: "a widget's requests need an answer made for them" },
@@ -30206,6 +30220,7 @@ function parseConfigBody(text8, source, managed, options) {
             "alerts",
             "tags",
             "peers",
+            "secretary",
             "status-message",
             "deliver-edits",
             "strangers",
@@ -30289,6 +30304,7 @@ function parseConfigBody(text8, source, managed, options) {
         }
         const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
         const peers = parsePeerLimits(bot.peers, `${where}.peers`);
+        const secretary = bot.secretary === void 0 || bot.secretary === null ? void 0 : parseSecretary(bot.secretary, `${where}.secretary`);
         const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
         const deliverEdits = parseDeliverEdits(bot["deliver-edits"], `${where}.deliver-edits`);
         const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -30442,6 +30458,7 @@ function parseConfigBody(text8, source, managed, options) {
           alerts,
           tags,
           peers,
+          ...secretary !== void 0 && { secretary },
           statusMessage,
           ...deliverEdits !== void 0 && { deliverEdits },
           strangers,
@@ -31473,6 +31490,53 @@ function parseAlerts(value, where) {
   };
 }
 __name(parseAlerts, "parseAlerts");
+function parseSecretary(value, where) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["role", "chats", "retention", "deletions", "refusal"], where);
+  const deletions = map2.deletions ?? "record";
+  if (deletions !== "record" && deletions !== "notify") {
+    throw new ConfigError(`${where}.deletions must be record or notify`);
+  }
+  const refusal = map2.refusal ?? DEFAULT_SECRETARY_REFUSAL;
+  if (typeof refusal !== "string" || refusal.trim() === "") {
+    throw new ConfigError(`${where}.refusal must be a non-empty text`);
+  }
+  const role = map2.role ?? DEFAULT_SECRETARY_ROLE;
+  if (typeof role !== "string" || !/^[a-z][a-z0-9-]*$/.test(role)) {
+    throw new ConfigError(`${where}.role must be a role name (lowercase letters, digits and -)`);
+  }
+  const list2 = map2.chats ?? [];
+  if (!Array.isArray(list2)) {
+    throw new ConfigError(
+      `${where}.chats must be a list of user ids, @usernames or { chat, reply }`
+    );
+  }
+  const chats = list2.map((entry, index) => {
+    const at = `${where}.chats[${index}]`;
+    let chat = entry;
+    let reply = false;
+    if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+      const item = entry;
+      rejectUnknownKeys(item, ["chat", "reply"], at);
+      chat = item.chat;
+      const given = item.reply ?? false;
+      if (typeof given !== "boolean") {
+        throw new ConfigError(`${at}.reply must be true or false`);
+      }
+      reply = given;
+    }
+    if (typeof chat === "number" && Number.isSafeInteger(chat) && chat > 0) {
+      return { id: chat, reply };
+    }
+    if (typeof chat === "string" && /^@[A-Za-z0-9_]{3,64}$/.test(chat)) {
+      return { username: chat.slice(1).toLowerCase(), reply };
+    }
+    throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
+  });
+  const retentionMs = map2.retention === void 0 ? void 0 : parseDuration(map2.retention, `${where}.retention`);
+  return { role, chats, deletions, refusal, ...retentionMs !== void 0 && { retentionMs } };
+}
+__name(parseSecretary, "parseSecretary");
 function parsePeerLimits(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_PEER_LIMITS;
@@ -33230,11 +33294,11 @@ function configuredRoles(bot) {
       }
       return;
     }
-    const record3 = value;
-    if (typeof record3.role === "string" && !names.includes(record3.role)) {
-      names.push(record3.role);
+    const record4 = value;
+    if (typeof record4.role === "string" && !names.includes(record4.role)) {
+      names.push(record4.role);
     }
-    for (const [key, entry] of Object.entries(record3)) {
+    for (const [key, entry] of Object.entries(record4)) {
       if (key !== "roles") {
         visit(entry);
       }
@@ -33277,12 +33341,12 @@ function configuredTargets(bot) {
       }
       return;
     }
-    const record3 = value;
-    if (typeof record3.session === "string" && record3.route !== "deterministic" && // A `dms:` level whose route the switchboard answers.
-    record3.route?.route !== "deterministic" && !names.has(record3.session.toLowerCase())) {
-      names.set(record3.session.toLowerCase(), record3.session);
+    const record4 = value;
+    if (typeof record4.session === "string" && record4.route !== "deterministic" && // A `dms:` level whose route the switchboard answers.
+    record4.route?.route !== "deterministic" && !names.has(record4.session.toLowerCase())) {
+      names.set(record4.session.toLowerCase(), record4.session);
     }
-    for (const entry of Object.values(record3)) {
+    for (const entry of Object.values(record4)) {
       visit(entry);
     }
   }, "visit");
@@ -34141,8 +34205,8 @@ var PermissionActionError = class extends Error {
   }
   name = "PermissionActionError";
 };
-function requestIdOf(record3) {
-  const requestId = record3.requestId;
+function requestIdOf(record4) {
+  const requestId = record4.requestId;
   if (typeof requestId !== "number" || !Number.isSafeInteger(requestId) || requestId <= 0) {
     throw new PermissionActionError("requestId must be a positive integer");
   }
@@ -34153,10 +34217,10 @@ function parsePermissionAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new PermissionActionError("action must be an object");
   }
-  const record3 = value;
-  switch (record3.kind) {
+  const record4 = value;
+  switch (record4.kind) {
     case "ask": {
-      const { tool, preview, agent } = record3;
+      const { tool, preview, agent } = record4;
       if (typeof tool !== "string" || tool.trim() === "" || tool.length > MAX_TOOL_LENGTH) {
         throw new PermissionActionError(
           `tool must be a tool name of at most ${MAX_TOOL_LENGTH} characters`
@@ -34180,16 +34244,16 @@ function parsePermissionAction(value) {
       };
     }
     case "wait": {
-      const requestId = requestIdOf(record3);
-      const waitMs = record3.waitMs ?? 0;
+      const requestId = requestIdOf(record4);
+      const waitMs = record4.waitMs ?? 0;
       if (typeof waitMs !== "number" || !Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > MAX_WAIT_MS) {
         throw new PermissionActionError(`waitMs must be 0 to ${MAX_WAIT_MS} milliseconds`);
       }
       return { kind: "wait", requestId, waitMs };
     }
     case "close": {
-      const requestId = requestIdOf(record3);
-      const reason = record3.reason;
+      const requestId = requestIdOf(record4);
+      const reason = record4.reason;
       if (typeof reason !== "string" || !PERMISSION_CLOSE_REASONS.includes(reason)) {
         throw new PermissionActionError(
           `reason must be one of ${PERMISSION_CLOSE_REASONS.join(", ")}`
@@ -34405,73 +34469,73 @@ function levelRank(level) {
 }
 __name(levelRank, "levelRank");
 function parseBudgetFact(value, where = "budget") {
-  const record3 = objectOf(value, where);
-  const source = record3.source;
+  const record4 = objectOf(value, where);
+  const source = record4.source;
   if (typeof source !== "string" || !BUDGET_SOURCES.includes(source)) {
     throw new Error(`${where}.source must be one of ${BUDGET_SOURCES.join(", ")}`);
   }
-  if (!Array.isArray(record3.windows) || record3.windows.length > MAX_WINDOWS) {
+  if (!Array.isArray(record4.windows) || record4.windows.length > MAX_WINDOWS) {
     throw new Error(`${where}.windows must be a list of at most ${MAX_WINDOWS}`);
   }
-  const windows = record3.windows.map(
+  const windows = record4.windows.map(
     (item, index) => parseWindow(item, `${where}.windows[${index}]`)
   );
-  if (typeof record3.limited !== "boolean") {
+  if (typeof record4.limited !== "boolean") {
     throw new Error(`${where}.limited must be true or false`);
   }
   const fact = {
     source,
     windows,
-    limited: record3.limited,
-    at: count(record3.at, `${where}.at`)
+    limited: record4.limited,
+    at: count(record4.at, `${where}.at`)
   };
-  if (record3.resetsAt !== void 0) {
-    fact.resetsAt = count(record3.resetsAt, `${where}.resetsAt`);
+  if (record4.resetsAt !== void 0) {
+    fact.resetsAt = count(record4.resetsAt, `${where}.resetsAt`);
   }
-  if (record3.credits !== void 0) {
-    fact.credits = parseCredits(record3.credits, `${where}.credits`);
+  if (record4.credits !== void 0) {
+    fact.credits = parseCredits(record4.credits, `${where}.credits`);
   }
   return fact;
 }
 __name(parseBudgetFact, "parseBudgetFact");
 function parseWindow(value, where) {
-  const record3 = objectOf(value, where);
+  const record4 = objectOf(value, where);
   const window2 = {
-    kind: text4(record3.kind, `${where}.kind`),
-    percent: percent(record3.percent, `${where}.percent`)
+    kind: text4(record4.kind, `${where}.kind`),
+    percent: percent(record4.percent, `${where}.percent`)
   };
-  if (record3.label !== void 0) {
-    window2.label = text4(record3.label, `${where}.label`);
+  if (record4.label !== void 0) {
+    window2.label = text4(record4.label, `${where}.label`);
   }
-  if (record3.resetsAt !== void 0) {
-    window2.resetsAt = count(record3.resetsAt, `${where}.resetsAt`);
+  if (record4.resetsAt !== void 0) {
+    window2.resetsAt = count(record4.resetsAt, `${where}.resetsAt`);
   }
-  if (record3.severity !== void 0) {
-    if (!BUDGET_SEVERITIES.includes(record3.severity)) {
+  if (record4.severity !== void 0) {
+    if (!BUDGET_SEVERITIES.includes(record4.severity)) {
       throw new Error(`${where}.severity must be one of ${BUDGET_SEVERITIES.join(", ")}`);
     }
-    window2.severity = record3.severity;
+    window2.severity = record4.severity;
   }
   return window2;
 }
 __name(parseWindow, "parseWindow");
 function parseCredits(value, where) {
-  const record3 = objectOf(value, where);
+  const record4 = objectOf(value, where);
   const credits = {};
-  if (record3.usedMinor !== void 0) {
-    credits.usedMinor = count(record3.usedMinor, `${where}.usedMinor`);
+  if (record4.usedMinor !== void 0) {
+    credits.usedMinor = count(record4.usedMinor, `${where}.usedMinor`);
   }
-  if (record3.limitMinor !== void 0) {
-    credits.limitMinor = count(record3.limitMinor, `${where}.limitMinor`);
+  if (record4.limitMinor !== void 0) {
+    credits.limitMinor = count(record4.limitMinor, `${where}.limitMinor`);
   }
-  if (record3.currency !== void 0) {
-    credits.currency = text4(record3.currency, `${where}.currency`);
+  if (record4.currency !== void 0) {
+    credits.currency = text4(record4.currency, `${where}.currency`);
   }
-  if (record3.balance !== void 0) {
-    credits.balance = text4(record3.balance, `${where}.balance`);
+  if (record4.balance !== void 0) {
+    credits.balance = text4(record4.balance, `${where}.balance`);
   }
   for (const key of ["enabled", "unlimited"]) {
-    const flag3 = record3[key];
+    const flag3 = record4[key];
     if (flag3 !== void 0) {
       if (typeof flag3 !== "boolean") {
         throw new Error(`${where}.${key} must be true or false`);
@@ -34653,16 +34717,16 @@ function parseReportedFacts(value, where = "facts") {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${where} must be an object`);
   }
-  const record3 = value;
+  const record4 = value;
   const facts = {};
-  if (record3.capabilities !== void 0) {
-    const capabilities = parseCapabilities(record3.capabilities, `${where}.capabilities`);
+  if (record4.capabilities !== void 0) {
+    const capabilities = parseCapabilities(record4.capabilities, `${where}.capabilities`);
     if (capabilities.length > 0) {
       facts.capabilities = capabilities;
     }
   }
   for (const key of REPORTED_KEYS) {
-    const text8 = record3[key];
+    const text8 = record4[key];
     if (text8 === void 0) {
       continue;
     }
@@ -34682,26 +34746,26 @@ function parseReportedFacts(value, where = "facts") {
 }
 __name(parseReportedFacts, "parseReportedFacts");
 function parsePeriodicFacts(value, where = "facts") {
-  const record3 = objectOf2(value, where);
+  const record4 = objectOf2(value, where);
   const facts = {};
-  if (record3.load !== void 0) {
-    const load = objectOf2(record3.load, `${where}.load`);
+  if (record4.load !== void 0) {
+    const load = objectOf2(record4.load, `${where}.load`);
     facts.load = {
       avg5: number(load.avg5, `${where}.load.avg5`),
       cpus: count2(load.cpus, `${where}.load.cpus`, 1),
       at: count2(load.at, `${where}.load.at`)
     };
   }
-  if (record3.disk !== void 0) {
-    const disk = objectOf2(record3.disk, `${where}.disk`);
+  if (record4.disk !== void 0) {
+    const disk = objectOf2(record4.disk, `${where}.disk`);
     facts.disk = {
       free: count2(disk.free, `${where}.disk.free`),
       total: count2(disk.total, `${where}.disk.total`),
       at: count2(disk.at, `${where}.disk.at`)
     };
   }
-  if (record3.dirSize !== void 0) {
-    const size = objectOf2(record3.dirSize, `${where}.dirSize`);
+  if (record4.dirSize !== void 0) {
+    const size = objectOf2(record4.dirSize, `${where}.dirSize`);
     if (typeof size.complete !== "boolean") {
       throw new Error(`${where}.dirSize.complete must be true or false`);
     }
@@ -34711,8 +34775,8 @@ function parsePeriodicFacts(value, where = "facts") {
       at: count2(size.at, `${where}.dirSize.at`)
     };
   }
-  if (record3.budget !== void 0) {
-    facts.budget = parseBudgetFact(record3.budget, `${where}.budget`);
+  if (record4.budget !== void 0) {
+    facts.budget = parseBudgetFact(record4.budget, `${where}.budget`);
   }
   return facts;
 }
@@ -34727,25 +34791,25 @@ function parseStoredFacts(text8) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
-  const record3 = value;
+  const record4 = value;
   const facts = {};
   for (const key of [...REPORTED_KEYS, "capabilities"]) {
     try {
-      Object.assign(facts, parseReportedFacts({ [key]: record3[key] }));
+      Object.assign(facts, parseReportedFacts({ [key]: record4[key] }));
     } catch {
     }
   }
   for (const key of ["load", "disk", "dirSize", "budget"]) {
     try {
-      Object.assign(facts, parsePeriodicFacts({ [key]: record3[key] }));
+      Object.assign(facts, parsePeriodicFacts({ [key]: record4[key] }));
     } catch {
     }
   }
-  if (record3.via === "local" || record3.via === "shared-socket" || record3.via === "ssh") {
-    facts.via = record3.via;
+  if (record4.via === "local" || record4.via === "shared-socket" || record4.via === "ssh") {
+    facts.via = record4.via;
   }
-  if (typeof record3.reportedAt === "number" && Number.isSafeInteger(record3.reportedAt)) {
-    facts.reportedAt = record3.reportedAt;
+  if (typeof record4.reportedAt === "number" && Number.isSafeInteger(record4.reportedAt)) {
+    facts.reportedAt = record4.reportedAt;
   }
   return facts;
 }
@@ -35764,15 +35828,15 @@ function parseTimerRoute(value) {
     return { kind: "self" };
   }
   if (typeof value === "object" && !Array.isArray(value)) {
-    const record3 = value;
-    if (record3.kind === "self") {
+    const record4 = value;
+    if (record4.kind === "self") {
       return { kind: "self" };
     }
-    if (record3.kind === "role" && typeof record3.role === "string") {
-      return parseTimerRoute(`role:${record3.role}`);
+    if (record4.kind === "role" && typeof record4.role === "string") {
+      return parseTimerRoute(`role:${record4.role}`);
     }
-    if (record3.kind === "session" && typeof record3.to === "string") {
-      return parseTimerRoute(record3.to);
+    if (record4.kind === "session" && typeof record4.to === "string") {
+      return parseTimerRoute(record4.to);
     }
   }
   if (typeof value !== "string" || value.length > 128) {
@@ -35801,8 +35865,8 @@ function parseTimerRoute(value) {
   return { kind: "role", role: name };
 }
 __name(parseTimerRoute, "parseTimerRoute");
-function optionalText(record3, key, max) {
-  const value = record3[key];
+function optionalText(record4, key, max) {
+  const value = record4[key];
   if (value === void 0 || value === null) {
     return void 0;
   }
@@ -35822,8 +35886,8 @@ var SET_FIELDS = /* @__PURE__ */ new Set([
   "route",
   "do"
 ]);
-function integerOf(record3, key) {
-  const value = record3[key];
+function integerOf(record4, key) {
+  const value = record4[key];
   if (value === void 0 || value === null) {
     return void 0;
   }
@@ -35837,8 +35901,8 @@ function parseTimerDo(value) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TimerError("do is an object: {kind: close-poll|send|unpin, ...}");
   }
-  const record3 = value;
-  const kind = typeof record3.kind === "string" ? record3.kind.replaceAll("_", "-") : void 0;
+  const record4 = value;
+  const kind = typeof record4.kind === "string" ? record4.kind.replaceAll("_", "-") : void 0;
   const fields = {
     "close-poll": ["kind", "pollId"],
     send: ["kind", "text", "chatId", "threadId", "silent"],
@@ -35848,28 +35912,28 @@ function parseTimerDo(value) {
   if (allowed === void 0) {
     throw new TimerError("do's kind must be close-poll, send or unpin");
   }
-  for (const key of Object.keys(record3)) {
+  for (const key of Object.keys(record4)) {
     if (!allowed.includes(key)) {
       throw new TimerError(`do ${kind} has no field ${JSON.stringify(key)}`);
     }
   }
-  const chatId3 = integerOf(record3, "chatId");
+  const chatId3 = integerOf(record4, "chatId");
   const chat = chatId3 === void 0 ? {} : { chatId: chatId3 };
   switch (kind) {
     case "close-poll": {
-      const pollId = optionalText(record3, "pollId", 128)?.trim();
+      const pollId = optionalText(record4, "pollId", 128)?.trim();
       if (pollId === void 0 || pollId === "") {
         throw new TimerError("do close-poll names the poll (pollId)");
       }
       return { kind, pollId };
     }
     case "send": {
-      const text8 = optionalText(record3, "text", MAX_TIMER_TEXT);
+      const text8 = optionalText(record4, "text", MAX_TIMER_TEXT);
       if (text8 === void 0 || text8.trim() === "") {
         throw new TimerError("do send needs the text to send");
       }
-      const threadId = integerOf(record3, "threadId");
-      if (record3.silent !== void 0 && typeof record3.silent !== "boolean") {
+      const threadId = integerOf(record4, "threadId");
+      if (record4.silent !== void 0 && typeof record4.silent !== "boolean") {
         throw new TimerError("silent must be true or false");
       }
       return {
@@ -35877,11 +35941,11 @@ function parseTimerDo(value) {
         text: text8,
         ...chat,
         ...threadId !== void 0 && { threadId },
-        ...record3.silent === true && { silent: true }
+        ...record4.silent === true && { silent: true }
       };
     }
     default: {
-      const messageId = integerOf(record3, "messageId");
+      const messageId = integerOf(record4, "messageId");
       if (messageId === void 0 || messageId <= 0) {
         throw new TimerError("do unpin names the message (messageId)");
       }
@@ -35905,21 +35969,21 @@ function parseTimerSetSpec(value) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TimerError("a timer to set is an object: {at|in|cron, name, note, route}");
   }
-  const record3 = value;
-  for (const key of Object.keys(record3)) {
+  const record4 = value;
+  for (const key of Object.keys(record4)) {
     if (!SET_FIELDS.has(key)) {
       throw new TimerError(`a timer has no field ${JSON.stringify(key)}`);
     }
   }
-  const name = optionalText(record3, "name", MAX_TIMER_NAME)?.trim();
+  const name = optionalText(record4, "name", MAX_TIMER_NAME)?.trim();
   if (name !== void 0 && (name === "" || /[\p{Cc}]/u.test(name))) {
     throw new TimerError("a timer's name is one line of text");
   }
-  const note2 = optionalText(record3, "note", MAX_TIMER_NOTE);
-  const at = optionalText(record3, "at", 64)?.trim();
-  const delay3 = optionalText(record3, "in", 64)?.trim();
-  const cron = optionalText(record3, "cron", 200)?.trim();
-  const timezone = optionalText(record3, "timezone", 64)?.trim();
+  const note2 = optionalText(record4, "note", MAX_TIMER_NOTE);
+  const at = optionalText(record4, "at", 64)?.trim();
+  const delay3 = optionalText(record4, "in", 64)?.trim();
+  const cron = optionalText(record4, "cron", 200)?.trim();
+  const timezone = optionalText(record4, "timezone", 64)?.trim();
   const given = [at, delay3, cron].filter((item) => item !== void 0 && item !== "");
   if (given.length !== 1) {
     throw new TimerError(
@@ -35949,8 +36013,8 @@ function parseTimerSetSpec(value) {
       throw error2;
     }
   }
-  const route2 = parseTimerRoute(record3.route);
-  const action = record3.do === void 0 || record3.do === null ? void 0 : parseTimerDo(record3.do);
+  const route2 = parseTimerRoute(record4.route);
+  const action = record4.do === void 0 || record4.do === null ? void 0 : parseTimerDo(record4.do);
   if (action !== void 0 && route2.kind !== "self") {
     throw new TimerError("an action timer is done by the switchboard itself: it takes no route");
   }
@@ -36003,18 +36067,18 @@ function parseTimerAction(value) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TimerError("action must be an object with kind set, list or cancel");
   }
-  const record3 = value;
-  switch (record3.kind) {
+  const record4 = value;
+  switch (record4.kind) {
     case "set":
-      return { kind: "set", spec: parseTimerSetSpec(record3.spec) };
+      return { kind: "set", spec: parseTimerSetSpec(record4.spec) };
     case "list":
-      if (record3.all !== void 0 && typeof record3.all !== "boolean") {
+      if (record4.all !== void 0 && typeof record4.all !== "boolean") {
         throw new TimerError("all must be true or false");
       }
-      return { kind: "list", ...record3.all === true && { all: true } };
+      return { kind: "list", ...record4.all === true && { all: true } };
     case "cancel": {
-      const id = optionalText(record3, "id", 64)?.trim();
-      const name = optionalText(record3, "name", MAX_TIMER_NAME)?.trim();
+      const id = optionalText(record4, "id", 64)?.trim();
+      const name = optionalText(record4, "name", MAX_TIMER_NAME)?.trim();
       if ((id === void 0 || id === "") === (name === void 0 || name === "")) {
         throw new TimerError("name the timer to cancel: its id or its name, one of them");
       }
@@ -36064,8 +36128,8 @@ var UsersRequestError = class extends Error {
   name = "UsersRequestError";
 };
 var KEYS2 = /* @__PURE__ */ new Set(["text", "button", "quantity", "bots", "premium", "name", "username"]);
-function optionalText2(record3, key, max) {
-  const value = record3[key];
+function optionalText2(record4, key, max) {
+  const value = record4[key];
   if (value === void 0) {
     return void 0;
   }
@@ -36078,8 +36142,8 @@ function optionalText2(record3, key, max) {
   return value;
 }
 __name(optionalText2, "optionalText");
-function optionalFlag(record3, key) {
-  const value = record3[key];
+function optionalFlag(record4, key) {
+  const value = record4[key];
   if (value !== void 0 && typeof value !== "boolean") {
     throw new UsersRequestError(`${key} must be true or false`);
   }
@@ -36093,21 +36157,21 @@ function parseUsersRequestSpec(value) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new UsersRequestError("the request must be an object");
   }
-  const record3 = value;
-  const unknown = Object.keys(record3).filter((key) => !KEYS2.has(key));
+  const record4 = value;
+  const unknown = Object.keys(record4).filter((key) => !KEYS2.has(key));
   if (unknown.length > 0) {
     throw new UsersRequestError(`unknown field ${unknown.join(", ")}`);
   }
-  const text8 = optionalText2(record3, "text", MAX_USERS_REQUEST_TEXT);
-  const button = optionalText2(record3, "button", MAX_USERS_BUTTON_TEXT);
-  const quantity = record3.quantity;
+  const text8 = optionalText2(record4, "text", MAX_USERS_REQUEST_TEXT);
+  const button = optionalText2(record4, "button", MAX_USERS_BUTTON_TEXT);
+  const quantity = record4.quantity;
   if (quantity !== void 0 && (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_USERS_QUANTITY)) {
     throw new UsersRequestError(`quantity must be a whole number from 1 to ${MAX_USERS_QUANTITY}`);
   }
-  const bots = optionalFlag(record3, "bots");
-  const premium = optionalFlag(record3, "premium");
-  const name = optionalFlag(record3, "name");
-  const username = optionalFlag(record3, "username");
+  const bots = optionalFlag(record4, "bots");
+  const premium = optionalFlag(record4, "premium");
+  const name = optionalFlag(record4, "name");
+  const username = optionalFlag(record4, "username");
   return {
     ...text8 !== void 0 && { text: text8 },
     ...button !== void 0 && { button },
@@ -36148,9 +36212,9 @@ function parseLimitWindows(value) {
     if (typeof item !== "object" || item === null) {
       throw new ProtocolError("a window must be an object");
     }
-    const record3 = item;
-    const kind = field(record3, "kind", 40);
-    const { percentUsed, resetsAt } = record3;
+    const record4 = item;
+    const kind = field(record4, "kind", 40);
+    const { percentUsed, resetsAt } = record4;
     if (typeof percentUsed !== "number" || !Number.isFinite(percentUsed) || percentUsed < 0) {
       throw new ProtocolError("percentUsed must be a number from 0");
     }
@@ -36303,8 +36367,8 @@ function parseKeepUntil(value) {
   throw new ProtocolError('until must be "forever", "default" or {ms} (a positive duration)');
 }
 __name(parseKeepUntil, "parseKeepUntil");
-function parseBotsAsk(record3) {
-  const { action } = record3;
+function parseBotsAsk(record4) {
+  const { action } = record4;
   if (typeof action !== "string" || !BOTS_ACTIONS.includes(action)) {
     throw new ProtocolError(`action must be one of ${BOTS_ACTIONS.join(", ")}`);
   }
@@ -36317,12 +36381,12 @@ function parseBotsAsk(record3) {
     profile: ["bot", "name", "description", "shortDescription", "commands"]
   };
   for (const key of new Set(Object.values(allowed).flat())) {
-    if (record3[key] !== void 0 && !allowed[act].includes(key)) {
+    if (record4[key] !== void 0 && !allowed[act].includes(key)) {
       throw new ProtocolError(`${act} takes no ${key}`);
     }
   }
   const text8 = /* @__PURE__ */ __name((key, max, min = 0) => {
-    const value = record3[key];
+    const value = record4[key];
     if (value === void 0) {
       return void 0;
     }
@@ -36349,13 +36413,13 @@ function parseBotsAsk(record3) {
   if (act === "list") {
     return ask;
   }
-  const bot = record3.bot;
+  const bot = record4.bot;
   if (typeof bot !== "string" || !BOTS_REF.test(bot)) {
     throw new ProtocolError("bot must be the managed bot's numeric id or @username");
   }
   ask.bot = bot;
   if (act === "access") {
-    const { restricted, users } = record3;
+    const { restricted, users } = record4;
     if (restricted !== void 0 && typeof restricted !== "boolean") {
       throw new ProtocolError("restricted must be true or false");
     }
@@ -36374,7 +36438,7 @@ function parseBotsAsk(record3) {
     const name = text8("name", 64, 1);
     const description = text8("description", 512);
     const shortDescription = text8("shortDescription", 120);
-    const commands = record3.commands;
+    const commands = record4.commands;
     if (commands !== void 0) {
       if (!Array.isArray(commands) || commands.length > 100 || !commands.every(
         (c) => c !== null && typeof c === "object" && typeof c.command === "string" && BOT_COMMAND.test(c.command) && typeof c.description === "string" && c.description.length >= 1 && c.description.length <= 256
@@ -36402,15 +36466,15 @@ function parseRequest(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("request must be an object");
   }
-  const record3 = value;
-  const request = parseRequestKind(record3);
-  if (record3.meter === void 0) {
+  const record4 = value;
+  const request = parseRequestKind(record4);
+  if (record4.meter === void 0) {
     if (request.type === "meter") {
       throw new ProtocolError("a meter request needs meter");
     }
     return request;
   }
-  return { ...request, meter: parseMeter(record3.meter) };
+  return { ...request, meter: parseMeter(record4.meter) };
 }
 __name(parseRequest, "parseRequest");
 function parseMeter(value) {
@@ -36441,13 +36505,13 @@ function parseMeterModel(value, index) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError(`${where} must be an object`);
   }
-  const record3 = value;
-  const model = record3.model;
+  const record4 = value;
+  const model = record4.model;
   if (typeof model !== "string" || !MODEL_ID.test(model)) {
     throw new ProtocolError(`${where}.model must be a model id`);
   }
   const count3 = /* @__PURE__ */ __name((name) => {
-    const n = record3[name] ?? 0;
+    const n = record4[name] ?? 0;
     if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > MAX_METER_TOKENS) {
       throw new ProtocolError(`${where}.${name} must be a whole number of tokens`);
     }
@@ -36462,44 +36526,44 @@ function parseMeterModel(value, index) {
   };
 }
 __name(parseMeterModel, "parseMeterModel");
-function parseRequestKind(record3) {
-  const { id, type } = record3;
+function parseRequestKind(record4) {
+  const { id, type } = record4;
   if (typeof id !== "number" || !Number.isSafeInteger(id)) {
     throw new ProtocolError("request id must be an integer");
   }
-  const sessionId = field(record3, "sessionId", LIMITS.sessionId);
+  const sessionId = field(record4, "sessionId", LIMITS.sessionId);
   switch (type) {
     case "register":
-      return { id, type, sessionId, label: field(record3, "label", LIMITS.label) };
+      return { id, type, sessionId, label: field(record4, "label", LIMITS.label) };
     case "auth-challenge":
     case "bot-settings":
       return { id, type, sessionId };
     case "auth-prove":
-      if (record3.relay !== void 0 && record3.relay !== true) {
+      if (record4.relay !== void 0 && record4.relay !== true) {
         throw new ProtocolError("relay must be true when given");
       }
-      return { id, type, sessionId, ...record3.relay === true && { relay: true } };
+      return { id, type, sessionId, ...record4.relay === true && { relay: true } };
     case "auth-remote": {
-      const user = record3.user;
+      const user = record4.user;
       if (typeof user !== "string" || !REMOTE_USER.test(user)) {
         throw new ProtocolError("user must be an OS user name");
       }
-      const host = record3.host;
+      const host = record4.host;
       if (typeof host !== "string" || !REMOTE_HOST.test(host)) {
         throw new ProtocolError("host must be a host name");
       }
       return { id, type, sessionId, user, host };
     }
     case "upload": {
-      const data = record3.data;
+      const data = record4.data;
       if (typeof data !== "string" || data.length > MAX_CHUNK_BASE64 || !BASE64.test(data)) {
         throw new ProtocolError("data must be base64 of at most 512 KiB");
       }
-      const upload = record3.upload;
+      const upload = record4.upload;
       if (upload !== void 0 && (typeof upload !== "string" || !TRANSFER_ID.test(upload))) {
         throw new ProtocolError("upload must be an upload id");
       }
-      const name = record3.name;
+      const name = record4.name;
       if (upload === void 0) {
         if (typeof name !== "string" || name === "" || name.length > 255 || name.includes("/")) {
           throw new ProtocolError("the first chunk names the file (a name without folders)");
@@ -36517,11 +36581,11 @@ function parseRequestKind(record3) {
       };
     }
     case "fetch": {
-      const transfer = record3.transfer;
+      const transfer = record4.transfer;
       if (typeof transfer !== "string" || !TRANSFER_ID.test(transfer)) {
         throw new ProtocolError("transfer must be a transfer id");
       }
-      const offset = record3.offset;
+      const offset = record4.offset;
       if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
         throw new ProtocolError("offset must be a whole number from 0");
       }
@@ -36530,25 +36594,25 @@ function parseRequestKind(record3) {
     case "meter":
       return { id, type, sessionId };
     case "runner": {
-      const { spawnDefault } = record3;
+      const { spawnDefault } = record4;
       if (spawnDefault !== void 0 && !SPAWN_LIFETIMES.includes(spawnDefault)) {
         throw new ProtocolError(`spawnDefault must be one of ${SPAWN_LIFETIMES.join(", ")}`);
       }
-      if (record3.harness !== void 0 && typeof record3.harness !== "boolean") {
+      if (record4.harness !== void 0 && typeof record4.harness !== "boolean") {
         throw new ProtocolError("harness must be a boolean");
       }
-      const { spawnProtocol, extensions, busy } = record3;
+      const { spawnProtocol, extensions, busy } = record4;
       if (spawnProtocol !== void 0 && (typeof spawnProtocol !== "number" || !Number.isSafeInteger(spawnProtocol) || spawnProtocol < 1)) {
         throw new ProtocolError("spawnProtocol must be a whole number");
       }
-      const ended = record3.endedSpawns === void 0 ? void 0 : spawnIds(record3.endedSpawns);
+      const ended = record4.endedSpawns === void 0 ? void 0 : spawnIds(record4.endedSpawns);
       let parts;
       let report;
       let offered;
       try {
         parts = extensions === void 0 ? void 0 : parseRunnerExtensions(extensions);
         report = busy === void 0 ? void 0 : parseBusyReport(busy);
-        offered = record3.models === void 0 ? void 0 : parseProviderModels(record3.models);
+        offered = record4.models === void 0 ? void 0 : parseProviderModels(record4.models);
       } catch (error2) {
         throw new ProtocolError(error2.message);
       }
@@ -36556,9 +36620,9 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        name: field(record3, "name", LIMITS.label),
+        name: field(record4, "name", LIMITS.label),
         ...spawnDefault !== void 0 && { spawnDefault },
-        ...record3.harness === true && { harness: true },
+        ...record4.harness === true && { harness: true },
         ...spawnProtocol !== void 0 && { spawnProtocol },
         ...parts !== void 0 && { extensions: parts },
         ...report !== void 0 && { busy: report },
@@ -36568,27 +36632,27 @@ function parseRequestKind(record3) {
     }
     case "spawn-models": {
       try {
-        return { id, type, sessionId, models: parseProviderModels(record3.models) };
+        return { id, type, sessionId, models: parseProviderModels(record4.models) };
       } catch (error2) {
         throw new ProtocolError(error2.message);
       }
     }
     case "busy-folders": {
       try {
-        return { id, type, sessionId, busy: parseBusyReport(record3.busy) };
+        return { id, type, sessionId, busy: parseBusyReport(record4.busy) };
       } catch (error2) {
         throw new ProtocolError(error2.message);
       }
     }
     case "runner-redact": {
-      const { messageId } = record3;
+      const { messageId } = record4;
       if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
         throw new ProtocolError("messageId must be a positive whole number");
       }
       return { id, type, sessionId, messageId };
     }
     case "runner-commands": {
-      const { commands } = record3;
+      const { commands } = record4;
       if (!Array.isArray(commands) || commands.length > MAX_WRAP_COMMANDS) {
         throw new ProtocolError(`commands must be a list of at most ${MAX_WRAP_COMMANDS}`);
       }
@@ -36612,21 +36676,21 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, commands: list2 };
     }
     case "runner-check": {
-      const { notify } = record3;
+      const { notify } = record4;
       if (notify !== void 0 && typeof notify !== "boolean") {
         throw new ProtocolError("notify must be a boolean");
       }
       return { id, type, sessionId, ...notify === true && { notify } };
     }
     case "runner-status": {
-      const status = record3.status;
+      const status = record4.status;
       if (typeof status !== "string" || !WRAP_STATUSES.includes(status)) {
         throw new ProtocolError(`status must be one of ${WRAP_STATUSES.join(", ")}`);
       }
       return { id, type, sessionId, status };
     }
     case "limits": {
-      const { limited, resetsAt } = record3;
+      const { limited, resetsAt } = record4;
       if (typeof limited !== "boolean") {
         throw new ProtocolError("limited must be a boolean");
       }
@@ -36634,18 +36698,18 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        windows: parseLimitWindows(record3.windows),
+        windows: parseLimitWindows(record4.windows),
         limited,
         ...resetsAt !== void 0 && { resetsAt: parseResetsAt(resetsAt) }
       };
     }
     case "session-send": {
-      const { text: text8, hold } = record3;
-      const replyTo = record3.replyTo;
+      const { text: text8, hold } = record4;
+      const replyTo = record4.replyTo;
       if (replyTo !== void 0 && (typeof replyTo !== "string" || !MULTICAST_ID.test(replyTo))) {
         throw new ProtocolError("replyTo must be a multicast id such as mc-0123456789ab");
       }
-      const to = record3.to === void 0 && replyTo !== void 0 ? void 0 : parseSendTarget(record3.to);
+      const to = record4.to === void 0 && replyTo !== void 0 ? void 0 : parseSendTarget(record4.to);
       if (typeof text8 !== "string" || text8.trim() === "" && replyTo === void 0) {
         throw new ProtocolError("text is required");
       }
@@ -36655,15 +36719,15 @@ function parseRequestKind(record3) {
       if (hold !== void 0 && typeof hold !== "boolean") {
         throw new ProtocolError("hold must be a boolean");
       }
-      const files = parseSessionFiles(record3.files);
-      const deadline2 = record3.deadline;
+      const files = parseSessionFiles(record4.files);
+      const deadline2 = record4.deadline;
       if (deadline2 !== void 0 && (typeof deadline2 !== "number" || !Number.isSafeInteger(deadline2) || deadline2 < MIN_SESSION_DEADLINE_MS || deadline2 > MAX_SESSION_DEADLINE_MS)) {
         throw new ProtocolError("deadline must be a duration from 1s to 24h, in milliseconds");
       }
       if (deadline2 !== void 0 && replyTo !== void 0) {
         throw new ProtocolError("an answer to a multicast takes no deadline");
       }
-      const concerns = parseSessionConcerns(record3.concerns);
+      const concerns = parseSessionConcerns(record4.concerns);
       return {
         id,
         type,
@@ -36678,18 +36742,18 @@ function parseRequestKind(record3) {
       };
     }
     case "hand-off": {
-      const handOff = record3.handOff;
+      const handOff = record4.handOff;
       if (typeof handOff !== "string" || !TRANSFER_ID.test(handOff)) {
         throw new ProtocolError("handOff must be a hand-off id");
       }
       return { id, type, sessionId, handOff };
     }
     case "hand-off-fetch": {
-      const handOff = record3.handOff;
+      const handOff = record4.handOff;
       if (typeof handOff !== "string" || !TRANSFER_ID.test(handOff)) {
         throw new ProtocolError("handOff must be a hand-off id");
       }
-      const { file, offset } = record3;
+      const { file, offset } = record4;
       if (typeof file !== "number" || !Number.isSafeInteger(file) || file < 0 || file >= MAX_SESSION_FILES) {
         throw new ProtocolError(`file must be a file's index, 0 to ${MAX_SESSION_FILES - 1}`);
       }
@@ -36699,7 +36763,7 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, handOff, file, offset };
     }
     case "spawn": {
-      const { runner } = record3;
+      const { runner } = record4;
       if (runner !== void 0 && (typeof runner !== "string" || runner.trim() === "" || runner.length > 128)) {
         throw new ProtocolError("runner must name a runner session: its name or identity");
       }
@@ -36709,14 +36773,14 @@ function parseRequestKind(record3) {
           type,
           sessionId,
           ...typeof runner === "string" && { runner: runner.trim() },
-          spec: parseSpawnSpec(record3.spec)
+          spec: parseSpawnSpec(record4.spec)
         };
       } catch (error2) {
         throw new ProtocolError(error2.message);
       }
     }
     case "spawn-answer": {
-      const { request, started, error: error2 } = record3;
+      const { request, started, error: error2 } = record4;
       if (typeof request !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(request)) {
         throw new ProtocolError("request must be the id of a spawn event");
       }
@@ -36736,7 +36800,7 @@ function parseRequestKind(record3) {
       }
     }
     case "part-call": {
-      const { extension, method, input, timeoutMs } = record3;
+      const { extension, method, input, timeoutMs } = record4;
       if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
         throw new ProtocolError("extension must be an extension's name");
       }
@@ -36760,7 +36824,7 @@ function parseRequestKind(record3) {
       };
     }
     case "part-call-answer": {
-      const { call, result, error: error2 } = record3;
+      const { call, result, error: error2 } = record4;
       if (typeof call !== "string" || !CALL_ID.test(call)) {
         throw new ProtocolError("call must be the id of a part-call event");
       }
@@ -36768,7 +36832,7 @@ function parseRequestKind(record3) {
         if (typeof error2 !== "string" || error2.length > MAX_CHANNEL_ERROR) {
           throw new ProtocolError(`error must be a text of up to ${MAX_CHANNEL_ERROR} characters`);
         }
-        return { id, type, sessionId, call, error: error2, code: channelCode(record3.code) };
+        return { id, type, sessionId, call, error: error2, code: channelCode(record4.code) };
       }
       if (!payloadFits(result)) {
         throw new ProtocolError("result must be JSON of up to 64 KB");
@@ -36776,7 +36840,7 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, call, result: result ?? null };
     }
     case "part-event": {
-      const { extension, event, data } = record3;
+      const { extension, event, data } = record4;
       if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
         throw new ProtocolError("extension must be an extension's name");
       }
@@ -36789,7 +36853,7 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, extension, event, data: data ?? null };
     }
     case "spawn-query-answer": {
-      const { request, answer: answer2, error: error2 } = record3;
+      const { request, answer: answer2, error: error2 } = record4;
       if (typeof request !== "string" || !SPAWN_QUERY_ID.test(request)) {
         throw new ProtocolError("request must be the id of a spawn-query event");
       }
@@ -36808,7 +36872,7 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, request, answer: answer2 };
     }
     case "handoff": {
-      const { from, to } = record3;
+      const { from, to } = record4;
       for (const [key, value] of [
         ["from", from],
         ["to", to]
@@ -36822,7 +36886,7 @@ function parseRequestKind(record3) {
     case "extensions":
       return { id, type, sessionId };
     case "extension-call": {
-      const { tool, input } = record3;
+      const { tool, input } = record4;
       if (typeof tool !== "string" || !/^[a-z][a-z0-9_]{0,95}$/.test(tool)) {
         throw new ProtocolError("tool must name an extension tool");
       }
@@ -36832,7 +36896,7 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, tool, input: input ?? {} };
     }
     case "extension-command": {
-      const { extension, line } = record3;
+      const { extension, line } = record4;
       if (typeof extension !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(extension)) {
         throw new ProtocolError("extension must name an extension");
       }
@@ -36842,18 +36906,18 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, extension, line: line ?? "" };
     }
     case "usage": {
-      const range = record3.range ?? "today";
+      const range = record4.range ?? "today";
       if (typeof range !== "string" || !USAGE_RANGES.includes(range)) {
         throw new ProtocolError(`range must be one of ${USAGE_RANGES.join(", ")}`);
       }
-      const by = record3.by ?? "model";
+      const by = record4.by ?? "model";
       if (typeof by !== "string" || !USAGE_BYS.includes(by)) {
         throw new ProtocolError(`by must be one of ${USAGE_BYS.join(", ")}`);
       }
       return { id, type, sessionId, range, by };
     }
     case "attach": {
-      const { ifUnattached, resume, takeover, wasFront, rolesSource } = record3;
+      const { ifUnattached, resume, takeover, wasFront, rolesSource } = record4;
       if (ifUnattached !== void 0 && typeof ifUnattached !== "boolean") {
         throw new ProtocolError("ifUnattached must be a boolean");
       }
@@ -36863,18 +36927,18 @@ function parseRequestKind(record3) {
       if (takeover !== void 0 && typeof takeover !== "boolean") {
         throw new ProtocolError("takeover must be a boolean");
       }
-      const roles2 = record3.roles === void 0 ? void 0 : parseRoleNames(record3.roles);
+      const roles2 = record4.roles === void 0 ? void 0 : parseRoleNames(record4.roles);
       if (rolesSource !== void 0 && rolesSource !== "command" && rolesSource !== "launch") {
         throw new ProtocolError("rolesSource must be command or launch");
       }
       if (wasFront !== void 0 && typeof wasFront !== "boolean") {
         throw new ProtocolError("wasFront must be a boolean");
       }
-      const leads = record3.leads === void 0 ? void 0 : parseRoleNames(record3.leads);
-      const identity = record3.identity === void 0 ? void 0 : parseIdentityClaim(record3.identity);
-      const model = record3.model === void 0 ? void 0 : parseModelName(record3.model);
-      const features = record3.features === void 0 ? void 0 : parseFeatures(record3.features);
-      const spawn3 = record3.spawn === void 0 ? void 0 : spawnIds([record3.spawn])[0];
+      const leads = record4.leads === void 0 ? void 0 : parseRoleNames(record4.leads);
+      const identity = record4.identity === void 0 ? void 0 : parseIdentityClaim(record4.identity);
+      const model = record4.model === void 0 ? void 0 : parseModelName(record4.model);
+      const features = record4.features === void 0 ? void 0 : parseFeatures(record4.features);
+      const spawn3 = record4.spawn === void 0 ? void 0 : spawnIds([record4.spawn])[0];
       return {
         id,
         type,
@@ -36893,22 +36957,22 @@ function parseRequestKind(record3) {
       };
     }
     case "session-model":
-      return { id, type, sessionId, model: parseModelName(record3.model) };
+      return { id, type, sessionId, model: parseModelName(record4.model) };
     case "queue": {
-      const action = record3.action;
+      const action = record4.action;
       if (action !== "hold" && action !== "release") {
         throw new ProtocolError("action must be hold or release");
       }
-      return { id, type, sessionId, action, messages: parseQueuedMessages(record3.messages) };
+      return { id, type, sessionId, action, messages: parseQueuedMessages(record4.messages) };
     }
     case "session-facts":
       try {
-        return { id, type, sessionId, facts: parsePeriodicFacts(record3.facts) };
+        return { id, type, sessionId, facts: parsePeriodicFacts(record4.facts) };
       } catch (error2) {
         throw new ProtocolError(error2.message);
       }
     case "rename": {
-      const name = record3.name;
+      const name = record4.name;
       if (typeof name !== "string") {
         throw new ProtocolError("name must be a string");
       }
@@ -36919,45 +36983,45 @@ function parseRequestKind(record3) {
       }
     }
     case "forget": {
-      const identity = record3.identity;
+      const identity = record4.identity;
       if (identity !== void 0 && !isUuid(identity)) {
         throw new ProtocolError("identity must be a session identity (a UUID)");
       }
       return { id, type, sessionId, ...identity !== void 0 && { identity } };
     }
     case "lead": {
-      const [role] = parseRoleNames([record3.role]);
+      const [role] = parseRoleNames([record4.role]);
       return { id, type, sessionId, role: role ?? "" };
     }
     case "handoff-refusal": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const messageId = optionalInteger2(record3, "messageId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const messageId = optionalInteger2(record4, "messageId");
       if (chatId3 === void 0 || messageId === void 0) {
         throw new ProtocolError("chatId and messageId are required");
       }
-      if (record3.failed !== void 0) {
-        if (record3.failed !== true || record3.text !== void 0) {
+      if (record4.failed !== void 0) {
+        if (record4.failed !== true || record4.text !== void 0) {
           throw new ProtocolError("failed must be true, and comes without text");
         }
         return { id, type, sessionId, chatId: chatId3, messageId, failed: true };
       }
-      const text8 = record3.text;
+      const text8 = record4.text;
       if (typeof text8 !== "string" || text8.trim() === "" || text8.length > 4096) {
         throw new ProtocolError("text must be the refusal (up to 4096 characters)");
       }
       return { id, type, sessionId, chatId: chatId3, messageId, text: text8.trim() };
     }
     case "handoff-message": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const messageId = optionalInteger2(record3, "messageId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const messageId = optionalInteger2(record4, "messageId");
       if (chatId3 === void 0 || messageId === void 0) {
         throw new ProtocolError("chatId and messageId are required");
       }
-      const role = record3.role;
+      const role = record4.role;
       if (typeof role !== "string" || !ROLE_NAME.test(role)) {
         throw new ProtocolError("role must be a role's name");
       }
-      const holder = record3.holder;
+      const holder = record4.holder;
       if (holder !== void 0 && (typeof holder !== "string" || holder.trim() === "" || holder.length > MAX_IDENTITY_NAME)) {
         throw new ProtocolError("holder must be a session's name");
       }
@@ -36972,13 +37036,13 @@ function parseRequestKind(record3) {
       };
     }
     case "roles": {
-      const roles2 = parseRoleNames(record3.roles);
+      const roles2 = parseRoleNames(record4.roles);
       return { id, type, sessionId, roles: roles2 };
     }
     case "detach":
     case "status":
     case "sessions": {
-      const role = record3.role;
+      const role = record4.role;
       if (role === void 0) {
         return { id, type, sessionId };
       }
@@ -36993,18 +37057,18 @@ function parseRequestKind(record3) {
     case "reload-config":
       return { id, type, sessionId };
     case "shutdown": {
-      const reason = record3.reason;
+      const reason = record4.reason;
       if (reason !== void 0 && (typeof reason !== "string" || reason.length > 200)) {
         throw new ProtocolError("reason must be a short string");
       }
       return { id, type, sessionId, ...reason !== void 0 && { reason } };
     }
     case "delegation": {
-      const mode = record3.mode;
+      const mode = record4.mode;
       if (typeof mode !== "string" || !DELEGATION_MODES.includes(mode)) {
         throw new ProtocolError(`mode must be one of ${DELEGATION_MODES.join(", ")}`);
       }
-      const model = record3.model;
+      const model = record4.model;
       if (model !== void 0 && (typeof model !== "string" || model.length > 128)) {
         throw new ProtocolError("model must be a short string");
       }
@@ -37017,15 +37081,15 @@ function parseRequestKind(record3) {
       };
     }
     case "tags": {
-      if (record3.overrides === void 0) {
+      if (record4.overrides === void 0) {
         return { id, type, sessionId };
       }
-      if (!Array.isArray(record3.overrides) || record3.overrides.length > MAX_TAG_OVERRIDES) {
+      if (!Array.isArray(record4.overrides) || record4.overrides.length > MAX_TAG_OVERRIDES) {
         throw new ProtocolError(`overrides must be a list of at most ${MAX_TAG_OVERRIDES}`);
       }
       const overrides = [];
       const seen = /* @__PURE__ */ new Set();
-      for (const entry of record3.overrides) {
+      for (const entry of record4.overrides) {
         const item = entry;
         const tag = typeof item?.tag === "string" ? normalizeTag(item.tag) : void 0;
         if (item === null || typeof item !== "object" || tag === void 0) {
@@ -37048,15 +37112,15 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, overrides };
     }
     case "topic-watches": {
-      if (record3.watches === void 0) {
+      if (record4.watches === void 0) {
         return { id, type, sessionId };
       }
-      if (!Array.isArray(record3.watches) || record3.watches.length > MAX_SESSION_TOPIC_WATCHES) {
+      if (!Array.isArray(record4.watches) || record4.watches.length > MAX_SESSION_TOPIC_WATCHES) {
         throw new ProtocolError(`watches must be a list of at most ${MAX_SESSION_TOPIC_WATCHES}`);
       }
       const watches = [];
       const seen = /* @__PURE__ */ new Set();
-      for (const entry of record3.watches) {
+      for (const entry of record4.watches) {
         const item = entry;
         if (item === null || typeof item !== "object" || Array.isArray(item)) {
           throw new ProtocolError("each watch must be an object with chat and topic");
@@ -37082,21 +37146,21 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, watches };
     }
     case "commands": {
-      if (typeof record3.commands !== "object" || record3.commands === null || Array.isArray(record3.commands)) {
+      if (typeof record4.commands !== "object" || record4.commands === null || Array.isArray(record4.commands)) {
         throw new ProtocolError("commands must be a map of command names");
       }
-      if (Object.keys(record3.commands).length > MAX_SESSION_COMMANDS) {
+      if (Object.keys(record4.commands).length > MAX_SESSION_COMMANDS) {
         throw new ProtocolError(`a session may add at most ${MAX_SESSION_COMMANDS} commands`);
       }
       try {
-        const commands = parseCommandEntries(record3.commands, "commands", { wire: true });
+        const commands = parseCommandEntries(record4.commands, "commands", { wire: true });
         return { id, type, sessionId, commands: Object.fromEntries(commands) };
       } catch (error2) {
         throw new ProtocolError(error2.message);
       }
     }
     case "settings": {
-      const settings = record3.settings;
+      const settings = record4.settings;
       if (typeof settings !== "object" || settings === null || Array.isArray(settings)) {
         throw new ProtocolError("settings must be an object");
       }
@@ -37106,12 +37170,12 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, settings };
     }
     case "info": {
-      const chatId3 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record4, "chatId");
       return { id, type, sessionId, ...chatId3 !== void 0 && { chatId: chatId3 } };
     }
     case "download": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const messageId = optionalInteger2(record3, "messageId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const messageId = optionalInteger2(record4, "messageId");
       if (messageId === void 0) {
         throw new ProtocolError("messageId is required");
       }
@@ -37121,16 +37185,16 @@ function parseRequestKind(record3) {
         sessionId,
         ...chatId3 !== void 0 && { chatId: chatId3 },
         messageId,
-        ...record3.contents === true ? { contents: true } : { dir: field(record3, "dir", SEND_MEDIA_LIMITS.path) }
+        ...record4.contents === true ? { contents: true } : { dir: field(record4, "dir", SEND_MEDIA_LIMITS.path) }
       };
     }
     case "transcribe": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const messageId = optionalInteger2(record3, "messageId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const messageId = optionalInteger2(record4, "messageId");
       if (messageId === void 0) {
         throw new ProtocolError("messageId is required");
       }
-      if (record3.retry !== void 0 && typeof record3.retry !== "boolean") {
+      if (record4.retry !== void 0 && typeof record4.retry !== "boolean") {
         throw new ProtocolError("retry must be true or false");
       }
       return {
@@ -37139,11 +37203,11 @@ function parseRequestKind(record3) {
         sessionId,
         ...chatId3 !== void 0 && { chatId: chatId3 },
         messageId,
-        ...record3.retry === true && { retry: true }
+        ...record4.retry === true && { retry: true }
       };
     }
     case "send-media": {
-      const files = record3.files;
+      const files = record4.files;
       if (!Array.isArray(files) || files.length < 1 || files.length > SEND_MEDIA_LIMITS.files) {
         throw new ProtocolError(`files must list 1 to ${SEND_MEDIA_LIMITS.files} files`);
       }
@@ -37167,14 +37231,14 @@ function parseRequestKind(record3) {
           ...kind !== void 0 && { kind }
         };
       });
-      const caption = record3.caption;
+      const caption = record4.caption;
       if (caption !== void 0 && (typeof caption !== "string" || caption.length > SEND_MEDIA_LIMITS.caption)) {
         throw new ProtocolError(
           `caption must be a text of up to ${SEND_MEDIA_LIMITS.caption} characters`
         );
       }
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const threadId = optionalInteger2(record3, "threadId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const threadId = optionalInteger2(record4, "threadId");
       return {
         id,
         type,
@@ -37183,16 +37247,16 @@ function parseRequestKind(record3) {
         ...typeof caption === "string" && caption !== "" && { caption },
         ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
-        ...record3.silent === true && { silent: true },
-        ...record3.spoiler === true && { spoiler: true },
-        ...formattingOption(record3).format !== void 0 && {
-          format: formattingOption(record3).format
+        ...record4.silent === true && { silent: true },
+        ...record4.spoiler === true && { spoiler: true },
+        ...formattingOption(record4).format !== void 0 && {
+          format: formattingOption(record4).format
         },
-        ...notifyReactions(record3) && { notifyReactions: true },
-        ...ephemeralTarget(record3),
-        ...buttonsOption(record3),
-        ...fanOutOption(record3),
-        ...replyChoiceOption(record3, false)
+        ...notifyReactions(record4) && { notifyReactions: true },
+        ...ephemeralTarget(record4),
+        ...buttonsOption(record4),
+        ...fanOutOption(record4),
+        ...replyChoiceOption(record4, false)
       };
     }
     case "poll-create":
@@ -37201,26 +37265,26 @@ function parseRequestKind(record3) {
           id,
           type,
           sessionId,
-          poll: parsePollSpec(record3.poll),
-          ...notifyReactions(record3) && { notifyReactions: true },
-          ...replyChoiceOption(record3, false)
+          poll: parsePollSpec(record4.poll),
+          ...notifyReactions(record4) && { notifyReactions: true },
+          ...replyChoiceOption(record4, false)
         };
       } catch (error2) {
         throw error2 instanceof PollSpecError ? new ProtocolError(error2.message) : error2;
       }
     case "react": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const messageId = optionalInteger2(record3, "messageId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const messageId = optionalInteger2(record4, "messageId");
       if (messageId === void 0) {
         throw new ProtocolError("messageId is required");
       }
-      const emoji = record3.emoji;
+      const emoji = record4.emoji;
       if (emoji !== void 0 && (typeof emoji !== "string" || !isReactionEmoji(emoji))) {
         throw new ProtocolError(
           `emoji must be one of Telegram's reactions: ${REACTION_EMOJI.join(" ")}`
         );
       }
-      const customEmojiId = record3.customEmojiId;
+      const customEmojiId = record4.customEmojiId;
       if (customEmojiId !== void 0 && (typeof customEmojiId !== "string" || !CUSTOM_EMOJI_ID.test(customEmojiId))) {
         throw new ProtocolError("customEmojiId must be a custom emoji id (digits)");
       }
@@ -37238,13 +37302,13 @@ function parseRequestKind(record3) {
       };
     }
     case "chat-action": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const threadId = optionalInteger2(record3, "threadId");
-      if (record3.stop !== void 0 && typeof record3.stop !== "boolean") {
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const threadId = optionalInteger2(record4, "threadId");
+      if (record4.stop !== void 0 && typeof record4.stop !== "boolean") {
         throw new ProtocolError("stop must be true or false");
       }
-      const stop = record3.stop === true;
-      const action = record3.action;
+      const stop = record4.stop === true;
+      const action = record4.action;
       if (action !== void 0 && !isChatAction(action)) {
         throw new ProtocolError(`action must be one of ${CHAT_ACTIONS.join(", ")}`);
       }
@@ -37254,7 +37318,7 @@ function parseRequestKind(record3) {
       if (stop && action !== void 0) {
         throw new ProtocolError("give an action or stop, not both");
       }
-      const durationMs = optionalInteger2(record3, "durationMs");
+      const durationMs = optionalInteger2(record4, "durationMs");
       if (durationMs !== void 0 && (durationMs < 1e3 || durationMs > CHAT_ACTION_MAX_MS)) {
         throw new ProtocolError(
           `durationMs must be between 1000 and ${CHAT_ACTION_MAX_MS} (${CHAT_ACTION_MAX_MS / 6e4} minutes)`
@@ -37273,8 +37337,8 @@ function parseRequestKind(record3) {
     }
     case "reactions-subscribe":
     case "reactions-unsubscribe": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const messageId = optionalInteger2(record3, "messageId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const messageId = optionalInteger2(record4, "messageId");
       return {
         id,
         type,
@@ -37285,11 +37349,11 @@ function parseRequestKind(record3) {
     }
     case "poll-close":
     case "poll-results":
-      return { id, type, sessionId, pollId: field(record3, "pollId", 64) };
+      return { id, type, sessionId, pollId: field(record4, "pollId", 64) };
     case "polls":
-      return { id, type, sessionId, ...record3.open === true && { open: true } };
+      return { id, type, sessionId, ...record4.open === true && { open: true } };
     case "session-history": {
-      const withSession = record3.with;
+      const withSession = record4.with;
       if (withSession !== void 0 && (typeof withSession !== "string" || withSession.trim() === "" || withSession.length > 200)) {
         throw new ProtocolError("with must be a session's name or identity");
       }
@@ -37297,22 +37361,22 @@ function parseRequestKind(record3) {
         id,
         type,
         sessionId,
-        range: parseHistoryRange(record3.range),
+        range: parseHistoryRange(record4.range),
         ...withSession !== void 0 && { with: withSession.trim() }
       };
     }
     case "history":
     case "history-count": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const threadId = optionalInteger2(record3, "threadId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const threadId = optionalInteger2(record4, "threadId");
       for (const flag3 of ["unread", "kept", "pinned", "peek"]) {
-        if (record3[flag3] !== void 0 && typeof record3[flag3] !== "boolean") {
+        if (record4[flag3] !== void 0 && typeof record4[flag3] !== "boolean") {
           throw new ProtocolError(`${flag3} must be true or false`);
         }
       }
       let tag;
-      if (record3.tag !== void 0) {
-        tag = typeof record3.tag === "string" ? normalizeTag(record3.tag) : void 0;
+      if (record4.tag !== void 0) {
+        tag = typeof record4.tag === "string" ? normalizeTag(record4.tag) : void 0;
         if (tag === void 0) {
           throw new ProtocolError("tag must be a hashtag (letters, digits and _)");
         }
@@ -37323,43 +37387,43 @@ function parseRequestKind(record3) {
         sessionId,
         ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
-        range: parseHistoryRange(record3.range),
-        ...record3.unread === true && { unread: true },
-        ...record3.kept === true && { kept: true },
-        ...record3.pinned === true && { pinned: true },
+        range: parseHistoryRange(record4.range),
+        ...record4.unread === true && { unread: true },
+        ...record4.kept === true && { kept: true },
+        ...record4.pinned === true && { pinned: true },
         ...tag !== void 0 && { tag },
-        ...record3.peek === true && { peek: true }
+        ...record4.peek === true && { peek: true }
       };
     }
     case "keep": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const threadId = optionalInteger2(record3, "threadId");
-      const ephemeralId = optionalInteger2(record3, "ephemeralId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const threadId = optionalInteger2(record4, "threadId");
+      const ephemeralId = optionalInteger2(record4, "ephemeralId");
       return {
         id,
         type,
         sessionId,
         ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
-        range: parseHistoryRange(record3.range),
+        range: parseHistoryRange(record4.range),
         ...ephemeralId !== void 0 && { ephemeralId },
-        until: parseKeepUntil(record3.until)
+        until: parseKeepUntil(record4.until)
       };
     }
     case "pins": {
-      const action = record3.action ?? "list";
+      const action = record4.action ?? "list";
       if (typeof action !== "string" || !PINS_ACTIONS.includes(action)) {
         throw new ProtocolError(`action must be one of ${PINS_ACTIONS.join(", ")}`);
       }
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const before = optionalInteger2(record3, "before");
-      const limit = optionalInteger2(record3, "limit");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const before = optionalInteger2(record4, "before");
+      const limit = optionalInteger2(record4, "limit");
       let messageIds;
-      if (record3.messageIds !== void 0) {
-        if (!Array.isArray(record3.messageIds) || record3.messageIds.length === 0 || record3.messageIds.length > 200 || !record3.messageIds.every((v) => Number.isSafeInteger(v) && v > 0)) {
+      if (record4.messageIds !== void 0) {
+        if (!Array.isArray(record4.messageIds) || record4.messageIds.length === 0 || record4.messageIds.length > 200 || !record4.messageIds.every((v) => Number.isSafeInteger(v) && v > 0)) {
           throw new ProtocolError("messageIds must be 1-200 positive message ids");
         }
-        messageIds = record3.messageIds;
+        messageIds = record4.messageIds;
       }
       if (limit !== void 0 && (limit < 1 || limit > 200)) {
         throw new ProtocolError("limit must be 1-200");
@@ -37385,26 +37449,53 @@ function parseRequestKind(record3) {
       };
     }
     case "topics": {
-      const chatId3 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record4, "chatId");
       return { id, type, sessionId, ...chatId3 !== void 0 && { chatId: chatId3 } };
     }
+    case "secretary": {
+      const action = record4.action;
+      if (action !== "connections" && action !== "chats" && action !== "history" && action !== "reply") {
+        throw new ProtocolError("action must be connections, chats, history or reply");
+      }
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const limit = optionalInteger2(record4, "limit");
+      if (limit !== void 0 && limit < 1) {
+        throw new ProtocolError("limit must be a positive integer");
+      }
+      if ((action === "history" || action === "reply") && chatId3 === void 0) {
+        throw new ProtocolError(`${action} needs chatId`);
+      }
+      const text8 = record4.text;
+      if (action === "reply" && (typeof text8 !== "string" || text8.trim() === "")) {
+        throw new ProtocolError("reply needs a text");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        action,
+        ...chatId3 !== void 0 && { chatId: chatId3 },
+        ...limit !== void 0 && { limit },
+        ...action === "reply" && { text: text8 }
+      };
+    }
     case "contacts": {
-      const kind = record3.kind ?? "all";
+      const kind = record4.kind ?? "all";
       if (kind !== "users" && kind !== "groups" && kind !== "all") {
         throw new ProtocolError("kind must be users, groups or all");
       }
-      const limit = optionalInteger2(record3, "limit") ?? DEFAULT_CONTACTS;
+      const limit = optionalInteger2(record4, "limit") ?? DEFAULT_CONTACTS;
       if (limit < 1) {
         throw new ProtocolError("limit must be a positive integer");
       }
       return { id, type, sessionId, kind, limit: Math.min(limit, MAX_CONTACTS) };
     }
     case "logs":
-      return { id, type, sessionId, query: parseLogsQuery(record3.query) };
+      return { id, type, sessionId, query: parseLogsQuery(record4.query) };
     case "send": {
-      const text8 = record3.fanOut !== void 0 && record3.text === "" ? "" : field(record3, "text", LIMITS.text);
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const threadId = optionalInteger2(record3, "threadId");
+      const text8 = record4.fanOut !== void 0 && record4.text === "" ? "" : field(record4, "text", LIMITS.text);
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const threadId = optionalInteger2(record4, "threadId");
       return {
         id,
         type,
@@ -37412,28 +37503,28 @@ function parseRequestKind(record3) {
         text: text8,
         ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
-        ...notifyReactions(record3) && { notifyReactions: true },
-        ...ephemeralTarget(record3),
-        ...buttonsOption(record3),
-        ...formattingOption(record3),
-        ...deliveryOption(record3),
-        ...viaOption(record3),
-        ...fanOutOption(record3),
-        ...replyChoiceOption(record3, true)
+        ...notifyReactions(record4) && { notifyReactions: true },
+        ...ephemeralTarget(record4),
+        ...buttonsOption(record4),
+        ...formattingOption(record4),
+        ...deliveryOption(record4),
+        ...viaOption(record4),
+        ...fanOutOption(record4),
+        ...replyChoiceOption(record4, true)
       };
     }
     case "forward": {
-      const fromChatId = optionalInteger2(record3, "fromChatId");
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const threadId = optionalInteger2(record3, "threadId");
-      const ids = record3.messageIds;
+      const fromChatId = optionalInteger2(record4, "fromChatId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const threadId = optionalInteger2(record4, "threadId");
+      const ids = record4.messageIds;
       if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_FORWARD || !ids.every((value) => Number.isSafeInteger(value) && value > 0)) {
         throw new ProtocolError(
           `messageIds must be a list of 1-${MAX_FORWARD} positive message ids`
         );
       }
       for (const name of ["copy", "protect"]) {
-        if (record3[name] !== void 0 && typeof record3[name] !== "boolean") {
+        if (record4[name] !== void 0 && typeof record4[name] !== "boolean") {
           throw new ProtocolError(`${name} must be true or false`);
         }
       }
@@ -37446,26 +37537,26 @@ function parseRequestKind(record3) {
         messageIds,
         ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
-        ...record3.copy === true && { copy: true },
-        ...record3.protect === true && { protect: true },
-        ...deliveryOption(record3)
+        ...record4.copy === true && { copy: true },
+        ...record4.protect === true && { protect: true },
+        ...deliveryOption(record4)
       };
     }
     case "draft": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const threadId = optionalInteger2(record3, "threadId");
-      const draftId = record3.draftId;
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const threadId = optionalInteger2(record4, "threadId");
+      const draftId = record4.draftId;
       if (typeof draftId !== "number" || !Number.isSafeInteger(draftId) || draftId <= 0 || draftId > MAX_DRAFT_ID) {
         throw new ProtocolError("draftId must be a positive 32-bit integer");
       }
-      if (typeof record3.text !== "string" || record3.text !== "" && record3.text.trim() === "") {
+      if (typeof record4.text !== "string" || record4.text !== "" && record4.text.trim() === "") {
         throw new ProtocolError("text must be a string, empty or with something in it");
       }
-      if (record3.text.length > MAX_DRAFT_TEXT) {
+      if (record4.text.length > MAX_DRAFT_TEXT) {
         throw new ProtocolError(`text must be at most ${MAX_DRAFT_TEXT} characters`);
       }
       for (const flag3 of ["markdown", "canStop"]) {
-        if (record3[flag3] !== void 0 && typeof record3[flag3] !== "boolean") {
+        if (record4[flag3] !== void 0 && typeof record4[flag3] !== "boolean") {
           throw new ProtocolError(`${flag3} must be true or false`);
         }
       }
@@ -37476,38 +37567,38 @@ function parseRequestKind(record3) {
         ...chatId3 !== void 0 && { chatId: chatId3 },
         ...threadId !== void 0 && { threadId },
         draftId,
-        text: record3.text,
-        ...record3.markdown === true && { markdown: true },
-        ...record3.canStop === true && { canStop: true }
+        text: record4.text,
+        ...record4.markdown === true && { markdown: true },
+        ...record4.canStop === true && { canStop: true }
       };
     }
     case "edit": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const ref = ownMessageRef(record3);
-      const text8 = record3.text === void 0 ? void 0 : field(record3, "text", LIMITS.text);
-      const caption = record3.caption;
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const ref = ownMessageRef(record4);
+      const text8 = record4.text === void 0 ? void 0 : field(record4, "text", LIMITS.text);
+      const caption = record4.caption;
       if (caption !== void 0 && (typeof caption !== "string" || caption.length > SEND_MEDIA_LIMITS.caption)) {
         throw new ProtocolError(
           `caption must be a text of up to ${SEND_MEDIA_LIMITS.caption} characters`
         );
       }
-      if (record3.removeButtons !== void 0 && typeof record3.removeButtons !== "boolean") {
+      if (record4.removeButtons !== void 0 && typeof record4.removeButtons !== "boolean") {
         throw new ProtocolError("removeButtons must be true or false");
       }
-      const buttons = buttonsOption(record3);
+      const buttons = buttonsOption(record4);
       if (buttons.once === true) {
         throw new ProtocolError("once is for sending; an edit replaces the buttons as they are");
       }
-      if (record3.removeButtons === true && buttons.buttons !== void 0) {
+      if (record4.removeButtons === true && buttons.buttons !== void 0) {
         throw new ProtocolError("give buttons or removeButtons, not both");
       }
       if (text8 !== void 0 && caption !== void 0) {
         throw new ProtocolError("a message has a text or a caption: edit one of them");
       }
-      if (text8 === void 0 && caption === void 0 && buttons.buttons === void 0 && record3.removeButtons !== true) {
+      if (text8 === void 0 && caption === void 0 && buttons.buttons === void 0 && record4.removeButtons !== true) {
         throw new ProtocolError("nothing to change: give text, caption, buttons or removeButtons");
       }
-      const { pin: _pin, ...formatting } = formattingOption(record3);
+      const { pin: _pin, ...formatting } = formattingOption(record4);
       return {
         id,
         type,
@@ -37516,15 +37607,15 @@ function parseRequestKind(record3) {
         ...ref,
         ...text8 !== void 0 && { text: text8 },
         ...typeof caption === "string" && { caption },
-        ...record3.removeButtons === true && { removeButtons: true },
+        ...record4.removeButtons === true && { removeButtons: true },
         ...buttons,
         ...formatting
       };
     }
     case "delete-own": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const ephemeralId = optionalInteger2(record3, "ephemeralId");
-      const ids = record3.messageIds;
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const ephemeralId = optionalInteger2(record4, "ephemeralId");
+      const ids = record4.messageIds;
       if (ids === void 0 === (ephemeralId === void 0)) {
         throw new ProtocolError("give messageIds or ephemeralId");
       }
@@ -37541,10 +37632,10 @@ function parseRequestKind(record3) {
       };
     }
     case "widget": {
-      const chatId3 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record4, "chatId");
       try {
-        const action = parseWidgetAction(record3.action);
-        const reply = replyChoiceOption(record3, false);
+        const action = parseWidgetAction(record4.action);
+        const reply = replyChoiceOption(record4, false);
         if (reply.reply !== void 0 && action.kind !== "create") {
           throw new ProtocolError("reply goes only with a widget's create");
         }
@@ -37557,10 +37648,10 @@ function parseRequestKind(record3) {
       }
     }
     case "owner-request":
-      return { id, type, sessionId, text: field(record3, "text", MAX_OWNER_REQUEST) };
+      return { id, type, sessionId, text: field(record4, "text", MAX_OWNER_REQUEST) };
     case "request-users": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const threadId = optionalInteger2(record3, "threadId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const threadId = optionalInteger2(record4, "threadId");
       if (chatId3 !== void 0 && chatId3 <= 0) {
         throw new ProtocolError("a request-users keyboard works in private chats only");
       }
@@ -37571,7 +37662,7 @@ function parseRequestKind(record3) {
           sessionId,
           ...chatId3 !== void 0 && { chatId: chatId3 },
           ...threadId !== void 0 && { threadId },
-          request: parseUsersRequestSpec(record3.request)
+          request: parseUsersRequestSpec(record4.request)
         };
       } catch (error2) {
         if (error2 instanceof UsersRequestError) {
@@ -37582,13 +37673,13 @@ function parseRequestKind(record3) {
     }
     case "one-shot-link":
       try {
-        return { id, type, sessionId, link: parseOneShotLinkSpec(record3.link) };
+        return { id, type, sessionId, link: parseOneShotLinkSpec(record4.link) };
       } catch (error2) {
         throw new ProtocolError(error2.message);
       }
     case "timer":
       try {
-        return { id, type, sessionId, action: parseTimerAction(record3.action) };
+        return { id, type, sessionId, action: parseTimerAction(record4.action) };
       } catch (error2) {
         if (error2 instanceof TimerError) {
           throw new ProtocolError(error2.message);
@@ -37596,10 +37687,10 @@ function parseRequestKind(record3) {
         throw error2;
       }
     case "sandbox-runner":
-      return { id, type, sessionId, action: parseSandboxRunnerAction(record3.action) };
+      return { id, type, sessionId, action: parseSandboxRunnerAction(record4.action) };
     case "permission": {
       try {
-        return { id, type, sessionId, action: parsePermissionAction(record3.action) };
+        return { id, type, sessionId, action: parsePermissionAction(record4.action) };
       } catch (error2) {
         if (error2 instanceof PermissionActionError) {
           throw new ProtocolError(error2.message);
@@ -37608,10 +37699,10 @@ function parseRequestKind(record3) {
       }
     }
     case "admin": {
-      const chatId3 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record4, "chatId");
       let action;
       try {
-        action = parseAdminAction(record3.action);
+        action = parseAdminAction(record4.action);
       } catch (error2) {
         if (error2 instanceof AdminActionError) {
           throw new ProtocolError(error2.message);
@@ -37621,7 +37712,7 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, ...chatId3 !== void 0 && { chatId: chatId3 }, action };
     }
     case "access": {
-      const { action, target, who: who2, scope: scope2 } = record3;
+      const { action, target, who: who2, scope: scope2 } = record4;
       const oneOf = /* @__PURE__ */ __name((name, value, options) => {
         if (typeof value !== "string" || !options.includes(value)) {
           throw new ProtocolError(`${name} must be one of ${options.join(", ")}`);
@@ -37654,9 +37745,9 @@ function parseRequestKind(record3) {
       };
     }
     case "bots":
-      return { id, type, sessionId, ...parseBotsAsk(record3) };
+      return { id, type, sessionId, ...parseBotsAsk(record4) };
     case "claim": {
-      const target = record3.target;
+      const target = record4.target;
       if (typeof target !== "string" || !(FAN_OUT_ID.test(target) || MULTICAST_ID.test(target))) {
         throw new ProtocolError(
           "target must be a fan-out id (fo-0123456789ab) or a multicast id (mc-0123456789ab)"
@@ -37665,11 +37756,11 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, target };
     }
     case "all-watch": {
-      const { action } = record3;
+      const { action } = record4;
       if (typeof action !== "string" || !ALL_WATCH_ACTIONS.includes(action)) {
         throw new ProtocolError(`action must be one of ${ALL_WATCH_ACTIONS.join(", ")}`);
       }
-      const chatId3 = optionalInteger2(record3, "chatId");
+      const chatId3 = optionalInteger2(record4, "chatId");
       if (action === "list") {
         if (chatId3 !== void 0) {
           throw new ProtocolError("list takes no chatId");
@@ -37682,7 +37773,7 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, action, chatId: chatId3 };
     }
     case "runtime-settings": {
-      const { action, expect } = record3;
+      const { action, expect } = record4;
       if (typeof action !== "string" || !SETTINGS_ACTIONS.includes(action)) {
         throw new ProtocolError(`action must be one of ${SETTINGS_ACTIONS.join(", ")}`);
       }
@@ -37698,7 +37789,7 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, action, expect };
     }
     case "inline": {
-      const { action, placeholder } = record3;
+      const { action, placeholder } = record4;
       if (typeof action !== "string" || !INLINE_ACTIONS.includes(action)) {
         throw new ProtocolError(`action must be one of ${INLINE_ACTIONS.join(", ")}`);
       }
@@ -37716,11 +37807,11 @@ function parseRequestKind(record3) {
       return { id, type, sessionId, action: "on", placeholder };
     }
     case "welcome-post": {
-      const welcomeId = optionalInteger2(record3, "welcomeId");
+      const welcomeId = optionalInteger2(record4, "welcomeId");
       if (welcomeId === void 0 || welcomeId <= 0) {
         throw new ProtocolError("welcomeId must be the id of a welcome request");
       }
-      const { text: text8, by, photo } = record3;
+      const { text: text8, by, photo } = record4;
       if (typeof text8 !== "string" || text8.trim() === "" || text8.length > LIMITS.text) {
         throw new ProtocolError("text must be a non-empty welcome text");
       }
@@ -37742,20 +37833,20 @@ function parseRequestKind(record3) {
     }
     case "apps": {
       try {
-        return { id, type, sessionId, action: parseAppsAction(record3.action) };
+        return { id, type, sessionId, action: parseAppsAction(record4.action) };
       } catch (error2) {
         throw new ProtocolError(error2.message);
       }
     }
     case "stickers": {
       try {
-        return { id, type, sessionId, action: parseStickersAction(record3.action) };
+        return { id, type, sessionId, action: parseStickersAction(record4.action) };
       } catch (error2) {
         throw new ProtocolError(error2.message);
       }
     }
     case "command-answer": {
-      const by = record3.by;
+      const by = record4.by;
       if (by !== void 0 && (typeof by !== "string" || !/^[a-z]{1,16}$/.test(by))) {
         throw new ProtocolError("by must be triage, delegate or agent");
       }
@@ -37764,7 +37855,7 @@ function parseRequestKind(record3) {
           id,
           type,
           sessionId,
-          answer: parseCommandAnswer(record3.answer),
+          answer: parseCommandAnswer(record4.answer),
           ...typeof by === "string" && { by }
         };
       } catch (error2) {
@@ -37772,7 +37863,7 @@ function parseRequestKind(record3) {
       }
     }
     case "role-pick-answer": {
-      const { request, holder, error: error2 } = record3;
+      const { request, holder, error: error2 } = record4;
       if (typeof request !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(request)) {
         throw new ProtocolError("request must be the id of a role-pick event");
       }
@@ -37800,7 +37891,7 @@ function parseRequestKind(record3) {
       };
     }
     case "inline-discover-answer": {
-      const { request, keyword, error: error2 } = record3;
+      const { request, keyword, error: error2 } = record4;
       if (typeof request !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(request)) {
         throw new ProtocolError("request must be the id of an inline-discover event");
       }
@@ -37825,11 +37916,11 @@ function parseRequestKind(record3) {
       };
     }
     case "guard-decide": {
-      const requestId = optionalInteger2(record3, "requestId");
+      const requestId = optionalInteger2(record4, "requestId");
       if (requestId === void 0 || requestId <= 0) {
         throw new ProtocolError("requestId must be the id of a guard request");
       }
-      const { decision, reason } = record3;
+      const { decision, reason } = record4;
       if (typeof decision !== "string" || !GUARD_DECISIONS.includes(decision)) {
         throw new ProtocolError(`decision must be one of ${GUARD_DECISIONS.join(", ")}`);
       }
@@ -37846,8 +37937,8 @@ function parseRequestKind(record3) {
       };
     }
     case "button-presses": {
-      const chatId3 = optionalInteger2(record3, "chatId");
-      const messageId = optionalInteger2(record3, "messageId");
+      const chatId3 = optionalInteger2(record4, "chatId");
+      const messageId = optionalInteger2(record4, "messageId");
       if (messageId === void 0 || messageId <= 0) {
         throw new ProtocolError("messageId must be the id of a message with buttons");
       }
@@ -37960,9 +38051,9 @@ function parseHistoryRange(value) {
   }
 }
 __name(parseHistoryRange, "parseHistoryRange");
-function ephemeralTarget(record3) {
-  const toUserId = optionalInteger2(record3, "toUserId");
-  const replyToEphemeral = optionalInteger2(record3, "replyToEphemeral");
+function ephemeralTarget(record4) {
+  const toUserId = optionalInteger2(record4, "toUserId");
+  const replyToEphemeral = optionalInteger2(record4, "replyToEphemeral");
   if (toUserId !== void 0 && toUserId <= 0) {
     throw new ProtocolError("toUserId must be a user id");
   }
@@ -37975,15 +38066,15 @@ function ephemeralTarget(record3) {
   };
 }
 __name(ephemeralTarget, "ephemeralTarget");
-function buttonsOption(record3) {
-  if (record3.once !== void 0 && typeof record3.once !== "boolean") {
+function buttonsOption(record4) {
+  if (record4.once !== void 0 && typeof record4.once !== "boolean") {
     throw new ProtocolError("once must be true or false");
   }
-  if (record3.buttons === void 0) {
-    if (record3.once === true) {
+  if (record4.buttons === void 0) {
+    if (record4.once === true) {
       throw new ProtocolError("once needs buttons");
     }
-    if (record3.who !== void 0) {
+    if (record4.who !== void 0) {
       throw new ProtocolError("who needs buttons");
     }
     return {};
@@ -37991,23 +38082,23 @@ function buttonsOption(record3) {
   let buttons;
   let who2;
   try {
-    buttons = parseButtons(record3.buttons);
-    who2 = record3.who === void 0 ? void 0 : parseButtonWho(record3.who);
+    buttons = parseButtons(record4.buttons);
+    who2 = record4.who === void 0 ? void 0 : parseButtonWho(record4.who);
   } catch (error2) {
     throw new ProtocolError(error2.message);
   }
   return {
     buttons,
-    ...record3.once === true && { once: true },
+    ...record4.once === true && { once: true },
     ...who2 !== void 0 && { who: who2 }
   };
 }
 __name(buttonsOption, "buttonsOption");
-function deliveryOption(record3) {
-  if (record3.silent !== void 0 && typeof record3.silent !== "boolean") {
+function deliveryOption(record4) {
+  if (record4.silent !== void 0 && typeof record4.silent !== "boolean") {
     throw new ProtocolError("silent must be true or false");
   }
-  return record3.silent === true ? { silent: true } : {};
+  return record4.silent === true ? { silent: true } : {};
 }
 __name(deliveryOption, "deliveryOption");
 var VIA_MAX = 80;
@@ -38019,12 +38110,12 @@ var MULTICAST_ID = /^mc-[0-9a-f]{12}$/;
 var MAX_MULTICAST_NAMES = 20;
 function parseSendTarget(value) {
   if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-    const record3 = value;
-    if (Array.isArray(record3.roles)) {
-      return parseSendTarget(`role:${record3.roles.map(String).join(",")}`);
+    const record4 = value;
+    if (Array.isArray(record4.roles)) {
+      return parseSendTarget(`role:${record4.roles.map(String).join(",")}`);
     }
-    if (Array.isArray(record3.sessions)) {
-      return parseSendTarget(record3.sessions);
+    if (Array.isArray(record4.sessions)) {
+      return parseSendTarget(record4.sessions);
     }
     throw new ProtocolError("to must name a session (its identity or its name), a role or a list");
   }
@@ -38064,9 +38155,9 @@ function parseSendTarget(value) {
   return { roles: roles2 };
 }
 __name(parseSendTarget, "parseSendTarget");
-function replyChoiceOption(record3, quoting) {
-  const reply = record3.reply;
-  const quote = record3.quote;
+function replyChoiceOption(record4, quoting) {
+  const reply = record4.reply;
+  const quote = record4.quote;
   if (reply === void 0) {
     if (quote !== void 0) {
       throw new ProtocolError("quote needs reply: the message it quotes");
@@ -38076,12 +38167,12 @@ function replyChoiceOption(record3, quoting) {
   if (reply !== "latest" && reply !== "none" && (typeof reply !== "number" || !Number.isSafeInteger(reply) || reply <= 0)) {
     throw new ProtocolError("reply must be a positive message id, latest or none");
   }
-  if (reply !== "none" && record3.toUserId !== void 0) {
+  if (reply !== "none" && record4.toUserId !== void 0) {
     throw new ProtocolError(
       "reply does not go with toUserId: an ephemeral answer replies with replyToEphemeral"
     );
   }
-  if (reply !== "none" && record3.fanOut !== void 0) {
+  if (reply !== "none" && record4.fanOut !== void 0) {
     throw new ProtocolError(
       "reply does not go with fanOut: an answer to a fan-out replies to the owner's @all"
     );
@@ -38099,8 +38190,8 @@ function replyChoiceOption(record3, quoting) {
   return { reply, ...typeof quote === "string" && { quote } };
 }
 __name(replyChoiceOption, "replyChoiceOption");
-function fanOutOption(record3) {
-  const fanOut = record3.fanOut;
+function fanOutOption(record4) {
+  const fanOut = record4.fanOut;
   if (fanOut === void 0) {
     return {};
   }
@@ -38110,8 +38201,8 @@ function fanOutOption(record3) {
   return { fanOut };
 }
 __name(fanOutOption, "fanOutOption");
-function viaOption(record3) {
-  const via = record3.via;
+function viaOption(record4) {
+  const via = record4.via;
   if (via === void 0) {
     return {};
   }
@@ -38121,30 +38212,30 @@ function viaOption(record3) {
   return { via };
 }
 __name(viaOption, "viaOption");
-function formattingOption(record3) {
-  const format = record3.format;
+function formattingOption(record4) {
+  const format = record4.format;
   if (format !== void 0 && !TEXT_FORMATS.includes(format)) {
     throw new ProtocolError(`format must be one of ${TEXT_FORMATS.join(", ")}`);
   }
-  if (record3.pin !== void 0 && typeof record3.pin !== "boolean") {
+  if (record4.pin !== void 0 && typeof record4.pin !== "boolean") {
     throw new ProtocolError("pin must be true or false");
   }
   let linkPreview;
   try {
-    linkPreview = parseLinkPreview(record3.linkPreview);
+    linkPreview = parseLinkPreview(record4.linkPreview);
   } catch (error2) {
     throw new ProtocolError(error2.message);
   }
   return {
     ...format !== void 0 && format !== "plain" && { format },
     ...linkPreview !== void 0 && { linkPreview },
-    ...record3.pin === true && { pin: true }
+    ...record4.pin === true && { pin: true }
   };
 }
 __name(formattingOption, "formattingOption");
-function ownMessageRef(record3) {
-  const messageId = optionalInteger2(record3, "messageId");
-  const ephemeralId = optionalInteger2(record3, "ephemeralId");
+function ownMessageRef(record4) {
+  const messageId = optionalInteger2(record4, "messageId");
+  const ephemeralId = optionalInteger2(record4, "ephemeralId");
   if (messageId === void 0 === (ephemeralId === void 0)) {
     throw new ProtocolError("give messageId, or ephemeralId for an ephemeral message");
   }
@@ -38157,8 +38248,8 @@ function ownMessageRef(record3) {
   return { ephemeralId };
 }
 __name(ownMessageRef, "ownMessageRef");
-function notifyReactions(record3) {
-  const value = record3.notifyReactions;
+function notifyReactions(record4) {
+  const value = record4.notifyReactions;
   if (value !== void 0 && typeof value !== "boolean") {
     throw new ProtocolError("notifyReactions must be true or false");
   }
@@ -38269,12 +38360,12 @@ function parseSandboxRunnerAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("action must be an object");
   }
-  const record3 = value;
-  const creator = optionalInteger2(record3, "creator");
+  const record4 = value;
+  const creator = optionalInteger2(record4, "creator");
   if (creator !== void 0 && creator <= 0) {
     throw new ProtocolError("creator must be a Telegram user id");
   }
-  switch (record3.kind) {
+  switch (record4.kind) {
     case "claim":
       return { kind: "claim", ...creator !== void 0 && { creator } };
     case "credentials":
@@ -38282,23 +38373,23 @@ function parseSandboxRunnerAction(value) {
     case "session":
       return {
         kind: "session",
-        session: field(record3, "session", LIMITS.sessionId),
+        session: field(record4, "session", LIMITS.sessionId),
         ...creator !== void 0 && { creator }
       };
     case "token": {
-      const repo = field(record3, "repo", 201);
+      const repo = field(record4, "repo", 201);
       if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) {
         throw new ProtocolError("repo must be a repository, owner/name");
       }
       return { kind: "token", repo, ...creator !== void 0 && { creator } };
     }
     case "report": {
-      const session = field(record3, "session", LIMITS.sessionId);
-      const model = record3.model === void 0 ? void 0 : parseModelName(record3.model);
-      if (record3.turn !== void 0 && record3.turn !== true) {
+      const session = field(record4, "session", LIMITS.sessionId);
+      const model = record4.model === void 0 ? void 0 : parseModelName(record4.model);
+      if (record4.turn !== void 0 && record4.turn !== true) {
         throw new ProtocolError("turn must be true when given");
       }
-      const restarts = optionalInteger2(record3, "restarts");
+      const restarts = optionalInteger2(record4, "restarts");
       if (restarts !== void 0 && restarts < 0) {
         throw new ProtocolError("restarts must be a count");
       }
@@ -38306,22 +38397,22 @@ function parseSandboxRunnerAction(value) {
         kind: "report",
         session,
         ...model !== void 0 && { model },
-        ...record3.turn === true && { turn: true },
+        ...record4.turn === true && { turn: true },
         ...restarts !== void 0 && { restarts }
       };
     }
     case "model-refused":
       return {
         kind: "model-refused",
-        session: field(record3, "session", LIMITS.sessionId),
-        model: parseModelName(record3.model)
+        session: field(record4, "session", LIMITS.sessionId),
+        model: parseModelName(record4.model)
       };
     case "permission":
       try {
         return {
           kind: "permission",
-          session: field(record3, "session", LIMITS.sessionId),
-          action: parsePermissionAction(record3.action)
+          session: field(record4, "session", LIMITS.sessionId),
+          action: parsePermissionAction(record4.action)
         };
       } catch (error2) {
         if (error2 instanceof PermissionActionError) {
@@ -38330,18 +38421,18 @@ function parseSandboxRunnerAction(value) {
         throw error2;
       }
     case "brief": {
-      if (record3.as !== "brief" && record3.as !== "flag" && record3.as !== "digest") {
+      if (record4.as !== "brief" && record4.as !== "flag" && record4.as !== "digest") {
         throw new ProtocolError("as must be brief, flag or digest");
       }
-      const text8 = record3.text;
-      const max = record3.as === "digest" ? MAX_SANDBOX_DIGEST : MAX_SANDBOX_BRIEF;
+      const text8 = record4.text;
+      const max = record4.as === "digest" ? MAX_SANDBOX_DIGEST : MAX_SANDBOX_BRIEF;
       if (typeof text8 !== "string" || text8.trim() === "" || text8.length > max) {
         throw new ProtocolError(`text must be 1 to ${max} characters`);
       }
       return {
         kind: "brief",
-        session: field(record3, "session", LIMITS.sessionId),
-        as: record3.as,
+        session: field(record4, "session", LIMITS.sessionId),
+        as: record4.as,
         text: text8
       };
     }
@@ -38353,8 +38444,8 @@ function parseSandboxRunnerAction(value) {
 }
 __name(parseSandboxRunnerAction, "parseSandboxRunnerAction");
 var MAX_OWNER_REQUEST = 2e3;
-function optionalInteger2(record3, name) {
-  const value = record3[name];
+function optionalInteger2(record4, name) {
+  const value = record4[name];
   if (value === void 0) {
     return void 0;
   }
@@ -38405,16 +38496,16 @@ function parseIdentityClaim(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("identity must be an object");
   }
-  const record3 = value;
+  const record4 = value;
   const claim = {};
-  if (record3.id !== void 0) {
-    if (!isUuid(record3.id)) {
+  if (record4.id !== void 0) {
+    if (!isUuid(record4.id)) {
       throw new ProtocolError("identity.id must be a session identity (a UUID)");
     }
-    claim.id = record3.id;
+    claim.id = record4.id;
   }
   for (const name of ["name", "project", "host", "user"]) {
-    const text8 = record3[name];
+    const text8 = record4[name];
     if (text8 === void 0) {
       continue;
     }
@@ -38424,9 +38515,9 @@ function parseIdentityClaim(value) {
     }
     claim[name] = text8;
   }
-  if (record3.facts !== void 0) {
+  if (record4.facts !== void 0) {
     try {
-      claim.facts = parseReportedFacts(record3.facts, "identity.facts");
+      claim.facts = parseReportedFacts(record4.facts, "identity.facts");
     } catch (error2) {
       throw new ProtocolError(error2.message);
     }
@@ -38434,8 +38525,8 @@ function parseIdentityClaim(value) {
   return claim;
 }
 __name(parseIdentityClaim, "parseIdentityClaim");
-function field(record3, name, maxLength) {
-  const value = record3[name];
+function field(record4, name, maxLength) {
+  const value = record4[name];
   if (typeof value !== "string" || value === "") {
     throw new ProtocolError(`${name} must be a non-empty string`);
   }
@@ -38638,6 +38729,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.contacts !== void 0 && { contacts: message.contacts },
         ...message.logs !== void 0 && { logs: message.logs },
         ...message.topics !== void 0 && { topics: message.topics },
+        ...message.secretary !== void 0 && { secretary: message.secretary },
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.usage !== void 0 && { usage: message.usage },
         ...message.extensions !== void 0 && { extensions: message.extensions },
@@ -38973,8 +39065,8 @@ function keyValues(attributes) {
   return Object.entries(attributes).filter((entry) => entry[1] !== void 0).map(([key, value]) => ({ key, value: anyValue(value) }));
 }
 __name(keyValues, "keyValues");
-function encodeLogLine(record3, resource, scope2) {
-  const nanos3 = `${BigInt(Math.round(record3.time)) * 1000000n}`;
+function encodeLogLine(record4, resource, scope2) {
+  const nanos3 = `${BigInt(Math.round(record4.time)) * 1000000n}`;
   return JSON.stringify({
     resourceLogs: [
       {
@@ -38989,11 +39081,11 @@ function encodeLogLine(record3, resource, scope2) {
               {
                 timeUnixNano: nanos3,
                 observedTimeUnixNano: nanos3,
-                severityNumber: SEVERITY[record3.level],
-                severityText: record3.level.toUpperCase(),
-                body: { stringValue: record3.body },
-                ...record3.event !== void 0 && { eventName: record3.event },
-                attributes: keyValues(record3.attributes)
+                severityNumber: SEVERITY[record4.level],
+                severityText: record4.level.toUpperCase(),
+                body: { stringValue: record4.body },
+                ...record4.event !== void 0 && { eventName: record4.event },
+                attributes: keyValues(record4.attributes)
               }
             ]
           }
@@ -39034,20 +39126,20 @@ function decodeLogLine(line) {
   } catch {
     return void 0;
   }
-  const record3 = parsed.resourceLogs?.[0]?.scopeLogs?.[0]?.logRecords?.[0];
-  if (record3 === void 0) {
+  const record4 = parsed.resourceLogs?.[0]?.scopeLogs?.[0]?.logRecords?.[0];
+  if (record4 === void 0) {
     return void 0;
   }
   const attributes = {};
-  for (const kv of record3.attributes ?? []) {
+  for (const kv of record4.attributes ?? []) {
     attributes[kv.key] = plainValue(kv.value);
   }
-  const nanos3 = String(record3.timeUnixNano ?? "0");
+  const nanos3 = String(record4.timeUnixNano ?? "0");
   return {
     time: Number(BigInt(nanos3) / 1000000n),
-    level: BY_SEVERITY.get(Number(record3.severityNumber)) ?? "info",
-    body: String(record3.body?.stringValue ?? ""),
-    ...typeof record3.eventName === "string" && { event: record3.eventName },
+    level: BY_SEVERITY.get(Number(record4.severityNumber)) ?? "info",
+    body: String(record4.body?.stringValue ?? ""),
+    ...typeof record4.eventName === "string" && { event: record4.eventName },
     attributes
   };
 }
@@ -39130,7 +39222,7 @@ var RotatingFile = class {
   }
 };
 function otlpFileSink(file, resource, scope2) {
-  return (record3) => file.append(encodeLogLine(record3, resource, scope2));
+  return (record4) => file.append(encodeLogLine(record4, resource, scope2));
 }
 __name(otlpFileSink, "otlpFileSink");
 function logFiles(file, keep) {
@@ -39225,7 +39317,7 @@ var Logger = class _Logger {
       ...this.#base,
       ...attributes
     };
-    const record3 = {
+    const record4 = {
       time: (this.#options.now ?? Date.now)(),
       level,
       body: this.redact(body),
@@ -39234,7 +39326,7 @@ var Logger = class _Logger {
     };
     for (const sink2 of this.#options.sinks) {
       try {
-        sink2(record3);
+        sink2(record4);
       } catch {
       }
     }
@@ -39269,13 +39361,13 @@ var Logger = class _Logger {
   }
 };
 function textSink(write2, prefix2, minimum = "warn") {
-  return (record3) => {
-    if (LEVELS.indexOf(record3.level) < LEVELS.indexOf(minimum)) {
+  return (record4) => {
+    if (LEVELS.indexOf(record4.level) < LEVELS.indexOf(minimum)) {
       return;
     }
-    const event = record3.event === void 0 ? "" : ` ${record3.event}`;
+    const event = record4.event === void 0 ? "" : ` ${record4.event}`;
     write2(
-      `${new Date(record3.time).toISOString()} ${prefix2} ${record3.level}${event}: ${record3.body}
+      `${new Date(record4.time).toISOString()} ${prefix2} ${record4.level}${event}: ${record4.body}
 `
     );
   };
@@ -39737,61 +39829,61 @@ var LogsQueryError = class extends Error {
   name = "LogsQueryError";
 };
 var DEFAULT_FIELDS = ["time", "level", "event", "component", "body"];
-function matches2(record3, query) {
-  if (query.since !== void 0 && record3.time < query.since) {
+function matches2(record4, query) {
+  if (query.since !== void 0 && record4.time < query.since) {
     return false;
   }
-  if (query.until !== void 0 && record3.time > query.until) {
+  if (query.until !== void 0 && record4.time > query.until) {
     return false;
   }
-  if (query.level !== void 0 && LEVELS.indexOf(record3.level) < LEVELS.indexOf(query.level)) {
+  if (query.level !== void 0 && LEVELS.indexOf(record4.level) < LEVELS.indexOf(query.level)) {
     return false;
   }
-  const component = record3.attributes.component;
+  const component = record4.attributes.component;
   if (query.components !== void 0 && query.components.length > 0) {
     if (typeof component !== "string" || !query.components.includes(component)) {
       return false;
     }
   }
   if (query.events !== void 0 && query.events.length > 0) {
-    if (record3.event === void 0 || !query.events.some((e) => record3.event?.startsWith(e))) {
+    if (record4.event === void 0 || !query.events.some((e) => record4.event?.startsWith(e))) {
       return false;
     }
   }
   for (const [key, attribute] of Object.entries(ID_ATTRIBUTES)) {
     const wanted = query.ids?.[key];
-    if (wanted !== void 0 && String(record3.attributes[attribute]) !== String(wanted)) {
+    if (wanted !== void 0 && String(record4.attributes[attribute]) !== String(wanted)) {
       return false;
     }
   }
   if (query.text !== void 0 && query.text !== "") {
-    if (!record3.body.toLowerCase().includes(query.text.toLowerCase())) {
+    if (!record4.body.toLowerCase().includes(query.text.toLowerCase())) {
       return false;
     }
   }
   return true;
 }
 __name(matches2, "matches");
-function project(record3, fields = DEFAULT_FIELDS) {
+function project(record4, fields = DEFAULT_FIELDS) {
   const out = {};
   for (const field2 of fields) {
     if (field2 === "time") {
-      out.time = new Date(record3.time).toISOString();
+      out.time = new Date(record4.time).toISOString();
     } else if (field2 === "level") {
-      out.level = record3.level;
+      out.level = record4.level;
     } else if (field2 === "event") {
-      if (record3.event !== void 0) {
-        out.event = record3.event;
+      if (record4.event !== void 0) {
+        out.event = record4.event;
       }
     } else if (field2 === "body") {
-      out.body = record3.body;
+      out.body = record4.body;
     } else if (field2 === "attributes") {
-      const { component: _, ...rest } = record3.attributes;
+      const { component: _, ...rest } = record4.attributes;
       if (Object.keys(rest).length > 0) {
         out.attributes = rest;
       }
-    } else if (record3.attributes[field2] !== void 0) {
-      out[field2] = record3.attributes[field2];
+    } else if (record4.attributes[field2] !== void 0) {
+      out[field2] = record4.attributes[field2];
     }
   }
   return out;
@@ -39807,9 +39899,9 @@ async function* readRecords(files) {
       if (line === "") {
         continue;
       }
-      const record3 = decodeLogLine(line);
-      if (record3 !== void 0) {
-        yield record3;
+      const record4 = decodeLogLine(line);
+      if (record4 !== void 0) {
+        yield record4;
       }
     }
   }
@@ -39844,18 +39936,18 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
       byEvent: {}
     };
     const events = {};
-    for await (const record3 of readRecords(files)) {
-      if (!matches2(record3, query)) {
+    for await (const record4 of readRecords(files)) {
+      if (!matches2(record4, query)) {
         continue;
       }
       summary.total++;
-      const time = new Date(record3.time).toISOString();
+      const time = new Date(record4.time).toISOString();
       summary.first ??= time;
       summary.last = time;
-      summary.byLevel[record3.level] = (summary.byLevel[record3.level] ?? 0) + 1;
-      const component = String(record3.attributes.component ?? "(none)");
+      summary.byLevel[record4.level] = (summary.byLevel[record4.level] ?? 0) + 1;
+      const component = String(record4.attributes.component ?? "(none)");
       summary.byComponent[component] = (summary.byComponent[component] ?? 0) + 1;
-      const event = record3.event ?? "(free text)";
+      const event = record4.event ?? "(free text)";
       events[event] = (events[event] ?? 0) + 1;
     }
     summary.byEvent = Object.fromEntries(
@@ -39881,10 +39973,10 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
     const stamp = new Date((options.now ?? Date.now)()).toISOString().replace(/[:.]/g, "-");
     const file = path8.join(query.toDir, `teleclaude-${options.bot}-logs-${stamp}.jsonl`);
     const lines = [];
-    for await (const record3 of readRecords(files)) {
-      if (matches2(record3, query)) {
+    for await (const record4 of readRecords(files)) {
+      if (matches2(record4, query)) {
         lines.push(
-          JSON.stringify(project(record3, query.fields ?? [...DEFAULT_FIELDS, "attributes"]))
+          JSON.stringify(project(record4, query.fields ?? [...DEFAULT_FIELDS, "attributes"]))
         );
       }
     }
@@ -39898,25 +39990,25 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
   const newest = (query.order ?? "newest") === "newest";
   let total = 0;
   const window2 = [];
-  for await (const record3 of readRecords(files)) {
-    if (!matches2(record3, query)) {
+  for await (const record4 of readRecords(files)) {
+    if (!matches2(record4, query)) {
       continue;
     }
     total++;
     if (newest) {
-      window2.push(record3);
+      window2.push(record4);
       if (window2.length > offset + limit) {
         window2.shift();
       }
     } else if (total > offset && window2.length < limit) {
-      window2.push(record3);
+      window2.push(record4);
     }
   }
   const ordered = newest ? window2.slice(0, Math.max(0, window2.length - offset)).reverse() : window2;
   const records = [];
   let bytes2 = 0;
-  for (const record3 of ordered) {
-    const projected = project(record3, fields);
+  for (const record4 of ordered) {
+    const projected = project(record4, fields);
     const size = Buffer.byteLength(JSON.stringify(projected));
     if (records.length > 0 && bytes2 + size > MAX_PAGE_BYTES) {
       break;
@@ -41059,8 +41151,8 @@ var AdminService = class {
   #timers = /* @__PURE__ */ new Map();
   constructor(deps) {
     this.#deps = deps;
-    for (const record3 of deps.admin.pendingActions()) {
-      deps.admin.finishAction(record3.id, "expired", "the switchboard restarted", this.#now());
+    for (const record4 of deps.admin.pendingActions()) {
+      deps.admin.finishAction(record4.id, "expired", "the switchboard restarted", this.#now());
     }
   }
   #now() {
@@ -41240,16 +41332,16 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
   }
   async #expire(id) {
     this.#timers.delete(id);
-    const record3 = this.#deps.admin.action(id);
-    if (record3 === void 0 || !this.#deps.admin.finishAction(id, "expired", void 0, this.#now())) {
+    const record4 = this.#deps.admin.action(id);
+    if (record4 === void 0 || !this.#deps.admin.finishAction(id, "expired", void 0, this.#now())) {
       return;
     }
-    await this.#closeConfirmation(record3.confirmChat, record3.confirmMessage);
+    await this.#closeConfirmation(record4.confirmChat, record4.confirmMessage);
     this.#deps.notify({
       type: "admin-result",
       actionId: id,
-      ...record3.chatId !== void 0 && { chatId: record3.chatId },
-      summary: record3.summary,
+      ...record4.chatId !== void 0 && { chatId: record4.chatId },
+      summary: record4.summary,
       outcome: "expired",
       detail: "the owner did not confirm in time"
     });
@@ -41286,9 +41378,9 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
       return true;
     }
     const id = Number(match[1]);
-    const record3 = this.#deps.admin.action(id);
+    const record4 = this.#deps.admin.action(id);
     const timer = this.#timers.get(id);
-    if (record3 === void 0 || !this.#deps.admin.claimPending(id)) {
+    if (record4 === void 0 || !this.#deps.admin.claimPending(id)) {
       await answer2("This request is no longer open.");
       return true;
     }
@@ -41296,12 +41388,12 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
       clearTimeout(timer);
       this.#timers.delete(id);
     }
-    await this.#closeConfirmation(record3.confirmChat, record3.confirmMessage);
+    await this.#closeConfirmation(record4.confirmChat, record4.confirmMessage);
     const base = {
       type: "admin-result",
       actionId: id,
-      ...record3.chatId !== void 0 && { chatId: record3.chatId },
-      summary: record3.summary
+      ...record4.chatId !== void 0 && { chatId: record4.chatId },
+      summary: record4.summary
     };
     if (match[2] === "n") {
       this.#deps.admin.finishAction(id, "cancelled", "cancelled by the owner", this.#now());
@@ -41311,7 +41403,7 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     }
     await answer2("Confirmed; doing it now.");
     try {
-      const result = await this.#execute(record3.chatId, record3.action);
+      const result = await this.#execute(record4.chatId, record4.action);
       this.#deps.admin.finishAction(id, "done", result.summary, this.#now());
       this.#deps.notify({ ...base, outcome: "done", detail: result.summary });
     } catch (error2) {
@@ -43807,7 +43899,7 @@ var AppsService = class {
     if (moved || existing !== void 0 && !live) {
       this.#deps.store.revoke(spec.id);
     }
-    const record3 = {
+    const record4 = {
       id: spec.id,
       kind: "scratch",
       mount,
@@ -43823,14 +43915,14 @@ var AppsService = class {
       updatedAt: now,
       ...live && existing.lastUsedAt !== void 0 && { lastUsedAt: existing.lastUsedAt }
     };
-    this.#save(record3);
+    this.#save(record4);
     if (live) {
       this.#dropLater(path12.join(appDir, String(existing.version)));
     }
     if (moved) {
       this.channels.closeApp(spec.id);
     } else {
-      this.#announceVersion(record3);
+      this.#announceVersion(record4);
     }
     if (command?.name !== existing?.command?.name || existing?.discardedAt !== void 0) {
       this.#deps.onCommandsChange();
@@ -43860,8 +43952,8 @@ var AppsService = class {
     }
     const first = !live || moved;
     return {
-      summary: `${first ? "Published" : "Updated"} ${spec.id} version ${version} at ${this.url(record3)}` + (first ? ". Send an entry link with app_link (the person opens it once; later versions need only a reload)." : `. Open pages get a version event (the SDK's reload: "auto" reloads them).`),
-      app: this.info(record3),
+      summary: `${first ? "Published" : "Updated"} ${spec.id} version ${version} at ${this.url(record4)}` + (first ? ". Send an entry link with app_link (the person opens it once; later versions need only a reload)." : `. Open pages get a version event (the SDK's reload: "auto" reloads them).`),
+      app: this.info(record4),
       ...selection.skipped.length > 0 && { skipped: selection.skipped },
       ...notes.length > 0 && { notes }
     };
@@ -44019,7 +44111,7 @@ var AppsService = class {
     if (current !== void 0 && current.mount !== config.mount) {
       this.#deps.store.revoke(config.id);
     }
-    const record3 = {
+    const record4 = {
       id: config.id,
       kind: "config",
       mount: config.mount,
@@ -44034,20 +44126,20 @@ var AppsService = class {
       updatedAt: now,
       ...current?.lastUsedAt !== void 0 && { lastUsedAt: current.lastUsedAt }
     };
-    this.#save(record3);
+    this.#save(record4);
     if (current !== void 0) {
       this.#dropLater(path12.join(appDir, String(current.version)));
       if (current.mount !== config.mount) {
         this.channels.closeApp(config.id);
       } else {
-        this.#announceVersion(record3);
+        this.#announceVersion(record4);
       }
     }
     this.#deps.events.info("apps.permanent_taken", "a permanent app's snapshot was taken", {
       app: config.id,
       version
     });
-    return `${config.id}: version ${version} at ${this.url(record3)}`;
+    return `${config.id}: version ${version} at ${this.url(record4)}`;
   }
   /** Removes version folders that aren't served and copies left half-way. */
   async #pruneFolders() {
@@ -46275,8 +46367,8 @@ function migrationOfMessage(message) {
 }
 __name(migrationOfMessage, "migrationOfMessage");
 function migratedTo(error2) {
-  const record3 = error2 ?? {};
-  return record3.error_code === 400 ? chatId2(record3.parameters?.migrate_to_chat_id) : void 0;
+  const record4 = error2 ?? {};
+  return record4.error_code === 400 ? chatId2(record4.parameters?.migrate_to_chat_id) : void 0;
 }
 __name(migratedTo, "migratedTo");
 var CHAT_COLUMNS = [
@@ -50742,6 +50834,153 @@ import { rename as rename3, rm as rm4 } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
+// src/switchboard/business-updates.ts
+var BUSINESS_UPDATE_TYPES = [
+  "business_connection",
+  "business_message",
+  "edited_business_message",
+  "deleted_business_messages"
+];
+var KINDS = [
+  "text",
+  "photo",
+  "video",
+  "voice",
+  "video_note",
+  "audio",
+  "document",
+  "animation",
+  "sticker",
+  "location",
+  "venue",
+  "contact",
+  "poll",
+  "dice",
+  "story",
+  "checklist",
+  "gift"
+];
+function isId(value) {
+  return typeof value === "number" && Number.isSafeInteger(value);
+}
+__name(isId, "isId");
+function str(value) {
+  return typeof value === "string" && value !== "" ? value : void 0;
+}
+__name(str, "str");
+function personName(raw) {
+  const name = [str(raw.first_name), str(raw.last_name)].filter(Boolean).join(" ");
+  return name === "" ? str(raw.title) : name;
+}
+__name(personName, "personName");
+function record3(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+}
+__name(record3, "record");
+function parseBusinessConnection(raw) {
+  const r = record3(raw);
+  const user = record3(r?.user);
+  if (r === void 0 || user === void 0) {
+    return void 0;
+  }
+  const id = str(r.id);
+  if (id === void 0 || !isId(user.id) || !isId(r.date) || typeof r.is_enabled !== "boolean") {
+    return void 0;
+  }
+  const rights = /* @__PURE__ */ new Set();
+  const granted = record3(r.rights);
+  for (const [key, value] of Object.entries(granted ?? {})) {
+    if (value === true && /^[a-z_]{1,64}$/.test(key)) {
+      rights.add(key);
+    }
+  }
+  if (r.can_reply === true) {
+    rights.add("can_reply");
+  }
+  const name = personName(user);
+  const username = str(user.username);
+  return {
+    id,
+    user: { id: user.id, ...name !== void 0 && { name }, ...username && { username } },
+    ...isId(r.user_chat_id) && { userChatId: r.user_chat_id },
+    date: r.date * 1e3,
+    enabled: r.is_enabled,
+    rights: [...rights].sort()
+  };
+}
+__name(parseBusinessConnection, "parseBusinessConnection");
+function parseBusinessMessage(raw) {
+  const r = record3(raw);
+  const chat = record3(r?.chat);
+  if (r === void 0 || chat === void 0) {
+    return void 0;
+  }
+  const connectionId = str(r.business_connection_id);
+  if (connectionId === void 0 || !isId(chat.id) || typeof chat.type !== "string" || !isId(r.message_id) || !isId(r.date)) {
+    return void 0;
+  }
+  const from = record3(r.from);
+  const fromName = from === void 0 ? void 0 : personName(from);
+  const fromUsername = str(from?.username);
+  const chatName = personName(chat);
+  const chatUsername = str(chat.username);
+  const sender = record3(r.sender_business_bot);
+  const text8 = str(r.text) ?? str(r.caption);
+  const kind = KINDS.find((key) => r[key] !== void 0) ?? "other";
+  return {
+    connectionId,
+    chat: {
+      id: chat.id,
+      type: chat.type,
+      ...chatName !== void 0 && { name: chatName },
+      ...chatUsername !== void 0 && { username: chatUsername }
+    },
+    messageId: r.message_id,
+    date: r.date * 1e3,
+    ...isId(r.edit_date) && { editDate: r.edit_date * 1e3 },
+    ...from !== void 0 && isId(from.id) && {
+      from: {
+        id: from.id,
+        bot: from.is_bot === true,
+        ...fromName !== void 0 && { name: fromName },
+        ...fromUsername !== void 0 && { username: fromUsername }
+      }
+    },
+    ...sender !== void 0 && isId(sender.id) && { senderBusinessBot: sender.id },
+    ...text8 !== void 0 && { text: text8 },
+    kind,
+    ...r.forward_origin !== void 0 && { forwarded: true }
+  };
+}
+__name(parseBusinessMessage, "parseBusinessMessage");
+function businessUpdateOf(update) {
+  if (update.business_connection !== void 0) {
+    const connection = parseBusinessConnection(update.business_connection);
+    return connection === void 0 ? "invalid" : { kind: "connection", connection };
+  }
+  for (const [key, edited] of [
+    ["business_message", false],
+    ["edited_business_message", true]
+  ]) {
+    if (update[key] !== void 0) {
+      const message = parseBusinessMessage(update[key]);
+      return message === void 0 ? "invalid" : { kind: "message", edited, message };
+    }
+  }
+  if (update.deleted_business_messages !== void 0) {
+    const r = record3(update.deleted_business_messages);
+    const chat = record3(r?.chat);
+    const connectionId = str(r?.business_connection_id);
+    const ids = Array.isArray(r?.message_ids) ? r.message_ids.filter(isId) : void 0;
+    if (connectionId === void 0 || chat === void 0 || !isId(chat.id) || ids === void 0) {
+      return "invalid";
+    }
+    return { kind: "deleted", connectionId, chatId: chat.id, messageIds: ids };
+  }
+  return void 0;
+}
+__name(businessUpdateOf, "businessUpdateOf");
+
 // src/switchboard/telemetry.ts
 import { monitorEventLoopDelay } from "node:perf_hooks";
 
@@ -52245,7 +52484,7 @@ var Telegram = class {
   get polling() {
     return this.#bot?.isRunning() ?? false;
   }
-  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised, onInline, onGenerationStopped, onEdited) {
+  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised, onInline, onGenerationStopped, onEdited, onBusiness) {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
@@ -52308,6 +52547,19 @@ var Telegram = class {
           return;
         }
         return next();
+      });
+    }
+    if (onBusiness !== void 0) {
+      bot.use((ctx, next) => {
+        const update = businessUpdateOf(ctx.update);
+        if (update === void 0) {
+          return next();
+        }
+        if (update === "invalid") {
+          this.#log("a business update could not be read; ignored");
+          return;
+        }
+        return onBusiness(update);
       });
     }
     if (onInline !== void 0) {
@@ -52434,7 +52686,9 @@ var Telegram = class {
         // Inline mode, only when configured (inline:), so a bot without it gets none.
         ...onInline === void 0 ? [] : ["inline_query", "chosen_inline_result"],
         // Edits, only when asked for (a code command's dialog takes edits of its answers).
-        ...onEdited === void 0 ? [] : ["edited_message"]
+        ...onEdited === void 0 ? [] : ["edited_message"],
+        // Secretary mode: business connections and the connected accounts' messages.
+        ...onBusiness === void 0 ? [] : BUSINESS_UPDATE_TYPES
       ]
     }).then(
       () => ({ kind: "stopped" }),
@@ -53629,30 +53883,30 @@ var NETWORK_CODES = /* @__PURE__ */ new Set([
   "UND_ERR_CONNECT_TIMEOUT"
 ]);
 function classifySendFailure(error2) {
-  const record3 = error2 ?? {};
-  const text8 = String(record3.description ?? record3.message ?? "");
-  if (record3.error_code === 403 && /blocked by the user/i.test(text8)) {
+  const record4 = error2 ?? {};
+  const text8 = String(record4.description ?? record4.message ?? "");
+  if (record4.error_code === 403 && /blocked by the user/i.test(text8)) {
     return { kind: "blocked" };
   }
-  if (record3.error_code === 400 && /(message to be replied|reply message) not found/i.test(text8)) {
+  if (record4.error_code === 400 && /(message to be replied|reply message) not found/i.test(text8)) {
     return { kind: "reply-gone" };
   }
-  if (record3.error_code === 429) {
-    const after = record3.parameters?.retry_after;
+  if (record4.error_code === 429) {
+    const after = record4.parameters?.retry_after;
     return typeof after === "number" && after > 0 ? { kind: "retry", afterMs: after * 1e3 } : { kind: "retry" };
   }
-  if (typeof record3.error_code === "number" && record3.error_code >= 500 && record3.error_code < 600) {
+  if (typeof record4.error_code === "number" && record4.error_code >= 500 && record4.error_code < 600) {
     return { kind: "retry" };
   }
-  if (record3.error_code === 418) {
+  if (record4.error_code === 418) {
     return { kind: "teapot" };
   }
-  if (record3.error_code !== void 0) {
+  if (record4.error_code !== void 0) {
     return { kind: "other" };
   }
-  const cause = record3.error ?? record3.cause;
-  const code4 = typeof record3.code === "string" ? record3.code : cause?.code;
-  if (record3.name === "HttpError" || typeof code4 === "string" && NETWORK_CODES.has(code4) || /fetch failed|network|socket hang up/i.test(text8)) {
+  const cause = record4.error ?? record4.cause;
+  const code4 = typeof record4.code === "string" ? record4.code : cause?.code;
+  if (record4.name === "HttpError" || typeof code4 === "string" && NETWORK_CODES.has(code4) || /fetch failed|network|socket hang up/i.test(text8)) {
     return { kind: "retry" };
   }
   return { kind: "other" };
@@ -56211,9 +56465,9 @@ var FanOuts = class {
   constructor(now = Date.now) {
     this.#now = now;
   }
-  add(record3) {
-    const full = { ...record3, at: this.#now() };
-    this.#records.set(record3.id, full);
+  add(record4) {
+    const full = { ...record4, at: this.#now() };
+    this.#records.set(record4.id, full);
     return full;
   }
   get(id) {
@@ -56391,23 +56645,23 @@ var GuardService = class {
     }
     const chatId3 = update.chat.id;
     const userId = update.new.user.id;
-    const record3 = this.#deps.store.get(chatId3, userId);
-    if (record3 === void 0 || record3.status !== "queued") {
+    const record4 = this.#deps.store.get(chatId3, userId);
+    if (record4 === void 0 || record4.status !== "queued") {
       return;
     }
     const by = update.from.id !== userId ? update.from : void 0;
     this.#deps.store.decided(chatId3, userId, {
       decision: "approve",
-      by: by?.id === this.#deps.ownerId ? "owner" : record3.decidedBy ?? "settings",
-      ...record3.reason !== void 0 && { reason: record3.reason },
+      by: by?.id === this.#deps.ownerId ? "owner" : record4.decidedBy ?? "settings",
+      ...record4.reason !== void 0 && { reason: record4.reason },
       at: this.#now(),
       status: "approved"
     });
-    if (record3.ownerMessageId !== void 0) {
+    if (record4.ownerMessageId !== void 0) {
       const who2 = by === void 0 ? "" : ` by ${personText(by)}`;
       await this.#edit(
-        record3.ownerMessageId,
-        `\u2705 Approved${who2}: ${applicantText(record3)} joined ${groupText(record3)}.`
+        record4.ownerMessageId,
+        `\u2705 Approved${who2}: ${applicantText(record4)} joined ${groupText(record4)}.`
       );
     }
   }
@@ -56427,12 +56681,12 @@ var GuardService = class {
     const chatId3 = Number(match[1]);
     const userId = Number(match[2]);
     const approve = match[3] === "a";
-    const record3 = this.#deps.store.get(chatId3, userId);
-    const messageId = record3?.ownerMessageId ?? press.message?.message_id;
-    if (record3 === void 0 || record3.status !== "queued") {
+    const record4 = this.#deps.store.get(chatId3, userId);
+    const messageId = record4?.ownerMessageId ?? press.message?.message_id;
+    if (record4 === void 0 || record4.status !== "queued") {
       await this.#deps.answerPress(press.id, "This request is no longer open.");
       if (messageId !== void 0 && messageId !== 0) {
-        await this.#edit(messageId, `This join request is closed${closedText(record3)}.`);
+        await this.#edit(messageId, `This join request is closed${closedText(record4)}.`);
       }
       return true;
     }
@@ -56447,9 +56701,9 @@ var GuardService = class {
       const gone = /HIDE_REQUESTER_MISSING|USER_ALREADY_PARTICIPANT|not found/i.test(message);
       this.#deps.store.decided(chatId3, userId, {
         decision: "queue",
-        by: record3.decidedBy ?? "settings",
-        ...record3.reason !== void 0 && { reason: record3.reason },
-        at: record3.decidedAt ?? this.#now(),
+        by: record4.decidedBy ?? "settings",
+        ...record4.reason !== void 0 && { reason: record4.reason },
+        at: record4.decidedAt ?? this.#now(),
         status: gone ? "closed" : "queued"
       });
       await this.#deps.answerPress(
@@ -56459,7 +56713,7 @@ var GuardService = class {
       if (gone && messageId !== void 0) {
         await this.#edit(
           messageId,
-          `This join request is closed: ${applicantText(record3)} withdrew it, or someone else decided it.`
+          `This join request is closed: ${applicantText(record4)} withdrew it, or someone else decided it.`
         );
       } else {
         this.#deps.events.warn("guard.press_failed", "deciding a queued join request failed", {
@@ -56487,7 +56741,7 @@ var GuardService = class {
     if (messageId !== void 0) {
       await this.#edit(
         messageId,
-        `${approve ? "\u2705 Approved" : "\u26D4 Declined"} by you: ${applicantText(record3)}, ${groupText(record3)}.`
+        `${approve ? "\u2705 Approved" : "\u26D4 Declined"} by you: ${applicantText(record4)}, ${groupText(record4)}.`
       );
     }
     return true;
@@ -56572,14 +56826,14 @@ var GuardService = class {
     if (notify === "off" || notify === "queued" && status !== "queued") {
       return;
     }
-    const record3 = this.#deps.store.get(chatId3, userId);
-    if (record3 === void 0 || userId === this.#deps.ownerId) {
+    const record4 = this.#deps.store.get(chatId3, userId);
+    if (record4 === void 0 || userId === this.#deps.ownerId) {
       return;
     }
     const buttons = status === "queued" && this.#allowed(chatId3);
     try {
       const id = await this.#deps.tellOwner(
-        ownerNotice(record3, verdict, update, failed, buttons),
+        ownerNotice(record4, verdict, update, failed, buttons),
         buttons ? keyboardFor(chatId3, userId) : void 0,
         status === "queued",
         status === "queued" && rules?.notifySound === true
@@ -56673,9 +56927,9 @@ var BY = {
   default: "by default",
   owner: "by you"
 };
-function ownerNotice(record3, verdict, update, failed, buttons) {
+function ownerNotice(record4, verdict, update, failed, buttons) {
   const lines = [
-    `${DECIDED[verdict.decision]} (${BY[verdict.by]}): ${applicantText(record3)} asked to join ${groupText(record3)}.`
+    `${DECIDED[verdict.decision]} (${BY[verdict.by]}): ${applicantText(record4)} asked to join ${groupText(record4)}.`
   ];
   if (update.link?.name !== void 0 || update.link?.creator !== void 0) {
     const made = update.link.creator !== void 0 ? ` made by ${personText(update.link.creator)}` : "";
@@ -56705,11 +56959,11 @@ function ownerNotice(record3, verdict, update, failed, buttons) {
   return lines.join("\n");
 }
 __name(ownerNotice, "ownerNotice");
-function closedText(record3) {
-  if (record3 === void 0) {
+function closedText(record4) {
+  if (record4 === void 0) {
     return "";
   }
-  switch (record3.status) {
+  switch (record4.status) {
     case "approved":
       return ": they were approved";
     case "declined":
@@ -56732,14 +56986,14 @@ function personText(p) {
   return name ?? `user ${p.id}`;
 }
 __name(personText, "personText");
-function applicantText(record3) {
-  const name = record3.name ?? (record3.username !== void 0 ? `@${record3.username}` : "someone");
-  const handle2 = record3.username !== void 0 && name !== `@${record3.username}` ? `@${record3.username}, ` : "";
-  return `${name} (${handle2}id ${record3.userId})`;
+function applicantText(record4) {
+  const name = record4.name ?? (record4.username !== void 0 ? `@${record4.username}` : "someone");
+  const handle2 = record4.username !== void 0 && name !== `@${record4.username}` ? `@${record4.username}, ` : "";
+  return `${name} (${handle2}id ${record4.userId})`;
 }
 __name(applicantText, "applicantText");
-function groupText(record3) {
-  return record3.chatTitle !== void 0 ? JSON.stringify(record3.chatTitle) : `chat ${record3.chatId}`;
+function groupText(record4) {
+  return record4.chatTitle !== void 0 ? JSON.stringify(record4.chatTitle) : `chat ${record4.chatId}`;
 }
 __name(groupText, "groupText");
 
@@ -57971,11 +58225,11 @@ function pending2(outcome) {
 }
 __name(pending2, "pending");
 function describeAccess2(bot, settings) {
-  const record3 = settings ?? {};
-  if (record3.is_access_restricted !== true) {
+  const record4 = settings ?? {};
+  if (record4.is_access_restricted !== true) {
     return `${bot} is open: anyone can use it`;
   }
-  const users = Object.values(record3).filter(Array.isArray).flat().map((user) => {
+  const users = Object.values(record4).filter(Array.isArray).flat().map((user) => {
     if (typeof user === "number") {
       return String(user);
     }
@@ -58296,7 +58550,8 @@ var NOTICE_POLICY = {
   budget: { quiet: false },
   "all-watch": { quiet: true },
   "handoff-unavailable": { quiet: false },
-  "chat-migrated": { quiet: false }
+  "chat-migrated": { quiet: false },
+  "secretary-connection": { quiet: true }
 };
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
@@ -58631,7 +58886,7 @@ var PermissionRelay = class {
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
-    this.#events = deps.events ?? new Logger({ level: "info", sinks: [(record3) => deps.log(record3.body)] });
+    this.#events = deps.events ?? new Logger({ level: "info", sinks: [(record4) => deps.log(record4.body)] });
   }
   /** Requests waiting for an answer, for metrics. */
   get pending() {
@@ -60034,6 +60289,551 @@ function readFileSyncUtf8(file) {
   return readFileSync6(file, "utf8");
 }
 __name(readFileSyncUtf8, "readFileSyncUtf8");
+
+// src/switchboard/secretary.ts
+var REFUSAL_INTERVAL_MS = 24 * 60 * 60 * 1e3;
+var MAX_TEXT2 = 4096;
+var SecretaryError = class extends Error {
+  static {
+    __name(this, "SecretaryError");
+  }
+  name = "SecretaryError";
+};
+var Secretary = class {
+  static {
+    __name(this, "Secretary");
+  }
+  #deps;
+  #now;
+  /** Connection ids getBusinessConnection could not read: asked again only when Telegram reports them. */
+  #unreadable = /* @__PURE__ */ new Set();
+  /** Edits of routed messages, by the bot's own edit rules (keyed by chat and message). */
+  #edits;
+  /** The latest edited version of each routed message whose edit waits for its debounce. */
+  #editEvents = /* @__PURE__ */ new Map();
+  /** The message whose edit is being handed to the relay (its debounce timer cleans up after it). */
+  #editKey;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    const setTimer = deps.setTimer ?? ((ms, run4) => {
+      const timer = setTimeout(run4, ms);
+      timer.unref?.();
+      return { cancel: /* @__PURE__ */ __name(() => clearTimeout(timer), "cancel") };
+    });
+    this.#edits = new EditRelay({
+      config: /* @__PURE__ */ __name(() => deps.deliverEdits?.(), "config"),
+      // The chat is on the allowlist: both sides' edits count.
+      allowed: /* @__PURE__ */ __name(() => true, "allowed"),
+      // The role's messages are never queued by the switchboard's marks.
+      queuedBy: /* @__PURE__ */ __name(() => void 0, "queuedBy"),
+      handedTo: /* @__PURE__ */ __name((chatId3, messageId) => this.#editEvents.has(`${chatId3}:${messageId}`) ? "role" : void 0, "handedTo"),
+      replaceQueued: /* @__PURE__ */ __name(async () => false, "replaceQueued"),
+      deliver: /* @__PURE__ */ __name(async (_role, edit, previous, model) => {
+        const key = `${edit.chatId}:${edit.messageId}`;
+        const event = this.#editEvents.get(key);
+        this.#editEvents.delete(key);
+        if (event === void 0) {
+          return false;
+        }
+        this.#deps.deliver({ ...event, previous, model });
+        this.#deps.log("secretary.edit_routed", "an edit goes to the secretary role", {
+          chat_id: edit.chatId,
+          message_id: edit.messageId
+        });
+        return true;
+      }, "deliver"),
+      now: this.#now,
+      setTimer: /* @__PURE__ */ __name((ms, run4) => {
+        const key = this.#editKey;
+        return setTimer(ms, () => {
+          run4();
+          if (key !== void 0) {
+            this.#editEvents.delete(key);
+          }
+        });
+      }, "setTimer"),
+      log: /* @__PURE__ */ __name((line) => this.#deps.log("secretary.edit", line, {}), "log")
+    });
+  }
+  async onUpdate(update) {
+    switch (update.kind) {
+      case "connection":
+        this.#unreadable.delete(update.connection.id);
+        await this.#connection(update.connection);
+        return;
+      case "message":
+        await this.#message(update.message, update.edited);
+        return;
+      case "deleted": {
+        const connection = await this.#ownerConnection(update.connectionId);
+        if (connection === void 0 || this.#deps.config() === void 0) {
+          return;
+        }
+        const changed = this.#deps.store.deleted(
+          update.connectionId,
+          update.chatId,
+          update.messageIds,
+          this.#now()
+        );
+        this.#deps.log("secretary.deleted", "messages of a business chat were deleted", {
+          chat_id: update.chatId,
+          count: changed
+        });
+        this.#deletionNotice(connection, update.chatId, update.messageIds);
+        return;
+      }
+    }
+  }
+  /** The connections the bot knows, most recent first. */
+  connections() {
+    return this.#deps.store.connections().map((connection) => this.#info(connection));
+  }
+  /** The owner's connection's chats, most recent first. */
+  chats() {
+    const connection = this.#current();
+    if (connection === void 0) {
+      return [];
+    }
+    return this.#deps.store.chats(connection.id).map((chat) => this.#summary(chat));
+  }
+  /** One chat's last messages, oldest first. */
+  history(chatId3, limit) {
+    const connection = this.#current();
+    if (connection === void 0) {
+      throw new SecretaryError("the owner's account has not connected this bot");
+    }
+    const chat = this.#deps.store.chats(connection.id).find((candidate) => candidate.chatId === chatId3);
+    return {
+      action: "history",
+      chat: chat === void 0 ? void 0 : this.#summary(chat),
+      messages: this.#deps.store.messages(connection.id, chatId3, limit)
+    };
+  }
+  /** Sends a text into an allowlisted chat on the owner's behalf; returns its message id. */
+  async reply(chatId3, text8) {
+    const config = this.#deps.config();
+    if (config === void 0) {
+      throw new SecretaryError("secretary mode is not configured for this bot (secretary:)");
+    }
+    if (text8.trim() === "") {
+      throw new SecretaryError("the text is empty");
+    }
+    if (text8.length > MAX_TEXT2) {
+      throw new SecretaryError(`the text is longer than Telegram's ${MAX_TEXT2} characters`);
+    }
+    const connection = this.#current();
+    if (connection === void 0) {
+      throw new SecretaryError("the owner's account has not connected this bot");
+    }
+    if (!connection.enabled) {
+      throw new SecretaryError("the owner's connection is paused or ended in Telegram");
+    }
+    if (!connection.rights.includes("can_reply")) {
+      throw new SecretaryError(
+        "the owner's connection does not let the bot reply (Telegram's rights)"
+      );
+    }
+    const chat = this.#deps.store.chats(connection.id).find((known2) => known2.chatId === chatId3);
+    const entry = secretaryChatOf(config, {
+      id: chatId3,
+      ...chat?.username !== void 0 && { username: chat.username }
+    });
+    if (entry === void 0) {
+      throw new SecretaryError("the chat is not on secretary.chats");
+    }
+    if (!entry.reply) {
+      throw new SecretaryError("the chat is on secretary.chats without reply: true");
+    }
+    const sent = await this.#deps.callApi("sendMessage", {
+      business_connection_id: connection.id,
+      chat_id: chatId3,
+      text: text8
+    });
+    const messageId = sent?.message_id;
+    if (typeof messageId !== "number") {
+      throw new SecretaryError("Telegram returned no message id");
+    }
+    this.#deps.store.record(
+      {
+        connectionId: connection.id,
+        chatId: chatId3,
+        messageId,
+        chatName: chat?.name,
+        chatUsername: chat?.username,
+        outgoing: true,
+        byBot: true,
+        from: { id: connection.userId },
+        kind: "text",
+        text: text8,
+        date: typeof sent?.date === "number" ? sent.date * 1e3 : this.#now()
+      },
+      this.#now()
+    );
+    this.#deps.log("secretary.replied", "the secretary answered on the owner's behalf", {
+      chat_id: chatId3,
+      message_id: messageId
+    });
+    return messageId;
+  }
+  /** With `secretary.deletions: notify`, deletions in an allowlisted chat reach the role. */
+  #deletionNotice(connection, chatId3, messageIds) {
+    const config = this.#deps.config();
+    if (config?.deletions !== "notify" || messageIds.length === 0) {
+      return;
+    }
+    const records = messageIds.map((id) => this.#deps.store.find(connection.id, chatId3, id)).filter((record4) => record4 !== void 0);
+    const known2 = this.#deps.store.chats(connection.id).find((chat) => chat.chatId === chatId3);
+    const entry = secretaryChatOf(config, {
+      id: chatId3,
+      ...known2?.username !== void 0 && { username: known2.username }
+    });
+    const first = records[0];
+    if (entry === void 0 || first === void 0) {
+      return;
+    }
+    this.#deps.deliver({
+      type: "business-message",
+      role: config.role,
+      chat: {
+        id: chatId3,
+        ...known2?.name !== void 0 && { name: known2.name },
+        ...known2?.username !== void 0 && { username: known2.username },
+        ...known2?.bot === true && { bot: true }
+      },
+      message: first,
+      deleted: records.map((record4) => record4.messageId),
+      canReply: false
+    });
+    this.#deps.log("secretary.deletion_routed", "deletions go to the secretary role", {
+      chat_id: chatId3,
+      count: records.length
+    });
+  }
+  /**
+   * Someone other than the owner connected the bot (or writes through their
+   * connection): a fixed, polite refusal in their chat with the bot, at most
+   * once a day each. No model reads anything of theirs.
+   */
+  async #refuse(connection) {
+    if (!connection.enabled || connection.userId === this.#deps.ownerId) {
+      return;
+    }
+    const last = this.#deps.store.refusedAt(connection.userId);
+    if (last !== void 0 && this.#now() - last < REFUSAL_INTERVAL_MS) {
+      return;
+    }
+    this.#deps.store.noteRefused(connection.userId, this.#now());
+    try {
+      await this.#deps.callApi("sendMessage", {
+        chat_id: connection.userChatId ?? connection.userId,
+        text: this.#deps.config()?.refusal ?? DEFAULT_SECRETARY_REFUSAL
+      });
+      this.#deps.log("secretary.refused", "told someone else the bot is not theirs", {
+        user_id: connection.userId
+      });
+    } catch (error2) {
+      this.#deps.log("secretary.refuse_failed", "refusing someone else's connection failed", {
+        user_id: connection.userId,
+        error: error2.message
+      });
+    }
+  }
+  async #connection(update) {
+    const stored = {
+      id: update.id,
+      userId: update.user.id,
+      ...update.user.name !== void 0 && { userName: update.user.name },
+      ...update.user.username !== void 0 && { username: update.user.username },
+      ...update.userChatId !== void 0 && { userChatId: update.userChatId },
+      enabled: update.enabled,
+      rights: update.rights,
+      date: update.date,
+      updatedAt: this.#now()
+    };
+    const before = this.#deps.store.putConnection(stored);
+    const owner = stored.userId === this.#deps.ownerId;
+    this.#deps.log("secretary.connection", "a business connection was reported", {
+      user_id: stored.userId,
+      owner,
+      enabled: stored.enabled,
+      can_reply: stored.rights.includes("can_reply"),
+      known: before !== void 0
+    });
+    if (!owner) {
+      await this.#refuse(stored);
+    }
+    const changed = before === void 0 || before.enabled !== stored.enabled || before.rights.join(",") !== stored.rights.join(",");
+    if (!changed) {
+      return;
+    }
+    try {
+      await this.#deps.tellOwner(this.#connectionNotice(stored, before), "connection");
+    } catch (error2) {
+      this.#deps.log("secretary.notice_failed", "telling the owner about a connection failed", {
+        error: error2.message
+      });
+    }
+  }
+  #connectionNotice(connection, before) {
+    const who2 = [
+      connection.userName,
+      connection.username === void 0 ? void 0 : `@${connection.username}`,
+      `id ${connection.userId}`
+    ].filter(Boolean).join(", ");
+    const owner = connection.userId === this.#deps.ownerId;
+    const what = !connection.enabled ? "ended or paused the connection of their account to this bot (Chat Automation)" : before === void 0 || !before.enabled ? "connected their account to this bot (Chat Automation)" : "changed what this bot may do in their account (Chat Automation)";
+    const lines = [`${owner ? "Your account" : `Someone else (${who2})`} ${what}.`];
+    if (connection.enabled) {
+      lines.push(
+        `Can reply: ${connection.rights.includes("can_reply") ? "yes" : "no"}; rights: ${connection.rights.length === 0 ? "none" : connection.rights.join(", ")}.`
+      );
+      if (!owner) {
+        lines.push(
+          "teleclaude handles only your own account's connection: this one is ignored, and they are told so politely (at most once a day)."
+        );
+      } else if (this.#deps.config() === void 0) {
+        lines.push(
+          "Secretary mode is not configured for this bot (secretary:), so nothing of the chats is recorded."
+        );
+      } else {
+        lines.push("Its chats are recorded; those on secretary.chats go to the secretary role.");
+      }
+    }
+    return lines.join("\n");
+  }
+  /** The owner's connection by id, looked up when not known yet; undefined for anyone else's. */
+  async #ownerConnection(id) {
+    let connection = this.#deps.store.connection(id);
+    if (connection === void 0 && !this.#unreadable.has(id)) {
+      try {
+        const raw = await this.#deps.callApi("getBusinessConnection", {
+          business_connection_id: id
+        });
+        const parsed = parseBusinessConnection(raw);
+        if (parsed === void 0) {
+          this.#unreadable.add(id);
+        } else {
+          await this.#connection(parsed);
+          connection = this.#deps.store.connection(id);
+        }
+      } catch (error2) {
+        this.#unreadable.add(id);
+        this.#deps.log("secretary.lookup_failed", "reading a business connection failed", {
+          error: error2.message
+        });
+      }
+    }
+    return connection !== void 0 && connection.userId === this.#deps.ownerId ? connection : void 0;
+  }
+  /** The owner's most recently reported connection. */
+  #current() {
+    return this.#deps.store.connections().find((c) => c.userId === this.#deps.ownerId);
+  }
+  async #message(message, edited) {
+    const ids = { chat_id: message.chat.id, message_id: message.messageId, edited };
+    if (message.chat.id === this.#deps.botId) {
+      this.#deps.log(
+        "secretary.own_chat",
+        "a business message in the chat with this bot itself; dropped",
+        ids
+      );
+      return;
+    }
+    const connection = await this.#ownerConnection(message.connectionId);
+    if (connection === void 0) {
+      this.#deps.log(
+        "secretary.not_owner",
+        "a business message of a connection not the owner's; dropped",
+        ids
+      );
+      const other = this.#deps.store.connection(message.connectionId);
+      if (other !== void 0) {
+        await this.#refuse(other);
+      }
+      return;
+    }
+    const config = this.#deps.config();
+    if (config === void 0) {
+      this.#deps.log(
+        "secretary.unconfigured",
+        "a business message; secretary: is not configured, not recorded",
+        ids
+      );
+      return;
+    }
+    const outgoing = message.from?.id === connection.userId || message.senderBusinessBot !== void 0;
+    const sentByThisBot = message.senderBusinessBot === this.#deps.botId;
+    const fromBot = !outgoing && message.from?.bot === true;
+    const before = this.#deps.store.record(
+      {
+        connectionId: connection.id,
+        chatId: message.chat.id,
+        messageId: message.messageId,
+        chatName: message.chat.name,
+        chatUsername: message.chat.username,
+        outgoing,
+        byBot: sentByThisBot,
+        from: message.from,
+        kind: message.kind,
+        text: message.text,
+        date: message.date
+      },
+      this.#now(),
+      edited ? message.editDate ?? this.#now() : void 0
+    );
+    if (edited) {
+      if (before?.routed === true && before.byBot !== true && !sentByThisBot) {
+        await this.#edit(connection, message, config, before.text, outgoing);
+      }
+      return;
+    }
+    if (sentByThisBot || before?.byBot === true) {
+      this.#deps.log(
+        "secretary.own_send",
+        "a message the bot sent on the owner's behalf; recorded",
+        ids
+      );
+      return;
+    }
+    const entry = secretaryChatOf(config, message.chat);
+    if (entry === void 0) {
+      return;
+    }
+    const botChat = fromBot || this.#deps.store.isBotChat(connection.id, message.chat.id);
+    if (botChat) {
+      if (outgoing) {
+        this.#deps.peerGuard.human(message.chat.id);
+      } else {
+        const { verdict, notify } = this.#deps.peerGuard.admit(message.chat.id);
+        if (verdict !== "deliver") {
+          this.#deps.log(
+            "secretary.peer_held",
+            `a loop guard held a bot's message back (${verdict})`,
+            ids
+          );
+          if (notify) {
+            await this.#guardNotice(verdict, message);
+          }
+          return;
+        }
+      }
+    }
+    const record4 = {
+      chatId: message.chat.id,
+      messageId: message.messageId,
+      direction: outgoing ? "outgoing" : "incoming",
+      ...message.from !== void 0 && {
+        from: {
+          id: message.from.id,
+          ...message.from.name !== void 0 && { name: message.from.name },
+          ...message.from.username !== void 0 && { username: message.from.username },
+          ...message.from.bot && { bot: true }
+        }
+      },
+      ...message.text !== void 0 && { text: message.text },
+      kind: message.kind,
+      date: message.date
+    };
+    this.#deps.deliver(this.#event(connection, message, config, entry.reply, botChat, record4));
+    this.#deps.store.markRouted(connection.id, message.chat.id, message.messageId);
+    this.#deps.log("secretary.routed", "a business message goes to the secretary role", ids);
+  }
+  #event(connection, message, config, reply, botChat, record4) {
+    return {
+      type: "business-message",
+      role: config.role,
+      chat: {
+        id: message.chat.id,
+        ...message.chat.name !== void 0 && { name: message.chat.name },
+        ...message.chat.username !== void 0 && { username: message.chat.username },
+        ...botChat && { bot: true }
+      },
+      message: record4,
+      canReply: reply && connection.enabled && connection.rights.includes("can_reply")
+    };
+  }
+  /** An edit of a message the role got: by the bot's edit rules (edits.ts). */
+  async #edit(connection, message, config, previous, outgoing) {
+    const entry = secretaryChatOf(config, message.chat);
+    if (entry === void 0) {
+      return;
+    }
+    const botChat = this.#deps.store.isBotChat(connection.id, message.chat.id);
+    const record4 = this.#deps.store.find(connection.id, message.chat.id, message.messageId);
+    if (record4 === void 0) {
+      return;
+    }
+    const key = `${message.chat.id}:${message.messageId}`;
+    this.#editEvents.set(key, {
+      ...this.#event(connection, message, config, entry.reply, botChat, record4),
+      edited: true
+    });
+    this.#editKey = key;
+    let outcome;
+    try {
+      outcome = await this.#edits.onEdit({
+        chatId: message.chat.id,
+        messageId: message.messageId,
+        sentAt: message.date,
+        fromId: message.from?.id ?? (outgoing ? connection.userId : 0),
+        forwarded: message.forwarded === true,
+        text: message.text ?? "",
+        previous
+      });
+    } finally {
+      this.#editKey = void 0;
+    }
+    if (outcome !== "debounced") {
+      this.#editEvents.delete(key);
+    }
+    this.#deps.log("secretary.edited", "a routed business message was edited", {
+      chat_id: message.chat.id,
+      message_id: message.messageId,
+      outcome
+    });
+  }
+  async #guardNotice(verdict, message) {
+    const chat = message.chat.username !== void 0 ? `your chat with @${message.chat.username}` : "a chat of your account";
+    try {
+      await this.#deps.tellOwner(peerGuardNotice(verdict, chat), "peer-guard");
+    } catch (error2) {
+      this.#deps.log("secretary.notice_failed", "telling the owner about a loop guard failed", {
+        error: error2.message
+      });
+    }
+  }
+  #info(connection) {
+    return {
+      id: connection.id,
+      userId: connection.userId,
+      ...connection.userName !== void 0 && { userName: connection.userName },
+      ...connection.username !== void 0 && { username: connection.username },
+      enabled: connection.enabled,
+      canReply: connection.rights.includes("can_reply"),
+      rights: connection.rights,
+      owner: connection.userId === this.#deps.ownerId,
+      date: connection.date,
+      updatedAt: connection.updatedAt
+    };
+  }
+  #summary(chat) {
+    const entry = secretaryChatOf(this.#deps.config(), {
+      id: chat.chatId,
+      ...chat.username !== void 0 && { username: chat.username }
+    });
+    return {
+      chatId: chat.chatId,
+      ...chat.name !== void 0 && { name: chat.name },
+      ...chat.username !== void 0 && { username: chat.username },
+      ...chat.bot && { bot: true },
+      allowed: entry !== void 0,
+      reply: entry?.reply === true,
+      messages: chat.messages,
+      last: chat.last
+    };
+  }
+};
 
 // src/switchboard/server.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
@@ -61503,13 +62303,13 @@ var HandOffs = class {
         await this.#own(copy, folder, 416);
         files.push({ name, size, path: copy });
       }
-      const record3 = {
+      const record4 = {
         createdAt: this.#now(),
         files: files.map(({ name, size }) => ({ name, size })),
         fetched: [],
         ...recipients > 1 && { recipients, fetchedBy: {} }
       };
-      await writeFile(path21.join(dir, RECORD), JSON.stringify(record3), { mode: 384 });
+      await writeFile(path21.join(dir, RECORD), JSON.stringify(record4), { mode: 384 });
       return { id, files };
     } catch (error2) {
       await rm8(dir, { recursive: true, force: true }).catch(() => void 0);
@@ -61518,10 +62318,10 @@ var HandOffs = class {
   }
   /** A hand-off's files, while it is kept. */
   async list(id) {
-    const { dir, record: record3 } = await this.#read(id);
+    const { dir, record: record4 } = await this.#read(id);
     return {
       id,
-      files: record3.files.map((file) => ({ ...file, path: path21.join(dir, file.name) }))
+      files: record4.files.map((file) => ({ ...file, path: path21.join(dir, file.name) }))
     };
   }
   /**
@@ -61530,8 +62330,8 @@ var HandOffs = class {
    * a hand-off with several: `by` names who fetches), the hand-off goes.
    */
   async fetch(id, index, offset, by = "") {
-    const { dir, record: record3 } = await this.#read(id);
-    const file = record3.files[index];
+    const { dir, record: record4 } = await this.#read(id);
+    const file = record4.files[index];
     if (file === void 0) {
       throw new Error(`the hand-off has no file ${index}`);
     }
@@ -61577,36 +62377,36 @@ var HandOffs = class {
     } catch {
       return;
     }
-    const { dir, record: record3 } = read;
-    const recipients = record3.recipients ?? 1;
+    const { dir, record: record4 } = read;
+    const recipients = record4.recipients ?? 1;
     let changed = false;
     if (recipients <= 1) {
       for (const index of indexes) {
-        if (!record3.fetched.includes(index)) {
-          record3.fetched.push(index);
+        if (!record4.fetched.includes(index)) {
+          record4.fetched.push(index);
           changed = true;
         }
       }
     } else {
-      const fetchedBy = record3.fetchedBy ?? {};
+      const fetchedBy = record4.fetchedBy ?? {};
       const mine = fetchedBy[by] ?? [];
       const added = indexes.filter((index) => !mine.includes(index));
       if (added.length > 0) {
         fetchedBy[by] = [...mine, ...added];
-        record3.fetchedBy = fetchedBy;
+        record4.fetchedBy = fetchedBy;
         changed = true;
       }
     }
     if (!changed) {
       return;
     }
-    const done = recipients <= 1 ? record3.fetched.length >= record3.files.length : Object.values(record3.fetchedBy ?? {}).filter(
-      (fetched) => fetched.length >= record3.files.length
+    const done = recipients <= 1 ? record4.fetched.length >= record4.files.length : Object.values(record4.fetchedBy ?? {}).filter(
+      (fetched) => fetched.length >= record4.files.length
     ).length >= recipients;
     if (done) {
       await rm8(dir, { recursive: true, force: true });
     } else {
-      await writeFile(path21.join(dir, RECORD), JSON.stringify(record3), { mode: 384 });
+      await writeFile(path21.join(dir, RECORD), JSON.stringify(record4), { mode: 384 });
     }
   }
   /**
@@ -61646,7 +62446,7 @@ var HandOffs = class {
       }
       const dir = path21.join(folder.dir, entry);
       const createdAt = await readRecord(dir).then(
-        (record3) => record3.createdAt,
+        (record4) => record4.createdAt,
         // No record (a hand-off cut short): by the folder's own age.
         async () => (await lstat7(dir).catch(() => void 0))?.mtimeMs ?? 0
       );
@@ -61662,11 +62462,11 @@ var HandOffs = class {
       throw new Error("no such hand-off");
     }
     const dir = path21.join(this.#locate().dir, id);
-    const record3 = await readRecord(dir).catch(() => void 0);
-    if (record3 === void 0 || this.#now() - record3.createdAt >= HAND_OFF_TTL_MS) {
+    const record4 = await readRecord(dir).catch(() => void 0);
+    if (record4 === void 0 || this.#now() - record4.createdAt >= HAND_OFF_TTL_MS) {
       throw new Error("no such hand-off: it was fetched already, or it expired");
     }
-    return { dir, record: record3 };
+    return { dir, record: record4 };
   }
   /**
    * The hand-off folder, made when missing. One that is there must be a real
@@ -61763,9 +62563,9 @@ var Multicasts = class {
   constructor(now = Date.now) {
     this.#now = now;
   }
-  add(record3) {
-    const full = { ...record3, at: this.#now() };
-    this.#records.set(record3.id, full);
+  add(record4) {
+    const full = { ...record4, at: this.#now() };
+    this.#records.set(record4.id, full);
     while (this.#records.size > MAX_MULTICASTS) {
       const oldest = this.#records.keys().next().value;
       if (oldest === void 0) {
@@ -61776,15 +62576,15 @@ var Multicasts = class {
     return full;
   }
   get(id) {
-    const record3 = this.#records.get(id);
-    if (record3 === void 0) {
+    const record4 = this.#records.get(id);
+    if (record4 === void 0) {
       return void 0;
     }
-    if (this.#now() - record3.at >= MULTICAST_TTL_MS) {
+    if (this.#now() - record4.at >= MULTICAST_TTL_MS) {
       this.#records.delete(id);
       return void 0;
     }
-    return record3;
+    return record4;
   }
 };
 
@@ -62277,6 +63077,8 @@ var RULES = {
   access: refuse2(`access ${OWNER_ONLY}`),
   bots: refuse2(`bots ${OWNER_ONLY}`),
   logs: refuse2(`logs ${OWNER_ONLY}`),
+  // The owner's personal chats (secretary mode): the switchboard checks the role.
+  secretary: allow2,
   "guard-decide": refuse2(`guard-decide ${OWNER_ONLY}`),
   "welcome-post": refuse2(`welcome-post ${OWNER_ONLY}`),
   inline: refuse2(`inline ${OWNER_ONLY}`),
@@ -62520,12 +63322,12 @@ function accessWithin(asked, allowed) {
   if (typeof asked !== "object" || asked === null || Array.isArray(asked)) {
     return false;
   }
-  const record3 = asked;
-  if (record3.dm === true || record3.group === true) {
+  const record4 = asked;
+  if (record4.dm === true || record4.group === true) {
     return false;
   }
   const ids = /* @__PURE__ */ __name((key) => {
-    const value = record3[key];
+    const value = record4[key];
     if (value === void 0) {
       return [];
     }
@@ -62533,7 +63335,7 @@ function accessWithin(asked, allowed) {
   }, "ids");
   const users = ids("users");
   const chats = ids("chats");
-  const known2 = Object.keys(record3).every((key) => ["users", "chats", "dm", "group"].includes(key));
+  const known2 = Object.keys(record4).every((key) => ["users", "chats", "dm", "group"].includes(key));
   return known2 && users !== void 0 && chats !== void 0 && users.every((user) => allowed.users.includes(user)) && chats.every((chat) => allowed.chats.includes(chat));
 }
 __name(accessWithin, "accessWithin");
@@ -62706,9 +63508,9 @@ function widgetTargetSetting(settings, type) {
       const session = entry?.session;
       return typeof session === "string" && session !== "" ? session : void 0;
     }, "sessionOf");
-    const record3 = handlers;
-    const own = type === "*" ? void 0 : sessionOf(record3[type]);
-    const fallback = sessionOf(record3["*"]);
+    const record4 = handlers;
+    const own = type === "*" ? void 0 : sessionOf(record4[type]);
+    const fallback = sessionOf(record4["*"]);
     return {
       ...own !== void 0 && { type: own },
       ...fallback !== void 0 && { default: fallback }
@@ -64791,8 +65593,8 @@ var SwitchboardServer = class {
   /** A session answered in a chat: what it got there as the front desk is answered. */
   #answeredIn(sessionId, chatId3) {
     const handoffable = this.#handoffable.get(sessionId);
-    for (const [key, record3] of handoffable ?? []) {
-      if (record3.message.chat.id === chatId3) {
+    for (const [key, record4] of handoffable ?? []) {
+      if (record4.message.chat.id === chatId3) {
         handoffable?.delete(key);
       }
     }
@@ -65623,7 +66425,8 @@ var SwitchboardServer = class {
   #roleTarget(role, fanOut, chosen) {
     const all = this.#attachments.attachedAll();
     const [lone] = all;
-    if (all.length === 1 && lone !== void 0 && !this.#roleMatters(lone) && this.#sandboxOf(lone.sessionId) === void 0) {
+    if (all.length === 1 && lone !== void 0 && !this.#roleMatters(lone) && this.#sandboxOf(lone.sessionId) === void 0 && // The owner's own chats go to a secretary role holder only, lone or not.
+    (role !== this.#options.secretary?.role() || this.#heldBy(lone.sessionId).includes(role))) {
       return this.#heldBy(lone.sessionId).includes(role) ? { ...this.#sessionTarget(lone), role } : this.#sessionTarget(lone);
     }
     if (role === FRONT_DESK_ROLE) {
@@ -65632,7 +66435,7 @@ var SwitchboardServer = class {
     }
     const holders = this.#roleHolders(role);
     if (holders.length === 0) {
-      const standIn = this.#roleEverHeld(role) || this.#roleOfflineRule(role) !== "hold" ? void 0 : this.#roleStandIn(role);
+      const standIn = this.#roleEverHeld(role) || this.#roleOfflineRule(role) !== "hold" || role === this.#options.secretary?.role() ? void 0 : this.#roleStandIn(role);
       return standIn === void 0 ? { name: role, role } : { ...this.#sessionTarget(standIn), role };
     }
     this.#roleStandIns.delete(role);
@@ -67025,8 +67828,8 @@ var SwitchboardServer = class {
     }
     const kept = this.#handoffable.get(sessionId);
     const key = createdKey(chatId3, messageId);
-    const record3 = kept?.get(key);
-    if (record3 === void 0 || Date.now() - record3.at > HANDOFF_WINDOW_MS) {
+    const record4 = kept?.get(key);
+    if (record4 === void 0 || Date.now() - record4.at > HANDOFF_WINDOW_MS) {
       kept?.delete(key);
       return `message ${messageId} in chat ${chatId3} was not routed to this session, or it was answered already`;
     }
@@ -67034,7 +67837,7 @@ var SwitchboardServer = class {
     if (this.#heldBy(sessionId).includes(role)) {
       return `${from} holds ${role} itself`;
     }
-    const { role: _role, meantFor: _meantFor, ...message } = record3.message;
+    const { role: _role, meantFor: _meantFor, ...message } = record4.message;
     const taken = /* @__PURE__ */ __name(() => {
       kept?.delete(key);
       const queue = this.#roleQueue.get(sessionId);
@@ -67464,6 +68267,18 @@ var SwitchboardServer = class {
       }
       this.#runnerDrafts.delete(oldest);
     }
+  }
+  /**
+   * A message of the owner's own chats (secretary mode) goes only to a session
+   * holding the secretary role: with none attached it is kept for the role,
+   * never handed to the front desk or a lone session without the role.
+   */
+  deliverSecretary(event) {
+    if (this.#roleHolders(event.role).length === 0) {
+      this.#hold(roleHeldKey(event.role), { heldEvent: { ...event, asRole: event.role } });
+      return;
+    }
+    this.notifyAttached(event);
   }
   /**
    * Hands an event to a session. Polling and health changes go to every
@@ -70877,6 +71692,9 @@ var SwitchboardServer = class {
         }
         return;
       }
+      case "secretary":
+        await this.#secretaryRequest(connection, id, sessionId, request);
+        return;
       case "contacts": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(
@@ -73539,15 +74357,15 @@ var SwitchboardServer = class {
    */
   async #multicastAnswer(connection, request, replyTo, fail) {
     const { id, sessionId } = request;
-    const record3 = this.#multicasts.get(replyTo);
-    if (record3 === void 0) {
+    const record4 = this.#multicasts.get(replyTo);
+    if (record4 === void 0) {
       fail(
         `no multicast ${replyTo} is known (they are kept for a week, and a switchboard restart forgets them); send to its sender by name`
       );
       return;
     }
     const self = this.#identities.get(sessionId)?.id;
-    if (!record3.recipients.has(sessionId) && (self === void 0 || !record3.recipients.has(self))) {
+    if (!record4.recipients.has(sessionId) && (self === void 0 || !record4.recipients.has(self))) {
       fail(`multicast ${replyTo} was not sent to this session`);
       return;
     }
@@ -73556,7 +74374,7 @@ var SwitchboardServer = class {
       fail(refusal);
       return;
     }
-    this.#unanswered.answered(sessionId, record3.from);
+    this.#unanswered.answered(sessionId, record4.from);
     const collecting = this.#multicastCollections.get(replyTo);
     let copied;
     if (collecting !== void 0 && !collecting.finished && collecting.collection.recipientOf(sessionId, self) !== void 0) {
@@ -73581,7 +74399,7 @@ var SwitchboardServer = class {
           request,
           { sentAt: Date.now(), ...copied },
           {
-            to: [this.#multicastSenderParty(record3.from)],
+            to: [this.#multicastSenderParty(record4.from)],
             target: { kind: "answer", multicast: replyTo }
           }
         );
@@ -73624,9 +74442,9 @@ var SwitchboardServer = class {
       connection,
       id,
       {
-        ...record3.from.identity !== void 0 && { identity: record3.from.identity },
-        name: record3.from.name,
-        sessionId: record3.from.sessionId
+        ...record4.from.identity !== void 0 && { identity: record4.from.identity },
+        name: record4.from.name,
+        sessionId: record4.from.sessionId
       },
       event,
       request.hold,
@@ -73638,7 +74456,7 @@ var SwitchboardServer = class {
       this.#storeSessionMessage(sessionId, request, event, {
         to: [
           {
-            ...this.#multicastSenderParty(record3.from),
+            ...this.#multicastSenderParty(record4.from),
             ...outcome.delivered === void 0 && { held: true }
           }
         ],
@@ -74738,6 +75556,99 @@ var SwitchboardServer = class {
       this.#log(`sending a notice to chat ${chatId3} failed: ${error2.message}`);
     }
   }
+  /**
+   * Secretary mode's requests (docs/design/secretary.md): the connections for
+   * any attached session; the owner's recorded chats, their history and
+   * replies on the owner's behalf only for a session holding the secretary role.
+   */
+  async #secretaryRequest(connection, id, sessionId, request) {
+    const secretary = this.#options.secretary;
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(
+        connection,
+        id,
+        "not-attached",
+        "only an attached session can use secretary mode"
+      );
+      return;
+    }
+    if (secretary === void 0) {
+      this.#respond(connection, id, "disabled", "this switchboard has no secretary mode");
+      return;
+    }
+    if (request.action === "connections") {
+      this.#write(connection, {
+        type: "response",
+        id,
+        ok: true,
+        secretary: {
+          action: "connections",
+          connections: secretary.connections(),
+          configured: secretary.role() !== void 0
+        }
+      });
+      return;
+    }
+    const role = secretary.role();
+    if (role === void 0) {
+      this.#respond(
+        connection,
+        id,
+        "disabled",
+        "secretary mode is not configured for this bot (secretary:), so nothing is recorded"
+      );
+      return;
+    }
+    if (!this.#heldBy(sessionId).includes(role)) {
+      this.#respond(
+        connection,
+        id,
+        "not-attached",
+        `the owner's chats are for the ${role} role only; this session does not hold it`
+      );
+      return;
+    }
+    try {
+      switch (request.action) {
+        case "chats":
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            secretary: { action: "chats", chats: secretary.chats() }
+          });
+          return;
+        case "history":
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            secretary: secretary.history(
+              request.chatId,
+              Math.min(request.limit ?? MAX_HISTORY_MESSAGES, MAX_HISTORY_MESSAGES)
+            )
+          });
+          return;
+        case "reply": {
+          const messageId = await secretary.reply(request.chatId, request.text ?? "");
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            secretary: { action: "reply", messageId }
+          });
+          return;
+        }
+      }
+    } catch (error2) {
+      this.#respond(
+        connection,
+        id,
+        request.action === "reply" ? "send-failed" : "history-failed",
+        error2
+      );
+    }
+  }
   #respond(connection, id, error2, cause) {
     const context = this.#requestContext.getStore();
     if (context !== void 0) {
@@ -75007,6 +75918,7 @@ function routedNamesOf(event) {
     case "widget-query":
     case "welcome-request":
     case "guard-request":
+    case "business-message":
       return routeNames(event);
     default:
       return void 0;
@@ -78298,8 +79210,8 @@ var AdminStore = class {
   pendingActions() {
     const ids = this.#db.prepare("SELECT id FROM admin_actions WHERE status = 'pending' ORDER BY id").all();
     return ids.flatMap(({ id }) => {
-      const record3 = this.action(id);
-      return record3 === void 0 ? [] : [record3];
+      const record4 = this.action(id);
+      return record4 === void 0 ? [] : [record4];
     });
   }
   pruneBefore(before) {
@@ -78757,6 +79669,319 @@ function toRecord(row) {
 }
 __name(toRecord, "toRecord");
 
+// src/switchboard/business-store.ts
+var BUSINESS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS business_connections (
+    id          TEXT    PRIMARY KEY,
+    user_id     INTEGER NOT NULL,
+    user_name   TEXT,
+    username    TEXT,
+    user_chat_id INTEGER,
+    enabled     INTEGER NOT NULL,
+    rights      TEXT    NOT NULL,     -- JSON: the rights that are on
+    date        INTEGER NOT NULL,     -- when Telegram says it was made (ms)
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS business_messages (
+    connection_id TEXT    NOT NULL,
+    chat_id       INTEGER NOT NULL,
+    message_id    INTEGER NOT NULL,
+    chat_name     TEXT,
+    chat_username TEXT,
+    outgoing      INTEGER NOT NULL,   -- the owner's side (by hand or by the bot)
+    by_bot        INTEGER NOT NULL DEFAULT 0,
+    from_id       INTEGER,
+    from_name     TEXT,
+    from_username TEXT,
+    from_bot      INTEGER NOT NULL DEFAULT 0,
+    kind          TEXT    NOT NULL,
+    text          TEXT,
+    date          INTEGER NOT NULL,   -- send time (ms)
+    edited_at     INTEGER,
+    deleted_at    INTEGER,
+    received_at   INTEGER NOT NULL,
+    PRIMARY KEY (connection_id, chat_id, message_id)
+  );
+  CREATE INDEX IF NOT EXISTS business_messages_by_received ON business_messages (received_at);
+`;
+var BUSINESS_EDITS_STEP = `
+  CREATE TABLE IF NOT EXISTS business_message_edits (
+    connection_id TEXT    NOT NULL,
+    chat_id       INTEGER NOT NULL,
+    message_id    INTEGER NOT NULL,
+    kind          TEXT    NOT NULL,
+    text          TEXT,
+    valid_from    INTEGER NOT NULL,   -- when this version was written (send or edit time, ms)
+    replaced_at   INTEGER NOT NULL    -- when the next version replaced it (ms)
+  );
+  CREATE INDEX IF NOT EXISTS business_edits_by_message
+    ON business_message_edits (connection_id, chat_id, message_id);
+`;
+var BUSINESS_EDITS_COLUMNS = [
+  [
+    "business_messages",
+    "routed",
+    "ALTER TABLE business_messages ADD COLUMN routed INTEGER NOT NULL DEFAULT 0"
+  ],
+  [
+    "business_connections",
+    "refused_at",
+    "ALTER TABLE business_connections ADD COLUMN refused_at INTEGER"
+  ]
+];
+var BusinessStore = class {
+  static {
+    __name(this, "BusinessStore");
+  }
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  /** Stores a connection as Telegram last reported it; returns the one it replaced. */
+  putConnection(connection) {
+    const before = this.connection(connection.id);
+    this.#db.prepare(
+      `INSERT INTO business_connections (id, user_id, user_name, username, user_chat_id, enabled, rights, date, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, user_name = excluded.user_name,
+           username = excluded.username, user_chat_id = excluded.user_chat_id, enabled = excluded.enabled,
+           rights = excluded.rights, date = excluded.date, updated_at = excluded.updated_at`
+    ).run(
+      connection.id,
+      connection.userId,
+      connection.userName ?? null,
+      connection.username ?? null,
+      connection.userChatId ?? null,
+      connection.enabled ? 1 : 0,
+      JSON.stringify(connection.rights),
+      connection.date,
+      connection.updatedAt
+    );
+    return before;
+  }
+  connection(id) {
+    const row = this.#db.prepare("SELECT * FROM business_connections WHERE id = ?").get(id);
+    return row === void 0 ? void 0 : connectionOf(row);
+  }
+  connections() {
+    return this.#db.prepare("SELECT * FROM business_connections ORDER BY updated_at DESC").all().map(connectionOf);
+  }
+  /**
+   * Records a message, or an edit of one recorded before (its text and kind
+   * change, `edited_at` is set; who sent it stays). Returns the row as it was
+   * before, if there was one.
+   */
+  record(row, receivedAt, editedAt) {
+    const before = this.#db.prepare(
+      `SELECT by_bot, routed, kind, text, date, edited_at FROM business_messages
+         WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
+    ).get(row.connectionId, row.chatId, row.messageId);
+    if (before !== void 0) {
+      if (before.text !== (row.text ?? null) || before.kind !== row.kind) {
+        this.#db.prepare(
+          `INSERT INTO business_message_edits (connection_id, chat_id, message_id, kind, text, valid_from, replaced_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          row.connectionId,
+          row.chatId,
+          row.messageId,
+          before.kind,
+          before.text,
+          before.edited_at ?? before.date,
+          editedAt ?? receivedAt
+        );
+      }
+      this.#db.prepare(
+        `UPDATE business_messages SET text = ?, kind = ?, edited_at = COALESCE(?, edited_at),
+             by_bot = MAX(by_bot, ?), chat_name = COALESCE(?, chat_name), chat_username = COALESCE(?, chat_username)
+           WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
+      ).run(
+        row.text ?? null,
+        row.kind,
+        editedAt ?? null,
+        row.byBot ? 1 : 0,
+        row.chatName ?? null,
+        row.chatUsername ?? null,
+        row.connectionId,
+        row.chatId,
+        row.messageId
+      );
+      return {
+        byBot: before.by_bot === 1,
+        routed: before.routed === 1,
+        ...before.text !== null && { text: before.text }
+      };
+    }
+    this.#db.prepare(
+      `INSERT INTO business_messages (connection_id, chat_id, message_id, chat_name, chat_username, outgoing,
+           by_bot, from_id, from_name, from_username, from_bot, kind, text, date, edited_at, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      row.connectionId,
+      row.chatId,
+      row.messageId,
+      row.chatName ?? null,
+      row.chatUsername ?? null,
+      row.outgoing ? 1 : 0,
+      row.byBot ? 1 : 0,
+      row.from?.id ?? null,
+      row.from?.name ?? null,
+      row.from?.username ?? null,
+      row.from?.bot === true ? 1 : 0,
+      row.kind,
+      row.text ?? null,
+      row.date,
+      editedAt ?? null,
+      receivedAt
+    );
+    return void 0;
+  }
+  /** Marks messages deleted (Telegram's deleted_business_messages); the text stays until retention. */
+  deleted(connectionId, chatId3, messageIds, at) {
+    let changed = 0;
+    const statement = this.#db.prepare(
+      "UPDATE business_messages SET deleted_at = ? WHERE connection_id = ? AND chat_id = ? AND message_id = ? AND deleted_at IS NULL"
+    );
+    for (const id of messageIds) {
+      changed += Number(statement.run(at, connectionId, chatId3, id).changes);
+    }
+    return changed;
+  }
+  /** One recorded message, if kept. */
+  find(connectionId, chatId3, messageId) {
+    const row = this.#db.prepare(
+      `SELECT chat_id, message_id, outgoing, by_bot, from_id, from_name, from_username, from_bot,
+                kind, text, date, edited_at, deleted_at
+         FROM business_messages WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
+    ).get(connectionId, chatId3, messageId);
+    return row === void 0 ? void 0 : recordOf2(row);
+  }
+  /** Marks a message routed to the secretary role: its edits follow it. */
+  markRouted(connectionId, chatId3, messageId) {
+    this.#db.prepare(
+      "UPDATE business_messages SET routed = 1 WHERE connection_id = ? AND chat_id = ? AND message_id = ?"
+    ).run(connectionId, chatId3, messageId);
+  }
+  /** A message's earlier versions, oldest first. */
+  versions(connectionId, chatId3, messageId) {
+    const rows = this.#db.prepare(
+      `SELECT kind, text, valid_from, replaced_at FROM business_message_edits
+         WHERE connection_id = ? AND chat_id = ? AND message_id = ? ORDER BY replaced_at, rowid`
+    ).all(connectionId, chatId3, messageId);
+    return rows.map((row) => ({
+      kind: row.kind,
+      ...row.text !== null && { text: row.text },
+      validFrom: row.valid_from,
+      replacedAt: row.replaced_at
+    }));
+  }
+  /** When this user was last refused (any of their connections), if ever. */
+  refusedAt(userId) {
+    const row = this.#db.prepare("SELECT MAX(refused_at) AS at FROM business_connections WHERE user_id = ?").get(userId);
+    return row?.at ?? void 0;
+  }
+  /** Notes that this user was refused now. */
+  noteRefused(userId, at) {
+    this.#db.prepare("UPDATE business_connections SET refused_at = ? WHERE user_id = ?").run(at, userId);
+  }
+  /** Whether a bot ever wrote in the chat (it is a chat with a bot). */
+  isBotChat(connectionId, chatId3) {
+    return this.#db.prepare(
+      "SELECT 1 FROM business_messages WHERE connection_id = ? AND chat_id = ? AND from_bot = 1 AND outgoing = 0 LIMIT 1"
+    ).get(connectionId, chatId3) !== void 0;
+  }
+  /** The connection's chats, most recent first. */
+  chats(connectionId) {
+    const rows = this.#db.prepare(
+      `SELECT chat_id, MAX(chat_name) AS name, MAX(chat_username) AS username,
+                MAX(CASE WHEN outgoing = 0 THEN from_bot ELSE 0 END) AS bot,
+                COUNT(*) AS messages, MAX(date) AS last
+         FROM business_messages WHERE connection_id = ? GROUP BY chat_id ORDER BY last DESC`
+    ).all(connectionId);
+    return rows.map((row) => ({
+      chatId: row.chat_id,
+      ...row.name !== null && { name: row.name },
+      ...row.username !== null && { username: row.username },
+      bot: row.bot === 1,
+      messages: row.messages,
+      last: row.last
+    }));
+  }
+  /** A chat's last `limit` messages, oldest first. */
+  messages(connectionId, chatId3, limit) {
+    const rows = this.#db.prepare(
+      `SELECT * FROM (SELECT chat_id, message_id, outgoing, by_bot, from_id, from_name, from_username, from_bot,
+                  kind, text, date, edited_at, deleted_at
+           FROM business_messages WHERE connection_id = ? AND chat_id = ?
+           ORDER BY date DESC, message_id DESC LIMIT ?) ORDER BY date, message_id`
+    ).all(connectionId, chatId3, limit);
+    return rows.map((row) => {
+      const record4 = recordOf2(row);
+      if (row.edited_at === null) {
+        return record4;
+      }
+      const versions = this.versions(connectionId, chatId3, row.message_id);
+      return versions.length === 0 ? record4 : { ...record4, versions };
+    });
+  }
+  /** Deletes messages received before `before`; returns how many. */
+  pruneBefore(before) {
+    const pruned = Number(
+      this.#db.prepare("DELETE FROM business_messages WHERE received_at < ?").run(before).changes
+    );
+    this.#db.exec(
+      `DELETE FROM business_message_edits WHERE NOT EXISTS (SELECT 1 FROM business_messages m
+         WHERE m.connection_id = business_message_edits.connection_id
+           AND m.chat_id = business_message_edits.chat_id AND m.message_id = business_message_edits.message_id)`
+    );
+    return pruned;
+  }
+};
+function connectionOf(row) {
+  let rights = [];
+  try {
+    const parsed = JSON.parse(row.rights);
+    if (Array.isArray(parsed)) {
+      rights = parsed.filter((right) => typeof right === "string");
+    }
+  } catch {
+  }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    ...row.user_name !== null && { userName: row.user_name },
+    ...row.username !== null && { username: row.username },
+    ...row.user_chat_id !== null && { userChatId: row.user_chat_id },
+    enabled: row.enabled === 1,
+    rights,
+    date: row.date,
+    updatedAt: row.updated_at
+  };
+}
+__name(connectionOf, "connectionOf");
+function recordOf2(row) {
+  return {
+    chatId: row.chat_id,
+    messageId: row.message_id,
+    direction: row.outgoing === 1 ? "outgoing" : "incoming",
+    ...row.by_bot === 1 && { byBot: true },
+    ...row.from_id !== null && {
+      from: {
+        id: row.from_id,
+        ...row.from_name !== null && { name: row.from_name },
+        ...row.from_username !== null && { username: row.from_username },
+        ...row.from_bot === 1 && { bot: true }
+      }
+    },
+    ...row.text !== null && { text: row.text },
+    kind: row.kind,
+    date: row.date,
+    ...row.edited_at !== null && { editedAt: row.edited_at },
+    ...row.deleted_at !== null && { deletedAt: row.deleted_at }
+  };
+}
+__name(recordOf2, "recordOf");
+
 // src/switchboard/fan-out-store.ts
 var FAN_OUT_SCHEMA = `
   CREATE TABLE IF NOT EXISTS fan_outs (
@@ -78783,25 +80008,25 @@ var FanOutStore = class {
     this.#db = db;
     this.#now = now;
   }
-  add(record3) {
+  add(record4) {
     const at = this.#now();
     this.#db.exec("BEGIN");
     try {
       this.#db.prepare(
         "INSERT INTO fan_outs (id, chat_id, thread_id, message_id, at) VALUES (?, ?, ?, ?, ?)"
-      ).run(record3.id, record3.chatId, record3.threadId ?? null, record3.messageId ?? null, at);
+      ).run(record4.id, record4.chatId, record4.threadId ?? null, record4.messageId ?? null, at);
       const insert = this.#db.prepare(
         "INSERT OR IGNORE INTO fan_out_recipients (fan_out_id, session_id) VALUES (?, ?)"
       );
-      for (const sessionId of record3.recipients) {
-        insert.run(record3.id, sessionId);
+      for (const sessionId of record4.recipients) {
+        insert.run(record4.id, sessionId);
       }
       this.#db.exec("COMMIT");
     } catch (error2) {
       this.#db.exec("ROLLBACK");
       throw error2;
     }
-    return { ...record3, at };
+    return { ...record4, at };
   }
   get(id) {
     const row = this.#db.prepare("SELECT id, chat_id, thread_id, message_id, at FROM fan_outs WHERE id = ?").get(id);
@@ -81100,7 +82325,7 @@ function storePath(bot, dir = dataDir()) {
   return path26.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 66;
+var SCHEMA_VERSION = 68;
 var SPAWN_WORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS spawn_work (
     spawn TEXT PRIMARY KEY,
@@ -81470,6 +82695,8 @@ var MessageStore = class _MessageStore {
   restartNotes;
   /** The messages between sessions (`session_send`), within the bot's retention. */
   sessionMessages;
+  /** Secretary mode: business connections and the owner's chats (business-store.ts). */
+  business;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -81504,6 +82731,7 @@ var MessageStore = class _MessageStore {
     this.privateChats = new PrivateChatStore(db);
     this.restartNotes = new RestartNoteStore(db);
     this.sessionMessages = new SessionMessageStore(db);
+    this.business = new BusinessStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -81618,6 +82846,18 @@ var MessageStore = class _MessageStore {
       const linkColumns = db.prepare("PRAGMA table_info(one_shot_links)").all();
       if (!linkColumns.some((column) => column.name === "sent_chat_id")) {
         db.exec(`BEGIN; ${ONE_SHOT_LINKS_SENT_STEP} COMMIT;`);
+      }
+    }
+    if (version < 67) {
+      db.exec(BUSINESS_SCHEMA);
+    }
+    if (version < 68) {
+      db.exec(BUSINESS_EDITS_STEP);
+      for (const [table, column, statement] of BUSINESS_EDITS_COLUMNS) {
+        const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+        if (!columns.some((known2) => known2.name === column)) {
+          db.exec(statement);
+        }
       }
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -84656,14 +85896,14 @@ function parseUsersShared(raw) {
     if (typeof user !== "object" || user === null) {
       continue;
     }
-    const record3 = user;
-    const id = record3.user_id;
+    const record4 = user;
+    const id = record4.user_id;
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
       continue;
     }
-    const firstName = text7(record3.first_name);
-    const lastName = text7(record3.last_name);
-    const username = text7(record3.username);
+    const firstName = text7(record4.first_name);
+    const lastName = text7(record4.last_name);
+    const username = text7(record4.username);
     shared.push({
       id,
       ...firstName !== void 0 && { firstName },
@@ -85049,7 +86289,7 @@ var WidgetService = class {
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
-    this.#events = deps.events ?? new Logger({ level: "info", sinks: [(record3) => deps.log(record3.body)] });
+    this.#events = deps.events ?? new Logger({ level: "info", sinks: [(record4) => deps.log(record4.body)] });
     this.setDriver(void 0);
   }
   /**
@@ -85982,7 +87222,7 @@ async function startSwitchboard(deps) {
       });
     }
   }, "recordSent");
-  const events = deps.logger ?? new Logger({ level: "debug", sinks: [(record3) => log2(record3.body)] });
+  const events = deps.logger ?? new Logger({ level: "debug", sinks: [(record4) => log2(record4.body)] });
   const startedAt = now();
   const build = deps.build ?? readBuild();
   const loopDelay = monitorEventLoopDelay2({ resolution: 20 });
@@ -87774,6 +89014,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       ...media !== void 0 && {
         media: ephemeral === void 0 ? describeDelivered(media) : toDescription(media)
       },
+      ...media !== void 0 && message.media_group_id !== void 0 && { mediaGroup: message.media_group_id },
       ...lateBy > LATE_DELIVERY_MS && { age: Math.round(lateBy / 1e3) },
       ...extra.tag !== void 0 && { tag: extra.tag }
     };
@@ -87846,6 +89087,28 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       log2(`telling the owner about a peer loop guard failed: ${error2.message}`);
     }
   }, "noticePeerGuard");
+  let liveSecretary = bot.secretary;
+  const secretary = new Secretary({
+    botId: identity.id,
+    ownerId: bot.ownerId,
+    config: /* @__PURE__ */ __name(() => liveSecretary, "config"),
+    store: store.business,
+    // Its own guard: business chats share ids with the bot's own chats.
+    peerGuard: new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now),
+    callApi: /* @__PURE__ */ __name((method, params) => telegram.callApi(method, params), "callApi"),
+    tellOwner: /* @__PURE__ */ __name(async (text8, kind) => {
+      await sendText(bot.ownerId, text8, void 0, "switchboard", {
+        silent: noticeSilent(
+          kind === "connection" ? "secretary-connection" : "peer-guard",
+          bot.quietNotices
+        )
+      });
+    }, "tellOwner"),
+    deliver: /* @__PURE__ */ __name((event) => server.deliverSecretary(event), "deliver"),
+    log: /* @__PURE__ */ __name((event, text8, attributes) => events.info(event, text8, attributes), "log"),
+    deliverEdits: /* @__PURE__ */ __name(() => bot.deliverEdits, "deliverEdits"),
+    now
+  });
   const strangerGate = new StrangerGate(now);
   const accessRequests = new AccessRequests({
     store,
@@ -88659,6 +89922,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }
     }
     const grants = store.grants();
+    const connections = secretary.connections();
     const label = server.attachedLabel;
     return {
       kind: "bot",
@@ -88679,7 +89943,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           dm: grants.filter((grant) => grant.dm).length,
           group: grants.filter((grant) => grant.group).length
         },
-        groups: store.knownGroups()
+        groups: store.knownGroups(),
+        ...connections.length > 0 && {
+          business: { connections, configured: liveSecretary !== void 0 }
+        }
       }
     };
   }, "describe");
@@ -88853,6 +90120,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         }
       } catch (error2) {
         log2(`handling an edited message failed: ${error2.message}`);
+      }
+    },
+    async (update) => {
+      try {
+        if (!bot.setupMode) {
+          await secretary.onUpdate(update);
+        }
+      } catch (error2) {
+        log2(`handling a business update failed: ${error2.message}`);
       }
     }
   ), "startPolling");
@@ -89064,6 +90340,14 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return found;
     }),
     parts: [
+      {
+        // Read per update and request: live.
+        keys: ["secretary"],
+        apply: /* @__PURE__ */ __name(async (next) => {
+          liveSecretary = next.secretary;
+          return { applied: ["secretary"], restart: [] };
+        }, "apply")
+      },
       {
         keys: ["extensions"],
         check: /* @__PURE__ */ __name((next) => extensions.checkSections(next.extensions ?? []), "check"),
@@ -90500,6 +91784,14 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (removed > 0) {
       events.info("store.pruned", "deleted messages past the retention period", { count: removed });
     }
+    const business = store.business.pruneBefore(
+      now2 - (liveSecretary?.retentionMs ?? bot.retentionMs)
+    );
+    if (business > 0) {
+      events.info("store.business-pruned", "deleted business messages past their retention", {
+        count: business
+      });
+    }
     if (bot.usageRetentionMs !== void 0) {
       const rollups = store.usage.pruneBefore(now2 - bot.usageRetentionMs);
       if (rollups > 0) {
@@ -91152,6 +92444,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       close: /* @__PURE__ */ __name((id) => polls.close(id, "session"), "close"),
       results: /* @__PURE__ */ __name((id) => polls.results(id), "results"),
       list: /* @__PURE__ */ __name((openOnly) => polls.list(openOnly), "list")
+    },
+    secretary: {
+      role: /* @__PURE__ */ __name(() => liveSecretary?.role, "role"),
+      connections: /* @__PURE__ */ __name(() => secretary.connections(), "connections"),
+      chats: /* @__PURE__ */ __name(() => secretary.chats(), "chats"),
+      history: /* @__PURE__ */ __name((chatId3, limit) => secretary.history(chatId3, limit), "history"),
+      reply: /* @__PURE__ */ __name((chatId3, text8) => secretary.reply(chatId3, text8), "reply")
     },
     topics: /* @__PURE__ */ __name((chatId3) => ({
       chatId: chatId3,

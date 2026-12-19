@@ -37,8 +37,10 @@ Claude Code runs headless with `-p` ([Run Claude Code
 programmatically](https://code.claude.com/docs/en/headless)):
 
 - **`--input-format stream-json`**: user messages arrive as JSON lines on stdin, and the session
-  lives as long as stdin stays open. A message sent while Claude is working is queued and runs as
-  its own turn.
+  lives as long as stdin stays open. A message sent while Claude is working is queued, and taken
+  into the running turn at its next tool call (after the tool's result); when the turn makes no
+  more tool calls, it runs as its own turn ([measured](queued-messages.md#runner-sessions-at-once)).
+  `--replay-user-messages` echoes each message as Claude takes it.
 - **`--output-format stream-json --verbose`**: every event (system init, assistant messages, tool
   calls and results, the final `result` of each turn) comes out as a JSON line;
   `--include-partial-messages` adds token-level deltas.
@@ -66,7 +68,7 @@ A new executable, `teleclaude` (`dist/teleclaude.mjs`, run as `teleclaude run`),
 service instead of `claude`:
 
 1. Starts `claude -p --input-format stream-json --output-format stream-json --verbose
-   [--resume <id>]` in the project folder, with `TELECLAUDE_BOT` set. claude's other arguments
+   --replay-user-messages [--resume <id>]` in the project folder, with `TELECLAUDE_BOT` set. claude's other arguments
    come from the runner config and from what follows `--`, such as
    `teleclaude run -- --permission-mode auto` (see
    [Running as a service](../running-as-a-service.md#the-runner-config)).
@@ -126,14 +128,17 @@ nothing arrives twice; everything else still goes to the bridge, and when the ru
 closes the owner's messages go back to the bridge. With topics, that is the session's own topic only:
 as the front desk, it gets General and the owner's messages outside any topic through the bridge,
 as plugin events. The switchboard's own commands (`/frontdesk`, `/rename`, `/status`, ...) are handled
-by the switchboard before any of this, in the session's topic too. The runner writes them to claude's stdin one
-turn at a time (a queue of at most 20), and sends claude's text, progress and turn ends back with
+by the switchboard before any of this, in the session's topic too. The runner writes them to claude's stdin as
+they come, mid-turn too: claude takes them in at the turn's next tool call, or runs them after it.
+It keeps them in a queue (of at most 20) only while claude can't take one (starting, paused,
+stopped), and its own prompts and `/` commands wait there for the turn's end. It sends claude's text, progress and turn ends back with
 the ordinary `send`, `edit` and `chat-action` requests, as the session. The session is told about
 all this in its system prompt (`--append-system-prompt`), so it answers in its reply and not with
 `send`. `/stop` writes the stream-json control request `{"type":"control_request","request":
-{"subtype":"interrupt"}}`; claude ends the turn with `error_during_execution`. A message that has
-to wait is marked queued, with Send now and Cancel, and the runner asks the switchboard before it
-writes it ([Queued messages](queued-messages.md)).
+{"subtype":"interrupt"}}`; claude ends the turn with `error_during_execution` (and runs next what
+it was given and had not taken in). A message the runner holds is marked queued, with Send now and
+Cancel, and the runner asks the switchboard before it writes it ([Queued
+messages](queued-messages.md)).
 
 **Answers stream as drafts.** The runner runs claude with `--include-partial-messages` and shows
 the text as it comes as a Telegram draft (`sendMessageDraft`, Bot API 9.3) in the owner's chat,

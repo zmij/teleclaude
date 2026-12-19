@@ -25256,6 +25256,10 @@ function nextDue(schedule, from, withinMs = 10 * 366 * DAY_MINUTES * MINUTE_MS2)
 }
 __name(nextDue, "nextDue");
 
+// src/shared/secretary.ts
+var DEFAULT_SECRETARY_ROLE = "secretary";
+var DEFAULT_SECRETARY_REFUSAL = "Hello! This bot is a personal assistant for its owner's own account and can't work for other accounts. Please disconnect it in Settings > Chat Automation (Telegram Business). Thank you!";
+
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
   "os",
@@ -26414,6 +26418,7 @@ function parseConfigBody(text5, source, managed, options2) {
             "alerts",
             "tags",
             "peers",
+            "secretary",
             "status-message",
             "deliver-edits",
             "strangers",
@@ -26497,6 +26502,7 @@ function parseConfigBody(text5, source, managed, options2) {
         }
         const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
         const peers = parsePeerLimits(bot.peers, `${where}.peers`);
+        const secretary = bot.secretary === void 0 || bot.secretary === null ? void 0 : parseSecretary(bot.secretary, `${where}.secretary`);
         const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
         const deliverEdits = parseDeliverEdits(bot["deliver-edits"], `${where}.deliver-edits`);
         const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -26650,6 +26656,7 @@ function parseConfigBody(text5, source, managed, options2) {
           alerts,
           tags,
           peers,
+          ...secretary !== void 0 && { secretary },
           statusMessage,
           ...deliverEdits !== void 0 && { deliverEdits },
           strangers,
@@ -27761,6 +27768,53 @@ function parseAlerts(value, where) {
   };
 }
 __name(parseAlerts, "parseAlerts");
+function parseSecretary(value, where) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["role", "chats", "retention", "deletions", "refusal"], where);
+  const deletions = map2.deletions ?? "record";
+  if (deletions !== "record" && deletions !== "notify") {
+    throw new ConfigError(`${where}.deletions must be record or notify`);
+  }
+  const refusal = map2.refusal ?? DEFAULT_SECRETARY_REFUSAL;
+  if (typeof refusal !== "string" || refusal.trim() === "") {
+    throw new ConfigError(`${where}.refusal must be a non-empty text`);
+  }
+  const role = map2.role ?? DEFAULT_SECRETARY_ROLE;
+  if (typeof role !== "string" || !/^[a-z][a-z0-9-]*$/.test(role)) {
+    throw new ConfigError(`${where}.role must be a role name (lowercase letters, digits and -)`);
+  }
+  const list2 = map2.chats ?? [];
+  if (!Array.isArray(list2)) {
+    throw new ConfigError(
+      `${where}.chats must be a list of user ids, @usernames or { chat, reply }`
+    );
+  }
+  const chats = list2.map((entry, index) => {
+    const at = `${where}.chats[${index}]`;
+    let chat = entry;
+    let reply = false;
+    if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+      const item = entry;
+      rejectUnknownKeys(item, ["chat", "reply"], at);
+      chat = item.chat;
+      const given = item.reply ?? false;
+      if (typeof given !== "boolean") {
+        throw new ConfigError(`${at}.reply must be true or false`);
+      }
+      reply = given;
+    }
+    if (typeof chat === "number" && Number.isSafeInteger(chat) && chat > 0) {
+      return { id: chat, reply };
+    }
+    if (typeof chat === "string" && /^@[A-Za-z0-9_]{3,64}$/.test(chat)) {
+      return { username: chat.slice(1).toLowerCase(), reply };
+    }
+    throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
+  });
+  const retentionMs = map2.retention === void 0 ? void 0 : parseDuration(map2.retention, `${where}.retention`);
+  return { role, chats, deletions, refusal, ...retentionMs !== void 0 && { retentionMs } };
+}
+__name(parseSecretary, "parseSecretary");
 function parsePeerLimits(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_PEER_LIMITS;
@@ -31989,6 +32043,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.contacts !== void 0 && { contacts: message.contacts },
         ...message.logs !== void 0 && { logs: message.logs },
         ...message.topics !== void 0 && { topics: message.topics },
+        ...message.secretary !== void 0 && { secretary: message.secretary },
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.usage !== void 0 && { usage: message.usage },
         ...message.extensions !== void 0 && { extensions: message.extensions },
@@ -35155,6 +35210,23 @@ async function request(verb, sessionId) {
       const chatId2 = integer("chat", values.chat);
       return { type: "topics", sessionId, ...chatId2 !== void 0 && { chatId: chatId2 } };
     }
+    case "secretary": {
+      const action = values.action ?? "connections";
+      if (action !== "connections" && action !== "chats" && action !== "history" && action !== "reply") {
+        throw new Error("--action must be connections, chats, history or reply");
+      }
+      const chatId2 = integer("chat", values.chat);
+      const limit = integer("limit", values.limit);
+      const text5 = action === "reply" ? await readStdin() : void 0;
+      return {
+        type: "secretary",
+        sessionId,
+        action,
+        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...limit !== void 0 && { limit },
+        ...text5 !== void 0 && { text: text5 }
+      };
+    }
     case "info": {
       const chatId2 = integer("chat", values.chat);
       return { type: "info", sessionId, ...chatId2 !== void 0 && { chatId: chatId2 } };
@@ -35662,7 +35734,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, one-shot-link, timer, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
+        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, one-shot-link, timer, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, secretary, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
       );
   }
 }
