@@ -1,3 +1,4 @@
+import type { ObservedEvent } from "../extension-sdk/index.js";
 import type { DeliverEditsConfig } from "../shared/config.js";
 import {
   type BusinessChatSummary,
@@ -66,6 +67,12 @@ export interface SecretaryDeps {
   deliver: (event: BusinessMessageEvent) => void;
   /** Logs with ids only: never names or texts. */
   log: (event: string, text: string, attributes: Record<string, string | number | boolean>) => void;
+  /**
+   * Tells the extensions that observe what the bot sees (`sdk.observe`) of a
+   * recorded message: the knowledge extension classifies them when its config
+   * says so (docs/knowledge.md#secretary-chats).
+   */
+  observe?: (event: Extract<ObservedEvent, { type: "business-message" }>) => void;
   /** The bot's `deliver-edits` now: edits of routed messages follow it. */
   deliverEdits?: () => DeliverEditsConfig | undefined;
   /** A timer for the edits' debounce. */
@@ -500,6 +507,24 @@ export class Secretary {
       this.#now(),
       edited ? (message.editDate ?? this.#now()) : undefined,
     );
+    if (!sentByThisBot && before?.byBot !== true) {
+      // What the bot sent as the owner is its own words, not the owner's: not observed.
+      this.#deps.observe?.({
+        type: "business-message",
+        chatId: message.chat.id,
+        ...(message.chat.name !== undefined && { chatName: message.chat.name }),
+        messageId: message.messageId,
+        at: edited ? (message.editDate ?? message.date) : message.date,
+        outgoing,
+        from: {
+          id: message.from?.id ?? (outgoing ? connection.userId : message.chat.id),
+          ...(message.from?.name !== undefined && { name: message.from.name }),
+          ...(message.from?.bot === true && { bot: true }),
+        },
+        text: message.text ?? `(${message.kind})`,
+        ...(edited && { edited: true }),
+      });
+    }
     if (edited) {
       // Recorded above, the earlier version kept. Passed on only as the bot's
       // own edits are (`deliver-edits`), and only for a message the role got.

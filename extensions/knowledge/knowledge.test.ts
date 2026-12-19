@@ -592,3 +592,91 @@ describe("/concerns", () => {
     expect(h.sent[1]?.text).toMatch(/Watches/);
   });
 });
+
+describe("secretary chats", () => {
+  const SECRETARY_SECTION = {
+    projects: {
+      default: { kinds: { decision: { description: "A design choice made" } } },
+      personal: {
+        collect: ["secretary"],
+        kinds: { commitment: { description: "Something promised, with its date" } },
+      },
+    },
+  };
+
+  function business(
+    h: Harness,
+    messageId: number,
+    text: string,
+    extra: { outgoing?: boolean; bot?: boolean; edited?: boolean; chatId?: number } = {},
+  ) {
+    const chatId = extra.chatId ?? 555;
+    h.knowledge.observe({
+      type: "business-message",
+      chatId,
+      chatName: "Bob",
+      messageId,
+      at: h.clock.now,
+      outgoing: extra.outgoing === true,
+      from:
+        extra.outgoing === true
+          ? { id: OWNER, name: "Owner" }
+          : { id: chatId, name: "Bob", ...(extra.bot === true && { bot: true }) },
+      text,
+      ...(extra.edited === true && { edited: true }),
+    });
+  }
+
+  it("go only to the project naming secretary, in a namespace of their own", async () => {
+    const h = harness(SECRETARY_SECTION);
+    business(h, 10, "Can you send the contract by Friday?");
+    business(h, 11, "Sure, Friday it is", { outgoing: true });
+    h.answers.push({
+      data: { add: [{ kind: "commitment", text: "Send Bob the contract by Friday" }] },
+    });
+    await h.fire();
+    expect(h.asks).toHaveLength(1);
+    const data = h.asks[0]?.data as { messages: { from: string; text: string }[] };
+    expect(data.messages.map((m) => m.from)).toEqual([
+      "Bob, writing to the owner in their private chat",
+      "the owner (Owner), writing to Bob in their private chat",
+    ]);
+    expect(h.registry.live("personal")[0]).toMatchObject({
+      conversation: "secretary:555",
+      messages: ["secretary:555:10", "secretary:555:11"],
+    });
+    expect(h.registry.live("default")).toHaveLength(0);
+  });
+
+  it("are never collected without a project naming them, `all` included", async () => {
+    const h = harness({ projects: { default: { collect: ["all"] } } });
+    business(h, 10, "Hello");
+    await h.fire();
+    expect(h.asks).toHaveLength(0);
+    expect(() =>
+      parseKnowledgeSection(
+        {
+          projects: {
+            default: { collect: ["secretary"] },
+            other: { chats: [1], collect: ["secretary"] },
+          },
+        },
+        { where: "x" },
+      ),
+    ).toThrow(/one project, not both default and other/);
+  });
+
+  it("take an edit's latest text, and drop a bot's status line edited in place", async () => {
+    const h = harness(SECRETARY_SECTION);
+    business(h, 10, "Meet at 5");
+    business(h, 10, "Meet at 6", { edited: true });
+    business(h, 20, "⚙️ ▶️ a command", { bot: true, chatId: 777 });
+    business(h, 20, "✓ 1 tool · 6 s", { bot: true, edited: true, chatId: 777 });
+    business(h, 21, "The server answered 503", { bot: true, chatId: 777 });
+    await h.fire();
+    const texts = h.asks.map((ask) =>
+      (ask.data as { messages: { text: string }[] }).messages.map((m) => m.text),
+    );
+    expect(texts).toEqual([["Meet at 6"], ["The server answered 503"]]);
+  });
+});

@@ -787,7 +787,7 @@ telegram:
         idle-after: 7d # optional: an until-closed concern ends when its conversation is idle this long; default 7d
         projects: # optional: default is one project, default, for the whole bot
           default: # every chat no other project names; takes no chats
-            collect: [addressed, watch, agent] # optional: any of all, addressed, watch, agent; default [addressed, watch, agent]
+            collect: [addressed, watch, agent] # optional: any of all, addressed, watch, agent, secretary (the owner's secretary-mode chats: never part of all, one project at most); default [addressed, watch, agent]
             max-kinds: 16 # optional: the vocabulary's cap (1-64); nothing is proposed past it; default 16
             kinds: # the vocabulary: none built in; adopted proposals are written here
               decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d

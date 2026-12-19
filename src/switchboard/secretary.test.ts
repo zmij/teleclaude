@@ -115,6 +115,7 @@ describe("Secretary", () => {
   let config: SecretaryConfig | undefined;
   let told: { text: string; kind: string }[];
   let delivered: BusinessMessageEvent[];
+  let observed: { text: string; outgoing: boolean; edited?: boolean; chatId: number }[];
   let calls: { method: string; params: Record<string, unknown> }[];
   let sentId: number;
   let secretary: Secretary;
@@ -128,6 +129,7 @@ describe("Secretary", () => {
     config = undefined;
     told = [];
     delivered = [];
+    observed = [];
     calls = [];
     sentId = 1000;
     deliverEdits = undefined;
@@ -150,6 +152,13 @@ describe("Secretary", () => {
         told.push({ text, kind });
       },
       deliver: (event) => delivered.push(event),
+      observe: (event) =>
+        observed.push({
+          text: event.text,
+          outgoing: event.outgoing,
+          chatId: event.chatId,
+          ...(event.edited === true && { edited: true }),
+        }),
       log: () => {},
       deliverEdits: () => deliverEdits,
       setTimer: (_ms, run) => {
@@ -222,6 +231,30 @@ describe("Secretary", () => {
         ["secretary", "outgoing", "mine", true],
       ],
     );
+  });
+
+  it("tells the observing extensions what it records, never the bot's own sends", async () => {
+    await connect();
+    await secretary.onUpdate(message({ text: "unrecorded" }));
+    expect(observed).toEqual([]);
+    config = { ...BASE, chats: [] };
+    await secretary.onUpdate(message({ text: "hi" }));
+    await secretary.onUpdate(message({ text: "hi there" }, true));
+    await secretary.onUpdate(
+      message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "mine" }),
+    );
+    await secretary.onUpdate(
+      message({
+        from: { id: OWNER, is_bot: false },
+        sender_business_bot: { id: BOT, is_bot: true },
+        text: "sent as the owner",
+      }),
+    );
+    expect(observed).toEqual([
+      { text: "hi", outgoing: false, chatId: FRIEND },
+      { text: "hi there", outgoing: false, chatId: FRIEND, edited: true },
+      { text: "mine", outgoing: true, chatId: FRIEND },
+    ]);
   });
 
   it("drops the chat with the bot itself and a connection not the owner's", async () => {

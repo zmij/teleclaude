@@ -90,6 +90,11 @@ messages reach the bot the normal way.
   stay with the front desk. A session's own topic, a reply to a session's message, and watches
   still go to their session.
 - What the bot sent as you is recorded and never passed back to the session.
+- **Knowledge:** with the knowledge extension on, a project whose `collect` names `secretary`
+  classifies the recorded chats into concerns, such as commitments, dates and open questions,
+  without passing them to any session. Any session attached to the bot (sandboxes excepted) can
+  find those concerns with `concern_find`. See
+  [Knowledge: secretary chats](knowledge.md#secretary-chats).
 - Logs carry ids only, never names or texts.
 
 ## The session's side
