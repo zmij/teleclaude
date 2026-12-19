@@ -70,8 +70,14 @@ reply: a bot answering a bot could loop.
 Per group, the switchboard holds back peer messages:
 
 - over `rate-per-minute` in the last minute (default 10): stored with reason `peer-rate-limited`;
-- after `max-chain` delivered in a row with no person writing in the group (default 6): stored with
-  reason `peer-loop`, until anyone who isn't a bot writes there.
+- after `max-chain` exchanges between bots with no person writing in the group (default 6): stored
+  with reason `peer-loop`, until anyone who isn't a bot writes there.
+
+An exchange is a peer's message that answers another bot: the bot that spoke last in the group is a
+different one, either your bot (any message it sent there) or another peer whose message reached
+the guard. Bots answering each other back and forth count; a run of messages from one bot (status
+lines, several answers to a request a person started) is not a loop and is never held by
+`max-chain`. A person writing starts the count over.
 
 The first message held back tells you so in your private chat, quietly, at most once per alert
 cooldown (`alerts: { cooldown }`, default 30 minutes) per group.

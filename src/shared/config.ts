@@ -642,7 +642,7 @@ export const DEFAULT_DELIVER_EDITS: DeliverEditsConfig = {
 export interface PeerLimits {
   /** At most this many peer messages delivered per chat per minute (`rate-per-minute`). */
   ratePerMinute: number;
-  /** At most this many delivered in a row in a chat with no person writing (`max-chain`). */
+  /** At most this many exchanges (bots answering each other) in a chat with no person writing (`max-chain`). */
   maxChain: number;
 }
 

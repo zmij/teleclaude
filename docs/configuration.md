@@ -823,7 +823,7 @@ telegram:
   my_bot:
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
-      max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6
+      max-chain: 6 # optional: at most this many exchanges (bots answering each other) in a chat with no person writing; default 6
     secretary: # optional: secretary mode, the bot connected to the owner's own account (Chat Automation); see docs/secretary.md. Without it nothing of the chats is recorded
       role: secretary # optional: the role that reads the chats and answers; one roles: defines; default secretary
       retention: 3m # optional: how long the chats' messages are kept; default the bot's retention
