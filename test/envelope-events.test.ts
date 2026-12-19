@@ -347,6 +347,26 @@ const KINDS: [string, ModelEvent][] = [
     ),
   ],
   [
+    "business-deleted",
+    businessMessageEvent(
+      "tcldbot",
+      {
+        chat: { id: 77, name: EVIL, username: "friend" },
+        message: {
+          chatId: 77,
+          messageId: 5,
+          direction: "incoming",
+          text: EVIL,
+          kind: "text",
+          date: NOW,
+        },
+        deleted: [5, 6],
+        canReply: false,
+      },
+      "mcp__teleclaude__secretary",
+    ),
+  ],
+  [
     "topic-renamed",
     topicChangeEvent(
       "tcldbot",

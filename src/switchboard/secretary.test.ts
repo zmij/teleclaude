@@ -13,6 +13,7 @@ const BOT = 900;
 const OWNER = 41;
 const FRIEND = 77;
 const HELPER_BOT = 555;
+const BASE = { role: "secretary", deletions: "record", refusal: "Not yours, sorry." } as const;
 
 const connectionRaw = (over: Record<string, unknown> = {}) => ({
   id: "conn-1",
@@ -117,6 +118,9 @@ describe("Secretary", () => {
   let calls: { method: string; params: Record<string, unknown> }[];
   let sentId: number;
   let secretary: Secretary;
+  let deliverEdits: { debounceMs: number; model: string } | undefined;
+  let timers: (() => void)[];
+  let clock: number;
 
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-secretary-"));
@@ -126,6 +130,9 @@ describe("Secretary", () => {
     delivered = [];
     calls = [];
     sentId = 1000;
+    deliverEdits = undefined;
+    timers = [];
+    clock = 1_700_000_500_000;
     secretary = new Secretary({
       botId: BOT,
       ownerId: OWNER,
@@ -144,7 +151,12 @@ describe("Secretary", () => {
       },
       deliver: (event) => delivered.push(event),
       log: () => {},
-      now: () => 1_700_000_500_000,
+      deliverEdits: () => deliverEdits,
+      setTimer: (_ms, run) => {
+        timers.push(run);
+        return { cancel: () => timers.splice(timers.indexOf(run), 1) };
+      },
+      now: () => clock,
     });
   });
 
@@ -191,7 +203,7 @@ describe("Secretary", () => {
   });
 
   it("records every chat with secretary:, and routes only the allowlisted ones", async () => {
-    config = { role: "secretary", chats: [] };
+    config = { ...BASE, chats: [] };
     await connect();
     await secretary.onUpdate(message({ text: "hi" }));
     expect(store.business.messages("conn-1", FRIEND, 10)).toMatchObject([
@@ -199,7 +211,7 @@ describe("Secretary", () => {
     ]);
     expect(delivered).toEqual([]);
 
-    config = { role: "secretary", chats: [{ username: "friend", reply: true }] };
+    config = { ...BASE, chats: [{ username: "friend", reply: true }] };
     await secretary.onUpdate(message({ text: "again" }));
     await secretary.onUpdate(
       message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "mine" }),
@@ -213,7 +225,7 @@ describe("Secretary", () => {
   });
 
   it("drops the chat with the bot itself and a connection not the owner's", async () => {
-    config = { role: "secretary", chats: [{ id: BOT, reply: true }] };
+    config = { ...BASE, chats: [{ id: BOT, reply: true }] };
     await connect();
     await secretary.onUpdate(message({ chat: { id: BOT, type: "private" } }));
     await connect({ id: "other", user: { id: 9, first_name: "Stranger" } });
@@ -224,7 +236,7 @@ describe("Secretary", () => {
   });
 
   it("looks up a connection it hasn't heard of", async () => {
-    config = { role: "secretary", chats: [{ id: FRIEND, reply: false }] };
+    config = { ...BASE, chats: [{ id: FRIEND, reply: false }] };
     await secretary.onUpdate(message({ connection: "late" }));
     expect(calls).toEqual([
       { method: "getBusinessConnection", params: { business_connection_id: "late" } },
@@ -234,7 +246,7 @@ describe("Secretary", () => {
   });
 
   it("never routes what the bot sent on the owner's behalf, nor its edits", async () => {
-    config = { role: "secretary", chats: [{ id: FRIEND, reply: true }] };
+    config = { ...BASE, chats: [{ id: FRIEND, reply: true }] };
     await connect();
     const id = await secretary.reply(FRIEND, "on my way");
     expect(calls.at(-1)).toEqual({
@@ -263,12 +275,12 @@ describe("Secretary", () => {
   });
 
   it("refuses replies outside the allowlist, without reply: true, or without the right", async () => {
-    config = { role: "secretary", chats: [{ id: FRIEND, reply: false }] };
+    config = { ...BASE, chats: [{ id: FRIEND, reply: false }] };
     await expect(secretary.reply(FRIEND, "x")).rejects.toThrow(/not connected/);
     await connect();
     await expect(secretary.reply(12, "x")).rejects.toThrow(/not on secretary.chats/);
     await expect(secretary.reply(FRIEND, "x")).rejects.toThrow(/without reply: true/);
-    config = { role: "secretary", chats: [{ id: FRIEND, reply: true }] };
+    config = { ...BASE, chats: [{ id: FRIEND, reply: true }] };
     await connect({ rights: { can_read_messages: true } });
     await expect(secretary.reply(FRIEND, "x")).rejects.toThrow(/does not let the bot reply/);
     await connect({ is_enabled: false });
@@ -279,7 +291,7 @@ describe("Secretary", () => {
   });
 
   it("routes a chat with a bot only under the peer loop guards", async () => {
-    config = { role: "secretary", chats: [{ id: HELPER_BOT, reply: false }] };
+    config = { ...BASE, chats: [{ id: HELPER_BOT, reply: false }] };
     await connect();
     const botChat = { id: HELPER_BOT, type: "private", first_name: "Helper", username: "help_bot" };
     const fromBot = { id: HELPER_BOT, is_bot: true, first_name: "Helper" };
@@ -297,7 +309,7 @@ describe("Secretary", () => {
   });
 
   it("marks deletions, and reads chats and history for the role", async () => {
-    config = { role: "secretary", chats: [{ id: FRIEND, reply: true }] };
+    config = { ...BASE, chats: [{ id: FRIEND, reply: true }] };
     await connect();
     await secretary.onUpdate(message({ message_id: 50, text: "gone soon" }));
     await secretary.onUpdate({
@@ -315,7 +327,214 @@ describe("Secretary", () => {
   });
 });
 
+describe("Secretary: edits, deletions and others' connections", () => {
+  let dir: string;
+  let store: MessageStore;
+  let config: SecretaryConfig | undefined;
+  let delivered: BusinessMessageEvent[];
+  let calls: { method: string; params: Record<string, unknown> }[];
+  let deliverEdits: { debounceMs: number; model: string } | undefined;
+  let timers: (() => void)[];
+  let clock: number;
+  let secretary: Secretary;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-secretary-edits-"));
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    config = { ...BASE, chats: [{ id: FRIEND, reply: true }] };
+    delivered = [];
+    calls = [];
+    deliverEdits = undefined;
+    timers = [];
+    // Close to the messages' send time, so their edits are not "over a day old".
+    clock = 1_700_000_500_000;
+    secretary = new Secretary({
+      botId: BOT,
+      ownerId: OWNER,
+      config: () => config,
+      store: store.business,
+      peerGuard: new PeerGuard({ ratePerMinute: 100, maxChain: 100 }, 60_000, () => 0),
+      callApi: async (method, params) => {
+        calls.push({ method, params });
+        return { message_id: 1, date: 1 };
+      },
+      tellOwner: async () => {},
+      deliver: (event) => delivered.push(event),
+      log: () => {},
+      deliverEdits: () => deliverEdits,
+      setTimer: (_ms, run) => {
+        timers.push(run);
+        return {
+          cancel: () => {
+            const at = timers.indexOf(run);
+            if (at >= 0) {
+              timers.splice(at, 1);
+            }
+          },
+        };
+      },
+      now: () => clock,
+    });
+    const update = businessUpdateOf({ update_id: 1, business_connection: connectionRaw() });
+    if (update === undefined || update === "invalid") {
+      throw new Error("bad connection");
+    }
+    await secretary.onUpdate(update);
+  });
+
+  afterEach(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const fire = () => {
+    for (const run of timers.splice(0)) {
+      run();
+    }
+  };
+
+  it("keeps every version of an edited message, and stores edits only without deliver-edits", async () => {
+    await secretary.onUpdate(message({ message_id: 7, text: "I'll pay 100" }));
+    await secretary.onUpdate(message({ message_id: 7, text: "I'll pay 10" }, true));
+    await secretary.onUpdate(message({ message_id: 7, text: "I never said that" }, true));
+    fire();
+    expect(delivered.map((event) => event.message.text)).toEqual(["I'll pay 100"]);
+    const [kept] = secretary.history(FRIEND, 10).messages;
+    expect(kept?.text).toBe("I never said that");
+    expect(kept?.versions?.map((version) => version.text)).toEqual(["I'll pay 100", "I'll pay 10"]);
+  });
+
+  it("passes a routed message's edit on by the bot's edit rules: debounced, with the text the role got", async () => {
+    deliverEdits = { debounceMs: 30_000, model: "haiku" };
+    await secretary.onUpdate(message({ message_id: 8, text: "meet at 5" }));
+    await secretary.onUpdate(message({ message_id: 8, text: "meet at 6" }, true));
+    await secretary.onUpdate(message({ message_id: 8, text: "meet at 7" }, true));
+    expect(delivered).toHaveLength(1);
+    fire();
+    expect(delivered).toHaveLength(2);
+    expect(delivered[1]).toMatchObject({
+      edited: true,
+      previous: "meet at 5",
+      model: "haiku",
+      message: { messageId: 8, text: "meet at 7" },
+    });
+    // Edited and back to what the role got within the debounce: nothing to pass on.
+    await secretary.onUpdate(message({ message_id: 8, text: "meet at 8" }, true));
+    await secretary.onUpdate(message({ message_id: 8, text: "meet at 7" }, true));
+    fire();
+    expect(delivered).toHaveLength(2);
+  });
+
+  it("never passes on edits of messages it didn't route", async () => {
+    deliverEdits = { debounceMs: 30_000, model: "haiku" };
+    config = { ...BASE, chats: [] };
+    await secretary.onUpdate(message({ message_id: 9, text: "a" }));
+    config = { ...BASE, chats: [{ id: FRIEND, reply: true }] };
+    await secretary.onUpdate(message({ message_id: 9, text: "b" }, true));
+    fire();
+    expect(delivered).toEqual([]);
+    expect(secretary.history(FRIEND, 10).messages[0]?.versions).toHaveLength(1);
+  });
+
+  it("records deletions only, unless deletions: notify", async () => {
+    const deleted = {
+      kind: "deleted" as const,
+      connectionId: "conn-1",
+      chatId: FRIEND,
+      messageIds: [20, 21],
+    };
+    await secretary.onUpdate(message({ message_id: 20, text: "first" }));
+    await secretary.onUpdate(message({ message_id: 21, text: "second" }));
+    await secretary.onUpdate(deleted);
+    expect(delivered).toHaveLength(2);
+    config = { ...BASE, deletions: "notify", chats: [{ id: FRIEND, reply: true }] };
+    await secretary.onUpdate(deleted);
+    expect(delivered[2]).toMatchObject({
+      deleted: [20, 21],
+      message: { messageId: 20, text: "first" },
+      canReply: false,
+    });
+  });
+
+  it("refuses someone else's connection politely, at most once a day", async () => {
+    const stranger = { id: "theirs", user: { id: 9, first_name: "Stranger" }, user_chat_id: 9 };
+    const connect = async () => {
+      const update = businessUpdateOf({
+        update_id: 2,
+        business_connection: connectionRaw(stranger),
+      });
+      if (update === undefined || update === "invalid") {
+        throw new Error("bad connection");
+      }
+      await secretary.onUpdate(update);
+    };
+    await connect();
+    await secretary.onUpdate(message({ connection: "theirs" }));
+    const refusals = () => calls.filter((call) => call.method === "sendMessage");
+    expect(refusals()).toEqual([
+      { method: "sendMessage", params: { chat_id: 9, text: "Not yours, sorry." } },
+    ]);
+    clock += 24 * 60 * 60 * 1000;
+    await secretary.onUpdate(message({ connection: "theirs" }));
+    expect(refusals()).toHaveLength(2);
+    expect(delivered).toEqual([]);
+    expect(store.business.chats("theirs")).toEqual([]);
+  });
+});
+
 describe("the business tables", () => {
+  it("upgrades a schema 67 store: earlier versions, routed marks, refusals", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-business-store-"));
+    const file = path.join(dir, "bot.sqlite");
+    try {
+      MessageStore.open(file).close();
+      const db = new DatabaseSync(file);
+      db.exec(
+        "DROP TABLE business_message_edits; DROP TABLE business_messages; DROP TABLE business_connections; PRAGMA user_version = 66",
+      );
+      db.close();
+      // Back to 67 as it shipped, then the step to 68.
+      MessageStore.open(file).close();
+      const old = new DatabaseSync(file);
+      old.exec(
+        "DROP TABLE business_message_edits; ALTER TABLE business_messages DROP COLUMN routed; ALTER TABLE business_connections DROP COLUMN refused_at; PRAGMA user_version = 67",
+      );
+      old.close();
+      const store = MessageStore.open(file);
+      store.business.putConnection({
+        id: "c",
+        userId: 1,
+        enabled: true,
+        rights: [],
+        date: 1,
+        updatedAt: 2,
+      });
+      store.business.noteRefused(1, 5);
+      expect(store.business.refusedAt(1)).toBe(5);
+      const row = {
+        connectionId: "c",
+        chatId: 2,
+        messageId: 3,
+        outgoing: false,
+        byBot: false,
+        kind: "text",
+        date: 1,
+      };
+      store.business.record({ ...row, text: "a" }, 1);
+      store.business.markRouted("c", 2, 3);
+      expect(store.business.record({ ...row, text: "b" }, 2, 2)).toMatchObject({
+        routed: true,
+        text: "a",
+      });
+      expect(store.business.versions("c", 2, 3)).toEqual([
+        { kind: "text", text: "a", validFrom: 1, replacedAt: 2 },
+      ]);
+      store.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("upgrades a schema 66 store", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-business-store-"));
     const file = path.join(dir, "bot.sqlite");
@@ -323,7 +542,7 @@ describe("the business tables", () => {
       MessageStore.open(file).close();
       const db = new DatabaseSync(file);
       db.exec(
-        "DROP TABLE business_messages; DROP TABLE business_connections; PRAGMA user_version = 66",
+        "DROP TABLE business_message_edits; DROP TABLE business_messages; DROP TABLE business_connections; PRAGMA user_version = 66",
       );
       db.close();
       const store = MessageStore.open(file);
@@ -338,7 +557,7 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 67 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 68 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

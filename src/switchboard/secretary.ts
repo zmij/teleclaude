@@ -1,8 +1,10 @@
+import type { DeliverEditsConfig } from "../shared/config.js";
 import {
   type BusinessChatSummary,
   type BusinessConnectionInfo,
   type BusinessMessageEvent,
   type BusinessMessageRecord,
+  DEFAULT_SECRETARY_REFUSAL,
   type SecretaryConfig,
   type SecretaryResult,
   secretaryChatOf,
@@ -14,6 +16,7 @@ import {
   type BusinessUpdate,
   parseBusinessConnection,
 } from "./business-updates.js";
+import { EditRelay } from "./edits.js";
 import { type PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 
 /**
@@ -35,7 +38,16 @@ import { type PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
  *   routed only under the peer loop guards.
  * - **Replies:** the role sends into an allowlisted chat with `reply: true`,
  *   while the connection is enabled and may reply.
+ * - **Edits and deletions** are recorded, every earlier version kept (evidence
+ *   in a dispute). An edit of a routed message follows the bot's own edit
+ *   rules (`deliver-edits`, edits.ts); deletions reach the role only with
+ *   `secretary.deletions: notify`.
+ * - **Others connecting the bot** get a fixed, polite refusal at most once a
+ *   day each (`secretary.refusal`); no model reads anything of theirs.
  */
+
+/** How often someone other than the owner is told the bot won't work for them (owner's choice: once a day). */
+export const REFUSAL_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export interface SecretaryDeps {
   /** The bot's own user id. */
@@ -54,6 +66,10 @@ export interface SecretaryDeps {
   deliver: (event: BusinessMessageEvent) => void;
   /** Logs with ids only: never names or texts. */
   log: (event: string, text: string, attributes: Record<string, string | number | boolean>) => void;
+  /** The bot's `deliver-edits` now: edits of routed messages follow it. */
+  deliverEdits?: () => DeliverEditsConfig | undefined;
+  /** A timer for the edits' debounce. */
+  setTimer?: (ms: number, run: () => void) => { cancel(): void };
   now?: () => number;
 }
 
@@ -69,10 +85,59 @@ export class Secretary {
   readonly #now: () => number;
   /** Connection ids getBusinessConnection could not read: asked again only when Telegram reports them. */
   readonly #unreadable = new Set<string>();
+  /** Edits of routed messages, by the bot's own edit rules (keyed by chat and message). */
+  readonly #edits: EditRelay;
+  /** The latest edited version of each routed message whose edit waits for its debounce. */
+  readonly #editEvents = new Map<string, BusinessMessageEvent>();
+  /** The message whose edit is being handed to the relay (its debounce timer cleans up after it). */
+  #editKey: string | undefined;
 
   constructor(deps: SecretaryDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    const setTimer =
+      deps.setTimer ??
+      ((ms: number, run: () => void) => {
+        const timer = setTimeout(run, ms);
+        timer.unref?.();
+        return { cancel: () => clearTimeout(timer) };
+      });
+    this.#edits = new EditRelay({
+      config: () => deps.deliverEdits?.(),
+      // The chat is on the allowlist: both sides' edits count.
+      allowed: () => true,
+      // The role's messages are never queued by the switchboard's marks.
+      queuedBy: () => undefined,
+      handedTo: (chatId, messageId) =>
+        this.#editEvents.has(`${chatId}:${messageId}`) ? "role" : undefined,
+      replaceQueued: async () => false,
+      deliver: async (_role, edit, previous, model) => {
+        const key = `${edit.chatId}:${edit.messageId}`;
+        const event = this.#editEvents.get(key);
+        this.#editEvents.delete(key);
+        if (event === undefined) {
+          return false;
+        }
+        this.#deps.deliver({ ...event, previous, model });
+        this.#deps.log("secretary.edit_routed", "an edit goes to the secretary role", {
+          chat_id: edit.chatId,
+          message_id: edit.messageId,
+        });
+        return true;
+      },
+      now: this.#now,
+      setTimer: (ms, run) => {
+        const key = this.#editKey;
+        return setTimer(ms, () => {
+          run();
+          // Passed on, or edited back to what the role got: nothing waits any more.
+          if (key !== undefined) {
+            this.#editEvents.delete(key);
+          }
+        });
+      },
+      log: (line) => this.#deps.log("secretary.edit", line, {}),
+    });
   }
 
   async onUpdate(update: BusinessUpdate): Promise<void> {
@@ -99,6 +164,7 @@ export class Secretary {
           chat_id: update.chatId,
           count: changed,
         });
+        this.#deletionNotice(connection, update.chatId, update.messageIds);
         return;
       }
     }
@@ -201,6 +267,74 @@ export class Secretary {
     return messageId;
   }
 
+  /** With `secretary.deletions: notify`, deletions in an allowlisted chat reach the role. */
+  #deletionNotice(connection: StoredConnection, chatId: number, messageIds: number[]): void {
+    const config = this.#deps.config();
+    if (config?.deletions !== "notify" || messageIds.length === 0) {
+      return;
+    }
+    const records = messageIds
+      .map((id) => this.#deps.store.find(connection.id, chatId, id))
+      .filter((record) => record !== undefined);
+    const known = this.#deps.store.chats(connection.id).find((chat) => chat.chatId === chatId);
+    const entry = secretaryChatOf(config, {
+      id: chatId,
+      ...(known?.username !== undefined && { username: known.username }),
+    });
+    const first = records[0];
+    if (entry === undefined || first === undefined) {
+      // Not a routed chat, or nothing of them was recorded: kept only.
+      return;
+    }
+    this.#deps.deliver({
+      type: "business-message",
+      role: config.role,
+      chat: {
+        id: chatId,
+        ...(known?.name !== undefined && { name: known.name }),
+        ...(known?.username !== undefined && { username: known.username }),
+        ...(known?.bot === true && { bot: true }),
+      },
+      message: first,
+      deleted: records.map((record) => record.messageId),
+      canReply: false,
+    });
+    this.#deps.log("secretary.deletion_routed", "deletions go to the secretary role", {
+      chat_id: chatId,
+      count: records.length,
+    });
+  }
+
+  /**
+   * Someone other than the owner connected the bot (or writes through their
+   * connection): a fixed, polite refusal in their chat with the bot, at most
+   * once a day each. No model reads anything of theirs.
+   */
+  async #refuse(connection: StoredConnection): Promise<void> {
+    if (!connection.enabled || connection.userId === this.#deps.ownerId) {
+      return;
+    }
+    const last = this.#deps.store.refusedAt(connection.userId);
+    if (last !== undefined && this.#now() - last < REFUSAL_INTERVAL_MS) {
+      return;
+    }
+    this.#deps.store.noteRefused(connection.userId, this.#now());
+    try {
+      await this.#deps.callApi("sendMessage", {
+        chat_id: connection.userChatId ?? connection.userId,
+        text: this.#deps.config()?.refusal ?? DEFAULT_SECRETARY_REFUSAL,
+      });
+      this.#deps.log("secretary.refused", "told someone else the bot is not theirs", {
+        user_id: connection.userId,
+      });
+    } catch (error) {
+      this.#deps.log("secretary.refuse_failed", "refusing someone else's connection failed", {
+        user_id: connection.userId,
+        error: (error as Error).message,
+      });
+    }
+  }
+
   async #connection(update: BusinessConnectionUpdate): Promise<void> {
     const stored: StoredConnection = {
       id: update.id,
@@ -222,6 +356,9 @@ export class Secretary {
       can_reply: stored.rights.includes("can_reply"),
       known: before !== undefined,
     });
+    if (!owner) {
+      await this.#refuse(stored);
+    }
     const changed =
       before === undefined ||
       before.enabled !== stored.enabled ||
@@ -260,7 +397,9 @@ export class Secretary {
         }.`,
       );
       if (!owner) {
-        lines.push("teleclaude handles only your own account's connection: this one is ignored.");
+        lines.push(
+          "teleclaude handles only your own account's connection: this one is ignored, and they are told so politely (at most once a day).",
+        );
       } else if (this.#deps.config() === undefined) {
         lines.push(
           "Secretary mode is not configured for this bot (secretary:), so nothing of the chats is recorded.",
@@ -323,6 +462,10 @@ export class Secretary {
         "a business message of a connection not the owner's; dropped",
         ids,
       );
+      const other = this.#deps.store.connection(message.connectionId);
+      if (other !== undefined) {
+        await this.#refuse(other);
+      }
       return;
     }
     const config = this.#deps.config();
@@ -357,6 +500,14 @@ export class Secretary {
       this.#now(),
       edited ? (message.editDate ?? this.#now()) : undefined,
     );
+    if (edited) {
+      // Recorded above, the earlier version kept. Passed on only as the bot's
+      // own edits are (`deliver-edits`), and only for a message the role got.
+      if (before?.routed === true && before.byBot !== true && !sentByThisBot) {
+        await this.#edit(connection, message, config, before.text, outgoing);
+      }
+      return;
+    }
     if (sentByThisBot || before?.byBot === true) {
       // What the bot sent on the owner's behalf never comes back to the session.
       this.#deps.log(
@@ -404,9 +555,21 @@ export class Secretary {
       ...(message.text !== undefined && { text: message.text }),
       kind: message.kind,
       date: message.date,
-      ...(edited && message.editDate !== undefined && { editedAt: message.editDate }),
     };
-    this.#deps.deliver({
+    this.#deps.deliver(this.#event(connection, message, config, entry.reply, botChat, record));
+    this.#deps.store.markRouted(connection.id, message.chat.id, message.messageId);
+    this.#deps.log("secretary.routed", "a business message goes to the secretary role", ids);
+  }
+
+  #event(
+    connection: StoredConnection,
+    message: BusinessMessageUpdate,
+    config: SecretaryConfig,
+    reply: boolean,
+    botChat: boolean,
+    record: BusinessMessageRecord,
+  ): BusinessMessageEvent {
+    return {
       type: "business-message",
       role: config.role,
       chat: {
@@ -416,10 +579,55 @@ export class Secretary {
         ...(botChat && { bot: true }),
       },
       message: record,
-      ...(edited && { edited: true }),
-      canReply: entry.reply && connection.enabled && connection.rights.includes("can_reply"),
+      canReply: reply && connection.enabled && connection.rights.includes("can_reply"),
+    };
+  }
+
+  /** An edit of a message the role got: by the bot's edit rules (edits.ts). */
+  async #edit(
+    connection: StoredConnection,
+    message: BusinessMessageUpdate,
+    config: SecretaryConfig,
+    previous: string | undefined,
+    outgoing: boolean,
+  ): Promise<void> {
+    const entry = secretaryChatOf(config, message.chat);
+    if (entry === undefined) {
+      return;
+    }
+    const botChat = this.#deps.store.isBotChat(connection.id, message.chat.id);
+    const record = this.#deps.store.find(connection.id, message.chat.id, message.messageId);
+    if (record === undefined) {
+      return;
+    }
+    const key = `${message.chat.id}:${message.messageId}`;
+    this.#editEvents.set(key, {
+      ...this.#event(connection, message, config, entry.reply, botChat, record),
+      edited: true,
     });
-    this.#deps.log("secretary.routed", "a business message goes to the secretary role", ids);
+    this.#editKey = key;
+    let outcome: string;
+    try {
+      outcome = await this.#edits.onEdit({
+        chatId: message.chat.id,
+        messageId: message.messageId,
+        sentAt: message.date,
+        fromId: message.from?.id ?? (outgoing ? connection.userId : 0),
+        forwarded: message.forwarded === true,
+        text: message.text ?? "",
+        previous,
+      });
+    } finally {
+      this.#editKey = undefined;
+    }
+    if (outcome !== "debounced") {
+      this.#editEvents.delete(key);
+    }
+    this.#deps.log("secretary.edited", "a routed business message was edited", {
+      chat_id: message.chat.id,
+      message_id: message.messageId,
+      outcome,
+    });
   }
 
   async #guardNotice(

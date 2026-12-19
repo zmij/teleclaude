@@ -87,7 +87,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   "all-watch": { quiet: true },
   "handoff-unavailable": { quiet: false },
   "chat-migrated": { quiet: false },
-  "secretary-connection": { quiet: false },
+  "secretary-connection": { quiet: true },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */

@@ -45,6 +45,39 @@ export const BUSINESS_SCHEMA = `
   CREATE INDEX IF NOT EXISTS business_messages_by_received ON business_messages (received_at);
 `;
 
+/**
+ * Schema 68: every earlier version of an edited business message (kept as
+ * evidence, never overwritten), whether a message was routed to the
+ * secretary role (its edits follow it), and when a stranger was last refused.
+ */
+export const BUSINESS_EDITS_STEP = `
+  CREATE TABLE IF NOT EXISTS business_message_edits (
+    connection_id TEXT    NOT NULL,
+    chat_id       INTEGER NOT NULL,
+    message_id    INTEGER NOT NULL,
+    kind          TEXT    NOT NULL,
+    text          TEXT,
+    valid_from    INTEGER NOT NULL,   -- when this version was written (send or edit time, ms)
+    replaced_at   INTEGER NOT NULL    -- when the next version replaced it (ms)
+  );
+  CREATE INDEX IF NOT EXISTS business_edits_by_message
+    ON business_message_edits (connection_id, chat_id, message_id);
+`;
+
+/** Schema 68's added columns, each added only where it is missing. */
+export const BUSINESS_EDITS_COLUMNS = [
+  [
+    "business_messages",
+    "routed",
+    "ALTER TABLE business_messages ADD COLUMN routed INTEGER NOT NULL DEFAULT 0",
+  ],
+  [
+    "business_connections",
+    "refused_at",
+    "ALTER TABLE business_connections ADD COLUMN refused_at INTEGER",
+  ],
+] as const;
+
 export interface StoredConnection {
   id: string;
   userId: number;
@@ -153,13 +186,40 @@ export class BusinessStore {
     row: BusinessMessageRow,
     receivedAt: number,
     editedAt?: number,
-  ): { byBot: boolean } | undefined {
+  ): { byBot: boolean; routed: boolean; text?: string } | undefined {
     const before = this.#db
       .prepare(
-        "SELECT by_bot FROM business_messages WHERE connection_id = ? AND chat_id = ? AND message_id = ?",
+        `SELECT by_bot, routed, kind, text, date, edited_at FROM business_messages
+         WHERE connection_id = ? AND chat_id = ? AND message_id = ?`,
       )
-      .get(row.connectionId, row.chatId, row.messageId) as { by_bot: number } | undefined;
+      .get(row.connectionId, row.chatId, row.messageId) as
+      | {
+          by_bot: number;
+          routed: number;
+          kind: string;
+          text: string | null;
+          date: number;
+          edited_at: number | null;
+        }
+      | undefined;
     if (before !== undefined) {
+      if (before.text !== (row.text ?? null) || before.kind !== row.kind) {
+        // The version being replaced is kept: an edit never overwrites what was said.
+        this.#db
+          .prepare(
+            `INSERT INTO business_message_edits (connection_id, chat_id, message_id, kind, text, valid_from, replaced_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            row.connectionId,
+            row.chatId,
+            row.messageId,
+            before.kind,
+            before.text,
+            before.edited_at ?? before.date,
+            editedAt ?? receivedAt,
+          );
+      }
       this.#db
         .prepare(
           `UPDATE business_messages SET text = ?, kind = ?, edited_at = COALESCE(?, edited_at),
@@ -177,7 +237,11 @@ export class BusinessStore {
           row.chatId,
           row.messageId,
         );
-      return { byBot: before.by_bot === 1 };
+      return {
+        byBot: before.by_bot === 1,
+        routed: before.routed === 1,
+        ...(before.text !== null && { text: before.text }),
+      };
     }
     this.#db
       .prepare(
@@ -216,6 +280,67 @@ export class BusinessStore {
       changed += Number(statement.run(at, connectionId, chatId, id).changes);
     }
     return changed;
+  }
+
+  /** One recorded message, if kept. */
+  find(connectionId: string, chatId: number, messageId: number): BusinessMessageRecord | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT chat_id, message_id, outgoing, by_bot, from_id, from_name, from_username, from_bot,
+                kind, text, date, edited_at, deleted_at
+         FROM business_messages WHERE connection_id = ? AND chat_id = ? AND message_id = ?`,
+      )
+      .get(connectionId, chatId, messageId) as MessageRowShape | undefined;
+    return row === undefined ? undefined : recordOf(row);
+  }
+
+  /** Marks a message routed to the secretary role: its edits follow it. */
+  markRouted(connectionId: string, chatId: number, messageId: number): void {
+    this.#db
+      .prepare(
+        "UPDATE business_messages SET routed = 1 WHERE connection_id = ? AND chat_id = ? AND message_id = ?",
+      )
+      .run(connectionId, chatId, messageId);
+  }
+
+  /** A message's earlier versions, oldest first. */
+  versions(
+    connectionId: string,
+    chatId: number,
+    messageId: number,
+  ): { kind: string; text?: string; validFrom: number; replacedAt: number }[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT kind, text, valid_from, replaced_at FROM business_message_edits
+         WHERE connection_id = ? AND chat_id = ? AND message_id = ? ORDER BY replaced_at, rowid`,
+      )
+      .all(connectionId, chatId, messageId) as unknown as {
+      kind: string;
+      text: string | null;
+      valid_from: number;
+      replaced_at: number;
+    }[];
+    return rows.map((row) => ({
+      kind: row.kind,
+      ...(row.text !== null && { text: row.text }),
+      validFrom: row.valid_from,
+      replacedAt: row.replaced_at,
+    }));
+  }
+
+  /** When this user was last refused (any of their connections), if ever. */
+  refusedAt(userId: number): number | undefined {
+    const row = this.#db
+      .prepare("SELECT MAX(refused_at) AS at FROM business_connections WHERE user_id = ?")
+      .get(userId) as { at: number | null } | undefined;
+    return row?.at ?? undefined;
+  }
+
+  /** Notes that this user was refused now. */
+  noteRefused(userId: number, at: number): void {
+    this.#db
+      .prepare("UPDATE business_connections SET refused_at = ? WHERE user_id = ?")
+      .run(at, userId);
   }
 
   /** Whether a bot ever wrote in the chat (it is a chat with a bot). */
@@ -266,14 +391,28 @@ export class BusinessStore {
            ORDER BY date DESC, message_id DESC LIMIT ?) ORDER BY date, message_id`,
       )
       .all(connectionId, chatId, limit) as unknown as MessageRowShape[];
-    return rows.map(recordOf);
+    return rows.map((row) => {
+      const record = recordOf(row);
+      if (row.edited_at === null) {
+        return record;
+      }
+      const versions = this.versions(connectionId, chatId, row.message_id);
+      return versions.length === 0 ? record : { ...record, versions };
+    });
   }
 
   /** Deletes messages received before `before`; returns how many. */
   pruneBefore(before: number): number {
-    return Number(
+    const pruned = Number(
       this.#db.prepare("DELETE FROM business_messages WHERE received_at < ?").run(before).changes,
     );
+    // Earlier versions go with their message.
+    this.#db.exec(
+      `DELETE FROM business_message_edits WHERE NOT EXISTS (SELECT 1 FROM business_messages m
+         WHERE m.connection_id = business_message_edits.connection_id
+           AND m.chat_id = business_message_edits.chat_id AND m.message_id = business_message_edits.message_id)`,
+    );
+    return pruned;
   }
 }
 

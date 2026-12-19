@@ -827,6 +827,8 @@ telegram:
     secretary: # optional: secretary mode, the bot connected to the owner's own account (Chat Automation); see docs/secretary.md. Without it nothing of the chats is recorded
       role: secretary # optional: the role that reads the chats and answers; one roles: defines; default secretary
       retention: 3m # optional: how long the chats' messages are kept; default the bot's retention
+      deletions: record # optional: record (default; deletions only recorded) or notify (also told to the role, in chats on chats:); edits follow deliver-edits
+      refusal: "…" # optional: the fixed text sent, at most once a day, to anyone else who connects the bot; default a polite English refusal
       chats: # optional: the chats routed to the role as messages come (the rest are only recorded): user ids, @usernames, or { chat, reply }
         - 123456789
         - { chat: "@a_friend", reply: true } # reply: the role may answer there as the owner; default false

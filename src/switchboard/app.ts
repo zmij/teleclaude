@@ -3402,6 +3402,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     deliver: (event) => server.deliverSecretary(event),
     log: (event, text, attributes) => events.info(event, text, attributes),
+    deliverEdits: () => bot.deliverEdits,
     now,
   });
 

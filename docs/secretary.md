@@ -11,9 +11,18 @@ chats with other people, records them, and passes the chats you choose to a sess
 2. In Telegram, open Settings, **Chat Automation**, and choose the bot. Pick which chats it covers
    (existing chats, contacts, non-contacts, or a list), and whether it may reply.
 
-The bot tells you in your private chat with it when an account connects it, changes what it may
-do, or ends the connection. `/info` (or the `info` tool) lists the connections. A connection by
-anyone but you is reported and otherwise ignored.
+The bot tells you in your private chat with it (silently) when an account connects it, changes
+what it may do, or ends the connection. `/info` (or the `info` tool) lists the connections.
+
+A connection by anyone but you is reported to you and otherwise ignored: nothing of its chats is
+recorded or read by a model. The person gets a fixed, polite message in their chat with the bot,
+at most once a day, whether they just connected it or messages keep coming through their
+connection:
+
+> Hello! This bot is a personal assistant for its owner's own account and can't work for other
+> accounts. Please disconnect it in Settings > Chat Automation (Telegram Business). Thank you!
+
+`secretary.refusal` replaces the text.
 
 ## What teleclaude does
 
@@ -22,6 +31,10 @@ Without a `secretary:` section in the bot's config, nothing else happens: no cha
 With it, every message of your connection is **recorded**, with edits and deletions, in tables
 of their own in the bot's store, for the secretary role to read and analyse. That alone is a
 useful setup: record your conversations now, analyse them later.
+
+Nothing recorded is overwritten: an edited message keeps every earlier version, and a deleted
+one keeps its text, marked deleted, until retention removes it. That makes the record useful as
+evidence if what was said is disputed later.
 
 The chats you list under `chats:` are also **routed**: each message there goes to a session
 holding the secretary role as it arrives, your own messages as a record of what you wrote, the
@@ -37,6 +50,8 @@ telegram:
     secretary:
       role: secretary # optional; the default
       retention: 3m # optional; default the bot's retention
+      deletions: record # optional: record (default) or notify, see below
+      # refusal: "…" # optional: the text for others who connect the bot
       chats: # optional; without it, everything is only recorded
         - 123456789 # a user id
         - "@a_friend" # a username
@@ -45,6 +60,17 @@ telegram:
 
 The role must be one the bot's `roles:` defines. Give it its own instructions: how to read the
 chats, and when (if ever) to answer.
+
+## Edits and deletions
+
+- **Edits** of a message the role got follow the bot's own rules for edited messages
+  ([`deliver-edits`](messages.md#edited-messages)): off by default, so they are only recorded.
+  With `deliver-edits` on, an edit reaches the role after the debounce, the last edit of a burst
+  winning, and only when a small model finds it changes the meaning; the role sees the text it
+  got before beside the new one. Edits of forwarded messages, of messages over a day old, and of
+  messages that were never routed are only recorded.
+- **Deletions** are only recorded by default. With `deletions: notify`, deletions in a chat on
+  `chats:` reach the role too, with what the deleted messages said.
 
 ## Chats with bots
 
@@ -58,7 +84,6 @@ messages reach the bot the normal way.
 
 - Only a session holding the secretary role reads the chats and answers there. With none
   attached, the routed messages are kept for the role; they never go to the front desk.
-- Sandbox sessions and sessions of other OS users can't use it.
 - What the bot sent as you is recorded and never passed back to the session.
 - Logs carry ids only, never names or texts.
 

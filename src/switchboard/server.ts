@@ -1359,8 +1359,6 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "handoff",
   "all-watch",
   "runtime-settings",
-  // The owner's personal chats (secretary mode).
-  "secretary",
 ]);
 
 /**
@@ -1385,7 +1383,6 @@ const SANDBOX_DENIED_TOOLS = [
   "manage_topics",
   "restart",
   "secret_link",
-  "secretary",
   "spawn",
   "sticker_create",
   "sticker_pack",
