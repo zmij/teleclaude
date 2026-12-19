@@ -1304,6 +1304,25 @@ describe("ownerPrompt", () => {
       ].join("\n"),
     );
   });
+
+  it("names the bot whose chat a message came from when it isn't the runner's own (#287)", () => {
+    expect(
+      ownerPrompt(
+        owner("look", {
+          media: { kind: "photo", description: "[photo 800×600]", downloadable: true },
+          replyTo: 40,
+          bot: "other_bot",
+        }),
+        undefined,
+      ),
+    ).toBe(
+      [
+        "[photo 800×600] (message 50 of bot other_bot: download it with the teleclaude download tool to look at it)",
+        "look",
+        "(in reply to message 40 of bot other_bot: read it with the teleclaude history tool)",
+      ].join("\n"),
+    );
+  });
 });
 
 const canUse = (
@@ -3428,6 +3447,28 @@ describe("queued messages (#214)", () => {
     conversation.onOutput(result());
     await flush();
     expect(stdin).toEqual([userLine("one")]);
+  });
+
+  it("tells the owner's messages of another bot's chat from the own bot's, and keeps them so (#287)", async () => {
+    const { out, stdin, conversation, saved } = queueSetup();
+    await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
+    await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
+    await conversation.onOwnerMessage(owner("elsewhere", { messageId: 2, bot: "other_bot" }));
+    expect(out.holds.at(-1)).toEqual({ chatId: 7, messageId: 2, fromId: 7, bot: "other_bot" });
+    // Cancel in other_bot's chat: its message 2, not the own bot's.
+    conversation.onQueueAction("cancel", 7, 2, "other_bot");
+    expect(saved.at(-1)?.queue).toEqual([
+      { text: "two", ref: { chatId: 7, messageId: 2, fromId: 7 } },
+    ]);
+    await conversation.onOwnerMessage(owner("later", { messageId: 3, bot: "other_bot" }));
+    const kept = conversationStateOf(JSON.parse(JSON.stringify(saved.at(-1))));
+    expect(kept.queue?.at(-1)).toEqual({
+      text: "later",
+      ref: { chatId: 7, messageId: 3, fromId: 7, bot: "other_bot" },
+    });
+    conversation.onOutput(result());
+    await flush();
+    expect(stdin).toEqual([userLine("one"), userLine("two")]);
   });
 
   it("on Send now, interrupts the turn and puts the message first", async () => {

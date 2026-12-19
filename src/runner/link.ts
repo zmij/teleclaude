@@ -1,9 +1,16 @@
 /**
- * The runner's link to the bot's switchboard: once claude reports its session
- * id, the runner registers as that session's runner (`runner`), so the
- * owner's private-chat messages come here instead of to the session's
- * bridge; it sends the session's transcript back through the same
- * connection. The connection is made again when it drops.
+ * The runner's link to the bots' switchboards: once claude reports its session
+ * id, the runner registers as that session's runner (`runner`) with the
+ * switchboard of every bot the session is attached to (#287), so the owner's
+ * private-chat messages of each come here instead of to the session's bridge;
+ * it sends the session's transcript back through the same connections, to
+ * every bot's owner chat: the session's terminals. A connection is made again
+ * when it drops.
+ *
+ * The runner's own bot's terminal leads: a send returns its message ids, and
+ * the other terminals' ids are kept against them, so an edit reaches every
+ * copy and a press under any copy names the lead's id. The other terminals'
+ * sends and edits go in order behind the conversation's, never holding it up.
  */
 import { type Reply, SwitchboardError } from "../shared/client.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
@@ -26,7 +33,13 @@ import type {
 } from "../shared/spawn.js";
 import type { SpawnControlEvent, SpawnQueryEvent } from "../shared/spawn-query.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
-import type { LimitsReading, OwnerMessage, TelegramOut } from "./conversion.js";
+import {
+  type LimitsReading,
+  type OwnerMessage,
+  type OwnerRef,
+  type TelegramOut,
+  TYPING_REFRESH_MS,
+} from "./conversion.js";
 import type { MenuEntry } from "./session-commands.js";
 
 function formatOf(options: {
@@ -44,9 +57,23 @@ export interface LinkConnection {
   close(): void;
 }
 
-export interface LinkDeps {
-  /** Connects to the bot's switchboard, starting it if needed. */
+/** Another bot's terminal (#287): the owner's private chat of a bot the session is attached to. */
+export interface OtherTerminal {
+  /** The bot's name: the owner's messages from its chat carry it. */
+  bot: string;
+  /** Connects to that bot's switchboard, starting it if needed. */
   connect(): Promise<LinkConnection>;
+  /** That bot's `runner: drafts:` (default true); false: "typing…" there instead. */
+  drafts?: boolean;
+}
+
+export interface LinkDeps {
+  /** Connects to the runner's own bot's switchboard, starting it if needed. */
+  connect(): Promise<LinkConnection>;
+  /** The terminals of the other bots the session is attached to (#287). */
+  others?: readonly OtherTerminal[];
+  /** The clock, for "typing…" on a terminal without drafts (default Date.now). */
+  now?: () => number;
   /** Waits `ms`; resolves early when `signal` aborts. */
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   log(line: string): void;
@@ -72,6 +99,12 @@ export const ATTACH_RETRY_MS = [500, 1_000, 2_000, 5_000] as const;
  * when a service's PATH has no node.
  */
 export const ATTACH_GRACE_MS = 60_000;
+/**
+ * How many of the runner's messages keep their copies' ids on the other
+ * terminals (for edits and presses there), the oldest dropped first: only the
+ * latest messages are still edited or pressed, and the runner runs for weeks.
+ */
+export const KEPT_COPIES = 1_000;
 
 /** Answers the spawn form's query: the answer, or rejects with why there is none. */
 export type SpawnQueryHandler = (event: SpawnQueryEvent) => Promise<unknown>;
@@ -88,15 +121,54 @@ interface Hosted {
   place: RunnerResult;
 }
 
+/** One terminal: a bot's owner chat, through that bot's switchboard. */
+interface Terminal {
+  /** The bot's name; undefined: the runner's own bot. */
+  readonly bot: string | undefined;
+  readonly connect: () => Promise<LinkConnection>;
+  readonly drafts: boolean;
+  hosted: Hosted | undefined;
+  waiters: (() => void)[];
+  /** Wakes its run loop when the session id changes. */
+  wake: (() => void) | undefined;
+  /** The session the owner was told has not attached here: told once per session. */
+  toldUnattached: string | undefined;
+  /** Another bot's: its sends and edits, in order, behind the conversation's. */
+  chain: Promise<unknown>;
+  /**
+   * Another bot's: a send gave up on it (not linked, or the session not attached
+   * there); later ones try once without waiting, until one goes through.
+   */
+  impatient: boolean;
+  /** The turn (its draft id) whose drafts it refused: "typing…" there for the rest of it. */
+  refusedDraft: number | undefined;
+  /** When "typing…" went to it in place of a draft. */
+  typedAt: number | undefined;
+  /** Another bot's: its copies' message ids, to the lead's. */
+  readonly leads: Map<number, number>;
+}
+
+/** A message's copy on another terminal: its ids once sent, and the lead's once known. */
+interface Copy {
+  ids?: number[] | undefined;
+  lead?: number[];
+}
+
+/** One of a split message's ids on a copy: the same part, or its last. */
+function copyId(ids: number[], index: number): number | undefined {
+  return ids[Math.min(index, ids.length - 1)];
+}
+
 export class SwitchboardLink implements TelegramOut {
   readonly #deps: LinkDeps;
+  readonly #now: () => number;
   readonly #name: string;
   readonly #onMessage: (message: OwnerMessage) => void;
   readonly #onDraftStopped: ((draftId: number) => void) | undefined;
   readonly #onPress: ((event: ButtonPressEvent) => void) | undefined;
   readonly #onQueuedEdit: ((message: OwnerMessage) => void) | undefined;
   readonly #onQueueAction:
-    | ((action: QueueAction, chatId: number, messageId: number) => void)
+    | ((action: QueueAction, chatId: number, messageId: number, bot?: string) => void)
     | undefined;
   readonly #onSpawn: SpawnHandler | undefined;
   readonly #spawnDefault: SpawnLifetime | undefined;
@@ -116,14 +188,15 @@ export class SwitchboardLink implements TelegramOut {
   /** The session's `h_` commands for the menu, sent again after a reconnect. */
   #menu: readonly MenuEntry[] | undefined;
   #sessionId: string | undefined;
-  #hosted: Hosted | undefined;
-  #waiters: (() => void)[] = [];
-  /** The spawns the runner discarded when it started, told on each link. */
+  /** The runner's own bot's terminal first, then the other bots'. */
+  readonly #terminals: readonly Terminal[];
+  readonly #own: Terminal;
+  /** The ids of the spawns the runner discarded when it started, told on each link. */
   readonly #endedSpawns: readonly string[];
-  /** Wakes the run loop when the session id changes. */
-  #wake: (() => void) | undefined;
-  /** The session the owner was told has not attached: told once per session. */
-  #toldUnattached: string | undefined;
+  /** The other terminals' copies of the runner's messages, by the lead's id. */
+  readonly #copies = new Map<number, { index: number; copies: Map<Terminal, Copy> }>();
+  /** The ids of messages the own bot's chat didn't take, led by another's copy: negative. */
+  #nextLead = -1;
 
   constructor(
     deps: LinkDeps,
@@ -134,10 +207,17 @@ export class SwitchboardLink implements TelegramOut {
       onDraftStopped?: (draftId: number) => void;
       /** The owner pressed a button under one of the runner's messages. */
       onPress?: (event: ButtonPressEvent) => void;
-      /** A press on a waiting message's Send now or Cancel (#214). */
-      onQueueAction?: (action: QueueAction, chatId: number, messageId: number) => void;
+      /** A press on a waiting message's Send now or Cancel (#214); `bot`: another bot's chat. */
+      onQueueAction?: (
+        action: QueueAction,
+        chatId: number,
+        messageId: number,
+        bot?: string,
+      ) => void;
       /** The owner edited a message still waiting: its new version (#214). */
       onQueuedEdit?: (message: OwnerMessage) => void;
+      /** The runner's own bot's `runner: drafts:` (default true). */
+      drafts?: boolean;
       /** A session asked this runner for a new one (docs/design/spawning.md). */
       onSpawn?: SpawnHandler;
       /** A spawn's lifetime when it names none (`spawn.default`): /spawn marks it. */
@@ -167,6 +247,7 @@ export class SwitchboardLink implements TelegramOut {
     },
   ) {
     this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
     this.#name = options.name;
     this.#onMessage = options.onMessage;
     this.#onDraftStopped = options.onDraftStopped;
@@ -186,12 +267,52 @@ export class SwitchboardLink implements TelegramOut {
     this.#onPartEvent = options.onPartEvent;
     this.#onSpawnQuery = options.onSpawnQuery;
     this.#onSpawnControl = options.onSpawnControl;
+    const terminal = (
+      bot: string | undefined,
+      connect: () => Promise<LinkConnection>,
+      drafts: boolean,
+    ): Terminal => ({
+      bot,
+      connect,
+      drafts,
+      hosted: undefined,
+      waiters: [],
+      wake: undefined,
+      toldUnattached: undefined,
+      chain: Promise.resolve(),
+      impatient: false,
+      refusedDraft: undefined,
+      typedAt: undefined,
+      leads: new Map(),
+    });
+    this.#own = terminal(undefined, deps.connect, options.drafts ?? true);
+    this.#terminals = [
+      this.#own,
+      ...(deps.others ?? []).map((other) =>
+        terminal(other.bot, other.connect, other.drafts ?? true),
+      ),
+    ];
+  }
+
+  /** The terminals of the other bots. */
+  get #others(): readonly Terminal[] {
+    return this.#terminals.slice(1);
+  }
+
+  /** The terminal of a bot's owner chat (undefined: the runner's own bot's). */
+  #terminalOf(bot: string | undefined): Terminal | undefined {
+    return bot === undefined ? this.#own : this.#others.find((t) => t.bot === bot);
+  }
+
+  /** How a log line names a terminal: nothing for the own bot's. */
+  #of(t: Terminal): string {
+    return t.bot === undefined ? "" : ` of ${t.bot}`;
   }
 
   /**
-   * An extension part's call to its switchboard part, on this link. Never
-   * rejects: a link that is down, or a switchboard that refuses the request
-   * (an older one), is `no-head`.
+   * An extension part's call to its switchboard part, on the own bot's link.
+   * Never rejects: a link that is down, or a switchboard that refuses the
+   * request (an older one), is `no-head`.
    */
   async partCall(
     extension: string,
@@ -199,7 +320,7 @@ export class SwitchboardLink implements TelegramOut {
     input: unknown,
     timeoutMs: number,
   ): Promise<ChannelAnswer> {
-    const hosted = this.#hosted;
+    const hosted = this.#own.hosted;
     if (hosted === undefined) {
       return { error: "the runner is not linked to its switchboard now", code: "no-head" };
     }
@@ -221,9 +342,9 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
-  /** An extension part's event for its switchboard part; dropped when the link is down. */
+  /** An extension part's event for its switchboard part; dropped when the own bot's link is down. */
   partEmit(extension: string, event: string, data: unknown): void {
-    const hosted = this.#hosted;
+    const hosted = this.#own.hosted;
     if (hosted === undefined) {
       return;
     }
@@ -299,32 +420,36 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
-  /** The runner's models for spawns changed: told to the switchboard (when linked; else at the next `runner`). */
+  /** The runner's models for spawns changed: told to the switchboards linked (else at the next `runner`). */
   reportModels(): void {
-    const hosted = this.#hosted;
     const models = this.#models?.();
-    if (hosted === undefined || models === undefined) {
+    if (models === undefined) {
       return;
     }
-    hosted.connection
-      .request({ type: "spawn-models", sessionId: hosted.sessionId, models })
-      .catch((error: unknown) =>
-        this.#deps.debug(`reporting the models failed: ${(error as Error).message}`),
-      );
+    for (const t of this.#terminals) {
+      const hosted = t.hosted;
+      hosted?.connection
+        .request({ type: "spawn-models", sessionId: hosted.sessionId, models })
+        .catch((error: unknown) =>
+          this.#deps.debug(`reporting the models failed: ${(error as Error).message}`),
+        );
+    }
   }
 
-  /** The runner's busy folders changed: told to the switchboard (when linked; else at the next `runner`). */
+  /** The runner's busy folders changed: told to the switchboards linked (else at the next `runner`). */
   reportBusy(): void {
-    const hosted = this.#hosted;
     const busy = this.#busy?.();
-    if (hosted === undefined || busy === undefined) {
+    if (busy === undefined) {
       return;
     }
-    hosted.connection
-      .request({ type: "busy-folders", sessionId: hosted.sessionId, busy })
-      .catch((error: unknown) =>
-        this.#deps.debug(`reporting the busy folders failed: ${(error as Error).message}`),
-      );
+    for (const t of this.#terminals) {
+      const hosted = t.hosted;
+      hosted?.connection
+        .request({ type: "busy-folders", sessionId: hosted.sessionId, busy })
+        .catch((error: unknown) =>
+          this.#deps.debug(`reporting the busy folders failed: ${(error as Error).message}`),
+        );
+    }
   }
 
   /** Starts what a spawn event asks for and answers the switchboard on the same connection. */
@@ -355,12 +480,12 @@ export class SwitchboardLink implements TelegramOut {
    * Linked before claude's session attached: gives it {@link ATTACH_GRACE_MS},
    * then asks the switchboard whether it has, and says so when it hasn't.
    */
-  async #checkAttached(hosted: Hosted, signal: AbortSignal): Promise<void> {
-    if (this.#toldUnattached === hosted.sessionId) {
+  async #checkAttached(t: Terminal, hosted: Hosted, signal: AbortSignal): Promise<void> {
+    if (t.toldUnattached === hosted.sessionId) {
       return;
     }
     await this.#deps.sleep(ATTACH_GRACE_MS, signal);
-    if (signal.aborted || this.#hosted !== hosted) {
+    if (signal.aborted || t.hosted !== hosted) {
       return;
     }
     try {
@@ -370,9 +495,9 @@ export class SwitchboardLink implements TelegramOut {
         notify: true,
       });
       if (reply.attached === false) {
-        this.#toldUnattached = hosted.sessionId;
+        t.toldUnattached = hosted.sessionId;
         this.#deps.log(
-          `claude's session has not attached to the bot ${ATTACH_GRACE_MS / 1000} s after linking: the plugin's bridge did not come up (under a service, check that node is on its PATH); the owner's messages still reach it, but its answers can't`,
+          `claude's session has not attached to the bot${t.bot === undefined ? "" : ` ${t.bot}`} ${ATTACH_GRACE_MS / 1000} s after linking: the plugin's bridge did not come up (under a service, check that node is on its PATH); the owner's messages still reach it, but its answers can't`,
         );
       }
     } catch (error) {
@@ -386,60 +511,73 @@ export class SwitchboardLink implements TelegramOut {
       return;
     }
     this.#sessionId = sessionId;
-    // A new session: drop the old link, the loop links the new one.
-    this.#hosted?.connection.close();
-    this.#wake?.();
+    // A new session: drop the old links, the loops link the new one.
+    for (const t of this.#terminals) {
+      t.hosted?.connection.close();
+      t.wake?.();
+    }
   }
 
-  /** Whether the owner's chat is linked to the session now. */
+  /** Whether the owner's chat of the runner's own bot is linked to the session now. */
   get linked(): boolean {
-    return this.#hosted !== undefined;
+    return this.#own.hosted !== undefined;
   }
 
-  /** Keeps the link up until `signal` aborts. */
+  /** Keeps every terminal's link up until `signal` aborts. */
   async run(signal: AbortSignal): Promise<void> {
+    await Promise.all(this.#terminals.map((t) => this.#keep(t, signal)));
+  }
+
+  /** An event from a terminal's switchboard. */
+  #onEvent(t: Terminal, connection: LinkConnection, sessionId: string, event: SessionEvent): void {
+    // The owner's messages from another bot's chat say so: their ids are that chat's.
+    const bot = t.bot === undefined ? {} : { bot: t.bot };
+    if (event.type === "message") {
+      this.#onMessage({ ...event, ...bot });
+    } else if (event.type === "draft-stopped") {
+      this.#onDraftStopped?.(event.draftId);
+    } else if (event.type === "message-edit" && event.queued === true) {
+      this.#onQueuedEdit?.({ type: "message", ...event.message, ...bot });
+    } else if (event.type === "queue-action") {
+      this.#onQueueAction?.(event.action, event.chatId, event.messageId, t.bot);
+    } else if (event.type === "button-press") {
+      // Under another bot's copy: named by the lead's id (0, none, when no longer kept).
+      this.#onPress?.(
+        t.bot === undefined ? event : { ...event, messageId: t.leads.get(event.messageId) ?? 0 },
+      );
+    } else if (event.type === "spawn") {
+      void this.#spawn(connection, sessionId, event);
+    } else if (event.type === "busy-folders") {
+      this.#onBusy?.(busyFoldersOf(event.folders));
+    } else if (event.type === "part-call") {
+      void this.#partCall(connection, sessionId, event);
+    } else if (event.type === "part-event") {
+      this.#onPartEvent?.(event);
+    } else if (event.type === "spawn-query" || event.type === "spawn-control") {
+      void this.#spawnQuery(connection, sessionId, event);
+    }
+  }
+
+  /** Keeps one terminal's link up until `signal` aborts. */
+  async #keep(t: Terminal, signal: AbortSignal): Promise<void> {
     let failures = 0;
     while (!signal.aborted) {
       const sessionId = this.#sessionId;
       if (sessionId === undefined) {
         await new Promise<void>((resolve) => {
-          this.#wake = resolve;
+          t.wake = resolve;
           signal.addEventListener("abort", () => resolve(), { once: true });
         });
-        this.#wake = undefined;
+        t.wake = undefined;
         continue;
       }
       let connection: LinkConnection | undefined;
       try {
-        connection = await this.#deps.connect();
-        const closed = new Promise<void>((resolve) => connection?.onClose(resolve));
-        connection.onEvent((event) => {
-          if (event.type === "message") {
-            this.#onMessage(event);
-          } else if (event.type === "draft-stopped") {
-            this.#onDraftStopped?.(event.draftId);
-          } else if (event.type === "message-edit" && event.queued === true) {
-            this.#onQueuedEdit?.({ type: "message", ...event.message });
-          } else if (event.type === "queue-action") {
-            this.#onQueueAction?.(event.action, event.chatId, event.messageId);
-          } else if (event.type === "button-press") {
-            this.#onPress?.(event);
-          } else if (event.type === "spawn" && connection !== undefined) {
-            void this.#spawn(connection, sessionId, event);
-          } else if (event.type === "busy-folders") {
-            this.#onBusy?.(busyFoldersOf(event.folders));
-          } else if (event.type === "part-call" && connection !== undefined) {
-            void this.#partCall(connection, sessionId, event);
-          } else if (event.type === "part-event") {
-            this.#onPartEvent?.(event);
-          } else if (
-            (event.type === "spawn-query" || event.type === "spawn-control") &&
-            connection !== undefined
-          ) {
-            void this.#spawnQuery(connection, sessionId, event);
-          }
-        });
-        const reply = await connection.request({
+        const opened = await t.connect();
+        connection = opened;
+        const closed = new Promise<void>((resolve) => opened.onClose(resolve));
+        opened.onEvent((event) => this.#onEvent(t, opened, sessionId, event));
+        const reply = await opened.request({
           type: "runner",
           sessionId,
           name: this.#name,
@@ -452,43 +590,47 @@ export class SwitchboardLink implements TelegramOut {
           ...(this.#endedSpawns.length > 0 && { endedSpawns: [...this.#endedSpawns] }),
         });
         const place = reply.runner ?? { chatId: 0 };
-        this.#hosted = { connection, sessionId, place };
+        const hosted: Hosted = { connection: opened, sessionId, place };
+        t.hosted = hosted;
+        t.impatient = false;
         this.#deps.log(
-          `linked to the owner's chat${place.threadId === undefined ? "" : ` (topic ${place.threadId})`}`,
+          `linked to the owner's chat${this.#of(t)}${place.threadId === undefined ? "" : ` (topic ${place.threadId})`}`,
         );
         if (this.#waiting) {
-          void this.#sendStatus(this.#hosted);
+          void this.#sendStatus(hosted);
         }
         if (place.attached === false) {
-          void this.#checkAttached(this.#hosted, signal);
+          void this.#checkAttached(t, hosted, signal);
         }
         if (this.#limits !== undefined) {
-          void this.#sendLimits(this.#hosted, this.#limits);
+          void this.#sendLimits(hosted, this.#limits);
         }
         if (this.#menu !== undefined && this.#harness) {
-          void this.#sendMenu(this.#hosted, this.#menu);
+          void this.#sendMenu(hosted, this.#menu);
         }
         failures = 0;
-        for (const wake of this.#waiters.splice(0)) {
+        for (const wake of t.waiters.splice(0)) {
           wake();
         }
         const aborted = new Promise<void>((resolve) =>
           signal.addEventListener("abort", () => resolve(), { once: true }),
         );
         await Promise.race([closed, aborted]);
-        this.#hosted = undefined;
+        t.hosted = undefined;
         if (signal.aborted) {
-          connection.close();
+          opened.close();
           return;
         }
         if (this.#sessionId === sessionId) {
-          this.#deps.log("the link to the switchboard dropped; linking again");
+          this.#deps.log(`the link to the switchboard${this.#of(t)} dropped; linking again`);
         }
       } catch (error) {
-        this.#hosted = undefined;
+        t.hosted = undefined;
         connection?.close();
         if (failures === 0) {
-          this.#deps.log(`linking to the switchboard failed: ${(error as Error).message}`);
+          this.#deps.log(
+            `linking to the switchboard${this.#of(t)} failed: ${(error as Error).message}`,
+          );
         }
         failures += 1;
       }
@@ -500,18 +642,109 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
+  /** Runs a step on another bot's terminal after its earlier ones. */
+  #inOrder<T>(t: Terminal, step: () => Promise<T>): Promise<T> {
+    const run = t.chain.then(step);
+    t.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Sends to every terminal (`own`: only the runner's own bot's chat); resolves
+   * with the own bot's message ids, or, when its chat didn't take it, ids that
+   * stand for another bot's copy. The other bots' sends don't hold it up.
+   */
   async send(
+    text: string,
+    options: {
+      markdown?: boolean;
+      html?: boolean;
+      silent?: boolean;
+      buttons?: AskButton[][];
+      own?: boolean;
+    },
+  ): Promise<number[] | undefined> {
+    const copies =
+      options.own === true
+        ? []
+        : this.#others.map((t) => {
+            const copy: Copy = {};
+            const done = this.#inOrder(t, async () => {
+              copy.ids = await this.#sendOn(t, text, options);
+              this.#pair(t, copy);
+              return copy.ids;
+            });
+            return { t, copy, done };
+          });
+    let lead = await this.#sendOn(this.#own, text, options);
+    if (lead === undefined) {
+      for (const { done } of copies) {
+        const ids = await done;
+        if (ids !== undefined) {
+          lead = ids.map(() => this.#nextLead--);
+          break;
+        }
+      }
+    }
+    if (lead !== undefined) {
+      for (const { t, copy } of copies) {
+        copy.lead = lead;
+        this.#keepCopy(lead, t, copy);
+        this.#pair(t, copy);
+      }
+    }
+    return lead;
+  }
+
+  /** A copy's ids against the lead's, kept for the presses under it. */
+  #pair(t: Terminal, copy: Copy): void {
+    if (copy.ids === undefined || copy.lead === undefined) {
+      return;
+    }
+    copy.lead.forEach((lead, index) => {
+      const id = copyId(copy.ids ?? [], index);
+      if (id !== undefined) {
+        t.leads.set(id, lead);
+      }
+    });
+  }
+
+  /** Keeps a copy for the edits of the lead's ids, the oldest dropped past {@link KEPT_COPIES}. */
+  #keepCopy(lead: number[], t: Terminal, copy: Copy): void {
+    lead.forEach((id, index) => {
+      const kept = this.#copies.get(id) ?? { index, copies: new Map<Terminal, Copy>() };
+      kept.copies.set(t, copy);
+      this.#copies.set(id, kept);
+    });
+    for (const [id, kept] of this.#copies) {
+      if (this.#copies.size <= KEPT_COPIES) {
+        break;
+      }
+      this.#copies.delete(id);
+      for (const [other, { ids }] of kept.copies) {
+        const copied = ids === undefined ? undefined : copyId(ids, kept.index);
+        if (copied !== undefined && other.leads.get(copied) === id) {
+          other.leads.delete(copied);
+        }
+      }
+    }
+  }
+
+  async #sendOn(
+    t: Terminal,
     text: string,
     options: { markdown?: boolean; html?: boolean; silent?: boolean; buttons?: AskButton[][] },
   ): Promise<number[] | undefined> {
     const format = formatOf(options);
+    // Another bot's terminal that gave up already: its drops go to the debug log only.
+    const drop = t.impatient ? this.#deps.debug : this.#deps.log;
     // The runner links before claude's session has attached to the bot (after a
     // restart, say): the switchboard refuses a send until it has, so wait for it.
     let waited = 0;
     for (let attempt = 0; ; attempt++) {
-      const hosted = await this.#ready();
+      const hosted = await this.#ready(t);
       if (hosted === undefined) {
-        this.#deps.log("a message for the owner was dropped: not linked to the switchboard");
+        drop(`a message for the owner${this.#of(t)} was dropped: not linked to the switchboard`);
         return undefined;
       }
       try {
@@ -529,28 +762,31 @@ export class SwitchboardLink implements TelegramOut {
             who: "owner" as const,
           }),
         });
+        t.impatient = false;
         return reply.sent?.messageIds;
       } catch (error) {
         const wait = ATTACH_RETRY_MS[Math.min(attempt, ATTACH_RETRY_MS.length - 1)] ?? 1_000;
-        if (
-          error instanceof SwitchboardError &&
-          error.code === "not-attached" &&
-          waited + wait <= READY_WAIT_MS
-        ) {
+        const unattached = error instanceof SwitchboardError && error.code === "not-attached";
+        if (unattached && !t.impatient && waited + wait <= READY_WAIT_MS) {
           waited += wait;
           const controller = new AbortController();
           await this.#deps.sleep(wait, controller.signal);
           continue;
         }
-        this.#deps.log(`sending to the owner failed: ${(error as Error).message}`);
+        if (unattached && t.bot !== undefined) {
+          t.impatient = true;
+        }
+        drop(`sending to the owner${this.#of(t)} failed: ${(error as Error).message}`);
         return undefined;
       }
     }
   }
 
   /** The owner's message waits for the running turn: the switchboard marks it (#214). */
-  async queueHold(ref: QueuedMessageRef): Promise<void> {
-    const hosted = await this.#ready();
+  async queueHold(ref: OwnerRef): Promise<void> {
+    const { bot, ...plain } = ref;
+    const t = this.#terminalOf(bot);
+    const hosted = t === undefined ? undefined : await this.#ready(t);
     if (hosted === undefined) {
       return;
     }
@@ -559,7 +795,7 @@ export class SwitchboardLink implements TelegramOut {
         type: "queue",
         sessionId: hosted.sessionId,
         action: "hold",
-        messages: [ref],
+        messages: [plain],
       });
     } catch (error) {
       this.#deps.log(
@@ -568,9 +804,32 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
-  /** Which of these waiting messages may go to claude now (#214); undefined when not asked. */
-  async queueRelease(refs: QueuedMessageRef[]): Promise<QueuedMessageRef[] | undefined> {
-    const hosted = await this.#ready();
+  /**
+   * Which of these waiting messages may go to claude now (#214), each asked of
+   * its bot's switchboard; undefined when none could be asked (they all go).
+   */
+  async queueRelease(refs: OwnerRef[]): Promise<OwnerRef[] | undefined> {
+    const byBot = new Map<string | undefined, OwnerRef[]>();
+    for (const ref of refs) {
+      byBot.set(ref.bot, [...(byBot.get(ref.bot) ?? []), ref]);
+    }
+    let asked = false;
+    const released: OwnerRef[] = [];
+    for (const [bot, group] of byBot) {
+      const t = this.#terminalOf(bot);
+      const answer = t === undefined ? undefined : await this.#releaseOn(t, group);
+      if (answer === undefined) {
+        released.push(...group);
+      } else {
+        asked = true;
+        released.push(...answer);
+      }
+    }
+    return asked ? released : undefined;
+  }
+
+  async #releaseOn(t: Terminal, refs: OwnerRef[]): Promise<OwnerRef[] | undefined> {
+    const hosted = await this.#ready(t);
     if (hosted === undefined) {
       return undefined;
     }
@@ -579,7 +838,7 @@ export class SwitchboardLink implements TelegramOut {
         type: "queue",
         sessionId: hosted.sessionId,
         action: "release",
-        messages: refs,
+        messages: refs.map(({ bot: _bot, ...plain }): QueuedMessageRef => plain),
       });
       const released = reply.queue?.released;
       if (released === undefined) {
@@ -595,11 +854,13 @@ export class SwitchboardLink implements TelegramOut {
   }
 
   /**
-   * Deletes one of the owner's messages that held a secret from the chat,
-   * and its text from the switchboard's store; false when that failed.
+   * Deletes one of the owner's messages that held a secret from the chat
+   * (`bot`: another bot's), and its text from the switchboard's store; false
+   * when that failed.
    */
-  async redact(messageId: number): Promise<boolean> {
-    const hosted = await this.#ready();
+  async redact(messageId: number, bot?: string): Promise<boolean> {
+    const t = this.#terminalOf(bot);
+    const hosted = t === undefined ? undefined : await this.#ready(t);
     if (hosted === undefined) {
       return false;
     }
@@ -618,12 +879,33 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
+  /** Edits one of the runner's messages (by the lead's id) on every terminal that has it. */
   async edit(
     messageId: number,
     text: string,
     options: { html?: boolean; buttons?: AskButton[][]; removeButtons?: boolean } = {},
   ): Promise<void> {
-    const hosted = await this.#ready();
+    const kept = this.#copies.get(messageId);
+    for (const [t, copy] of kept?.copies ?? []) {
+      void this.#inOrder(t, async () => {
+        const id = copy.ids === undefined ? undefined : copyId(copy.ids, kept?.index ?? 0);
+        if (id !== undefined) {
+          await this.#editOn(t, id, text, options);
+        }
+      });
+    }
+    if (messageId > 0) {
+      await this.#editOn(this.#own, messageId, text, options);
+    }
+  }
+
+  async #editOn(
+    t: Terminal,
+    messageId: number,
+    text: string,
+    options: { html?: boolean; buttons?: AskButton[][]; removeButtons?: boolean },
+  ): Promise<void> {
+    const hosted = await this.#ready(t);
     if (hosted === undefined) {
       return;
     }
@@ -640,34 +922,36 @@ export class SwitchboardLink implements TelegramOut {
         ...(options.removeButtons === true && { removeButtons: true }),
       });
     } catch (error) {
-      this.#deps.debug(`editing a message failed: ${(error as Error).message}`);
+      this.#deps.debug(`editing a message${this.#of(t)} failed: ${(error as Error).message}`);
     }
   }
 
   /**
    * Whether something waits for the owner (a question, a permission): shown
-   * in the session topic's name. Sent again after a reconnect.
+   * in the session topic's name in every terminal. Sent again after a reconnect.
    */
   setWaiting(waiting: boolean): void {
     if (waiting === this.#waiting) {
       return;
     }
     this.#waiting = waiting;
-    const hosted = this.#hosted;
-    if (hosted !== undefined) {
-      void this.#sendStatus(hosted);
+    for (const t of this.#terminals) {
+      if (t.hosted !== undefined) {
+        void this.#sendStatus(t.hosted);
+      }
     }
   }
 
   /**
-   * The session's usage reading (#225, step 6), for the switchboard to pick the
+   * The session's usage reading (#225, step 6), for the switchboards to pick the
    * front desk by. Sent again after a reconnect.
    */
   reportLimits(reading: LimitsReading): void {
     this.#limits = reading;
-    const hosted = this.#hosted;
-    if (hosted !== undefined) {
-      void this.#sendLimits(hosted, reading);
+    for (const t of this.#terminals) {
+      if (t.hosted !== undefined) {
+        void this.#sendLimits(t.hosted, reading);
+      }
     }
   }
 
@@ -678,9 +962,13 @@ export class SwitchboardLink implements TelegramOut {
    */
   reportMenu(menu: readonly MenuEntry[]): void {
     this.#menu = menu;
-    const hosted = this.#hosted;
-    if (hosted !== undefined && this.#harness) {
-      void this.#sendMenu(hosted, menu);
+    if (!this.#harness) {
+      return;
+    }
+    for (const t of this.#terminals) {
+      if (t.hosted !== undefined) {
+        void this.#sendMenu(t.hosted, menu);
+      }
     }
   }
 
@@ -728,11 +1016,30 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
+  /**
+   * The answer being written, as a live draft in every terminal that takes
+   * drafts ("typing…" in the others); false only when every one that takes
+   * them refused.
+   */
   async draft(draftId: number, text: string): Promise<boolean> {
+    const results = await Promise.all(this.#terminals.map((t) => this.#draftOn(t, draftId, text)));
+    return results.includes(true) || !results.includes(false);
+  }
+
+  /** A draft on one terminal: true shown, false refused, undefined not shown (typing… or not linked). */
+  async #draftOn(t: Terminal, draftId: number, text: string): Promise<boolean | undefined> {
     // No waiting for the link: a draft is only worth showing now.
-    const hosted = this.#hosted;
+    const hosted = t.hosted;
     if (hosted === undefined) {
-      return true;
+      return undefined;
+    }
+    if (!t.drafts || t.refusedDraft === draftId) {
+      const now = this.#now();
+      if (t.typedAt === undefined || now - t.typedAt >= TYPING_REFRESH_MS) {
+        t.typedAt = now;
+        await this.#typingOn(t);
+      }
+      return undefined;
     }
     try {
       await hosted.connection.request({
@@ -745,13 +1052,18 @@ export class SwitchboardLink implements TelegramOut {
       });
       return true;
     } catch (error) {
-      this.#deps.log(`a draft was refused: ${(error as Error).message}`);
+      t.refusedDraft = draftId;
+      this.#deps.log(`a draft${this.#of(t)} was refused: ${(error as Error).message}`);
       return false;
     }
   }
 
   async typing(): Promise<void> {
-    const hosted = this.#hosted;
+    await Promise.all(this.#terminals.map((t) => this.#typingOn(t)));
+  }
+
+  async #typingOn(t: Terminal): Promise<void> {
+    const hosted = t.hosted;
     if (hosted === undefined) {
       return;
     }
@@ -765,12 +1077,14 @@ export class SwitchboardLink implements TelegramOut {
         durationMs: TYPING_MS,
       });
     } catch (error) {
-      this.#deps.debug(`"typing…" failed: ${(error as Error).message}`);
+      this.#deps.debug(`"typing…"${this.#of(t)} failed: ${(error as Error).message}`);
     }
   }
 
-  async transcribe(messageId: number): Promise<string | undefined> {
-    const hosted = await this.#ready();
+  /** The transcript of the owner's voice message (`bot`: in another bot's chat). */
+  async transcribe(messageId: number, bot?: string): Promise<string | undefined> {
+    const t = this.#terminalOf(bot);
+    const hosted = t === undefined ? undefined : await this.#ready(t);
     if (hosted === undefined) {
       return undefined;
     }
@@ -788,18 +1102,27 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
-  /** The link, waiting up to READY_WAIT_MS for it. */
-  async #ready(): Promise<Hosted | undefined> {
-    if (this.#hosted !== undefined) {
-      return this.#hosted;
+  /**
+   * A terminal's link, waiting up to READY_WAIT_MS for it; another bot's that
+   * gave up once doesn't wait again until it links.
+   */
+  async #ready(t: Terminal): Promise<Hosted | undefined> {
+    if (t.hosted !== undefined) {
+      return t.hosted;
+    }
+    if (t.impatient) {
+      return undefined;
     }
     const controller = new AbortController();
     await Promise.race([
-      new Promise<void>((resolve) => this.#waiters.push(resolve)),
+      new Promise<void>((resolve) => t.waiters.push(resolve)),
       this.#deps.sleep(READY_WAIT_MS, controller.signal),
     ]);
     controller.abort();
-    return this.#hosted;
+    if (t.hosted === undefined && t.bot !== undefined) {
+      t.impatient = true;
+    }
+    return t.hosted;
   }
 }
 

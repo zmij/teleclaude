@@ -690,6 +690,20 @@ async function runRunner(run: RunArgs): Promise<number> {
     delay(ms, undefined, { signal }).catch(() => undefined);
   const updates = run.updates ?? target.bot.runner?.updates ?? true;
   const debug = run.debug ? log : () => {};
+  // The other bots' terminals (#287): each one's owner chat, with that bot's `runner:` drafts.
+  const terminals: OtherBot[] = [];
+  for (const other of others) {
+    try {
+      const otherTarget = await resolveTarget(undefined, other.bot);
+      terminals.push({
+        bot: other.bot,
+        target: otherTarget,
+        drafts: run.drafts ?? otherTarget.bot.runner?.drafts ?? true,
+      });
+    } catch (error) {
+      log(`no terminal in the owner's chat of ${other.bot}: ${(error as Error).message}`);
+    }
+  }
 
   // The runner's sessions, by name: its own, and the ones it spawned (docs/design/spawning.md).
   const sessions = new Map<string, RunningSession>();
@@ -979,6 +993,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     ...(bot !== undefined && { bot }),
     others,
     target,
+    terminals,
     ...(shell !== undefined && { shell }),
     configArgs: effective.configArgs,
     extraArgs: run.extraArgs,
@@ -1140,7 +1155,8 @@ async function runRunner(run: RunArgs): Promise<number> {
     codex = new CodexSignIn({
       health: () => proxyHealth(deps, proxyPaths(deps.home)),
       signIn: (onCode) => signInCodex(deps, { onCode }, controller.signal),
-      send: (text, options) => own.link.send(text, options),
+      // The runner's own matters: in its own bot's chat only (#287).
+      send: (text, options) => own.link.send(text, { ...options, own: true }),
       log,
     });
     // The link waits until it is linked before it sends.
@@ -1150,6 +1166,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     log(`updated from ${updatedFrom}`);
     void own.link.send(`↻ The runner updated itself: ${updatedFrom} → ${version}.`, {
       silent: true,
+      own: true,
     });
   }
 
@@ -1414,12 +1431,22 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
   return code;
 }
 
+/** Another bot the runner is attached to, as a terminal of its sessions (#287). */
+interface OtherBot {
+  bot: string;
+  target: Awaited<ReturnType<typeof resolveTarget>>;
+  /** Drafts in its owner chat: its `runner: drafts:`, unless the command line says. */
+  drafts: boolean;
+}
+
 /** What the runner's sessions share: the harness, the bots, the settings. */
 interface SessionCommon {
   claude: string;
   bot?: string;
   others: EffectiveRun["others"];
   target: Awaited<ReturnType<typeof resolveTarget>>;
+  /** The other bots' terminals: every session's turns go to their owner chats too. */
+  terminals: readonly OtherBot[];
   shell?: string;
   configArgs: string[];
   extraArgs: string[];
@@ -1546,16 +1573,27 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   const linkController = new AbortController();
   // The owner ended the session (a spawn): its supervisor stops, the runner's others go on.
   const ending = new AbortController();
-  // The owner's private chat as the session's terminal (#203).
+  // The owner's private chat as the session's terminal (#203), of every bot it is attached to (#287).
   let conversation: Conversation | undefined;
   const link = new SwitchboardLink(
-    { connect: () => connectOrStartSwitchboard(common.target), sleep: common.sleep, log, debug },
+    {
+      connect: () => connectOrStartSwitchboard(common.target),
+      others: common.terminals.map((other) => ({
+        bot: other.bot,
+        connect: () => connectOrStartSwitchboard(other.target),
+        drafts: other.drafts,
+      })),
+      sleep: common.sleep,
+      log,
+      debug,
+    },
     {
       name: spec.name,
+      drafts: common.drafts,
       onMessage: (message) => void conversation?.onOwnerMessage(message),
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
-      onQueueAction: (action, chatId, messageId) =>
-        conversation?.onQueueAction(action, chatId, messageId),
+      onQueueAction: (action, chatId, messageId, bot) =>
+        conversation?.onQueueAction(action, chatId, messageId, bot),
       onQueuedEdit: (message) => conversation?.onQueuedEdit(message),
       onPress: (event) => {
         if (common.onPress?.(event.label) !== true) {
@@ -1697,7 +1735,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     },
     {
       progress: common.progress,
-      drafts: common.drafts,
+      // Drafts while any terminal takes them; the link shows "typing…" in the others.
+      drafts: common.drafts || common.terminals.some((other) => other.drafts),
       draftSlots: common.draftBudget,
       ...(common.stall !== undefined && { stall: common.stall }),
       onWaiting: (waiting) => link.setWaiting(waiting),
