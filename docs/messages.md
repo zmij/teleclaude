@@ -21,12 +21,22 @@ attached, which session gets a message is explained in [Routing](routing.md).
 - **No session attached:** the bot says so in the chat the message came from.
 - **Media** (photos, files, voice and so on) follows the same rules; see [Media](media.md).
 
-Messages reach the session between turns, never in the middle of one.
+Messages reach the session between turns, never in the middle of one; under `teleclaude run`,
+your own messages to your session go to Claude at once instead (see below).
 
 ### While the session is busy
 
-A message that comes while the session is in a turn waits for the turn to end, and you can see it
-and take it back:
+Under `teleclaude run`, your messages in your chat with the session (or its topic) go to Claude
+as soon as they arrive, even in the middle of a turn: Claude reads them at its next tool call, as
+when you type into a busy interactive session, or right after the turn when it makes no more tool
+calls. They get 👀 as usual, and no mark or buttons: there is nothing left to take back. `/stop`
+stops the turn, not the messages Claude already has: those run next. The runner holds a message
+only while Claude can't take one: while it starts, during a usage-limit pause, while the session is
+stopped, or while a cut-off turn waits for your decision. Such a message is marked as below.
+
+In every other case (plugin sessions, sandboxes, and other people's messages), a message that
+comes while the session is in a turn waits for the turn to end, and you can see it and take it
+back:
 
 - **The mark:** it gets a ⏳ reaction where the chat allows one (a custom ⏳ emoji in the group's
   allowed reactions), otherwise ✍. When the session takes it, the mark turns into 👀, as for any
@@ -41,11 +51,12 @@ and take it back:
   - **Send now** interrupts the session's current turn, and the message goes at once.
   - A press after the message was delivered answers "Already delivered".
 - **Several waiting messages** each get their own mark and buttons. In an ordinary session they
-  reach Claude together when the turn ends, oldest first, minus the cancelled ones; under
-  `teleclaude run`, the owner's messages go one turn at a time, as before.
+  reach Claude together when the turn ends, oldest first, minus the cancelled ones; a message the
+  runner holds goes when Claude can take it, and the ones behind it go straight after.
+- **An album** the runner holds is marked once, on its first file: its buttons stand for the whole
+  album.
 
-This works in every kind of session: plugin sessions, runner sessions (`teleclaude run`) and
-sandboxes. Ephemeral messages wait the same way, but take no mark and get no buttons. See
+Ephemeral messages wait the same way, but take no mark and get no buttons. See
 [the design](design/queued-messages.md).
 
 ### Edited messages

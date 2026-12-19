@@ -1,7 +1,8 @@
 /**
  * The conversion layer of the runner (#203): the owner's private
  * chat becomes the runner session's terminal. The owner's messages go to
- * claude's stdin, one turn at a time; what claude prints on stdout (its
+ * claude's stdin as they come, mid-turn too (claude takes them in at the
+ * turn's next tool call); what claude prints on stdout (its
  * answers, its tool calls, the end of each turn) goes back to the owner.
  *
  * Telegram and claude's stdin sit behind {@link ConversionDeps}, so the logic
@@ -259,6 +260,13 @@ export interface ConversationState {
 export interface QueuedPrompt {
   text: string;
   ref?: OwnerRef;
+  /**
+   * The owner's own words: it goes to claude even while a turn runs, and claude takes it in
+   * at the turn's next tool call (or runs it next). The runner's own prompts wait for the end.
+   */
+  live?: true;
+  /** The album (chat and `media_group_id`) it is one file of: one mark for all of them. */
+  group?: string;
 }
 
 /**
@@ -275,7 +283,10 @@ function savedPrompt(prompt: QueuedPrompt): SavedPrompt {
 }
 
 function queuedPrompt(saved: SavedPrompt): QueuedPrompt {
-  return typeof saved === "string" ? { text: saved } : { text: saved.text, ref: saved.ref };
+  const prompt: QueuedPrompt =
+    typeof saved === "string" ? { text: saved } : { text: saved.text, ref: saved.ref };
+  // Words, not a command for claude: they go into a running turn, as when they came.
+  return prompt.text.startsWith("/") ? prompt : { ...prompt, live: true };
 }
 
 /** A saved prompt from the state file, as far as it is sound. */
@@ -975,6 +986,13 @@ export class Conversation {
   #submitted = false;
   #muteNext = false;
   readonly #queue: QueuedPrompt[] = [];
+  /**
+   * The owner's messages written while a turn ran, until claude echoes each as it takes it
+   * (`--replay-user-messages`): into the running turn, or as a turn of its own after it.
+   */
+  readonly #unseen: string[] = [];
+  /** The message that started the turn, until claude echoes it: it comes before those. */
+  #turnPrompt: string | undefined;
   /** The waiting prompts the switchboard was told of (marked queued, #214), and that telling. */
   readonly #holds = new WeakMap<QueuedPrompt, Promise<void>>();
   /** A waiting prompt is being checked with the switchboard before it goes (#214). */
@@ -1348,6 +1366,12 @@ export class Conversation {
     this.#retries = 0;
     this.#retryAfterWaits = 0;
     this.#retryStatusId = undefined;
+    this.#turnPrompt = undefined;
+    if (this.#unseen.length > 0) {
+      // Written, but claude went before it took them: they go to the next process.
+      this.#queue.unshift(...this.#unseen.map((text): QueuedPrompt => ({ text, live: true })));
+      this.#unseen.length = 0;
+    }
     this.#save();
   }
 
@@ -1451,6 +1475,9 @@ export class Conversation {
         }
       }
       return;
+    }
+    if (type === "user" && record.isReplay === true) {
+      this.#onReplay(record);
     }
     if (type === "user" || (type === "system" && record.subtype === "init")) {
       const turn = this.#startTurn();
@@ -1663,6 +1690,13 @@ export class Conversation {
             fromId: message.from.id,
             ...(message.bot !== undefined && { bot: message.bot }),
           },
+      {
+        // A command for claude (`/…`) still waits for the turn's end.
+        live: !prompt.startsWith("/"),
+        ...(message.mediaGroup !== undefined && {
+          group: `${message.bot ?? ""}:${message.chat.id}:${message.mediaGroup}`,
+        }),
+      },
     );
   }
 
@@ -1687,11 +1721,12 @@ export class Conversation {
   }
 
   /**
-   * A prompt for claude: queued, and written once it is free. One from the
-   * owner's message (`ref`) that has to wait is marked queued, with Send now
-   * and Cancel (#214).
+   * A prompt for claude: queued, and written once it is free. The owner's own words (`live`)
+   * go at once while a turn runs; claude takes them in at its next tool call. One from the
+   * owner's message (`ref`) that has to wait (claude is starting, paused, stopped) is marked
+   * queued, with Send now and Cancel (#214); an album is marked once, on its first file.
    */
-  #take(prompt: string, ref?: OwnerRef): void {
+  #take(prompt: string, ref?: OwnerRef, options: { live?: boolean; group?: string } = {}): void {
     if (this.#queue.length >= MAX_QUEUED) {
       this.#enqueue(async () => {
         await this.#deps.out.send(
@@ -1701,12 +1736,22 @@ export class Conversation {
       });
       return;
     }
-    const entry: QueuedPrompt = { text: prompt, ...(ref !== undefined && { ref }) };
+    const group = options.group;
+    // A later file of an album that waits: the album's first file speaks for it.
+    const follower = group !== undefined && this.#queue.some((queued) => queued.group === group);
+    const entry: QueuedPrompt = {
+      text: prompt,
+      ...(ref !== undefined && { ref }),
+      ...(options.live === true && { live: true as const }),
+      ...(group !== undefined && { group }),
+    };
     this.#queue.push(entry);
     this.#save();
-    this.#route();
+    this.#route(follower);
     const hold = this.#deps.out.queueHold?.bind(this.#deps.out);
-    if (entry.ref !== undefined && hold !== undefined && this.#queue.includes(entry)) {
+    const marked =
+      follower && this.#queue.some((queued) => queued.group === group && this.#holds.has(queued));
+    if (entry.ref !== undefined && hold !== undefined && !marked && this.#queue.includes(entry)) {
       // It waits: the switchboard marks it, and is asked before it goes.
       this.#holds.set(entry, hold(entry.ref));
       this.#save();
@@ -1727,14 +1772,22 @@ export class Conversation {
     if (entry === undefined) {
       return;
     }
-    this.#queue.splice(index, 1);
+    // An album's buttons stand for all its files that wait.
+    const album = this.#queue.filter(
+      (queued) => queued === entry || (entry.group !== undefined && queued.group === entry.group),
+    );
+    for (const queued of album) {
+      this.#queue.splice(this.#queue.indexOf(queued), 1);
+    }
     if (action === "cancel") {
       this.#holds.delete(entry);
-      this.#deps.log("the owner cancelled a waiting message");
+      this.#deps.log(
+        `the owner cancelled a waiting message${album.length > 1 ? ` (an album of ${album.length})` : ""}`,
+      );
       this.#save();
       return;
     }
-    this.#queue.unshift(entry);
+    this.#queue.unshift(...album);
     this.#save();
     if (this.#write !== undefined && (this.#turn !== undefined || this.#submitted)) {
       if (this.#turn !== undefined) {
@@ -1773,9 +1826,15 @@ export class Conversation {
     this.#save();
   }
 
-  /** Where a prompt just queued goes on from: the session's state decides. */
-  #route(): void {
+  /**
+   * Where a prompt just queued goes on from: the session's state decides. `quiet`: a later
+   * file of an album, whose first file was told about already.
+   */
+  #route(quiet = false): void {
     if (this.#stopped) {
+      if (quiet) {
+        return;
+      }
       const waiting = this.#queue.length;
       this.#notify(
         `⏹ The session is stopped: your message waits (${waiting} waiting) until it starts again.`,
@@ -1790,6 +1849,9 @@ export class Conversation {
     }
     if (pause !== undefined) {
       // Out of usage limits: it waits for the reset (or the owner's Resume).
+      if (quiet) {
+        return;
+      }
       const waiting = this.#queue.length;
       const when = this.#untilText(pause.until);
       this.#enqueue(async () => {
@@ -2014,10 +2076,18 @@ export class Conversation {
   /** `/plugin`'s menu, when the session may manage plugins. */
   #pluginMenu: PluginMenu | undefined;
 
-  /** Writes the next queued message when claude is free. */
+  /**
+   * Writes the next queued message when claude is free, and the owner's own words while a
+   * turn runs too (claude takes them in at the turn's next tool call, or runs them next).
+   */
   #pump(): void {
+    const head = this.#queue[0];
+    if (head === undefined) {
+      return;
+    }
+    const midTurn = this.busy && this.#takesMidTurn(head);
     if (
-      this.busy ||
+      (this.busy && !midTurn) ||
       this.#write === undefined ||
       this.#holding ||
       this.#cut !== undefined ||
@@ -2029,10 +2099,6 @@ export class Conversation {
       this.#stopped ||
       this.#releasing
     ) {
-      return;
-    }
-    const head = this.#queue[0];
-    if (head === undefined) {
       return;
     }
     const held = this.#holds.get(head);
@@ -2054,9 +2120,15 @@ export class Conversation {
           this.#holds.delete(head);
         }
         if (released !== undefined && released.length === 0) {
-          const index = this.#queue.indexOf(head);
-          if (index !== -1) {
-            this.#queue.splice(index, 1);
+          // Cancelled meanwhile: with the rest of its album.
+          const gone = this.#queue.filter(
+            (queued) =>
+              queued === head || (head.group !== undefined && queued.group === head.group),
+          );
+          for (const queued of gone) {
+            this.#queue.splice(this.#queue.indexOf(queued), 1);
+          }
+          if (gone.length > 0) {
             this.#save();
           }
         }
@@ -2066,6 +2138,16 @@ export class Conversation {
     }
     this.#queue.shift();
     const next = head.text;
+    if (midTurn) {
+      this.#unseen.push(next);
+      this.#save();
+      this.#deps.debug(`owner message to claude mid-turn (${this.#queue.length} still queued)`);
+      this.#write(userLine(next));
+      // The next one (an album's next file) goes too.
+      this.#pump();
+      return;
+    }
+    this.#turnPrompt = next;
     this.#submitted = true;
     this.#inflight = { at: this.#deps.now(), prompt: next };
     this.#save();
@@ -2073,6 +2155,50 @@ export class Conversation {
     this.#write(userLine(next));
     this.#stall?.submitted(this.#deps.now());
     this.#armStall();
+    // The owner's messages behind it go into its turn.
+    this.#pump();
+  }
+
+  /**
+   * Whether `head` may go to claude while a turn runs (or one is about to start): the owner's
+   * own words, into a turn of the session's that nothing else holds up. Not into the runner's
+   * own turns (the connect, a recap: they are muted), nor one being stopped, nor while the
+   * runner waits to go on after an API error or a usage limit.
+   */
+  #takesMidTurn(head: QueuedPrompt): boolean {
+    const turn = this.#turn;
+    return (
+      head.live === true &&
+      (turn !== undefined || this.#submitted) &&
+      turn?.muted !== true &&
+      turn?.interrupted !== true &&
+      !(turn === undefined && this.#muteNext) &&
+      !this.#recapping &&
+      !this.#relaunching &&
+      this.#retryTimer === undefined &&
+      this.#pause === undefined
+    );
+  }
+
+  /**
+   * claude echoed a user message as it took it (`--replay-user-messages`): one the runner
+   * wrote while a turn ran is in claude's hands now.
+   */
+  #onReplay(record: Record<string, unknown>): void {
+    const message = record.message as { content?: unknown } | null | undefined;
+    const content = message?.content;
+    if (typeof content !== "string") {
+      return;
+    }
+    if (content === this.#turnPrompt) {
+      this.#turnPrompt = undefined;
+      return;
+    }
+    const index = this.#unseen.indexOf(content);
+    if (index !== -1) {
+      this.#unseen.splice(index, 1);
+      this.#save();
+    }
   }
 
   /** The running turn as the state file keeps it; undefined when none of the owner's runs. */
@@ -2110,9 +2236,13 @@ export class Conversation {
     this.#deps.persist?.({
       ...(turn !== undefined && { turn }),
       // A message keeps its ids only while marked queued: the next run asks before it goes.
-      queue: this.#queue.map((prompt) =>
-        this.#holds.has(prompt) ? savedPrompt(prompt) : prompt.text,
-      ),
+      // Those claude has not taken yet go again should it (or the runner) stop first.
+      queue: [
+        ...this.#unseen,
+        ...this.#queue.map((prompt) =>
+          this.#holds.has(prompt) ? savedPrompt(prompt) : prompt.text,
+        ),
+      ],
       background: [...this.#background],
     });
   }
@@ -2315,8 +2445,15 @@ export class Conversation {
       this.#askCommands();
     }
     this.#inflight = undefined;
+    this.#turnPrompt = undefined;
     this.#stall?.turnEnded();
     this.#checkStalls();
+    if (this.#unseen.length > 0) {
+      // Messages written during the turn that it did not take in: claude runs them next.
+      this.#submitted = true;
+      this.#stall?.submitted(this.#deps.now());
+      this.#armStall();
+    }
     if (turn?.interrupted === true && this.#continueAfterStop) {
       // The owner stopped a stalled turn to go on with it.
       this.#queue.unshift({ text: STALL_CONTINUE_PROMPT });

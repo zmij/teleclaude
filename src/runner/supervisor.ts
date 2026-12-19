@@ -275,6 +275,8 @@ export function claudeArgs(
     // Ahead of a flag of the runner's own: some of claude's options take several values.
     ...(options.configArgs ?? []),
     "--verbose",
+    // Each user message echoed as claude takes it: whether one written mid-turn went into it.
+    "--replay-user-messages",
     ...(options.partialMessages === true ? ["--include-partial-messages"] : []),
     ...(options.promptOnStdio === true ? ["--permission-prompt-tool", "stdio"] : []),
     ...(resume !== undefined ? ["--resume", resume] : []),

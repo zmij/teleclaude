@@ -3279,6 +3279,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       ...(media !== undefined && {
         media: ephemeral === undefined ? describeDelivered(media) : toDescription(media),
       }),
+      ...(media !== undefined &&
+        message.media_group_id !== undefined && { mediaGroup: message.media_group_id }),
       ...(lateBy > LATE_DELIVERY_MS && { age: Math.round(lateBy / 1000) }),
       ...(extra.tag !== undefined && { tag: extra.tag }),
     };

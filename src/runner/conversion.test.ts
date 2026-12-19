@@ -243,6 +243,13 @@ const delta = (value: string, parent: string | null = null) => ({
   parent_tool_use_id: parent,
   event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: value } },
 });
+/** claude echoes a user message as it takes it (`--replay-user-messages`). */
+const replay = (value: string) => ({
+  type: "user",
+  parent_tool_use_id: null,
+  isReplay: true,
+  message: { role: "user", content: value },
+});
 const result = (extra: Record<string, unknown> = {}) => ({
   type: "result",
   subtype: "success",
@@ -688,36 +695,107 @@ describe("Conversation", () => {
     expect(conversation.busy).toBe(false);
   });
 
-  it("queues messages while a turn runs and writes the next one when it ends", async () => {
+  it("writes the owner's messages at once while a turn runs: claude takes them in", async () => {
     const { stdin, conversation } = setup();
     await conversation.onOwnerMessage(owner("one"));
-    await conversation.onOwnerMessage(owner("two"));
-    await conversation.onOwnerMessage(owner("three"));
-    expect(stdin).toEqual([userLine("one")]);
-    expect(conversation.queued).toBe(2);
-    conversation.onOutput(assistant(text("1")));
-    conversation.onOutput(result());
-    expect(stdin).toEqual([userLine("one"), userLine("two")]);
-    conversation.onOutput(result());
+    await conversation.onOwnerMessage(owner("two", { messageId: 51 }));
+    await conversation.onOwnerMessage(owner("three", { messageId: 52 }));
     expect(stdin).toEqual([userLine("one"), userLine("two"), userLine("three")]);
+    expect(conversation.queued).toBe(0);
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(replay("one"));
+    conversation.onOutput(assistant(tool("Bash", { command: "sleep 5" })));
+    conversation.onOutput(toolResult("t"));
+    // Taken in at the tool call's end.
+    conversation.onOutput(replay("two"));
+    conversation.onOutput(replay("three"));
+    conversation.onOutput(assistant(text("all three")));
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(conversation.busy).toBe(false);
+    expect(conversation.idle).toBe(true);
   });
 
-  it("holds the owner's message while a turn the plugin started runs", async () => {
+  it("stays busy while claude still holds a message the turn didn't take in", async () => {
+    const { stdin, conversation } = setup();
+    await conversation.onOwnerMessage(owner("ok"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    await conversation.onOwnerMessage(owner("ok", { messageId: 51 }));
+    // The turn's own message: not the one written after it, though the text is the same.
+    conversation.onOutput(replay("ok"));
+    conversation.onOutput(assistant(text("fine")));
+    conversation.onOutput(result());
+    expect(conversation.busy).toBe(true);
+    expect(conversation.idle).toBe(false);
+    // Into the turn claude runs for it.
+    await conversation.onOwnerMessage(owner("three", { messageId: 52 }));
+    expect(stdin).toEqual([userLine("ok"), userLine("ok"), userLine("three")]);
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(replay("ok"));
+    conversation.onOutput(replay("three"));
+    conversation.onOutput(result());
+    expect(conversation.busy).toBe(false);
+  });
+
+  it("writes again to the next claude what the one that stopped had not taken", async () => {
+    const { stdin, conversation } = setup();
+    await conversation.onOwnerMessage(owner("one"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(replay("one"));
+    await conversation.onOwnerMessage(owner("two", { messageId: 51 }));
+    expect(stdin).toEqual([userLine("one"), userLine("two")]);
+    conversation.detach();
+    expect(conversation.queued).toBe(1);
+    // The cut turn is offered first; going on goes on with it, then this.
+    conversation.attach((line) => stdin.push(line), { connecting: false });
+    await conversation.settled();
+    expect(stdin).toHaveLength(2);
+    await conversation.onOwnerMessage(owner("go on", { messageId: 52 }));
+    expect(stdin.slice(2)).toEqual([
+      expect.stringContaining("cut off your previous turn"),
+      userLine("two"),
+      userLine("go on"),
+    ]);
+  });
+
+  it("writes the owner's message into a turn the plugin started", async () => {
     const { stdin, conversation } = setup();
     conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    await conversation.onOwnerMessage(owner("wait for it"));
-    expect(stdin).toEqual([]);
+    await conversation.onOwnerMessage(owner("now"));
+    expect(stdin).toEqual([userLine("now")]);
     conversation.onOutput(result());
-    expect(stdin).toEqual([userLine("wait for it")]);
+    expect(conversation.busy).toBe(true);
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(replay("now"));
+    conversation.onOutput(result());
+    expect(conversation.busy).toBe(false);
+  });
+
+  it("keeps claude's commands for the turn's end, and what comes after them", async () => {
+    const { stdin, conversation } = setup();
+    await conversation.onOwnerMessage(owner("one"));
+    await conversation.onOwnerMessage(owner("/compact"));
+    await conversation.onOwnerMessage(owner("after it", { messageId: 51 }));
+    // Behind a command that waits, the owner's message waits too: they go in order.
+    expect(stdin).toEqual([userLine("one")]);
+    conversation.onOutput(result());
+    expect(stdin).toEqual([userLine("one"), userLine("/compact"), userLine("after it")]);
   });
 
   it("refuses messages past the queue's limit, and says so", async () => {
-    const { out, stdin, conversation } = setup();
+    // claude is starting (the connect turn): messages wait.
+    const out = new FakeOut();
+    const stdin: string[] = [];
+    const conversation = new Conversation(
+      { out, now: () => 0, setTimer: () => ({ cancel() {} }), log: () => {}, debug: () => {} },
+      { progress: "line", drafts: false },
+    );
+    conversation.attach((line) => stdin.push(line), { connecting: true });
     for (let i = 0; i <= MAX_QUEUED + 1; i++) {
       await conversation.onOwnerMessage(owner(`m${i}`));
     }
     await conversation.settled();
-    expect(stdin).toHaveLength(1);
+    expect(stdin).toHaveLength(0);
     expect(conversation.queued).toBe(MAX_QUEUED);
     expect(out.sent.at(-1)?.text).toMatch(/Not taken/);
   });
@@ -1081,9 +1159,7 @@ describe("Conversation", () => {
     expect(stdin).toEqual([userLine("one")]);
     const next: string[] = [];
     conversation.attach((line) => next.push(line), { connecting: false });
-    // Writing while the cut turn waits goes on with it, then the message.
-    expect(next).toEqual([userLine(restartPrompt("claude stopped", []))]);
-    conversation.onOutput(result());
+    // Writing while the cut turn waits goes on with it, the message into that turn.
     expect(next).toEqual([userLine(restartPrompt("claude stopped", [])), userLine("two")]);
   });
 });
@@ -1374,10 +1450,11 @@ describe("Conversation with questions and permissions", () => {
     ]);
     expect(waiting).toEqual([true]);
     expect(conversation.waiting).toBe(true);
-    // Text never answers a permission: it waits for the next turn.
+    // Text never answers a permission: it goes to claude as a message.
     await conversation.onOwnerMessage(owner("allow"));
     expect(responses(stdin)).toEqual([]);
-    expect(conversation.queued).toBe(1);
+    expect(stdin.at(-1)).toBe(userLine("allow"));
+    expect(conversation.queued).toBe(0);
     // A press under another message, or with another request's label, is ignored.
     conversation.onButtonPress(press(999, "ask:1:allow"));
     conversation.onButtonPress(press(asked?.id ?? 0, "ask:2:allow"));
@@ -1522,11 +1599,11 @@ describe("Conversation with questions and permissions", () => {
     await conversation.onOwnerMessage(owner("pick"));
     conversation.onOutput(canUse("p1", "Bash", { command: "make" }));
     await conversation.settled();
-    // Only a permission waits: text is never its answer, it waits for claude instead.
+    // Only a permission waits: text is never its answer, it goes to claude as a message.
     await conversation.onOwnerMessage(owner("yes"));
     await conversation.settled();
     expect(responses(stdin)).toEqual([]);
-    expect(conversation.queued).toBe(1);
+    expect(stdin.at(-1)).toBe(userLine("yes"));
     const input = {
       questions: [
         { question: "Which?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] },
@@ -2527,6 +2604,7 @@ describe("Conversation across restarts", () => {
     await conversation.onOwnerMessage(owner("one"));
     // Written, nothing of it seen yet: claude may not have taken it.
     expect(saved.at(-1)?.turn).toMatchObject({ prompt: "one", tools: 0 });
+    // Written at once; until claude takes it, it is kept to go again.
     await conversation.onOwnerMessage(owner("two"));
     expect(saved.at(-1)?.queue).toEqual(["two"]);
     conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
@@ -2535,12 +2613,16 @@ describe("Conversation across restarts", () => {
     expect(turn?.prompt).toBeUndefined();
     expect(turn).toMatchObject({ tools: 1, lines: ["📖 a.ts"], progressId: 100 });
     conversation.onOutput(result());
-    // The next message went in: its own record.
-    expect(saved.at(-1)?.turn).toMatchObject({ prompt: "two" });
+    // The turn didn't take it in: claude runs it next.
+    expect(conversation.busy).toBe(true);
+    expect(saved.at(-1)?.queue).toEqual(["two"]);
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(replay("two"));
     expect(saved.at(-1)?.queue).toEqual([]);
     conversation.onOutput(assistant(text("done")));
     conversation.onOutput(result());
     expect(saved.at(-1)?.turn).toBeUndefined();
+    expect(conversation.idle).toBe(true);
   });
 
   it("after a restart, closes the cut turn's line and asks before anything goes to claude", async () => {
@@ -2557,15 +2639,14 @@ describe("Conversation across restarts", () => {
     expect(conversation.idle).toBe(false);
 
     conversation.onButtonPress(press(offer?.id ?? 0, `recover:${FIRST_TURN}:continue`));
-    expect(stdin).toEqual([userLine(restartPrompt(undefined, []))]);
+    // The message that waited goes into the turn that goes on.
+    expect(stdin).toEqual([userLine(restartPrompt(undefined, [])), userLine("later")]);
     await conversation.settled();
     expect(out.edits.at(-1)).toMatchObject({
       id: offer?.id,
       text: "▶️ Going on with the cut turn.",
       removeButtons: true,
     });
-    conversation.onOutput(result());
-    expect(stdin.at(-1)).toBe(userLine("later"));
   });
 
   it("Drop drops the cut turn and the messages that waited", async () => {
@@ -2603,9 +2684,8 @@ describe("Conversation across restarts", () => {
     const { stdin, conversation, start } = restored({ turn: cutTurn() });
     start();
     await conversation.onOwnerMessage(owner("and then this"));
-    expect(stdin).toEqual([userLine(restartPrompt(undefined, []))]);
-    conversation.onOutput(result());
-    expect(stdin.at(-1)).toBe(userLine("and then this"));
+    // The message goes into the turn that goes on.
+    expect(stdin).toEqual([userLine(restartPrompt(undefined, [])), userLine("and then this")]);
   });
 
   it("/stop drops the cut turn", async () => {
@@ -3102,9 +3182,8 @@ describe("Conversation on custody plans: switching", () => {
     restart("max2");
     await conversation.settled();
     expect(out.sent.some((sent) => sent.text === "🔀 On plan max2 now.")).toBe(true);
-    expect(stdin.at(-1)).toBe(userLine(PLAN_CONTINUE_PROMPT));
-    conversation.onOutput(result());
-    expect(stdin.at(-1)).toBe(userLine("later"));
+    // What waited for the pause goes into the turn that goes on.
+    expect(stdin.slice(-2)).toEqual([userLine(PLAN_CONTINUE_PROMPT), userLine("later")]);
     // The old plan's reset no longer does anything.
     clock.advance(2 * 3_600_000);
     expect(stdin.filter((line) => line === userLine(LIMIT_CONTINUE_PROMPT))).toHaveLength(0);
@@ -3408,21 +3487,31 @@ describe("queued messages (#214)", () => {
     if (state !== undefined) {
       conversation.restore(state);
     }
-    conversation.attach((line) => stdin.push(line), { connecting: false });
+    // claude is starting: the connect turn runs, so the owner's messages wait.
+    conversation.attach((line) => stdin.push(line), { connecting: true });
     return { out, stdin, saved, conversation };
   }
 
-  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  /** Lets the releases the switchboard answers, one after another, run. */
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  };
 
-  it("marks only a message that has to wait, and asks before it goes", async () => {
+  it("marks a message only while claude can't take it, and asks before it goes", async () => {
     const { out, stdin, conversation } = queueSetup();
+    // claude is starting (the connect turn runs): the message waits, marked.
     await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
-    await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
-    expect(out.holds).toEqual([{ chatId: 7, messageId: 2, fromId: 7 }]);
+    expect(out.holds).toEqual([{ chatId: 7, messageId: 1, fromId: 7 }]);
     conversation.onOutput(result());
     await flush();
-    expect(out.releases).toEqual([[{ chatId: 7, messageId: 2, fromId: 7 }]]);
+    expect(out.releases).toEqual([[{ chatId: 7, messageId: 1, fromId: 7 }]]);
+    expect(stdin).toEqual([userLine("one")]);
+    // While the turn runs, a message goes at once: no mark.
+    await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
     expect(stdin).toEqual([userLine("one"), userLine("two")]);
+    expect(out.holds).toHaveLength(1);
   });
 
   it("drops a message cancelled meanwhile and goes on with the next", async () => {
@@ -3442,8 +3531,10 @@ describe("queued messages (#214)", () => {
     await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
     await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
     conversation.onQueueAction("cancel", 7, 2);
-    expect(conversation.queued).toBe(0);
-    expect(saved.at(-1)?.queue).toEqual([]);
+    expect(conversation.queued).toBe(1);
+    expect(saved.at(-1)?.queue).toEqual([
+      { text: "one", ref: { chatId: 7, messageId: 1, fromId: 7 } },
+    ]);
     conversation.onOutput(result());
     await flush();
     expect(stdin).toEqual([userLine("one")]);
@@ -3451,7 +3542,6 @@ describe("queued messages (#214)", () => {
 
   it("tells the owner's messages of another bot's chat from the own bot's, and keeps them so (#287)", async () => {
     const { out, stdin, conversation, saved } = queueSetup();
-    await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
     await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
     await conversation.onOwnerMessage(owner("elsewhere", { messageId: 2, bot: "other_bot" }));
     expect(out.holds.at(-1)).toEqual({ chatId: 7, messageId: 2, fromId: 7, bot: "other_bot" });
@@ -3468,7 +3558,7 @@ describe("queued messages (#214)", () => {
     });
     conversation.onOutput(result());
     await flush();
-    expect(stdin).toEqual([userLine("one"), userLine("two")]);
+    expect(stdin).toEqual([userLine("two"), userLine("later")]);
   });
 
   it("on Send now, interrupts the turn and puts the message first", async () => {
@@ -3480,7 +3570,7 @@ describe("queued messages (#214)", () => {
     expect(stdin.at(-1)).toMatch(/"subtype":"interrupt"/);
     conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
     await flush();
-    expect(stdin.at(-1)).toBe(userLine("three"));
+    expect(stdin.slice(1)).toEqual([userLine("three"), userLine("one"), userLine("two")]);
   });
 
   it("lets a message through when the switchboard can't be asked", async () => {
@@ -3509,13 +3599,74 @@ describe("queued messages (#214)", () => {
     await first.conversation.onOwnerMessage(owner("one", { messageId: 1 }));
     await first.conversation.onOwnerMessage(owner("two", { messageId: 2 }));
     const left = first.saved.at(-1);
-    expect(left?.queue).toEqual([{ text: "two", ref: { chatId: 7, messageId: 2, fromId: 7 } }]);
+    expect(left?.queue).toEqual([
+      { text: "one", ref: { chatId: 7, messageId: 1, fromId: 7 } },
+      { text: "two", ref: { chatId: 7, messageId: 2, fromId: 7 } },
+    ]);
     const state = conversationStateOf(JSON.parse(JSON.stringify({ queue: left?.queue })));
     const second = queueSetup(state);
     second.out.cancelled.add(2);
     second.conversation.onOutput(result());
     await flush();
-    expect(second.out.releases).toHaveLength(1);
-    expect(second.stdin).toEqual([]);
+    expect(second.out.releases).toHaveLength(2);
+    expect(second.stdin).toEqual([userLine("one")]);
+  });
+
+  /** One file of an album (Telegram sends each as its own message). */
+  const photo = (messageId: number, caption = "") =>
+    owner(caption, {
+      messageId,
+      mediaGroup: "album-1",
+      media: { kind: "photo", description: "[photo 1280×720]", downloadable: true },
+    });
+
+  it("marks an album once, on its first file, and its Cancel drops all of it", async () => {
+    const { out, stdin, conversation, saved } = queueSetup();
+    await conversation.onOwnerMessage(photo(5, "look"));
+    await conversation.onOwnerMessage(photo(6));
+    await conversation.onOwnerMessage(photo(7));
+    expect(out.holds).toEqual([{ chatId: 7, messageId: 5, fromId: 7 }]);
+    expect(conversation.queued).toBe(3);
+    conversation.onQueueAction("cancel", 7, 5);
+    expect(conversation.queued).toBe(0);
+    expect(saved.at(-1)?.queue).toEqual([]);
+    conversation.onOutput(result());
+    await flush();
+    expect(stdin).toEqual([]);
+  });
+
+  it("asks once for an album: all of it goes, or none of it", async () => {
+    const { out, stdin, conversation } = queueSetup();
+    await conversation.onOwnerMessage(photo(5, "look"));
+    await conversation.onOwnerMessage(photo(6));
+    await conversation.onOwnerMessage(owner("and this", { messageId: 8 }));
+    conversation.onOutput(result());
+    await flush();
+    expect(out.releases).toEqual([
+      [{ chatId: 7, messageId: 5, fromId: 7 }],
+      [{ chatId: 7, messageId: 8, fromId: 7 }],
+    ]);
+    expect(stdin).toHaveLength(3);
+    expect(stdin[0]).toContain("look");
+
+    const cancelled = queueSetup();
+    await cancelled.conversation.onOwnerMessage(photo(5, "look"));
+    await cancelled.conversation.onOwnerMessage(photo(6));
+    await cancelled.conversation.onOwnerMessage(owner("and this", { messageId: 8 }));
+    cancelled.out.cancelled.add(5);
+    cancelled.conversation.onOutput(result());
+    await flush();
+    expect(cancelled.stdin).toEqual([userLine("and this")]);
+  });
+
+  it("writes an album at once while a turn runs, unmarked", async () => {
+    const { out, stdin, conversation } = queueSetup();
+    conversation.onOutput(result());
+    await conversation.onOwnerMessage(owner("go", { messageId: 1 }));
+    await conversation.onOwnerMessage(photo(5, "look"));
+    await conversation.onOwnerMessage(photo(6));
+    await conversation.onOwnerMessage(photo(7));
+    expect(stdin).toHaveLength(4);
+    expect(out.holds).toEqual([]);
   });
 });
