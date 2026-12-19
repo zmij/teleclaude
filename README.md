@@ -36,6 +36,9 @@ Claude answers through the bot.
 
 3. **Connect:** run `/teleclaude connect` in a Claude Code session, and write to your bot.
 
+Or let **`teleclaude setup`** do steps 2 and 3 for you and run a session for a project as a service,
+asking as it goes: [Running as a service](docs/running-as-a-service.md#the-guided-way-teleclaude-setup).
+
 Then read [Securing your bot](docs/security.md). Every setting is in the
 [configuration reference](docs/configuration.md); every command in the
 [command reference](docs/command-reference.md).

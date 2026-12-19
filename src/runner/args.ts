@@ -9,6 +9,7 @@ import { type MigrateArgs, parseMigrateArgs } from "./migrate.js";
 import { PROXY_ACTIONS, type ProxyAction } from "./proxy.js";
 import { SERVICE_ACTIONS, type ServiceAction, type ServiceArgs } from "./service.js";
 import type { SettingsArgs } from "./settings.js";
+import { SETUP_ACTIONS, type SetupAction, type SetupArgs } from "./setup.js";
 import type { JoinArgs, ShareArgs } from "./share.js";
 
 export const USAGE = `Usage:
@@ -59,6 +60,9 @@ export const USAGE = `Usage:
       override its config, next to what the config says; save writes them into
       the config (comments kept, a backup first) and clears them, after asking
       (--yes: without asking).
+  teleclaude setup [status|uninstall [<name>]]
+      The guided setup: the bot, its owner, the plugin and a session for a project
+      folder, run as a service; teleclaude setup --help tells more.
   teleclaude service install|list|status|restart|uninstall ...
       Run a session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS); teleclaude service --help tells more.
@@ -177,6 +181,7 @@ export type Parsed =
   | { kind: "github-app"; githubApp: GithubAppArgs }
   | { kind: "settings"; settings: SettingsArgs }
   | { kind: "service"; service: ServiceArgs }
+  | { kind: "setup"; setup: SetupArgs }
   | { kind: "proxy"; action: ProxyAction; dryRun: boolean }
   | { kind: "custodian"; action: CustodianAction }
   | { kind: "migrate"; migrate: MigrateArgs };
@@ -459,6 +464,62 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
   return { kind: "service", service };
 }
 
+export const SETUP_USAGE = `Usage:
+  teleclaude setup [--dir <folder>] [--name <name>]
+      Set up a session for a project folder as a service, asking as it goes: the bot's
+      token (not shown as you type) and its owner (you send /start to the bot) in
+      ~/.config/teleclaude/config.yaml, the teleclaude plugin for Claude Code, the
+      teleclaude command in ~/.local/bin, the session's config, and the service (a
+      systemd user unit on Linux, a launchd agent on macOS). Running it again changes
+      nothing that is right, and asks before replacing anything.
+  teleclaude setup status
+      The config's bots (never a token), the plugin, and the services.
+  teleclaude setup uninstall [<name>]
+      Stop and remove a service setup made, and its session config, after asking;
+      config.yaml and the plugin stay.
+
+Options:
+  --dir <folder>    the project folder (default: asked, the current folder offered)
+  --name <name>     the service's name (default: the folder's name)`;
+
+/** `setup [status|uninstall [name]] [--dir <folder>] [--name <name>]`. */
+function parseSetupArgs(rest: readonly string[]): Parsed {
+  const help = (arg: string | undefined) => arg === "--help" || arg === "-h" || arg === "help";
+  if (rest.some(help)) {
+    return { kind: "help", usage: SETUP_USAGE };
+  }
+  const [first, ...more] = rest;
+  const named = (SETUP_ACTIONS as readonly string[]).includes(first ?? "");
+  const setup: SetupArgs = { action: named ? (first as SetupAction) : "install" };
+  const args = named ? more : rest;
+  const error = (message: string): Parsed => ({
+    kind: "error",
+    message: `setup: ${message}`,
+    usage: SETUP_USAGE,
+  });
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index] as string;
+    if (!arg.startsWith("-")) {
+      if (setup.action !== "uninstall" || setup.name !== undefined) {
+        return error(`unexpected "${arg}"`);
+      }
+      setup.name = arg;
+      continue;
+    }
+    const equals = arg.indexOf("=");
+    const flag = equals === -1 ? arg : arg.slice(0, equals);
+    if ((flag !== "--dir" && flag !== "--name") || setup.action !== "install") {
+      return error(`unknown option "${arg}"`);
+    }
+    const value = equals === -1 ? args[++index] : arg.slice(equals + 1);
+    if (value === undefined || value === "") {
+      return error(`${flag} needs a value`);
+    }
+    setup[flag === "--dir" ? "dir" : "name"] = value;
+  }
+  return { kind: "setup", setup };
+}
+
 export const PROXY_USAGE = `Usage:
   teleclaude proxy install [--dry-run]
       Install the Codex proxy (CLIProxyAPI) if it isn't there (Homebrew on macOS; on Linux
@@ -585,6 +646,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "migrate") {
     return parseMigrateArgs(rest);
+  }
+  if (command === "setup") {
+    return parseSetupArgs(rest);
   }
   if (command === "service") {
     const parsed = parseServiceArgs(rest);
