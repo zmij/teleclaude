@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { type Reply, SwitchboardError } from "../shared/client.js";
 import type { RequestBody, SessionEvent } from "../shared/protocol.js";
-import type { OwnerMessage } from "./conversion.js";
+import type { ButtonPressEvent } from "./asks.js";
+import { Conversation, type OwnerMessage } from "./conversion.js";
 import { type LinkConnection, SwitchboardLink } from "./link.js";
 
 /** A switchboard connection, recorded. */
@@ -40,6 +41,15 @@ class FakeConnection implements LinkConnection {
         throw new SwitchboardError("not-attached", "only the attached session can send");
       }
       return { sent: { messageIds: [this.requests.length] } } as Reply;
+    }
+    if (body.type === "queue" && body.action === "release") {
+      // Released, but for message 13 (cancelled meanwhile).
+      return {
+        queue: { released: body.messages.filter((ref) => ref.messageId !== 13) },
+      } as Reply;
+    }
+    if (body.type === "transcribe") {
+      return { transcript: { text: `said in chat ${this.place.chatId}` } } as Reply;
     }
     return {};
   }
@@ -661,6 +671,334 @@ describe("SwitchboardLink", () => {
         models: [{ provider: "anthropic", available: true, models: ["opus", "sonnet"] }],
       }),
     );
+    controller.abort();
+    await running;
+  });
+});
+
+/** A runner attached to two bots: its own (chat 7, topic 9) and other_bot (chat 8, topic 4). */
+function setupTerminals(
+  options: {
+    otherDrafts?: boolean;
+    /** The own bot's sends refused (as not attached) this many times. */
+    ownRefuses?: number;
+    /** other_bot's switchboard never answers the connection. */
+    otherHangs?: boolean;
+  } = {},
+) {
+  const own: FakeConnection[] = [];
+  const other: FakeConnection[] = [];
+  const messages: OwnerMessage[] = [];
+  const presses: SessionEvent[] = [];
+  const actions: unknown[][] = [];
+  const clock = { now: 1_000 };
+  const link = new SwitchboardLink(
+    {
+      connect: async () => {
+        const connection = new FakeConnection({ chatId: 7, threadId: 9 }, options.ownRefuses);
+        own.push(connection);
+        return connection;
+      },
+      others: [
+        {
+          bot: "other_bot",
+          connect: async () => {
+            if (options.otherHangs === true) {
+              return new Promise<never>(() => {});
+            }
+            const connection = new FakeConnection({ chatId: 8, threadId: 4 });
+            other.push(connection);
+            return connection;
+          },
+          drafts: options.otherDrafts ?? true,
+        },
+      ],
+      now: () => clock.now,
+      // A wait for the link never ends by itself: only a link coming up ends it.
+      sleep: (ms, signal) =>
+        new Promise((resolve) => {
+          const timer = setTimeout(resolve, ms >= 30_000 ? 60_000 : Math.min(ms, 5));
+          signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        }),
+      log: () => {},
+      debug: () => {},
+    },
+    {
+      name: "project",
+      onMessage: (message) => messages.push(message),
+      onPress: (event) => presses.push(event),
+      onQueueAction: (...args) => actions.push(args),
+    },
+  );
+  const controller = new AbortController();
+  const running = link.run(controller.signal);
+  return { link, own, other, messages, presses, actions, clock, controller, running };
+}
+
+const sendsOf = (connection: FakeConnection | undefined) =>
+  connection?.requests.filter((r) => r.type === "send" || r.type === "edit") ?? [];
+
+describe("SwitchboardLink with several bots (#287)", () => {
+  it("is the terminal in every bot's owner chat; another bot's messages say which", async () => {
+    const { link, own, other, messages, actions, controller, running } = setupTerminals();
+    link.setSession("s1");
+    await vi.waitFor(() => expect(other[0]?.requests[0]?.type).toBe("runner"));
+    expect(own[0]?.requests[0]).toEqual({ type: "runner", sessionId: "s1", name: "project" });
+    expect(other[0]?.requests[0]).toEqual({ type: "runner", sessionId: "s1", name: "project" });
+    own[0]?.emit(message);
+    other[0]?.emit({ ...message, chat: { id: 8, type: "private" }, messageId: 5 });
+    other[0]?.emit({ type: "queue-action", action: "cancel", chatId: 8, messageId: 5 });
+    expect(messages).toEqual([
+      message,
+      { ...message, chat: { id: 8, type: "private" }, messageId: 5, bot: "other_bot" },
+    ]);
+    expect(actions).toEqual([["cancel", 8, 5, "other_bot"]]);
+    controller.abort();
+    await running;
+  });
+
+  it("puts a prompt in every chat; a press under either copy names the lead's message, and an edit reaches both", async () => {
+    const { link, own, other, presses, controller, running } = setupTerminals();
+    link.setSession("s1");
+    await vi.waitFor(() => expect(other[0]?.requests).toHaveLength(1));
+    const buttons = [[{ text: "✅ Allow", label: "ask:1:allow" }]];
+    const ids = await link.send("Allow?", { html: true, buttons });
+    expect(ids).toEqual([2]);
+    await vi.waitFor(() => expect(sendsOf(other[0])).toHaveLength(1));
+    expect(sendsOf(other[0])[0]).toEqual({
+      type: "send",
+      sessionId: "s1",
+      text: "Allow?",
+      chatId: 8,
+      threadId: 4,
+      format: "html",
+      buttons,
+      who: "owner",
+    });
+    // other_bot's copy is its message 2 too; told apart by the connection it came on.
+    other[0]?.emit({
+      type: "button-press",
+      chatId: 8,
+      messageId: 2,
+      text: "✅ Allow",
+      label: "ask:1:allow",
+      user: { id: 8 },
+    });
+    // A press under a message it no longer knows names none.
+    other[0]?.emit({
+      type: "button-press",
+      chatId: 8,
+      messageId: 99,
+      text: "⏳",
+      label: "stall:1:wait",
+      user: { id: 8 },
+    });
+    expect(presses.map((press) => (press as { messageId: number }).messageId)).toEqual([2, 0]);
+    // The first answer decides: the prompt shows it, without buttons, in both chats.
+    await link.edit(2, "✅ Allowed", { html: true, removeButtons: true });
+    await vi.waitFor(() => expect(sendsOf(other[0])).toHaveLength(2));
+    for (const [connection, chatId] of [
+      [own[0], 7],
+      [other[0], 8],
+    ] as const) {
+      expect(sendsOf(connection).at(-1)).toEqual({
+        type: "edit",
+        sessionId: "s1",
+        chatId,
+        messageId: 2,
+        text: "✅ Allowed",
+        format: "html",
+        removeButtons: true,
+      });
+    }
+    controller.abort();
+    await running;
+  });
+
+  it("keeps each copy's own ids for edits", async () => {
+    const { link, own, other, controller, running } = setupTerminals();
+    link.setSession("s1");
+    await vi.waitFor(() => expect(other[0]?.requests).toHaveLength(1));
+    // Something only the own bot's chat gets moves its ids ahead of other_bot's.
+    await link.send("↻ updated", { own: true });
+    const ids = await link.send("progress", {});
+    expect(ids).toEqual([3]);
+    await vi.waitFor(() => expect(sendsOf(other[0])).toHaveLength(1));
+    await link.edit(3, "progress, done");
+    await vi.waitFor(() => expect(sendsOf(other[0])).toHaveLength(2));
+    expect(sendsOf(own[0]).map((r) => r.text)).toEqual(["↻ updated", "progress", "progress, done"]);
+    expect(sendsOf(other[0])).toEqual([
+      expect.objectContaining({ type: "send", text: "progress" }),
+      expect.objectContaining({ type: "edit", messageId: 2, text: "progress, done" }),
+    ]);
+    controller.abort();
+    await running;
+  });
+
+  it("doesn't hold the own bot's chat up for a bot whose switchboard doesn't answer", async () => {
+    const { link, own, controller } = setupTerminals({ otherHangs: true });
+    link.setSession("s1");
+    expect(await link.send("hi", {})).toEqual([2]);
+    await link.edit(2, "hi again");
+    expect(sendsOf(own[0])).toHaveLength(2);
+    // other_bot's loop still waits on its connection: not awaited.
+    controller.abort();
+  });
+
+  it("leads with another bot's copy when the own bot's chat doesn't take a message", async () => {
+    const { link, own, other, presses, controller, running } = setupTerminals({
+      ownRefuses: 100,
+    });
+    link.setSession("s1");
+    await vi.waitFor(() => expect(other[0]?.requests).toHaveLength(1));
+    const ids = await link.send("Allow?", {});
+    expect(ids).toEqual([-1]);
+    other[0]?.emit({
+      type: "button-press",
+      chatId: 8,
+      messageId: 2,
+      text: "✅ Allow",
+      label: "ask:1:allow",
+      user: { id: 8 },
+    });
+    expect(presses).toEqual([expect.objectContaining({ messageId: -1 })]);
+    await link.edit(-1, "✅ Allowed", { removeButtons: true });
+    await vi.waitFor(() =>
+      expect(sendsOf(other[0]).at(-1)).toEqual(
+        expect.objectContaining({ type: "edit", messageId: 2, removeButtons: true }),
+      ),
+    );
+    expect(own[0]?.requests.some((r) => r.type === "edit")).toBe(false);
+    controller.abort();
+    await running;
+  });
+
+  it("drafts where the bot takes them, and shows typing… where it doesn't", async () => {
+    const { link, own, other, clock, controller, running } = setupTerminals({
+      otherDrafts: false,
+    });
+    link.setSession("s1");
+    await vi.waitFor(() => expect(other[0]?.requests).toHaveLength(1));
+    expect(await link.draft(5, "Hi")).toBe(true);
+    expect(await link.draft(5, "Hi there")).toBe(true);
+    clock.now += 5_000;
+    expect(await link.draft(5, "Hi there, owner")).toBe(true);
+    expect(own[0]?.requests.filter((r) => r.type === "draft")).toHaveLength(3);
+    expect(other[0]?.requests.slice(1)).toEqual([
+      {
+        type: "chat-action",
+        sessionId: "s1",
+        chatId: 8,
+        threadId: 4,
+        action: "typing",
+        durationMs: 60_000,
+      },
+      expect.objectContaining({ type: "chat-action" }),
+    ]);
+    controller.abort();
+    await running;
+  });
+
+  it("asks each bot's switchboard about the owner's messages from its own chat", async () => {
+    const { link, own, other, controller, running } = setupTerminals();
+    link.setSession("s1");
+    await vi.waitFor(() => expect(other[0]?.requests).toHaveLength(1));
+    expect(await link.transcribe(5, "other_bot")).toBe("said in chat 8");
+    expect(await link.transcribe(5)).toBe("said in chat 7");
+    expect(await link.transcribe(5, "unknown_bot")).toBeUndefined();
+    await link.queueHold({ chatId: 8, messageId: 12, bot: "other_bot" });
+    expect(other[0]?.requests.at(-1)).toEqual({
+      type: "queue",
+      sessionId: "s1",
+      action: "hold",
+      messages: [{ chatId: 8, messageId: 12 }],
+    });
+    const released = await link.queueRelease([
+      { chatId: 7, messageId: 12 },
+      { chatId: 8, messageId: 13, bot: "other_bot" },
+      { chatId: 8, messageId: 14, bot: "other_bot" },
+    ]);
+    expect(released).toEqual([
+      { chatId: 7, messageId: 12 },
+      { chatId: 8, messageId: 14, bot: "other_bot" },
+    ]);
+    expect(own[0]?.requests.at(-1)).toEqual(
+      expect.objectContaining({ type: "queue", messages: [{ chatId: 7, messageId: 12 }] }),
+    );
+    controller.abort();
+    await running;
+  });
+
+  it("lets the first answer to a permission, from either chat, decide, and shows it in both", async () => {
+    const { link, own, other, presses, controller, running } = setupTerminals();
+    const stdin: string[] = [];
+    const conversation = new Conversation(
+      {
+        out: link,
+        now: () => 0,
+        setTimer: () => ({ cancel() {} }),
+        log: () => {},
+        debug: () => {},
+      },
+      { progress: "none", drafts: false },
+    );
+    conversation.attach((line) => stdin.push(line), { connecting: false });
+    link.setSession("s1");
+    await vi.waitFor(() => expect(other[0]?.requests).toHaveLength(1));
+    conversation.onOutput({
+      type: "control_request",
+      request_id: "r1",
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "Bash",
+        input: { command: "make" },
+        tool_use_id: "t1",
+      },
+    });
+    await conversation.settled();
+    await vi.waitFor(() => expect(sendsOf(other[0])).toHaveLength(1));
+    const buttons = (r: RequestBody | undefined) =>
+      (r as { buttons?: unknown } | undefined)?.buttons;
+    expect(buttons(sendsOf(other[0])[0])).toEqual([
+      [
+        { text: "✅ Allow", label: "ask:1:allow" },
+        { text: "❌ Deny", label: "ask:1:deny" },
+      ],
+    ]);
+    expect(buttons(sendsOf(own[0])[0])).toEqual(buttons(sendsOf(other[0])[0]));
+    // Allowed in other_bot's chat: its copy is its message 2.
+    other[0]?.emit({
+      type: "button-press",
+      chatId: 8,
+      messageId: 2,
+      text: "✅ Allow",
+      label: "ask:1:allow",
+      user: { id: 8 },
+    });
+    for (const event of presses) {
+      conversation.onButtonPress(event as ButtonPressEvent);
+    }
+    await conversation.settled();
+    const answers = stdin.map((line) => JSON.parse(line) as { type: string; response?: unknown });
+    expect(answers.filter((line) => line.type === "control_response")).toEqual([
+      {
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: "r1",
+          response: expect.objectContaining({ behavior: "allow" }),
+        },
+      },
+    ]);
+    await vi.waitFor(() => expect(sendsOf(other[0])).toHaveLength(2));
+    for (const connection of [own[0], other[0]]) {
+      expect(sendsOf(connection).at(-1)).toEqual(
+        expect.objectContaining({ type: "edit", messageId: 2, removeButtons: true }),
+      );
+    }
     controller.abort();
     await running;
   });

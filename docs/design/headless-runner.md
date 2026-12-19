@@ -306,13 +306,35 @@ loses its buttons; so it does when the turn ends. `runner: stall:` sets the thre
 false` turns the checks off, and `--stall-model`, `--stall-tool` and `--no-stall-checks` override
 the config for one run.
 
-**One terminal bot per runner session.** The runner links to one bot, its own (`--bot`, else the
-runner config's first, else the project's), and that bot's owner chat is the terminal. The
-session itself can attach to any number of bots: the runner writes a `/teleclaude connect <bot>`
-for each bot in the runner config, its own first; on the others it is an ordinary attached
-session. Planned ([#287](https://github.com/zmij/teleclaude/issues/287), the owner's decision): every attached bot's owner chat becomes a
-terminal too, one runner link per bot, each with its bot's `runner:` settings; a permission
-prompt goes to all of them and the first answer decides. Several sessions sharing one bot (a topic each) came with
+**A terminal in every attached bot** ([#287](https://github.com/zmij/teleclaude/issues/287)).
+The session attaches to every bot in the runner config: the runner writes a `/teleclaude connect
+<bot>` for each, its own (`--bot`, else the runner config's first, else the project's) first. The
+runner links to each of them as the session's runner (`SwitchboardLink` in `src/runner/link.ts`
+keeps one connection per bot), so every bot's owner chat is a terminal: the owner's messages come
+from any of them, and turns, drafts, progress, questions and permission requests go to all of
+them, each in the session's topic there.
+
+- **The own bot's terminal leads.** A send returns the own bot's message ids, and the other
+  terminals' ids are kept against them (`KEPT_COPIES`, the latest thousand messages): an edit
+  reaches every copy, and a press under another bot's copy reaches the conversation with the
+  lead's id. When the own bot's chat doesn't take a message, the first other copy leads, under
+  an id of the runner's own (negative). The other terminals' sends and edits go in order behind
+  the conversation's, never holding it up; a terminal whose link is down, or where the session
+  hasn't attached, is waited for once, then skipped until it comes back.
+- **The owner's messages from another bot** carry its name (`bot` on the message and on its
+  queue reference): their ids are that chat's, so transcripts, redactions and the waiting
+  messages' marks (#214) go to that bot's switchboard, and the prompt names the bot for the
+  session's tools.
+- **Permission requests and questions** go to every terminal; the first press, in whichever chat,
+  answers, and every copy is edited to show the outcome, its buttons gone.
+- **Each bot's `runner: drafts:`** holds in its own chat: drafts where it is on, "typing…" where
+  it is off (the conversation drafts while any terminal takes them). A bot that refuses a draft
+  gets "typing…" for the rest of that turn.
+- **What only one bot does stays with the own bot:** the session's settings that act on claude
+  rather than on a chat (`progress`, `stall`, `updates`, `brief`) are the own bot's, as are the
+  runner's own notices (its self-update, the Codex sign-in) and the extension parts' channel.
+
+Several sessions sharing one bot (a topic each) came with
 [#225](https://github.com/zmij/teleclaude/issues/225); see [the multi-session design](multi-session.md).
 `--role <role>` (repeatable) sets the roles on the runner's own bot, the runner config the ones
 on each bot; they reach the plugin in `TELECLAUDE_ROLES` (`bot=role,role;bot=role`), which it

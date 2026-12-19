@@ -366,7 +366,7 @@ extension-paths: # optional: runner parts of your own, loaded from a folder inst
   jira: ~/teleclaude-extensions/jira # holds the built runner.mjs; relative paths from this file's folder
 teleclaude:
   bots: # the bots to attach to, and the session's roles on each
-    my_bot: { roles: [designer] } # the first is the runner's own: its owner's chat is the terminal
+    my_bot: { roles: [designer] } # the first is the runner's own; every bot's owner chat is a terminal
     other_bot: {} # no roles: the bot's default role
 ```
 
@@ -397,11 +397,14 @@ project's bot). `--role` sets the roles on that bot only, replacing the config's
 bots keep the config's. `--bot` naming a bot the config doesn't list makes that one the runner's
 own, with `--role`'s roles only, and the listed ones are attached too.
 
-Only the runner's own bot is the session's terminal: your private chat with it is where the
-session's turns, drafts, questions and permission requests go, and the bot config's `runner:`
-settings are that bot's. On the other bots the session is attached like any other session: your
-private chat with them reaches it as ordinary Telegram messages, which it answers with its tools.
-(Planned: a terminal in every attached bot's private chat, [#287](https://github.com/zmij/teleclaude/issues/287).)
+Every listed bot's private chat with you is the session's terminal
+([#287](https://github.com/zmij/teleclaude/issues/287)): you can write to the session in any of
+them, and its turns, drafts, questions and permission requests go to all of them (in the session's
+topic in each). A permission request is answered by the first press, in whichever chat; the
+request then shows the answer, without its buttons, in all of them. Each bot's `runner: drafts:`
+holds in its own chat ("typing…" there when it is off); the other `runner:` settings (`progress`,
+`stall`, `updates`, `brief`) act on the session itself and are the runner's own bot's. The
+runner's own notices (its self-update, the Codex sign-in) go to its own bot's chat only.
 
 #### Spawned sessions
 
