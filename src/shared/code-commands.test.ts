@@ -150,4 +150,16 @@ describe("code command helpers", () => {
     expect(() => parseCommandAnswer({ request: "cabcdefgh12" })).toThrow(/text, data/);
     expect(() => parseCommandAnswer({ request: "x", text: "Hi" })).toThrow(/request/);
   });
+
+  it("takes why a push has no answer, alone", () => {
+    expect(parseCommandAnswer({ request: "cabcdefgh12", error: "no JSON" })).toEqual({
+      request: "cabcdefgh12",
+      error: "no JSON",
+    });
+    expect(() =>
+      parseCommandAnswer({ request: "cabcdefgh12", error: "no JSON", text: "Hi" }),
+    ).toThrow(/not both/);
+    expect(() => parseCommandAnswer({ request: "cabcdefgh12", error: " " })).toThrow(/error/);
+    expect(() => parseCommandAnswer({ request: "cabcdefgh12", error: 5 })).toThrow(/error/);
+  });
 });

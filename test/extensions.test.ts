@@ -552,6 +552,9 @@ describe("ExtensionHost: the channel to runner parts and the helpers", () => {
     });
     expect(asks).toEqual([["parts", { task: "t", data: { title: "x" }, timeoutMs: 8000 }]]);
     await expect(sdk?.helpers.ask({ task: "t", timeoutMs: 120_000 })).rejects.toThrow(/timeoutMs/);
+    // Side work goes without a deadline.
+    expect(await sdk?.helpers.ask({ task: "s", side: true })).toEqual({ text: "answer" });
+    expect(asks.at(-1)).toEqual(["parts", { task: "s", side: true }]);
     await extensions.stop();
   });
 

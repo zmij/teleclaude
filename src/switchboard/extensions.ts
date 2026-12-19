@@ -860,9 +860,10 @@ export class ExtensionHost {
             throw new Error("this switchboard has no helpers to ask");
           }
           if (
-            !Number.isFinite(request.timeoutMs) ||
-            request.timeoutMs < 1000 ||
-            request.timeoutMs > MAX_CHANNEL_TIMEOUT_MS
+            request.timeoutMs !== undefined &&
+            (!Number.isFinite(request.timeoutMs) ||
+              request.timeoutMs < 1000 ||
+              request.timeoutMs > MAX_CHANNEL_TIMEOUT_MS)
           ) {
             throw new Error(`timeoutMs must be 1000 to ${MAX_CHANNEL_TIMEOUT_MS}`);
           }

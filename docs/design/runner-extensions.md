@@ -340,13 +340,16 @@ got it since ([#419](https://github.com/zmij/teleclaude/issues/419)), from a lis
   its runner parts. A part with a worktree on that branch that is clean and not busy offers it for
   cleanup, in its session's topic, with buttons.
 
-One more call comes to the switchboard part's SDK, generic: `helpers.ask({task, data, model?, timeoutMs})`, a
+One more call comes to the switchboard part's SDK, generic: `helpers.ask({task, data, model?, timeoutMs?})`, a
 task for the `triage` helper, as a code command's `push(..., "triage", {wait: true})`
 ([commands](../commands.md#handing-tasks-to-a-model)), with `data` passed as data, never
 instructions. It fails at once when no session is attached. With `side: true` it is the
 extension's own side work (the [knowledge](knowledge.md) extractor's): the small model answers it
 or nobody does (never the session's main loop), it changes nothing of what the session works on,
 and its tokens are metered on their own, to the extension ([Metering](../metering.md#what-started-it)).
+Without `timeoutMs` (side work goes without) it has no deadline: it fails when the session says it
+couldn't answer (the plugin tells the switchboard at once) or the session it went to detaches, so
+an answer already paid for is never thrown away for coming late.
 
 ## The choices exchange
 
@@ -784,7 +787,10 @@ with step 3, which makes it the bot's `/spawn` at once rather than behind a name
   linked, else any linked one; a call while none is linked, or one an older switchboard refuses, is
   `no-head`. `RunnerFacts` gains `bot`: the bot the runner's links go to.
 - **`helpers.ask`** is a code command's waiting push to `triage`, in the owner's private chat and
-  named after the extension (`CodeCommands.ask`); `timeoutMs` from 1 to 60 s.
+  named after the extension (`CodeCommands.ask`); `timeoutMs` from 1 to 60 s, or none (no
+  `deadline` on the event). The plugin answers a side task it can't with `command-answer`'s
+  `error` (why), and the switchboard gives up an extension's ask when the session it went to
+  detaches.
 - **The choices exchange** (`src/shared/spawn-query.ts`, `src/switchboard/spawn-query.ts`,
   `src/runner/spawn-query.ts`): `spawn-query` and `spawn-query-answer` as designed. A runner that
   answers them declares `spawnProtocol: 3`, since step 1's runners declare 2 and would never

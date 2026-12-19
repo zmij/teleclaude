@@ -5919,6 +5919,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         server.notifyAttached(event);
         return true;
       },
+      attachedSession: () => server.attachedSessionId,
       sendAnswer: async (target, text) => {
         await sendText(target.chatId, text, target.threadId, target.by);
       },
@@ -7436,8 +7437,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       void keptBoard.update(role, count);
     },
     onSessionsChange: (sessionIds) => {
-      // A session that detached or ended no longer waits on its relayed prompts.
+      // A session that detached or ended no longer waits on its relayed prompts,
+      // nor answers the extensions' asks it was handed.
       permissions.sessionsChanged(sessionIds);
+      codeCommands.sessionsChanged(sessionIds);
     },
     onAttachedChange: (label, sessionId) => {
       widgets.setDriver(label === undefined ? undefined : `session ${label}`);

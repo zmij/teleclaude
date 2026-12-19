@@ -42,7 +42,8 @@ interface Harness {
   knowledge: Knowledge;
   registry: Registry;
   asks: HelperAsk[];
-  answers: (HelperAnswer | Error)[];
+  /** A promise is an answer still coming (the model is slow). */
+  answers: (HelperAnswer | Error | Promise<HelperAnswer>)[];
   owner: { text: string; options?: SendOptions }[];
   sent: { chatId: number; text: string }[];
   written: { project: string; kind: string }[];
@@ -234,6 +235,56 @@ describe("collection and extraction", () => {
       "session:id-dev",
     ]);
     expect(h.knowledge.status().lines?.[2]).toMatch(/1 batch.*2 part\(s\) refused/);
+  });
+
+  it("asks without a deadline, so a slow answer is never thrown away", async () => {
+    const h = harness();
+    message(h, 1, "Shall we move watches to webhooks?");
+    await h.fire();
+    expect(h.asks).toHaveLength(1);
+    expect(h.asks[0]).not.toHaveProperty("timeoutMs");
+  });
+
+  it("has one batch per project with the model at a time; the others wait their turn", async () => {
+    const h = harness();
+    let answerFirst: (answer: HelperAnswer) => void = () => {};
+    h.answers.push(new Promise<HelperAnswer>((resolve) => (answerFirst = resolve)));
+    message(h, 1, "first conversation", "addressed", CHAT);
+    await h.fire();
+    expect(h.asks).toHaveLength(1);
+    // Another conversation of the same project waits; another project's goes now.
+    message(h, 2, "second conversation", "addressed", -1003);
+    message(h, 3, "family chatter", "other", -2002);
+    await h.fire();
+    expect(h.asks).toHaveLength(2);
+    expect(h.asks[1]?.data).toMatchObject({ messages: [{ text: "family chatter" }] });
+    // What comes meanwhile joins the waiting batch.
+    message(h, 4, "more of the second", "addressed", -1003);
+    await h.fire();
+    expect(h.asks).toHaveLength(2);
+    answerFirst({ data: {} });
+    await h.fire();
+    expect(h.asks).toHaveLength(3);
+    expect(h.asks[2]?.data).toMatchObject({
+      messages: [{ text: "second conversation" }, { text: "more of the second" }],
+    });
+    expect(h.knowledge.waiting).toBe(0);
+  });
+
+  it("keeps a failed batch for later and lets the project's next one go", async () => {
+    const h = harness();
+    let failFirst: (error: Error) => void = () => {};
+    h.answers.push(new Promise<HelperAnswer>((_, reject) => (failFirst = reject)));
+    message(h, 1, "first conversation", "addressed", CHAT);
+    await h.fire();
+    message(h, 2, "second conversation", "addressed", -1003);
+    await h.fire();
+    expect(h.asks).toHaveLength(1);
+    failFirst(new Error("not answered: the session that had it detached"));
+    await h.fire();
+    expect(h.asks).toHaveLength(2);
+    expect(h.knowledge.waiting).toBe(1);
+    expect(h.knowledge.status().lines?.join("\n")).toMatch(/1 batch\(es\), 1 failed/);
   });
 
   it("collects other messages only under all, per project", async () => {

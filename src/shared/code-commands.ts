@@ -296,8 +296,12 @@ export interface CommandRequestEvent {
   user: { id: number; access: string };
   /** Whether the handler waits for the answer (else the answer is sent to the chat). */
   wait: boolean;
-  /** When an answer is refused (ms since epoch). */
-  deadline: number;
+  /**
+   * When an answer is refused (ms since epoch). None for an extension's ask
+   * without `timeoutMs`: it waits until it is answered or declined, or the
+   * session it went to detaches.
+   */
+  deadline?: number;
   /**
    * An extension's side work (`helpers.ask` with `side`): triage answers it
    * or nobody does, it starts no work of the session's, and its tokens are
@@ -327,6 +331,12 @@ export interface CommandAnswer {
   data?: unknown;
 }
 
+/**
+ * A `command-answer` from the wire: the answer, or `error`, why it can't be
+ * answered (the request is given up at once, rather than left to time out).
+ */
+export type CommandReply = { request: string; error?: string } & CommandAnswer;
+
 /** The label prefix that ties a button to the code command that sent it (never shown to anyone). */
 export const CODE_BUTTON_PREFIX = "\u0001cmd:";
 
@@ -350,7 +360,7 @@ export function parseCodeButtonLabel(
 }
 
 /** Validates a `command-answer` action from the wire. Throws Error with a reason. */
-export function parseCommandAnswer(value: unknown): { request: string } & CommandAnswer {
+export function parseCommandAnswer(value: unknown): CommandReply {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("the answer must be an object with request");
   }
@@ -358,11 +368,20 @@ export function parseCommandAnswer(value: unknown): { request: string } & Comman
   if (typeof map.request !== "string" || !/^c[A-Za-z0-9_-]{8,40}$/.test(map.request)) {
     throw new Error("request must be the id from the command request");
   }
+  if (map.error !== undefined) {
+    if (typeof map.error !== "string" || map.error.trim() === "" || map.error.length > 1000) {
+      throw new Error("error must be a non-empty text of up to 1000 characters");
+    }
+    if (map.text !== undefined || map.data !== undefined) {
+      throw new Error("give text and/or data, or error (why there is no answer), not both");
+    }
+    return { request: map.request, error: map.error };
+  }
   if (map.text !== undefined && (typeof map.text !== "string" || map.text.length > 4096)) {
     throw new Error("text must be a text of up to 4096 characters");
   }
   if (map.text === undefined && map.data === undefined) {
-    throw new Error("give text, data or both");
+    throw new Error("give text, data or both, or error (why there is no answer)");
   }
   if (map.data !== undefined && JSON.stringify(map.data).length > 256 * 1024) {
     throw new Error("data must be JSON of at most 256 KiB");

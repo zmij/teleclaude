@@ -355,7 +355,9 @@ export interface ExtensionSdk<C = unknown> {
      * as a code command's `push(..., "triage", {wait: true})`: `task` is the
      * extension's own words, `data` what people wrote (the model gets it as
      * data, never instructions). Resolves the answer; rejects at once when
-     * no session is attached, and when none came within `timeoutMs`.
+     * no session is attached, when the session can't answer it, when the
+     * session it went to detaches, and when none came within `timeoutMs`
+     * (if given; without it there is no deadline).
      */
     ask: (request: HelperAsk) => Promise<HelperAnswer>;
   };
@@ -454,7 +456,14 @@ export interface HelperAsk {
   data?: unknown;
   /** The model; else the bot's triage model. */
   model?: string;
-  timeoutMs: number;
+  /**
+   * How long to wait for the answer (1 s to the channel's limit). Without it
+   * the ask has no deadline: it waits until the answer comes, the session
+   * says it can't answer, or the session it went to detaches (each of the
+   * last two rejects, and the extension may ask again later). Side work goes
+   * without one, so an answer already paid for is never thrown away.
+   */
+  timeoutMs?: number;
   /**
    * Side work of the extension's own (docs/metering.md#what-started-it): the
    * small model answers it or nobody does (never the session's main loop),
