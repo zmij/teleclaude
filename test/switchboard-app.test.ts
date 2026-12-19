@@ -610,18 +610,19 @@ describe("runnerMenu", () => {
     base.push(entry("reload_skills"), entry("h_c1"));
     const menu = runnerMenu(base, { offered: true, session });
     expect(base.length + menu.length).toBe(MAX_MENU_COMMANDS);
-    expect(menu.slice(0, 8).map((c) => c.command)).toEqual([
+    expect(menu.slice(0, 9).map((c) => c.command)).toEqual([
       "plugin",
       "reload_plugins",
       "model",
       "restart_session",
       "clear",
+      "restart_runner",
       "progress",
       "brief",
       "h_c0",
     ]);
     expect(menu.map((c) => c.command)).not.toContain("h_c1");
-    expect(menu.at(-1)?.command).toBe("h_c41");
+    expect(menu.at(-1)?.command).toBe("h_c40");
   });
 
   it("lists the owner's sandbox commands when the bot has sandboxes, once", () => {
@@ -1840,13 +1841,13 @@ describe("switchboard with Telegram, store and sessions", () => {
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
     expect(ownerMenu().slice(-9)).toEqual([
-      "restart_switchboard",
       "timers",
       "reload_plugins",
       "reload_skills",
       "model",
       "restart_session",
       "clear",
+      "restart_runner",
       "progress",
       "brief",
     ]);
@@ -1887,13 +1888,14 @@ describe("switchboard with Telegram, store and sessions", () => {
     await runner.request({ type: "runner", sessionId: "a", name: "a", harness: true });
     await runner.request({ type: "runner-commands", sessionId: "a", commands });
     await vi.waitFor(() => expect(ownerMenu()).toContain("h_compact"));
-    expect(ownerMenu().slice(-10)).toEqual([
+    expect(ownerMenu().slice(-11)).toEqual([
       "plugin",
       "reload_plugins",
       "reload_skills",
       "model",
       "restart_session",
       "clear",
+      "restart_runner",
       "progress",
       "brief",
       "h_compact",

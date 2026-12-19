@@ -6,7 +6,8 @@
 #   (no option): updates the marketplace and the plugin, backs up the bots' databases
 #                (questodo's excluded) to *.bak-before-<version>, runs the new version's
 #                `teleclaude migrate --no-stop` (old config keys and state file names; a no-op
-#                once done), prints the new version
+#                once done), prints the new version, and asks each runner (`teleclaude run`,
+#                questodo's excluded) to restart itself on it once idle (SIGUSR2)
 #   --check:     only reports the latest release run, master's head and the installed version
 #   --restart:   also restarts claude-tcl 10 s later (this ends the calling session's process:
 #                schedule a wake-up first, and never while a background agent runs)
@@ -59,6 +60,19 @@ if [ -x "$teleclaude" ] && "$teleclaude" migrate --help >/dev/null 2>&1; then
 else
   echo "no teleclaude migrate in $version; skipped"
 fi
+# The runners (`teleclaude run`) restart themselves in place, no service restart: SIGUSR2 asks
+# each to, once nothing runs in its sessions (a sandbox runner as on SIGTERM), on the version just
+# installed. A runner too old to take it is left to move by itself (a plain runner does once idle).
+# Questodo's are left alone, as for the backups.
+pgrep -af 'dist/teleclaude\.mjs run' | while read -r pid _node entry rest; do
+  case "$entry $rest" in *questodo*) continue ;; esac
+  from=$(basename "$(dirname "$(dirname "$entry")")")
+  if grep -q TELECLAUDE_RUNNER_PID "$entry" 2>/dev/null; then
+    kill -USR2 "$pid" && echo "runner $pid ($from): asked to restart once idle"
+  else
+    echo "runner $pid ($from) can't be asked to restart: a plain runner moves to $version by itself once idle; restart a sandbox runner's service"
+  fi
+done || true
 if $restart; then
   systemd-run --user --on-active=10 systemctl --user restart claude-tcl >/dev/null 2>&1
   echo "claude-tcl restarts in 10 s"

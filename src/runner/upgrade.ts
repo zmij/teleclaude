@@ -13,6 +13,15 @@ export const UPGRADE_CHECK_MS = 60_000;
 /** The environment variable that tells the restarted runner which version it came from. */
 export const UPDATED_FROM_ENV = "TELECLAUDE_RUNNER_UPDATED_FROM";
 
+/**
+ * The runner's process id in its sessions' environment: a session (or the owner in a
+ * shell) asks the runner to restart with `kill -USR2 "$TELECLAUDE_RUNNER_PID"`.
+ */
+export const RUNNER_PID_ENV = "TELECLAUDE_RUNNER_PID";
+
+/** The signal that asks a runner to restart itself (SIGHUP would come with a closed terminal). */
+export const RESTART_SIGNAL = "SIGUSR2";
+
 export interface UpgradeFiles {
   read(file: string): string;
   exists(file: string): boolean;
@@ -82,4 +91,89 @@ export function upgradeTarget(
     return undefined;
   }
   return installed;
+}
+
+export interface RunnerRestartDeps {
+  /** The folder of the runner it runs from. */
+  ownRoot: string;
+  /** Another installed version's folder to move to, when it follows updates. */
+  installed(): string | undefined;
+  /** Whether nothing runs, waits or is undecided in any of its sessions. */
+  idle(): boolean;
+  /** Stops every session, as on SIGTERM: claude finishes and exits. */
+  stop(): void;
+  /** Whether it is stopping already (a signal, or a restart). */
+  stopping(): boolean;
+  log(line: string): void;
+}
+
+/**
+ * When the runner restarts itself in its own place (#283): on a newly installed plugin
+ * version, or on request (the owner's `/restart_runner`, {@link RESTART_SIGNAL}); either
+ * way once nothing runs. It then runs the installed version (else its own again), with the
+ * same arguments, so its config is read again. {@link check} is called on each chance: a
+ * timer, the end of a turn, the request itself.
+ */
+export class RunnerRestart {
+  readonly #deps: RunnerRestartDeps;
+  /** Who asked for a restart, until it happens. */
+  #asked: string | undefined;
+  /** The version announced as waiting for the sessions to be idle. */
+  #announced: string | undefined;
+  #root: string | undefined;
+
+  constructor(deps: RunnerRestartDeps) {
+    this.#deps = deps;
+  }
+
+  /** The folder to run from once stopped; undefined when no restart is under way. */
+  get root(): string | undefined {
+    return this.#root;
+  }
+
+  /**
+   * A restart asked for by `by`: at once when nothing runs, else once nothing does.
+   * What it did: `now`, `later` (waits for the sessions), or `stopping` (too late to ask).
+   */
+  ask(by: string): "now" | "later" | "stopping" {
+    if (this.#root !== undefined || this.#deps.stopping()) {
+      return "stopping";
+    }
+    if (this.#asked === undefined) {
+      this.#asked = by;
+    }
+    this.check();
+    if (this.#root !== undefined) {
+      return "now";
+    }
+    this.#deps.log(`${by} asked for a restart: once every session is idle`);
+    return "later";
+  }
+
+  /** Restarts now if it is to and nothing runs. */
+  check(): void {
+    if (this.#root !== undefined || this.#deps.stopping()) {
+      return;
+    }
+    const target = this.#deps.installed();
+    if (target === undefined && this.#asked === undefined) {
+      return;
+    }
+    if (!this.#deps.idle()) {
+      if (target !== undefined && this.#announced !== target) {
+        this.#announced = target;
+        this.#deps.log(
+          `another plugin version is installed (${target}); restarting on it once idle`,
+        );
+      }
+      return;
+    }
+    this.#root = target ?? this.#deps.ownRoot;
+    this.#deps.log(
+      this.#asked === undefined
+        ? `restarting on the installed plugin version (${target})`
+        : `restarting, as ${this.#asked} asked${target === undefined ? "" : `, on the installed plugin version (${target})`}`,
+    );
+    this.#deps.stop();
+  }
 }

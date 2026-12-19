@@ -2963,7 +2963,7 @@ export class Conversation {
 
   /**
    * The runner's command in the session's topic (session-control.ts), if `command` is one:
-   * `/model`, `/restart_session`, `/clear`. Whether it was.
+   * `/model`, `/restart_session`, `/clear`, `/restart_runner`. Whether it was.
    */
   #controlCommand(command: OwnerMessage["command"]): boolean {
     if (command === undefined) {
@@ -2992,6 +2992,15 @@ export class Conversation {
           this.#notify("/clear takes no arguments: it starts a new conversation.");
         } else {
           this.clear();
+        }
+        return true;
+      case "restart_runner":
+        if (args.length > 0) {
+          this.#notify(
+            "/restart_runner takes no arguments: it restarts the runner once every session is idle.",
+          );
+        } else {
+          this.#restartRunner();
         }
         return true;
       default:
@@ -3126,6 +3135,21 @@ export class Conversation {
     this.#notify(`🔀 Switching to ${model} (${providerName(choice.provider)})${when}.`);
     this.#applyChange();
     return undefined;
+  }
+
+  /** `/restart_runner`: the whole runner restarts once nothing runs in any of its sessions. */
+  #restartRunner(): void {
+    const answer = this.#deps.control?.restartRunner();
+    if (answer === undefined) {
+      return;
+    }
+    this.#notify(
+      answer === "now"
+        ? "↻ Restarting the runner."
+        : answer === "later"
+          ? "↻ Restarting the runner once every session is idle."
+          : "The runner is stopping already.",
+    );
   }
 
   /** `/restart_session`: claude starts again, resumed, at the end of the turn. */

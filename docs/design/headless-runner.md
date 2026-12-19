@@ -265,8 +265,9 @@ until nothing runs, waits or is undecided. Then it stops claude as on SIGTERM an
 version's `dist/teleclaude.mjs` in its own place, with the same arguments (`process.execve`, so the
 PID, which systemd and launchd watch, stays; a child process where Node lacks it). The new run
 resumes the session, links again, and posts a silent "↻ The runner updated itself: 0.1.143 →
-0.1.144". Only a runner running from Claude Code's plugin cache follows updates; one started from
-a checkout or a copy says so in its log and stays. `--no-updates` or `runner: updates: false`
+0.1.144". The owner's `/restart_runner` and `SIGUSR2` take the same path on request (below).
+Only a runner running from Claude Code's plugin cache follows updates; one started from a
+checkout or a copy says so in its log and stays. `--no-updates` or `runner: updates: false`
 turns it off.
 
 **Stall checks.** A turn can hang: the API stops answering mid-response, or a command never ends.
@@ -564,6 +565,18 @@ owner's messages meanwhile, so the next turn runs after the change.
   can't be kept (no runner config: it holds until the runner restarts) or won't win at the next
   start (a `--model` or `--codex` on the command line).
 - **`/restart_session`** starts claude again, `--resume`d: the same conversation in a new process.
+- **`/restart_runner`** restarts the whole runner in its own place
+  ([#283](https://github.com/zmij/teleclaude/issues/283)): the restart of an update (**Updates**
+  above), asked for. It waits until every session is idle (checked at once, at
+  each session's turn end and every minute), stops them as on SIGTERM, and runs the installed
+  plugin version (its own when it doesn't follow updates) with the same arguments, so the
+  config is read again; the PID stays, so a service manager sees nothing. Back, it posts a
+  silent "↻ The runner restarted (0.1.270)." `SIGUSR2` asks the same: the runner puts its PID in
+  its sessions' environment (`TELECLAUDE_RUNNER_PID`), so a session the owner asks runs
+  `kill -USR2 "$TELECLAUDE_RUNNER_PID"`, and the release script signals each runner. Not SIGHUP,
+  which a closed terminal sends. A sandbox runner takes `SIGUSR2` too, without waiting for idle
+  (it has no owner's terminal and no view of its sessions' queues): its sessions stop as on
+  SIGTERM, then it runs again the same way; its creators' sessions don't get its PID.
 - **`/clear`** starts claude again without `--resume`: the state's session id is dropped and claude
   starts a new conversation. The session keeps its name, identity, topic, roles and folder; what
   the owner sent meanwhile goes to the new conversation.

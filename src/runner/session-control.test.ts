@@ -149,6 +149,7 @@ function controlled(start: { model?: string; provider?: string } = {}) {
   const done: string[] = [];
   const launch = { model: start.model, provider: start.provider ?? "anthropic", fresh: false };
   let kept: string | undefined;
+  let restarting: "now" | "later" | "stopping" = "later";
   const control: SessionControl = {
     model: () => ({
       provider: launch.provider,
@@ -177,6 +178,10 @@ function controlled(start: { model?: string; provider?: string } = {}) {
     },
     stop: () => done.push("stop"),
     start: () => done.push("start"),
+    restartRunner: () => {
+      done.push("restart runner");
+      return restarting;
+    },
   };
   const conversation = new Conversation(
     {
@@ -213,6 +218,9 @@ function controlled(start: { model?: string; provider?: string } = {}) {
     texts,
     keepNote: (note: string) => {
       kept = note;
+    },
+    restartAnswer: (answer: "now" | "later" | "stopping") => {
+      restarting = answer;
     },
   };
 }
@@ -356,6 +364,25 @@ describe("Conversation: the owner's session control", () => {
     up();
     await flush();
     expect(texts().at(-1)).toBe("↻ The session started again.");
+  });
+
+  it("/restart_runner asks the runner to restart, and says when", async () => {
+    const { done, conversation, up, flush, texts, restartAnswer } = controlled();
+    up();
+    await conversation.onOwnerMessage(command("restart_runner"));
+    restartAnswer("now");
+    await conversation.onOwnerMessage(command("restart_runner"));
+    restartAnswer("stopping");
+    await conversation.onOwnerMessage(command("restart_runner"));
+    await conversation.onOwnerMessage(command("restart_runner", "now"));
+    await flush();
+    expect(done).toEqual(["restart runner", "restart runner", "restart runner"]);
+    expect(texts()).toEqual([
+      "↻ Restarting the runner once every session is idle.",
+      "↻ Restarting the runner.",
+      "The runner is stopping already.",
+      "/restart_runner takes no arguments: it restarts the runner once every session is idle.",
+    ]);
   });
 
   it("/clear starts a new conversation, and what waits goes there", async () => {

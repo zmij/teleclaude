@@ -614,6 +614,12 @@ Under the runner, your private chat with the bot is the session's terminal:
   drops. When Claude Code installs a newer teleclaude, the runner restarts itself on it as soon
   as nothing runs, and says so with one silent message; `--no-updates` or `updates: false` keeps
   it on the version it started with.
+- **`/restart_runner`** in the session's topic restarts the whole runner, with every session of
+  it, as soon as nothing runs in any of them: on the installed teleclaude version (unless
+  updates are off), its config read again, no `systemctl restart` needed. `kill -USR2 <pid>`
+  asks the same, from a script or from the session itself: the runner's sessions find its PID in
+  `TELECLAUDE_RUNNER_PID`, so you can ask the session to restart its runner. A sandbox runner
+  takes `SIGUSR2` too, and restarts once its sessions' current turns end, as on SIGTERM.
 - **Stalls.** When a turn gets no output from Claude's API for 2 minutes, or a command runs for
   10 minutes (a read or search for 2), you get one quiet message about it, and the progress line
   shows "⏳ ▶️ pnpm test · 14 m". Its buttons: 🔪 Kill ends that command (and what it started),

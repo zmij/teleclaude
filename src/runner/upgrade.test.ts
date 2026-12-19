@@ -3,6 +3,7 @@ import {
   entryOf,
   followsUpdates,
   installedRoot,
+  RunnerRestart,
   type UpgradeFiles,
   upgradeTarget,
 } from "./upgrade.js";
@@ -66,5 +67,81 @@ describe("upgradeTarget", () => {
     expect(followsUpdates("/home/u/src/teleclaude", CONFIG)).toBe(false);
     expect(followsUpdates(cache("0.1.143"), CONFIG)).toBe(true);
     expect(upgradeTarget("/home/u/src/teleclaude", CONFIG, fs)).toBeUndefined();
+  });
+});
+
+describe("RunnerRestart", () => {
+  /** A restart with what it sees faked: the installed version, the sessions' idleness. */
+  function restarting(start: { installed?: string; idle?: boolean } = {}) {
+    const seen = {
+      installed: start.installed as string | undefined,
+      idle: start.idle ?? true,
+      stopped: 0,
+    };
+    const lines: string[] = [];
+    const restart = new RunnerRestart({
+      ownRoot: cache("0.1.1"),
+      installed: () => seen.installed,
+      idle: () => seen.idle,
+      stop: () => {
+        seen.stopped++;
+      },
+      stopping: () => seen.stopped > 0,
+      log: (line) => lines.push(line),
+    });
+    return { seen, lines, restart };
+  }
+
+  it("does nothing while nothing is installed or asked for", () => {
+    const { seen, restart } = restarting();
+    restart.check();
+    expect(seen.stopped).toBe(0);
+    expect(restart.root).toBeUndefined();
+  });
+
+  it("moves to a newly installed version once the sessions are idle", () => {
+    const { seen, lines, restart } = restarting({ installed: cache("0.1.2"), idle: false });
+    restart.check();
+    restart.check();
+    expect(seen.stopped).toBe(0);
+    expect(lines).toEqual([
+      `another plugin version is installed (${cache("0.1.2")}); restarting on it once idle`,
+    ]);
+    seen.idle = true;
+    restart.check();
+    expect(seen.stopped).toBe(1);
+    expect(restart.root).toBe(cache("0.1.2"));
+  });
+
+  it("restarts on request at once when idle, on its own version", () => {
+    const { seen, restart } = restarting();
+    expect(restart.ask("the owner")).toBe("now");
+    expect(seen.stopped).toBe(1);
+    expect(restart.root).toBe(cache("0.1.1"));
+    expect(restart.ask("the owner")).toBe("stopping");
+    expect(seen.stopped).toBe(1);
+  });
+
+  it("waits for the sessions when asked during a turn, then takes the installed version", () => {
+    const { seen, lines, restart } = restarting({ idle: false });
+    expect(restart.ask("SIGUSR2")).toBe("later");
+    expect(lines).toEqual(["SIGUSR2 asked for a restart: once every session is idle"]);
+    restart.check();
+    expect(seen.stopped).toBe(0);
+    seen.installed = cache("0.1.2");
+    seen.idle = true;
+    restart.check();
+    expect(seen.stopped).toBe(1);
+    expect(restart.root).toBe(cache("0.1.2"));
+    expect(lines.at(-1)).toBe(
+      `restarting, as SIGUSR2 asked, on the installed plugin version (${cache("0.1.2")})`,
+    );
+  });
+
+  it("is too late to ask once the runner is stopping", () => {
+    const { seen, restart } = restarting({ idle: false });
+    seen.stopped = 1;
+    expect(restart.ask("the owner")).toBe("stopping");
+    expect(restart.root).toBeUndefined();
   });
 });
