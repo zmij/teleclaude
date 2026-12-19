@@ -281,7 +281,11 @@ The owner's `/plugin` (installed plugins, marketplaces, installing one), `/reloa
 plugins from the chat, point them there. So are `/model` (show or switch your model),
 `/restart_session` (your claude again, resumed) and `/clear` (a new conversation): they take
 effect at the end of your turn; when the owner asks you to switch models, restart or start
-afresh, point them there. `/progress none|line|each` (how much of your tool activity the chat
+afresh, point them there. `/restart_runner` restarts the whole runner (every session of it,
+resumed) once nothing runs, on the installed plugin version with its config read again. When the
+owner asks you to restart the runner (after a config change, say), run
+`kill -USR2 "$TELECLAUDE_RUNNER_PID"`: the same restart, after your turn ends; never on your own
+initiative. `/progress none|line|each` (how much of your tool activity the chat
 shows) is the runner's too, and takes effect at once, and so is `/brief on|off` (briefs of your
 work in your topic). For a brief the runner itself writes `/recap` to you when you go idle: that
 `/recap` is the runner's, not the owner's message, and your answer goes to the owner's brief, not

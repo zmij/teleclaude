@@ -32,6 +32,12 @@ export interface SessionControl {
   stop(): void;
   /** Starts its claude again, `--resume`d. */
   start(): void;
+  /**
+   * `/restart_runner`: the whole runner restarts in its own place once every session is idle
+   * (`now` when they are), on the installed plugin version, its config read again; `stopping`
+   * when it is stopping already.
+   */
+  restartRunner(): "now" | "later" | "stopping";
 }
 
 /** The stdin line that switches claude's model (stream-json control request, Claude Code 2.1.341). */

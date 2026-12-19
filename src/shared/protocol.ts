@@ -2439,6 +2439,11 @@ export const RUNNER_COMMANDS: readonly { command: string; description: string }[
   },
   { command: "clear", description: "Start a new conversation in the session (runner session)" },
   {
+    command: "restart_runner",
+    description:
+      "Restart the runner with all its sessions once idle, its config read again (runner session)",
+  },
+  {
     command: "progress",
     description: "Show or switch how much tool activity the session shows (runner session)",
   },

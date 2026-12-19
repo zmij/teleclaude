@@ -172,6 +172,7 @@ are ordinary commands):
 | `/model <name>`                                               | Switch the session to that model at the end of the turn, kept for its next starts (see below)                                                                    |
 | `/restart_session`                                            | Start the session's claude again at the end of the turn, resumed: the conversation goes on                                                                       |
 | `/clear`                                                      | Start a new conversation at the end of the turn; the session keeps its name, topic, roles and folder                                                             |
+| `/restart_runner`                                             | Restart the whole runner, all its sessions resumed, once none runs anything: on the installed plugin version, config read again                                  |
 | `/progress`                                                   | How much tool activity the session shows (`none`, `line` or `each`), a button per other one (sent silently)                                                      |
 | `/progress none\|line\|each`                                  | Switch it now, until the runner restarts; a turn that already showed tool activity keeps its display to its end                                                  |
 | `/brief`                                                      | Whether briefs of the session's work are posted in its topic, and why (the config's `brief` or your word)                                                        |
@@ -190,7 +191,7 @@ are ordinary commands):
 | `/plugin marketplace update [name\|all]`                      | Update one marketplace, or all of them                                                                                                                           |
 
 While a runner runs, the bot's `/` menu in your private chat lists `/plugin`, `/reload_plugins`,
-`/reload_skills`, `/model`, `/restart_session`, `/clear`, `/progress` and `/brief` (after the other commands, and never in
+`/reload_skills`, `/model`, `/restart_session`, `/clear`, `/restart_runner`, `/progress` and `/brief` (after the other commands, and never in
 place of one of the same name); they leave the menu when no runner runs. The menu is the chat's, so they show in every topic of it, but
 only the runner session's topic takes them.
 

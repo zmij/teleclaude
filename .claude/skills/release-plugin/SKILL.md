@@ -25,7 +25,9 @@ this exact relative path (the pre-approval matches it).
    marketplace and the plugin, backs up every bot database except questodo's to
    `*.bak-before-<version>`, runs the new version's `teleclaude migrate --no-stop` (config keys
    and state files from before the switchboard/runner rename; it prints "nothing to change" once
-   done, and writes a backup of each file it changes), and restarts `claude-tcl` 10 s later. If
+   done, and writes a backup of each file it changes), asks each runner (`teleclaude run`,
+   questodo's left alone) to restart itself on the new version once idle (`SIGUSR2`; runners too
+   old for that are listed, and a plain one moves by itself), and restarts `claude-tcl` 10 s later. If
    migrate changed a bot's settings file kept in git, commit that change there.
 6. **After the restart:** check `status` of every bot the session uses. A switchboard still on an
    older build (no session was attached at the restart) gets restarted with the `restart` tool.

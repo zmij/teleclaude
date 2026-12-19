@@ -156,6 +156,9 @@ import {
 import {
   entryOf,
   followsUpdates,
+  RESTART_SIGNAL,
+  RUNNER_PID_ENV,
+  RunnerRestart,
   UPDATED_FROM_ENV,
   UPGRADE_CHECK_MS,
   upgradeTarget,
@@ -516,6 +519,7 @@ async function restartOn(root: string): Promise<number> {
   const pass = (signal: NodeJS.Signals) => () => child.kill(signal);
   process.on("SIGTERM", pass("SIGTERM"));
   process.on("SIGINT", pass("SIGINT"));
+  process.on(RESTART_SIGNAL, pass(RESTART_SIGNAL));
   return new Promise((resolve) => {
     child.once("error", (error) => {
       log(`could not start ${entry}: ${error.message}`);
@@ -681,6 +685,17 @@ async function runRunner(run: RunArgs): Promise<number> {
   };
   process.once("SIGTERM", onSignal("SIGTERM"));
   process.once("SIGINT", onSignal("SIGINT"));
+  // A restart asked for (SIGUSR2, see RunnerRestart below): taken from here on, or the
+  // signal would end the process; one that comes while it starts waits for it.
+  let restarts: RunnerRestart | undefined;
+  let restartAsked = false;
+  process.on(RESTART_SIGNAL, () => {
+    if (restarts === undefined) {
+      restartAsked = true;
+    } else {
+      restarts.ask(RESTART_SIGNAL);
+    }
+  });
 
   const shell = resolveShell(run);
   const claude = resolveClaude(effective.claude);
@@ -974,8 +989,36 @@ async function runRunner(run: RunArgs): Promise<number> {
     clean: (control) => cleanLeftover(leftoverDeps, control),
     log,
   };
+  // Restarting in its own place (upgrade.ts): on a newly installed plugin version, or asked
+  // for (the owner's /restart_runner, SIGUSR2 from its sessions or a script).
+  const ownRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const configDir = claudeConfigDir();
+  const upgradeFiles = {
+    read: (file: string) => readFileSync(file, "utf8"),
+    exists: (file: string) => existsSync(file),
+  };
+  if (!updates) {
+    debug("plugin updates: off");
+  } else if (!followsUpdates(ownRoot, configDir)) {
+    log(`running from ${ownRoot}, not Claude Code's plugin cache: no automatic updates`);
+  }
+  const restart = new RunnerRestart({
+    ownRoot,
+    installed: () => (updates ? upgradeTarget(ownRoot, configDir, upgradeFiles) : undefined),
+    idle: () => [...sessions.values()].every((session) => session.conversation.idle),
+    stop: () => controller.abort(),
+    stopping: () => controller.signal.aborted,
+    log,
+  });
+  restarts = restart;
+  if (restartAsked) {
+    restart.ask(RESTART_SIGNAL);
+  }
+  // Its sessions may ask too: `kill -USR2 "$TELECLAUDE_RUNNER_PID"`.
+  process.env[RUNNER_PID_ENV] = String(process.pid);
   const common: SessionCommon = {
     claude,
+    restart,
     ...(bot !== undefined && { bot }),
     others,
     target,
@@ -1151,6 +1194,9 @@ async function runRunner(run: RunArgs): Promise<number> {
     void own.link.send(`↻ The runner updated itself: ${updatedFrom} → ${version}.`, {
       silent: true,
     });
+  } else if (updatedFrom === version) {
+    // Restarted as asked, on the same version: its config read again.
+    void own.link.send(`↻ The runner restarted (${version}).`, { silent: true });
   }
 
   // The spawns of the previous run: persistent ones come back; transient ones
@@ -1199,42 +1245,10 @@ async function runRunner(run: RunArgs): Promise<number> {
   }, MODELS_REFRESH_MS);
   modelsTimer.unref();
 
-  // A newly installed plugin version: once nothing runs, stop and start again on it.
-  const ownRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const configDir = claudeConfigDir();
-  let upgradeTo: string | undefined;
-  let checking: NodeJS.Timeout | undefined;
-  if (!updates) {
-    debug("plugin updates: off");
-  } else if (!followsUpdates(ownRoot, configDir)) {
-    log(`running from ${ownRoot}, not Claude Code's plugin cache: no automatic updates`);
-  } else {
-    const files = {
-      read: (name: string) => readFileSync(name, "utf8"),
-      exists: (name: string) => existsSync(name),
-    };
-    let announced: string | undefined;
-    checking = setInterval(() => {
-      if (upgradeTo !== undefined || controller.signal.aborted) {
-        return;
-      }
-      const target = upgradeTarget(ownRoot, configDir, files);
-      if (target === undefined) {
-        return;
-      }
-      if (![...sessions.values()].every((session) => session.conversation.idle)) {
-        if (announced !== target) {
-          announced = target;
-          log(`another plugin version is installed (${target}); restarting on it once idle`);
-        }
-        return;
-      }
-      upgradeTo = target;
-      log(`restarting on the installed plugin version (${target})`);
-      controller.abort();
-    }, UPGRADE_CHECK_MS);
-    checking.unref();
-  }
+  // A newly installed plugin version, or a restart asked for: once nothing runs, stop and
+  // start again (on the new version).
+  const checking = setInterval(() => restart.check(), UPGRADE_CHECK_MS);
+  checking.unref();
 
   // The process lives as long as any of its sessions.
   for (;;) {
@@ -1246,14 +1260,12 @@ async function runRunner(run: RunArgs): Promise<number> {
   }
   controller.abort();
   clearInterval(modelsTimer);
-  if (checking !== undefined) {
-    clearInterval(checking);
-  }
+  clearInterval(checking);
   await extensions.stop();
   await state.flushed();
-  if (upgradeTo !== undefined) {
-    log(`stopped; starting ${entryOf(upgradeTo)}`);
-    return restartOn(upgradeTo);
+  if (restart.root !== undefined) {
+    log(`stopped; starting ${entryOf(restart.root)}`);
+    return restartOn(restart.root);
   }
   log("stopped");
   return 0;
@@ -1323,6 +1335,26 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
   };
   process.once("SIGTERM", onSignal("SIGTERM"));
   process.once("SIGINT", onSignal("SIGINT"));
+  // A restart asked for (SIGUSR2): its sessions stop as on SIGTERM, then it runs again in its
+  // own place, on the installed plugin version when it follows updates.
+  let restartRoot: string | undefined;
+  process.on(RESTART_SIGNAL, () => {
+    if (controller.signal.aborted) {
+      return;
+    }
+    const ownRoot = path.resolve(path.dirname(script), "..");
+    restartRoot =
+      (run.updates === false
+        ? undefined
+        : upgradeTarget(ownRoot, claudeConfigDir(), {
+            read: (file) => readFileSync(file, "utf8"),
+            exists: (file) => existsSync(file),
+          })) ?? ownRoot;
+    log(`${RESTART_SIGNAL}: restarting once the sessions' turns end`);
+    controller.abort();
+  });
+  // Its creators' sessions never signal this runner, nor one it came from.
+  delete process.env[RUNNER_PID_ENV];
   const clientEnv: Record<string, string> =
     ssh !== undefined
       ? {
@@ -1410,6 +1442,10 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
     `${readBuild().version}: running sandbox ${profile}${creator === undefined ? "" : ` (creator ${creator})`} over ${ssh === undefined ? socket : `ssh ${ssh.destination}`}`,
   );
   const code = await runner.run();
+  if (restartRoot !== undefined) {
+    log(`stopped; starting ${entryOf(restartRoot)}`);
+    return restartOn(restartRoot);
+  }
   log("stopped");
   return code;
 }
@@ -1417,6 +1453,8 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
 /** What the runner's sessions share: the harness, the bots, the settings. */
 interface SessionCommon {
   claude: string;
+  /** The runner's restart in its own place: asked for by the owner, checked at each turn's end. */
+  restart: RunnerRestart;
   bot?: string;
   others: EffectiveRun["others"];
   target: Awaited<ReturnType<typeof resolveTarget>>;
@@ -1693,6 +1731,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           void state.update({ stopped: undefined });
           stopSwitch.start();
         },
+        restartRunner: () => common.restart.ask("the owner"),
       },
     },
     {
@@ -1710,7 +1749,11 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
         }
       },
       menu: common.menu(spec.name),
-      onTurnEnd: (record, own) => briefs.turnEnded(record, own),
+      onTurnEnd: (record, own) => {
+        briefs.turnEnded(record, own);
+        // A restart waiting for the sessions to be idle: after what the turn's end starts.
+        setImmediate(() => common.restart.check());
+      },
     },
   );
   conversation = talk;
