@@ -1,8 +1,17 @@
 # Guided service setup: design
 
-Status: proposed; step 6 (the service) is built as `teleclaude service`
-([Running as a service](../running-as-a-service.md#the-short-way-teleclaude-service)). Issue
-[#201](https://github.com/zmij/teleclaude/issues/201).
+Status: built as `teleclaude setup`
+([Running as a service](../running-as-a-service.md#the-guided-way-teleclaude-setup)), with step 6
+as `teleclaude service`. Issue [#201](https://github.com/zmij/teleclaude/issues/201).
+
+As built, it differs from the proposal below in these points: it is the runner's `teleclaude setup`
+(run once from the installed plugin's `bin/`, then from the launcher it writes), not a separate
+`setup.mjs`; it waits for the owner's `/start` until it comes or Ctrl-C, with no two-minute limit;
+it sets up the runner variant only (Remote Control stays `teleclaude service install
+--remote-control`); it writes the session's runner config to
+`~/.config/teleclaude/services/<name>.yaml`; it doesn't ask about Codex models; and there is no
+`setup restart`, `setup update` or "running" message to the owner yet (`teleclaude service
+restart`, `claude plugin update` and the bot's status board serve).
 
 Today a session runs as a service the way [Running as a service](../running-as-a-service.md)
 describes: you write a systemd unit or a launchd plist by hand, around `claude remote-control` or

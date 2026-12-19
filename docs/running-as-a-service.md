@@ -12,12 +12,57 @@ able to talk to you through your Telegram bot. It covers Linux (systemd user ser
 
 The plugin's runner, [`teleclaude run`](#the-teleclaude-runner), replaces the
 `screen` for the headless variant, and [`teleclaude service`](#the-short-way-teleclaude-service)
-writes and starts the service for either variant. A guided setup around them (the bot, the owner,
-the plugin) is planned; see [its design](design/service-setup.md).
+writes and starts the service for either variant. [`teleclaude setup`](#the-guided-way-teleclaude-setup)
+does all of it for the runner, asking as it goes ([its design](design/service-setup.md)).
 
 In both, the teleclaude plugin is loaded into the session and starts the bot's switchboard on demand,
 and each service sets which bot its sessions use, so two projects can use two different bots on the
 same machine.
+
+## The guided way: `teleclaude setup`
+
+If you'd rather not write configs and units yourself, install Claude Code, run `claude` once to log
+in, make a bot with [@BotFather](https://t.me/BotFather), and run:
+
+```sh
+claude plugin marketplace add zmij/teleclaude
+claude plugin install teleclaude@teleclaude
+"$(claude plugin list --json | node -p 'JSON.parse(require("fs").readFileSync(0)).find((p) => p.id === "teleclaude@teleclaude").installPath')/bin/teleclaude" setup
+```
+
+(The last line finds the installed plugin and runs its `teleclaude` once; setup puts the command in
+`~/.local/bin`, so later it is just `teleclaude`. In a Claude Code session, `teleclaude` is on
+`PATH` already.) Setup asks its questions in the terminal and walks through:
+
+1. **Checks:** Node.js 24 or later, and Claude Code installed.
+2. **The bot:** its token from BotFather, read without showing it, checked with Telegram and written
+   to `~/.config/teleclaude/config.yaml` (created readable by you only; an existing file is edited in
+   place, comments kept, with a backup next to it). A bot already there can be picked instead.
+3. **You, the owner:** it asks you to send `/start` to the bot, shows who wrote, and asks
+   "Is this you?". It waits for that until it comes, or until you press Ctrl-C. No ids to look up.
+4. **The plugin:** installed if it isn't, and the `teleclaude` command in `~/.local/bin`
+   (what `/teleclaude install-cli` writes), which the service runs.
+5. **The project:** its folder, and what the session may do without asking you (`acceptEdits` by
+   default; it asks you in Telegram for the rest). It writes the session's
+   [runner config](#the-runner-config) to `~/.config/teleclaude/services/<name>.yaml`, or uses the
+   project's own `.teleclaude.yaml`. If Claude Code doesn't trust the folder yet, it offers to open
+   Claude Code there so you can answer its trust question once.
+6. **The service:** [`teleclaude service install`](#the-short-way-teleclaude-service), so a systemd
+   user unit or a launchd agent named after the folder (`--name` sets another), started at once and
+   at each login.
+
+Then write to your bot. Running it again changes nothing that is already right, and asks before
+replacing anything (another token for the same bot, a session config or a service it finds). It
+never prints the token. Codex models are left out; `teleclaude service install --codex` adds them
+later.
+
+```sh
+teleclaude setup status               # the config's bots (never a token), the plugin, the services
+teleclaude setup uninstall myproject  # stops and removes the service and its session config
+teleclaude setup --dir ~/src/myproject --name myproject  # the folder and the name, unasked
+```
+
+`uninstall` asks first, and leaves `config.yaml`, the plugin and the conversation alone.
 
 ## The short way: `teleclaude service`
 

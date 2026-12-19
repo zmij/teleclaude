@@ -27,7 +27,10 @@ import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "../bridge/budget.
 import { runCustodian } from "../custodian/run.js";
 import type { BudgetFact, BudgetSource } from "../shared/budget.js";
 import {
+  installLauncher,
+  LAUNCHER_MARKER,
   launcherPath,
+  launcherScript,
   reexecNodePath,
   stableNodePath,
   wellKnownNodeDirs,
@@ -38,9 +41,11 @@ import {
   DEFAULT_RUNNER_STALL,
   defaultConfigPath,
   loadConfig,
+  parseConfig,
   type RunnerStall,
   type Secret,
 } from "../shared/config.js";
+import { writeConfigEdit } from "../shared/config-edit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
@@ -132,6 +137,8 @@ import { SandboxRunner, shellWord } from "./sandbox.js";
 import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
 import { menuFor } from "./session-commands.js";
 import { settings } from "./settings.js";
+import { type SetupDeps, setup } from "./setup.js";
+import { botApi, claudeTrusts, createPrivate, terminalIO } from "./setup-system.js";
 import { join, type ShareDeps, share } from "./share.js";
 import { controlSpawn, listSpawns, type SpawnControlDeps } from "./spawn-control.js";
 import { answerSpawnQuery } from "./spawn-query.js";
@@ -1919,6 +1926,14 @@ async function main(): Promise<number> {
       });
     case "service":
       return service(parsed.service, serviceDeps());
+    case "setup":
+      if (parsed.setup.action !== "status" && !(process.stdin.isTTY && process.stdout.isTTY)) {
+        process.stderr.write("teleclaude setup asks questions: run it in a terminal\n");
+        return 2;
+      }
+      // grammY's fetch loads node's deprecated punycode: no warning for the person at the terminal.
+      process.noDeprecation = true;
+      return setup(parsed.setup, await setupDeps());
     case "proxy":
       return proxy(parsed.action, parsed.dryRun, proxyDeps());
     case "custodian":
@@ -2056,6 +2071,73 @@ function serviceDeps(): ServiceDeps {
     setUpCodex: (dryRun) => setUpCodex(proxyDeps(), dryRun),
     out: (text) => process.stdout.write(text),
     err: (line) => process.stderr.write(`${line}\n`),
+  };
+}
+
+/** The system as `teleclaude setup` sees it: the service's, plus config.yaml, claude and Telegram. */
+async function setupDeps(): Promise<SetupDeps> {
+  const base = serviceDeps();
+  const home = base.home;
+  const claude = await base.claudePath();
+  const nodePath = await stableNodePath(
+    process.execPath,
+    process.env.PATH,
+    undefined,
+    undefined,
+    wellKnownNodeDirs(home, process.env),
+  );
+  return {
+    platform: base.platform,
+    home,
+    cwd: base.cwd,
+    nodeVersion: process.versions.node,
+    configFile: defaultConfigPath(),
+    readFile: async (file) => {
+      try {
+        const text = await readFile(file, "utf8");
+        return { text, mode: (await stat(file)).mode };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          return undefined;
+        }
+        throw error;
+      }
+    },
+    isDir: async (dir) => (await stat(dir).catch(() => undefined))?.isDirectory() === true,
+    createPrivate,
+    editConfig: (edit) =>
+      writeConfigEdit({ ...edit, check: (text) => parseConfig(text, edit.file) }),
+    writeFile: base.writeFile,
+    removeFile: base.removeFile,
+    listDir: base.listDir,
+    chmod: (file, mode) => chmod(file, mode),
+    parseConfig: (text, file) => parseConfig(text, file),
+    claudePath: async () => claude,
+    // claude as the owner's own tool: run from a session's shell, its markers are left out.
+    plugins: pluginCli(claude ?? "claude", base.cwd, undefined),
+    isTrusted: (dir) => claudeTrusts(dir, home, process.env),
+    openClaude: (dir) =>
+      new Promise((resolve) => {
+        const child = spawn(claude ?? "claude", [], { cwd: dir, stdio: "inherit" });
+        child.on("error", () => resolve(127));
+        child.on("exit", (code) => resolve(code ?? 1));
+      }),
+    launcherState: async () => {
+      const text = await readIfMissing(launcherPath(home));
+      return text === undefined
+        ? "missing"
+        : !text.includes(LAUNCHER_MARKER)
+          ? "foreign"
+          : text === launcherScript(nodePath)
+            ? "current"
+            : "outdated";
+    },
+    installLauncher: () => installLauncher({ home, nodePath, pathList: process.env.PATH }),
+    // No Codex question here: setup installs without it (service install --codex adds it).
+    service: (args) => service(args, serviceDeps()),
+    telegram: botApi,
+    sleep: (ms) => delay(ms),
+    io: terminalIO,
   };
 }
 
