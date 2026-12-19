@@ -16,6 +16,11 @@ import { splitFormatted, type TgEntity } from "../shared/format.js";
 import type { JoinLink, JoinPerson } from "../shared/join-source.js";
 import type { BotSettings, GroupInfo, MySettings } from "../shared/protocol.js";
 import { type CustomEmojiInfo, customEmojiIdOf, type TgReactionType } from "../shared/reactions.js";
+import {
+  BUSINESS_UPDATE_TYPES,
+  type BusinessUpdate,
+  businessUpdateOf,
+} from "./business-updates.js";
 import { type ActivitySnapshot, ApiActivity } from "./health.js";
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
@@ -594,6 +599,8 @@ export interface TelegramPort {
     onGenerationStopped?: (update: GenerationStopped) => Promise<void>,
     /** An edited message (only code commands' dialogs act on edits); given, it asks for them. */
     onEdited?: (message: TgMessage) => Promise<void>,
+    /** Business updates (secretary mode): connections, and the connected accounts' messages. */
+    onBusiness?: (update: BusinessUpdate) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -1197,6 +1204,7 @@ export class Telegram implements TelegramPort {
     onInline?: (update: InlineUpdate) => Promise<void>,
     onGenerationStopped?: (update: GenerationStopped) => Promise<void>,
     onEdited?: (message: TgMessage) => Promise<void>,
+    onBusiness?: (update: BusinessUpdate) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -1273,6 +1281,20 @@ export class Telegram implements TelegramPort {
           return;
         }
         return next();
+      });
+    }
+    if (onBusiness !== undefined) {
+      // Secretary mode: read off the raw update and parsed at the boundary (BusinessUpdate).
+      bot.use((ctx, next) => {
+        const update = businessUpdateOf(ctx.update as unknown as Record<string, unknown>);
+        if (update === undefined) {
+          return next();
+        }
+        if (update === "invalid") {
+          this.#log("a business update could not be read; ignored");
+          return;
+        }
+        return onBusiness(update);
       });
     }
     if (onInline !== undefined) {
@@ -1430,6 +1452,8 @@ export class Telegram implements TelegramPort {
           ...(onInline === undefined ? [] : (["inline_query", "chosen_inline_result"] as const)),
           // Edits, only when asked for (a code command's dialog takes edits of its answers).
           ...(onEdited === undefined ? [] : (["edited_message"] as const)),
+          // Secretary mode: business connections and the connected accounts' messages.
+          ...(onBusiness === undefined ? [] : BUSINESS_UPDATE_TYPES),
         ],
       })
       .then(

@@ -615,7 +615,7 @@ describe("the one-shot links table", () => {
       });
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 66 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 67 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -645,7 +645,7 @@ describe("the one-shot links table", () => {
       });
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 66 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 67 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

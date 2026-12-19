@@ -76,6 +76,12 @@ import {
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
 import { GENERIC_ROLE, ROLE_NAME, type SessionGuidance } from "./roles.js";
+import type {
+  BusinessConnectionInfo,
+  BusinessMessageEvent,
+  SecretaryAction,
+  SecretaryResult,
+} from "./secretary.js";
 import {
   CAPABILITY_NAME,
   type PeriodicFacts,
@@ -139,6 +145,9 @@ import {
 } from "./user-requests.js";
 import type { WatchBacklogEvent, WatchSessionEvent } from "./watch.js";
 import type { WelcomeOutcome, WelcomeRequestEvent } from "./welcome.js";
+
+export type { BusinessConnectionInfo, SecretaryResult } from "./secretary.js";
+
 import {
   parseWidgetAction,
   type WidgetAction,
@@ -992,6 +1001,8 @@ export type SessionEvent =
    * everything about the joiner is data.
    */
   | WelcomeRequestEvent
+  /** A message of an allowlisted chat of the owner's account, for the secretary role (data). */
+  | BusinessMessageEvent
   /**
    * A join request the bot's guard settings give to the triage model, which
    * must decide within seconds. For the helper only, never the main session;
@@ -1906,6 +1917,20 @@ type RequestKind =
   | { id: number; type: "logs"; sessionId: string; query: LogsQuery }
   /** The topics the bot has seen in a chat (the owner's private chat by default). */
   | { id: number; type: "topics"; sessionId: string; chatId?: number }
+  /**
+   * Secretary mode (docs/design/secretary.md): the business connections, and
+   * for the secretary role the owner's recorded chats, one chat's history, or
+   * a reply on the owner's behalf (`text`).
+   */
+  | {
+      id: number;
+      type: "secretary";
+      sessionId: string;
+      action: SecretaryAction;
+      chatId?: number;
+      limit?: number;
+      text?: string;
+    }
   /**
    * Sets the bot's reaction on a message (one emoji, or one custom emoji by
    * id), or clears it (neither).
@@ -3057,6 +3082,11 @@ export interface BotInfo {
   grants: { dm: number; group: number };
   /** Groups the bot has stored messages from, most recent first. */
   groups: GroupRef[];
+  /**
+   * Accounts connected to the bot through Chat Automation (secretary mode),
+   * and whether `secretary:` is configured; absent: none ever connected.
+   */
+  business?: { connections: BusinessConnectionInfo[]; configured: boolean };
 }
 
 export type InfoResult =
@@ -3161,6 +3191,7 @@ export type Response =
       contacts?: ContactsResult;
       logs?: LogsResult;
       topics?: TopicsResult;
+      secretary?: SecretaryResult;
       presses?: ButtonPress[];
       usage?: UsageReport;
       admin?: AdminOutcome;
@@ -4641,6 +4672,38 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "topics": {
       const chatId = optionalInteger(record, "chatId");
       return { id, type, sessionId, ...(chatId !== undefined && { chatId }) };
+    }
+    case "secretary": {
+      const action = record.action;
+      if (
+        action !== "connections" &&
+        action !== "chats" &&
+        action !== "history" &&
+        action !== "reply"
+      ) {
+        throw new ProtocolError("action must be connections, chats, history or reply");
+      }
+      const chatId = optionalInteger(record, "chatId");
+      const limit = optionalInteger(record, "limit");
+      if (limit !== undefined && limit < 1) {
+        throw new ProtocolError("limit must be a positive integer");
+      }
+      if ((action === "history" || action === "reply") && chatId === undefined) {
+        throw new ProtocolError(`${action} needs chatId`);
+      }
+      const text = record.text;
+      if (action === "reply" && (typeof text !== "string" || text.trim() === "")) {
+        throw new ProtocolError("reply needs a text");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        action,
+        ...(chatId !== undefined && { chatId }),
+        ...(limit !== undefined && { limit }),
+        ...(action === "reply" && { text: text as string }),
+      };
     }
     case "contacts": {
       const kind = record.kind ?? "all";

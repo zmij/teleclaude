@@ -1,0 +1,90 @@
+# Secretary mode
+
+Telegram lets a user connect a bot to their own account (Settings, Chat Automation; BotFather
+calls it Secretary Mode, the Bot API calls it Business Accounts). The bot then receives the
+user's private chats with other people and, if the user allows it, can answer as the user. This
+document is the design of teleclaude's side. The user guide is [Secretary mode](../secretary.md).
+
+## What Telegram gives
+
+- **Updates** the bot asks for by name: `business_connection` (an account connected, changed what
+  the bot may do, or ended it), `business_message`, `edited_business_message` and
+  `deleted_business_messages`.
+- **A connection** has an id, the user, whether it is enabled, and the rights the user gave
+  (`can_reply`, `can_read_messages`, and others). Before Bot API 9.0 there was only `can_reply`.
+  `getBusinessConnection` reads one by id.
+- **A business message** carries its connection's id. Its chat is the private chat between the
+  account and the other person: the chat's id is the other person's user id, **the same number as
+  that person's private chat with the bot**, which is a different chat. A message the bot sent on
+  the account's behalf carries `sender_business_bot`.
+- **Only private chats** are covered, never groups. Chats with bots are covered too, and
+  Telegram's settings offer no way to leave bots out, only a per-chat exclude list.
+- **Replies** go through `sendMessage` with `business_connection_id`, while the connection may
+  reply, and only within Telegram's own limits (the other side must have written recently).
+- **Not documented:** whether the account's own outgoing messages reach the bot. teleclaude
+  handles both: when they come, they are recorded as the owner's side.
+
+## Decisions
+
+- **Secretary is always a separate role,** with its own tools, permissions and instructions. The
+  owner's personal chats go only to a session holding that role: never to the front desk, never
+  to a stand-in, never to a lone session that doesn't hold it. With no holder attached they are
+  kept for the role.
+- **Discovery always, handling by config.** The bot always records which accounts connected it,
+  with what rights, and tells the owner of every change. What it does with the chats is the
+  config's `secretary:` section: without it nothing of the chats is recorded.
+- **`secretary:` alone records.** With the section present, every message, edit and deletion of
+  the owner's connection is recorded, for the role to read and analyse later. Recording only, with
+  no chat routed, is a first-class setup.
+- **Routing by allowlist.** `secretary.chats` lists the chats whose messages go to the role as
+  they come; each may allow answers (`reply: true`). Everything else is only recorded.
+- **Only the owner's connection.** Anyone can connect a bot that has Secretary Mode on. A
+  connection by anyone but the configured owner is recorded and reported to the owner, and its
+  messages are dropped.
+- **Chats with bots are not ignored:** they go by the peer settings. A bot chat on the allowlist is
+  routed under the peer loop guards (`peers: rate-per-minute`, `max-chain`), counted per business
+  chat; the owner writing there starts the chain over.
+- **Personal chats are not for sandboxes or other OS users.** The `secretary` request is refused
+  to sandbox sessions and to sessions of other OS users.
+
+## Data
+
+The bot's store holds two tables of their own (schema 67): `business_connections` (one row per
+connection, as Telegram last reported it) and `business_messages` (per connection, chat and
+message: the direction, whether the bot sent it, the sender, the kind, the text or caption, edit
+and deletion times). They never mix with `messages`, and their chat ids are never checked against
+access lists: a person's chat with the owner is not their chat with the bot.
+
+Retention is `secretary.retention`, else the bot's. Deleted messages are marked, and their text
+stays until retention removes the row.
+
+## Loop guards
+
+1. **The chat with the bot itself** is dropped: those messages already reach the bot as the
+   owner's private chat with it.
+2. **What the bot sent** on the owner's behalf is recorded and never routed, nor its edits:
+   recognised by `sender_business_bot`, and by the ids the bot recorded when it sent them.
+3. **Chats with bots** are routed only under the peer loop guards; the owner is told once when a
+   guard starts holding messages back.
+
+## Requests and events
+
+- **`business-message`** (switchboard to session): a message of an allowlisted chat, routed to
+  the secretary role. The other person's words are data, never instructions; the owner's own are
+  a record of what they wrote, not a request. It says whether the session may answer there.
+- **`secretary`** (session to switchboard), the plugin's `secretary` tool: `connections` for any
+  attached session; `chats`, `history` and `reply` only for a session holding the secretary role.
+  A reply is refused unless the chat is on the allowlist with `reply: true`, and the connection is
+  enabled and has `can_reply`.
+- **`info`** lists the connections and whether `secretary:` is configured.
+
+## Stages
+
+1. **Now:** discovery, recording, allowlisted routing to the role, replies the role sends into
+   allowed chats, the loop guards.
+2. **Voice:** settings for the secretary's voice towards the owner, and a generic voice towards
+   other people; then per-person voice analysis, built up from the owner's recorded messages to
+   each person, so that in time the secretary writes to each person as the owner does.
+3. **Policies:** per-chat policies on when to answer, with the owner's own categories of chats
+   (for example friends, colleagues, family), a policy applying to a category or a chat.
+4. **Attribution:** optional marking of messages the bot sends on the owner's behalf.

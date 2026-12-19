@@ -39,6 +39,7 @@ import {
   staleNotice,
   startSwitchboard,
 } from "../src/switchboard/app.js";
+import type { BusinessUpdate } from "../src/switchboard/business-updates.js";
 import { RESTARTING_LINE } from "../src/switchboard/form-engine.js";
 import {
   ANSWER_CANCEL,
@@ -462,8 +463,10 @@ class FakeTelegram implements TelegramPort {
     onInline?: (update: InlineUpdate) => Promise<void>,
     _onGenerationStopped?: unknown,
     onEdited?: (message: TgMessage) => Promise<void>,
+    onBusiness?: (update: BusinessUpdate) => Promise<void>,
   ) {
     this.#onEdited = onEdited;
+    this.#onBusiness = onBusiness;
     this.#onInline = onInline;
     this.#onUnrecognised = onUnrecognised;
     this.#onBoost = onBoost;
@@ -549,6 +552,13 @@ class FakeTelegram implements TelegramPort {
 
   receive(message: TgMessage) {
     return this.#onMessage?.(message);
+  }
+
+  #onBusiness: ((update: BusinessUpdate) => Promise<void>) | undefined;
+
+  /** A business update (secretary mode), as Telegram sends it. */
+  businessUpdate(update: BusinessUpdate) {
+    return this.#onBusiness?.(update);
   }
 
   #onEdited: ((message: TgMessage) => Promise<void>) | undefined;
@@ -3112,6 +3122,46 @@ describe("switchboard with Telegram, store and sessions", () => {
   });
 
   describe("info", () => {
+    it("discovers a business connection, tells the owner, and shows it (secretary)", async () => {
+      await telegram.businessUpdate({
+        kind: "connection",
+        connection: {
+          id: "conn",
+          user: { id: OWNER, name: "Owner" },
+          date: 1_700_000_000_000,
+          enabled: true,
+          rights: ["can_reply"],
+        },
+      });
+      await vi.waitFor(() =>
+        expect(telegram.sent.map((s) => s.text)).toContainEqual(
+          expect.stringMatching(/^Your account connected .*\n.*\nSecretary mode is not configured/),
+        ),
+      );
+      // Without secretary: nothing of the chats is kept.
+      await telegram.businessUpdate({
+        kind: "message",
+        edited: false,
+        message: {
+          connectionId: "conn",
+          chat: { id: 77, type: "private" },
+          messageId: 1,
+          date: 1,
+          from: { id: 77, bot: false },
+          text: "hi",
+          kind: "text",
+        },
+      });
+      expect(store.business.chats("conn")).toEqual([]);
+      const reply = await request({ type: "info", sessionId: "anyone" });
+      expect(reply.info?.kind === "bot" && reply.info.info.business).toEqual({
+        configured: false,
+        connections: [
+          expect.objectContaining({ id: "conn", owner: true, canReply: true, enabled: true }),
+        ],
+      });
+    });
+
     it("answers an info request with the bot overview and known groups", async () => {
       await telegram.receive(inGroup(OWNER, "chatter", false));
       const reply = await request({ type: "info", sessionId: "anyone" });

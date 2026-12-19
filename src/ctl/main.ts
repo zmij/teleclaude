@@ -115,6 +115,8 @@
 //   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
 //   node ctl.mjs logs --session <id> [--bot <name>]  < query JSON ({"since":"1h","level":"warn","mode":"summary"}; see src/shared/telemetry/query.ts)
 //   node ctl.mjs topics --session <id> [--bot <name>] [--chat <id>]   (topics the bot has seen, with links)
+//   node ctl.mjs secretary --session <id> [--bot <name>] [--action=connections|chats|history|reply] [--chat <id>] [--limit <n>]
+//                                         (secretary mode; a reply's text on stdin)
 //   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir>
 //   node ctl.mjs transcribe --session <id> [--bot <name>] [--chat <id>] --message <id> [--retry]
 //   node ctl.mjs send-media --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
@@ -1076,6 +1078,29 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       const chatId = integer("chat", values.chat);
       return { type: "topics", sessionId, ...(chatId !== undefined && { chatId }) };
     }
+    case "secretary": {
+      // Secretary mode: --action=connections|chats|history|reply; a reply's text on stdin.
+      const action = values.action ?? "connections";
+      if (
+        action !== "connections" &&
+        action !== "chats" &&
+        action !== "history" &&
+        action !== "reply"
+      ) {
+        throw new Error("--action must be connections, chats, history or reply");
+      }
+      const chatId = integer("chat", values.chat);
+      const limit = integer("limit", values.limit);
+      const text = action === "reply" ? await readStdin() : undefined;
+      return {
+        type: "secretary",
+        sessionId,
+        action,
+        ...(chatId !== undefined && { chatId }),
+        ...(limit !== undefined && { limit }),
+        ...(text !== undefined && { text }),
+      };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
@@ -1612,7 +1637,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, one-shot-link, timer, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
+        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, request-users, one-shot-link, timer, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, secretary, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
       );
   }
 }
