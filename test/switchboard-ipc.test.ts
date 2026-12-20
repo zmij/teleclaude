@@ -2642,7 +2642,7 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
   });
 
   it("lets a session name itself; its topic follows, and the name outlives a reattach (#231)", async () => {
-    await session("a");
+    const a = await session("a");
     await session("b");
     const alpha = await attach("a", "alpha");
     await attach("b", "beta");
@@ -2652,6 +2652,10 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
 
     const reply = await ctl({ type: "rename", sessionId: "a", name: "  tlc  main 🟢" });
     expect(reply.identity).toEqual({ id: alpha, name: "tlc main", fresh: false });
+    // Its own connection hears it too (the rename may come from its MCP server).
+    await vi.waitFor(() =>
+      expect(a.events).toContainEqual({ type: "renamed", name: "tlc main", by: "session" }),
+    );
     await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "tlc main 🟢"]));
     const listed = (await ctl({ type: "sessions", sessionId: "b" })).sessions ?? [];
     expect(listed.map((s) => s.name)).toContain("tlc main");
@@ -2689,7 +2693,9 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
       topicTitle: "renamed 🟢",
     });
     expect(done).toEqual({ ok: true, name: "renamed", previous: "alpha" });
-    await vi.waitFor(() => expect(a.events).toContainEqual({ type: "renamed", name: "renamed" }));
+    await vi.waitFor(() =>
+      expect(a.events).toContainEqual({ type: "renamed", name: "renamed", by: "owner" }),
+    );
     // The title the owner gave already shows the name and mark: no rename back.
     await new Promise((resolve) => setTimeout(resolve, 50));
     const ofThread = () => renames.filter(([t]) => t === thread);

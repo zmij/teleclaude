@@ -101,3 +101,19 @@ jobs:
           jq -n --arg tag "v${VERSION}" --arg name "teleclaude ${VERSION}" --arg body "$notes" \
             '{tag_name: $tag, target_commitish: "release", name: $name, body: $body}' > "$RUNNER_TEMP/release.json"
           gh api --method POST "repos/${REPO}/releases" --input "$RUNNER_TEMP/release.json" --jq .html_url
+      # The installation script and what it installs (docs/design/harness-adapters.md#installation):
+      # the assembled plugin as a tarball with its checksum, and install.sh with this version in it.
+      - name: Attach the installation script
+        if: steps.publish.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: 0.1.${{ github.run_number }}
+        run: |
+          assets="$RUNNER_TEMP/assets"
+          mkdir -p "$assets"
+          tar -czf "$assets/teleclaude.tar.gz" --exclude=./.git -C "$RUNNER_TEMP/plugin" .
+          (cd "$assets" && sha256sum teleclaude.tar.gz > teleclaude.tar.gz.sha256)
+          sed "s/@VERSION@/${VERSION}/" scripts/install.sh > "$assets/install.sh"
+          gh release upload "v${VERSION}" --repo "$REPO" \
+            "$assets/install.sh" "$assets/teleclaude.tar.gz" "$assets/teleclaude.tar.gz.sha256"

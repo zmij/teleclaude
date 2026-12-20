@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { LatestChat } from "../shared/latest-chat.js";
 import type { CtlReply } from "./session.js";
-import { newPollTool, sessionSendTool, sessionsTool, spawnTool } from "./sessions.js";
+import {
+  newPollTool,
+  sessionNameTool,
+  sessionSendTool,
+  sessionsTool,
+  spawnTool,
+} from "./sessions.js";
 
 function context(latest: LatestChat | undefined, answer: CtlReply, meter?: string) {
   const calls: { args: string[]; bot?: string; stdin?: string }[] = [];
@@ -245,5 +251,53 @@ describe("sessions", () => {
     expect((await sessionsTool(h.context).call({ action: "handoff", from: "old" })).isError).toBe(
       true,
     );
+  });
+});
+
+describe("session_name", () => {
+  const renaming = (replies: Record<string, CtlReply>) => {
+    const calls: { args: string[]; bot?: string }[] = [];
+    return {
+      calls,
+      context: {
+        ctl: async (args: string[], options: { bot?: string } = {}) => {
+          calls.push({ args, ...options });
+          return args[0] === "bots"
+            ? { ok: true, bots: Object.keys(replies), default: "a" }
+            : (replies[options.bot ?? ""] ?? { ok: false });
+        },
+        latest: async () => undefined,
+      },
+    };
+  };
+
+  it("names the session on every bot it is attached to, passing over the others", async () => {
+    const h = renaming({
+      a: { ok: true, identity: { id: "i", name: "tlc" } },
+      b: { ok: false, error: "not-attached", message: "not attached" },
+      c: { ok: false, error: "not-running", message: "no switchboard" },
+      d: { ok: false, error: "bad-request", message: "another attached session goes by tlc" },
+    });
+    const result = await sessionNameTool(h.context).call({ name: "tlc" });
+    expect(result).toEqual({
+      text: "This session goes by tlc on a now.\nd: another attached session goes by tlc",
+    });
+    expect(h.calls.filter((call) => call.args[0] === "rename")).toHaveLength(4);
+    expect(h.calls.at(-1)?.args).toEqual(["rename", "--new-name=tlc"]);
+  });
+
+  it("names it on the bot given, and says when it is attached to none", async () => {
+    const h = renaming({
+      a: { ok: false, error: "not-attached", message: "this session is not attached to the bot" },
+    });
+    expect(await sessionNameTool(h.context).call({ name: "x", bot: "a" })).toEqual({
+      text: "teleclaude: a: this session is not attached to the bot",
+      isError: true,
+    });
+    expect(await sessionNameTool(h.context).call({ name: "x" })).toEqual({
+      text: "teleclaude: this session is not attached to a bot; connect first",
+      isError: true,
+    });
+    expect((await sessionNameTool(h.context).call({ name: " " })).isError).toBe(true);
   });
 });

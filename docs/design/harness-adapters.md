@@ -235,8 +235,8 @@ keeps now:
 | `session_name`, `connect`, `disconnect`, `restart`, `status`                   | the bots the session is attached to, its identity on each                   |
 | `reply`, `delegate`, `escalate`                                                | the delegate agent and its mode                                             |
 
-All the tools move to the server, and the session's side of that state moves with them; only
-what is the mod's own stays in the mod.
+The tools move to the server, and the session's side of that state moves with them; only what is
+the mod's own stays in the mod, the connection tools among it (below).
 
 - **The session's state goes to the bot's store.** The watches a session restores after a reload,
   the widget handlers chosen per bot and type, its delegation: none of it depends on Claude Code.
@@ -255,10 +255,23 @@ what is the mod's own stays in the mod.
   `/teleclaude status`), it asks the switchboard, and keeps no copy of its own.
 
 `reply`, `delegate` and `escalate` move too: they act for the session's delegation, whose mode and
-instructions are the session's state, and the agent they answer for is passed in as above. The
-connection tools (`connect`, `disconnect`, `restart`, `status`) move as the session's attachments
-do; the mod keeps only starting and stopping its bridge, which `connect` and `disconnect` ask of
-it.
+instructions are the session's state, and the agent they answer for is passed in as above.
+`session_name` and `status` move: the switchboard knows the session's attachments and names, and
+tells the session of a rename (`renamed`).
+
+The connection tools (`connect`, `disconnect`, `restart`) don't move. Who attaches a session
+differs by how it runs, and the two must not be mixed up:
+
+- **An interactive session** (Claude Code with the plugin's mod): the mod attaches it. `connect`
+  starts the mod's bridge to the bot's switchboard and attaches through it, `disconnect` detaches
+  and lets the bridge go, `restart` restarts the switchboard and attaches again. Before `connect`
+  there is no bridge, so nothing on the switchboard's side could pass a request to the mod; these
+  are the mod's own tools, as the bridge is. The mod also adds to `status` what only it knows (its
+  build, a reconnect it made, its permission relay option, how to connect).
+- **A headless session** (the runner, any harness): the runner's switchboard link attaches it for
+  the session's whole life. The session neither connects nor disconnects itself; the owner starts
+  and stops it through the switchboard (session control). The server offers no connection tools,
+  and its `status` says nothing of connecting.
 
 ## Installation
 
@@ -268,6 +281,18 @@ installation script, published by teleclaude's releases with each version, run a
 `curl <the release's installation script> | bash`. It installs the runner, the switchboard and the
 MCP server (and the plugin, where Claude Code is installed). The plugin stays the way in for
 interactive Claude Code sessions.
+
+- **What and where:** each release publishes `install.sh` (its version filled in), and the assembled
+  plugin as `teleclaude.tar.gz` with its SHA-256; the script checks the download against it. Where
+  Claude Code is installed, the plugin is the installation: the script adds the marketplace and
+  installs or updates the plugin. Without Claude Code (or with `--no-plugin`), the release is
+  unpacked into `~/.local/share/teleclaude/releases/<version>` (`TELECLAUDE_HOME`), and `current`
+  points at it.
+- **One launcher for both:** `~/.local/bin/teleclaude` (the `install-cli` launcher) runs the
+  plugin's version when Claude Code has it, else `current`, so the two never both serve.
+- **Updates:** the plugin's as before; on its own, running the script again (the two releases
+  before stay, for a running service to finish on). A runner installed on its own doesn't update
+  itself yet: today's self-update follows the plugin cache.
 
 ## Protocol versions
 
@@ -290,8 +315,8 @@ a dependency.
 
 ## Open questions
 
-- **The installation script:** what it installs where, how it updates (today's self-update follows
-  Claude Code's plugin cache), and how it and the plugin share one installation.
+- **The installation script:** a runner installed on its own updating itself, as one on the plugin
+  does.
 - **Hooks:** the list, as needs show.
 
 ## Steps
