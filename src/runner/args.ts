@@ -188,6 +188,7 @@ export type Parsed =
   | { kind: "setup"; setup: SetupArgs }
   | { kind: "proxy"; action: ProxyAction; dryRun: boolean }
   | { kind: "custodian"; action: CustodianAction }
+  | { kind: "mcp" }
   | { kind: "migrate"; migrate: MigrateArgs };
 
 export interface RunArgs {
@@ -551,6 +552,12 @@ function parseSetupArgs(rest: readonly string[]): Parsed {
   return { kind: "setup", setup };
 }
 
+export const MCP_USAGE = `Usage:
+  teleclaude mcp
+      teleclaude's MCP server over stdin and stdout, for the session the harness starts it
+      in (CLAUDE_CODE_SESSION_ID, or TELECLAUDE_SESSION_ID from the runner). Not run by hand.
+`;
+
 export const PROXY_USAGE = `Usage:
   teleclaude proxy install [--dry-run]
       Install the Codex proxy (CLIProxyAPI) if it isn't there (Homebrew on macOS; on Linux
@@ -677,6 +684,14 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "custodian") {
     return parseCustodianArgs(rest);
+  }
+  if (command === "mcp") {
+    if (rest.some((arg) => arg === "--help" || arg === "-h" || arg === "help")) {
+      return { kind: "help", usage: MCP_USAGE };
+    }
+    return rest.length === 0
+      ? { kind: "mcp" }
+      : { kind: "error", message: "mcp takes no arguments", usage: MCP_USAGE };
   }
   if (command === "migrate") {
     return parseMigrateArgs(rest);

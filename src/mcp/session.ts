@@ -1,0 +1,97 @@
+/**
+ * Which session the MCP server acts for, and how it asks the switchboard: through `ctl`, as the
+ * plugin's mod does, so the switchboard's checks are the same (only the attached session, only
+ * chats it may send to).
+ */
+
+import { spawn } from "node:child_process";
+
+/** The session the server acts for. */
+export interface McpSession {
+  /** The harness's session id. */
+  id: string;
+  /** The project folder: where the harness runs. */
+  project: string;
+  /** The session's name (the runner's --name), if it has one. */
+  name?: string;
+}
+
+/**
+ * The session from the environment the harness gives its MCP servers: Claude Code's session id,
+ * or the one the runner sets for a harness that gives none. Undefined without either.
+ */
+export function sessionOf(
+  env: Readonly<Record<string, string | undefined>>,
+  cwd: string,
+): McpSession | undefined {
+  const id = env.CLAUDE_CODE_SESSION_ID || env.TELECLAUDE_SESSION_ID;
+  if (id === undefined || id === "") {
+    return undefined;
+  }
+  const name = env.TELECLAUDE_NAME;
+  return { id, project: cwd, ...(name !== undefined && name !== "" && { name }) };
+}
+
+/** One `ctl` answer: `ok`, and what the verb gives back. */
+export type CtlReply = { ok: boolean; error?: string; message?: string } & Record<string, unknown>;
+
+/** Runs a `ctl` verb (values as `--key=value`) as the session; resolves with its JSON line. */
+export type CtlRunner = (
+  args: string[],
+  options?: { bot?: string; stdin?: string },
+) => Promise<CtlReply>;
+
+/** The argv of a `ctl` call as the session: its id, project and name, and the bot when named. */
+export function ctlArgv(
+  ctl: string,
+  session: McpSession,
+  args: readonly string[],
+  bot?: string,
+): string[] {
+  return [
+    ctl,
+    ...args,
+    `--session=${session.id}`,
+    `--project=${session.project}`,
+    ...(session.name !== undefined ? [`--name=${session.name}`] : []),
+    ...(bot !== undefined ? [`--bot=${bot}`] : []),
+  ];
+}
+
+/** The last line of `ctl`'s output, as its reply; a failure when it isn't one. */
+export function ctlReplyOf(stdout: string): CtlReply {
+  const line = stdout.trim().split("\n").pop() ?? "";
+  try {
+    const reply = JSON.parse(line) as unknown;
+    if (
+      reply !== null &&
+      typeof reply === "object" &&
+      typeof (reply as CtlReply).ok === "boolean"
+    ) {
+      return reply as CtlReply;
+    }
+  } catch {
+    // Below.
+  }
+  return { ok: false, error: "failed", message: "ctl gave no answer" };
+}
+
+/** Runs `ctl` (the script at `ctl`, with this node) for `session`. */
+export function ctlRunner(ctl: string, session: McpSession): CtlRunner {
+  return (args, options = {}) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, ctlArgv(ctl, session, args, options.bot), {
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+      let stdout = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.once("error", (error) =>
+        resolve({ ok: false, error: "failed", message: error.message }),
+      );
+      child.once("close", () => resolve(ctlReplyOf(stdout)));
+      child.stdin.end(options.stdin ?? "");
+    });
+}
