@@ -286,7 +286,7 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
   let failedResumes = 0;
   while (!options.signal.aborted) {
     if (options.stopSwitch !== undefined && stopped(options)) {
-      deps.log("claude is stopped; it starts again when the session is started");
+      deps.log(`${deps.adapter.id} is stopped; it starts again when the session is started`);
       await untilStarted(options.stopSwitch, options.signal);
       backoff = undefined;
       failedResumes = 0;
@@ -300,7 +300,7 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
         // Not a failed resume: the stored session stays.
         backoff = nextBackoff(backoff, 0);
         deps.log(
-          `claude can't start: ${(error as Error).message}; trying again in ${Math.round(backoff / 1000)} s`,
+          `${deps.adapter.id} can't start: ${(error as Error).message}; trying again in ${Math.round(backoff / 1000)} s`,
         );
         await wait(backoff, options, deps);
         continue;
@@ -319,12 +319,12 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
     }
     if (stopped(options)) {
       // The owner's stop: not a failure, no back-off.
-      deps.log("claude stopped (the session was stopped)");
+      deps.log(`${deps.adapter.id} stopped (the session was stopped)`);
       continue;
     }
     if (run.relaunched) {
       // Asked for (a switch of plans, another model, a restart): at once, and not a failure.
-      deps.log("claude stopped to start again; starting it now");
+      deps.log(`${deps.adapter.id} stopped to start again; starting it now`);
       continue;
     }
     if (resume !== undefined && run.sessionId === undefined) {
@@ -341,7 +341,7 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
     }
     backoff = nextBackoff(backoff, run.ranMs);
     deps.log(
-      `claude exited (${run.code === null ? "by a signal" : `code ${run.code}`}) after ${Math.round(run.ranMs / 1000)} s; starting it again in ${Math.round(backoff / 1000)} s`,
+      `${deps.adapter.id} exited (${run.code === null ? "by a signal" : `code ${run.code}`}) after ${Math.round(run.ranMs / 1000)} s; starting it again in ${Math.round(backoff / 1000)} s`,
     );
     await wait(backoff, options, deps);
   }
@@ -482,7 +482,7 @@ async function runOnce(
     }
     stopping = true;
     deps.hooks?.stopping?.();
-    deps.log("stopping: letting claude finish its turn");
+    deps.log(`stopping: letting ${deps.adapter.id} finish its turn`);
     child.endInput();
     void stopAfterTimeout(child, options, deps);
   };
@@ -498,7 +498,7 @@ async function runOnce(
       return;
     }
     relaunched = true;
-    deps.log("ending claude's input to start it again");
+    deps.log(`ending ${deps.adapter.id}'s input to start it again`);
     child.endInput();
     void stopAfterTimeout(child, options, deps);
   });
@@ -509,7 +509,7 @@ async function runOnce(
       return;
     }
     ended = true;
-    deps.log("ending claude's input: the session is stopped");
+    deps.log(`ending ${deps.adapter.id}'s input: the session is stopped`);
     child.endInput();
     void stopAfterTimeout(child, options, deps);
   });
@@ -527,7 +527,7 @@ async function runOnce(
         try {
           deps.hooks?.output?.(event);
         } catch (error) {
-          deps.log(`handling claude's output failed: ${(error as Error).message}`);
+          deps.log(`handling ${deps.adapter.id}'s output failed: ${(error as Error).message}`);
         }
       }
     }
@@ -535,7 +535,7 @@ async function runOnce(
 
   const code = await child.exited;
   await reading.catch((error: unknown) => {
-    deps.log(`reading claude's output failed: ${(error as Error).message}`);
+    deps.log(`reading ${deps.adapter.id}'s output failed: ${(error as Error).message}`);
   });
   options.signal.removeEventListener("abort", stop);
   unlisten?.();
@@ -566,7 +566,7 @@ async function stopAfterTimeout(
   if (ended) {
     return;
   }
-  deps.log("claude did not finish in time; ending it");
+  deps.log(`${deps.adapter.id} did not finish in time; ending it`);
   child.kill("SIGTERM");
   const killTimer = new AbortController();
   const gone = await Promise.race([
