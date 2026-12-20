@@ -15,6 +15,9 @@
 //       roles it was last told it leads (told once of each it no longer leads); --model=<id>: the session's model,
 //       for the attribution of its posts (docs/design/fan-out.md); --capabilities=<a,b>: the plugin's
 //       capabilities option, reported with the facts (docs/design/session-metadata.md)
+//   node ctl.mjs latest-chat --session <id>  < {"bot","chatId","threadId"?,"ephemeral"?:{userId,id}}
+//       (where the session's replies go by default: the latest message handed to it; for its
+//       MCP server, docs/design/harness-adapters.md#the-mcp-server)
 //   node ctl.mjs session-model --session <id> --model=<id> [--bot <name>]   (the attached
 //       session's model changed: its posts name the new one)
 //   node ctl.mjs queue --session <id> --action=hold|release [--bot <name>]   (messages the session
@@ -211,6 +214,7 @@ import {
   writeIdentity,
 } from "../shared/identity.js";
 import { formatJobsReport } from "../shared/jobs.js";
+import { latestChatOf, latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { parseOneShotLinkSpec } from "../shared/one-shot-links.js";
 import { runtimeDir } from "../shared/paths.js";
 import { parsePermissionAction } from "../shared/permission.js";
@@ -1923,6 +1927,25 @@ async function main(): Promise<number> {
           });
     print({ ...result, action });
     return result.ok ? 0 : 1;
+  }
+  if (verb === "latest-chat") {
+    // Where the session's replies go by default from now on: kept here for its MCP server.
+    if (!values.session) {
+      throw new Error("--session is required");
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(await readStdin());
+    } catch {
+      throw new Error("the latest chat on stdin must be JSON");
+    }
+    const chat = latestChatOf(raw);
+    if (chat === undefined) {
+      throw new Error("the latest chat needs bot and chatId (threadId, ephemeral optional)");
+    }
+    await writeLatestChat(latestChatPath(values.session), chat);
+    print({ ok: true });
+    return 0;
   }
   if (verb === "restart") {
     const target = await resolveTarget(values.project, values.bot);
