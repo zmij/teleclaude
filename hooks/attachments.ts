@@ -63,7 +63,11 @@ export interface PersistedTopicWatch {
 
 export interface PersistedBot {
   delegation?: PersistedDelegation;
-  /** Widget handlers chosen in this session, by widget type ({@link DEFAULT_WIDGET_TYPE}: default). */
+  /**
+   * Widget handlers chosen in this session, by widget type ({@link DEFAULT_WIDGET_TYPE}: default),
+   * as older plugins kept them; the switchboard keeps them now (widget_handler), and the plugin
+   * reads them from there.
+   */
   widgetHandlers?: Record<string, PersistedWidgetHandler>;
   /**
    * Changes to the bot's watched hashtags made in this session, as older

@@ -15,7 +15,6 @@ import {
   withRoles,
   withTagOverrides,
   withTopicWatches,
-  withWidgetHandler,
 } from "./attachments";
 import {
   appendText,
@@ -436,6 +435,8 @@ type SessionEvent =
   | { type: "owner-answer"; requestId: number; allowed: boolean; text: string }
   /** The owner carried watches over between sessions: this session's watches now. */
   | { type: "watches"; tagOverrides: unknown[]; topicWatches: unknown[] }
+  /** One of this session's settings changed (session-setting): its value now. */
+  | { type: "setting"; key: string; value: Record<string, unknown> | null }
   | ({ type: "message" } & MessagePayload)
   /** Messages held while this session was away (or handed to it), together (#225). */
   | { type: "held-messages"; messages: MessagePayload[] }
@@ -1697,7 +1698,6 @@ const WELCOME_POST_TOOL_NAME = "mcp__teleclaude__welcome_post";
 const WIDGET_ANSWER_TOOL_NAME = "mcp__teleclaude__widget_answer";
 const WIDGETS_TOOL = "widgets";
 const WIDGETS_TOOL_NAME = "mcp__teleclaude__widgets";
-const WIDGET_HANDLER_TOOL = "widget_handler";
 const TAG_WATCH_TOOL_NAME = "mcp__teleclaude__tag_watch";
 const TOPIC_WATCH_TOOL_NAME = "mcp__teleclaude__topic_watch";
 const ACCESS_TOOL_NAME = "mcp__teleclaude__access";
@@ -1790,7 +1790,6 @@ interface WidgetReportEntry {
 }
 
 /** A widget type: letters, digits, '-', '_' and '.', starting with a letter or digit. */
-const WIDGET_TYPE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 interface WidgetInfo {
   id: number;
@@ -2204,43 +2203,6 @@ export const register: Register = (on, options) => {
               description: "Default list.",
             },
             widget_id: { type: "integer", description: "The widget, for every action but list." },
-            bot: { type: "string", description: "The bot; defaults to the latest one." },
-          },
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: WIDGET_HANDLER_TOOL,
-        description:
-          "Choose who answers the requests of one widget type (or, without type, every type " +
-          "without its own handler) in this session (route): agent (they come to you), triage (a " +
-          "small model answers from instructions, unclear ones come to you) or delegate (a helper " +
-          "agent with only the widget tools answers and updates widgets; unclear ones come to " +
-          "you). Requests reach you only between turns, while Telegram waits about 12 s, so a " +
-          "handler is the way to answer while you work. config drops this session's choice. " +
-          "Defaults come from the bot's config (widgets: default, types); the choice is " +
-          "remembered across plugin reloads and session restarts.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            route: { type: "string", enum: ["agent", "triage", "delegate", "config"] },
-            type: {
-              type: "string",
-              description: "The widget type (as widget_create gave it); omit for the default.",
-            },
-            model: { type: "string", description: "Model for the handler, e.g. haiku." },
-            instructions: {
-              type: "string",
-              description: "How to answer the requests (what the widget's requests mean).",
-            },
-            session: {
-              type: "string",
-              description:
-                "Send the requests to another session, by name (see sessions), whose handler " +
-                "for the type answers them; an empty text sends them back to you. Without " +
-                "route, the current route stays. While that session is away, the front desk " +
-                "answers (requests wait only moments).",
-            },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
         },
@@ -3459,54 +3421,6 @@ export const register: Register = (on, options) => {
     next.called ? next(e) : { deny: "teleclaude: the widget action failed" },
   );
 
-  on("tool.run", { tool: WIDGET_HANDLER_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as Record<string, unknown>;
-    if (input.mode !== undefined) {
-      return { deny: "mode is now route: agent (you), triage, delegate or config" };
-    }
-    const session = typeof input.session === "string" ? input.session.trim() : undefined;
-    const route = input.route ?? (session !== undefined ? "keep" : undefined);
-    if (
-      route !== "agent" &&
-      route !== "triage" &&
-      route !== "delegate" &&
-      route !== "config" &&
-      route !== "keep"
-    ) {
-      return { deny: "route must be agent, triage, delegate or config (or give session)" };
-    }
-    if (route === "config" && session !== undefined && session !== "") {
-      return { deny: "config drops this session's choice; give session with another route" };
-    }
-    if (e.agentId !== undefined) {
-      return { deny: "only the main session chooses who answers widget requests" };
-    }
-    const type = input.type === undefined || input.type === "" ? DEFAULT_WIDGET_TYPE : input.type;
-    if (
-      type !== DEFAULT_WIDGET_TYPE &&
-      !(typeof type === "string" && WIDGET_TYPE_PATTERN.test(type))
-    ) {
-      return { deny: "type must be a widget type: letters, digits, '-', '_' or '.'" };
-    }
-    const bot =
-      typeof input.bot === "string" && input.bot !== ""
-        ? input.bot
-        : (lastChat?.bot ?? (await defaultBot($)));
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const text = await setWidgetHandler($, bot, type as string, {
-      route,
-      ...(session !== undefined && { session }),
-      ...(typeof input.model === "string" && input.model !== "" && { model: input.model }),
-      ...(typeof input.instructions === "string" &&
-        input.instructions.trim() !== "" && { instructions: input.instructions.trim() }),
-    });
-    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: setting the widget handler failed" },
-  );
-
   on("tool.run", { tool: REPLY_TOOL_NAME }, async ($, e) => {
     const bot = botOfAgent(e.agentId);
     if (bot === undefined) {
@@ -4170,6 +4084,16 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       void $.prompt.submit({ text });
       return;
     }
+    case "setting":
+      if (event.key === "widgetHandlers") {
+        restoreWidgetHandlers(
+          bot,
+          readAttachments({ version: 1, bots: { [bot]: { widgetHandlers: event.value ?? {} } } })
+            .bots[bot]?.widgetHandlers ?? {},
+        );
+        updateStatus($);
+      }
+      return;
     case "watches":
       noteMovedWatches($, bot, event.tagOverrides, event.topicWatches);
       return;
@@ -6503,7 +6427,7 @@ async function resumeBot($: EngineInterface, bot: string, remote = false): Promi
   await rememberAttachments($, (saved) => ({ version: 1, bots: { ...saved.bots, [bot]: entry } }));
   await keepRoles($, bot, result);
   void loadExtensions($, bot);
-  const note = await applySettings($, bot, entry);
+  const note = await applySettings($, bot, entry, result.settings);
   updateStatus($);
   $.ui.toast(`teleclaude: reconnected to ${bot} after this session restarted${note}`);
 }
@@ -6552,7 +6476,7 @@ async function restoreBot($: EngineInterface, bot: string, entry: PersistedBot):
   noteIdentity($, bot, result);
   await keepRoles($, bot, result);
   void loadExtensions($, bot);
-  const note = await applySettings($, bot, entry);
+  const note = await applySettings($, bot, entry, result.settings);
   $.ui.toast(`teleclaude: reconnected to ${bot} after a plugin reload${note}`);
 }
 
@@ -6604,9 +6528,15 @@ async function applySettings(
   $: EngineInterface,
   bot: string,
   entry: PersistedBot,
+  stored: unknown,
 ): Promise<string> {
   let note = "";
-  restoreWidgetHandlers(bot, entry.widgetHandlers);
+  // The widget handlers are the switchboard's (widget_handler sets them there).
+  const kept = readAttachments({
+    version: 1,
+    bots: { [bot]: stored !== null && typeof stored === "object" ? stored : {} },
+  }).bots[bot];
+  restoreWidgetHandlers(bot, kept?.widgetHandlers ?? {});
   note += await handOverWatches($, bot, entry);
   if (entry.delegation !== undefined) {
     const text = await enableDelegation($, bot, { ...entry.delegation });
@@ -6774,7 +6704,7 @@ async function connectBot($: EngineInterface, bot: string, takeover = false): Pr
       version: 1,
       bots: { ...saved.bots, [bot]: entry },
     }));
-    note = await applySettings($, bot, entry);
+    note = await applySettings($, bot, entry, result.settings);
   } else {
     await rememberAttachments($, (saved) => withBot(saved, bot));
   }
@@ -8611,6 +8541,7 @@ const SERVER_TOOLS = [
   "manage_topics",
   "tag_watch",
   "topic_watch",
+  "widget_handler",
   "inline",
   "all_watch",
   "claim",
@@ -8668,6 +8599,7 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   manage_topics: true,
   tag_watch: true,
   topic_watch: true,
+  widget_handler: true,
   inline: true,
   all_watch: true,
   claim: true,
@@ -8755,6 +8687,7 @@ const SERVER_TOOLS_AGENTS: Record<
   },
   tag_watch: { deny: "only the main session changes the watched hashtags", who: "any" },
   topic_watch: { deny: "only the main session changes the watched topics", who: "any" },
+  widget_handler: { deny: "only the main session chooses who answers widget requests", who: "any" },
   inline: { deny: "inline mode is for the main session", who: "delegate" },
   all_watch: { deny: "only the main session changes the group watch", who: "any" },
   claim: "none",
@@ -10034,84 +9967,10 @@ function resetWidgetHandlers(bot: string): void {
   widgetHandlers.delete(bot);
 }
 
-const typeLabel = (type: string) =>
-  type === DEFAULT_WIDGET_TYPE
-    ? "widgets without a handler of their own"
-    : `widgets of type ${type}`;
-
-async function setWidgetHandler(
-  $: EngineInterface,
-  bot: string,
-  type: string,
-  options: {
-    route: WidgetRoute | "config" | "keep";
-    model?: string;
-    instructions?: string;
-    session?: string;
-  },
-): Promise<string> {
-  const chosen = chosenWidgetHandlers.get(bot) ?? new Map<string, PersistedWidgetHandler>();
-  if (options.route === "config") {
-    chosen.delete(type);
-    chosenWidgetHandlers.set(bot, chosen);
-    resetWidgetHandlers(bot);
-    await rememberAttachments($, (saved) => withWidgetHandler(saved, bot, type, undefined));
-    const { settings } = await widgetHandlerSettings($, bot, type);
-    await reportWidgetHandler($, bot, type, "config");
-    return `Requests of ${typeLabel(type)} via ${bot} follow the bot's config again (${settings.route}).`;
-  }
-  const route =
-    options.route === "keep"
-      ? (await widgetHandlerSettings($, bot, type)).settings.route
-      : options.route;
-  const current = (await widgetHandlerSettings($, bot, type, route)).settings;
-  const instructions = options.instructions ?? current.instructions;
-  const model = options.model ?? current.model;
-  if (route !== "agent" && (instructions === undefined || instructions === "")) {
-    return `teleclaude: ${route === "delegate" ? "a delegate" : "triage"} needs instructions: what the widget's requests mean and how to answer them`;
-  }
-  // The target session: the one given ("" drops it), else this session's earlier choice.
-  const session = options.session ?? chosen.get(type)?.session;
-  const choice: PersistedWidgetHandler = {
-    route,
-    ...(model !== undefined && { model }),
-    ...(instructions !== undefined && instructions !== "" && { instructions }),
-    ...(session !== undefined && session !== "" && { session }),
-  };
-  chosen.set(type, choice);
-  chosenWidgetHandlers.set(bot, chosen);
-  resetWidgetHandlers(bot);
-  await rememberAttachments($, (saved) => withWidgetHandler(saved, bot, type, choice));
-  const handler = await widgetHandlerOf($, bot, type);
-  await reportWidgetHandler($, bot, type, handler.route, handler.model);
-  if (choice.session !== undefined) {
-    return `Requests of ${typeLabel(type)} via ${bot} go to session ${choice.session} (${handler.route} there; while it is away, the front desk answers).`;
-  }
-  return handler.route === "agent"
-    ? `Requests of ${typeLabel(type)} via ${bot} come to you.`
-    : `Requests of ${typeLabel(type)} via ${bot} go to ${handler.route === "triage" ? "a small model" : "a helper agent"} (${handler.model}); unclear ones come to you.`;
-}
-
 /**
- * Tells the switchboard about a handler change, for its logs only (requests are
- * routed here). Best effort: a detached session or a stopped switchboard loses
- * nothing but the log line.
+ * The handlers this session chose, as the switchboard keeps them (widget_handler
+ * sets them there): on attaching, and whenever they change.
  */
-async function reportWidgetHandler(
-  $: EngineInterface,
-  bot: string,
-  type: string,
-  route: WidgetRoute | "config",
-  model?: string,
-): Promise<void> {
-  await widgetCall(
-    $,
-    bot,
-    compact({ kind: "handler", type, route, model: route === "agent" ? undefined : model }),
-  );
-}
-
-/** After a plugin reload: the handlers this session had chosen. */
 function restoreWidgetHandlers(bot: string, saved: PersistedBot["widgetHandlers"]): void {
   if (saved === undefined) {
     return;

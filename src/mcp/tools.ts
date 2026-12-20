@@ -61,6 +61,7 @@ import type { McpTool, ToolResult } from "./server.js";
 import type { CtlReply, CtlRunner } from "./session.js";
 import { newPollTool, sessionSendTool, sessionsTool, spawnTool } from "./sessions.js";
 import { tagWatchTool, topicWatchTool } from "./watches.js";
+import { widgetHandlerTool } from "./widget-handler.js";
 
 /** What the tools need: `ctl` as the session, and where its replies go by default. */
 export { botLabel };
@@ -2542,6 +2543,7 @@ export function tools(context: ToolContext): McpTool[] {
     manageTopicsTool(context),
     tagWatchTool(context),
     topicWatchTool(context),
+    widgetHandlerTool(context),
     inlineTool(context),
     allWatchTool(context),
     claimTool(context),
