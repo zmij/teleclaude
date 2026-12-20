@@ -4,11 +4,10 @@
  * (the bridges' shared `/usage` cache, or Codex's CLI for a session on the Codex proxy).
  */
 
-import { setTimeout as delay } from "node:timers/promises";
 import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "../../bridge/budget.js";
 import type { BudgetFact, BudgetSource } from "../../shared/budget.js";
 import { ensureRuntimeDir } from "../../shared/paths.js";
-import { descendants, killTool, matchTool, systemProcessTable } from "../processes.js";
+import { harnessProcesses } from "../processes.js";
 import type { HarnessLimits, HarnessProcesses } from "./events.js";
 
 /**
@@ -84,32 +83,7 @@ export function limitsReader(
 
 /** claude's processes as the stall checks see them: finding and killing a Bash call's command. */
 export function claudeProcesses(): HarnessProcesses {
-  const table = systemProcessTable();
-  return {
-    find: async (claudePid: number, command: string) => {
-      const procs = await table.list();
-      const args = new Map<number, string>();
-      for (const proc of descendants(procs, claudePid)) {
-        const line = await table.args(proc.pid);
-        if (line !== undefined) {
-          args.set(proc.pid, line);
-        }
-      }
-      return matchTool(procs, args, claudePid, command).kind;
-    },
-    kill: (claudePid: number, command: string) =>
-      killTool(
-        {
-          table,
-          signal: (pid, signal) => {
-            process.kill(pid, signal);
-          },
-          sleep: (ms) => delay(ms),
-        },
-        claudePid,
-        command,
-      ),
-  };
+  return harnessProcesses();
 }
 
 /** claude's readings of the account's limits, for an environment read when the session starts. */

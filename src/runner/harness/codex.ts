@@ -10,6 +10,7 @@
 
 import type { LimitWindow } from "../../shared/protocol.js";
 import type { ApiErrorInfo } from "../api-errors.js";
+import { codexLimits, codexProcesses } from "./codex-host.js";
 import type {
   ControlAnswer,
   ControlRequest,
@@ -715,4 +716,8 @@ export const codexAdapter: HarnessAdapter = {
   // No plugin attaches a Codex session: the runner links it to its bots itself.
   connect: () => [],
   open: (write, deps, launch) => new CodexConnection(write, deps, launch),
+  // OpenAI's models: API errors are named as theirs, refusals checked against Codex's limits.
+  provider: "codex",
+  processes: codexProcesses,
+  limits: codexLimits,
 };

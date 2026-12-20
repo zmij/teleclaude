@@ -165,7 +165,10 @@ export interface ConversionDeps {
    * An API's usage-limit refusal is checked against it before the session pauses (refusals.ts).
    */
   readLimits?(source: BudgetSource, maxAgeMs: number): Promise<BudgetFact | undefined>;
-  /** Restarts the Codex proxy's service and waits for it to answer (a stale refusal). */
+  /**
+   * Restarts the Codex proxy's service and waits for it to answer (a stale refusal); none when
+   * the session never goes through the proxy (a session in Codex's own harness).
+   */
   restartProxy?(): Promise<{ ok: true } | { ok: false; why: string }>;
   /** The session's custody plans, when it runs on them (docs/design/credential-custody.md). */
   plans?: PlanControl;
@@ -2312,7 +2315,9 @@ export class Conversation {
       }
       const now = this.#deps.now();
       const check = checkRefusal(fact, source, now);
-      const codexNote = source === "codex" ? ` (${CODEX_READING_NOTE})` : "";
+      // Codex's models through the proxy: the reading is the Codex CLI's sign-in, the proxy's may differ.
+      const viaProxy = source === "codex" && this.#deps.restartProxy !== undefined;
+      const codexNote = viaProxy ? ` (${CODEX_READING_NOTE})` : "";
       if (check.verdict === "none") {
         this.#retryTimer = undefined;
         this.#deps.log(`the ${source} limits: ${check.why}; believing the refusal`);
@@ -2348,8 +2353,7 @@ export class Conversation {
         this.#deps.log(
           `the ${source} limits contradict the refusal again (${limitsSide}), after ${MAX_SUSPECT_RETRIES} tries: believing it`,
         );
-        const proxy =
-          source === "codex" ? " the proxy's sign-in (teleclaude proxy status) and" : "";
+        const proxy = viaProxy ? " the proxy's sign-in (teleclaude proxy status) and" : "";
         this.#believeRefusal({
           ...refusal,
           note: `\nThe account's limits still show ${check.shows}${codexNote}, but ${refusal.api} refused ${MAX_SUSPECT_RETRIES + 1} times in a row: believing it. They disagree: check${proxy} the account.`,

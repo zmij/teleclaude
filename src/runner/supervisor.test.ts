@@ -532,6 +532,23 @@ describe("relaunching", () => {
     await done;
   });
 
+  it("tells the session the provider its harness fixes, over the launch's", async () => {
+    const h = harness({ sessionId: "s" });
+    h.deps.adapter = { ...claudeAdapter, provider: "codex" };
+    const controller = new AbortController();
+    const providers: (string | undefined)[] = [];
+    h.deps.hooks = { started: (_write, info) => providers.push(info.provider) };
+    const done = supervise(
+      { ...base, launch: async () => ({ provider: "anthropic" }), signal: controller.signal },
+      h.deps,
+    );
+    const first = await h.childAt(0);
+    expect(providers).toEqual(["codex"]);
+    controller.abort();
+    first.exit(0);
+    await done;
+  });
+
   it("cuts a back-off short, and leaves a stop a stop", async () => {
     const h = harness({ sessionId: "s" });
     const controller = new AbortController();

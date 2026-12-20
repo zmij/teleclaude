@@ -1707,7 +1707,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...(readBudget !== undefined && { readBudget }),
       ...(readLimits !== undefined && { readLimits }),
-      restartProxy: () => restartProxyService(proxyDeps()),
+      // A session in Codex's own harness never goes through the proxy.
+      ...(common.harness !== "codex" && {
+        restartProxy: () => restartProxyService(proxyDeps()),
+      }),
       ...(onPlans &&
         spec.plans !== undefined &&
         plan !== undefined && {

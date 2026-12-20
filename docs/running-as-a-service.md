@@ -399,7 +399,9 @@ while it works and stop it. Its permission requests reach you as Claude Code's d
 attaches it to its bots as the plugin attaches a Claude Code session, hands it what they deliver
 (group messages and other events, marked as data as the plugin marks them), and gives it
 teleclaude's MCP server for its tools; the tools still served only by the plugin (among them
-`send` and `reply`) come next. `harness.args` then go to
+`send` and `reply`) come next. Stall checks find and stop a stalled command, as for claude, and
+a usage-limit refusal is checked against Codex's own reading of the account's limits.
+`harness.args` then go to
 `codex app-server`. The keys only claude takes (`add-dirs`, `claude`, `harness.plugins`,
 `harness.settings`, `harness.tools`, `model`, `custody`, `commands`) are refused with it, rather
 than left out unseen; so is `--codex`, which runs claude on Codex models through the proxy instead.
