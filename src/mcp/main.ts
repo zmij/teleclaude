@@ -11,7 +11,13 @@ import {
   readLatestChat,
 } from "../shared/latest-chat.js";
 import { McpServer, type McpTool } from "./server.js";
-import { type CtlRunner, type McpSession, sessionFromFile, sessionOf } from "./session.js";
+import {
+  type CtlRunner,
+  type McpSession,
+  readProjectFile,
+  sessionFromFile,
+  sessionOf,
+} from "./session.js";
 import { type ToolContext, tools } from "./tools.js";
 
 /** The tools, for the session and how it asks the switchboard. */
@@ -27,6 +33,7 @@ export function mcpTools(
   return tools({
     ctl,
     latest: async () => (latest !== undefined ? latest : readLatestChat(file)),
+    projectFile: () => readProjectFile(session),
     ...meter,
   });
 }

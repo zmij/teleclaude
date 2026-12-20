@@ -2538,9 +2538,10 @@ export const MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 
 /**
  * The settings a session's tools change one at a time (`session-setting`):
- * `widgetHandlers`, who answers each widget type's requests (widget_handler).
+ * `widgetHandlers`, who answers each widget type's requests (widget_handler), and
+ * `delegation`, how the session delegates the bot's messages (delegate).
  */
-export const SESSION_SETTING_KEYS = ["widgetHandlers"] as const;
+export const SESSION_SETTING_KEYS = ["widgetHandlers", "delegation"] as const;
 export type SessionSettingKey = (typeof SESSION_SETTING_KEYS)[number];
 
 /** How a session handles a bot's messages: itself, or through cheaper helpers. */

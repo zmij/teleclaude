@@ -559,13 +559,14 @@ export const MCP_USAGE = `Usage:
   teleclaude mcp list
       Its tools, as one JSON line: what the plugin registers in Claude Code.
   teleclaude mcp call <tool> --session=<id> [--project=<dir>] [--name=<name>] [--meter=<json>]
-                      [--by=delegate|agent] [--latest=<json>]
+                      [--by=delegate|agent] [--latest=<json>] [--project-file=<path>]
       One call of a tool for a session, its arguments as JSON on stdin; prints one JSON line
       ({"ok":true,"text":...,"isError"?:true}). The plugin passes its calls this way; --meter
       is the session's meter, carried by a request that makes a message ("metered" in the
       line says how that request went); --by says whether a helper agent answers a request
       (command_answer, welcome_post) or the session itself; --latest is the latest chat the
-      call answers in place of the session's (a helper agent's latest message, for reply).
+      call answers in place of the session's (a helper agent's latest message, for reply);
+      --project-file names the project's teleclaude file when it is not .claude/teleclaude.md.
 `;
 
 /** \`mcp\`, \`mcp list\`, \`mcp call <tool> ...\`. */
@@ -578,6 +579,8 @@ export type McpArgs =
       session: string;
       project?: string;
       name?: string;
+      /** The project's teleclaude file, where the harness names another than the default. */
+      projectFile?: string;
       /** The session's meter (the mod's), carried by a request that makes a message. */
       meter?: string;
       /** Who answers a request (command_answer, welcome_post): a helper agent or the session. */
@@ -606,7 +609,7 @@ function parseMcpArgs(rest: readonly string[]): Parsed {
   let tool: string | undefined;
   const values: Record<string, string> = {};
   for (const arg of more) {
-    const match = /^--(session|project|name|meter|by|latest)=(.*)$/s.exec(arg);
+    const match = /^--(session|project|name|meter|by|latest|project-file)=(.*)$/s.exec(arg);
     if (match !== null) {
       values[match[1] as string] = match[2] as string;
     } else if (tool === undefined && !arg.startsWith("-")) {
@@ -629,6 +632,8 @@ function parseMcpArgs(rest: readonly string[]): Parsed {
       ...(values.meter !== undefined && values.meter !== "" && { meter: values.meter }),
       ...((values.by === "delegate" || values.by === "agent") && { by: values.by }),
       ...(values.latest !== undefined && values.latest !== "" && { latest: values.latest }),
+      ...(values["project-file"] !== undefined &&
+        values["project-file"] !== "" && { projectFile: values["project-file"] }),
     },
   };
 }
