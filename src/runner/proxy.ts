@@ -285,6 +285,26 @@ export interface ProxyDeps extends ServiceDeps {
   ) => Promise<number>;
 }
 
+/**
+ * GET /v1/models with the key: whether the proxy answers. The runner's probe, and the images
+ * extension's health check (extensions/images), which runs in the switchboard.
+ */
+export async function probeProxy(
+  port: number,
+  key: string,
+): Promise<{ ok: true } | { ok: false; why: string }> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/v1/models`, {
+      headers: { "x-api-key": key },
+      signal: AbortSignal.timeout(5_000),
+    });
+    return response.ok ? { ok: true } : { ok: false, why: `HTTP ${response.status}` };
+  } catch (error) {
+    const cause = (error as { cause?: { code?: string } }).cause?.code;
+    return { ok: false, why: cause ?? (error as Error).message };
+  }
+}
+
 /** Reads proxy.json; undefined when there is none (or it is broken). */
 export async function readProxySettings(
   deps: Pick<ProxyDeps, "readFile">,
