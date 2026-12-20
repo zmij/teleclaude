@@ -117,10 +117,11 @@ folders. Its input images are read the same way: a path its user may read, or up
 
 An app whose manifest says `"images": true` may call `app.images.generate(...)` in the client
 library, as the person who opened it; see [Mini Apps: images](apps.md#images). The result's files
-are kept for the app and served under its own access rules, for the `keep` the call gives (7 days
-by default). A `keep` past the config's `max-keep` is refused (400, naming the ceiling), and so is
-`forever` when `max-keep` is a duration; a call that gives no `keep` gets 7 days, or `max-keep` when
-that is shorter.
+are kept for the app and served under its own access rules, for the `keep` the call gives. A call
+that gives no `keep` gets the config's `default-keep`, and is kept indefinitely when that isn't set.
+A `keep` past the config's `max-keep` is refused (400, naming the ceiling), and so is `forever`
+when `max-keep` is a duration. (Session calls have no `keep`: their files are written into the
+session's `dir`, and are the session's to delete.)
 
 The request's body carries the input pictures (base64 in JSON), so it is bound by the bot's upload
 limit, `apps.links.upload-max-size` ([one-shot links](one-shot-links.md); 2 GiB by default): a
@@ -138,7 +139,9 @@ Cancel ends one early ([When a call hangs](#when-a-call-hangs)).
 
 ## When a call hangs
 
-A call runs as long as the model takes. The bot's stall checks watch it, with the thresholds the
+A call runs as long as the model takes. Time waiting for the owner's answer to its prompt
+([Permission](#permission)) doesn't count: the clock stops while the prompt waits and goes on once
+it is answered. The bot's stall checks watch it, with the thresholds the
 config already sets for runner sessions (`runner: stall:`, [configuration](configuration.md#sessions);
 the runner's defaults when the bot has no `runner:` section), and tell the owner when one has
 been running past them; nothing is ended unless the owner presses.

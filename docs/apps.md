@@ -828,7 +828,7 @@ const result = await app.images.generate({
   inputs: [file], // optional: File or Blob objects, or { result, index } of an earlier result
   size: "1024x1024", // optional
   count: 1, // optional
-  keep: "7d", // optional: how long the files are kept; default 7d, or "forever"
+  keep: "7d", // optional: how long the files are kept, or "forever"; default the bot's default-keep, else forever
 });
 // { id, images: [{ url, mime, width, height }], revisedPrompt?, partial?, failures?, expires }
 ```
@@ -851,8 +851,8 @@ const result = await app.images.generate({
   open the app, with its session. Who sees a picture is the app's business: store its URL, show it,
   share it.
 - `keep` is a duration (`12h`, `7d`) or `forever`; the config's `max-keep` is the ceiling: a
-  longer `keep`, or `forever` under a duration, is refused with `bad_request` naming it, and a call
-  without `keep` gets 7 days or `max-keep`, whichever is shorter. The switchboard sweeps results whose keep ran out. While the app is
+  longer `keep`, or `forever` under a duration, is refused with `bad_request` naming it. A call
+  without `keep` gets the config's `default-keep`, or is kept indefinitely when that isn't set. The switchboard sweeps results whose keep ran out. While the app is
   discarded its mount answers 410 and the files aren't served; they go when their keep runs out,
   or when the app is forgotten.
 - An earlier result's image is an input by `{ result: id, index }`, without uploading it again.

@@ -2949,6 +2949,34 @@ describe("Conversation stall checks", () => {
     });
   });
 
+  it("doesn't age a model job while it waits on the owner's grant prompt", async () => {
+    const { out, conversation, tick } = stalled();
+    const told = (runningMs: number, waiting: boolean) =>
+      conversation.onModelJob({
+        type: "model-job",
+        job: "images:img-3",
+        state: "running",
+        line: "🎨 Image job img-3",
+        runningMs,
+        cancellable: true,
+        ...(waiting && { waiting: true }),
+      });
+    told(0, false);
+    await tick(STALL_CHECK_MS);
+    // The prompt is put to the owner: the switchboard says it waits, at its age then.
+    told(STALL_CHECK_MS, true);
+    await tick(SETTINGS.tool * 3);
+    expect(notices(out)).toEqual([]);
+    // Answered: it ages again from there.
+    told(STALL_CHECK_MS, false);
+    await tick(SETTINGS.tool - 2 * STALL_CHECK_MS);
+    expect(notices(out)).toEqual([]);
+    await tick(2 * STALL_CHECK_MS);
+    expect(notices(out).map((notice) => notice.text)).toEqual([
+      expect.stringMatching(/^⏳ 🎨 Image job img-3 has been running for 10 m/),
+    ]);
+  });
+
   it("counts a job's age from its tool's return when told of it after a relink", async () => {
     const { out, conversation, tick } = stalled();
     conversation.onModelJob(undefined, "other_bot");

@@ -2268,7 +2268,7 @@ describe("switchboard IPC: session identities (#225)", () => {
     const hosted = await link("a");
     const other = await link("b");
     const cancelled: string[] = [];
-    const end = server.watchModelJob(identity, {
+    const watch = server.watchModelJob(identity, {
       key: "images:img-1",
       line: "🎨 Image job img-1",
       cancel: () => cancelled.push("img-1"),
@@ -2300,6 +2300,14 @@ describe("switchboard IPC: session identities (#225)", () => {
     ).rejects.toMatchObject({ code: "not-attached" });
     expect(cancelled).toEqual([]);
     expect(other.events).toEqual([]);
+    // While the grant prompt waits, its age stands still: the runner is told it waits, then not.
+    watch.pause();
+    await vi.waitFor(() =>
+      expect(hosted.events.at(-1)).toMatchObject({ state: "running", waiting: true }),
+    );
+    watch.resume();
+    await vi.waitFor(() => expect(hosted.events).toHaveLength(3));
+    expect(hosted.events.at(-1)).not.toHaveProperty("waiting");
     // Its runner links again: told again of what still runs.
     hosted.connection.close();
     const again = await link("a");
@@ -2316,7 +2324,7 @@ describe("switchboard IPC: session identities (#225)", () => {
       ).cancelled,
     ).toBe(true);
     expect(cancelled).toEqual(["img-1"]);
-    end();
+    watch.end();
     await vi.waitFor(() =>
       expect(again.events.at(-1)).toEqual({
         type: "model-job",

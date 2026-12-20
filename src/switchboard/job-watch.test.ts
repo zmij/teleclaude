@@ -101,6 +101,21 @@ describe("JobWatcher", () => {
     ]);
   });
 
+  it("stops a job's clock while it waits on the owner, and goes on from there", async () => {
+    const { jobs, sent } = watcher(10 * 60_000);
+    const watch = jobs.watch({ id: "a", line: "job a" });
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    watch.pause();
+    // The grant prompt waits an hour: no age grows, nothing is told.
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(sent).toEqual([]);
+    watch.resume();
+    await vi.advanceTimersByTimeAsync(6 * 60_000 - 1);
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent.map((notice) => notice.text)).toEqual(["⏳ job a has been running for 10 m."]);
+  });
+
   it("watches nothing when the bot's stall checks are off", async () => {
     const { jobs, sent } = watcher(false);
     jobs.watch({ id: "a", line: "job a" });

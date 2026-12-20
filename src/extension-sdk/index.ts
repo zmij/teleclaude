@@ -466,9 +466,14 @@ export interface WatchedJob {
   cancel?: { text: string; run: () => void };
 }
 
-/** A watched job: `end` when it is over (a second call does nothing). */
+/**
+ * A watched job: `end` when it is over (a second call does nothing). `pause` while it waits on
+ * the owner (a grant prompt): its stall age doesn't grow until `resume` (owner's decision).
+ */
 export interface JobWatch {
   end: () => void;
+  pause: () => void;
+  resume: () => void;
 }
 
 /** What a session's image job came to, for `sdk.sessions.imageResult`. */

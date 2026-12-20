@@ -58,6 +58,8 @@ function jobs(fakes: Fakes) {
   const caps: unknown[] = [];
   const watched: WatchedJob[] = [];
   const unwatched: string[] = [];
+  /** What happened, in order: the stall clock's pauses and the grant checks. */
+  const clock: string[] = [];
   const config = {
     provider: "codex",
     permissionTimeoutMs: 300_000,
@@ -68,6 +70,7 @@ function jobs(fakes: Fakes) {
     permissions: {
       check: async (check: PermissionCheck) => {
         checks.push(check);
+        clock.push("check");
         const verdict = fakes.verdict ?? allowed;
         return typeof verdict === "function" ? verdict() : verdict;
       },
@@ -83,7 +86,11 @@ function jobs(fakes: Fakes) {
     jobs: {
       watch: (job: WatchedJob) => {
         watched.push(job);
-        return { end: () => unwatched.push(job.id) };
+        return {
+          end: () => unwatched.push(job.id),
+          pause: () => clock.push("pause"),
+          resume: () => clock.push("resume"),
+        };
       },
     },
   } as unknown as JobContext["sdk"];
@@ -108,7 +115,7 @@ function jobs(fakes: Fakes) {
     }
     return ended;
   };
-  return { running, run, checks, metered, caps, watched, unwatched };
+  return { running, run, checks, metered, caps, watched, unwatched, clock };
 }
 
 const SESSION = { identity: "id-dev", name: "dev", roles: [] } as unknown as Caller;
@@ -275,6 +282,29 @@ describe("image jobs", () => {
       }),
     ]);
     expect(fake.unwatched).toEqual(["img-1"]);
+  });
+
+  it("stops its stall clock while the grant prompt waits", async () => {
+    let answer: (verdict: PermissionVerdict) => void = () => {};
+    const fake = jobs({
+      verdict: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      provider: fakeProvider(async () => ({ images: [] })),
+    });
+    const ending = fake.run();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fake.clock).toEqual(["pause", "check"]);
+    answer(allowed);
+    await ending;
+    expect(fake.clock).toEqual(["pause", "check", "resume"]);
+    // A denial resumes it too (the job ends right after).
+    const denied = jobs({
+      verdict: { outcome: "denied", reason: "denied-once", text: "denied", for: "Ann" },
+    });
+    await denied.run();
+    expect(denied.clock).toEqual(["pause", "check", "resume"]);
   });
 
   it("ends on the owner's Cancel: the call is aborted, and the job failed", async () => {

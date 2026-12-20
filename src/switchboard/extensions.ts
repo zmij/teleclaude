@@ -31,6 +31,7 @@ import {
   type FormHandle,
   type HelperAnswer,
   type HelperAsk,
+  type JobWatch,
   type ObservedEvent,
   type PermissionCheck,
   type PermissionVerdict,
@@ -350,7 +351,7 @@ export interface ExtensionHostDeps {
   watchSessionJob?: (
     identity: string,
     job: { key: string; line: string; cancel?: () => void },
-  ) => () => void;
+  ) => JobWatch;
   /**
    * The bot's `runner.stall.tool` threshold for the jobs the switchboard watches (`sdk.jobs.watch`
    * without a session); false: not watched. Default: the runner's default.
@@ -878,18 +879,27 @@ export class ExtensionHost {
       jobs: {
         watch: (job) => {
           if (job.session !== undefined) {
-            const end =
-              deps.watchSessionJob?.(job.session.identity, {
-                key: `${name}:${job.id}`,
-                line: job.line,
-                ...(job.cancel !== undefined && { cancel: job.cancel.run }),
-              }) ?? (() => {});
+            const watch = deps.watchSessionJob?.(job.session.identity, {
+              key: `${name}:${job.id}`,
+              line: job.line,
+              ...(job.cancel !== undefined && { cancel: job.cancel.run }),
+            });
             let ended = false;
             return {
               end: () => {
                 if (!ended) {
                   ended = true;
-                  end();
+                  watch?.end();
+                }
+              },
+              pause: () => {
+                if (!ended) {
+                  watch?.pause();
+                }
+              },
+              resume: () => {
+                if (!ended) {
+                  watch?.resume();
                 }
               },
             };

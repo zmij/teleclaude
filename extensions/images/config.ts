@@ -11,6 +11,7 @@ import { parseDuration, parseShortDuration } from "../../src/shared/config.js";
  *     model: gpt-image-2
  *     max-count: 4
  *     permission-timeout: 5m
+ *     default-keep: 7d
  *     max-keep: 30d
  * ```
  */
@@ -23,14 +24,23 @@ export interface ImagesConfig {
   maxCount?: number;
   /** How long a permission prompt waits for the owner (ms). */
   permissionTimeoutMs: number;
-  /** The longest an app may keep a result (ms); undefined: no ceiling. */
+  /** How long an app's result is kept when its call gives no `keep` (ms); undefined: forever. */
+  defaultKeepMs?: number;
+  /** The longest an app may ask to keep a result (ms); undefined: no ceiling. */
   maxKeepMs?: number;
 }
 
 /** The design's default wait for the owner's answer: 5 minutes (owner's decision). */
 export const DEFAULT_PERMISSION_TIMEOUT_MS = 5 * 60 * 1000;
 
-const SECTION_KEYS = ["provider", "model", "max-count", "permission-timeout", "max-keep"];
+const SECTION_KEYS = [
+  "provider",
+  "model",
+  "max-count",
+  "permission-timeout",
+  "default-keep",
+  "max-keep",
+];
 const MODEL_NAME = /^[\w.:-]{1,64}$/;
 
 function isMap(value: unknown): value is Record<string, unknown> {
@@ -70,20 +80,26 @@ export function parseImagesSection(
     section["permission-timeout"] === undefined
       ? DEFAULT_PERMISSION_TIMEOUT_MS
       : parseShortDuration(section["permission-timeout"], `${where}.permission-timeout`);
-  const maxKeep = section["max-keep"];
-  let maxKeepMs: number | undefined;
-  if (maxKeep !== undefined && maxKeep !== "forever") {
-    try {
-      maxKeepMs = parseDuration(maxKeep, `${where}.max-keep`);
-    } catch {
-      throw new Error(`${where}.max-keep must be a duration such as 7d, 1m (months), or forever`);
-    }
-  }
+  const defaultKeepMs = keepSetting(section["default-keep"], `${where}.default-keep`);
+  const maxKeepMs = keepSetting(section["max-keep"], `${where}.max-keep`);
   return {
     provider,
     ...(model !== undefined && { model }),
     ...(maxCount !== undefined && { maxCount }),
     permissionTimeoutMs,
+    ...(defaultKeepMs !== undefined && { defaultKeepMs }),
     ...(maxKeepMs !== undefined && { maxKeepMs }),
   };
+}
+
+/** A keep setting: a duration, or forever (and unset): undefined. */
+function keepSetting(value: unknown, where: string): number | undefined {
+  if (value === undefined || value === "forever") {
+    return undefined;
+  }
+  try {
+    return parseDuration(value, where);
+  } catch {
+    throw new Error(`${where} must be a duration such as 7d, 1m (months), or forever`);
+  }
 }

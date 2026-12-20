@@ -3,6 +3,7 @@ import type {
   Caller,
   ExtensionSdk,
   ImageFailure,
+  JobWatch,
   PermissionCheck,
   PermissionVerdict,
 } from "../../src/extension-sdk/index.js";
@@ -149,7 +150,7 @@ export class ImageJobs {
         });
     };
     this.#running.set(id, { abort, end, finished });
-    this.#call(id, ask, attribution, caller, abort.signal).then(end, (error: unknown) => {
+    this.#call(id, ask, attribution, caller, abort.signal, watch).then(end, (error: unknown) => {
       this.#context.sdk.log.warn("job-failed", "an image job failed", {
         job: id,
         error: (error as Error).message,
@@ -190,6 +191,7 @@ export class ImageJobs {
     attribution: PermissionCheck["attribution"],
     caller: JobCaller,
     signal: AbortSignal,
+    watch: JobWatch,
   ): Promise<ImageJobEnd> {
     // A job ended while it waited (cancelled, the switchboard stopping) goes no further.
     const over: ImageJobEnd = { outcome: "failed", reason: CANCELLED_REASON };
@@ -215,12 +217,16 @@ export class ImageJobs {
         ...(result?.usage !== undefined && { spent: result.usage }),
       });
     const configured = config.model ?? "";
-    const verdict = await sdk.permissions.check({
-      capability: IMAGES_CAPABILITY,
-      attribution,
-      ask: { what: "🎨 Image", details: askLines(ask), preview: ask.prompt },
-      timeoutMs: config.permissionTimeoutMs,
-    });
+    // Waiting on the owner's answer stops the stall clock (owner's decision).
+    watch.pause();
+    const verdict = await sdk.permissions
+      .check({
+        capability: IMAGES_CAPABILITY,
+        attribution,
+        ask: { what: "🎨 Image", details: askLines(ask), preview: ask.prompt },
+        timeoutMs: config.permissionTimeoutMs,
+      })
+      .finally(() => watch.resume());
     if (signal.aborted) {
       return over;
     }

@@ -281,7 +281,8 @@ telegram:
         model: gpt-image-2 # optional: the provider's image model; default the adapter's
         max-count: 4 # optional (4 is an example): the most images one call may ask for; default no limit
         permission-timeout: 5m # optional: how long a prompt waits for the owner; default 5m
-        max-keep: 30d # optional (30d is an example): the longest an app may keep a result, a duration or forever; default no ceiling
+        default-keep: 7d # optional (7d is an example): how long an app's result is kept when the call gives no keep, a duration or forever; default forever
+        max-keep: 30d # optional (30d is an example): the longest an app may ask to keep a result, a duration or forever; default no ceiling
     grants: # optional: grants given in advance, beside those the owner gives from prompts
       images.generate:
         - { people: [creator] } # every creator of the bot
@@ -369,7 +370,7 @@ const result = await app.images.generate({
   inputs: [file], // optional: File or Blob objects, or { result, index } of an earlier result
   size: "1024x1024", // optional
   count: 1, // optional
-  keep: "7d", // optional: how long the switchboard keeps the files; default 7d
+  keep: "7d", // optional: how long the switchboard keeps the files; default the config's default-keep, else forever
 });
 // result: { id, images: [{ url, mime, width, height }], revisedPrompt?, expires }
 ```
@@ -405,10 +406,11 @@ how long it is kept, through the SDK; the switchboard enforces it.
   may open the app, with its session. Who gets to see a picture is the app's business (owner's
   decision): the switchboard adds no rule of its own about the person who asked. The result id is
   random.
-- **Kept:** for the `keep` the call gave, 7 days when it gives none, and never past the config's
-  `max-keep` when there is one (owner's decision): a `keep` past it (or `forever` under a duration)
-  is refused with 400 naming the ceiling, not shortened (owner's decision), and the default alone
-  is held to it; the switchboard records each result's expiry in the bot's
+- **Kept:** for the `keep` the call gave, or the config's `default-keep` when it gives none,
+  indefinitely when that isn't set (owner's decision). A `keep` past the config's `max-keep` (or
+  `forever` under a duration) is refused with 400 naming the ceiling, not shortened (owner's
+  decision). How `default-keep` relates to `max-keep` (unset under a duration, or above it) is not
+  decided yet: the default is used as it is; the switchboard records each result's expiry in the bot's
   store and sweeps expired ones (the way uploads go after `keep-uploads`). A result can also be
   deleted early (`app.images.delete(id)`), and the session sees and deletes an app's results with
   `apps` (`action: files`).
@@ -422,7 +424,10 @@ so later model tools write their results there too.
 
 ## Hangs
 
-A model call has no timeout (owner's decision): only a person's Cancel ends one early. A call that
+A model call has no timeout (owner's decision): only a person's Cancel ends one early. While the
+grant prompt waits for the owner, the job's stall clock stands still, wherever it is watched
+(owner's decision): `sdk.jobs.watch`'s handle has `pause` and `resume`, and a runner is told the
+job waits (`waiting`, its age then) and again when the wait ends. A call that
 hangs is caught by the stall checks that already watch runner sessions (`runner: stall:`), with no
 threshold of its own, and reported the way they report (owner's decision): a notice offering to
 cancel, which never ends anything by itself. The SDK's `sdk.jobs.watch` takes a job's id, a line

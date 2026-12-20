@@ -9,7 +9,7 @@ import type {
   PermissionVerdict,
   WatchedJob,
 } from "../../src/extension-sdk/index.js";
-import { DEFAULT_KEEP_MS, keepOf, registerAppMethod } from "./app-method.js";
+import { keepOf, registerAppMethod } from "./app-method.js";
 import type { ImagesConfig } from "./config.js";
 import { ImageJobs } from "./jobs.js";
 import { ImageError, type ImageProvider } from "./provider.js";
@@ -27,7 +27,12 @@ const app = (images?: boolean): AppContext => ({
 });
 
 function setup(
-  options: { verdict?: PermissionVerdict; provider?: ImageProvider; maxKeepMs?: number } = {},
+  options: {
+    verdict?: PermissionVerdict;
+    provider?: ImageProvider;
+    maxKeepMs?: number;
+    defaultKeepMs?: number;
+  } = {},
 ) {
   let page: AppPageDefinition | undefined;
   const answers: { id: string; answer: AppRequestAnswer }[] = [];
@@ -49,6 +54,7 @@ function setup(
       provider: "codex",
       permissionTimeoutMs: 300_000,
       ...(options.maxKeepMs !== undefined && { maxKeepMs: options.maxKeepMs }),
+      ...(options.defaultKeepMs !== undefined && { defaultKeepMs: options.defaultKeepMs }),
     } as ImagesConfig,
     permissions: {
       check: async (check: PermissionCheck) => {
@@ -64,7 +70,7 @@ function setup(
     jobs: {
       watch: (job: WatchedJob) => {
         watched.push(job);
-        return { end: () => {} };
+        return { end: () => {}, pause: () => {}, resume: () => {} };
       },
     },
     apps: {
@@ -170,7 +176,8 @@ describe("the images app method", () => {
     });
     await vi.waitFor(() => expect(answers).toHaveLength(1));
     expect(checks[0]?.attribution).toMatchObject({ app: { person: { userId: 5 } } });
-    expect(writes).toEqual([{ appId: "sketch", count: 1, keepMs: DEFAULT_KEEP_MS }]);
+    // No keep and no default-keep: kept for ever.
+    expect(writes).toEqual([{ appId: "sketch", count: 1, keepMs: undefined }]);
     expect(answers[0]).toEqual({
       id: "req-1",
       answer: {
@@ -183,7 +190,7 @@ describe("the images app method", () => {
               mime: "image/png",
             },
           ],
-          expires: "2026-12-27T00:00:00.000Z",
+          expires: null,
         },
       },
     });
@@ -244,26 +251,40 @@ describe("the images app method", () => {
       },
     });
     expect(JSON.stringify(partial.answers)).not.toContain("socket hang up");
-    expect(partial.writes).toEqual([{ appId: "sketch", count: 1, keepMs: DEFAULT_KEEP_MS }]);
+    expect(partial.writes).toEqual([{ appId: "sketch", count: 1, keepMs: undefined }]);
   });
 
-  it("keeps results 7 days by default, as asked, or for ever, within max-keep", () => {
-    expect(keepOf(undefined, undefined)).toEqual({ keepMs: 7 * DAY });
-    expect(keepOf("12h", undefined)).toEqual({ keepMs: 12 * 60 * 60 * 1000 });
-    expect(keepOf("forever", undefined)).toEqual({ keepMs: undefined });
-    expect(keepOf("30d", 30 * DAY)).toEqual({ keepMs: 30 * DAY });
-    // The default alone is held to max-keep: the call asked for nothing.
-    expect(keepOf(undefined, DAY)).toEqual({ keepMs: DAY });
-    expect(typeof keepOf("soon", undefined)).toBe("string");
+  it("keeps results for default-keep when the call gives none, for ever without it", () => {
+    expect(keepOf(undefined, {})).toEqual({ keepMs: undefined });
+    expect(keepOf(undefined, { defaultKeepMs: 7 * DAY })).toEqual({ keepMs: 7 * DAY });
+    expect(keepOf("12h", { defaultKeepMs: 7 * DAY })).toEqual({ keepMs: 12 * 60 * 60 * 1000 });
+    expect(keepOf("forever", {})).toEqual({ keepMs: undefined });
+    expect(keepOf("30d", { maxKeepMs: 30 * DAY })).toEqual({ keepMs: 30 * DAY });
+    expect(typeof keepOf("soon", {})).toBe("string");
+  });
+
+  it("doesn't hold the default to max-keep: no rule decided for it yet", () => {
+    expect(keepOf(undefined, { maxKeepMs: DAY })).toEqual({ keepMs: undefined });
+    expect(keepOf(undefined, { defaultKeepMs: 7 * DAY, maxKeepMs: DAY })).toEqual({
+      keepMs: 7 * DAY,
+    });
   });
 
   it("refuses a keep past max-keep, forever too, naming the ceiling", () => {
-    expect(keepOf("90d", 30 * DAY)).toBe(
+    expect(keepOf("90d", { maxKeepMs: 30 * DAY })).toBe(
       "keep is at most 1m on this bot (its max-keep): ask for that or less",
     );
-    expect(keepOf("forever", 2 * DAY)).toBe(
+    expect(keepOf("forever", { maxKeepMs: 2 * DAY })).toBe(
       "keep is at most 2d on this bot (its max-keep): ask for that or less",
     );
+  });
+
+  it("writes the result for default-keep when the call gives no keep", async () => {
+    const { call, answers, writes } = setup({ defaultKeepMs: 3 * DAY, maxKeepMs: 30 * DAY });
+    await call({ body: { prompt: "a cat" } });
+    await call({ body: { prompt: "a cat", keep: "12h" } });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    expect(writes.map((write) => write.keepMs)).toEqual([3 * DAY, 12 * 60 * 60 * 1000]);
   });
 
   it("answers 400 for a keep past max-keep, before any model call", async () => {

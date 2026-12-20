@@ -46,10 +46,21 @@ export interface WatchJob {
   cancel?: { text: string; run: () => void };
 }
 
+/** A watched job's handle: `end` when over; `pause` and `resume` around a wait on the owner. */
+export interface JobWatchHandle {
+  end: () => void;
+  pause: () => void;
+  resume: () => void;
+}
+
 interface Watched {
   n: number;
   job: WatchJob;
+  /** When it started, moved on by the time it was paused: its age is `now - since`. */
   since: number;
+  threshold: number;
+  /** While the owner is asked (the grant prompt): its clock is stopped. */
+  pausedAt?: number | undefined;
   timer?: ReturnType<typeof setTimeout> | undefined;
   /** The notice, once sent (its id once Telegram answered). */
   notice?: { id?: number; sent: Promise<void> };
@@ -74,16 +85,54 @@ export class JobWatcher {
     return this.#jobs.size;
   }
 
-  /** Watches a job until `end`. */
-  watch(job: WatchJob): { end: () => void } {
+  /**
+   * Watches a job until `end`. While it is paused (it waits on the owner's answer) its age
+   * doesn't grow; it goes on from where it was on `resume`.
+   */
+  watch(job: WatchJob): JobWatchHandle {
     const threshold = this.#deps.thresholdMs();
     if (threshold === false) {
-      return { end: () => {} };
+      return { end: () => {}, pause: () => {}, resume: () => {} };
     }
-    const watched: Watched = { n: this.#next++, job, since: this.#now(), acted: false };
+    const watched: Watched = {
+      n: this.#next++,
+      job,
+      since: this.#now(),
+      threshold,
+      acted: false,
+    };
     this.#jobs.set(watched.n, watched);
     watched.timer = setTimeout(() => this.#stalled(watched), threshold);
-    return { end: () => this.#end(watched) };
+    return {
+      end: () => this.#end(watched),
+      pause: () => this.#pause(watched),
+      resume: () => this.#resume(watched),
+    };
+  }
+
+  #pause(watched: Watched): void {
+    if (!this.#jobs.has(watched.n) || watched.pausedAt !== undefined) {
+      return;
+    }
+    watched.pausedAt = this.#now();
+    if (watched.timer !== undefined) {
+      clearTimeout(watched.timer);
+      watched.timer = undefined;
+    }
+  }
+
+  #resume(watched: Watched): void {
+    const pausedAt = watched.pausedAt;
+    if (!this.#jobs.has(watched.n) || pausedAt === undefined) {
+      return;
+    }
+    watched.pausedAt = undefined;
+    const now = this.#now();
+    watched.since += Math.max(0, now - pausedAt);
+    if (watched.notice === undefined) {
+      const left = Math.max(0, watched.threshold - (now - watched.since));
+      watched.timer = setTimeout(() => this.#stalled(watched), left);
+    }
   }
 
   /** Every watch ends (the switchboard stops): notices lose their buttons. */

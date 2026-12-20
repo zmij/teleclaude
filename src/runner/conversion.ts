@@ -1229,6 +1229,7 @@ export class Conversation {
         line: event.line,
         runningMs: event.runningMs,
         cancellable: event.cancellable,
+        ...(event.waiting === true && { waiting: true }),
         ...(bot !== undefined && { bot }),
       });
       this.#armStall();

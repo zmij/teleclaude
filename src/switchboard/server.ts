@@ -1652,6 +1652,17 @@ interface MulticastCollection {
   at: number;
 }
 
+/** A session's model job in flight (docs/design/model-tools.md#hangs). */
+interface ModelJobRecord {
+  identity: string;
+  line: string;
+  /** When it started, moved on by the time it waited on the owner: its age is `now - since`. */
+  since: number;
+  /** It waits on the owner (a grant prompt) since then: its age stands still. */
+  pausedAt?: number;
+  cancel?: () => void;
+}
+
 export class SwitchboardServer {
   readonly #attachments: Attachments;
   readonly #connections = new Map<ConnectionId, Socket>();
@@ -1891,10 +1902,7 @@ export class SwitchboardServer {
    * Sessions' model jobs in flight, by key (docs/design/model-tools.md#hangs): whose, what the
    * runner's notice calls it, since when, and how a Cancel ends it.
    */
-  readonly #modelJobs = new Map<
-    string,
-    { identity: string; line: string; since: number; cancel?: () => void }
-  >();
+  readonly #modelJobs = new Map<string, ModelJobRecord>();
   /**
    * Sessions whose runner is linking: their topic is being found or made. A topic sync
    * makes none for them meanwhile, so a session that attaches while its runner links
@@ -7674,30 +7682,51 @@ export class SwitchboardServer {
   watchModelJob(
     identity: string,
     job: { key: string; line: string; cancel?: () => void },
-  ): () => void {
-    const record = {
+  ): { end: () => void; pause: () => void; resume: () => void } {
+    const record: ModelJobRecord = {
       identity,
       line: job.line,
       since: Date.now(),
       ...(job.cancel !== undefined && { cancel: job.cancel }),
     };
     this.#modelJobs.set(job.key, record);
-    const runner = this.#runnerOf(identity);
-    if (runner !== undefined) {
-      this.#tellModelJob(runner, job.key, record);
-    }
-    return () => {
-      if (this.#modelJobs.get(job.key) !== record) {
-        return;
+    const tell = (): void => {
+      const runner = this.#runnerOf(identity);
+      if (runner !== undefined) {
+        this.#tellModelJob(runner, job.key, record);
       }
-      this.#modelJobs.delete(job.key);
-      const linked = this.#runnerOf(identity);
-      if (linked !== undefined) {
-        this.#write(linked, {
-          type: "event",
-          event: { type: "model-job", job: job.key, state: "ended" },
-        });
-      }
+    };
+    tell();
+    const live = (): boolean => this.#modelJobs.get(job.key) === record;
+    return {
+      end: () => {
+        if (!live()) {
+          return;
+        }
+        this.#modelJobs.delete(job.key);
+        const linked = this.#runnerOf(identity);
+        if (linked !== undefined) {
+          this.#write(linked, {
+            type: "event",
+            event: { type: "model-job", job: job.key, state: "ended" },
+          });
+        }
+      },
+      // While it waits on the owner (the grant prompt), its age stands still.
+      pause: () => {
+        if (live() && record.pausedAt === undefined) {
+          record.pausedAt = Date.now();
+          tell();
+        }
+      },
+      resume: () => {
+        const pausedAt = record.pausedAt;
+        if (live() && pausedAt !== undefined) {
+          delete record.pausedAt;
+          record.since += Math.max(0, Date.now() - pausedAt);
+          tell();
+        }
+      },
     };
   }
 
@@ -7711,11 +7740,7 @@ export class SwitchboardServer {
     return undefined;
   }
 
-  #tellModelJob(
-    connection: ConnectionId,
-    key: string,
-    job: { line: string; since: number; cancel?: () => void },
-  ): void {
+  #tellModelJob(connection: ConnectionId, key: string, job: ModelJobRecord): void {
     this.#write(connection, {
       type: "event",
       event: {
@@ -7723,8 +7748,9 @@ export class SwitchboardServer {
         job: key,
         state: "running",
         line: job.line,
-        runningMs: Math.max(0, Date.now() - job.since),
+        runningMs: Math.max(0, (job.pausedAt ?? Date.now()) - job.since),
         cancellable: job.cancel !== undefined,
+        ...(job.pausedAt !== undefined && { waiting: true }),
       },
     });
   }

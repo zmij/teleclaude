@@ -71,6 +71,8 @@ interface Job {
   job: string;
   line: string;
   startedAt: number;
+  /** While it waits on the owner (a grant prompt): its age, standing still. */
+  waitingAge?: number;
   bot?: string;
   cancellable: boolean;
 }
@@ -167,17 +169,25 @@ export class StallTracker {
    */
   jobStarted(
     now: number,
-    job: { job: string; line: string; runningMs: number; cancellable: boolean; bot?: string },
+    job: {
+      job: string;
+      line: string;
+      runningMs: number;
+      cancellable: boolean;
+      bot?: string;
+      /** It waits on the owner: its age stands at `runningMs` until told again without. */
+      waiting?: boolean;
+    },
   ): void {
     const key = `job:${job.bot ?? ""}:${job.job}`;
-    if (this.#jobs.has(key)) {
-      return;
-    }
+    const age = Math.max(0, job.runningMs);
+    // Told again (its wait began or ended, a relink): the switchboard's age is the one.
     this.#jobs.set(key, {
       key,
       job: job.job,
       line: job.line,
-      startedAt: now - Math.max(0, job.runningMs),
+      startedAt: now - age,
+      ...(job.waiting === true && { waitingAge: age }),
       cancellable: job.cancellable,
       ...(job.bot !== undefined && { bot: job.bot }),
     });
@@ -305,7 +315,7 @@ export class StallTracker {
     }
     // Jobs run in the switchboard, turn or none: aged as a tool call.
     for (const job of this.#jobs.values()) {
-      if (now - job.startedAt >= this.#settings.tool) {
+      if ((job.waitingAge ?? now - job.startedAt) >= this.#settings.tool) {
         current.set(job.key, {
           kind: "job",
           key: job.key,

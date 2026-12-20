@@ -56,7 +56,7 @@ describe("the images session tool", () => {
       caps: { check: async () => ({ allowed: true }) },
       metering: { images: () => {} },
       log: { info: () => {}, warn: () => {}, error: () => {} },
-      jobs: { watch: () => ({ end: () => {} }) },
+      jobs: { watch: () => ({ end: () => {}, pause: () => {}, resume: () => {} }) },
       skills: { add: (text: string) => skills.push(text) },
       tools: {
         register: (definition: ToolDefinition) => {

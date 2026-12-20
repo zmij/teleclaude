@@ -18,9 +18,6 @@ import { type ImageInput, sniffMime } from "./provider.js";
  * the result's files written into the app's results folder and served under its own mount.
  */
 
-/** How long a result is kept when the call gives no `keep` (owner's decision). */
-export const DEFAULT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-
 type Refusal = { status: 400 | 403 | 404; code: string; message: string };
 
 const refuse = (status: Refusal["status"], code: string, message: string): AppRouteAnswer => ({
@@ -29,19 +26,18 @@ const refuse = (status: Refusal["status"], code: string, message: string): AppRo
 });
 
 /**
- * How long to keep a result: the call's `keep` (a duration, or forever), or the default when it
- * gives none. A `keep` past the config's max-keep is refused, not shortened (owner's decision),
- * `forever` too when max-keep is a duration; the default alone is held to max-keep, since the
- * call asked for nothing.
+ * How long to keep a result (undefined: forever). A call that gives no `keep` gets the config's
+ * `default-keep`, forever when it has none (owner's decision); that is not checked against
+ * max-keep. A `keep` the call gives (a duration, or forever) past the config's max-keep is
+ * refused, not shortened (owner's decision), `forever` too when max-keep is a duration.
  */
 export function keepOf(
   keep: unknown,
-  maxKeepMs: number | undefined,
+  config: { defaultKeepMs?: number | undefined; maxKeepMs?: number | undefined },
 ): { keepMs: number | undefined } | string {
+  const { defaultKeepMs, maxKeepMs } = config;
   if (keep === undefined) {
-    return {
-      keepMs: maxKeepMs === undefined ? DEFAULT_KEEP_MS : Math.min(DEFAULT_KEEP_MS, maxKeepMs),
-    };
+    return { keepMs: defaultKeepMs };
   }
   let asked: number | undefined;
   if (keep === "forever") {
@@ -184,7 +180,7 @@ async function generate(
   if (typeof body === "string") {
     return refuse(400, "bad_request", body);
   }
-  const keep = keepOf(body.keep, sdk.config.maxKeepMs);
+  const keep = keepOf(body.keep, sdk.config);
   if (typeof keep === "string") {
     return refuse(400, "bad_request", keep);
   }

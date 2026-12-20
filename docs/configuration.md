@@ -855,7 +855,8 @@ telegram:
         model: gpt-image-2 # optional: the provider's image model; default gpt-image-2
         max-count: 4 # optional (4 is an example): the most pictures one call may ask for, a whole number from 1; default no limit
         permission-timeout: 5m # optional: how long a permission prompt waits for you (90s, 2m, 1h); default 5m
-        max-keep: 30d # optional: the longest a Mini App may keep a result, a duration (7d, 1m for months) or forever; a longer keep is refused; default no ceiling
+        default-keep: 7d # optional (7d is an example): how long a Mini App's result is kept when its call gives no keep, a duration or forever; default forever
+        max-keep: 30d # optional: the longest a Mini App may ask to keep a result, a duration (7d, 1m for months) or forever; a longer keep is refused; default no ceiling
 ```
 
 Image calls are watched for hangs with the bot's `runner: stall:` thresholds

@@ -619,7 +619,8 @@ export type SessionEvent =
    * its runner only: `running` from the tool's return (again when the runner links while it
    * runs, `runningMs` its age then), `ended` once its result is out. The runner ages it as a tool
    * call with its own stall thresholds; `cancellable`: its notice offers Cancel
-   * (`model-job-cancel`).
+   * (`model-job-cancel`). `waiting`: it waits on the owner (a grant prompt), and its age stands
+   * still at `runningMs` until a `running` without it (sent again when the wait ends).
    */
   | {
       type: "model-job";
@@ -628,6 +629,7 @@ export type SessionEvent =
       line: string;
       runningMs: number;
       cancellable: boolean;
+      waiting?: boolean;
     }
   | { type: "model-job"; job: string; state: "ended" }
   /**
