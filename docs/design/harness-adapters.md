@@ -235,8 +235,8 @@ keeps now:
 | `session_name`, `connect`, `disconnect`, `restart`, `status`                   | the bots the session is attached to, its identity on each                   |
 | `reply`, `delegate`, `escalate`                                                | the delegate agent and its mode                                             |
 
-All the tools move to the server, and the session's side of that state moves with them; only
-what is the mod's own stays in the mod.
+The tools move to the server, and the session's side of that state moves with them; only what is
+the mod's own stays in the mod, the connection tools among it (below).
 
 - **The session's state goes to the server.** The watches a session restores after a reload, the
   widget handlers chosen per bot and type, the bot each command or welcome request came through,
@@ -255,10 +255,23 @@ what is the mod's own stays in the mod.
   no copy of its own.
 
 `reply`, `delegate` and `escalate` move too: they act for the session's delegation, whose mode and
-instructions are the session's state, and the agent they answer for is passed in as above. The
-connection tools (`connect`, `disconnect`, `restart`, `status`) move as the session's attachments
-do; the mod keeps only starting and stopping its bridge, which `connect` and `disconnect` ask of
-it.
+instructions are the session's state, and the agent they answer for is passed in as above.
+`session_name` and `status` move: the switchboard knows the session's attachments and names, and
+tells the session of a rename (`renamed`).
+
+The connection tools (`connect`, `disconnect`, `restart`) don't move. Who attaches a session
+differs by how it runs, and the two must not be mixed up:
+
+- **An interactive session** (Claude Code with the plugin's mod): the mod attaches it. `connect`
+  starts the mod's bridge to the bot's switchboard and attaches through it, `disconnect` detaches
+  and lets the bridge go, `restart` restarts the switchboard and attaches again. Before `connect`
+  there is no bridge, so nothing on the switchboard's side could pass a request to the mod; these
+  are the mod's own tools, as the bridge is. The mod also adds to `status` what only it knows (its
+  build, a reconnect it made, its permission relay option, how to connect).
+- **A headless session** (the runner, any harness): the runner's switchboard link attaches it for
+  the session's whole life. The session neither connects nor disconnects itself; the owner starts
+  and stops it through the switchboard (session control). The server offers no connection tools,
+  and its `status` says nothing of connecting.
 
 ## Installation
 

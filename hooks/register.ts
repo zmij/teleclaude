@@ -7213,6 +7213,10 @@ async function statusOf($: EngineInterface, bot: string): Promise<string> {
         "Permission relay: on in the plugin, off for this bot (permission-relay in its config).",
       );
     }
+    if (!status.attached) {
+      // Connecting is this plugin's: it starts the bridge (a headless session's runner attaches it).
+      notes.push(`Run /teleclaude connect ${bot} to connect this session.`);
+    }
     const older = olderBuildHint(status.version, await pluginVersion($));
     if (older !== undefined) {
       notes.push(older);

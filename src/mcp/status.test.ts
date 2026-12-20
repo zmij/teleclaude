@@ -39,13 +39,13 @@ describe("formatStatus", () => {
     expect(text).toContain("Permission relay: on for this bot");
   });
 
-  it("names the connected session and how to connect when it is another", () => {
+  it("names the connected session when it is another", () => {
     const status = { polling: false, attached: false, attachedLabel: "other" } as StatusResult;
     const text = formatStatus({ bot: "b", running: true, status }, undefined, NOW);
     expect(text).toContain("polling stopped");
-    expect(text).toContain(
-      "Connected session: other.\nRun /teleclaude connect b to connect this session.",
-    );
+    expect(text).toContain("Connected session: other.");
+    // Connecting is the interactive plugin's to say: a headless session's runner attaches it.
+    expect(text).not.toContain("/teleclaude");
   });
 });
 

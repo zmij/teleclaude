@@ -1,8 +1,10 @@
 /**
  * `status`, moved over from the plugin's mod (docs/design/harness-adapters.md#tools-tied-to-the-mods-state):
- * a bot's switchboard as it reports itself, and this session's attachment there. What only the
- * harness host knows (the plugin's build, a reconnect it made, its own permission relay option)
- * it adds after the server's text.
+ * a bot's switchboard as it reports itself, and this session's attachment there. Nothing here
+ * depends on who attached the session: in an interactive Claude Code session the plugin's mod
+ * did, through its bridge, and adds what only it knows after this text (its build, a reconnect it
+ * made, its permission relay option, how to connect); a headless session is attached by the
+ * runner's link for its whole life.
  */
 
 import { shortAge } from "../shared/doctor.js";
@@ -142,7 +144,6 @@ export function formatStatus(
         ? `Connected session: ${status.attachedLabel}.`
         : "No session is connected.",
     );
-    lines.push(`Run /teleclaude connect ${result.bot} to connect this session.`);
   }
   if (status?.factLines !== undefined && status.factLines.length > 0) {
     lines.push("This session's facts:", ...status.factLines.map((line) => `  ${line}`));
@@ -184,7 +185,7 @@ export function formatStatus(
   }
   if (status?.permissionRelay === true) {
     lines.push(
-      "Permission relay: on for this bot; permission prompts of the connected session go to the owner in Telegram when its harness relays them.",
+      "Permission relay: on for this bot; permission prompts of the connected session go to the owner in Telegram when the session relays them.",
     );
   }
   return lines.join("\n") + ignored;
@@ -194,14 +195,14 @@ export function statusTool(context: SendContext): McpTool {
   return {
     name: "status",
     description:
-      "Read-only: a teleclaude bot's status (the same as /teleclaude status): whether its " +
+      "Read-only: a teleclaude bot's status: whether its " +
       "switchboard runs and polls, which session is attached, and transcription.",
     inputSchema: {
       type: "object",
       properties: {
         bot: {
           type: "string",
-          description: "The bot; defaults to the project's bot (see /teleclaude bots).",
+          description: "The bot; defaults to the project's bot.",
         },
       },
     },
