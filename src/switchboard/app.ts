@@ -869,10 +869,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    * once they have started, and only when one of them asked.
    */
   let observe: ((event: ObservedEvent) => void) | undefined;
+  /** The peer bots' loop guards (peers.ts); this bot's own group messages count as a bot speaking. */
+  const peerGuard = new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now);
   const recordSent = (given: Parameters<MessageStore["recordSent"]>[0]): void => {
     // A send to a group that became a supergroup went to its new id (chat-migration.ts).
     const movedTo = migrations.movedTo(given.chatId);
     const sent = movedTo === undefined ? given : { ...given, chatId: movedTo };
+    if (sent.chatId < 0 && sent.messageIds.length > 0 && sent.ephemeralTo === undefined) {
+      peerGuard.spoke(sent.chatId);
+    }
     // The session it went out for, so the store (and the knowledge parties) can name it.
     const session = sent.by === "switchboard" ? undefined : server.requesterSession;
     store.recordSent({ ...sent, ...(session !== undefined && { session }) });
@@ -3330,8 +3335,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     });
   };
 
-  const peerGuard = new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now);
-
   /**
    * A peer bot's message on its way to the session (addressed, or for a
    * watched tag) passes the loop guards, or is held back: stored with the
@@ -3346,7 +3349,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     if (!bound) {
       return decision;
     }
-    const { verdict, notify } = peerGuard.admit(message.chat.id);
+    const { verdict, notify } = peerGuard.admit(message.chat.id, message.from?.id);
     telemetry.peer(verdict);
     const attributes = {
       chat_id: message.chat.id,
