@@ -108,6 +108,7 @@ import {
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
 import { migrate, migrateDeps } from "./migrate.js";
 import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
+import { SessionOutput } from "./output.js";
 import { RunnerPartChannel } from "./part-channel.js";
 import { RUNNER_PARTS } from "./parts.js";
 import { pluginCli } from "./plugin-cli.js";
@@ -1824,6 +1825,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     link.setSession(storedSession);
   }
 
+  // The session's output: the brief keeper first, then the conversation that renders it.
+  const output = new SessionOutput(log)
+    .add("the brief keeper", (event) => briefs.observe(event))
+    .add("the conversation", (event) => talk.onEvent(event));
   const deps: SupervisorDeps = {
     adapter: claudeAdapter,
     spawn: spawnClaude,
@@ -1839,10 +1844,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     debug,
     hooks: {
       started: (write, info) => talk.attach(write, info),
-      output: (event) => {
-        briefs.observe(event);
-        talk.onEvent(event);
-      },
+      output: (event) => output.emit(event),
       session: (sessionId) => link.setSession(sessionId),
       exited: () => {
         briefs.detached();
