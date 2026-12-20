@@ -1852,7 +1852,7 @@ describe("switchboard with Telegram, store and sessions", () => {
     await runner.request({ type: "runner", sessionId: "a", name: "a", harness: true });
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
-    expect(ownerMenu().slice(-9)).toEqual([
+    expect(ownerMenu().slice(-10)).toEqual([
       "jobs",
       "secretary",
       "reload_plugins",
