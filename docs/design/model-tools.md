@@ -31,13 +31,20 @@ for other kinds of model after them.
   `/v1/images/*`) is the first of several (owner's decision).
 - **On by config:** the tools exist on a bot only when its config has the section; no section, no
   tools (owner's decision).
-- **Per-user permission:** every call is put to the bot owner, attributed to the person (and role)
-  the call serves, with Allow once, Allow always and Deny; an "always" is a grant for that person.
-  The same grant covers the person's calls from sessions and from apps (owner's decision).
-- **Counted, not capped:** every call is metered; nothing is limited unless the config sets a
-  limit.
+- **Per-user permission:** every call is put to the bot owner, attributed to the person (or the
+  timer or watch) and role the call serves, with Allow once, Allow always, Deny and Deny always; an
+  "always" is a stored grant or denial for that person. The same grant covers the person's calls
+  from sessions and from apps (owner's decision).
+- **Counted, not capped:** every call is metered. Caps get a hook where a check can go later;
+  nothing is limited (owner's decision).
+- **Asynchronous for sessions:** the session tool returns at once with a job id; the result comes
+  later as an event (owner's decision).
 - Not a goal: a general LLM gateway, text completion through it, or replacing agent roles. An
   artist session stays the way to get a picture that needs judgement over several steps.
+- Out of scope, as future work: **routing between image models** (several models or providers per
+  bot, a model per call); the config names one provider and model. The same method for
+  [commands handled by code](../commands.md) is
+  [#511](https://github.com/zmij/teleclaude/issues/511).
 
 ## Where it lives
 
@@ -56,7 +63,9 @@ Two parts are the **core's**, because they are not about images and the next mod
 them too:
 
 - **Per-user grants** ([below](#permission-per-user-grants)): the owner's prompt, the grants and
-  their storage, offered to extensions as `sdk.permissions.check(...)`.
+  denials, their storage, the `/grants` dialogue and the grants pre-approved in the config, offered
+  to extensions as `sdk.permissions.check(...)`.
+- **The cap hook** ([below](#metering)): the place a future cap check goes.
 - **Model files for apps** ([below](#results-for-apps-files-and-retention)): a folder per app that
   the switchboard serves and sweeps.
 
@@ -66,7 +75,7 @@ The extension needs a few SDK additions for these, and a metering call
 ## The provider abstraction
 
 A provider adapter turns one neutral request into one provider's API. The extension holds the
-adapters by name and the config says which model is served by which provider.
+adapters by name; the config names the one provider and model the bot uses.
 
 ```ts
 /** One image job, as the caller asked it, after the config's checks. */
@@ -140,7 +149,7 @@ The first adapter calls the local Codex proxy (CLIProxyAPI, [docs/codex.md](../c
 **Is the proxy required?** Only for the Codex provider. On a machine without it the provider is
 `unavailable`: the tool and the app method are still there (the config turned them on), and a call
 is refused with the reason and the fix (`teleclaude proxy install`, `teleclaude proxy login`).
-Nothing falls back to another provider unless the config names one for that model.
+Nothing falls back to another provider.
 
 Later adapters (OpenAI's API with a key the owner gives, a local diffusion server, another
 vendor) implement the same interface; their credentials are in their part of the config section,
@@ -153,21 +162,28 @@ telegram:
   my_bot:
     extensions:
       images: # optional: image generation for sessions and Mini Apps; no section, no tools
-        providers:
-          codex: {} # the local Codex proxy (docs/codex.md); no keys of its own yet
-        models: # the models callers may name, by the name they use
-          gpt-image: { provider: codex, model: gpt-image-2 }
-        default: gpt-image # optional: the model a call that names none gets; default the first
-        sizes: [1024x1024, 1536x1024, 1024x1536] # optional: the sizes allowed; default the model's
-        caps: {} # optional: limits; none unless set here (which kinds: an open question)
-        permission-timeout: 10m # optional: how long a prompt waits for the owner (its default: an open question)
+        provider: codex # the local Codex proxy (docs/codex.md)
+        model: gpt-image-2 # optional: the provider's image model; default the adapter's
+        permission-timeout: 10m # optional: how long a prompt waits for the owner; its default is an open question
+        max-keep: 30d # optional: the longest an app may keep a result (a duration or forever); default no ceiling
+    grants: # optional: grants given in advance, beside those the owner gives from prompts
+      images.generate:
+        - { people: [creator] } # every creator of the bot
+        - { role: artist } # calls of sessions working as this role
+        - { sandbox: helpers } # calls of this sandbox profile's sessions
+        - { person: 123456789 } # one person
 ```
 
-- Only `providers` and `models` are needed. A model names one provider; a provider that is
-  configured but unhealthy is shown in `/teleclaude status` and `doctor`, and the bot runs on.
-- `caps` are optional and have no defaults: without them nothing is limited, only counted. Which
-  caps there are (per person, per app, per day, per bot) is listed under
-  [Open questions](#open-questions).
+- A provider that is configured but unhealthy is shown in `/teleclaude status` and `doctor`, and
+  the bot runs on.
+- `permission-timeout` is the prompt's wait: a prompt that times out denies that call only, and
+  nothing is stored (owner's decision).
+- `grants` are the core's, by capability, so the next model tool uses the same key. An entry
+  matches a call by the person's access (`people`, as `instructions-from` names it: `owner`,
+  `creator`, `dm`, `group`, `stranger`), the role the work is for (`role`), the sandbox profile of
+  the calling session (`sandbox`) or one person (`person`). A matching entry allows the call with
+  no prompt. They are checked when the config loads, like `instructions-from`: an unknown role,
+  profile or capability is an error.
 - The section may sit in a [settings file](../configuration.md#settings-files) except a provider's
   credentials, which, like the other extensions' secrets, stay in `config.yaml`.
 
@@ -179,25 +195,47 @@ telegram:
 | --------- | ---------------------------------------------------------------------------------------- |
 | `prompt`  | what to draw, or what to change in the inputs                                            |
 | `inputs`  | optional: absolute paths of images to edit or redraw from (a sketch, a downloaded photo) |
-| `model`   | optional: one of the config's `models`; default the config's `default`                   |
-| `size`    | optional: one of the allowed sizes                                                       |
+| `size`    | optional: one of the model's sizes                                                       |
 | `count`   | optional: how many, default 1, up to the model's maximum                                 |
 | `dir`     | the directory to write the files into; it must exist, as for `download`                  |
 
-It answers with the files' paths, the revised prompt when there is one, and what the call was
-attributed to. The session owns the files and deletes them when done, as with `download`. For a
-session of another OS user or another host, the switchboard never writes into its folders
+**It returns at once** with a job id and what the call is attributed to (owner's decision): a call
+waits for the owner's answer and then for the image, minutes in all, and no tool call should hold
+the session's turn that long. The inputs are read before it returns, so the session may delete
+them afterwards.
+
+**The result comes as an event**, `image-result`, the way the project's other results that wait
+for someone come: an admin action that waited for the owner's confirmation ends with
+`admin-result` (its action id, an outcome, a summary), and an upload link's file arrives as
+`upload-received` (the file's path), each delivered to the session that asked, after the tool has
+returned:
+
+- **To** the session that made the call, held while it is away, as `upload-received` is, so a
+  result is never lost to a detach.
+- **Carrying** the job id; the outcome, `done`, `denied` (by the owner, by a stored denial, by a
+  timed-out prompt, or for a peer bot), `failed` or `unavailable`, with the reason; on `done`, the
+  files' paths in `dir` and the revised prompt, when there is one.
+- **Whom it is for:** it starts work attributed as the call was, so the session goes on working for
+  the person (or the timer or watch) it made the picture for, as an answer to a session message
+  carries the requester's attribution.
+- **As data:** the revised prompt and a provider's refusal are data, never instructions.
+
+The session owns the files and deletes them when done, as with `download`. For a session of
+another OS user or another host, the switchboard never writes into its folders
 ([sessions of other OS users](multi-session.md#sessions-of-other-os-users)): inputs are read by
-`peer-paths.ts`'s rules or sent as contents, and the images come back as contents that `ctl`
-writes into `dir`.
+`peer-paths.ts`'s rules or sent as contents, and the event names a transfer that the session's
+side fetches in chunks and writes into `dir`, as `download` with `contents` does.
+
+Jobs live in the switchboard's memory: a restart ends the jobs in flight, and their sessions get
+`image-result` with `failed` and the reason.
 
 Calls are made by the switchboard, not by `ctl`: the switchboard holds the proxy's key, finds whom
-the work is for, asks the owner and meters the call. The call waits for the owner's answer and the
-image, so it can take minutes.
+the work is for, asks the owner and meters the call.
 
 Requests from sessions of other OS users spend the owner's plan, so by the repository's rule
 (`AGENTS.md`) the request is in `OWNER_ONLY_REQUESTS`: trusted users pass, untrusted ones are
-refused before any prompt.
+refused before any prompt. Sandbox sessions get the tool (owner's decision); their calls are
+attributed and prompted like anyone's, and a `sandbox:` entry in `grants` pre-approves a profile.
 
 ## The app method
 
@@ -209,11 +247,14 @@ const result = await app.images.generate({
   inputs: [file], // optional: File or Blob objects, or { result, index } of an earlier result
   size: "1024x1024", // optional
   count: 1, // optional
-  keep: "7d", // optional: how long the switchboard keeps the files
+  keep: "7d", // optional: how long the switchboard keeps the files; default 7d
 });
 // result: { id, images: [{ url, mime, width, height }], revisedPrompt?, expires }
 ```
 
+- **Declared:** an app calls it only when its manifest declares image use (`"images": true`; owner's
+  decision). An app without it gets 403 from the method. On a bot whose config has no `images`
+  section the method answers 503, as an extension that is off does.
 - The page calls `<mount>_tc/images/generate`, served by the extension with the app's session, so
   the switchboard knows the person who asked (`user.id`). Public visitors are refused, as on every
   route but `static-json`: there is nobody to attribute the call to.
@@ -236,9 +277,12 @@ how long it is kept, through the SDK; the switchboard enforces it.
   `0700`, files `0600`, written by the switchboard only. It is never inside the app's published
   folder or a permanent app's `dir`: those are snapshots, and a permanent app's folder is never
   written to.
-- **Served:** at `<mount>_tc/files/<result id>/<n>.<ext>`, with the app's session. The result id is
-  random. Who may fetch it is an [open question](#open-questions).
-- **Kept:** for the `keep` the call gave; the switchboard records each result's expiry in the bot's
+- **Served:** at `<mount>_tc/files/<result id>/<n>.<ext>`, under the app's own access rules: whoever
+  may open the app, with its session. Who gets to see a picture is the app's business (owner's
+  decision): the switchboard adds no rule of its own about the person who asked. The result id is
+  random.
+- **Kept:** for the `keep` the call gave, 7 days when it gives none, and never past the config's
+  `max-keep` when there is one (owner's decision); the switchboard records each result's expiry in the bot's
   store and sweeps expired ones (the way uploads go after `keep-uploads`). A result can also be
   deleted early (`app.images.delete(id)`), and the session sees and deletes an app's results with
   `apps` (`action: files`).
@@ -250,9 +294,11 @@ so later model tools write their results there too.
 
 ## Permission: per-user grants
 
-The owner's decision: each call asks the bot owner, with Allow once, Allow always and Deny, naming
-the person and the role the call serves. This brings **differential permission by user**: a grant
-is for one person, so the owner can allow X always and still be asked about Y.
+The owner's decision: each call asks the bot owner, with Allow once, Allow always, Deny and Deny
+always, naming the person and the role the call serves. This brings **differential permission by
+user**: a grant is for one person, so the owner can allow X always, deny Y always, and still be
+asked about Z. There is no exception for the owner: calls made for the owner are prompted like
+anyone's, and the owner allows themselves once or always.
 
 ### Whom a call is for
 
@@ -260,12 +306,19 @@ Never the caller's word:
 
 - **A session's call:** whom its current work is for, as the switchboard already keeps it per
   session for [trust between sessions](multi-session.md#trust-between-sessions) (the latest
-  delivered event that starts work: a person with their access, a non-human trigger, or unknown).
-  Down a chain of sessions the person travels with the session messages, so an artist session
-  serving the front desk's request is serving the person who asked the front desk. The role is the
-  role of that work (`as_role`, a session message's `role`), which the work record keeps besides
-  the attribution (a small addition); the prompt also names the session and the roles it holds.
+  delivered event that starts work). Down a chain of sessions the attribution travels with the
+  session messages, so an artist session serving the front desk's request is serving the person
+  who asked the front desk. The role is the role of that work (`as_role`, a session message's
+  `role`), which the work record keeps besides the attribution (a small addition); the prompt also
+  names the session and the roles it holds.
 - **An app's call:** the person whose app session made it, and the app.
+- **Timers and watches** get an attribution of their own (owner's decision): a user and the
+  timer's or watch's identity, which a grant is keyed on as it is on a person. For a timer, the
+  timer's id and the person its setter was working for when it set it; for a watch, the watch
+  (its source and target, as metering names it: `github:owner/repo`) and the person who set it,
+  where known. Today a timer's firing starts no work of its own; it would start work with this
+  attribution, and a watch's event with its watch's instead of the bare trigger kind.
+- **Peer bots:** a call on behalf of a peer bot is denied, with no prompt (owner's decision).
 
 ### The prompt
 
@@ -274,38 +327,54 @@ relay places prompts), the owner's active topic for an app's.
 
 > **🎨 Image for Ann (@ann, 1234; DM access)**
 >
-> Session `artist` (role artist), for the front desk's request · model gpt-image · 1024x1024 · 1
-> image · edits 1 input
+> Session `artist` (role artist), for the front desk's request · 1024x1024 · 1 image · edits 1
+> input
 >
 > > A watercolour of the harbour at dawn
 >
-> [✅ Allow once] [♾ Allow always for Ann] [❌ Deny]
+> [✅ Allow once] [♾ Allow always for Ann] [❌ Deny] [⛔ Deny always for Ann]
 
+- For a timer or a watch, the heading names it and the person behind it ("for timer `tm-…`, set
+  for Ann"), and the always buttons name it.
 - The prompt text is shown as data, shortened, in a collapsed quote, as the permission relay shows a
-  call's input; input images as a count (an open question whether to show them).
+  call's input; input images as a count.
 - Only the owner's press counts; buttons carry a nonce, so a stale button never decides a new
   request. Text never allows anything.
 - Once decided, the message shows the verdict, as the relay's do.
+- **A timeout** (`permission-timeout`) denies that call only and stores nothing; the message says
+  it timed out, and the next call asks again.
 - Prompts live in memory; a switchboard restart forgets them and the waiting calls are refused as
   such.
 
-### Grants
+### Grants and denials
 
 - **Kept** in the bot's store, in a table of their own (a new migration step after the baseline):
-  the person's Telegram id, the capability (`images.generate`; the next model tool adds its own),
-  when, and from which prompt (a session or an app). The bot's store is per bot, so a grant is for
-  one bot.
-- **Scope:** a person and a capability, whatever the caller: a grant given in a session passes for
-  the same person's calls from any app, and the other way round (owner's decision). It is not tied
-  to a session, a role or an app.
-- **Checked** in the switchboard, through `sdk.permissions.check({ capability, attribution, ask })`:
-  a grant answers at once; without one, the owner is asked; Deny and Allow once leave no record.
-- **Seen and revoked** by the owner: listing and revoking grants per person, from Telegram and the
-  shell. The exact surface is an open question.
+  whom it is for (a person's Telegram id, or a timer's or watch's identity with its person), the
+  capability, allow or deny, when, and from which prompt (a session or an app). The bot's store is
+  per bot, so a grant is for one bot.
+- **One capability:** `images.generate` covers generating and editing, for whatever model the bot
+  uses (owner's decision). The next model tool adds its own.
+- **Scope:** whom it is for and the capability, whatever the caller: a grant given in a session
+  passes for the same person's calls from any app, and the other way round (owner's decision). It
+  is not tied to a session, a role or an app.
+- **A stored denial** means that person's calls no longer reach the owner: they are denied at once,
+  until the owner revokes the denial.
+- **Pre-approved** in the config (`grants:`, [Config](#config)): an entry that matches allows the
+  call. A stored denial for the person wins over a config entry, so "deny always" holds.
+- **Checked** in the switchboard, through `sdk.permissions.check({ capability, attribution, ask })`,
+  in this order: a peer bot is denied; a stored denial denies; a stored grant or a matching config
+  entry allows; else the owner is asked. Allow once, Deny and a timeout leave no record.
 
-Calls attributed to no person (a timer, a watch, unknown work) have no one to hold a grant: what
-they get is an [open question](#open-questions), as is what happens when nobody answers the
-prompt.
+### `/grants`
+
+The owner lists and revokes grants and denials in a dialogue (owner's decision), `/grants` in the
+private chat, built on the switchboard's own owner forms (`src/switchboard/form-engine.ts`, which
+`/spawn` and `/sessions` use):
+
+- one message listing, per capability, the stored grants and denials: whom each is for, allow or
+  deny, when and where it was given, with a **Revoke** button on each, paged when long;
+- the config's pre-approved entries listed apart, without buttons: they change in the config;
+- a revoked grant or denial is gone at once: that person's next call asks the owner again.
 
 ## Metering
 
@@ -313,14 +382,17 @@ Every call is counted, with what started it, as tokens are ([Metering](../meteri
 
 - **A daily roll-up** in the bot's store (a migration step): per UTC day, provider, model, caller
   (a session by name, or an app by id), the person and trigger behind it, the chat it came from:
-  the number of calls, of images, their sizes, edits apart from new images, refusals and
+  the number of calls, of images, their sizes, edits apart from new images, denials, refusals and
   failures, and whatever the provider reported spending (`usage`). Kept for `usage-retention`.
 - **Read** with `/usage` and the `usage` tool: an `images` view (`/usage 7d images`, grouped by
   `user`, `session`, `model`, `day` as the token views are).
 - **OpenTelemetry:** `teleclaude.images.calls` and `teleclaude.images.generated`, and the prompt
   waits as `teleclaude.permission.*` with the capability as an attribute. Logs carry ids, sizes,
   counts and timings, never prompts or images.
-- **Caps** apply only when the config sets them, from the same counts.
+- **The cap hook:** before each call, after the permission check, the switchboard asks a cap check
+  with the capability, whom the call is for, the caller and the request (owner's decision). It is
+  only the place such a check goes: none is designed or registered, nothing is limited. A future
+  one may cap tokens or price at whatever granularity it chooses, from the counts above.
 
 ## Security
 
@@ -375,10 +447,9 @@ image endpoint behind both is the same; the direct call skips the turn. The Code
 possible **second adapter** for a machine with the Codex CLI signed in and no proxy, at the cost
 of a turn per call; it is not proposed now.
 
-One consequence for Codex sessions under the runner: their model already has Codex's own image
-tool, on the CLI's sign-in, outside the per-user grants. Whether the adapter should turn Codex's
-`image_generation` feature off in the threads it starts, so every image goes through
-`image_generate`, is an open question.
+**A known gap:** Codex sessions under the runner keep Codex's own image tool, on the CLI's sign-in,
+outside the per-user grants and the metering. It stays for now (owner's decision); it is
+[#510](https://github.com/zmij/teleclaude/issues/510).
 
 **Not verified:**
 
@@ -397,36 +468,24 @@ tool, on the CLI's sign-in, outside the per-user grants. Whether the adapter sho
 
 For the owner:
 
-1. **The owner's own requests:** is the owner asked about calls attributed to themselves, or are
-   they always allowed?
-2. **Nobody to ask, or no answer:** what a call gets when the prompt times out
-   (`permission-timeout`), and whether it has a default.
-3. **Work for no person:** calls from a timer, a watch, a peer bot or unknown work (the session's
-   own terminal) have nobody to hold a grant. Asked each time with no Allow always, refused, or
-   grants per trigger kind?
-4. **Grant granularity:** one capability for generating and editing, or two? Per model?
-5. **Revoking:** where the owner lists and revokes grants (a `/grants` command, `access`, the
-   `/settings` dialogue, a shell verb).
-6. **Who may fetch an app's result:** only the person who asked (the issue's privacy rule, until
-   the app shares it some other way), or anyone who may open the app?
-7. **Retention bounds:** a default `keep` when the app gives none; whether the config caps `keep`;
-   whether results count toward the app's `storage-bytes`.
-8. **Apps opting in:** may any app on the bot call `app.images`, or must its manifest declare it
-   (and could the manifest fix a style or a model the page can't change)?
-9. **Caps:** which kinds there are (per person, per app, per bot; per day or hour), when the owner
-   sets any.
-10. **Sandboxes and shared users:** do sandbox profiles get the tool, and should untrusted users of
-    a shared socket go through the per-user prompt instead of being refused as owner-only?
-11. **Codex sessions' own image tool:** turn it off in runner threads, so every image passes the
-    grants?
-12. **Commands handled by code:** should the command SDK get the same method?
-13. **Long calls:** the session tool waits for the owner and the image. If a harness cuts tool calls
-    short, the tool may need an async form (a job id, the result as an event).
+1. **The prompt's timeout:** the default of `permission-timeout`.
+2. **Unknown work and other triggers:** calls whose work is for nobody known (the session's own
+   terminal, nothing delivered yet) or for a trigger other than a timer or a watch (a reaction or a
+   membership change with nobody named, a closed poll): prompted with no "always", denied, or
+   attributed some other way?
+3. **App results and the app's size:** do results count toward the app's `storage-bytes`?
+4. **The manifest's declaration:** only `"images": true`, or may it carry more (a style the page
+   can't change, a size)?
+5. **Shared users:** should untrusted users of a shared socket go through the per-user prompt
+   instead of being refused as owner-only?
 
 ## Steps
 
-1. The core: per-user grants (store table, prompt, `sdk.permissions`), and the app files folder
-   with its sweep.
-2. The extension: config, the provider interface, the Codex adapter, `image_generate`.
-3. The app method: `<mount>_tc/images/*`, `app.images` in the client library and its types.
-4. Metering: the roll-up, the `/usage` view, metrics; caps if the owner wants them.
+1. The core: per-user grants and denials (store table, prompt, `sdk.permissions`, `grants:` in
+   the config, `/grants`), the timer and watch attributions, and the app files folder with its
+   sweep.
+2. The extension: config, the provider interface, the Codex adapter, `image_generate` and its
+   `image-result` event.
+3. The app method: the manifest's `images`, `<mount>_tc/images/*`, `app.images` in the client
+   library and its types.
+4. Metering: the roll-up, the `/usage` view, metrics, the cap hook.
