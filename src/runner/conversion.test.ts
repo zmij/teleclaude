@@ -22,7 +22,6 @@ import {
   LIMIT_RESUME_SLACK_MS,
   type LimitsReading,
   MAX_PROGRESS_LINES,
-  MAX_QUEUED,
   MAX_RETRIES,
   MAX_RETRY_AFTER_MS,
   MAX_RETRY_MS,
@@ -54,6 +53,7 @@ import {
   userLine,
 } from "./harness/claude.js";
 import type { PluginCli } from "./harness-commands.js";
+import { MAX_QUEUED } from "./input.js";
 import type { KillOutcome } from "./processes.js";
 import { FRESH_LIMITS_MS, MAX_SUSPECT_RETRIES, SUSPECT_RETRY_MS } from "./refusals.js";
 import type { MenuEntry } from "./session-commands.js";

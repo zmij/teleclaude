@@ -36,10 +36,10 @@ import type { AskButton, ButtonPressEvent } from "./asks.js";
 import {
   type LimitsReading,
   type OwnerMessage,
-  type OwnerRef,
   type TelegramOut,
   TYPING_REFRESH_MS,
 } from "./conversion.js";
+import type { OwnerRef } from "./input.js";
 import type { MenuEntry } from "./session-commands.js";
 
 function formatOf(options: {
