@@ -6,6 +6,7 @@ import type { ButtonPress } from "./buttons.js";
 import type { ChannelAnswer } from "./extension-channel.js";
 import type { GuardOutcome } from "./guard.js";
 import type { AttachIdentity } from "./identity.js";
+import type { ImageUsageReport } from "./image-usage.js";
 import type { JobsReport } from "./jobs.js";
 import { encode, NdjsonDecoder } from "./ndjson.js";
 import type { OneShotLinkOutcome } from "./one-shot-links.js";
@@ -128,6 +129,8 @@ export interface Reply {
   secretary?: SecretaryResult;
   presses?: ButtonPress[];
   usage?: UsageReport;
+  /** A `usage` request's images view. */
+  imageUsage?: ImageUsageReport;
   extensions?: ExtensionsResult;
   extensionAnswer?: ExtensionAnswer;
   /** A `reload-config`'s outcome. */

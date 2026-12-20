@@ -11,6 +11,7 @@ import {
 } from "../shared/grants.js";
 import type { PersonAttribution, WorkAttribution } from "../shared/session-trust.js";
 import { Logger } from "../shared/telemetry/logger.js";
+import type { UsageTrigger } from "../shared/usage-trigger.js";
 import type { GrantSource, GrantStore, GrantVerdict } from "./grant-store.js";
 import { PREVIEW_SHOWN } from "./permission-relay.js";
 import type { CallbackPress, TelegramPort } from "./telegram.js";
@@ -69,6 +70,18 @@ export interface PermissionVerdict {
   text: string;
   /** Whom the call was attributed to, in words ("Ann (@ann, 1234)", "timer tm-…"). */
   for: string;
+  /**
+   * The call as the switchboard attributed it, when it could (an extension passes it on to the
+   * result, the cap hook and the metering): whom the work is for, its role, what started it.
+   */
+  call?: CheckedCall;
+}
+
+/** Whom a checked call was for, from the switchboard's own records. */
+export interface CheckedCall {
+  attribution: WorkAttribution;
+  role?: string;
+  trigger: UsageTrigger;
 }
 
 /**
@@ -227,6 +240,11 @@ export class GrantGate {
       case "watch":
         return `watch ${subject.watch}${subject.person === undefined ? "" : `, set by ${this.personText(subject.person)}`}`;
     }
+  }
+
+  /** Whom work attributed so is for, in words, as a check's verdict names it. */
+  attributionText(attribution: WorkAttribution): string {
+    return this.#forText(grantForOf(attribution, this.#deps.ownerId));
   }
 
   /** Whom a call is for, in words, with the person's access where there is one. */

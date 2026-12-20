@@ -194,6 +194,7 @@ import {
   checkDownloadDir,
   fetchDownload,
   fetchHandOff,
+  fetchHandOffInto,
   othersMayRead,
   sessionFiles,
   uploadAppFolder,
@@ -215,6 +216,7 @@ import {
   sessionName,
   writeIdentity,
 } from "../shared/identity.js";
+import { formatImageUsage, IMAGE_USAGE_BYS } from "../shared/image-usage.js";
 import { formatJobsReport } from "../shared/jobs.js";
 import { latestChatOf, latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { parseOneShotLinkSpec } from "../shared/one-shot-links.js";
@@ -352,6 +354,8 @@ const options = {
   "draft-id": { type: "string" },
   meter: { type: "string" },
   range: { type: "string" },
+  // usage: images, the image calls' view (docs/design/model-tools.md#metering).
+  view: { type: "string" },
   welcome: { type: "string" },
   request: { type: "string" },
   decision: { type: "string" },
@@ -637,14 +641,26 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { type: "meter", sessionId };
     case "usage": {
       const range = values.range ?? "today";
-      const by = values.by ?? "model";
+      const view = values.view;
+      if (view !== undefined && view !== "images" && view !== "tokens") {
+        throw new Error("--view must be tokens or images");
+      }
+      const images = view === "images";
+      const by = values.by ?? (images ? "user" : "model");
       if (!(USAGE_RANGES as readonly string[]).includes(range)) {
         throw new Error(`--range must be ${USAGE_RANGES.join(", ")}`);
       }
-      if (!(USAGE_BYS as readonly string[]).includes(by)) {
-        throw new Error(`--by must be ${USAGE_BYS.join(", ")}`);
+      const bys: readonly string[] = images ? IMAGE_USAGE_BYS : USAGE_BYS;
+      if (!bys.includes(by)) {
+        throw new Error(`--by must be ${bys.join(", ")}`);
       }
-      return { type: "usage", sessionId, range: range as UsageRange, by: by as UsageBy };
+      return {
+        type: "usage",
+        sessionId,
+        range: range as UsageRange,
+        by: by as UsageBy,
+        ...(images && { view: "images" as const }),
+      };
     }
     case "attach":
       // The identity claim is added once the bot is known (withIdentity).
@@ -2085,6 +2101,9 @@ async function main(): Promise<number> {
       target.bot.remote.sandbox === undefined;
     if (target.bot.remote !== undefined) {
       body = await asContents(connection, body, sameHost);
+      if (body.type === "extension-call") {
+        body = await extensionFilesAsContents(connection, body, sameHost);
+      }
     }
     let reply: Reply;
     try {
@@ -2113,7 +2132,12 @@ async function main(): Promise<number> {
         path: await fetchDownload(connection, body.sessionId, transfer, downloadDir, download.path),
       };
     }
-    if (
+    if (body.type === "hand-off" && values.dir !== undefined && reply.handOff !== undefined) {
+      // A model result's files (docs/design/model-tools.md#the-session-tool): fetched into the
+      // folder the call named, whichever host the switchboard is on.
+      await checkDownloadDir(values.dir);
+      reply.handOff = await fetchHandOffInto(connection, body.sessionId, reply.handOff, values.dir);
+    } else if (
       (target.bot.remote?.ssh !== undefined || target.bot.remote?.sandbox !== undefined) &&
       reply.handOff !== undefined
     ) {
@@ -2159,6 +2183,7 @@ async function main(): Promise<number> {
       ...(body.type === "commands" && { commands: Object.keys(body.commands) }),
       ...(body.type === "status" && configWarnings(target)),
       ...(reply.usage !== undefined && { usageText: formatUsage(reply.usage) }),
+      ...(reply.imageUsage !== undefined && { usageText: formatImageUsage(reply.imageUsage) }),
       ...(reply.jobs !== undefined && { jobsText: formatJobsReport(reply.jobs) }),
       // The facts as text, for the plugin to show as they are (it formats nothing itself).
       ...(reply.sessions !== undefined && { sessions: withFactsText(reply.sessions) }),
@@ -2234,6 +2259,47 @@ async function asContents(
     return { ...body, files };
   }
   return body;
+}
+
+/**
+ * An extension tool's file inputs (its `files`, as the switchboard lists the tool) for another
+ * user's switchboard: each path becomes `upload:<id>` once uploaded; on the switchboard's own
+ * host a file others may read by its mode bits goes as its path.
+ */
+async function extensionFilesAsContents(
+  connection: SwitchboardConnection,
+  body: Extract<RequestBody, { type: "extension-call" }>,
+  sameHost: boolean,
+): Promise<RequestBody> {
+  const input = body.input;
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    return body;
+  }
+  const listed = await connection.request({ type: "extensions", sessionId: body.sessionId });
+  const fields = listed.extensions?.tools.find((tool) => tool.name === body.tool)?.files ?? [];
+  if (fields.length === 0) {
+    return body;
+  }
+  const record = { ...(input as Record<string, unknown>) };
+  const send = async (value: unknown): Promise<unknown> => {
+    if (typeof value !== "string" || (sameHost && (await othersMayRead(value)))) {
+      return value;
+    }
+    return `upload:${await uploadFile(connection, body.sessionId, value)}`;
+  };
+  for (const field of fields) {
+    const value = record[field];
+    if (Array.isArray(value)) {
+      const sent: unknown[] = [];
+      for (const item of value) {
+        sent.push(await send(item));
+      }
+      record[field] = sent;
+    } else if (value !== undefined) {
+      record[field] = await send(value);
+    }
+  }
+  return { ...body, input: record };
 }
 
 /** The config's ignored unknown keys, for a status result (nothing when there are none). */

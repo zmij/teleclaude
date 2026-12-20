@@ -184,6 +184,8 @@ export class SwitchboardTelemetry {
   readonly #alerts: Counter;
   readonly #tokens: { input: Counter; output: Counter; cacheRead: Counter; cacheWrite: Counter };
   readonly #metered: Counter;
+  readonly #imageCalls: Counter;
+  readonly #imagesGenerated: Counter;
 
   constructor(options: SwitchboardTelemetryOptions = {}) {
     this.#now = options.now ?? Date.now;
@@ -359,6 +361,19 @@ export class SwitchboardTelemetry {
       name: "teleclaude.meters",
       description: "Requests that carried a meter, by route and whether they made a message",
       unit: "{request}",
+    });
+
+    // Model tools (docs/design/model-tools.md#metering): counts, never prompts or images.
+    this.#imageCalls = r.counter({
+      name: "teleclaude.images.calls",
+      description:
+        "Image model calls, by provider, model, caller kind and outcome (done, denied, refused, failed)",
+      unit: "{call}",
+    });
+    this.#imagesGenerated = r.counter({
+      name: "teleclaude.images.generated",
+      description: "Images the image model made, by provider, model and caller kind",
+      unit: "{image}",
     });
 
     // Permission relay.
@@ -638,6 +653,17 @@ export class SwitchboardTelemetry {
   permissionResolved(outcome: string, seconds: number): void {
     this.#permissionOutcomes.add(1, { outcome });
     this.#permissionDuration.record(seconds, { outcome });
+  }
+
+  imageCall(
+    call: { provider: string; model: string; caller: "session" | "app"; outcome: string },
+    images: number,
+  ): void {
+    const attributes = { provider: call.provider, model: call.model, caller: call.caller };
+    this.#imageCalls.add(1, { ...attributes, outcome: call.outcome });
+    if (images > 0) {
+      this.#imagesGenerated.add(images, attributes);
+    }
   }
 
   pinRecorded(source: "service" | "chat" | "bot"): void {

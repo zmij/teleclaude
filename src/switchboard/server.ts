@@ -1,7 +1,17 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants, readFileSync } from "node:fs";
-import { chmod, chown, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  chown,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile as readFileAsync,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { hostname, tmpdir, userInfo } from "node:os";
 import path from "node:path";
@@ -29,7 +39,9 @@ import type { CommandConfig, HandoffUnavailable, Secret } from "../shared/config
 import type { Formatted } from "../shared/format.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { cleanSessionName, MAX_IDENTITY_NAME } from "../shared/identity.js";
+import type { ImageUsageBy, ImageUsageReport } from "../shared/image-usage.js";
 import type { JobsReport } from "../shared/jobs.js";
+import { type ImageResultEvent, madeImages } from "../shared/model-results.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import type {
   OneShotLinkEvent,
@@ -280,6 +292,7 @@ import {
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import { type RefusalOutcome, sendRefusal } from "./refusal.js";
+import { writeResultFiles } from "./result-files.js";
 import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
 import { type ChannelLink, type HeadSide, peerLinks, RunnerChannel } from "./runner-channel.js";
 import {
@@ -391,6 +404,8 @@ export interface GrantCaller {
   attribution: WorkAttribution;
   role?: string;
   sandbox?: string;
+  /** What started its current work, as metering names it. */
+  trigger: UsageTrigger;
 }
 
 /** The attribution line a post starts with, in italics (docs/design/fan-out.md). */
@@ -634,6 +649,8 @@ export interface SwitchboardServerOptions {
   ) => void;
   /** The bot's token roll-up for `usage` requests. */
   usage?: (range: UsageRange, by: UsageBy) => UsageReport;
+  /** The image calls' roll-up (docs/design/model-tools.md#metering). */
+  imageUsage?: (range: UsageRange, by: ImageUsageBy) => ImageUsageReport;
   /**
    * The extensions' switchboard parts, for the channel to their runner parts
    * (docs/design/runner-extensions.md#the-switchboard-part-and-its-runner-parts),
@@ -7587,9 +7604,65 @@ export class SwitchboardServer {
         attribution: work?.attribution ?? { kind: "unknown" },
         ...(work?.role !== undefined && { role: work.role }),
         ...(sandbox !== undefined && { sandbox: sandbox.profile }),
+        trigger: this.#usageTriggers.of(sessionId),
       };
     }
     return undefined;
+  }
+
+  /**
+   * Delivers a model tool's result to the session that made the call, by its identity
+   * (docs/design/model-tools.md#the-session-tool): an attached one now, one that is away when it
+   * attaches again. With `files: "paths"` (the switchboard's own user's session) the images are
+   * written into `dir`; otherwise they go into a hand-off the session's side fetches into `dir`,
+   * since the switchboard never writes into another user's folders. A failure to write them
+   * turns the result into `failed`, with the reason.
+   */
+  async deliverImageResult(
+    to: { identity: string; files: "paths" | "contents" },
+    event: ImageResultEvent,
+    images: readonly { bytes: Uint8Array; name: string }[] = [],
+  ): Promise<ImageResultEvent> {
+    let delivered = event;
+    if (madeImages(event.outcome) && images.length > 0) {
+      try {
+        delivered =
+          to.files === "paths"
+            ? { ...event, files: await writeResultFiles(event.dir, images) }
+            : { ...event, handOff: await this.#handOffImages(images) };
+      } catch (error) {
+        const { revisedPrompt: _revised, ...rest } = event;
+        delivered = {
+          ...rest,
+          outcome: "failed",
+          reason: `the images were made, but could not be handed over: ${(error as Error).message}`,
+        };
+      }
+    }
+    const live = this.#attachedUnder(to.identity, "");
+    if (live !== undefined) {
+      this.#write(live.connection, { type: "event", event: delivered });
+    } else {
+      this.#hold(to.identity, { heldEvent: { ...delivered, held: true } });
+    }
+    return delivered;
+  }
+
+  /** The images of a result for another user's session, in a hand-off: its id. */
+  async #handOffImages(images: readonly { bytes: Uint8Array; name: string }[]): Promise<string> {
+    const folder = await mkdtemp(path.join(await this.#transfers.dir(), "images-"));
+    try {
+      const sources: HandOffSource[] = [];
+      for (const image of images) {
+        const name = path.basename(image.name);
+        const file = path.join(folder, name);
+        await writeFile(file, image.bytes, { flag: "wx", mode: 0o600 });
+        sources.push({ file, name });
+      }
+      return (await this.#handOffs.create(sources)).id;
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   }
 
   /**
@@ -8118,6 +8191,44 @@ export class SwitchboardServer {
   }
 
   /**
+   * A file a session gave an extension's tool (a tool's `files` input): `upload:<id>`, a file
+   * its ctl uploaded on this connection, or an absolute path. A path is read for the
+   * switchboard's own user's sessions, and for another OS user's on this host when that user
+   * could read it by its own mode bits (peer-paths.ts); never for a sandbox's or another host's,
+   * whose files travel as contents.
+   */
+  async #readSessionFile(
+    connection: ConnectionId,
+    principal: Principal,
+    ref: string,
+  ): Promise<{ bytes: Buffer; name: string }> {
+    if (ref.startsWith("upload:")) {
+      const { file, name } = this.#transfers.uploadedFile(connection, ref.slice("upload:".length));
+      return { bytes: await readFileAsync(file), name: path.basename(name) };
+    }
+    if (!path.isAbsolute(ref)) {
+      throw new Error(`${ref}: paths must be absolute`);
+    }
+    if (principal.kind === "shared" && principal.host === undefined) {
+      const why = await fileProblem(ref, {
+        uid: principal.uid,
+        user: principal.user,
+        groups: await this.#groupsOf(principal.user).catch(() => []),
+      });
+      if (why !== undefined) {
+        throw new Error(why);
+      }
+    } else if (principal.kind !== "local") {
+      throw new Error("files travel as contents for this session: its ctl uploads them");
+    }
+    const info = await stat(ref).catch(() => undefined);
+    if (info === undefined || !info.isFile()) {
+      throw new Error(`${ref} is not a readable file`);
+    }
+    return { bytes: await readFileAsync(ref), name: path.basename(ref) };
+  }
+
+  /**
    * Why another OS user's request may not name the files it names, or
    * undefined. On this host a path is taken when that user could read it by
    * its own mode bits (see peer-paths.ts); from another host never.
@@ -8619,6 +8730,10 @@ export class SwitchboardServer {
           ...(sandbox && { sandbox: true }),
           ...(this.settingsRights(sessionId) && { settings: true }),
           maySendTo: (chatId) => this.#options.canSendTo(chatId),
+          // The switchboard writes into the folders of its own user's sessions only; the
+          // others' files travel as contents (docs/design/multi-session.md#sessions-of-other-os-users).
+          files: principal.kind === "local" && !sandbox ? "paths" : "contents",
+          readFile: (ref) => this.#readSessionFile(connection, principal, ref),
         };
         const extensionAnswer =
           hosted === undefined
@@ -8630,6 +8745,15 @@ export class SwitchboardServer {
         return;
       }
       case "usage": {
+        if (request.view === "images") {
+          const images = this.#options.imageUsage?.(request.range, request.by as ImageUsageBy);
+          if (images === undefined) {
+            this.#respond(connection, id, "usage-failed", "this switchboard keeps no image usage");
+            return;
+          }
+          this.#write(connection, { type: "response", id, ok: true, imageUsage: images });
+          return;
+        }
         const report = this.#options.usage?.(request.range, request.by);
         if (report === undefined) {
           this.#respond(connection, id, "usage-failed", "this switchboard keeps no usage");

@@ -3,10 +3,13 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import {
+  type AppFilesResult,
   type AppInfo,
+  type AppMethodCall,
   type AppMethodHandler,
   type AppPageDefinition,
   type AppPushEvent,
+  type AppRequestAnswer,
   type AppRouteAnswer,
   type AppRouteTypeDefinition,
   type ButtonAnswer,
@@ -59,6 +62,7 @@ import {
   MAX_CHANNEL_TIMEOUT_MS,
   type RunnerPeer,
 } from "../shared/extension-channel.js";
+import { cleanFailure, type ImageResultEvent, madeImages } from "../shared/model-results.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { SourceItemEvent } from "../shared/watch.js";
 import { type CapCheck, checkCaps } from "./caps.js";
@@ -66,6 +70,7 @@ import { sameValue } from "./config-reload.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
 import { routeProblem } from "./http-routes.js";
+import type { ImageCall } from "./image-usage-store.js";
 import type { HeadSide } from "./runner-channel.js";
 import type { SessionMessageCursor, StoredSessionMessage } from "./session-message-store.js";
 import {
@@ -240,6 +245,24 @@ export interface HostApps {
    * target (their manifest's `follow`): pushed on each one's `app` channel.
    */
   follow?: (source: string, target: string, event: { type: string; data: unknown }) => void;
+  /** Requests answered later, as async model routes are (`sdk.apps.requests`). */
+  requests?: {
+    open: (call: AppMethodCall) => string;
+    answer: (id: string, answer: AppRequestAnswer) => void;
+  };
+  /** Model files for apps (`sdk.apps.files`). */
+  files?: {
+    write: (
+      appId: string,
+      images: readonly { bytes: Uint8Array; mime: string }[],
+      keepMs: number | undefined,
+    ) => Promise<AppFilesResult>;
+    read: (
+      appId: string,
+      resultId: string,
+      index: number,
+    ) => Promise<{ bytes: Uint8Array; mime: string } | undefined>;
+  };
 }
 
 export interface ExtensionHostDeps {
@@ -306,6 +329,19 @@ export interface ExtensionHostDeps {
    * when nothing decides it (`sdk.permissions.check`; none: refused).
    */
   permissions?: (extension: string, request: PermissionCheck) => Promise<PermissionVerdict>;
+  /** Whom a call would be attributed to now, in words (`sdk.permissions.whom`; none: unknown). */
+  whom?: (attribution: PermissionCheck["attribution"]) => string | undefined;
+  /**
+   * Delivers a model tool's result to the session that called it, writing or handing over its
+   * images (`sdk.sessions.imageResult`; none: refused).
+   */
+  imageResult?: (
+    to: { identity: string; files: "paths" | "contents" },
+    event: ImageResultEvent,
+    images: readonly { bytes: Uint8Array; name: string }[],
+  ) => Promise<void>;
+  /** Counts an image call in the bot's roll-up (`sdk.metering.images`; none: not counted). */
+  meterImages?: (call: ImageCall) => void;
   /** Hands a task to the triage helper and waits for its answer (none: always refused). */
   ask?: (extension: string, request: HelperAsk) => Promise<HelperAnswer>;
   /** Registers an extension's form with the switchboard's forms (none: refused). */
@@ -349,6 +385,8 @@ export interface HostedTool {
   extension: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** Its input properties that name files the session gives (ToolDefinition.files). */
+  files?: string[];
 }
 
 /** A Telegram command an extension added. */
@@ -737,6 +775,82 @@ export class ExtensionHost {
             loaded.appMethods.set(method, handler);
           },
         },
+        requests: {
+          open: (call) => {
+            const requests = deps.apps?.()?.requests;
+            if (requests === undefined) {
+              throw new Error("the bot has no Mini Apps");
+            }
+            return requests.open(call);
+          },
+          answer: (id, answer) => {
+            deps.apps?.()?.requests?.answer(id, answer);
+          },
+        },
+        files: {
+          write: async (appId, images, keepMs) => {
+            const files = deps.apps?.()?.files;
+            if (files === undefined) {
+              throw new Error("the bot has no Mini Apps");
+            }
+            return files.write(appId, images, keepMs);
+          },
+          read: async (appId, resultId, index) =>
+            deps.apps?.()?.files?.read(appId, resultId, index),
+        },
+      },
+      sessions: {
+        imageResult: async (to, result) => {
+          if (deps.imageResult === undefined) {
+            throw new Error("this switchboard delivers no model results");
+          }
+          const call = result.verdict?.call;
+          await deps.imageResult(
+            { identity: to.identity, files: to.files ?? "contents" },
+            {
+              type: "image-result",
+              job: result.job,
+              outcome: result.outcome,
+              ...(result.reason !== undefined && { reason: result.reason }),
+              ...(result.providerMessage !== undefined && {
+                providerMessage: result.providerMessage,
+              }),
+              ...(result.verdict !== undefined && { for: result.verdict.for }),
+              dir: result.dir,
+              ...(result.revisedPrompt !== undefined && { revisedPrompt: result.revisedPrompt }),
+              ...(result.failures !== undefined &&
+                result.failures.length > 0 && { failures: result.failures.map(cleanFailure) }),
+              ...(call !== undefined && {
+                attribution: call.attribution,
+                trigger: call.trigger,
+                ...(call.role !== undefined && { asRole: call.role }),
+              }),
+              at: Date.now(),
+            },
+            madeImages(result.outcome) ? (result.images ?? []) : [],
+          );
+        },
+      },
+      metering: {
+        images: (call) => {
+          try {
+            deps.meterImages?.({
+              provider: call.provider,
+              model: call.model,
+              caller: call.caller,
+              trigger: call.verdict?.call?.trigger ?? { kind: "unknown" },
+              ...(call.size !== undefined && { size: call.size }),
+              outcome: call.outcome,
+              edit: call.edit,
+              images: call.images,
+              ...(call.spent !== undefined && { spent: call.spent }),
+            });
+          } catch (error) {
+            log.warn("metering-failed", "an image call was not counted", {
+              error: (error as Error).message,
+            });
+          }
+        },
       },
       forms: {
         register: (definition) => {
@@ -874,6 +988,7 @@ export class ExtensionHost {
           }
           return deps.permissions(name, checkPermissionRequest(request));
         },
+        whom: (attribution) => deps.whom?.(attribution),
       },
       helpers: {
         ask: async (request) => {
@@ -1446,6 +1561,7 @@ export class ExtensionHost {
         extension: loaded.name,
         description: tool.description,
         inputSchema: tool.inputSchema ?? { type: "object" },
+        ...(tool.files !== undefined && tool.files.length > 0 && { files: [...tool.files] }),
       })),
     );
   }

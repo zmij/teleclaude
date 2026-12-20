@@ -37,6 +37,7 @@ import {
 import type { SenderAccess } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import { AppEvents, type EventAudience } from "./app-events.js";
+import type { AppFiles } from "./app-files.js";
 import { AppRequests, answerResponse } from "./app-requests.js";
 import { runStorage, type StorageAnswer, type StorageRequest } from "./app-storage.js";
 import type { AppFile, AppRecord, AppSession, AppStore } from "./app-store.js";
@@ -163,6 +164,8 @@ export interface AppsDeps {
   tokenKey?: Buffer;
   /** The route types extensions registered (docs/design/extensions.md#app-route-types). */
   extensionRoutes?: ExtensionRoutes;
+  /** Model tools' results kept for the apps (docs/design/model-tools.md#results-for-apps-files-and-retention). */
+  files?: AppFiles;
   events: Logger;
   now?: () => number;
   /** The home directory, which is never an app folder (tests set it). */
@@ -252,6 +255,11 @@ export class AppsService {
   /** The route types the bot's extensions registered, and where their requests go. */
   get extensionRoutes(): ExtensionRoutes | undefined {
     return this.#deps.extensionRoutes;
+  }
+
+  /** Model tools' results kept for the apps, when the bot keeps them. */
+  get files(): AppFiles | undefined {
+    return this.#deps.files;
   }
 
   #routeTypes(): { routeTypes?: ReadonlyMap<string, ExtensionRouteType> } {
@@ -1112,6 +1120,7 @@ export class AppsService {
   async sweep(): Promise<void> {
     const now = this.#now();
     this.#deps.store.prune(now, SESSION_IDLE_MS, SESSION_MAX_MS);
+    await this.#sweepFiles();
     const unusedAfter = this.#unusedAfter();
     for (const app of [...this.#apps.values()]) {
       if (app.discardedAt !== undefined) {
@@ -1142,6 +1151,29 @@ export class AppsService {
             "someone opens it or the session publishes it again.",
         );
       }
+    }
+  }
+
+  /**
+   * Model results whose keep ran out go, and those of apps the bot no longer knows (a discarded
+   * app forgotten): checked again on the next sweep after the apps themselves.
+   */
+  async #sweepFiles(): Promise<void> {
+    const files = this.#deps.files;
+    if (files === undefined) {
+      return;
+    }
+    try {
+      const removed = await files.sweep((appId) => this.#apps.has(appId));
+      if (removed > 0) {
+        this.#deps.events.info("apps.files_swept", "model results past their keep were deleted", {
+          count: removed,
+        });
+      }
+    } catch (error) {
+      this.#deps.events.warn("apps.files_sweep_failed", "sweeping the apps' model results failed", {
+        error: (error as Error).message,
+      });
     }
   }
 

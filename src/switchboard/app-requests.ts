@@ -19,7 +19,8 @@ import {
  */
 
 export interface AppAnswer {
-  status: AnswerStatus;
+  /** A model's statuses; the switchboard's own requests (openOwn) may also end in 500 or 503. */
+  status: AnswerStatus | 500 | 503;
   body?: unknown;
 }
 
@@ -33,6 +34,8 @@ interface Pending {
   answer?: AppAnswer;
   /** A sync request's waiting response. */
   resolve?: (answer: AppAnswer | undefined) => void;
+  /** Opened by the switchboard for itself (openOwn): no session answers it, no route's limits count it. */
+  own?: true;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -55,6 +58,7 @@ const ANSWER_CODES: Record<number, string> = {
   403: "forbidden",
   404: "not_found",
   422: "unprocessable",
+  503: "unavailable",
 };
 
 /**
@@ -114,7 +118,8 @@ export class AppRequests {
     timeoutMs: number,
   ): OpenResult {
     this.#prune();
-    if (this.#pending.size >= MAX_PENDING) {
+    const routed = [...this.#pending.values()].filter((entry) => entry.own !== true);
+    if (routed.length >= MAX_PENDING) {
       return {
         ok: false,
         status: 429,
@@ -123,7 +128,7 @@ export class AppRequests {
       };
     }
     let forApp = 0;
-    for (const entry of this.#pending.values()) {
+    for (const entry of routed) {
       if (entry.app === event.app.id && entry.answer === undefined) {
         forApp += 1;
       }
@@ -172,6 +177,27 @@ export class AppRequests {
     return { ok: true, id, answer };
   }
 
+  /**
+   * Opens a request the switchboard answers itself (an extension's model call,
+   * docs/design/model-tools.md#the-app-method): async, handed to no session, and
+   * waiting for its answer as long as that takes; once answered, the answer is
+   * kept for collection for ASYNC_ANSWER_TTL_MS, as an async route's is.
+   */
+  openOwn(app: string, userId: number): string {
+    const now = this.#deps.now();
+    const id = `r${randomBytes(12).toString("base64url")}`;
+    this.#pending.set(id, {
+      id,
+      app,
+      userId,
+      mode: "async",
+      deadline: Number.POSITIVE_INFINITY,
+      opened: now,
+      own: true,
+    });
+    return id;
+  }
+
   /** Records an answer; throws with why it can't be (unknown, too late, answered). */
   answer(id: string, answer: AppAnswer, by?: ModelRouteType): string {
     this.#prune();
@@ -185,6 +211,12 @@ export class AppRequests {
       throw new Error(`request ${id} was already answered`);
     }
     entry.answer = answer;
+    if (entry.own === true) {
+      // Kept for collection from now on, as an async route's answer is.
+      entry.deadline = this.#deps.now() + ASYNC_ANSWER_TTL_MS;
+      this.#deps.asyncAnswered?.({ id, app: entry.app, userId: entry.userId, answer });
+      return `answered request ${id} (${answer.status})`;
+    }
     this.#deps.answered?.({
       app: entry.app,
       by: by ?? "unknown",

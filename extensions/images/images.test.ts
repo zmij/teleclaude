@@ -101,7 +101,7 @@ describe("the images extension", () => {
     );
     await extensions.start();
     expect(made).toEqual([{ model: "gpt-image-2.5", maxCount: 3 }]);
-    expect(extensions.tools()).toEqual([]);
+    expect(extensions.tools().map((tool) => tool.name)).toEqual(["images_generate"]);
     await vi.waitFor(() => expect(handle.health).toBeDefined());
     expect(extensions.describe()).toEqual([
       "extension images: on, failing: provider codex, gpt-image-2.5: the Codex CLI isn't installed (fix: install the Codex CLI, then codex login)",

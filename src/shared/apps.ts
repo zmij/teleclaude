@@ -161,6 +161,11 @@ export interface AppSpec {
    * target, or only those listed.
    */
   follow?: Record<string, AppFollow>;
+  /**
+   * It uses image generation (`"images": true`, docs/design/model-tools.md#the-app-method):
+   * only then may its pages call `app.images`.
+   */
+  images?: true;
 }
 
 /** What an app follows of one event source: its targets (every one when absent). */
@@ -617,6 +622,7 @@ const MANIFEST_KEYS = [
   "storage-bytes",
   "routes",
   "follow",
+  "images",
 ];
 
 /** What a publish (or a permanent app's config) sets over the manifest. */
@@ -746,6 +752,10 @@ export function parseAppSpec(
   }
   const routes = parseRoutes(map.routes, storage, errors, options.routeTypes);
   const follow = parseFollow(map.follow, errors);
+  if (map.images !== undefined && typeof map.images !== "boolean") {
+    errors.push("images must be true or false");
+  }
+  const images = map.images === true;
   if (access === "public" && follow !== undefined) {
     errors.push("a public app can't follow event sources: visitors are unidentified");
   }
@@ -780,6 +790,7 @@ export function parseAppSpec(
     storage,
     ...(storageBytes !== undefined && { storageBytes }),
     ...(follow !== undefined && { follow }),
+    ...(images && { images: true as const }),
   };
 }
 

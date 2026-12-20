@@ -4,17 +4,21 @@ import {
   type ExtensionDefinition,
   type ExtensionStatus,
 } from "../../src/extension-sdk/index.js";
+import { registerAppMethod } from "./app-method.js";
 import { CODEX_PROVIDER, type CodexImageDeps, CodexImageProvider } from "./codex.js";
 import { type ImagesConfig, parseImagesSection } from "./config.js";
+import { ImageJobs } from "./jobs.js";
 import type { ImageProvider, ProviderHealth } from "./provider.js";
+import { registerSessionTool } from "./session-tool.js";
 
 /**
  * The images extension (docs/images.md, docs/design/model-tools.md): image generation by a
  * configured provider, with no agent in between. Opt-in: a bot without `extensions.images` loads
  * none of it, so it has no image tools.
  *
- * This step has the provider abstraction, the Codex adapter and the config; the session tool,
- * the app method and the metering come in later steps (#500).
+ * It registers the session tool `images_generate` (session-tool.ts) and the app method's page
+ * `<mount>_tc/images/generate` (app-method.ts); each call goes through the per-user grants, the
+ * cap hook, the provider and the metering (jobs.ts).
  */
 
 /** What a provider's adapter is made with, from the config. */
@@ -40,6 +44,8 @@ export interface ImagesExtensionHandle {
   config?: ImagesConfig;
   /** The provider's health as last checked. */
   health?: ProviderHealth;
+  /** The jobs in flight. */
+  jobs?: ImageJobs;
 }
 
 /** The system as the Codex adapter sees it: this OS user's `codex app-server`, HTTPS. */
@@ -61,6 +67,7 @@ export function imagesExtension(
   handle: ImagesExtensionHandle = {},
 ): ExtensionDefinition<ImagesConfig> {
   const providers = options.providers ?? DEFAULT_PROVIDERS;
+  let jobs: ImageJobs | undefined;
   return defineExtension<ImagesConfig>({
     name: "images",
     description: "Image generation by a configured model, for sessions and Mini Apps.",
@@ -112,6 +119,10 @@ export function imagesExtension(
       };
       use(sdk.config);
       check();
+      jobs = new ImageJobs({ sdk, provider: () => handle.provider });
+      handle.jobs = jobs;
+      registerSessionTool(sdk, jobs);
+      registerAppMethod(sdk, jobs);
       sdk.onConfigChanged((next) => {
         use(next);
         check();
@@ -122,6 +133,10 @@ export function imagesExtension(
         check();
         return statusOf(handle);
       });
+    },
+    // Jobs live in memory: a stopping switchboard tells their callers they failed.
+    deactivate: async () => {
+      await jobs?.stop();
     },
   });
 }

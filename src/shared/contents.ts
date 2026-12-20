@@ -198,6 +198,20 @@ export async function fetchHandOff(
   const dir = path.join(inbox, handOff.id);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await ignoreInGit(inbox);
+  return fetchHandOffInto(connection, sessionId, handOff, dir);
+}
+
+/**
+ * Fetches a hand-off's files into a folder that exists (a model result's `dir`,
+ * docs/design/model-tools.md#the-session-tool), under the names the switchboard gave them;
+ * never over a file that is there. Returns the files with their paths here.
+ */
+export async function fetchHandOffInto(
+  connection: RequestSender,
+  sessionId: string,
+  handOff: HandOffInfo,
+  dir: string,
+): Promise<HandOffInfo> {
   const files: HandOffFile[] = [];
   for (const [index, file] of handOff.files.entries()) {
     // The switchboard made the name safe; it is checked again: it names a file here.

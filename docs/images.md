@@ -5,16 +5,17 @@ an agent turn in between. That is the **images** extension, the first of the
 [model tools](design/model-tools.md) ([#500](https://github.com/zmij/teleclaude/issues/500)).
 It is opt-in: a bot without `extensions.images` loads none of it, and has no image tools.
 
-It is being built in steps. What is there now:
+What it gives:
 
-- the config section and its checks;
-- the providers: one interface, and the first adapter, Codex's image endpoints with the Codex
-  CLI's sign-in;
+- sessions the tool `images_generate`, whose result comes later as an `image-result` event
+  ([For sessions](#for-sessions));
+- Mini Apps the client library's `app.images.generate(...)` ([For Mini Apps](#for-mini-apps));
+- every call put to the owner for the person it is for, unless a grant covers them
+  ([Permission](#permission));
+- the counts in `/usage` and the `usage` tool, and in OpenTelemetry ([Metering](#metering));
+- one provider so far: Codex's image endpoints, with the Codex CLI's sign-in
+  ([The Codex provider](#the-codex-provider));
 - the provider's health in `/teleclaude status` and `/teleclaude doctor`.
-
-Still to come, by the design: the session tool `image_generate` and its `image-result` event, the
-Mini Apps' `app.images` method, the owner's permission prompt and per-person grants (`/grants`),
-and the metering (`/usage` and the `usage` tool).
 
 ## Turning it on
 
@@ -84,10 +85,56 @@ What the endpoint does with a request, as checked (2026-12-20, `gpt-image-2`, co
   `invalid` rather than answered with a size it didn't ask for. The provider lists `auto` as its
   only size.
 - It keeps the quality (`low` came back as `low`) and the format (`png`, the only one tried), and
-  reports the tokens the call spent (input and output, text and image), which the metering will count.
+  reports the tokens the call spent (input and output, text and image), which the metering counts.
 - A picture took about 13 seconds; an edit with one input picture about 14.
 
 Edits send the input pictures inline (as data URLs), as Codex's edit request does.
+
+## For sessions
+
+`images_generate` takes a `prompt`, optional `inputs` (absolute paths of images to edit or draw
+from), a `size`, a `count` and `dir`, an existing folder for the files. It returns at once with a
+job id and whom the call is for; the session goes on with its turn. The result comes later as an
+`image-result` event to the session that asked, held while it is away, with one of these outcomes:
+
+- `done`: the files are in `dir`, named `<job>-<n>.<ext>`; they are the session's to send and
+  delete;
+- `partial`: some of the pictures were made (their files in `dir`), and `failures` says, for each
+  of the others, its kind and message, and the fix or when a limit lifts;
+- `denied`: the owner, a stored denial or a cap said no;
+- `timed-out`: the owner didn't answer the prompt in `permission-timeout`: a soft deny, the session
+  may ask again;
+- `failed` or `unavailable`: no picture was made; the reason says why and what fixes it.
+
+A session of the switchboard's own OS user gets the files written into `dir` by the switchboard.
+Another OS user's session, a sandbox's or one on another host gets them as contents, the way
+`download` gives them: its side fetches them into `dir`, and the switchboard never writes into its
+folders. Its input images are read the same way: a path its user may read, or uploaded by its side.
+
+## For Mini Apps
+
+An app whose manifest says `"images": true` may call `app.images.generate(...)` in the client
+library, as the person who opened it; see [Mini Apps: images](apps.md#images). The result's files
+are kept for the app and served under its own access rules, for the `keep` the call gives (7 days
+by default), never past `max-keep` when the config sets one.
+
+## Permission
+
+Every call goes through the owner's per-person grants (capability `images.generate`): a call for
+someone the owner already allowed runs at once; otherwise the owner is asked in Telegram with the
+prompt shown as the person's data, and Allow once, Allow always, Deny and Deny always. A prompt
+unanswered in `permission-timeout` (default 5 minutes) is a soft deny. The grants are managed with
+`/grants` and `grants:` in the config. The model's call itself has no time limit.
+
+## Metering
+
+Every call is counted per bot by day, provider, model, caller (a session by name, or an app by
+id), the person and trigger behind it, the chat and the size asked: the calls, the images made,
+edits, denials, refusals and failures, and what the provider reported spending. `/usage images`
+(with a range and a grouping: `user`, `session`, `model`, `day`; `/usage 7d images model`) and the
+`usage` tool's `view: images` read it. OpenTelemetry has `teleclaude.images.calls` and
+`teleclaude.images.generated` ([Observability](observability.md)). No prompt and no picture is
+kept or logged.
 
 ## When a call fails
 

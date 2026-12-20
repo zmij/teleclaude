@@ -84,7 +84,7 @@ export const CHAT_COLUMNS: readonly { table: string; column: string; keyed?: tru
 ];
 
 /**
- * Chat columns left as they are: `usage_daily` is the record of where tokens
+ * Chat columns left as they are: `usage_daily` (and `image_usage_daily`) is the record of where tokens
  * went on past days (merging its rows into the new chat's would add up
  * counts under a key that did not exist then). Secretary mode's business
  * chats are private chats of the owner's account, never groups: no group
@@ -92,6 +92,7 @@ export const CHAT_COLUMNS: readonly { table: string; column: string; keyed?: tru
  */
 export const UNMOVED_CHAT_COLUMNS: readonly { table: string; column: string }[] = [
   { table: "usage_daily", column: "chat_id" },
+  { table: "image_usage_daily", column: "chat_id" },
   { table: "business_connections", column: "user_chat_id" },
   { table: "business_messages", column: "chat_id" },
   { table: "business_message_edits", column: "chat_id" },
