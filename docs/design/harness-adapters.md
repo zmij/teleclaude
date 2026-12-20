@@ -207,7 +207,7 @@ the server needs and where it comes from:
   have a switchboard of their own.
 - **The mod uses the tools, no longer defines them:** each tool moves from `$.tool.register` to the
   server, in batches, starting with the ones that need no mod state (`history`, `info`, `contacts`,
-  `topics`, `polls`, ...), then `send`, `reply`, `react` once the latest chat is kept. A tool is never defined in both places at once. Tools tied to what only the mod does
+  `topics`, `polls`, ...), then `send`, `reply`, `react` once the latest chat is kept. A tool is never defined in both places at once. A message the mod meters (what the session spent since its last message, reported with it) carries the meter through the call (`teleclaude mcp call --meter=…`), and the call's answer says how that request went, so the mod keeps a meter the switchboard never saw. Tools tied to what only the mod does
   (delegation's helper agents, drafts, metering) stay in the mod until the runner does that work
   for headless sessions.
 - **Telegram input stays data:** what a tool returns from Telegram (history, votes, transcripts) is

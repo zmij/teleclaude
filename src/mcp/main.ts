@@ -7,12 +7,17 @@ import { createInterface } from "node:readline";
 import { latestChatPath, readLatestChat } from "../shared/latest-chat.js";
 import { McpServer, type McpTool } from "./server.js";
 import { type CtlRunner, type McpSession, sessionOf } from "./session.js";
-import { tools } from "./tools.js";
+import { type ToolContext, tools } from "./tools.js";
 
 /** The tools, for the session and how it asks the switchboard. */
-export function mcpTools(session: McpSession, ctl: CtlRunner, runtime?: string): McpTool[] {
+export function mcpTools(
+  session: McpSession,
+  ctl: CtlRunner,
+  runtime?: string,
+  meter?: Pick<ToolContext, "meter" | "onMetered">,
+): McpTool[] {
   const file = latestChatPath(session.id, runtime);
-  return tools({ ctl, latest: () => readLatestChat(file) });
+  return tools({ ctl, latest: () => readLatestChat(file), ...meter });
 }
 
 export interface McpCommandDeps {
@@ -74,15 +79,25 @@ export interface McpCallDeps {
 /**
  * `teleclaude mcp call <tool>`: one call for a session, as the plugin's mod passes its calls
  * on in Claude Code (one call per process). Prints `{"ok":true,"text":...,"isError"?:true}`, or
- * `{"ok":false,"message":...}` when there is no such call to make.
+ * `{"ok":false,"message":...}` when there is no such call to make. With the session's meter
+ * (`meter`), a request that makes a message carries it, and the line says how that request went
+ * (`metered`: its bot, and its error when it failed), so the mod keeps a meter that was lost.
  */
 export async function mcpCall(
-  call: { tool: string; session: McpSession },
+  call: { tool: string; session: McpSession; meter?: string },
   deps: McpCallDeps,
 ): Promise<number> {
-  const tool = mcpTools(call.session, deps.ctl(call.session)).find(
-    (entry) => entry.name === call.tool,
-  );
+  let metered: { bot?: string; error?: string } | undefined;
+  const tool = mcpTools(call.session, deps.ctl(call.session), undefined, {
+    ...(call.meter !== undefined && { meter: call.meter }),
+    onMetered: (reply, bot) => {
+      const replyBot = typeof reply.bot === "string" ? reply.bot : bot;
+      metered = {
+        ...(replyBot !== undefined && { bot: replyBot }),
+        ...(!reply.ok && { error: reply.error ?? "failed" }),
+      };
+    },
+  }).find((entry) => entry.name === call.tool);
   if (tool === undefined) {
     deps.write(JSON.stringify({ ok: false, message: `no tool ${call.tool}` }));
     return 1;
@@ -110,6 +125,7 @@ export async function mcpCall(
       ok: true,
       text: result.text,
       ...(result.isError === true && { isError: true }),
+      ...(metered !== undefined && { metered }),
     }),
   );
   return 0;

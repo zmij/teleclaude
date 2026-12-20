@@ -44,13 +44,14 @@ import {
   senderLabel,
 } from "./format.js";
 import { botLabel } from "./labels.js";
+import { type SendContext, sendTool } from "./send.js";
 import type { McpTool, ToolResult } from "./server.js";
 import type { CtlReply, CtlRunner } from "./session.js";
 
 /** What the tools need: `ctl` as the session, and where its replies go by default. */
 export { botLabel };
 
-export interface ToolContext {
+export interface ToolContext extends SendContext {
   ctl: CtlRunner;
   /** The session's latest chat, as whoever hands it its messages keeps it. */
   latest(): Promise<LatestChat | undefined>;
@@ -2512,6 +2513,7 @@ function requestUserTool(context: ToolContext): McpTool {
 /** The tools the server has so far. */
 export function tools(context: ToolContext): McpTool[] {
   return [
+    sendTool(context),
     contactsTool(context),
     topicsTool(context),
     infoTool(context),

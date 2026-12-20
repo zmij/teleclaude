@@ -1477,7 +1477,6 @@ const COMMAND_REFRESH_DELAY_MS = 3000;
 // registered again on the first turn (module state: a reload starts it over).
 let startupHome: string | undefined;
 let commandRefreshed = false;
-const TOOL = "send";
 const EDIT_TOOL = "edit";
 const EDIT_TOOL_NAME = "mcp__teleclaude__edit";
 const UNSEND_TOOL_NAME = "mcp__teleclaude__unsend";
@@ -2165,80 +2164,6 @@ export const register: Register = (on, options) => {
     }
 
     try {
-      await $.tool.register({
-        name: TOOL,
-        description:
-          "Send a text message to Telegram through a teleclaude bot this session is connected to " +
-          "(/teleclaude connect). Without chat_id it replies to the chat (and thread) of the latest " +
-          "Telegram message, through the bot it came from; without any message yet, to the owner of " +
-          "the default bot. Use it to answer messages that arrived from Telegram.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            text: { type: "string", description: "The message text (plain text)." },
-            bot: {
-              type: "string",
-              description: "Bot to send through; defaults to the latest one.",
-            },
-            chat_id: {
-              type: "integer",
-              description: "Telegram chat to send to; defaults to the latest one.",
-            },
-            thread_id: {
-              type: "integer",
-              description: "Thread or forum topic in that chat, if any.",
-            },
-            fan_out: {
-              type: "string",
-              description:
-                "Answers the owner's @all (or a role's work every holder got): the fan_out " +
-                "attribute of the message. Without chat_id it goes to the chat and topic it came " +
-                "from, as a reply to it. When the role collects its answers (the message says " +
-                "so), the answer is kept and posted with the others' as one reply, and an empty " +
-                "text is a pass.",
-            },
-            notify_reactions: {
-              type: "boolean",
-              description:
-                "Tell you when people react to this message (e.g. to approve with 👍); default no.",
-            },
-            to_user_id: {
-              type: "integer",
-              description:
-                "In a group: send ephemerally, so only this user (and the bot) sees it. Answers to an " +
-                "ephemeral message go back ephemerally by default.",
-            },
-            public: {
-              type: "boolean",
-              description: "Answer an ephemeral message in the open chat instead of ephemerally.",
-            },
-            buttons: BUTTONS_SCHEMA,
-            once: ONCE_SCHEMA,
-            who: WHO_SCHEMA,
-            format: FORMAT_SCHEMA,
-            link_preview: LINK_PREVIEW_SCHEMA,
-            pin: {
-              type: "boolean",
-              description: "Pin the message in the chat (in groups the bot needs the pin right).",
-            },
-            reply_to: REPLY_TO_SCHEMA,
-            quote: {
-              type: "string",
-              description:
-                "Quote this part of the replied message (its exact text, up to 1024 characters); " +
-                "with reply_to. If Telegram refuses it, the reply goes without the quote.",
-            },
-            silent: {
-              type: "boolean",
-              description:
-                "Send without a notification sound (still delivered and shown): for progress " +
-                "pings and other updates nobody needs to hear.",
-            },
-          },
-          required: ["text"],
-        },
-        isDeferred: false,
-      });
       await $.tool.register({
         name: EDIT_TOOL,
         description:
@@ -4552,106 +4477,6 @@ export const register: Register = (on, options) => {
     const text = await runDoctor($, bot);
     return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: doctor failed" }));
-
-  on("tool.run", { tool: TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as {
-      text?: unknown;
-      bot?: unknown;
-      chat_id?: unknown;
-      thread_id?: unknown;
-      fan_out?: unknown;
-      notify_reactions?: unknown;
-      to_user_id?: unknown;
-      public?: unknown;
-      buttons?: unknown;
-      once?: unknown;
-      who?: unknown;
-      format?: unknown;
-      link_preview?: unknown;
-      pin?: unknown;
-      silent?: unknown;
-      reply_to?: unknown;
-      quote?: unknown;
-    };
-    const text = typeof input.text === "string" ? input.text : "";
-    const fanOut =
-      typeof input.fan_out === "string" && input.fan_out !== "" ? input.fan_out : undefined;
-    // An empty answer to a fan-out is a pass, while its role collects the answers.
-    if (text.trim() === "" && fanOut === undefined) {
-      return { deny: "text must not be empty" };
-    }
-    if (fanOut !== undefined && !/^fo-[0-9a-f]{12}$/.test(fanOut)) {
-      return { deny: "fan_out must be the fan_out attribute of the @all message (fo-...)" };
-    }
-    const reply = replyArgs(input.reply_to, input.quote);
-    if ("deny" in reply) {
-      return reply;
-    }
-    if (fanOut !== undefined && reply.explicit) {
-      return { deny: "reply_to does not go with fan_out: an answer to the @all replies to it" };
-    }
-    const args = ["send", ...formatArgs(input.format, input.link_preview), ...reply.args];
-    if (fanOut !== undefined) {
-      args.push(`--fan-out=${fanOut}`);
-    }
-    if (input.pin === true) {
-      args.push("--pin");
-    }
-    if (input.silent === true) {
-      args.push("--silent");
-    }
-    if (input.notify_reactions === true) {
-      args.push("--notify-reactions");
-    }
-    if (input.buttons !== undefined) {
-      args.push(`--buttons=${JSON.stringify(input.buttons)}`);
-      if (input.once === true) {
-        args.push("--once");
-      }
-      if (typeof input.who === "string") {
-        args.push(`--who=${input.who}`);
-      }
-    }
-    let bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
-    let toLatest = false;
-    if (typeof input.chat_id === "number") {
-      args.push(`--chat=${input.chat_id}`);
-      if (typeof input.thread_id === "number") {
-        args.push(`--thread=${input.thread_id}`);
-      }
-      toLatest = isLatestChat(bot, input.chat_id, input.thread_id);
-    } else if (fanOut !== undefined) {
-      // The switchboard sends it where the @all came from.
-      if (bot === undefined && lastChat !== undefined) {
-        bot = lastChat.bot;
-      }
-    } else if (lastChat !== undefined && (bot === undefined || bot === lastChat.bot)) {
-      bot = lastChat.bot;
-      toLatest = true;
-      args.push(`--chat=${lastChat.chatId}`);
-      if (lastChat.threadId !== undefined) {
-        args.push(`--thread=${lastChat.threadId}`);
-      }
-    }
-    // A reply to a message is a public answer: not ephemeral by default.
-    args.push(
-      ...ephemeralArgs(input.to_user_id, input.public === true || reply.explicit, toLatest),
-    );
-    bot ??= lastChat?.bot ?? (await defaultBot($));
-    const result = await meteredCtl($, meterPool(e.agentId), args, bot, text);
-    return result.ok
-      ? {
-          result:
-            `Sent to Telegram via ${result.bot}${sentLabel(result.sent)}` +
-            (input.notify_reactions === true && (result.sent?.messageIds.length ?? 0) > 0
-              ? "; you will hear about reactions to it."
-              : ".") +
-            (input.buttons !== undefined
-              ? " Presses of its buttons by people with access come to you as messages."
-              : ""),
-        }
-      : { deny: failure(result) };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending failed" }));
 
   on("tool.run", { tool: EDIT_TOOL_NAME }, async ($, e) => {
     if (botOfAgent(e.agentId) !== undefined) {
@@ -9657,18 +9482,6 @@ function replyArgs(
   return { args, explicit };
 }
 
-/** The ctl options for a format and link preview from a tool input (checked again by ctl). */
-function formatArgs(format: unknown, linkPreview: unknown): string[] {
-  const args: string[] = [];
-  if (typeof format === "string" && format !== "plain") {
-    args.push(`--format=${format}`);
-  }
-  if (linkPreview !== undefined) {
-    args.push(`--link-preview=${JSON.stringify(linkPreview)}`);
-  }
-  return args;
-}
-
 /** Runs an apps action for the main session (helpers never publish or send links). */
 async function appsTool(
   $: EngineInterface,
@@ -11244,6 +11057,7 @@ function isOurAgentType(type: string): boolean {
  * Whether each is deferred, as before.
  */
 const SERVER_TOOLS = [
+  "send",
   "contacts",
   "topics",
   "info",
@@ -11277,6 +11091,7 @@ const SERVER_TOOLS = [
 type ServerTool = (typeof SERVER_TOOLS)[number];
 /** Whether each is deferred, as it was (undefined: not said, as `jobs` never said). */
 const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
+  send: false,
   contacts: false,
   topics: false,
   info: false,
@@ -11321,6 +11136,7 @@ const SERVER_TOOLS_AGENTS: Record<
   | "default-bot"
   | "none"
 > = {
+  send: "none",
   contacts: { own: { widget: false, chat: false, thread: false } },
   topics: { own: { widget: true, chat: true, thread: false } },
   info: "none",
@@ -11354,6 +11170,8 @@ const SERVER_TOOLS_AGENTS: Record<
   timer: { own: { widget: true, chat: true, thread: true } },
   request_user: { own: { widget: true, chat: true, thread: true } },
 };
+/** The server tools that make a message: their calls carry the caller's meter (meteredCtl). */
+const SERVER_TOOLS_METERED: ReadonlySet<ServerTool> = new Set(["send"]);
 /** The properties of each server tool's input: what a call passes on. */
 const serverToolProperties = new Map<string, readonly string[]>();
 
@@ -11441,19 +11259,40 @@ async function serverCall(
       }
     }
   }
+  // A message carries what the caller's loop spent since its last one (meteredCtl).
+  const pool = SERVER_TOOLS_METERED.has(name) ? meterPool(agentId) : undefined;
+  const meter = pool?.drain();
   const argv = serverArgv(
     "call",
     name,
     `--session=${sessionId}`,
     `--project=${projectDir}`,
     ...(sessionName !== "" ? [`--name=${sessionName}`] : []),
+    ...meterArgs(meter),
   );
-  let reply: { ok?: boolean; text?: string; isError?: boolean; message?: string };
+  let reply: {
+    ok?: boolean;
+    text?: string;
+    isError?: boolean;
+    message?: string;
+    metered?: { bot?: string; error?: string };
+  };
   try {
     const run = await $.process.run(argv, { stdin: JSON.stringify(input) });
     reply = JSON.parse(String(run.stdout).trim().split("\n").pop() ?? "{}");
   } catch (error) {
+    pool?.restore(meter);
     return { deny: `teleclaude: ${spawnError(error)}` };
+  }
+  if (pool !== undefined) {
+    const metered = reply.metered;
+    // No request carried it, or the switchboard never saw it: the next message carries it.
+    if (metered === undefined || METER_LOST.has(metered.error ?? "")) {
+      pool.restore(meter);
+    }
+    if (pool === mainMeter && metered !== undefined) {
+      turnSentBot = metered.bot ?? turnSentBot;
+    }
   }
   if (reply.ok !== true || typeof reply.text !== "string") {
     return { deny: `teleclaude: ${reply.message ?? `${name} failed`}` };
