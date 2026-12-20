@@ -3316,6 +3316,7 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
           replies.push([chatId, text]);
           return 7;
         },
+        set: () => ({ action: "set", chat: "1", route: false, reply: false, source: "config" }),
       },
     });
     const a = await session("a");
@@ -3371,6 +3372,7 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
         chats: () => [],
         history: () => ({ action: "history", chat: undefined, messages: [] }),
         reply: async () => 1,
+        set: () => ({ action: "set", chat: "1", route: false, reply: false, source: "config" }),
       },
     });
     const a = await session("a");

@@ -82,6 +82,7 @@ import type {
   SecretaryAction,
   SecretaryResult,
 } from "./secretary.js";
+import { SECRETARY_ACTIONS } from "./secretary.js";
 import {
   CAPABILITY_NAME,
   type PeriodicFacts,
@@ -1928,8 +1929,13 @@ type RequestKind =
       sessionId: string;
       action: SecretaryAction;
       chatId?: number;
+      /** `set`: the chat as an `@username` (else `chatId`). */
+      chat?: string;
       limit?: number;
       text?: string;
+      /** `set`: the chat's switches to change (at least one). */
+      route?: boolean;
+      reply?: boolean;
     }
   /**
    * Sets the bot's reaction on a message (one emoji, or one custom emoji by
@@ -4676,14 +4682,34 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "secretary": {
       const action = record.action;
       if (
-        action !== "connections" &&
-        action !== "chats" &&
-        action !== "history" &&
-        action !== "reply"
+        typeof action !== "string" ||
+        !(SECRETARY_ACTIONS as readonly string[]).includes(action)
       ) {
-        throw new ProtocolError("action must be connections, chats, history or reply");
+        throw new ProtocolError("action must be connections, chats, history, reply or set");
       }
       const chatId = optionalInteger(record, "chatId");
+      const chat = record.chat;
+      if (chat !== undefined && (typeof chat !== "string" || !/^@[A-Za-z0-9_]{3,64}$/.test(chat))) {
+        throw new ProtocolError("chat must be an @username");
+      }
+      const switches: { route?: boolean; reply?: boolean } = {};
+      for (const key of ["route", "reply"] as const) {
+        const value = record[key];
+        if (value !== undefined) {
+          if (typeof value !== "boolean") {
+            throw new ProtocolError(`${key} must be true or false`);
+          }
+          switches[key] = value;
+        }
+      }
+      if (action === "set") {
+        if (chatId === undefined && chat === undefined) {
+          throw new ProtocolError("set needs chatId or chat");
+        }
+        if (switches.route === undefined && switches.reply === undefined) {
+          throw new ProtocolError("set needs route or reply");
+        }
+      }
       const limit = optionalInteger(record, "limit");
       if (limit !== undefined && limit < 1) {
         throw new ProtocolError("limit must be a positive integer");
@@ -4699,10 +4725,12 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         id,
         type,
         sessionId,
-        action,
+        action: action as SecretaryAction,
         ...(chatId !== undefined && { chatId }),
+        ...(action === "set" && typeof chat === "string" && { chat }),
         ...(limit !== undefined && { limit }),
         ...(action === "reply" && { text: text as string }),
+        ...(action === "set" && switches),
       };
     }
     case "contacts": {

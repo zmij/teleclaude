@@ -368,7 +368,7 @@ describe("ctl command line", () => {
     });
     expect(run(["secretary", "--session=s", "--action=forget"]).out).toMatchObject({
       ok: false,
-      message: "--action must be connections, chats, history or reply",
+      message: "--action must be connections, chats, history, reply or set",
     });
   });
 

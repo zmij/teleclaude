@@ -6,9 +6,14 @@ import {
   type BusinessMessageEvent,
   type BusinessMessageRecord,
   DEFAULT_SECRETARY_REFUSAL,
+  parseSecretaryChatKey,
+  type SecretaryChat,
+  type SecretaryChatSetting,
   type SecretaryConfig,
   type SecretaryResult,
+  secretaryChatKey,
   secretaryChatOf,
+  withSecretaryChats,
 } from "../shared/secretary.js";
 import type { BusinessStore, StoredConnection } from "./business-store.js";
 import {
@@ -18,7 +23,6 @@ import {
   parseBusinessConnection,
 } from "./business-updates.js";
 import { EditRelay } from "./edits.js";
-import { type PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 
 /**
  * Secretary mode (docs/design/secretary.md): the bot connected to its owner's
@@ -30,15 +34,18 @@ import { type PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
  * - **Recording, with `secretary:`:** every message, edit and deletion of the
  *   owner's connection is stored in its own tables. Without `secretary:`
  *   nothing of the chats is kept.
- * - **Routing, by the allowlist:** messages of the chats in `secretary.chats`
- *   go to the secretary role as data (`business-message`); the rest are only
- *   recorded.
+ * - **Per chat, two switches:** `route` (its messages go to the secretary role
+ *   as data, `business-message`, as they come) and `reply` (the role may send
+ *   there as the owner), independent. From `secretary.chats`, and changed at
+ *   runtime by the owner (`/secretary`) or the role (the tool's `set`), kept in
+ *   the store over the config. Every other chat is only recorded.
  * - **Loop guards:** the owner's chat with this bot itself is dropped (those
  *   messages reach the bot the normal way); what the bot sent on the owner's
- *   behalf is recorded but never routed, nor its edits; a chat with a bot is
- *   routed only under the peer loop guards.
- * - **Replies:** the role sends into an allowlisted chat with `reply: true`,
- *   while the connection is enabled and may reply.
+ *   behalf is recorded but never routed, nor its edits. Nothing else: a chat
+ *   with a bot is routed like any other (the owner's decision; the `peers:`
+ *   limits are the group peer guards' only).
+ * - **Replies:** the role sends into a chat whose `reply` is on, routed or
+ *   not, while the connection is enabled and may reply.
  * - **Edits and deletions** are recorded, every earlier version kept (evidence
  *   in a dispute). An edit of a routed message follows the bot's own edit
  *   rules (`deliver-edits`, edits.ts); deletions reach the role only with
@@ -56,13 +63,20 @@ export interface SecretaryDeps {
   ownerId: number;
   /** The bot's `secretary:` now (reloads change it). */
   config: () => SecretaryConfig | undefined;
+  /**
+   * The chats' settings changed at runtime (the store's `bot_settings`), over
+   * the config's `secretary.chats`. Absent: the config alone.
+   */
+  chatSettings?: {
+    list(): SecretaryChatSetting[];
+    set(setting: SecretaryChatSetting): void;
+    clear(key: string): void;
+  };
   store: BusinessStore;
-  /** The loop guards for chats with bots (the bot's `peers:` limits), counted per business chat. */
-  peerGuard: PeerGuard;
   /** Calls the Bot API (getBusinessConnection, sendMessage). */
   callApi: (method: string, params: Record<string, unknown>) => Promise<unknown>;
   /** Tells the owner in their chat with the bot. */
-  tellOwner: (text: string, kind: "connection" | "peer-guard") => Promise<void>;
+  tellOwner: (text: string, kind: "connection") => Promise<void>;
   /** Hands a routed message to the sessions (routed to its role). */
   deliver: (event: BusinessMessageEvent) => void;
   /** Logs with ids only: never names or texts. */
@@ -147,6 +161,150 @@ export class Secretary {
     });
   }
 
+  /** The `secretary:` in force: the config, with the runtime chat settings over it. */
+  #config(): SecretaryConfig | undefined {
+    return withSecretaryChats(this.#deps.config(), this.#deps.chatSettings?.list() ?? []);
+  }
+
+  /**
+   * Changes a chat's switches at runtime (`/secretary`, the tool's `set`):
+   * kept in the store over the config, or dropped when it matches the config
+   * again. `chat`: a user id or `@username` (a recorded chat's username is
+   * resolved to its id).
+   */
+  setChat(
+    chat: string,
+    change: { route?: boolean; reply?: boolean },
+  ): Extract<SecretaryResult, { action: "set" }> {
+    const config = this.#deps.config();
+    if (config === undefined) {
+      throw new SecretaryError("secretary mode is not configured for this bot (secretary:)");
+    }
+    const settings = this.#deps.chatSettings;
+    if (settings === undefined) {
+      throw new SecretaryError("this switchboard can't change secretary chats at runtime");
+    }
+    if (change.route === undefined && change.reply === undefined) {
+      throw new SecretaryError("say route or reply (on or off)");
+    }
+    const named = parseSecretaryChatKey(chat);
+    if (named === undefined) {
+      throw new SecretaryError("a chat is a user id or an @username");
+    }
+    const target = this.#resolve(named);
+    const key = secretaryChatKey(target);
+    const now = secretaryChatOf(this.#config(), target);
+    const next = {
+      route: change.route ?? now?.route ?? false,
+      reply: change.reply ?? now?.reply ?? false,
+    };
+    // The runtime settings for this chat, under its id and its username alike, go;
+    // one is kept when it differs from the config.
+    for (const stale of settings.list()) {
+      const other = parseSecretaryChatKey(stale.key);
+      if (other !== undefined && this.#sameChat(other, target)) {
+        settings.clear(stale.key);
+      }
+    }
+    const configured = secretaryChatOf(config, target);
+    const matches =
+      (configured?.route ?? false) === next.route && (configured?.reply ?? false) === next.reply;
+    if (!matches) {
+      settings.set({ key, ...next });
+    }
+    this.#deps.log("secretary.chat_set", "a secretary chat's settings changed", {
+      ...(target.id !== undefined && { chat_id: target.id }),
+      route: next.route,
+      reply: next.reply,
+      runtime: !matches,
+    });
+    return { action: "set", chat: key, ...next, source: matches ? "config" : "runtime" };
+  }
+
+  /**
+   * Every chat with settings or recorded messages: its key, name, switches,
+   * and where they come from, for `/secretary`.
+   */
+  chatSettingsList(): {
+    key: string;
+    name?: string;
+    route: boolean;
+    reply: boolean;
+    runtime: boolean;
+    bot?: boolean;
+  }[] {
+    const config = this.#config();
+    const runtime = this.#deps.chatSettings?.list() ?? [];
+    const connection = this.#current();
+    const recorded = connection === undefined ? [] : this.#deps.store.chats(connection.id);
+    const rows: ReturnType<Secretary["chatSettingsList"]> = [];
+    const seen: SecretaryChat[] = [];
+    const add = (chat: { id?: number; username?: string }, name?: string, bot?: boolean) => {
+      const target = this.#resolve(chat);
+      if (seen.some((other) => this.#sameChat(other, target))) {
+        return;
+      }
+      const entry = secretaryChatOf(config, target);
+      seen.push({ ...target, route: false, reply: false });
+      rows.push({
+        key: secretaryChatKey(target),
+        ...(name !== undefined && { name }),
+        route: entry?.route === true,
+        reply: entry?.reply === true,
+        runtime: runtime.some((setting) => {
+          const other = parseSecretaryChatKey(setting.key);
+          return other !== undefined && this.#sameChat(other, target);
+        }),
+        ...(bot === true && { bot: true }),
+      });
+    };
+    for (const chat of config?.chats ?? []) {
+      const known = recorded.find((row) =>
+        this.#sameChat(chat, { id: row.chatId, username: row.username }),
+      );
+      add(
+        chat,
+        known?.name ?? (known?.username === undefined ? undefined : `@${known.username}`),
+        known?.bot,
+      );
+    }
+    for (const row of recorded) {
+      add(
+        { id: row.chatId, ...(row.username !== undefined && { username: row.username }) },
+        row.name ?? (row.username === undefined ? undefined : `@${row.username}`),
+        row.bot,
+      );
+    }
+    return rows;
+  }
+
+  /** A chat named by username, resolved to its id when it was recorded. */
+  #resolve(chat: { id?: number; username?: string }): { id?: number; username?: string } {
+    if (chat.id !== undefined || chat.username === undefined) {
+      return chat;
+    }
+    const connection = this.#current();
+    const known =
+      connection === undefined
+        ? undefined
+        : this.#deps.store
+            .chats(connection.id)
+            .find((row) => row.username?.toLowerCase() === chat.username);
+    return known === undefined ? chat : { id: known.chatId, username: chat.username };
+  }
+
+  #sameChat(
+    a: { id?: number; username?: string | undefined },
+    b: { id?: number; username?: string | undefined },
+  ): boolean {
+    return (
+      (a.id !== undefined && a.id === b.id) ||
+      (a.username !== undefined &&
+        b.username !== undefined &&
+        a.username.toLowerCase() === b.username.toLowerCase())
+    );
+  }
+
   async onUpdate(update: BusinessUpdate): Promise<void> {
     switch (update.kind) {
       case "connection":
@@ -158,7 +316,7 @@ export class Secretary {
         return;
       case "deleted": {
         const connection = await this.#ownerConnection(update.connectionId);
-        if (connection === undefined || this.#deps.config() === undefined) {
+        if (connection === undefined || this.#config() === undefined) {
           return;
         }
         const changed = this.#deps.store.deleted(
@@ -207,9 +365,9 @@ export class Secretary {
     };
   }
 
-  /** Sends a text into an allowlisted chat on the owner's behalf; returns its message id. */
+  /** Sends a text into a chat whose `reply` is on, on the owner's behalf; returns its message id. */
   async reply(chatId: number, text: string): Promise<number> {
-    const config = this.#deps.config();
+    const config = this.#config();
     if (config === undefined) {
       throw new SecretaryError("secretary mode is not configured for this bot (secretary:)");
     }
@@ -236,11 +394,10 @@ export class Secretary {
       id: chatId,
       ...(chat?.username !== undefined && { username: chat.username }),
     });
-    if (entry === undefined) {
-      throw new SecretaryError("the chat is not on secretary.chats");
-    }
-    if (!entry.reply) {
-      throw new SecretaryError("the chat is on secretary.chats without reply: true");
+    if (entry?.reply !== true) {
+      throw new SecretaryError(
+        "replies are off in this chat (its reply switch: secretary.chats, /secretary reply, or this tool's set)",
+      );
     }
     const sent = (await this.#deps.callApi("sendMessage", {
       business_connection_id: connection.id,
@@ -274,9 +431,9 @@ export class Secretary {
     return messageId;
   }
 
-  /** With `secretary.deletions: notify`, deletions in an allowlisted chat reach the role. */
+  /** With `secretary.deletions: notify`, deletions in a routed chat reach the role. */
   #deletionNotice(connection: StoredConnection, chatId: number, messageIds: number[]): void {
-    const config = this.#deps.config();
+    const config = this.#config();
     if (config?.deletions !== "notify" || messageIds.length === 0) {
       return;
     }
@@ -289,7 +446,7 @@ export class Secretary {
       ...(known?.username !== undefined && { username: known.username }),
     });
     const first = records[0];
-    if (entry === undefined || first === undefined) {
+    if (entry?.route !== true || first === undefined) {
       // Not a routed chat, or nothing of them was recorded: kept only.
       return;
     }
@@ -475,7 +632,7 @@ export class Secretary {
       }
       return;
     }
-    const config = this.#deps.config();
+    const config = this.#config();
     if (config === undefined) {
       this.#deps.log(
         "secretary.unconfigured",
@@ -546,28 +703,10 @@ export class Secretary {
       return;
     }
     const entry = secretaryChatOf(config, message.chat);
-    if (entry === undefined) {
+    if (entry?.route !== true) {
       return;
     }
     const botChat = fromBot || this.#deps.store.isBotChat(connection.id, message.chat.id);
-    if (botChat) {
-      if (outgoing) {
-        this.#deps.peerGuard.human(message.chat.id);
-      } else {
-        const { verdict, notify } = this.#deps.peerGuard.admit(message.chat.id);
-        if (verdict !== "deliver") {
-          this.#deps.log(
-            "secretary.peer_held",
-            `a loop guard held a bot's message back (${verdict})`,
-            ids,
-          );
-          if (notify) {
-            await this.#guardNotice(verdict, message);
-          }
-          return;
-        }
-      }
-    }
     const record: BusinessMessageRecord = {
       chatId: message.chat.id,
       messageId: message.messageId,
@@ -620,7 +759,7 @@ export class Secretary {
     outgoing: boolean,
   ): Promise<void> {
     const entry = secretaryChatOf(config, message.chat);
-    if (entry === undefined) {
+    if (entry?.route !== true) {
       return;
     }
     const botChat = this.#deps.store.isBotChat(connection.id, message.chat.id);
@@ -658,23 +797,6 @@ export class Secretary {
     });
   }
 
-  async #guardNotice(
-    verdict: Exclude<PeerVerdict, "deliver">,
-    message: BusinessMessageUpdate,
-  ): Promise<void> {
-    const chat =
-      message.chat.username !== undefined
-        ? `your chat with @${message.chat.username}`
-        : "a chat of your account";
-    try {
-      await this.#deps.tellOwner(peerGuardNotice(verdict, chat), "peer-guard");
-    } catch (error) {
-      this.#deps.log("secretary.notice_failed", "telling the owner about a loop guard failed", {
-        error: (error as Error).message,
-      });
-    }
-  }
-
   #info(connection: StoredConnection): BusinessConnectionInfo {
     return {
       id: connection.id,
@@ -699,7 +821,7 @@ export class Secretary {
     messages: number;
     last: number;
   }): BusinessChatSummary {
-    const entry = secretaryChatOf(this.#deps.config(), {
+    const entry = secretaryChatOf(this.#config(), {
       id: chat.chatId,
       ...(chat.username !== undefined && { username: chat.username }),
     });
@@ -709,10 +831,61 @@ export class Secretary {
       ...(chat.username !== undefined && { username: chat.username }),
       ...(chat.bot && { bot: true }),
       ...(chat.person && { person: true }),
-      allowed: entry !== undefined,
+      route: entry?.route === true,
       reply: entry?.reply === true,
       messages: chat.messages,
       last: chat.last,
     };
+  }
+}
+
+const SECRETARY_USAGE =
+  "/secretary route <chat> on|off: whether a chat's messages come to the secretary as they arrive\n" +
+  "/secretary reply <chat> on|off: whether the secretary may answer there as you\n" +
+  "A chat is a user id or an @username. The two are independent; every chat is recorded either way. " +
+  "Your changes win over the config; /settings save writes them into it.";
+
+/**
+ * `/secretary` in the owner's private chat (deterministic, no model): alone,
+ * every chat with settings or recorded messages and its two switches;
+ * `route|reply <chat> on|off` changes one, kept in the store over the config.
+ */
+export function secretaryCommand(secretary: Secretary, args: string, configured: boolean): string {
+  if (!configured) {
+    return "Secretary mode isn't configured for this bot (secretary: in its config), so nothing of your chats is recorded.";
+  }
+  const words = args
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word !== "");
+  if (words.length === 0) {
+    const rows = secretary.chatSettingsList();
+    const lines =
+      rows.length === 0
+        ? ["No chats recorded or set yet."]
+        : rows.map(
+            (row) =>
+              `${row.key}${row.name === undefined || row.name === row.key ? "" : ` (${row.name})`}${row.bot === true ? ", a bot" : ""}: ` +
+              `route ${row.route ? "on" : "off"}, reply ${row.reply ? "on" : "off"}${row.runtime ? " (changed here)" : ""}`,
+          );
+    return ["Secretary chats:", ...lines, "", SECRETARY_USAGE].join("\n");
+  }
+  const [which, chat, value] = words;
+  if (
+    words.length !== 3 ||
+    (which !== "route" && which !== "reply") ||
+    chat === undefined ||
+    (value !== "on" && value !== "off")
+  ) {
+    return SECRETARY_USAGE;
+  }
+  try {
+    const set = secretary.setChat(chat, { [which]: value === "on" });
+    return (
+      `${set.chat}: route ${set.route ? "on" : "off"}, reply ${set.reply ? "on" : "off"}` +
+      (set.source === "config" ? " (as the config says)." : " (kept here over the config).")
+    );
+  } catch (error) {
+    return `Not changed: ${(error as Error).message}.`;
   }
 }

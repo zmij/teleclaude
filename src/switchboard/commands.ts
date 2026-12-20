@@ -61,6 +61,8 @@ export interface CommandContext {
     /** The config's inline: keywords, when it has any: then queries are answered. */
     keywords?: () => string[];
   };
+  /** `/secretary`: secretary mode's chats and their switches (secretary.ts secretaryCommand). */
+  secretary?: (args: string) => string;
   /** Reads the config again and applies what can change live, for /reload_config. */
   reloadConfig?: () => Promise<ReloadResult>;
 }
@@ -151,6 +153,8 @@ export async function answerCommand(
     case "timers":
       // The switchboard's app answers it in the owner's private chat; anywhere else, this.
       return "Send /timers in your private chat with me.";
+    case "secretary":
+      return context.secretary?.(args) ?? "This switchboard has no secretary mode.";
   }
 }
 
@@ -371,6 +375,7 @@ export function helpText(owner: boolean): string {
       "/sessions: the runners' sessions; change one's model, restart, clear, stop or start it, or end a spawn",
       "/restart_switchboard: restart my switchboard; I say so once it is back",
       "/timers: every timer sessions set, with a button to cancel each",
+      "/secretary [route|reply <chat> on|off]: secretary mode's chats: which come to the secretary, where it may answer as you",
     );
   }
   return lines.join("\n");

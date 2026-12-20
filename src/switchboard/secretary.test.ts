@@ -5,8 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BusinessMessageEvent, SecretaryConfig } from "../shared/secretary.js";
 import { businessUpdateOf, parseBusinessConnection } from "./business-updates.js";
-import { PeerGuard } from "./peers.js";
-import { Secretary, SecretaryError } from "./secretary.js";
+import { Secretary, SecretaryError, secretaryCommand } from "./secretary.js";
 import { MessageStore } from "./store.js";
 
 const BOT = 900;
@@ -145,8 +144,12 @@ describe("Secretary", () => {
       botId: BOT,
       ownerId: OWNER,
       config: () => config,
+      chatSettings: {
+        list: () => store.settings.secretaryChats(),
+        set: (setting) => store.settings.setSecretaryChat(setting),
+        clear: (key) => store.settings.clearSecretaryChat(key),
+      },
       store: store.business,
-      peerGuard: new PeerGuard({ ratePerMinute: 100, maxChain: 2 }, 60_000, () => 0),
       callApi: async (method, params) => {
         calls.push({ method, params });
         if (method === "getBusinessConnection") {
@@ -227,7 +230,7 @@ describe("Secretary", () => {
     ]);
     expect(delivered).toEqual([]);
 
-    config = { ...BASE, chats: [{ username: "friend", reply: true }] };
+    config = { ...BASE, chats: [{ username: "friend", route: true, reply: true }] };
     await secretary.onUpdate(message({ text: "again" }));
     await secretary.onUpdate(
       message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "mine" }),
@@ -265,7 +268,7 @@ describe("Secretary", () => {
   });
 
   it("drops the chat with the bot itself and a connection not the owner's", async () => {
-    config = { ...BASE, chats: [{ id: BOT, reply: true }] };
+    config = { ...BASE, chats: [{ id: BOT, route: true, reply: true }] };
     await connect();
     await secretary.onUpdate(message({ chat: { id: BOT, type: "private" } }));
     await connect({ id: "other", user: { id: 9, first_name: "Stranger" } });
@@ -276,7 +279,7 @@ describe("Secretary", () => {
   });
 
   it("looks up a connection it hasn't heard of", async () => {
-    config = { ...BASE, chats: [{ id: FRIEND, reply: false }] };
+    config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: false }] };
     await secretary.onUpdate(message({ connection: "late" }));
     expect(calls).toEqual([
       { method: "getBusinessConnection", params: { business_connection_id: "late" } },
@@ -286,7 +289,7 @@ describe("Secretary", () => {
   });
 
   it("never routes what the bot sent on the owner's behalf, nor its edits", async () => {
-    config = { ...BASE, chats: [{ id: FRIEND, reply: true }] };
+    config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: true }] };
     await connect();
     const id = await secretary.reply(FRIEND, "on my way");
     expect(calls.at(-1)).toEqual({
@@ -315,12 +318,12 @@ describe("Secretary", () => {
   });
 
   it("refuses replies outside the allowlist, without reply: true, or without the right", async () => {
-    config = { ...BASE, chats: [{ id: FRIEND, reply: false }] };
+    config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: false }] };
     await expect(secretary.reply(FRIEND, "x")).rejects.toThrow(/not connected/);
     await connect();
-    await expect(secretary.reply(12, "x")).rejects.toThrow(/not on secretary.chats/);
-    await expect(secretary.reply(FRIEND, "x")).rejects.toThrow(/without reply: true/);
-    config = { ...BASE, chats: [{ id: FRIEND, reply: true }] };
+    await expect(secretary.reply(12, "x")).rejects.toThrow(/replies are off in this chat/);
+    await expect(secretary.reply(FRIEND, "x")).rejects.toThrow(/replies are off in this chat/);
+    config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: true }] };
     await connect({ rights: { can_read_messages: true } });
     await expect(secretary.reply(FRIEND, "x")).rejects.toThrow(/does not let the bot reply/);
     await connect({ is_enabled: false });
@@ -330,21 +333,97 @@ describe("Secretary", () => {
     expect(calls.filter((call) => call.method === "sendMessage")).toEqual([]);
   });
 
-  it("routes a chat with a bot only under the peer loop guards", async () => {
-    config = { ...BASE, chats: [{ id: HELPER_BOT, reply: false }] };
+  it("keeps route and reply independent: answers without routing, routing without answers", async () => {
+    config = { ...BASE, chats: [{ id: FRIEND, route: false, reply: true }] };
+    await connect();
+    await secretary.onUpdate(message({ text: "not routed" }));
+    expect(delivered).toEqual([]);
+    expect(store.business.messages("conn-1", FRIEND, 10)).toHaveLength(1);
+    await secretary.reply(FRIEND, "sent anyway");
+    expect(calls.filter((call) => call.method === "sendMessage")).toHaveLength(1);
+    expect(secretary.chats()[0]).toMatchObject({ chatId: FRIEND, route: false, reply: true });
+
+    config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: false }] };
+    await secretary.onUpdate(message({ text: "routed" }));
+    expect(delivered.map((e) => [e.message.text, e.canReply])).toEqual([["routed", false]]);
+    await expect(secretary.reply(FRIEND, "no")).rejects.toThrow(/replies are off/);
+  });
+
+  it("changes a chat's switches at runtime, over the config, and drops a change that matches it", async () => {
+    config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: false }] };
+    await connect();
+    await secretary.onUpdate(message({ text: "seen" }));
+    // By @username: resolved to the recorded chat's id.
+    expect(secretary.setChat("@Friend", { route: false })).toEqual({
+      action: "set",
+      chat: String(FRIEND),
+      route: false,
+      reply: false,
+      source: "runtime",
+    });
+    expect(store.settings.secretaryChats()).toEqual([
+      { key: String(FRIEND), route: false, reply: false },
+    ]);
+    await secretary.onUpdate(message({ text: "quiet now" }));
+    expect(delivered.map((e) => e.message.text)).toEqual(["seen"]);
+    expect(secretary.setChat(String(FRIEND), { reply: true })).toMatchObject({
+      route: false,
+      reply: true,
+      source: "runtime",
+    });
+    await secretary.reply(FRIEND, "as the owner");
+    // Back to what the config says: the runtime setting goes.
+    expect(secretary.setChat(String(FRIEND), { route: true, reply: false })).toMatchObject({
+      source: "config",
+    });
+    expect(store.settings.secretaryChats()).toEqual([]);
+    // A chat the config doesn't list, by a username never seen: kept by its username.
+    expect(secretary.setChat("@someone_new", { reply: true })).toMatchObject({
+      chat: "@someone_new",
+      route: false,
+      reply: true,
+    });
+    expect(() => secretary.setChat("nobody", { reply: true })).toThrow(/user id or an @username/);
+    expect(() => secretary.setChat("12", {})).toThrow(/route or reply/);
+    config = undefined;
+    expect(() => secretary.setChat("12", { route: true })).toThrow(/not configured/);
+  });
+
+  it("answers /secretary: the chats and their switches, and changes them", async () => {
+    expect(secretaryCommand(secretary, "", false)).toMatch(/isn't configured/);
+    config = { ...BASE, chats: [{ id: HELPER_BOT, route: true, reply: false }] };
+    await connect();
+    await secretary.onUpdate(message({ text: "hi" }));
+    const list = secretaryCommand(secretary, "", true);
+    expect(list).toMatch(new RegExp(`${HELPER_BOT}: route on, reply off\n`));
+    expect(list).toMatch(new RegExp(`${FRIEND} \\(Friend\\): route off, reply off`));
+    expect(secretaryCommand(secretary, `reply ${FRIEND} on`, true)).toBe(
+      `${FRIEND}: route off, reply on (kept here over the config).`,
+    );
+    expect(secretaryCommand(secretary, "", true)).toMatch(
+      new RegExp(`${FRIEND} \\(Friend\\): route off, reply on \\(changed here\\)`),
+    );
+    expect(secretaryCommand(secretary, `route ${HELPER_BOT} on`, true)).toBe(
+      `${HELPER_BOT}: route on, reply off (as the config says).`,
+    );
+    expect(secretaryCommand(secretary, "reply nobody on", true)).toMatch(/^Not changed: /);
+    expect(secretaryCommand(secretary, "mute 1", true)).toMatch(/^\/secretary route/);
+  });
+
+  it("routes a chat with a bot like any other: no peer loop guard", async () => {
+    config = { ...BASE, chats: [{ id: HELPER_BOT, route: true, reply: false }] };
     await connect();
     const botChat = { id: HELPER_BOT, type: "private", first_name: "Helper", username: "help_bot" };
     const fromBot = { id: HELPER_BOT, is_bot: true, first_name: "Helper" };
     for (let i = 0; i < 3; i += 1) {
       await secretary.onUpdate(message({ chat: botChat, from: fromBot }));
     }
-    expect(delivered).toHaveLength(2);
+    expect(delivered).toHaveLength(3);
     expect(delivered[0]?.chat.bot).toBe(true);
-    expect(told.filter((t) => t.kind === "peer-guard")).toHaveLength(1);
-    // The owner writing there starts the chain over.
+    expect(told).toHaveLength(1);
     await secretary.onUpdate(message({ chat: botChat, from: { id: OWNER, is_bot: false } }));
     await secretary.onUpdate(message({ chat: botChat, from: fromBot }));
-    expect(delivered).toHaveLength(4);
+    expect(delivered).toHaveLength(5);
     expect(store.business.messages("conn-1", HELPER_BOT, 10)).toHaveLength(5);
     // The owner's own message there is known to go to a bot, for the observers and the list.
     expect(observed.filter((o) => o.chatId === HELPER_BOT).every((o) => o.chatBot === true)).toBe(
@@ -355,7 +434,7 @@ describe("Secretary", () => {
   });
 
   it("marks deletions, and reads chats and history for the role", async () => {
-    config = { ...BASE, chats: [{ id: FRIEND, reply: true }] };
+    config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: true }] };
     await connect();
     await secretary.onUpdate(message({ message_id: 50, text: "gone soon" }));
     await secretary.onUpdate({
@@ -368,7 +447,7 @@ describe("Secretary", () => {
       expect.objectContaining({
         chatId: FRIEND,
         person: true,
-        allowed: true,
+        route: true,
         reply: true,
         messages: 1,
       }),
@@ -393,7 +472,7 @@ describe("Secretary: edits, deletions and others' connections", () => {
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-secretary-edits-"));
     store = MessageStore.open(path.join(dir, "bot.sqlite"));
-    config = { ...BASE, chats: [{ id: FRIEND, reply: true }] };
+    config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: true }] };
     delivered = [];
     calls = [];
     deliverEdits = undefined;
@@ -405,7 +484,6 @@ describe("Secretary: edits, deletions and others' connections", () => {
       ownerId: OWNER,
       config: () => config,
       store: store.business,
-      peerGuard: new PeerGuard({ ratePerMinute: 100, maxChain: 100 }, 60_000, () => 0),
       callApi: async (method, params) => {
         calls.push({ method, params });
         return { message_id: 1, date: 1 };
@@ -481,7 +559,7 @@ describe("Secretary: edits, deletions and others' connections", () => {
     deliverEdits = { debounceMs: 30_000, model: "haiku" };
     config = { ...BASE, chats: [] };
     await secretary.onUpdate(message({ message_id: 9, text: "a" }));
-    config = { ...BASE, chats: [{ id: FRIEND, reply: true }] };
+    config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: true }] };
     await secretary.onUpdate(message({ message_id: 9, text: "b" }, true));
     fire();
     expect(delivered).toEqual([]);
@@ -499,7 +577,7 @@ describe("Secretary: edits, deletions and others' connections", () => {
     await secretary.onUpdate(message({ message_id: 21, text: "second" }));
     await secretary.onUpdate(deleted);
     expect(delivered).toHaveLength(2);
-    config = { ...BASE, deletions: "notify", chats: [{ id: FRIEND, reply: true }] };
+    config = { ...BASE, deletions: "notify", chats: [{ id: FRIEND, route: true, reply: true }] };
     await secretary.onUpdate(deleted);
     expect(delivered[2]).toMatchObject({
       deleted: [20, 21],

@@ -5,14 +5,72 @@
  * The types shared by the config, the switchboard, the protocol and the plugin.
  */
 
-/** One chat of the `secretary.chats` allowlist. */
+/**
+ * One chat's settings (`secretary.chats`, or the owner's runtime change):
+ * two independent switches, any combination valid.
+ */
 export interface SecretaryChat {
   /** The other person's (or bot's) Telegram user id, which is the private chat's id. */
   id?: number;
   /** Their username, lowercase and without `@`. */
   username?: string;
+  /** Whether the chat's messages go to the secretary role as they come (else only recorded). */
+  route: boolean;
   /** Whether the secretary role may send into this chat on the owner's behalf. */
   reply: boolean;
+}
+
+/**
+ * A chat's settings changed at runtime (`/secretary`, the `secretary` tool's
+ * `set`), kept in the bot's store and winning over `secretary.chats`.
+ * `key`: the user id (`"123"`) or `@username`.
+ */
+export interface SecretaryChatSetting {
+  key: string;
+  route: boolean;
+  reply: boolean;
+}
+
+/** A chat's key: its user id, else `@username`. */
+export function secretaryChatKey(chat: { id?: number; username?: string }): string {
+  return chat.id !== undefined ? String(chat.id) : `@${chat.username ?? ""}`;
+}
+
+/** The chat a key names: a user id or an `@username` (any case); undefined when neither. */
+export function parseSecretaryChatKey(
+  key: string,
+): { id: number } | { username: string } | undefined {
+  const text = key.trim();
+  if (/^[1-9][0-9]{0,15}$/.test(text)) {
+    const id = Number(text);
+    return Number.isSafeInteger(id) ? { id } : undefined;
+  }
+  if (/^@[A-Za-z0-9_]{3,64}$/.test(text)) {
+    return { username: text.slice(1).toLowerCase() };
+  }
+  return undefined;
+}
+
+/**
+ * The config with the owner's runtime changes over it: a changed chat's
+ * settings come first, so they win over the config's entry for the same chat
+ * (by id or by username).
+ */
+export function withSecretaryChats(
+  config: SecretaryConfig | undefined,
+  settings: readonly SecretaryChatSetting[],
+): SecretaryConfig | undefined {
+  if (config === undefined || settings.length === 0) {
+    return config;
+  }
+  const changed: SecretaryChat[] = [];
+  for (const setting of settings) {
+    const chat = parseSecretaryChatKey(setting.key);
+    if (chat !== undefined) {
+      changed.push({ ...chat, route: setting.route, reply: setting.reply });
+    }
+  }
+  return { ...config, chats: [...changed, ...config.chats] };
 }
 
 /** A bot's `secretary:` section. */
@@ -36,10 +94,10 @@ export const DEFAULT_SECRETARY_REFUSAL =
   "Hello! This bot is a personal assistant for its owner's own account and can't work for other " +
   "accounts. Please disconnect it in Settings > Chat Automation (Telegram Business). Thank you!";
 
-/** The allowlist entry a chat matches, by id or by username (any case). */
+/** The settings entry a chat matches, by id or by username (any case). */
 export function secretaryChatOf(
   config: SecretaryConfig | undefined,
-  chat: { id: number; username?: string | undefined },
+  chat: { id?: number | undefined; username?: string | undefined },
 ): SecretaryChat | undefined {
   if (config === undefined) {
     return undefined;
@@ -101,21 +159,38 @@ export interface BusinessChatSummary {
   bot?: boolean;
   /** A chat with a person (they wrote there, not as a bot). Neither: only the owner has written. */
   person?: boolean;
-  /** On the allowlist, and whether the secretary may answer there. */
-  allowed: boolean;
+  /** Whether its messages go to the secretary role as they come, and whether it may answer there. */
+  route: boolean;
   reply: boolean;
   messages: number;
   last: number;
 }
 
 /** The secretary request's actions. */
-export type SecretaryAction = "connections" | "chats" | "history" | "reply";
+export type SecretaryAction = "connections" | "chats" | "history" | "reply" | "set";
+
+export const SECRETARY_ACTIONS: readonly SecretaryAction[] = [
+  "connections",
+  "chats",
+  "history",
+  "reply",
+  "set",
+];
 
 export type SecretaryResult =
   | { action: "connections"; connections: BusinessConnectionInfo[]; configured: boolean }
   | { action: "chats"; chats: BusinessChatSummary[] }
   | { action: "history"; chat: BusinessChatSummary | undefined; messages: BusinessMessageRecord[] }
-  | { action: "reply"; messageId: number };
+  | { action: "reply"; messageId: number }
+  | {
+      action: "set";
+      /** The chat as set: its key (id or @username) and both switches now. */
+      chat: string;
+      route: boolean;
+      reply: boolean;
+      /** `runtime`: kept in the store over the config; `config`: what the config says again. */
+      source: "runtime" | "config";
+    };
 
 /**
  * A message of an allowlisted chat, for the secretary role (`business-message`).
