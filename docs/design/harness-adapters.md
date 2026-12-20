@@ -222,14 +222,14 @@ the server needs and where it comes from:
 A proposal, to be settled in review. After the stateless tools have moved, the ones left in the
 mod are tied to state that only the mod keeps:
 
-| Tools | The mod's state |
-|---|---|
+| Tools                                                                          | The mod's state                                                             |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
 | `widget_create`, `widget_update`, `widget_answer`, `widgets`, `widget_handler` | the widget helper agents' bots, the widget handlers chosen per bot and type |
-| `app_publish`, `app_link`, `app_discard`, `apps`, `app_answer`, `app_push` | the app agents' bots |
-| `command_answer`, `welcome_post` | the bot each command or welcome request came through, by its id |
-| `topic_watch`, `tag_watch`, `manage_topics` (`create` with a route) | the watches it restores after a reload |
-| `session_name`, `connect`, `disconnect`, `restart`, `status` | the bots the session is attached to, its identity on each |
-| `reply`, `delegate`, `escalate` | the delegate agent and its mode |
+| `app_publish`, `app_link`, `app_discard`, `apps`, `app_answer`, `app_push`     | the app agents' bots                                                        |
+| `command_answer`, `welcome_post`                                               | the bot each command or welcome request came through, by its id             |
+| `topic_watch`, `tag_watch`, `manage_topics` (`create` with a route)            | the watches it restores after a reload                                      |
+| `session_name`, `connect`, `disconnect`, `restart`, `status`                   | the bots the session is attached to, its identity on each                   |
+| `reply`, `delegate`, `escalate`                                                | the delegate agent and its mode                                             |
 
 Most of that state is not the mod's by nature: the switchboard already knows which bot a request
 came through, which watches a session holds and which bots it is attached to. The mod keeps copies
