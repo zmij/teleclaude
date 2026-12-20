@@ -120,6 +120,8 @@ else
   mv "$work/release" "$target.new"
   rm -rf "$target"
   mv "$target.new" "$target"
+  # Its time is the install's, not the archive's: the releases before are told by it.
+  touch "$target"
   # -n: the link to the release before is replaced, not followed into.
   ln -sfn "releases/$version" "$HOME_DIR/current"
   # The two releases before this one stay, for a running service to finish on.
