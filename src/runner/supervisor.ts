@@ -8,7 +8,12 @@
  */
 import type { Secret } from "../shared/config.js";
 import { SPAWN_ID_ENV } from "../shared/spawn.js";
-import type { HarnessAdapter, HarnessEvent, HarnessSession } from "./harness/events.js";
+import type {
+  HarnessAdapter,
+  HarnessEvent,
+  HarnessLaunch,
+  HarnessSession,
+} from "./harness/events.js";
 
 /** A running `claude`, as the supervisor needs it. */
 export interface ClaudeProcess {
@@ -437,34 +442,40 @@ async function runOnce(
   }
   const configArgs = settings.configArgs ?? options.configArgs;
   const extraArgs = settings.extraArgs ?? options.extraArgs;
-  const child = deps.spawn({
-    argv: deps.adapter.args({
-      executable: options.executable,
-      ...(resume !== undefined && { resume }),
-      ...(fresh !== undefined && { fresh }),
-      ...(options.appendSystemPrompt !== undefined && {
-        instructions: options.appendSystemPrompt,
-      }),
-      ...(options.partialMessages === true && { streaming: true }),
-      ...(options.promptOnStdio === true && { promptsToRunner: true }),
-      ...(configArgs !== undefined && { configArgs }),
-      ...(extraArgs !== undefined && { extraArgs }),
+  const harnessLaunch: HarnessLaunch = {
+    executable: options.executable,
+    ...(resume !== undefined && { resume }),
+    ...(fresh !== undefined && { fresh }),
+    ...(options.appendSystemPrompt !== undefined && {
+      instructions: options.appendSystemPrompt,
     }),
+    ...(options.partialMessages === true && { streaming: true }),
+    ...(options.promptOnStdio === true && { promptsToRunner: true }),
+    ...(configArgs !== undefined && { configArgs }),
+    ...(extraArgs !== undefined && { extraArgs }),
+  };
+  const child = deps.spawn({
+    argv: deps.adapter.args(harnessLaunch),
     cwd: options.cwd,
     env,
     ...(launch !== undefined && { secretEnv: launch.secretEnv }),
   });
-  deps.log(resume === undefined ? "started a new claude session" : `resuming session ${resume}`);
+  deps.log(
+    resume === undefined
+      ? `started a new ${deps.adapter.id} session`
+      : `resuming session ${resume}`,
+  );
   // The session attaches itself to the runner's own bot, fresh or resumed, then to every other
   // bot it is to attach to, each with its own roles. A resumed `-p` claude prints nothing (not
   // even its init) until its first input, so the connect also brings the init that confirms the
   // session (#216). It is a local command: no model turn.
-  const session = deps.adapter.open((line) => child.write(line), deps);
-  for (const connect of deps.adapter.connect([options.bot, ...(options.others ?? [])])) {
+  const session = deps.adapter.open((line) => child.write(line), deps, harnessLaunch);
+  const connects = deps.adapter.connect([options.bot, ...(options.others ?? [])]);
+  for (const connect of connects) {
     session.send(connect);
   }
   deps.hooks?.started?.(session, {
-    connecting: true,
+    connecting: connects.length > 0,
     ...(child.pid !== undefined && { pid: child.pid }),
     ...(launch !== undefined && { plan: launch.plan }),
     ...(settings.provider !== undefined && { provider: settings.provider }),
