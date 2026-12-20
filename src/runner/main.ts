@@ -48,6 +48,7 @@ import {
   type Secret,
 } from "../shared/config.js";
 import { writeConfigEdit } from "../shared/config-edit.js";
+import { exitFlushed } from "../shared/exit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
@@ -2564,9 +2565,9 @@ async function shareDeps(): Promise<ShareDeps> {
 }
 
 main().then(
-  (code) => process.exit(code),
+  (code) => exitFlushed(code),
   (error: unknown) => {
     log((error as Error).message);
-    process.exit(1);
+    return exitFlushed(1);
   },
 );

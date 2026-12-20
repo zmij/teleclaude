@@ -201,6 +201,7 @@ import {
   uploadFile,
 } from "../shared/contents.js";
 import { doctorExitCode, runDoctor, type SwitchboardAnswers } from "../shared/doctor.js";
+import { exitFlushed } from "../shared/exit.js";
 import {
   type LinkPreview,
   parseLinkPreview,
@@ -2310,9 +2311,9 @@ function configWarnings(target: { configWarnings: readonly string[] }): {
 }
 
 main().then(
-  (code) => process.exit(code),
+  (code) => exitFlushed(code),
   (error: unknown) => {
     print({ ok: false, error: "failed", message: (error as Error).message });
-    process.exit(1);
+    return exitFlushed(1);
   },
 );

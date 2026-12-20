@@ -172,6 +172,36 @@ describe("GrantGate", () => {
     expect(telegram.calls.at(-1)?.params.reply_markup).toEqual({ inline_keyboard: [] });
   });
 
+  it("records the prompt and its verdict in the bot's history", async () => {
+    gate.stopAll();
+    gate = new GrantGate({
+      telegram,
+      ownerId: OWNER,
+      store: store.permissionGrants,
+      config: () => config,
+      log: () => {},
+      now: () => 1_000,
+      recordSent: (sent) => store.recordSent({ chatId: OWNER, ...sent, by: "switchboard" }),
+      recordEdit: (messageId, text) => {
+        const own = store.ownMessage(OWNER, { messageId });
+        if (own !== undefined) {
+          store.recordEdit(own, text, "switchboard");
+        }
+      },
+    });
+    const { verdict } = await asked();
+    const { messageId, text } = telegram.last();
+    const recorded = store.ownMessage(OWNER, { messageId });
+    expect(recorded).toMatchObject({ text, threadId: 7 });
+    await gate.onPress(press(OWNER, messageId, telegram.button("❌")));
+    expect(await verdict).toMatchObject({ outcome: "denied" });
+    const edited = store.ownMessage(OWNER, { messageId });
+    expect(edited?.text).toContain("❌ Denied");
+    expect(store.editsOf(edited?.row ?? 0)).toMatchObject([
+      { by: "switchboard", oldText: text, newText: edited?.text },
+    ]);
+  });
+
   it("shortens a long request in the prompt, as the permission relay does", async () => {
     await asked({ ask: { what: "🎨 Image", preview: "x".repeat(1000) } });
     const sent = telegram.sent[0];
