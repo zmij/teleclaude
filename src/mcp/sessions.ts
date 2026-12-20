@@ -1,5 +1,5 @@
 /**
- * `poll`, `session_send`, `spawn` and `sessions`, moved over from the plugin's mod
+ * `poll`, `session_send`, `spawn`, `sessions` and `session_name`, moved over from the plugin's mod
  * (docs/design/harness-adapters.md#the-mcp-server) with its names, descriptions, schemas and
  * output. A poll is a Telegram message, so it carries the session's meter as `send` does.
  */
@@ -761,6 +761,79 @@ export function sessionsTool(context: SendContext, now: () => number = Date.now)
         return failed(result);
       }
       return { text: formatSessions(bot, result, role, now()) };
+    },
+  };
+}
+
+/** What a switchboard answers when the session is not attached to its bot, or it is not up. */
+const NOT_ATTACHED = new Set(["not-attached", "not-running"]);
+
+/**
+ * `session_name`: names the session on a bot, or on every bot it is attached to. The
+ * switchboards know the attachments: each configured bot is asked, and one this session is not
+ * attached to (or that is not running) is passed over. Each tells the session its new name.
+ */
+export function sessionNameTool(context: SendContext): McpTool {
+  return {
+    name: "session_name",
+    description:
+      "Name this session with a teleclaude bot (the same as /teleclaude name): the name it " +
+      "goes by in the sessions list, in the owner's chat and in the title of its own topic " +
+      "there. Kept with the session's identity across restarts and /clear. Only this " +
+      "session; a name another attached session goes by is refused. Use it when the owner " +
+      "asks you to name or rename the session.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: {
+          type: "string",
+          description: "The new name: one line, 1-64 characters.",
+        },
+        bot: {
+          type: "string",
+          description: "The bot; default: every bot this session is attached to.",
+        },
+      },
+      required: ["name"],
+    },
+    async call(input) {
+      if (typeof input.name !== "string" || input.name.trim() === "") {
+        return refused("teleclaude: name the session (1-64 characters)");
+      }
+      const name = input.name;
+      const named = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
+      let targets: string[];
+      if (named !== undefined) {
+        targets = [named];
+      } else {
+        const bots = await context.ctl(["bots"]);
+        targets = bots.ok && Array.isArray(bots.bots) ? (bots.bots as string[]) : [];
+      }
+      const results = await Promise.all(
+        targets.map(async (bot) => ({
+          bot,
+          reply: await context.ctl(["rename", `--new-name=${name}`], { bot }),
+        })),
+      );
+      const lines: string[] = [];
+      let renamed = 0;
+      for (const { bot, reply } of results) {
+        const identity = reply.identity as { name: string } | undefined;
+        if (reply.ok && identity !== undefined) {
+          renamed++;
+          lines.push(`This session goes by ${identity.name} on ${bot} now.`);
+        } else if (named !== undefined || !NOT_ATTACHED.has(reply.error ?? "")) {
+          const why = reply.ok
+            ? "the switchboard did not say the new name"
+            : (reply.message ?? reply.error ?? "request failed");
+          lines.push(`${bot}: ${why}`);
+        }
+      }
+      if (lines.length === 0) {
+        return refused("teleclaude: this session is not attached to a bot; connect first");
+      }
+      const text = lines.join("\n");
+      return renamed === 0 ? refused(`teleclaude: ${text}`) : { text };
     },
   };
 }

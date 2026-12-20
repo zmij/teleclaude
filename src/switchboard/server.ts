@@ -13910,8 +13910,10 @@ export class SwitchboardServer {
       this.#setTopicStatus(threadId, name, status);
     }
     this.#log(`session ${identity} is named ${JSON.stringify(name)} now`);
-    if (options.by === "owner" && session !== undefined) {
-      this.#write(session.connection, { type: "event", event: { type: "renamed", name } });
+    if (session !== undefined) {
+      // The session hears its new name, whoever gave it (a session names itself through its MCP server).
+      const by = options.by ?? "session";
+      this.#write(session.connection, { type: "event", event: { type: "renamed", name, by } });
     }
     return { ok: true, name, ...(previous !== undefined && { previous }) };
   }
