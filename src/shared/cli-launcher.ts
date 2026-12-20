@@ -1,8 +1,10 @@
 /**
  * `/teleclaude install-cli`: a `teleclaude` launcher in ~/.local/bin, written
- * only on request. It never points at a plugin version's folder (updates
- * replace those): each run asks Claude Code's list of installed plugins where
- * teleclaude is now, and runs that version's dist/teleclaude.mjs.
+ * only on request (and by the installation script, scripts/install.sh). It never
+ * points at a version's folder (updates replace those): each run asks Claude
+ * Code's list of installed plugins where teleclaude is now, and runs that
+ * version's dist/teleclaude.mjs; without the plugin, the installation script's
+ * current version (`TELECLAUDE_HOME`, ~/.local/share/teleclaude, `current`).
  */
 import {
   access,
@@ -22,7 +24,8 @@ export const LAUNCHER_MARKER = "# teleclaude launcher, written by /teleclaude in
 /**
  * Prints the folder of the installed teleclaude plugin, read from Claude
  * Code's installed_plugins.json (under CLAUDE_CONFIG_DIR or ~/.claude); a user
- * install wins over a project one. CommonJS for `node -e`, and no single
+ * install wins over a project one. Without one, the installation script's
+ * current version. CommonJS for `node -e`, and no single
  * quotes, as the launcher quotes it in single quotes.
  */
 export const RESOLVER = [
@@ -40,8 +43,11 @@ export const RESOLVER = [
   "    }",
   "  }",
   "} catch {}",
+  // Without the plugin: the installation script's current version.
+  'const home = process.env.TELECLAUDE_HOME || p.join(os.homedir(), ".local", "share", "teleclaude");',
+  'if (found === undefined && fs.existsSync(p.join(home, "current", "dist", "teleclaude.mjs"))) found = p.join(home, "current");',
   "if (found === undefined) {",
-  '  console.error("teleclaude: Claude Code has no teleclaude plugin installed with the teleclaude executable (looked in " + p.join(dir, "plugins", "installed_plugins.json") + ")");',
+  '  console.error("teleclaude: no teleclaude installed with the teleclaude executable (looked in " + p.join(dir, "plugins", "installed_plugins.json") + " and " + p.join(home, "current") + ")");',
   "  process.exit(1);",
   "}",
   "console.log(found);",
@@ -56,7 +62,7 @@ export function launcherScript(nodePath: string): string {
     "#!/bin/sh",
     LAUNCHER_MARKER,
     "# (/teleclaude install-cli remove deletes it). Runs the teleclaude executable of the",
-    "# plugin version Claude Code has installed now.",
+    "# plugin version Claude Code has installed now, else of the installation script's.",
     `node=${shellQuote(nodePath)}`,
     '[ -x "$node" ] || node="$(command -v node)" || {',
     '  echo "teleclaude: node not found; install Node.js 24 or run /teleclaude install-cli again" >&2',
