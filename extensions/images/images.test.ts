@@ -98,7 +98,7 @@ describe("the images extension", () => {
     const extensions = host({ images: { provider: "codex", model: "gpt-image-2.5" } }, definition);
     await extensions.start();
     expect(made).toEqual(["gpt-image-2.5"]);
-    expect(extensions.tools()).toEqual([]);
+    expect(extensions.tools().map((tool) => tool.name)).toEqual(["images_generate"]);
     await vi.waitFor(() => expect(handle.health).toBeDefined());
     expect(extensions.describe()).toEqual([
       "extension images: on, failing: provider codex, gpt-image-2.5: the Codex proxy isn't installed (fix: teleclaude proxy install)",

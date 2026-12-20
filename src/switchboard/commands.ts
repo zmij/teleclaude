@@ -1,4 +1,5 @@
 import { formatDuration } from "../shared/config.js";
+import { formatImageUsage, IMAGE_USAGE_BYS, type ImageUsageBy } from "../shared/image-usage.js";
 import {
   type BotInfo,
   type BotSettings,
@@ -15,6 +16,7 @@ import {
 import { formatUsage } from "../shared/usage.js";
 import type { SharedUserRef } from "../shared/user-requests.js";
 import { ago } from "./health.js";
+import { labelImageUsers } from "./image-usage-store.js";
 import {
   BOT_COMMANDS,
   type BotCommand,
@@ -337,18 +339,34 @@ function describeInline(
 /** /usage [today|7d|30d] [model|session|route|day]: the token roll-up, any order. */
 function usageCommand(args: string, store: MessageStore, ownerId: number): string {
   let range: UsageRange = "today";
-  let by: UsageBy = "model";
+  let by: string | undefined;
+  let images = false;
   for (const word of args.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
     if ((USAGE_RANGES as readonly string[]).includes(word)) {
       range = word as UsageRange;
+    } else if (word === "images") {
+      images = true;
     } else if ((USAGE_BYS as readonly string[]).includes(word)) {
-      by = word as UsageBy;
+      by = word;
     } else {
-      return `Usage: /usage [${USAGE_RANGES.join("|")}] [${USAGE_BYS.join("|")}]`;
+      return USAGE_HELP;
     }
   }
-  return formatUsage(labelUsers(store.usage.report(range, by), userNamer(store.grants(), ownerId)));
+  const namer = userNamer(store.grants(), ownerId);
+  if (images) {
+    // The image calls (docs/design/model-tools.md#metering): by user, session, model or day.
+    if (by !== undefined && !(IMAGE_USAGE_BYS as readonly string[]).includes(by)) {
+      return USAGE_HELP;
+    }
+    const report = store.imageUsage.report(range, (by ?? "user") as ImageUsageBy);
+    return formatImageUsage(labelImageUsers(report, namer));
+  }
+  return formatUsage(labelUsers(store.usage.report(range, (by ?? "model") as UsageBy), namer));
 }
+
+const USAGE_HELP =
+  `Usage: /usage [${USAGE_RANGES.join("|")}] [${USAGE_BYS.join("|")}], ` +
+  `or /usage [${USAGE_RANGES.join("|")}] images [${IMAGE_USAGE_BYS.join("|")}]`;
 
 /** What /help tells people: how to talk to the session, and the commands they may use. */
 export function helpText(owner: boolean): string {
@@ -373,7 +391,7 @@ export function helpText(owner: boolean): string {
       "/revoke [dm|group|bot]: take access away the same way",
       "/users: who has access, and the peer bots",
       "/info: the bot's settings and its rights in groups",
-      "/usage [today|7d|30d] [model|session|route|day]: tokens sessions spent through the bot",
+      "/usage [today|7d|30d] [model|session|route|day]: tokens sessions spent through the bot; /usage [today|7d|30d] images [user|session|model|day]: the image calls",
       "/inline [on [placeholder] | off]: whether people can type @bot in any chat",
       "/budget_alert [on|off]: whether I tell you when a session's usage window fills up",
       "/settings [save]: the settings changed here that override the config; save writes them into it",

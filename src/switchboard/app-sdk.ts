@@ -107,6 +107,12 @@ function takeToken() {
 }
 const withBearer = (headers) => (bearer ? { ...headers, Authorization: "Bearer " + bearer } : headers);
 
+function base64Of(bytes) {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+}
+
 async function request(url, init, timeoutMs, signal, onAccepted) {
   const controller = new AbortController();
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
@@ -281,17 +287,11 @@ export async function connect(options = {}) {
       if (listeners.size === 0 && streamAbort) streamAbort.abort();
     };
   };
-  const app = {
-    ...context,
-    api: {
-      call(route, body, callOptions = {}) {
-        const method = callOptions.method || (body === undefined ? "GET" : "POST");
-        const path = callOptions.path ? "/" + String(callOptions.path).replace(/^\\/+/, "") : "";
-        // An async model route answers 202 with a request id. The answer
-        // comes as an "answer" event on the person's "user" channel; asking
-        // _tc/requests/<id> is the fallback: every 1-5 s while the stream
-        // is down, every 15 s while it is open.
-        const collect = (id) =>
+  // An async request answers 202 with a request id. The answer comes as an
+  // "answer" event on the person's "user" channel; asking _tc/requests/<id>
+  // is the fallback: every 1-5 s while the stream is down, every 15 s while
+  // it is open. limitMs bounds the wait (none: until the answer or signal).
+  const collect = (id, limitMs, signal) =>
           new Promise((resolve, reject) => {
             let done = false;
             let stop = () => {};
@@ -308,12 +308,12 @@ export async function connect(options = {}) {
               else finish(reject, errorFrom(data.status, data.body));
             });
             const poll = async () => {
-              const until = Date.now() + Math.min(callOptions.timeoutMs || ASYNC_WAIT_MS, ASYNC_WAIT_MS);
+              const until = limitMs === undefined ? Infinity : Date.now() + limitMs;
               for (let wait = 1000; !done; wait = streamState === "open" ? 15000 : Math.min(wait + 1000, 5000)) {
                 if (Date.now() + wait > until) throw new AppError("timeout", 504, "no answer in time");
-                await sleep(wait, callOptions.signal);
+                await sleep(wait, signal);
                 if (done) return undefined;
-                const answer = await request(mount + "_tc/requests/" + encodeURIComponent(id), { method: "GET" }, undefined, callOptions.signal, () => undefined);
+                const answer = await request(mount + "_tc/requests/" + encodeURIComponent(id), { method: "GET" }, undefined, signal, () => undefined);
                 if (answer !== undefined) return answer;
               }
               return undefined;
@@ -323,6 +323,12 @@ export async function connect(options = {}) {
               (error) => finish(reject, error),
             );
           });
+  const app = {
+    ...context,
+    api: {
+      call(route, body, callOptions = {}) {
+        const method = callOptions.method || (body === undefined ? "GET" : "POST");
+        const path = callOptions.path ? "/" + String(callOptions.path).replace(/^\\/+/, "") : "";
         return request(
           mount + "_tc/api/" + encodeURIComponent(route) + path,
           method === "GET"
@@ -330,8 +336,31 @@ export async function connect(options = {}) {
             : { method, body: JSON.stringify(body === undefined ? null : body), headers: { "Content-Type": "application/json" } },
           callOptions.timeoutMs,
           callOptions.signal,
-          collect,
+          (id) => collect(id, Math.min(callOptions.timeoutMs || ASYNC_WAIT_MS, ASYNC_WAIT_MS), callOptions.signal),
         );
+      },
+    },
+    // Image generation as the person (app.json "images": true, docs/apps.md).
+    // The answer waits as long as the model and the owner's permission take:
+    // no time limit, only the signal.
+    images: {
+      async generate(generateOptions = {}) {
+        const inputs = [];
+        for (const input of generateOptions.inputs || []) {
+          if (input && typeof input.result === "string") {
+            inputs.push({ result: input.result, index: input.index || 0 });
+          } else if (input && typeof input.arrayBuffer === "function") {
+            inputs.push({ data: base64Of(new Uint8Array(await input.arrayBuffer())), ...(input.name && { name: input.name }) });
+          } else {
+            throw new AppError("bad_request", 400, "each input is a Blob or File, or { result, index }");
+          }
+        }
+        const body = { prompt: generateOptions.prompt, inputs };
+        if (generateOptions.size !== undefined) body.size = generateOptions.size;
+        if (generateOptions.count !== undefined) body.count = generateOptions.count;
+        if (generateOptions.keep !== undefined) body.keep = generateOptions.keep;
+        const signal = generateOptions.signal;
+        return request(mount + "_tc/images/generate", jsonBody("POST", body), undefined, signal, (id) => collect(id, undefined, signal));
       },
     },
     storage: {
@@ -533,11 +562,47 @@ export interface TeleclaudeApp extends AppContext {
    * "github.signed-in" and "github.signed-out" arrive on the "user" channel.
    */
   github(route: string): GithubSignIn;
+  /**
+   * Image generation as the person, for apps whose app.json says
+   * "images": true (403 otherwise; 503 when the bot has no image
+   * generation). Every call asks the person's grant (or the owner); the
+   * promise waits for that and the model, with no time limit (use signal).
+   * Refusals reject with an AppError: forbidden (denied, timed_out),
+   * unavailable, server (failed).
+   */
+  images: {
+    generate(options: ImageGenerateOptions): Promise<ImageGenerateResult>;
+  };
   ui: {
     ready(): void;
     theme(): Record<string, string>;
     onTheme(callback: () => void): () => void;
   };
+}
+
+export interface ImageGenerateOptions {
+  prompt: string;
+  /** Images to edit or draw from: Blobs or Files, or an earlier result's image. */
+  inputs?: Array<Blob | { result: string; index?: number }>;
+  /** One of the model's sizes, such as "1024x1024" or "auto". */
+  size?: string;
+  count?: number;
+  /** How long the result's files are kept: a duration such as "7d" (default) or "forever", within the bot's max-keep. */
+  keep?: string;
+  signal?: AbortSignal;
+}
+
+export interface ImageGenerateResult {
+  /** The result's id, for inputs of a later call. */
+  id: string;
+  /** The images, served under the app's own access rules. */
+  images: Array<{ url: string; mime: string; width?: number; height?: number }>;
+  revisedPrompt?: string;
+  /** Some of a batch's pictures failed: \`images\` has the ones made, \`failures\` the others. */
+  partial?: true;
+  failures?: Array<{ kind: string; message: string; fix?: string; retryAt?: number; limit?: string; providerMessage?: string }>;
+  /** When the files go (ISO time), or null when kept for ever. */
+  expires: string | null;
 }
 
 export interface GithubMe {

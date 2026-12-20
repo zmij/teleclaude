@@ -12,6 +12,7 @@ import {
   githubBacklogEvent,
   githubEvent,
   guardRequestEvent,
+  imageResultEvent,
   type ModelEvent,
   type ModelRoute,
   managedBotEvent,
@@ -555,6 +556,19 @@ const KINDS: [string, ModelEvent][] = [
       },
       TOOLS,
     ),
+  ],
+  [
+    "image-result",
+    imageResultEvent("tcldbot", {
+      job: "img-0123456789ab",
+      outcome: "failed",
+      reason: "refused: the model refused the prompt",
+      providerMessage: EVIL,
+      for: "Ann (@ann, 5)",
+      dir: "/tmp/out",
+      revisedPrompt: EVIL,
+      at: NOW,
+    }),
   ],
   [
     "managed-bot",

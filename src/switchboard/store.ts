@@ -28,6 +28,7 @@ import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
 import { hashtagsInText, tagsColumn } from "../shared/tags.js";
 import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
 import { ALL_WATCH_SCHEMA, AllWatchStore } from "./all-watch.js";
+import { APP_FILES_SCHEMA, AppFileStore } from "./app-files.js";
 import {
   APP_CHANNELS_SCHEMA,
   APP_DIRECT_LINKS_SCHEMA,
@@ -50,6 +51,7 @@ import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GRANTS_SCHEMA, GrantStore } from "./grant-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { handoffPath, writeHandoff } from "./handoff.js";
+import { IMAGE_USAGE_SCHEMA, ImageUsageStore } from "./image-usage-store.js";
 import { JOB_RUN_OUTCOME_COLUMNS, JOB_RUNS_SCHEMA, JobStore } from "./job-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import {
@@ -129,7 +131,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 70;
+const SCHEMA_VERSION = 71;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -801,6 +803,10 @@ export class MessageStore {
   readonly welcome: WelcomeStore;
   /** Daily token roll-ups, as sessions metered them. */
   readonly usage: UsageStore;
+  /** Daily roll-ups of image generation (docs/design/model-tools.md#metering). */
+  readonly imageUsage: ImageUsageStore;
+  /** Model results kept for Mini Apps, and when each goes (app-files.ts). */
+  readonly appFiles: AppFileStore;
   /** Boosts of the groups the bot is in. */
   readonly boosts: BoostStore;
   /** Join requests the guard answered. */
@@ -856,6 +862,8 @@ export class MessageStore {
     this.sessions = new SessionStore(db, (at) => uuidv7(at));
     this.welcome = new WelcomeStore(db);
     this.usage = new UsageStore(db);
+    this.imageUsage = new ImageUsageStore(db);
+    this.appFiles = new AppFileStore(db);
     this.boosts = new BoostStore(db);
     this.guard = new GuardStore(db);
     this.watch = new WatchStore(db);
@@ -1056,6 +1064,11 @@ export class MessageStore {
       if (!columns.some((known) => known.name === "origin")) {
         db.exec(POLL_ORIGIN_STEP);
       }
+    }
+    if (version < 71) {
+      // 70 → 71: the image roll-up and the results kept for apps (docs/design/model-tools.md).
+      db.exec(IMAGE_USAGE_SCHEMA);
+      db.exec(APP_FILES_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

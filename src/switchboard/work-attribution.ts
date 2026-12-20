@@ -143,6 +143,12 @@ export function workStartOf(
       return event.attribution === undefined
         ? undefined
         : { start: { ...parseWorkAttribution(event.attribution), timer: event.id } };
+    case "image-result":
+      // Whom the call was for (docs/design/model-tools.md#the-session-tool): the session goes on
+      // working for the person (or the timer or watch) it made the picture for.
+      return event.attribution === undefined
+        ? undefined
+        : { start: parseWorkAttribution(event.attribution) };
     default:
       return undefined;
   }

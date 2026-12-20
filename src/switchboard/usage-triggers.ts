@@ -210,6 +210,9 @@ export function triggerOf(event: RoutedEvent, people: PeopleLookup): TriggerStar
       };
     case "timer":
       return { trigger: { kind: "timer", id: cut(event.id) } };
+    case "image-result":
+      // What started the call: the work after its result is metered to the same.
+      return event.trigger === undefined ? undefined : { trigger: event.trigger };
     default:
       return undefined;
   }

@@ -90,7 +90,13 @@ const PREFLIGHT = {
 };
 
 /** What a page on a stale bearer token may still ask: enough to move to the new version. */
-const STALE_ALLOWED = new Set(["version", "whoami", "token", "events", "logout"]);
+const STALE_ALLOWED = new Set(["version", "whoami", "token", "events", "logout", "files"]);
+
+/**
+ * The extensions whose app pages are model tools a manifest declares (docs/design/model-tools.md#the-app-method):
+ * on a bot where the extension is off, their pages answer 503.
+ */
+const MODEL_TOOL_PAGES: Readonly<Record<string, string>> = { images: "image generation" };
 
 export class AppsHttp {
   readonly #apps: AppsService;
@@ -772,6 +778,15 @@ export class AppsHttp {
       await this.#extensionPage(req, res, app, page, person, headers);
       return;
     }
+    const tool = MODEL_TOOL_PAGES[sub.split("/")[0] ?? ""];
+    if (page === undefined && tool !== undefined && sub.includes("/")) {
+      json(res, 503, headers, error("unavailable", `${tool} is not on for this bot`));
+      return;
+    }
+    if (sub.startsWith("files/")) {
+      await this.#modelFile(req, res, app, sub.slice("files/".length), person, headers);
+      return;
+    }
     if (sub.startsWith("api/")) {
       const [name = "", ...restPath] = sub.slice("api/".length).split("/");
       const route = app.spec.routes[name];
@@ -991,6 +1006,7 @@ export class AppsHttp {
       mountPath: `${this.#apps.basePath}${app.mount}`,
       url: `${this.#publicUrl}${app.mount}`,
       isolation: app.spec.isolation,
+      ...(app.spec.images === true && { images: true }),
     };
   }
 
@@ -1045,7 +1061,7 @@ export class AppsHttp {
     }
     let body: unknown;
     if (method === "POST") {
-      const read = await readJson(req, 4096);
+      const read = await readJson(req, page.maxBodyBytes ?? 4096);
       if (!read.ok) {
         json(res, read.status, headers, error(read.code, read.message));
         return;
@@ -1070,6 +1086,49 @@ export class AppsHttp {
       });
       json(res, 500, headers, error("internal", "the extension failed"));
     }
+  }
+
+  /**
+   * `_tc/files/<result id>/<n>.<ext>`: a model tool's result kept for the app
+   * (docs/design/model-tools.md#results-for-apps-files-and-retention), for whoever may open
+   * the app, with its session; gone once its keep ran out.
+   */
+  async #modelFile(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    rest: string,
+    person: Person,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const method = req.method ?? "GET";
+    if (method !== "GET" && method !== "HEAD") {
+      json(res, 405, headers, error("bad_request", "GET only"));
+      return;
+    }
+    const [id = "", name = "", ...more] = rest.split("/");
+    const file =
+      person.userId === undefined || more.length > 0
+        ? undefined
+        : this.#apps.files?.file(app.id, id, name);
+    if (file === undefined) {
+      json(res, 404, headers, error("not_found", "no such file (or it is no longer kept)"));
+      return;
+    }
+    let data: Buffer;
+    try {
+      data = await readFile(file.path);
+    } catch {
+      json(res, 404, headers, error("not_found", "no such file (or it is no longer kept)"));
+      return;
+    }
+    res.writeHead(200, {
+      ...headers,
+      "content-type": file.mime,
+      "cache-control": "private, no-store",
+      "content-length": String(data.length),
+    });
+    res.end(method === "HEAD" ? undefined : data);
   }
 
   async #storageRoute(

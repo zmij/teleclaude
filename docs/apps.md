@@ -379,6 +379,7 @@ An optional `app.json` in the folder:
 - `routes`: see [Routes](#routes).
 - `follow`: the extensions' event sources the app's live events follow: see
   [Following an extension's events](#following-an-extensions-events).
+- `images`: `true` lets the app make pictures with `app.images.generate`: see [Images](#images).
 
 A publish is refused with every reason listed: unknown fields, a bad id or mount, a missing entry,
 a file outside the folder or a symlink it lists, a refused CSP origin, too many files or bytes, a
@@ -816,6 +817,45 @@ End to end, with the `summary` route above:
 Model routes answer 503 while no session is attached to the bot; static and storage routes keep
 working. At most 20 requests per app (200 in all) wait for an answer at once; more get 429.
 
+## Images
+
+On a bot with the [images extension](images.md), an app whose manifest says `"images": true` can
+make pictures as the person who opened it:
+
+```js
+const result = await app.images.generate({
+  prompt: "A watercolour of the harbour at dawn",
+  inputs: [file], // optional: File or Blob objects, or { result, index } of an earlier result
+  size: "1024x1024", // optional
+  count: 1, // optional
+  keep: "7d", // optional: how long the files are kept; default 7d, or "forever"
+});
+// { id, images: [{ url, mime, width, height }], revisedPrompt?, partial?, failures?, expires }
+```
+
+- An app without `"images": true` gets 403 (`forbidden`); a bot without the extension answers 503
+  (`unavailable`). Public visitors can't call it: there is nobody to attribute the call to.
+- Each call goes through the owner's per-person grants for the person who asked, as a session's
+  does ([Images: permission](images.md#permission)). A denial rejects with `forbidden` (the
+  body's code `denied`, or `timed_out` when the owner didn't answer in time); `unavailable` and
+  `server` (`failed`) mean no picture was made, with the reason, and a refusal's words on
+  `error.body.providerMessage` as data.
+- It answers asynchronously, as [async model routes](#model-routes) do: the page gets `202` and a
+  request id at once, the answer comes on the person's `user` channel, with `_tc/requests/<id>` as
+  the fallback. The promise waits as long as the prompt and the model take, with no time limit of
+  its own; pass `signal` to stop waiting.
+- When some of a batch's pictures fail, the result has the ones made, `partial: true` and
+  `failures` (each one's kind and message, and the fix or when a limit lifts).
+- The files are kept for the app under the bot's state (`apps-files/<app id>/<result id>/`), never
+  in its published folder, and served at `<mount>_tc/files/<result id>/<n>.<ext>` to whoever may
+  open the app, with its session. Who sees a picture is the app's business: store its URL, show it,
+  share it.
+- `keep` is a duration (`12h`, `7d`) or `forever`; the config's `max-keep` is the ceiling, and a
+  longer `keep` is held to it. The switchboard sweeps results whose keep ran out. While the app is
+  discarded its mount answers 410 and the files aren't served; they go when their keep runs out,
+  or when the app is forgotten.
+- An earlier result's image is an input by `{ result: id, index }`, without uploading it again.
+
 ## Live events
 
 Open pages can listen to `<mount>_tc/events`, a stream of server-sent events (one per page; the
@@ -1003,6 +1043,8 @@ const diff = await app.api.call("diff");
   `ui.onTheme(callback)` calls back when they change, and returns a function that stops it.
 - `github(route)` signs the person in to GitHub through a `github-user` route; see
   [GitHub sign-in](#github-sign-in).
+- `images.generate(options)` makes pictures, for apps that declare `"images": true`; see
+  [Images](#images).
 
 Every request carries `X-Teleclaude: 1`; requests other than `GET` without it, or from another
 origin, are refused. In a [sandboxed app](#sandboxed-apps) the library also takes the bearer token

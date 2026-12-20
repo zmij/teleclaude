@@ -81,7 +81,10 @@ The switchboard checks each meter (a known route, at most 16 models, whole token
   - `user` groups by the person behind the work: the owner and people with access by name
     (`Ann (@ann, 123)`), others by id, and work with no person behind it (timers, watches, the
     runner, ...) on a line of its own.
-- A session uses the read-only `usage` tool (the same ranges and groupings). Grouping by `user` is
+- `/usage images` reads the [image generation](images.md#metering) counts instead of tokens, by
+  `user` (the default), `session`, `model` or `day`: `/usage 7d images model`.
+- A session uses the read-only `usage` tool (the same ranges and groupings; `view: images` for
+  the image counts). Grouping by `user` is
   for the owner's own sessions: other OS users' sessions (`share:`) are refused it, unless trusted.
 - From a shell: `node dist/ctl.mjs usage --bot=<name> --range=7d --by=day` (no session needed).
 

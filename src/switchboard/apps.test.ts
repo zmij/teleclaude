@@ -16,6 +16,7 @@ import type {
 import { type AppRequestEvent, type AppsConfig, DAY_MS, parseAppsAction } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
+import { AppFiles } from "./app-files.js";
 import { SDK_JS } from "./app-sdk.js";
 import { AppsHttp } from "./apps-http.js";
 import {
@@ -240,6 +241,7 @@ async function harness(
     home: path.join(root, "home"),
     checkInitData: (data, now) => checkInitData(data, KEY, now),
     extensionRoutes,
+    files: new AppFiles(store.appFiles, path.join(root, "apps-files"), () => clock.now),
   });
   await service.start();
   const http = new AppsHttp(service);
@@ -907,6 +909,83 @@ describe("extension route types", () => {
       { page: "callback", method: "GET" },
       { page: "finish", method: "POST", person: OWNER, body: { state: "s" } },
     ]);
+  });
+});
+
+describe("image generation's page and files", () => {
+  const PNG = Buffer.from(
+    "89504e470d0a1a0a0000000d49484452000000010000000208060000009977fa1f",
+    "hex",
+  );
+  const headers = (cookie: string) => ({
+    cookie,
+    origin: ORIGIN,
+    "x-teleclaude": "1",
+    "content-type": "application/json",
+  });
+
+  it("answers 503 when the bot has no image generation", async () => {
+    await publish(await folder("board", { "index.html": "x", "app.json": '{"images": true}' }));
+    const cookie = await enter("board");
+    const off = await fetch(`${h.base}/tlc/apps/board/_tc/images/generate`, {
+      method: "POST",
+      headers: headers(cookie),
+      body: JSON.stringify({ prompt: "a cat" }),
+    });
+    expect(off.status).toBe(503);
+    expect(await off.json()).toMatchObject({ error: { code: "unavailable" } });
+  });
+
+  it("tells the page whether the app declared images, and serves its kept files to its people", async () => {
+    const seen: (boolean | undefined)[] = [];
+    const routes: ExtensionRoutes = {
+      types: () => new Map(),
+      handle: async () => ({ status: 404 }),
+      page: (extension, pagePath) =>
+        extension === "images" && pagePath === "generate"
+          ? {
+              path: "generate",
+              session: true,
+              methods: ["POST"],
+              handle: async (request) => {
+                seen.push(request.app.images);
+                return { status: 200, json: {} };
+              },
+            }
+          : undefined,
+    };
+    await teardown();
+    h = await harness({}, undefined, routes);
+    await publish(await folder("board", { "index.html": "x", "app.json": '{"images": true}' }));
+    await publish(await folder("plain", { "index.html": "x" }));
+    const cookie = await enter("board");
+    for (const app of ["board", "plain"]) {
+      const answer = await fetch(`${h.base}/tlc/apps/${app}/_tc/images/generate`, {
+        method: "POST",
+        headers: headers(app === "board" ? cookie : await enter(app)),
+        body: "{}",
+      });
+      expect(answer.status).toBe(200);
+    }
+    expect(seen).toEqual([true, undefined]);
+    const files = h.service.files as AppFiles;
+    const result = await files.write("board", [{ bytes: PNG, mime: "image/png" }], 60_000);
+    const url = `${h.base}/tlc/apps/board/_tc/files/${result.id}/1.png`;
+    const served = await fetch(url, { headers: { cookie } });
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("image/png");
+    expect(served.headers.get("cache-control")).toBe("private, no-store");
+    expect(Buffer.from(await served.arrayBuffer())).toEqual(PNG);
+    expect((await fetch(url)).status).toBe(401);
+    expect(
+      (
+        await fetch(`${h.base}/tlc/apps/plain/_tc/files/${result.id}/1.png`, {
+          headers: { cookie: await enter("plain") },
+        })
+      ).status,
+    ).toBe(404);
+    h.clock.now += 60_000;
+    expect((await fetch(url, { headers: { cookie } })).status).toBe(404);
   });
 });
 
@@ -3309,7 +3388,7 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 70 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 71 });
     check.close();
   });
 
@@ -3325,7 +3404,7 @@ describe("the store", () => {
     expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 70 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 71 });
     check.close();
   });
 
@@ -3341,7 +3420,7 @@ describe("the store", () => {
     expect(store.apps.channelAccess("ask", "staff")).toEqual([FRIEND]);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 70 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 71 });
     check.close();
   });
 
@@ -3368,7 +3447,7 @@ describe("the store", () => {
     expect(store.apps.session("t")?.telegram).toBe(true);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 70 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 71 });
     check.close();
   });
 
@@ -3385,7 +3464,7 @@ describe("the store", () => {
     expect(store.apps.directLinkOf("demo")).toBe("demo_board");
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 70 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 71 });
     check.close();
   });
 
@@ -3403,7 +3482,7 @@ describe("the store", () => {
     expect(
       check.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'github_users'").get(),
     ).toEqual({ n: 0 });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 70 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 71 });
     check.close();
   });
 

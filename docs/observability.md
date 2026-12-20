@@ -101,6 +101,8 @@ counters ([Metering](metering.md#opentelemetry)). Outcomes of Bot API calls are 
 | `teleclaude.permission.requests`       | counter   |         |                                           | Permission prompts put to the owner in Telegram                        |
 | `teleclaude.permission.outcomes`       | counter   |         | `outcome`                                 | Relayed prompts decided (`allowed`, `denied`, `timed-out`, `closed-*`) |
 | `teleclaude.permission.duration`       | histogram | s       | `outcome`                                 | From a relayed prompt to its outcome                                   |
+| `teleclaude.images.calls`              | counter   |         | `provider`,`model`,`caller`,`outcome`     | Image model calls (`done`, `denied`, `refused`, `failed`)              |
+| `teleclaude.images.generated`          | counter   |         | `provider`,`model`,`caller`               | Images the image model made                                            |
 | `teleclaude.alerts`                    | counter   |         | `kind`,`phase`                            | Owner alerts (`raised`, `sent`, `suppressed`, `recovered`, `failed`)   |
 | `gen_ai.client.inference.usage.*`      | counter   | {token} | see [Metering](metering.md#opentelemetry) | Tokens the sessions spent, per model, route and trigger                |
 | `teleclaude.meters`                    | counter   |         | see [Metering](metering.md#opentelemetry) | Meters received ([Metering](metering.md))                              |

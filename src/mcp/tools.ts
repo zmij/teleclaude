@@ -678,7 +678,9 @@ const USAGE_DEFINITION: Definition = {
     "the last 7 or 30 days (UTC), grouped by model, session, route or day. Measured by " +
     "the plugin from the engine's usage reports; no message content. By trigger: what " +
     "started the work (owner, user, creator, role, timer, watch, app, command, runner, ...); " +
-    "by user: the person behind it.",
+    "by user: the person behind it. View images: the image calls instead (model tools), " +
+    "with the images made, edits, denials, refusals, failures and what the provider reported " +
+    "spending, by user (default), session, model or day.",
   inputSchema: {
     type: "object",
     properties: {
@@ -687,7 +689,12 @@ const USAGE_DEFINITION: Definition = {
       by: {
         type: "string",
         enum: ["model", "session", "route", "day", "trigger", "user"],
-        description: "Default model.",
+        description: "Default model (images: user; images take user, session, model or day).",
+      },
+      view: {
+        type: "string",
+        enum: ["tokens", "images"],
+        description: "tokens (default) or images.",
       },
     },
   },
@@ -982,6 +989,9 @@ function usageTool(context: ToolContext): McpTool {
       }
       if (typeof input.by === "string") {
         args.push(`--by=${input.by}`);
+      }
+      if (input.view === "images") {
+        args.push("--view=images");
       }
       const reply = await context.ctl(args, bot === undefined ? {} : { bot });
       return reply.ok && typeof reply.usageText === "string"

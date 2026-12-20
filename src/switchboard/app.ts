@@ -108,6 +108,7 @@ import {
   Alerts,
   pollingStopDetail,
 } from "./alerts.js";
+import { AppFiles } from "./app-files.js";
 import type { AppRecord } from "./app-store.js";
 import { appTokenKey } from "./app-tokens.js";
 import { AppsHttp } from "./apps-http.js";
@@ -167,6 +168,7 @@ import { grantsForm } from "./grants-form.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { HttpRoutes } from "./http-routes.js";
+import { labelImageUsers } from "./image-usage-store.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { type InlineApp, InlineService } from "./inline.js";
 import { JobClock, type TimerFire } from "./jobs.js";
@@ -700,6 +702,8 @@ export interface SwitchboardDeps {
   extensionDataDir?: string;
   /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
   appsDir?: string;
+  /** Where model tools' results for apps are kept (default: the data dir's apps-files/<bot>). */
+  appsFilesDir?: string;
   /** Where files that come through upload links land (default: the data dir's uploads/<bot>). */
   uploadsDir?: string;
   /** Where secrets that come through secret links are written (default: the data dir's secrets/<bot>). */
@@ -5175,6 +5179,42 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
                 }
               }
             },
+            // An extension's model call for an app's person, answered later (sdk.apps.requests).
+            requests: {
+              open: (call) => {
+                const userId = call.person?.userId;
+                if (apps === undefined || userId === undefined) {
+                  throw new Error("an app's request needs the person who asked");
+                }
+                return apps.requests.openOwn(call.app.id, userId);
+              },
+              answer: (id, answer) => {
+                apps?.requests.answer(id, answer);
+              },
+            },
+            // Model files for apps (sdk.apps.files), served under the app's own mount.
+            files: {
+              write: async (appId, images, keepMs) => {
+                const app = apps?.get(appId);
+                const files = apps?.files;
+                if (app === undefined || files === undefined) {
+                  throw new Error(`no app ${appId}`);
+                }
+                const result = await files.write(appId, images, keepMs);
+                const base = `${apps?.url(app) ?? ""}_tc/files/${result.id}/`;
+                return {
+                  id: result.id,
+                  files: result.files.map((file) => ({
+                    url: `${base}${file.name}`,
+                    mime: file.mime,
+                    ...(file.width !== undefined && { width: file.width }),
+                    ...(file.height !== undefined && { height: file.height }),
+                  })),
+                  ...(result.expiresAt !== undefined && { expiresAt: result.expiresAt }),
+                };
+              },
+              read: async (appId, resultId, index) => apps?.files?.read(appId, resultId, index),
+            },
           },
     // Extensions' forms (sdk.forms), on the same engine and wiring as /spawn.
     forms: (extension, definition) => {
@@ -5219,6 +5259,40 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     ask: (extension, request) => codeCommands.ask(extension, request),
     // Per-user grants (sdk.permissions.check): whom a call is for is the switchboard's own record.
     permissions: (extension, request) => checkGrant(extension, request),
+    // Whom a call would be attributed to now, in words (sdk.permissions.whom).
+    whom: (attribution) => {
+      if ("session" in attribution) {
+        const caller = server.grantCallerOf(attribution.session.identity);
+        return caller === undefined ? undefined : grantGate.attributionText(caller.attribution);
+      }
+      const userId = attribution.app.person?.userId;
+      return userId === undefined
+        ? undefined
+        : grantGate.attributionText(server.personWork(userId));
+    },
+    // Model tools' results, to the session that called (docs/design/model-tools.md#the-session-tool).
+    imageResult: async (to, event, images) => {
+      const delivered = await server.deliverImageResult(to, event, images);
+      events.info("images.result", "an image job's result was delivered", {
+        job: delivered.job,
+        outcome: delivered.outcome,
+        files: delivered.files?.length ?? 0,
+        hand_off: delivered.handOff !== undefined,
+      });
+    },
+    // Model tools' metering (docs/design/model-tools.md#metering).
+    meterImages: (call) => {
+      store.imageUsage.add(call);
+      telemetry.imageCall(
+        {
+          provider: call.provider,
+          model: call.model,
+          caller: call.caller.kind,
+          outcome: call.outcome,
+        },
+        call.outcome === "done" ? call.images : 0,
+      );
+    },
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
     telegram: {
@@ -5479,6 +5553,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       config: bot.apps,
       basePath: bot.webhooks.basePath,
       dir: deps.appsDir ?? path.join(dataDir(), "apps", bot.fileKey),
+      files: new AppFiles(
+        store.appFiles,
+        deps.appsFilesDir ?? path.join(dataDir(), "apps-files", bot.fileKey),
+      ),
       store: store.apps,
       ownerId: bot.ownerId,
       accessOf: (userId) => store.accessOf(userId, bot.ownerId),
@@ -6756,7 +6834,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         };
       }
       const threadId = await server.ownerTopicFor(caller.sessionId);
-      return grantGate.check({
+      const verdict = await grantGate.check({
         ...base,
         attribution: caller.attribution,
         ...(caller.role !== undefined && { role: caller.role }),
@@ -6764,6 +6842,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         source: { kind: "session", name: caller.name, roles: caller.roles },
         ...(threadId !== undefined && { threadId }),
       });
+      return {
+        ...verdict,
+        call: {
+          attribution: caller.attribution,
+          ...(caller.role !== undefined && { role: caller.role }),
+          trigger: caller.trigger,
+        },
+      };
     }
     const call = request.attribution.app;
     const userId = call.person?.userId;
@@ -6776,11 +6862,16 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       };
     }
     // An app's prompt goes to the owner's active topic.
-    return grantGate.check({
+    const attribution = server.personWork(userId);
+    const verdict = await grantGate.check({
       ...base,
-      attribution: server.personWork(userId),
+      attribution,
       source: { kind: "app", id: call.app.id, title: call.app.title },
     });
+    return {
+      ...verdict,
+      call: { attribution, trigger: { kind: "app", id: call.app.id, user: userId } },
+    };
   };
 
   const prune = (): void => {
@@ -6807,6 +6898,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       if (rollups > 0) {
         events.info("store.usage-pruned", "deleted token roll-ups past their retention", {
           count: rollups,
+        });
+      }
+      const images = store.imageUsage.pruneBefore(now - bot.usageRetentionMs);
+      if (images > 0) {
+        events.info("store.image-usage-pruned", "deleted image roll-ups past their retention", {
+          count: images,
         });
       }
     }
@@ -7349,6 +7446,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     usage: (range, by) =>
       labelUsers(store.usage.report(range, by), userNamer(store.grants(), bot.ownerId)),
+    imageUsage: (range, by) =>
+      labelImageUsers(store.imageUsage.report(range, by), userNamer(store.grants(), bot.ownerId)),
     parts: { bot: bot.name, head: () => extensions.partsHead() },
     observe: (event) => observe?.(event),
     extensions: {

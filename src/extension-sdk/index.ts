@@ -11,6 +11,7 @@
  */
 
 import type { RunnerPeer } from "../shared/extension-channel.js";
+import type { ImageFailure, ImageOutcome } from "../shared/model-results.js";
 import type { Route, RouteDefinition } from "../shared/routes.js";
 import type { FormDefinition } from "../switchboard/form-engine.js";
 import type { PermissionAsk, PermissionVerdict } from "../switchboard/grants.js";
@@ -220,6 +221,35 @@ export interface ExtensionSdk<C = unknown> {
     methods: {
       register: (name: string, handler: AppMethodHandler) => void;
     };
+    /**
+     * Requests answered later, as async model routes are (docs/apps.md): `open` gives a request
+     * id for the person, which the page gets with a 202 at once; `answer` delivers the answer
+     * on the person's `user` channel, and `_tc/requests/<id>` gives it as the fallback. A request
+     * opened here waits for its answer as long as it takes.
+     */
+    requests: {
+      open: (call: AppMethodCall) => string;
+      answer: (id: string, answer: AppRequestAnswer) => void;
+    };
+    /**
+     * Model files for apps (docs/design/model-tools.md#results-for-apps-files-and-retention):
+     * a result's files, written by the switchboard into the app's own folder and served at
+     * `<mount>_tc/files/<result id>/<n>.<ext>` under the app's access rules, kept for `keepMs`
+     * (undefined: until deleted), then swept.
+     */
+    files: {
+      write: (
+        appId: string,
+        images: readonly { bytes: Uint8Array; mime: string }[],
+        keepMs: number | undefined,
+      ) => Promise<AppFilesResult>;
+      /** A file of a result still kept, by its index (an earlier result as an input). */
+      read: (
+        appId: string,
+        resultId: string,
+        index: number,
+      ) => Promise<{ bytes: Uint8Array; mime: string } | undefined>;
+    };
   };
   /**
    * Pre-filled forms in the owner's private chat, on the switchboard's form
@@ -384,10 +414,84 @@ export interface ExtensionSdk<C = unknown> {
    */
   readonly permissions: {
     check: (request: PermissionCheck) => Promise<PermissionVerdict>;
+    /**
+     * Whom a call would be attributed to now, in words (as a verdict's `for` names it), for a
+     * tool that answers before the check ends; undefined when nobody is known.
+     */
+    whom: (attribution: PermissionCheck["attribution"]) => string | undefined;
+  };
+  /**
+   * Model tools' results for the sessions that called them (docs/design/model-tools.md#the-session-tool):
+   * `imageResult` delivers an `image-result` event to the calling session, now or when it
+   * attaches again. Its images are written into `dir` for a session of the switchboard's own
+   * user, or handed over as contents for the others (`caller.files`).
+   */
+  readonly sessions: {
+    imageResult: (to: Caller, result: ImageResultDelivery) => Promise<void>;
+  };
+  /**
+   * Metering of model tools (docs/design/model-tools.md#metering): each call counted in the
+   * bot's daily roll-up, read with `/usage ... images` and the `usage` tool.
+   */
+  readonly metering: {
+    images: (call: MeteredImageCall) => void;
   };
 }
 
+/** What a session's image job came to, for `sdk.sessions.imageResult`. */
+export interface ImageResultDelivery {
+  job: string;
+  outcome: ImageOutcome;
+  reason?: string;
+  /** The provider's own words (a refusal's): data. */
+  providerMessage?: string;
+  dir: string;
+  /** On `partial`: the pictures that failed (never a provider's log-only details). */
+  failures?: readonly ImageFailure[];
+  /** On `done` and `partial`: the files, by the names they get in `dir`. */
+  images?: readonly { bytes: Uint8Array; name: string }[];
+  revisedPrompt?: string;
+  /** The call as the permission check found it: the result starts work for the same. */
+  verdict?: PermissionVerdict;
+}
+
+/** One model call, as `sdk.metering.images` counts it. */
+export interface MeteredImageCall {
+  provider: string;
+  model: string;
+  /** Who made it: a session by name, or an app by id. */
+  caller: { kind: "session" | "app"; name: string };
+  /** The check's verdict: whom and what started it. */
+  verdict?: PermissionVerdict;
+  size?: string;
+  outcome: "done" | "denied" | "refused" | "failed";
+  edit: boolean;
+  images: number;
+  /** What the provider reported spending (`ImageResult.usage`). */
+  spent?: Readonly<Record<string, number>>;
+}
+
+/**
+ * The answer to a request opened with `sdk.apps.requests.open`: 200 with its body, or an error
+ * status whose body is `{ error: { code, message } }` (the page's library rejects with them).
+ */
+export interface AppRequestAnswer {
+  status: 200 | 400 | 403 | 404 | 422 | 500 | 503;
+  body?: unknown;
+}
+
+/** A result written for an app. */
+export interface AppFilesResult {
+  id: string;
+  /** Its files, in order, with their URLs under the app's mount. */
+  files: { url: string; mime: string; width?: number; height?: number }[];
+  /** When it goes (ms since epoch); absent: kept until deleted. */
+  expiresAt?: number;
+}
+
+export type { ImageFailure, ImageOutcome } from "../shared/model-results.js";
 export type {
+  CheckedCall,
   PermissionAsk,
   PermissionOutcome,
   PermissionReason,
@@ -867,6 +971,8 @@ export interface AppContext {
   url: string;
   /** path: the app's pages share the listener's origin; sandbox: an opaque origin. */
   isolation: "path" | "sandbox";
+  /** Its manifest declares image use (`"images": true`, docs/design/model-tools.md#the-app-method). */
+  images?: boolean;
 }
 
 /** An app as `apps.get` describes it. */
@@ -922,6 +1028,8 @@ export interface AppPageDefinition {
   methods?: readonly ("GET" | "POST")[];
   /** Per person (or address), e.g. { count: 10, windowMs: 60_000 }. */
   rate?: { count: number; windowMs: number };
+  /** The largest JSON body a POST takes (default 4 KiB). */
+  maxBodyBytes?: number;
   handle: (request: AppPageRequest) => Promise<AppRouteAnswer>;
 }
 
@@ -984,6 +1092,12 @@ export interface ToolDefinition {
    * shows it to sandbox sessions only through such a role).
    */
   settings?: boolean;
+  /**
+   * The input's properties that name files the session gives (an absolute path, or a list of
+   * them): a session whose files travel as contents has its side upload them with the call, and
+   * the handler reads each with `caller.readFile`.
+   */
+  files?: readonly string[];
   handle: (input: unknown, caller: Caller) => Promise<ToolResult>;
 }
 
@@ -1017,6 +1131,19 @@ export interface Caller {
    * checks it: a tool posting for its caller asks first.
    */
   maySendTo: (chatId: number) => boolean;
+  /**
+   * How files reach the session: `paths`, the switchboard writes into its folders (a session
+   * of the switchboard's own OS user); `contents`, they travel as contents, which its side
+   * fetches (another OS user's, another host's, a sandbox's: the switchboard never writes
+   * into their folders). Absent for a call from outside a session.
+   */
+  files?: "paths" | "contents";
+  /**
+   * Reads a file the session gave in one of the tool's file inputs ({@link ToolDefinition.files}),
+   * by the rules for its kind of session: a path the session's user may read, or what its side
+   * uploaded. Only while the tool call runs (an upload goes with the call's connection).
+   */
+  readFile?: (ref: string) => Promise<{ bytes: Buffer; name: string }>;
 }
 
 export interface ToolResult {

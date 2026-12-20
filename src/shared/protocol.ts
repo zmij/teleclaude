@@ -52,8 +52,10 @@ import {
   type GuardVerdict,
 } from "./guard.js";
 import { type AttachIdentity, cleanSessionName, isUuid, MAX_IDENTITY_NAME } from "./identity.js";
+import { IMAGE_USAGE_BYS, type ImageUsageReport } from "./image-usage.js";
 import type { InlineDiscoverEvent } from "./inline.js";
 import type { JobsReport } from "./jobs.js";
+import type { ImageResultEvent } from "./model-results.js";
 import {
   type OneShotLinkOutcome,
   type OneShotLinkSpec,
@@ -984,6 +986,11 @@ export type SessionEvent =
   | UploadReceivedEvent
   /** A person used this session's secret link: the path of the file holding it, never the value. */
   | SecretReceivedEvent
+  /**
+   * A model tool's job ended (docs/design/model-tools.md#the-session-tool): for the session
+   * that made the call, held while it is away. The revised prompt and a provider's words are data.
+   */
+  | ImageResultEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
   | {
       type: "admin-result";
@@ -1363,7 +1370,15 @@ type RequestKind =
    */
   | { id: number; type: "handoff"; sessionId: string; from: string; to: string }
   /** The bot's token roll-up (the owner's and control session's view). */
-  | { id: number; type: "usage"; sessionId: string; range: UsageRange; by: UsageBy }
+  | {
+      id: number;
+      type: "usage";
+      sessionId: string;
+      range: UsageRange;
+      by: UsageBy;
+      /** `images`: the image calls (docs/design/model-tools.md#metering), by user, session, model or day. */
+      view?: "images";
+    }
   /**
    * What the bot's extensions offer an attached session (docs/design/extensions.md):
    * their tools, the text of the `teleclaude:extensions` skill, their session commands.
@@ -3146,6 +3161,8 @@ export interface ExtensionsResult {
     extension: string;
     description: string;
     inputSchema: Record<string, unknown>;
+    /** Its input properties that name files: a session whose files travel as contents uploads them. */
+    files?: string[];
   }[];
   /** The `teleclaude:extensions` skill's text ("" when no extension brings one). */
   skill: string;
@@ -3239,6 +3256,8 @@ export type Response =
       secretary?: SecretaryResult;
       presses?: ButtonPress[];
       usage?: UsageReport;
+      /** A `usage` request's images view. */
+      imageUsage?: ImageUsageReport;
       admin?: AdminOutcome;
       access?: AccessOutcome;
       bots?: BotsOutcome;
@@ -4143,11 +4162,23 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (typeof range !== "string" || !(USAGE_RANGES as readonly string[]).includes(range)) {
         throw new ProtocolError(`range must be one of ${USAGE_RANGES.join(", ")}`);
       }
-      const by = record.by ?? "model";
-      if (typeof by !== "string" || !(USAGE_BYS as readonly string[]).includes(by)) {
-        throw new ProtocolError(`by must be one of ${USAGE_BYS.join(", ")}`);
+      const view = record.view;
+      if (view !== undefined && view !== "images") {
+        throw new ProtocolError("view must be images (or absent: tokens)");
       }
-      return { id, type, sessionId, range: range as UsageRange, by: by as UsageBy };
+      const by = record.by ?? (view === "images" ? "user" : "model");
+      const bys: readonly string[] = view === "images" ? IMAGE_USAGE_BYS : USAGE_BYS;
+      if (typeof by !== "string" || !bys.includes(by)) {
+        throw new ProtocolError(`by must be one of ${bys.join(", ")}`);
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        range: range as UsageRange,
+        by: by as UsageBy,
+        ...(view !== undefined && { view }),
+      };
     }
     case "attach": {
       const { ifUnattached, resume, takeover, wasFront, rolesSource } = record;
