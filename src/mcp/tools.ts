@@ -31,7 +31,7 @@ import { REACTION_EMOJI } from "../shared/reactions.js";
 import type { StickersOutcome } from "../shared/stickers.js";
 import type { LogsResult } from "../shared/telemetry/query.js";
 import type { TimerOutcome } from "../shared/timers.js";
-import { groupTool, membersTool } from "./admin.js";
+import { groupTool, manageTopicsTool, membersTool } from "./admin.js";
 import { doctorTool } from "./doctor.js";
 import {
   formatHistory,
@@ -53,6 +53,7 @@ import { type SendContext, sendTool } from "./send.js";
 import type { McpTool, ToolResult } from "./server.js";
 import type { CtlReply, CtlRunner } from "./session.js";
 import { newPollTool, sessionSendTool, sessionsTool, spawnTool } from "./sessions.js";
+import { tagWatchTool, topicWatchTool } from "./watches.js";
 
 /** What the tools need: `ctl` as the session, and where its replies go by default. */
 export { botLabel };
@@ -2531,6 +2532,9 @@ export function tools(context: ToolContext): McpTool[] {
     sessionsTool(context),
     groupTool(context),
     membersTool(context),
+    manageTopicsTool(context),
+    tagWatchTool(context),
+    topicWatchTool(context),
     inlineTool(context),
     allWatchTool(context),
     claimTool(context),
