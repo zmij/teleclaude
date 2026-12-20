@@ -20,6 +20,7 @@ import { nextPlan, planButtons, planText } from "./custody.js";
 import type { DraftSlots } from "./draft-budget.js";
 import type {
   HarnessEvent,
+  HarnessProcesses,
   HarnessSession,
   LimitsReading,
   ToolCall,
@@ -50,7 +51,7 @@ import {
   savedPromptOf,
 } from "./input.js";
 import { PluginMenu } from "./plugin-menu.js";
-import type { KillOutcome, ToolMatch } from "./processes.js";
+import type { KillOutcome } from "./processes.js";
 import {
   CODEX_READING_NOTE,
   checkRefusal,
@@ -146,13 +147,10 @@ export interface ConversionDeps {
    */
   persist?(state: ConversationState): void;
   /**
-   * claude's processes, for the stall checks: whether a background command
-   * still runs, and killing a stalled Bash command (with what it started).
+   * The harness's processes, for the stall checks: whether a background command
+   * still runs, and killing a stalled command (with what it started).
    */
-  processes?: {
-    find(claudePid: number, command: string): Promise<ToolMatch["kind"]>;
-    kill(claudePid: number, command: string): Promise<KillOutcome>;
-  };
+  processes?: HarnessProcesses;
   /** The `claude plugin` CLI, for the owner's plugin commands (harness-commands.ts). */
   plugins?: PluginCli;
   /**

@@ -8,8 +8,10 @@
  * wrote.
  */
 
+import type { BudgetFact, BudgetSource } from "../../shared/budget.js";
 import type { LimitWindow } from "../../shared/protocol.js";
 import type { ApiErrorInfo } from "../api-errors.js";
+import type { KillOutcome, ToolMatch } from "../processes.js";
 import type { SessionCommand } from "../session-commands.js";
 
 /**
@@ -211,4 +213,32 @@ export interface HarnessAdapter {
   connect(bots: readonly (string | undefined)[]): string[];
   /** A session over a started process, writing lines to its input. */
   open(write: (line: string) => void, deps: HarnessDeps): HarnessConnection;
+  /** The harness's processes, for the stall checks; none: it can't say. */
+  processes?(): HarnessProcesses;
+  /**
+   * Readings of the account's limits from the harness's own source, in the session's
+   * environment (`env`); none: it has none to read.
+   */
+  limits?(
+    env: () => Readonly<Record<string, string | undefined>>,
+    everyMs: number,
+    log: (line: string) => void,
+  ): HarnessLimits;
+}
+
+/**
+ * The harness's processes, for the stall checks: whether a background command still runs, and
+ * killing a stalled one (with what it started). `pid`: the harness's own process.
+ */
+export interface HarnessProcesses {
+  find(pid: number, command: string): Promise<ToolMatch["kind"]>;
+  kill(pid: number, command: string): Promise<KillOutcome>;
+}
+
+/** Readings of the account's limits (see `ConversionDeps.readBudget` and `readLimits`). */
+export interface HarnessLimits {
+  /** The session's own account's budget; none without a subscription to read. */
+  budget?(): Promise<BudgetFact | undefined>;
+  /** A reading of `source`'s account at most `maxAgeMs` old. */
+  limits(source: BudgetSource, maxAgeMs: number): Promise<BudgetFact | undefined>;
 }

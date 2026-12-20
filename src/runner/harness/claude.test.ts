@@ -357,3 +357,21 @@ describe("turnEndOf", () => {
     ).toEqual({ outcome: "failed", answered: false });
   });
 });
+
+describe("the Claude adapter's host specifics", () => {
+  it("reads no budget nor limits where there is no subscription to read", async () => {
+    const limits = claudeAdapter.limits?.(
+      () => ({ ANTHROPIC_API_KEY: "fake" }),
+      60_000,
+      () => {},
+    );
+    expect(limits?.budget).toBeUndefined();
+    expect(await limits?.limits("claude", 60_000)).toBeUndefined();
+  });
+
+  it("finds and kills commands among claude's processes", () => {
+    const processes = claudeAdapter.processes?.();
+    expect(typeof processes?.find).toBe("function");
+    expect(typeof processes?.kill).toBe("function");
+  });
+});

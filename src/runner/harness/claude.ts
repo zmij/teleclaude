@@ -17,6 +17,7 @@ import {
   initCommandsOf,
 } from "../session-commands.js";
 import { initModelOf, SET_MODEL_REQUEST, setModelLine } from "../session-control.js";
+import { claudeLimits, claudeProcesses } from "./claude-host.js";
 import type {
   ControlAnswer,
   ControlRequest,
@@ -736,4 +737,6 @@ export const claudeAdapter: HarnessAdapter = {
   args: claudeArgs,
   connect: (bots) => bots.map(connectCommand),
   open: (write, deps) => new ClaudeConnection(write, deps),
+  processes: claudeProcesses,
+  limits: claudeLimits,
 };
