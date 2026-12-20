@@ -139,28 +139,23 @@ Cancel ends one early ([When a call hangs](#when-a-call-hangs)).
 
 ## When a call hangs
 
-A call runs as long as the model takes. Time waiting for the owner's answer to its prompt
+A call runs as long as the model takes. Stall detection is the runner's: a session's call is
+watched by that session's runner (`teleclaude run`) from the tool's return until its
+`image-result` is out, between turns too, aged as a tool call with the runner's own stall
+thresholds (`runner: stall:`, [configuration](configuration.md#sessions); `--stall-tool` and
+`--no-stall-checks` count). Time waiting for the owner's answer to its prompt
 ([Permission](#permission)) doesn't count: the clock stops while the prompt waits and goes on once
-it is answered. The bot's stall checks watch it, with the thresholds the
-config already sets for runner sessions (`runner: stall:`, [configuration](configuration.md#sessions);
-the runner's defaults when the bot has no `runner:` section), and tell the owner when one has
-been running past them; nothing is ended unless the owner presses.
+it is answered.
 
-- **A session's call** is watched by that session's runner (`teleclaude run`) from the tool's return
-  until its `image-result` is out, between turns too, aged as a tool call with the runner's own
-  `tool` threshold (`--stall-tool` and `--no-stall-checks` count). The notice comes in the
-  session's topic, as the runner's other stall notices do, with **✖ Cancel** and **⏳ Keep waiting**.
-  Cancel ends the call; the session gets `failed`, "the bot's owner cancelled it". A runner that
-  links again while the call runs is told of it again. A session without a runner (Claude Code
-  with the plugin alone) isn't watched.
-- **An app's call** is watched by the switchboard with the bot's `runner.stall.tool` (`stall: false`
-  turns it off): the notice comes to the owner's private chat, silent, with **✖ Cancel** and
-  **⏳ Keep waiting**. Cancel ends the call, and the app's request is answered `failed`.
-- **The provider's health check** (for `codex`, a `codex app-server` asked whether it can make
-  images, run for status and doctor) is watched the same way; its notice offers **⏹ Stop it**,
-  which kills that process. Unless the owner presses, it runs on.
+Past the `tool` threshold the runner tells the owner in the session's topic, as its other stall
+notices do, with **✖ Cancel** and **⏳ Keep waiting**; nothing is ended unless the owner presses.
+Cancel ends the call, and the session gets `failed`, "the bot's owner cancelled it". A runner that
+links again while the call runs is told of it again. When the call ends by itself after its
+notice, the notice says so and loses its buttons.
 
-When a watched call ends by itself after its notice, the notice says so and loses its buttons.
+Not watched yet: a Mini App's calls, a session's without a runner (Claude Code with the plugin
+alone), and the provider's health check. Model calls are moving out of the switchboard into the
+runners' harness hosts, where the runner's stall checks will cover them.
 
 ## Metering
 

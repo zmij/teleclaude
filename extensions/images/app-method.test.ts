@@ -131,14 +131,11 @@ describe("the images app method", () => {
     expect(typeof bound === "function" ? bound() : bound).toBe(1234);
   });
 
-  it("has the switchboard watch its job, with Cancel", async () => {
+  it("names no session for its job: no runner watches an app's job", async () => {
     const { call, watched } = setup();
     await call({ body: { prompt: "a cat" } });
     expect(watched).toEqual([
-      expect.objectContaining({
-        line: expect.stringMatching(/^🎨 Image job img-[0-9a-f]+ \(app sketch\)$/),
-        cancel: expect.objectContaining({ text: "✖ Cancel" }),
-      }),
+      expect.objectContaining({ line: expect.stringMatching(/^🎨 Image job img-[0-9a-f]+$/) }),
     ]);
     expect(watched[0]).not.toHaveProperty("session");
   });

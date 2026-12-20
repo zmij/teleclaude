@@ -436,11 +436,10 @@ export interface ExtensionSdk<C = unknown> {
   };
   /**
    * Model jobs in flight, watched for hangs by the stall checks (docs/design/model-tools.md#hangs):
-   * a session's job by its runner, with the runner's own `tool` threshold, in the session's
-   * topic; any other (an app's, a provider's health check) by the switchboard, with the bot's
-   * `runner.stall.tool` threshold (`stall: false`: not watched), in the owner's private chat. A
-   * notice never ends anything: its button (`cancel`) does, when the owner presses it. `end`
-   * when the job is over, however it ended.
+   * a session's job by that session's runner, with the runner's own `tool` threshold, in the
+   * session's topic. A notice never ends anything: its button (`cancel`) does, when the owner
+   * presses it. A job with no runner to watch it (an app's, an interactive session's) isn't
+   * watched: the handle does nothing. `end` when the job is over, however it ended.
    */
   readonly jobs: {
     watch: (job: WatchedJob) => JobWatch;
@@ -460,7 +459,7 @@ export interface WatchedJob {
   id: string;
   /** What a notice calls it: one short line, never a person's words ("🎨 Image job img-…"). */
   line: string;
-  /** A session's job: that session's runner watches it. None: the switchboard does. */
+  /** A session's job: that session's runner watches it. None: nothing watches it. */
   session?: Caller;
   /** The notice's button and what a press does (ends the job); none: no button. */
   cancel?: { text: string; run: () => void };

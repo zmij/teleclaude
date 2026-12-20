@@ -258,7 +258,8 @@ at all. Not built yet; proposed, for the owner to decide: (a) a session's job is
 runner as a call until its `image-result` arrives, aged as a `tool` call with the runner's own
 thresholds and reported the same way, with the choice to cancel the job (the switchboard aborts its
 signal); (b) an app's job, and the health check, need a switchboard-side watch, which has no
-thresholds or owner report of its own today, so it needs a decision on both.
+thresholds or owner report of its own today, so it needs a decision on both. Decided: (a) is built
+([Hangs](#hangs)); for (b), model calls move into runners' harness hosts instead.
 
 **Why not the proxy's routes.** CLIProxyAPI 8.1.27 forwards `/v1/images/*` for `gpt-image-2` to the
 same endpoint, its body unchanged (`executeDirectOpenAIImage`,
@@ -424,14 +425,15 @@ so later model tools write their results there too.
 
 ## Hangs
 
-A model call has no timeout (owner's decision): only a person's Cancel ends one early. While the
-grant prompt waits for the owner, the job's stall clock stands still, wherever it is watched
-(owner's decision): `sdk.jobs.watch`'s handle has `pause` and `resume`, and a runner is told the
-job waits (`waiting`, its age then) and again when the wait ends. A call that
-hangs is caught by the stall checks that already watch runner sessions (`runner: stall:`), with no
-threshold of its own, and reported the way they report (owner's decision): a notice offering to
-cancel, which never ends anything by itself. The SDK's `sdk.jobs.watch` takes a job's id, a line
-for the notice, the calling session (if any) and its Cancel.
+A model call has no timeout (owner's decision): only a person's Cancel ends one early. Stall
+detection is the runner's (owner's decision): a call that hangs is caught by the stall checks that
+already watch runner sessions (`runner: stall:`), with no threshold of its own, and reported the
+way they report: a notice offering to cancel, which never ends anything by itself. While the grant
+prompt waits for the owner, the job's stall clock stands still (owner's decision):
+`sdk.jobs.watch`'s handle has `pause` and `resume`, and the runner is told the job waits
+(`waiting`, its age then) and again when the wait ends. The SDK's `sdk.jobs.watch` takes a job's
+id, a line for the notice, the calling session and its Cancel; with no runner to watch the job, it
+does nothing.
 
 - **A session's job** (`images_generate`): the switchboard tells that session's runner (`model-job`,
   `running` from the tool's return, `ended` when its result is out, again when the runner links
@@ -441,10 +443,10 @@ for the notice, the calling session (if any) and its Cancel.
   ("the bot's owner cancelled it"): no outcome of its own, since `failed` already means no picture
   was made and its reason says why. Codex-harness runners have the same, as their stall checks are
   the runner's. A session without a runner is not watched.
-- **An app's job, and the provider's health check:** the switchboard watches them with the bot's
-  `runner.stall.tool` (the runner's default without a `runner:` section; `stall: false` turns it
-  off), and reports to the owner's private chat with Cancel (an app's job) or Stop (the health
-  check's `codex app-server`, killed only on that press) and Keep waiting.
+- **Not watched yet:** an app's job, a session's without a runner, and the provider's health check.
+  The switchboard makes no model calls of its own in the end (owner's decision): every model call
+  is to run in a harness host inside a runner, where the runner's stall checks cover it. Moving
+  image calls there is a design change of its own.
 
 ## Permission: per-user grants
 

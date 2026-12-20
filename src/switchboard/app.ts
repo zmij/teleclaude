@@ -171,7 +171,6 @@ import { HttpRoutes } from "./http-routes.js";
 import { labelImageUsers } from "./image-usage-store.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { type InlineApp, InlineService } from "./inline.js";
-import { jobStallMs } from "./job-watch.js";
 import { JobClock, type TimerFire } from "./jobs.js";
 import { KeptBoard } from "./kept-board.js";
 import {
@@ -5282,9 +5281,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       });
     },
     // Model jobs watched for hangs (docs/design/model-tools.md#hangs): a session's by its runner,
-    // the rest here, with the bot's runner.stall.tool.
+    // the rest nowhere yet.
     watchSessionJob: (identity, job) => server.watchModelJob(identity, job),
-    stallToolMs: () => jobStallMs(bot.runner),
     // A request that carries a person's files is bound by the bot's upload limit.
     uploadMaxBytes: () => drops?.maxUploadBytes ?? DEFAULT_UPLOAD_MAX_BYTES,
     // Model tools' metering (docs/design/model-tools.md#metering).

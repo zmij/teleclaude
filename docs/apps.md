@@ -859,9 +859,8 @@ const result = await app.images.generate({
 - The request's body (with its input pictures, base64) is bound by the bot's upload limit
   (`apps.links.upload-max-size`, [one-shot links](one-shot-links.md)); a larger one is refused
   with 413 before anything else.
-- A call that runs long is reported to the bot's owner with Cancel
-  ([Images: when a call hangs](images.md#when-a-call-hangs)); a cancelled call answers `server`
-  (`failed`).
+- A call that hangs isn't watched yet: app calls have no runner to watch them
+  ([Images: when a call hangs](images.md#when-a-call-hangs)).
 
 ## Live events
 

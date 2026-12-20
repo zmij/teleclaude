@@ -74,7 +74,6 @@ export function imagesExtension(
     parseConfig: (section, place) => parseImagesSection(section, place, Object.keys(providers)),
     activate: (sdk) => {
       let checking: Promise<void> | undefined;
-      let checks = 0;
       const use = (config: ImagesConfig): void => {
         const factory = providers[config.provider];
         if (factory === undefined) {
@@ -89,26 +88,14 @@ export function imagesExtension(
         delete handle.health;
         checking = undefined;
       };
-      /**
-       * Checks the provider's health in the background; status shows the last answer. The check
-       * is watched for hangs as an app's job is: its notice offers to stop it, nothing else does.
-       */
+      /** Checks the provider's health in the background; status shows the last answer. */
       const check = (): void => {
         const provider = handle.provider;
         if (provider === undefined || checking !== undefined) {
           return;
         }
-        const stop = new AbortController();
-        const watch = sdk.jobs.watch({
-          id: `health-${++checks}`,
-          line: `🩺 The ${provider.name} image provider's health check`,
-          cancel: {
-            text: "⏹ Stop it",
-            run: () => stop.abort(new Error("the bot's owner stopped the health check")),
-          },
-        });
         const running: Promise<void> = provider
-          .health(stop.signal)
+          .health()
           .then((health) => {
             if (handle.provider === provider) {
               handle.health = health;
@@ -124,7 +111,6 @@ export function imagesExtension(
             });
           })
           .finally(() => {
-            watch.end();
             if (checking === running) {
               checking = undefined;
             }

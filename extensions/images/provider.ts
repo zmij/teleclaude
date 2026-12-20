@@ -73,11 +73,8 @@ export type ProviderHealth = { ok: true } | { ok: false; why: string; fix?: stri
 
 export interface ImageProvider {
   readonly name: string;
-  /**
-   * Whether it can be called now, and why not: shown by `status` and `doctor`, and in refusals.
-   * No timeout: only `signal` (the owner's press under its stall notice) ends it early.
-   */
-  health(signal?: AbortSignal): Promise<ProviderHealth>;
+  /** Whether it can be called now, and why not: shown by `status` and `doctor`, and in refusals. */
+  health(): Promise<ProviderHealth>;
   models(): Promise<ImageModelInfo[]>;
   generate(request: ImageRequest, signal: AbortSignal): Promise<ImageResult>;
   edit(request: ImageRequest, signal: AbortSignal): Promise<ImageResult>;

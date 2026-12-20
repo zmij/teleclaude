@@ -22,8 +22,8 @@ import {
  * the cap hook, the provider's call and the metering, in that order
  * (docs/design/model-tools.md). The call has no timeout: only the owner's prompt waits for a
  * time (`permission-timeout`); the model's call runs until it ends, the owner cancels it, or the
- * switchboard stops. A job is watched for hangs by the stall checks (`sdk.jobs.watch`): a
- * session's by its runner, an app's by the switchboard; their notices offer Cancel.
+ * switchboard stops. A session's job is watched for hangs by its runner's stall checks
+ * (`sdk.jobs.watch`), whose notice offers Cancel; an app's job isn't watched yet.
  */
 
 /** The capability image calls need (docs/design/model-tools.md#grants-and-denials). */
@@ -115,13 +115,11 @@ export class ImageJobs {
     settle: (end: ImageJobEnd) => Promise<void>,
   ): Promise<void> {
     const abort = new AbortController();
-    // Watched for hangs from now until its result is out; Cancel ends it, nothing else.
+    // A session's job is watched for hangs by its runner from now until its result is out; Cancel
+    // ends it, nothing else. Nothing watches an app's job yet (no runner runs it).
     const watch = this.#context.sdk.jobs.watch({
       id,
-      line:
-        caller.kind === "session"
-          ? `🎨 Image job ${id}`
-          : `🎨 Image job ${id} (app ${caller.name})`,
+      line: `🎨 Image job ${id}`,
       ...(caller.kind === "session" && { session: caller.session }),
       cancel: { text: "✖ Cancel", run: () => void this.cancel(id) },
     });

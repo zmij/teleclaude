@@ -80,11 +80,11 @@ export class CodexImageProvider implements ImageProvider {
     this.#maxCount = options.maxCount;
   }
 
-  async health(signal: AbortSignal = new AbortController().signal): Promise<ProviderHealth> {
+  async health(): Promise<ProviderHealth> {
     const access = await readCodexImageAccess(
       this.#deps.startCodex,
       { token: false, env: this.#deps.env },
-      signal,
+      new AbortController().signal,
     );
     return access.ok
       ? { ok: true }
