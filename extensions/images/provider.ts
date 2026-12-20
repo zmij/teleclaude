@@ -80,7 +80,7 @@ export const IMAGE_ERROR_KINDS = [
 export type ImageErrorKind = (typeof IMAGE_ERROR_KINDS)[number];
 
 export interface ImageErrorDetails {
-  /** `unavailable`: what to run to fix it (`teleclaude proxy install`). */
+  /** `unavailable`: what to run to fix it (`codex login`). */
   fix?: string;
   /** `limited`: when the limit lifts, ms since epoch, when known. */
   retryAt?: number;

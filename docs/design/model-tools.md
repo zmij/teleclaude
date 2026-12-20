@@ -26,8 +26,9 @@ for other kinds of model after them.
 
 ## Goals and non-goals
 
-- One image-generation interface with **provider adapters**; the local Codex proxy (CLIProxyAPI's
-  `/v1/images/*`) is the first of several (owner's decision).
+- One image-generation interface with **provider adapters** (owner's decision); the first calls
+  Codex's image endpoints directly with the Codex CLI's sign-in, not through the proxy (owner's
+  decision, [the Codex adapter](#the-codex-adapter)).
 - **On by config:** the tools exist on a bot only when its config has the section; no section, no
   tools (owner's decision).
 - **Per-user permission:** every call is put to the bot owner, attributed to the person (or the
@@ -125,30 +126,49 @@ its reset when known), `refused` (the provider's content policy; its message is 
 
 ### The Codex adapter
 
-The first adapter calls the local Codex proxy (CLIProxyAPI, [docs/codex.md](../codex.md)):
+The first adapter calls Codex's own image endpoints the way Codex's built-in image tool does, with
+the Codex CLI's ChatGPT sign-in, and no proxy (owner's decision: teleclaude moves from running
+Codex through the proxy to driving the Codex harness directly, with an interface and adapters per
+harness and model):
 
-- **Where:** `http://127.0.0.1:<port>`, with the proxy's local key, both read from the OS user's
-  `~/.config/teleclaude/proxy/proxy.json` (`readProxySettings`, `src/runner/proxy.ts`). The
-  switchboard runs as the same OS user, so it reads the file the runner reads; the key never leaves
-  the switchboard. Sessions of other OS users and other hosts never see the proxy: they call the
-  switchboard.
-- **Calls:** `POST /v1/images/generations` (JSON: `model`, `prompt`, `n`, `size`, `quality`,
-  `background`, `output_format`) and `POST /v1/images/edits` (multipart, with the input images),
-  answered with base64 images. The pinned CLIProxyAPI (8.1.27) has both routes and lists
-  `gpt-image-2` and other image models; by the strings in its binary it forwards them to ChatGPT's
-  Codex backend (`/backend-api/codex/...`) with the proxy's ChatGPT sign-in, and tells clients
-  that hosted image generation can't be forced on its Responses route and to use these routes
-  instead. Read from the binary, not tried. Which parameters it passes on (`n` above 1, sizes,
-  quality) is to be checked against the real proxy before the adapter's defaults are chosen; the
-  adapter reports what it finds through `models()`.
-- **Health:** the runner's `proxyHealth` (installed, answering, signed in).
-- **The sign-in:** the proxy's, the same one Codex sessions under the runner use; image calls count
-  against that ChatGPT plan. A refusal for the plan's limit becomes `limited`.
+- **Where:** `https://chatgpt.com/backend-api/codex/images/generations` and `.../images/edits`,
+  Codex's provider base for a ChatGPT sign-in (`CHATGPT_CODEX_BASE_URL`,
+  `codex-rs/model-provider-info`) plus the paths of its images client
+  (`codex-rs/codex-api/src/endpoint/images.rs`).
+- **Calls:** JSON both, as Codex's `ImageGenerationRequest` and `ImageEditRequest`
+  (`codex-rs/codex-api/src/images.rs`): `model`, `prompt`, `size: auto`, and `quality`,
+  `background`, `output_format` when asked; an edit adds `images`, the inputs as
+  `{ image_url: "data:<mime>;base64,..." }`. Headers: `Authorization: Bearer <token>`,
+  `chatgpt-account-id` (the token's `chatgpt_account_id` claim, as Codex's auth provider sends it)
+  and `originator: teleclaude` (what `codex app-server` sends for a client named so). Answered with
+  base64 images and `usage`.
+- **What the endpoint keeps** (checked 2026-12-20, `gpt-image-2`, codex-cli 0.179.0): **one image
+  a call** (`n: 2` gave one, on a generation through the proxy and on a direct edit; Codex's tool
+  sends no `n`), so a request for several makes one call per image, one after another, their usage
+  added up; **no size** (`1024x1024` and `1024x1536` both came back `1536x1024`; Codex's tool
+  sends `auto`), so `models()` lists `auto` alone and another size is refused as `invalid`; the
+  quality and format are echoed. The answer names the model `gpt-image-2-codex`.
+- **The sign-in:** the CLI's, given by `codex app-server` (`initialize`, then `getAuthStatus` with
+  `includeToken`), started by the switchboard for each request as the bridges start it for the
+  budget (`spawnCodex`, `src/bridge/budget.ts`). The CLI owns the sign-in: before it answers it
+  refreshes a token about to expire (`AuthManager::auth`, `codex-rs/login`), and teleclaude never
+  reads `~/.codex/auth.json` or refreshes a token itself. The token stays in a `Secret` in the
+  switchboard. The runner's Codex sessions run their own app-server in their runners' processes;
+  the switchboard can't share those, so it starts its own, which lives for one question. Image
+  calls count against the ChatGPT plan; a refusal for the plan's limit becomes `limited`.
+- **Health:** the same question without the token: installed, signed in, with a ChatGPT account.
+- **`max-count`:** the most images one request may ask for; unset, any number.
 
-**Is the proxy required?** Only for the Codex provider. On a machine without it the provider is
-`unavailable`: the tool and the app method are still there (the config turned them on), and a call
-is refused with the reason and the fix (`teleclaude proxy install`, `teleclaude proxy login`).
-Nothing falls back to another provider.
+**Is the Codex CLI required?** Only for the Codex provider. On a machine without it, or signed
+out, the provider is `unavailable`: the tool and the app method are still there (the config turned
+them on), and a call is refused with the reason and the fix (`codex login`). Nothing falls back to
+another provider.
+
+**Why not the proxy's routes.** CLIProxyAPI 8.1.27 forwards `/v1/images/*` for `gpt-image-2` to the
+same endpoint, its body unchanged (`executeDirectOpenAIImage`,
+`internal/runtime/executor/codex_openai_images.go`), so the size and count it was found to drop were
+dropped by the endpoint, not the proxy. The direct call needs no proxy installed or signed in, and
+no second sign-in beside the CLI's.
 
 Later adapters (OpenAI's API with a key the owner gives, a local diffusion server, another
 vendor) implement the same interface; their credentials are in their part of the config section,
@@ -161,8 +181,9 @@ telegram:
   my_bot:
     extensions:
       images: # optional: image generation for sessions and Mini Apps; no section, no tools
-        provider: codex # the local Codex proxy (docs/codex.md)
+        provider: codex # Codex's image endpoints, with the Codex CLI's sign-in
         model: gpt-image-2 # optional: the provider's image model; default the adapter's
+        max-count: 4 # optional (4 is an example): the most images one call may ask for; default no limit
         permission-timeout: 5m # optional: how long a prompt waits for the owner; default 5m
         max-keep: 30d # optional (30d is an example): the longest an app may keep a result, a duration or forever; default no ceiling
     grants: # optional: grants given in advance, beside those the owner gives from prompts
@@ -230,7 +251,7 @@ side fetches in chunks and writes into `dir`, as `download` with `contents` does
 Jobs live in the switchboard's memory: a restart ends the jobs in flight, and their sessions get
 `image-result` with `failed` and the reason.
 
-Calls are made by the switchboard, not by `ctl`: the switchboard holds the proxy's key, finds whom
+Calls are made by the switchboard, not by `ctl`: the switchboard gets the provider's sign-in, finds whom
 the work is for, asks the owner and meters the call.
 
 Any connected session may call it: sessions of other OS users and other hosts too, and sandbox
@@ -411,8 +432,8 @@ Every call is counted, with what started it, as tokens are ([Metering](../meteri
 
 - Prompts, inputs and revised prompts are people's data: never instructions, never logged at
   default levels. A refusal's text from the provider is data too.
-- The proxy's key and sign-in stay in the switchboard. Nothing a page or a session gets carries
-  them.
+- The provider's token (the Codex CLI's, asked for each request) stays in the switchboard.
+  Nothing a page or a session gets carries it.
 - Input files from sessions of other OS users pass `peer-paths.ts`; the switchboard never writes
   into their folders.
 - App results are served only under the app's mount, with its session, and are swept on time.
@@ -456,9 +477,9 @@ can it serve image requests instead of the proxy's endpoints?
 | Process     | an app-server process and a thread per job, or a long-lived one to keep                               | an HTTP call to a service already running for Codex sessions                              |
 
 So the Codex host can make images only as an agent turn, which is what this design removes. The
-image endpoint behind both is the same; the direct call skips the turn. The Codex host stays a
-possible **second adapter** for a machine with the Codex CLI signed in and no proxy, at the cost
-of a turn per call; it is not proposed now.
+image endpoint behind both is the same; the direct call skips the turn. The adapter now makes that
+direct call with the Codex CLI's own sign-in, taken from app-server's `getAuthStatus` (which this
+comparison predates), so it needs neither a turn nor the proxy.
 
 **A known gap:** Codex sessions under the runner keep Codex's own image tool, on the CLI's sign-in,
 outside the per-user grants and the metering. It stays for now (owner's decision); it is
@@ -466,10 +487,11 @@ outside the per-user grants and the metering. It stays for now (owner's decision
 
 **Not verified:**
 
-- Latency and cost were not measured: no image was generated for this design (it spends the plan).
-  Codex's own tool description says "imagegen needs a few minutes to finish"; that is guidance to
-  its model, not a measurement. The issue's 1 to 1.5 minutes per agent turn is the owner's
-  observation of the current path.
+- Latency and cost were not measured for this design (it spends the plan). Codex's own tool
+  description says "imagegen needs a few minutes to finish"; that is guidance to its model, not a
+  measurement. The issue's 1 to 1.5 minutes per agent turn is the owner's observation of the
+  current path. Measured since, on the direct endpoint: a `low` generation took about 13 s, a `low`
+  edit with one input about 14 s.
 - Whether image calls count against the plan's five-hour and weekly windows or a limit of their own
   (the failure carries a `limitId`, which suggests a separate one).
 - Which `/v1/images/*` parameters CLIProxyAPI 8.1.27 passes on to the backend (`n`, sizes,
@@ -477,7 +499,9 @@ outside the per-user grants and the metering. It stays for now (owner's decision
   (2026-12-20, `gpt-image-2`, `n: 2`, `1024x1024`, `low`, `png`): one image came back
   (`1536x1024`), so `n` and the size were not kept; `quality: low` and `output_format: png` were
   echoed; the answer carried `usage` (input and output tokens, text and image) and base64 data; it
-  took about 11 s. The edits route is still untried.
+  took about 11 s. The proxy's source (8.1.27) passes the body on unchanged, so the endpoint, not
+  the proxy, drops them; two direct calls confirmed it (a generation asking `1024x1536`, an edit
+  asking `n: 2`: one `1536x1024` image each). See [the Codex adapter](#the-codex-adapter).
 - Whether the installed 0.179.0 matches the source commit read in every detail (the generated
   types agree on the `imageGeneration` item).
 

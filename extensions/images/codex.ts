@@ -1,12 +1,7 @@
+import type { CodexProcess } from "../../src/bridge/budget.js";
 import { errorBodyInfoOf } from "../../src/runner/api-errors.js";
-import {
-  isCodexSignIn,
-  type ProxyDeps,
-  type ProxyPaths,
-  proxyHealth,
-  readProxySettings,
-} from "../../src/runner/proxy.js";
-import { Secret } from "../../src/shared/config.js";
+import type { Secret } from "../../src/shared/config.js";
+import { type CodexSignInState, readCodexSignIn } from "./codex-sign-in.js";
 import {
   formatMime,
   type GeneratedImage,
@@ -20,11 +15,19 @@ import {
 } from "./provider.js";
 
 /**
- * The Codex adapter (docs/design/model-tools.md#the-codex-adapter): the local Codex proxy's
- * (CLIProxyAPI, docs/codex.md) `/v1/images/generations` and `/v1/images/edits`, on
- * `127.0.0.1:<port>` with the proxy's local key, both read from the OS user's `proxy.json`. The
- * switchboard runs as that user; the key stays here, in a {@link Secret}, and is never logged or
- * returned. Without the proxy a call is refused with the fix; nothing falls back.
+ * The Codex adapter (docs/design/model-tools.md#the-codex-adapter): Codex's own image endpoints,
+ * called as Codex's built-in image tool calls them (`codex-rs/ext/image-generation`,
+ * `codex-rs/codex-api/src/endpoint/images.rs`), with the Codex CLI's ChatGPT sign-in:
+ * `POST https://chatgpt.com/backend-api/codex/images/generations` and `.../images/edits`, JSON
+ * both, the token from `codex app-server` (./codex-sign-in.ts). No proxy in between.
+ *
+ * What the endpoint keeps, as checked (2026-12-20, `gpt-image-2`, codex-cli 0.179.0):
+ *
+ * - **One image a call:** `n` is not kept (`n: 2` answered one, also on an edit); Codex sends
+ *   none. A request for several makes one call per image, one after another.
+ * - **No size:** the endpoint picks it (`1024x1024` and `1024x1536` both came back `1536x1024`);
+ *   Codex sends `auto`. A size other than `auto` is refused as `invalid`, never dropped silently.
+ * - `quality` and `output_format` are echoed; the answer carries `usage`.
  *
  * Calls carry no timeout of their own: an image takes a while, and only the caller's signal ends
  * one early.
@@ -32,147 +35,182 @@ import {
 
 export const CODEX_PROVIDER = "codex";
 
-/** The image model when the config names none. */
+/** The image model when the config names none: the one Codex's own tool uses. */
 export const CODEX_DEFAULT_MODEL = "gpt-image-2";
 
-/**
- * How many images one call returns. Checked against the proxy (CLIProxyAPI 8.1.27, 2026-12-20):
- * `n: 2` answered one image, so a call asks for one.
- */
-export const CODEX_MAX_COUNT = 1;
+/** The base of Codex's endpoints for a ChatGPT sign-in (`CHATGPT_CODEX_BASE_URL`). */
+export const CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex";
 
-/** What the adapter reads and calls: the system's, or fakes in tests. */
+/** The only size the endpoint keeps to: its own choice. */
+export const CODEX_SIZES = ["auto"] as const;
+
+/** Who the calls say they come from, as the runner names itself to `codex app-server`. */
+const ORIGINATOR = "teleclaude";
+
+/** What the adapter starts and calls: the system's, or fakes in tests. */
 export interface CodexImageDeps {
-  paths: ProxyPaths;
-  readFile: ProxyDeps["readFile"];
-  listDir: ProxyDeps["listDir"];
-  /** GET /v1/models with the key: whether the proxy answers (the runner's probe). */
-  probe: ProxyDeps["probe"];
+  /** Starts `codex app-server` (src/bridge/budget.ts's `spawnCodex`). */
+  startCodex: () => CodexProcess;
   fetch: typeof fetch;
   now: () => number;
+}
+
+export interface CodexImageOptions {
+  /** The image model; default {@link CODEX_DEFAULT_MODEL}. */
+  model?: string;
+  /** The most images one request may ask for (`max-count`); undefined: any number. */
+  maxCount?: number;
 }
 
 /** Error codes the OpenAI images API answers a content-policy refusal with. */
 const REFUSAL_CODES = new Set(["moderation_blocked", "content_policy_violation"]);
 
-const FIX_INSTALL = "teleclaude proxy install";
-const FIX_LOGIN = "teleclaude proxy login";
-const FIX_DOWN = "teleclaude proxy status";
+const FIX_LOGIN = "codex login";
+const FIX_INSTALL = "install the Codex CLI, then codex login";
 
-/** The proxy's address and key, for one call. */
+/** The sign-in for one request's calls. */
 interface Target {
-  base: string;
-  key: Secret;
+  token: Secret;
+  accountId?: string;
 }
 
 export class CodexImageProvider implements ImageProvider {
   readonly name = CODEX_PROVIDER;
   readonly #deps: CodexImageDeps;
   readonly #model: string;
+  readonly #maxCount: number | undefined;
 
-  constructor(deps: CodexImageDeps, model: string = CODEX_DEFAULT_MODEL) {
+  constructor(deps: CodexImageDeps, options: CodexImageOptions = {}) {
     this.#deps = deps;
-    this.#model = model;
+    this.#model = options.model ?? CODEX_DEFAULT_MODEL;
+    this.#maxCount = options.maxCount;
   }
 
   async health(): Promise<ProviderHealth> {
-    const health = await proxyHealth(this.#deps, this.#deps.paths);
-    switch (health.state) {
-      case "ready":
-        return { ok: true };
-      case "not-installed":
-        return { ok: false, why: "the Codex proxy isn't installed", fix: FIX_INSTALL };
-      case "signed-out":
-        return { ok: false, why: "the Codex proxy isn't signed in to ChatGPT", fix: FIX_LOGIN };
-      case "down":
-        return { ok: false, why: `the Codex proxy doesn't answer (${health.why})`, fix: FIX_DOWN };
-    }
+    const signIn = await readCodexSignIn(
+      this.#deps.startCodex,
+      { token: false },
+      new AbortController().signal,
+    );
+    const problem = signInProblem(signIn);
+    return problem === undefined ? { ok: true } : { ok: false, ...problem };
   }
 
   async models(): Promise<ImageModelInfo[]> {
-    // The proxy's /v1/models names models without their capabilities; this is what was found.
-    return [{ model: this.#model, edits: true, maxCount: CODEX_MAX_COUNT }];
+    return [
+      {
+        model: this.#model,
+        edits: true,
+        sizes: [...CODEX_SIZES],
+        ...(this.#maxCount !== undefined && { maxCount: this.#maxCount }),
+      },
+    ];
   }
 
   async generate(request: ImageRequest, signal: AbortSignal): Promise<ImageResult> {
-    checkRequest(request, false);
-    const target = await this.#target();
-    const body: Record<string, unknown> = {
-      model: request.model,
-      prompt: request.prompt,
-      n: request.count,
-      ...(request.size !== undefined && { size: request.size }),
-      ...(request.quality !== undefined && { quality: request.quality }),
-      ...(request.background !== undefined && { background: request.background }),
-      ...(request.format !== undefined && { output_format: request.format }),
-    };
-    const response = await this.#post(
-      target,
-      "/v1/images/generations",
-      {
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      },
-      signal,
-    );
-    return this.#result(response, request, signal);
+    this.#check(request, false);
+    return this.#run(request, "/images/generations", signal);
   }
 
   async edit(request: ImageRequest, signal: AbortSignal): Promise<ImageResult> {
-    checkRequest(request, true);
-    const target = await this.#target();
-    const form = new FormData();
-    form.set("model", request.model);
-    form.set("prompt", request.prompt);
-    form.set("n", String(request.count));
-    for (const [key, value] of [
-      ["size", request.size],
-      ["quality", request.quality],
-      ["background", request.background],
-      ["output_format", request.format],
-    ] as const) {
-      if (value !== undefined) {
-        form.set(key, value);
-      }
-    }
-    const inputs = request.inputs ?? [];
-    // As OpenAI's images API takes them: `image` for one, `image[]` for several.
-    const field = inputs.length === 1 ? "image" : "image[]";
-    inputs.forEach((input, index) => {
-      const blob = new Blob([new Uint8Array(input.bytes)], { type: input.mime });
-      form.append(field, blob, input.name ?? `input-${index + 1}`);
-    });
-    const response = await this.#post(target, "/v1/images/edits", { body: form }, signal);
-    return this.#result(response, request, signal);
+    this.#check(request, true);
+    return this.#run(request, "/images/edits", signal);
   }
 
-  /** The proxy's address and key; `unavailable` when it isn't installed or signed in. */
-  async #target(): Promise<Target> {
-    const settings = await readProxySettings(this.#deps, this.#deps.paths);
-    if (settings === undefined) {
-      throw new ImageError("unavailable", "the Codex proxy isn't installed", { fix: FIX_INSTALL });
+  /** What the adapter refuses before calling. */
+  #check(request: ImageRequest, edit: boolean): void {
+    if (request.prompt.trim() === "") {
+      throw new ImageError("invalid", "the prompt is empty");
     }
-    const signedIn = (await this.#deps.listDir(this.#deps.paths.auth)).some(isCodexSignIn);
-    if (!signedIn) {
-      throw new ImageError("unavailable", "the Codex proxy isn't signed in to ChatGPT", {
+    if (!Number.isSafeInteger(request.count) || request.count < 1) {
+      throw new ImageError("invalid", "the count must be a whole number from 1");
+    }
+    if (this.#maxCount !== undefined && request.count > this.#maxCount) {
+      throw new ImageError(
+        "invalid",
+        `at most ${this.#maxCount} ${this.#maxCount === 1 ? "image" : "images"} a call (max-count); ${request.count} were asked`,
+      );
+    }
+    if (request.size !== undefined && request.size !== "auto") {
+      throw new ImageError(
+        "invalid",
+        `Codex's image endpoint picks the size itself; ${request.size} can't be asked (only auto)`,
+      );
+    }
+    const inputs = request.inputs?.length ?? 0;
+    if (edit && inputs === 0) {
+      throw new ImageError("invalid", "an edit needs at least one input image");
+    }
+    if (!edit && inputs > 0) {
+      throw new ImageError("invalid", "input images go to an edit, not a new image");
+    }
+  }
+
+  /** One call per image asked for, one after another; their images and usage together. */
+  async #run(request: ImageRequest, route: string, signal: AbortSignal): Promise<ImageResult> {
+    const target = await this.#target(signal);
+    const body = JSON.stringify(requestBody(request));
+    const images: GeneratedImage[] = [];
+    let revisedPrompt: string | undefined;
+    let usage: Record<string, number> | undefined;
+    for (let made = 0; made < request.count; made++) {
+      if (signal.aborted) {
+        throw signal.reason;
+      }
+      const response = await this.#post(target, route, body, signal);
+      const result = await this.#result(response, request, signal);
+      images.push(...result.images);
+      revisedPrompt ??= result.revisedPrompt;
+      usage = addUsage(usage, result.usage);
+    }
+    return {
+      images,
+      ...(revisedPrompt !== undefined && { revisedPrompt }),
+      ...(usage !== undefined && { usage }),
+    };
+  }
+
+  /** The CLI's sign-in with its token; `unavailable` when there is none to use. */
+  async #target(signal: AbortSignal): Promise<Target> {
+    let signIn: CodexSignInState;
+    try {
+      signIn = await readCodexSignIn(this.#deps.startCodex, { token: true }, signal);
+    } catch (error) {
+      if (signal.aborted) {
+        throw signal.reason;
+      }
+      throw new ImageError("unavailable", "the Codex CLI didn't give its sign-in", {
+        fix: FIX_LOGIN,
+        detail: (error as Error).message,
+      });
+    }
+    const problem = signInProblem(signIn);
+    if (problem !== undefined) {
+      throw new ImageError("unavailable", problem.why, { fix: problem.fix });
+    }
+    if (signIn.state !== "signed-in" || signIn.token === undefined) {
+      throw new ImageError("unavailable", "the Codex CLI's ChatGPT sign-in has no token to use", {
         fix: FIX_LOGIN,
       });
     }
-    return { base: `http://127.0.0.1:${settings.port}`, key: new Secret(settings.key) };
+    return {
+      token: signIn.token,
+      ...(signIn.accountId !== undefined && { accountId: signIn.accountId }),
+    };
   }
 
-  async #post(
-    target: Target,
-    route: string,
-    init: { headers?: Record<string, string>; body: string | FormData },
-    signal: AbortSignal,
-  ): Promise<Response> {
+  async #post(target: Target, route: string, body: string, signal: AbortSignal): Promise<Response> {
     let response: Response;
     try {
-      response = await this.#deps.fetch(`${target.base}${route}`, {
+      response = await this.#deps.fetch(`${CODEX_BASE_URL}${route}`, {
         method: "POST",
-        headers: { ...init.headers, authorization: `Bearer ${target.key.reveal()}` },
-        body: init.body,
+        headers: {
+          "content-type": "application/json",
+          originator: ORIGINATOR,
+          authorization: `Bearer ${target.token.reveal()}`,
+          ...(target.accountId !== undefined && { "chatgpt-account-id": target.accountId }),
+        },
+        body,
         signal,
       });
     } catch (error) {
@@ -180,11 +218,9 @@ export class CodexImageProvider implements ImageProvider {
         throw signal.reason;
       }
       const cause = (error as { cause?: { code?: string } }).cause?.code;
-      throw new ImageError(
-        "unavailable",
-        `the Codex proxy doesn't answer (${cause ?? (error as Error).message})`,
-        { fix: FIX_DOWN },
-      );
+      throw new ImageError("failed", "Codex's image endpoint couldn't be reached", {
+        detail: cause ?? (error as Error).message,
+      });
     }
     if (!response.ok) {
       throw errorOf(response.status, await response.text(), response.headers, this.#deps.now());
@@ -204,7 +240,7 @@ export class CodexImageProvider implements ImageProvider {
       if (signal.aborted) {
         throw signal.reason;
       }
-      throw new ImageError("failed", "the Codex proxy's answer isn't JSON", {
+      throw new ImageError("failed", "Codex's image endpoint answered something not JSON", {
         detail: (error as Error).message,
       });
     }
@@ -212,27 +248,57 @@ export class CodexImageProvider implements ImageProvider {
   }
 }
 
-/** What the adapter refuses before calling: what no provider could answer. */
-function checkRequest(request: ImageRequest, edit: boolean): void {
-  if (request.prompt.trim() === "") {
-    throw new ImageError("invalid", "the prompt is empty");
+/** Why the sign-in can't make images, and the fix; undefined when it can. */
+function signInProblem(signIn: CodexSignInState): { why: string; fix: string } | undefined {
+  switch (signIn.state) {
+    case "signed-in":
+      return undefined;
+    case "signed-out":
+      return { why: "the Codex CLI isn't signed in", fix: FIX_LOGIN };
+    case "other":
+      return {
+        why: `the Codex CLI is signed in with ${signIn.method}, not a ChatGPT account`,
+        fix: FIX_LOGIN,
+      };
+    case "not-installed":
+      return { why: "the Codex CLI isn't installed", fix: FIX_INSTALL };
   }
-  if (!Number.isSafeInteger(request.count) || request.count < 1) {
-    throw new ImageError("invalid", "the count must be a whole number from 1");
+}
+
+/**
+ * The JSON body, as Codex's `ImageGenerationRequest` and `ImageEditRequest` have it: no `n`, the
+ * size `auto`, the inputs as data URLs in `images`.
+ */
+export function requestBody(request: ImageRequest): Record<string, unknown> {
+  return {
+    model: request.model,
+    prompt: request.prompt,
+    ...(request.inputs !== undefined &&
+      request.inputs.length > 0 && {
+        images: request.inputs.map((input) => ({
+          image_url: `data:${input.mime};base64,${Buffer.from(input.bytes).toString("base64")}`,
+        })),
+      }),
+    size: "auto",
+    ...(request.quality !== undefined && { quality: request.quality }),
+    ...(request.background !== undefined && { background: request.background }),
+    ...(request.format !== undefined && { output_format: request.format }),
+  };
+}
+
+/** Two calls' usage added up, by name. */
+export function addUsage(
+  total: Record<string, number> | undefined,
+  more: Record<string, number> | undefined,
+): Record<string, number> | undefined {
+  if (more === undefined) {
+    return total;
   }
-  if (request.count > CODEX_MAX_COUNT) {
-    throw new ImageError(
-      "invalid",
-      `the Codex proxy makes ${CODEX_MAX_COUNT} image a call; ${request.count} were asked`,
-    );
+  const sum = { ...total };
+  for (const [name, value] of Object.entries(more)) {
+    sum[name] = (sum[name] ?? 0) + value;
   }
-  const inputs = request.inputs?.length ?? 0;
-  if (edit && inputs === 0) {
-    throw new ImageError("invalid", "an edit needs at least one input image");
-  }
-  if (!edit && inputs > 0) {
-    throw new ImageError("invalid", "input images go to an edit, not a new image");
-  }
+  return sum;
 }
 
 /**
@@ -366,7 +432,7 @@ export function errorOf(status: number, text: string, headers: Headers, now: num
     });
   }
   if (status === 401 || status === 403) {
-    return new ImageError("unavailable", "the Codex proxy refused the call's sign-in", {
+    return new ImageError("unavailable", "Codex's image endpoint refused the sign-in", {
       fix: FIX_LOGIN,
       detail: `HTTP ${status}${info.type === undefined ? "" : ` ${info.type}`}`,
     });

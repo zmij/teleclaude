@@ -9,6 +9,7 @@ import { parseDuration, parseShortDuration } from "../../src/shared/config.js";
  *   images:
  *     provider: codex
  *     model: gpt-image-2
+ *     max-count: 4
  *     permission-timeout: 5m
  *     max-keep: 30d
  * ```
@@ -18,6 +19,8 @@ export interface ImagesConfig {
   provider: string;
   /** The provider's image model; undefined for the adapter's default. */
   model?: string;
+  /** The most images one call may ask for; undefined: any number. */
+  maxCount?: number;
   /** How long a permission prompt waits for the owner (ms). */
   permissionTimeoutMs: number;
   /** The longest an app may keep a result (ms); undefined: no ceiling. */
@@ -27,7 +30,7 @@ export interface ImagesConfig {
 /** The design's default wait for the owner's answer: 5 minutes (owner's decision). */
 export const DEFAULT_PERMISSION_TIMEOUT_MS = 5 * 60 * 1000;
 
-const SECTION_KEYS = ["provider", "model", "permission-timeout", "max-keep"];
+const SECTION_KEYS = ["provider", "model", "max-count", "permission-timeout", "max-keep"];
 const MODEL_NAME = /^[\w.:-]{1,64}$/;
 
 function isMap(value: unknown): value is Record<string, unknown> {
@@ -56,6 +59,13 @@ export function parseImagesSection(
   if (model !== undefined && (typeof model !== "string" || !MODEL_NAME.test(model))) {
     throw new Error(`${where}.model must be a model's name, such as gpt-image-2`);
   }
+  const maxCount = section["max-count"];
+  if (
+    maxCount !== undefined &&
+    (typeof maxCount !== "number" || !Number.isSafeInteger(maxCount) || maxCount < 1)
+  ) {
+    throw new Error(`${where}.max-count must be a whole number from 1`);
+  }
   const permissionTimeoutMs =
     section["permission-timeout"] === undefined
       ? DEFAULT_PERMISSION_TIMEOUT_MS
@@ -72,6 +82,7 @@ export function parseImagesSection(
   return {
     provider,
     ...(model !== undefined && { model }),
+    ...(maxCount !== undefined && { maxCount }),
     permissionTimeoutMs,
     ...(maxKeepMs !== undefined && { maxKeepMs }),
   };
