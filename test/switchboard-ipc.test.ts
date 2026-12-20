@@ -1904,6 +1904,37 @@ describe("switchboard IPC: resuming after a session restarts", () => {
     expect(JSON.parse(store.sessions.settings(identity) ?? "{}")).toEqual(SETTINGS);
   });
 
+  it("keeps a setting the session's tools change, tells the session, and keeps it from settings", async () => {
+    const a = await session("a");
+    const events: unknown[] = [];
+    a.onEvent((event) => events.push(event));
+    const attached = await ctl({ type: "attach", sessionId: "a" });
+    const identity = attached.identity?.id ?? "";
+    const handlers = { "*": { route: "triage", instructions: "be brief" } };
+    expect(
+      (await ctl({ type: "session-setting", sessionId: "a", key: "widgetHandlers" })).setting,
+    ).toBeNull();
+    await ctl({ type: "session-setting", sessionId: "a", key: "widgetHandlers", value: handlers });
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({ type: "setting", key: "widgetHandlers", value: handlers }),
+    );
+    // A settings write of the plugin's leaves it as it is.
+    await ctl({
+      type: "settings",
+      sessionId: "a",
+      settings: { ...SETTINGS, widgetHandlers: { "*": { route: "agent" } } },
+    });
+    expect(JSON.parse(store.sessions.settings(identity) ?? "{}")).toEqual({
+      ...SETTINGS,
+      widgetHandlers: handlers,
+    });
+    expect(
+      (await ctl({ type: "session-setting", sessionId: "a", key: "widgetHandlers" })).setting,
+    ).toEqual(handlers);
+    await ctl({ type: "session-setting", sessionId: "a", key: "widgetHandlers", value: null });
+    expect(JSON.parse(store.sessions.settings(identity) ?? "{}")).toEqual(SETTINGS);
+  });
+
   it("records settings only from the attached session", async () => {
     await session("a");
     await session("b");
@@ -4476,9 +4507,10 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     await two();
     const id = await sent("b", OWNER_CHAT, "a widget");
     await ctl({
-      type: "settings",
+      type: "session-setting",
       sessionId: "b",
-      settings: { widgetHandlers: { board: { route: "agent", session: "alpha" } } },
+      key: "widgetHandlers",
+      value: { board: { route: "agent", session: "alpha" } },
     });
     const widget = { type: "board", chatId: OWNER_CHAT, messageId: id };
     expect(server.widgetTarget(widget, undefined)).toEqual({ session: "alpha" });

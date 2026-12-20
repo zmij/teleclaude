@@ -101,6 +101,8 @@ export interface Reply {
   tags?: TagsResult;
   topicWatches?: TopicWatchesResult;
   settings?: Record<string, unknown>;
+  /** `session-setting`: the setting's value (null: none). */
+  setting?: Record<string, unknown> | null;
   identity?: AttachIdentity;
   /** On an attach or a roles request: the session's roles (docs/design/roles.md). */
   roles?: RolesResult;
@@ -292,6 +294,7 @@ export class SwitchboardConnection {
         ...(message.tags !== undefined && { tags: message.tags }),
         ...(message.topicWatches !== undefined && { topicWatches: message.topicWatches }),
         ...(message.settings !== undefined && { settings: message.settings }),
+        ...(message.setting !== undefined && { setting: message.setting }),
         ...(message.identity !== undefined && { identity: message.identity }),
         ...(message.roles !== undefined && { roles: message.roles }),
         ...(message.lead !== undefined && { lead: message.lead }),

@@ -78,6 +78,7 @@ import {
   type KeepResult,
   type KeepUntil,
   MAX_HISTORY_MESSAGES,
+  MAX_SESSION_SETTINGS_BYTES,
   type MeantFor,
   type MediaSummary,
   type Meter,
@@ -100,6 +101,7 @@ import {
   type RunnerStatus,
   type SandboxHealth,
   type SandboxRunnerAction,
+  SESSION_SETTING_KEYS,
   type SenderAccess,
   type SenderRef,
   type SendMediaRequest,
@@ -316,6 +318,13 @@ import { workStartOf } from "./work-attribution.js";
 
 /** The key of a session's settings under which the switchboard keeps its watches (#saveWatches). */
 const WATCHES_SETTING = "watches";
+
+/**
+ * The keys of a session's settings the switchboard keeps itself: its watches,
+ * and those the session's tools change one at a time (`session-setting`). A
+ * session's `settings` write leaves them as they are.
+ */
+const KEPT_SETTINGS: readonly string[] = [WATCHES_SETTING, ...SESSION_SETTING_KEYS];
 
 /** Which stored messages a history or history-count request asks for. */
 export interface HistoryLookup {
@@ -9438,15 +9447,17 @@ export class SwitchboardServer {
         try {
           const identity = this.#identities.get(sessionId);
           if (identity !== undefined) {
-            // The watches are the switchboard's own (#saveWatches): a session's settings keep them.
-            const watches = this.#recordedSettings(identity.id)?.[WATCHES_SETTING];
-            const { [WATCHES_SETTING]: _given, ...settings } = request.settings;
-            this.#options.sessions?.saveSettings(
-              identity.id,
-              JSON.stringify(
-                watches === undefined ? settings : { ...settings, [WATCHES_SETTING]: watches },
-              ),
+            // What the switchboard keeps itself (KEPT_SETTINGS) stays as it is.
+            const stored = this.#recordedSettings(identity.id) ?? {};
+            const settings = Object.fromEntries(
+              Object.entries(request.settings).filter(([key]) => !KEPT_SETTINGS.includes(key)),
             );
+            for (const key of KEPT_SETTINGS) {
+              if (stored[key] !== undefined) {
+                settings[key] = stored[key];
+              }
+            }
+            this.#options.sessions?.saveSettings(identity.id, JSON.stringify(settings));
           }
         } catch (error) {
           this.#log(`recording a session's settings failed: ${(error as Error).message}`);
@@ -9454,6 +9465,54 @@ export class SwitchboardServer {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "session-setting": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only an attached session has settings");
+          return;
+        }
+        const identity = this.#identities.get(sessionId);
+        if (identity === undefined) {
+          this.#respond(connection, id, "settings-failed", "the session has no identity yet");
+          return;
+        }
+        const { [request.key]: current, ...rest } = this.#recordedSettings(identity.id) ?? {};
+        if (request.value === undefined) {
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            setting: (current as Record<string, unknown> | undefined) ?? null,
+          });
+          return;
+        }
+        const settings = request.value === null ? rest : { ...rest, [request.key]: request.value };
+        const text = JSON.stringify(settings);
+        if (Buffer.byteLength(text) > MAX_SESSION_SETTINGS_BYTES) {
+          this.#respond(
+            connection,
+            id,
+            "settings-failed",
+            `a session's settings must be at most ${MAX_SESSION_SETTINGS_BYTES} bytes`,
+          );
+          return;
+        }
+        try {
+          this.#options.sessions?.saveSettings(identity.id, text);
+        } catch (error) {
+          this.#log(`recording a session's setting failed: ${(error as Error).message}`);
+          this.#respond(connection, id, "settings-failed", "could not record the setting");
+          return;
+        }
+        const attached = this.#attachments.attachedSession(sessionId);
+        if (attached !== undefined) {
+          this.#write(attached.connection, {
+            type: "event",
+            event: { type: "setting", key: request.key, value: request.value },
+          });
+        }
+        this.#write(connection, { type: "response", id, ok: true, setting: request.value });
         return;
       }
       case "handoff-refusal": {
