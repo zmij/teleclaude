@@ -189,13 +189,21 @@ the server needs and where it comes from:
 
 - **The server:** `teleclaude mcp`, a stdio MCP server in the runner's bundle (`src/mcp/`). It
   implements only the stable core of MCP (`initialize`, `tools/list`, `tools/call`), written here,
-  with no SDK dependency. The harness starts it per session: Claude Code through the plugin's
-  `.mcp.json`, and under the runner through `--mcp-config`; Codex through the thread's
-  `mcp_servers`. It is named `teleclaude`. Whether the tools keep their names
-  (`mcp__teleclaude__send`) is checked first: the skill and users' permission rules name them,
-  and Claude Code may name a plugin's servers differently.
-- **The session it acts for:** the harness's session id, from the environment the harness gives the server (`CLAUDE_CODE_SESSION_ID`, if Claude Code passes it to MCP servers; to be checked). A harness that gives none gets it from the runner as
-  `TELECLAUDE_SESSION_ID`, with `TELECLAUDE_NAME` and the project as today. It calls the
+  with no SDK dependency. The harness starts it per session: Codex through the thread's `mcp_servers`,
+  other harnesses through their own MCP configuration, under the name `teleclaude`. In Claude
+  Code the tools keep their names (`mcp__teleclaude__send`, which the skill and users' permission
+  rules name) only as the mod's: Claude Code names a plugin's server's tools
+  `mcp__plugin_<plugin>_<server>__<tool>` (checked with Claude Code 2.1.341), so served from the
+  plugin's `.mcp.json` they would be `mcp__plugin_teleclaude_teleclaude__send`. So in Claude Code
+  the mod registers the server's tools as its own, from the server's `tools/list`, and passes each
+  call to the server (`teleclaude mcp call`, one call per process): one definition, the server's,
+  under the names they have now.
+- **The session it acts for:** the harness's session id, from the environment the harness gives the server (Claude Code gives its MCP servers `CLAUDE_CODE_SESSION_ID`, and the project folder as their working directory; checked with 2.1.341). A server that lives on while the session's id changes (`/clear`) acts for the id it started with, so a call through the mod names the session it is for. A harness that gives none gets it from the runner as
+  `TELECLAUDE_SESSION_ID`, with `TELECLAUDE_NAME` and the project as today. A harness that starts
+  its MCP servers before the session has an id (Codex starts them with the thread, and gives them
+  no thread id; checked with 0.179.0) gets a file instead, `TELECLAUDE_SESSION_FILE`, which the
+  runner writes the id into once it is known; the server reads it at each call. The runner marks
+  its own server's tools as needing no approval (Codex's `default_tools_approval_mode`). It calls the
   switchboard as that session, through the same requests `ctl` makes; the switchboard's checks
   are unchanged (only the attached session, only chats it may send to).
 - **Defaults are kept by whoever hands the session its messages:** the mod for an interactive
@@ -207,11 +215,50 @@ the server needs and where it comes from:
   have a switchboard of their own.
 - **The mod uses the tools, no longer defines them:** each tool moves from `$.tool.register` to the
   server, in batches, starting with the ones that need no mod state (`history`, `info`, `contacts`,
-  `topics`, `polls`, ...), then `send`, `reply`, `react` once the latest chat is kept. A tool is never defined in both places at once. Tools tied to what only the mod does
-  (delegation's helper agents, drafts, metering) stay in the mod until the runner does that work
-  for headless sessions.
+  `topics`, `polls`, ...), then `send`, `reply`, `react` once the latest chat is kept. A tool is never defined in both places at once. Tools tied to the mod's state move
+  too, the session's side of that state with them (below); only what is Claude Code's own (its
+  helper agents, drafts, metering) stays in the mod.
 - **Telegram input stays data:** what a tool returns from Telegram (history, votes, transcripts) is
   marked as untrusted data, as the mod marks it now.
+
+### Tools tied to the mod's state
+
+After the stateless tools have moved, the ones left in the mod are tied to state that the mod
+keeps now:
+
+| Tools                                                                          | The state                                                                   |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `widget_create`, `widget_update`, `widget_answer`, `widgets`, `widget_handler` | the widget helper agents' bots, the widget handlers chosen per bot and type |
+| `app_publish`, `app_link`, `app_discard`, `apps`, `app_answer`, `app_push`     | the app agents' bots                                                        |
+| `command_answer`, `welcome_post`                                               | the bot each command or welcome request came through, by its id             |
+| `topic_watch`, `tag_watch`, `manage_topics` (`create` with a route)            | the watches it restores after a reload                                      |
+| `session_name`, `connect`, `disconnect`, `restart`, `status`                   | the bots the session is attached to, its identity on each                   |
+| `reply`, `delegate`, `escalate`                                                | the delegate agent and its mode                                             |
+
+All the tools move to the server, and the session's side of that state moves with them; only
+what is the mod's own stays in the mod.
+
+- **The session's state goes to the server.** The watches a session restores after a reload, the
+  widget handlers chosen per bot and type, the bot each command or welcome request came through,
+  the bots the session is attached to and its name on each: none of it depends on Claude Code. The
+  server keeps it in a state file of the session's in the runtime folder, next to the latest chat
+  (`src/shared/latest-chat.ts`), and is its only writer. Where the switchboard already knows a fact
+  (a request's bot, the session's attachments), the server asks it rather than keeping a copy. The
+  runner hands a headless session's events to the same state, so the tools work the same under
+  either.
+- **What is the mod's own stays in the mod.** Claude Code's helper agents (the delegate agent,
+  widget, app and command agents), their bots and the agent of each call; the prompt context; and
+  the bridge the mod drives. A call from an agent carries its bot and chat to the server, as
+  `serverCall` passes them now; the server never learns about agents.
+- **The mod reads what it shows.** Where the mod shows the session's state (the prompt context,
+  `/teleclaude status`), it reads the server's state file, as it reads the latest chat, and keeps
+  no copy of its own.
+
+`reply`, `delegate` and `escalate` move too: they act for the session's delegation, whose mode and
+instructions are the session's state, and the agent they answer for is passed in as above. The
+connection tools (`connect`, `disconnect`, `restart`, `status`) move as the session's attachments
+do; the mod keeps only starting and stopping its bridge, which `connect` and `disconnect` ask of
+it.
 
 ## Installation
 

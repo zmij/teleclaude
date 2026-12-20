@@ -262,6 +262,7 @@ describe("effectiveRun", () => {
       configArgs: [],
       spawn: { root: "/spawns", lifetime: "persistent", models: new Map() },
       provider: "anthropic",
+      harness: "claude",
       extensions: new Map(),
       extensionPaths: new Map(),
     });
@@ -272,6 +273,7 @@ describe("effectiveRun", () => {
       configArgs: [],
       spawn: { root: "/work/spawns", lifetime: "persistent", models: new Map() },
       provider: "anthropic",
+      harness: "claude",
       extensions: new Map(),
       extensionPaths: new Map(),
     });
@@ -397,6 +399,7 @@ describe("effectiveRun", () => {
         models: new Map(),
       },
       provider: "anthropic",
+      harness: "claude",
       model: "opus",
       extensions: new Map(),
       extensionPaths: new Map(),
@@ -555,5 +558,32 @@ describe("a sandbox runner's config", () => {
     ["worktrees without contents", "sandbox: p\nworktrees: /w\n", /goes with contents/],
   ])("refuses %s", (_what, text, error) => {
     expect(() => parse(text)).toThrow(error);
+  });
+});
+
+describe("harness.name", () => {
+  it("picks Codex, whose arguments go to codex app-server as they are", () => {
+    const config = parse("harness:\n  name: codex\n  args: [--enable, some-feature]");
+    expect(config.harness).toBe("codex");
+    const effective = effectiveRun(run(), config, "/launch");
+    expect(effective.harness).toBe("codex");
+    expect(effective.configArgs).toEqual(["--enable", "some-feature"]);
+    expect(effectiveRun(run(), parse("dir: /p"), "/launch").harness).toBe("claude");
+  });
+
+  it("refuses an unknown harness, and claude's keys with Codex", () => {
+    expect(() => parse("harness: { name: gemini }")).toThrow(
+      'harness.name takes claude, codex, not "gemini"',
+    );
+    for (const [text, key] of [
+      ["harness: { name: codex, plugins: [p] }", "harness.plugins"],
+      ["harness: { name: codex }\nmodel: { name: gpt-x }", "model"],
+      ["harness: { name: codex }\nadd-dirs: [/x]", "add-dirs"],
+      ["harness: { name: codex, tools: { deny: [Bash] } }", "harness.tools"],
+    ]) {
+      expect(() => parse(text as string)).toThrow(
+        `${key} is for harness.name: claude; a Codex session doesn't take it yet`,
+      );
+    }
   });
 });

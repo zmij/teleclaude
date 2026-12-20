@@ -24,6 +24,7 @@ import { createInterface } from "node:readline";
 import { text as streamText } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { REMOTE_RETRY_DELAYS_MS } from "../bridge/bridge.js";
 import { runCustodian } from "../custodian/run.js";
 import { mcpCall, mcpCommand, mcpList } from "../mcp/main.js";
 import { ctlRunner, type McpSession } from "../mcp/session.js";
@@ -49,7 +50,9 @@ import {
 import { writeConfigEdit } from "../shared/config-edit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
+import { latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
+import { runtimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import { sandboxSocketPath } from "../shared/sandboxes.js";
 import type { SettingsReport } from "../shared/settings.js";
@@ -94,10 +97,19 @@ import {
   planProblem,
   plansFor,
 } from "./custody.js";
+import {
+  type DeliveryBot,
+  SessionDelivery,
+  sessionFilePath,
+  writeSessionFile,
+} from "./delivery.js";
 import { DraftBudget } from "./draft-budget.js";
 import { RunnerExtensions } from "./extensions.js";
+import { gitTokensRoot } from "./git-tokens.js";
 import { githubApp } from "./github-app.js";
 import { claudeAdapter } from "./harness/claude.js";
+import { codexAdapter } from "./harness/codex.js";
+import type { McpServerLaunch } from "./harness/events.js";
 import { type LaunchPlan, launchSettings, modelOf } from "./launch.js";
 import {
   cleanLeftover,
@@ -131,6 +143,7 @@ import {
   type EffectiveRun,
   effectiveRun,
   findRunnerConfig,
+  type HarnessName,
   type ModelProvider,
   type RunnerConfig,
   RunnerConfigError,
@@ -477,6 +490,12 @@ async function runRunner(run: RunArgs): Promise<number> {
     throw error;
   }
   const { cwd, bot, roles, others } = effective;
+  if (effective.harness === "codex" && effective.provider === "codex") {
+    process.stderr.write(
+      "teleclaude: --codex runs claude on Codex models through the proxy; with harness.name: codex the session is Codex's own (leave --codex out)\n",
+    );
+    return 2;
+  }
   // One way to the custodian for all the runner's sessions: its version checked first.
   const custodian =
     effective.custody === undefined
@@ -942,6 +961,7 @@ async function runRunner(run: RunArgs): Promise<number> {
   process.env[RUNNER_PID_ENV] = String(process.pid);
   const common: SessionCommon = {
     claude,
+    harness: effective.harness,
     restart,
     ...(bot !== undefined && { bot }),
     others,
@@ -1322,6 +1342,15 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
           await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
           await rename(temp, file);
         },
+        writeSecret: async (file, text) => {
+          const temp = `${file}.${process.pid}.tmp`;
+          await rm(temp, { force: true });
+          await writeFile(temp, text.reveal(), { mode: 0o600, flag: "wx" });
+          await rename(temp, file);
+        },
+        remove: async (dir) => {
+          await rm(dir, { recursive: true, force: true });
+        },
       },
       git: (args, options) =>
         new Promise((resolve) => {
@@ -1359,6 +1388,7 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
       pluginDir: path.resolve(path.dirname(script), ".."),
       credentialHelper: (name) =>
         `!${shellWord(process.execPath)} ${shellWord(script)} git-credential --bot=${shellWord(name)}`,
+      tokensRoot: gitTokensRoot(runtimeDir()),
       ...(shell !== undefined && { shell }),
       clientEnv,
       ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
@@ -1388,6 +1418,8 @@ interface OtherBot {
 /** What the runner's sessions share: the harness, the bots, the settings. */
 interface SessionCommon {
   claude: string;
+  /** The harness the sessions run in (`harness.name`). */
+  harness: HarnessName;
   /** The runner's restart in its own place: asked for by the owner, checked at each turn's end. */
   restart: RunnerRestart;
   bot?: string;
@@ -1511,6 +1543,67 @@ interface RunningSession {
   done: Promise<void>;
 }
 
+/** The runner's own attachment of a session, for a harness with no plugin to do it. */
+interface RunnerDelivery {
+  events: SessionDelivery;
+  /** Where its MCP server finds the session's id. */
+  sessionFile: string;
+  mcpServers: Readonly<Record<string, McpServerLaunch>>;
+}
+
+function sessionDelivery(
+  common: SessionCommon,
+  spec: SessionSpec,
+  talk: Conversation,
+): RunnerDelivery {
+  const { log, debug } = spec;
+  // ctl and the runner are bundled together (dist/ctl.mjs, dist/teleclaude.mjs).
+  const bundle = fileURLToPath(import.meta.url);
+  const ctlScript = path.join(path.dirname(bundle), "ctl.mjs");
+  const botOf = (
+    bot: string,
+    target: Awaited<ReturnType<typeof resolveTarget>>,
+    roles: readonly string[],
+  ): DeliveryBot => ({
+    bot,
+    roles,
+    connect: () => connectOrStartSwitchboard(target),
+    ...(target.bot.remote !== undefined && { retryDelaysMs: REMOTE_RETRY_DELAYS_MS }),
+  });
+  const bots = [
+    botOf(common.target.bot.name, common.target, spec.roles),
+    ...common.others.flatMap((other) => {
+      const terminal = common.terminals.find((each) => each.bot === other.bot);
+      return terminal === undefined ? [] : [botOf(other.bot, terminal.target, other.roles)];
+    }),
+  ];
+  const sessionFile = sessionFilePath(spec.cwd, spec.name);
+  const events = new SessionDelivery(
+    {
+      ctl: (sessionId, args, bot) =>
+        ctlRunner(ctlScript, { id: sessionId, project: spec.cwd, name: spec.name })(args, { bot }),
+      deliver: (text) => talk.deliver(text),
+      keepLatest: (sessionId, chat) => writeLatestChat(latestChatPath(sessionId), chat),
+      log,
+      debug,
+    },
+    bots,
+    spec.name,
+  );
+  return {
+    events,
+    sessionFile,
+    mcpServers: {
+      teleclaude: {
+        command: process.execPath,
+        args: [bundle, "mcp"],
+        env: { TELECLAUDE_SESSION_FILE: sessionFile, TELECLAUDE_NAME: spec.name },
+        trusted: true,
+      },
+    },
+  };
+}
+
 /**
  * Starts one session: its link to the owner's chat (its own topic), the
  * conversation, and the supervisor that keeps claude running.
@@ -1575,8 +1668,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   };
   // Stopped by the owner: kept stopped across the runner's restarts until started.
   const stopSwitch = new StopSwitch(spec.saved.stopped === true);
-  // The harness of the session: claude, for now.
-  const adapter = claudeAdapter;
+  // The harness of the session: Claude Code, or Codex's own app-server (`harness.name`).
+  const adapter = common.harness === "codex" ? codexAdapter : claudeAdapter;
   // Its readings of the account's limits, in claude's environment (which its bridges read the
   // budget with): the budget, which ends a usage-limit pause early, and a fresh reading for the
   // provider an API refusal came from (refusals.ts). On a plan there is no budget to read:
@@ -1626,7 +1719,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...(readBudget !== undefined && { readBudget }),
       ...(readLimits !== undefined && { readLimits }),
-      restartProxy: () => restartProxyService(proxyDeps()),
+      // A session in Codex's own harness never goes through the proxy.
+      ...(common.harness !== "codex" && {
+        restartProxy: () => restartProxyService(proxyDeps()),
+      }),
       ...(onPlans &&
         spec.plans !== undefined &&
         plan !== undefined && {
@@ -1724,6 +1820,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     link.setSession(storedSession);
   }
 
+  // A harness with no plugin to attach the session and hand it the switchboard's events (Codex):
+  // the runner does, and gives it teleclaude's MCP server for its tools.
+  const delivery = common.harness === "codex" ? sessionDelivery(common, spec, talk) : undefined;
+
   // The session's output: the brief keeper first, then the conversation that renders it.
   const output = new SessionOutput(log)
     .add("the brief keeper", (event) => briefs.observe(event))
@@ -1744,7 +1844,17 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     hooks: {
       started: (write, info) => talk.attach(write, info),
       output: (event) => output.emit(event),
-      session: (sessionId) => link.setSession(sessionId),
+      session: (sessionId) => {
+        link.setSession(sessionId);
+        if (delivery !== undefined) {
+          // Named to its MCP server before it is attached, so its tools act as it at once.
+          void writeSessionFile(delivery.sessionFile, sessionId)
+            .catch((error: unknown) => {
+              log(`naming the session to its MCP server failed: ${(error as Error).message}`);
+            })
+            .then(() => delivery.events.start(sessionId));
+        }
+      },
       exited: () => {
         briefs.detached();
         talk.detach();
@@ -1752,6 +1862,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       stopping: () => talk.hold(),
     },
   };
+  if (delivery !== undefined) {
+    // Its registrations close with the session.
+    linkController.signal.addEventListener("abort", () => delivery.events.stop(), { once: true });
+  }
   const running: RunningSession = {
     get provider() {
       return launch.provider;
@@ -1791,7 +1905,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     try {
       await supervise(
         {
-          executable: common.claude,
+          executable: common.harness === "codex" ? "codex" : common.claude,
           cwd: spec.cwd,
           ...(common.bot !== undefined && { bot: common.bot }),
           name: spec.name,
@@ -1833,6 +1947,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           partialMessages: true,
           // Questions and permission requests come to the runner, which asks the owner.
           promptOnStdio: true,
+          ...(delivery !== undefined && { mcpServers: delivery.mcpServers }),
           signal: AbortSignal.any([common.signal, ending.signal]),
         },
         deps,
@@ -2325,6 +2440,17 @@ function credentialDeps(): CredentialDeps {
     out: (text) => process.stdout.write(text),
     err: (line) => process.stderr.write(`${line}\n`),
     ask: (bot, sessionId, input) => callExtensionTool(bot, sessionId, TOKEN_TOOL, input),
+    readFile: async (file) => {
+      try {
+        return await readFile(file, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          return undefined;
+        }
+        throw error;
+      }
+    },
+    now: Date.now,
   };
 }
 

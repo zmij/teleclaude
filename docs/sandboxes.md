@@ -74,10 +74,16 @@ roles are the profile's and the creator's `roles:`). What it does:
   Nothing of yours is read from the runner's home. With `contents:`, the working folder is a
   worktree instead ([below](#a-shared-contents-checkout)).
 - **Repositories:** the profile's and the creator's repositories are cloned into `work/<name>` at
-  the first start and fetched at every later one. Git asks `teleclaude git-credential` for tokens,
-  over the profile's socket: the switchboard mints them only for those repositories, with the
-  App of the session's roles (the creator's first, then the profile's), else the bot's default App.
-  Commits are made as the creator's name.
+  the first start and fetched at every later one. The switchboard mints tokens only for those
+  repositories, with the App of the session's roles (the creator's first, then the profile's),
+  else the bot's default App. The runner keeps the session's tokens in a file of its own
+  (`$XDG_RUNTIME_DIR/teleclaude/sandbox-tokens/<profile>/<creator id>/tokens.json`, mode 0600,
+  removed when the session ends), asks for each again a few minutes before GitHub's expiry, and
+  points the session at it (`TELECLAUDE_GIT_TOKENS`); git's helper, `teleclaude git-credential`,
+  reads it, so `git fetch` and `git push` need no socket (the harness's sandbox allows none). A
+  session's sandbox can read its own folder there and no other session's. When a token couldn't
+  be refreshed, git says so (and why), and the runner's log has the details. Commits are made as
+  the creator's name.
 - **Models:** sessions start on the profile's `model`. With `models:`, a session that reports
   another model is stopped, and not started again until its runner restarts. The creator is told
   in their chat which model it was and that you set the list; you're told too, with the list.
@@ -223,16 +229,17 @@ creators must not see each other's work.
 
 ## Other clients on the socket
 
-Anything that connects to a profile's socket is that profile and nothing more. A `teleclaude`
-command in the container (`git-credential`, `github-token` and the plugin's own tools) finds the
-socket through `TELECLAUDE_SOCKET` and `TELECLAUDE_SANDBOX`, which the runner sets for its sessions;
-over ssh, `TELECLAUDE_SSH` (and `TELECLAUDE_SSH_COMMAND`) instead of the socket. In a bot's
-client config the same is `remote: { socket: <path>, sandbox: <profile> }` or
-`remote: { ssh: <destination>, sandbox: <profile> }`. Such a client never starts or restarts the
-switchboard, names no paths (files go as contents), and attaches no session the runner didn't
-name. When the switchboard restarts, the sessions and the runner link again in either order; a
-session that comes back before its runner has named it again is told to attach once the runner
-has, so it needs no restart.
+Anything that connects to a profile's socket is that profile and nothing more. The plugin's
+tools in a runner's sessions find the socket through `TELECLAUDE_SOCKET` and `TELECLAUDE_SANDBOX`,
+which the runner sets for its sessions; over ssh, `TELECLAUDE_SSH` (and `TELECLAUDE_SSH_COMMAND`)
+instead of the socket. In a bot's client config the same is
+`remote: { socket: <path>, sandbox: <profile> }` or `remote: { ssh: <destination>, sandbox: <profile> }`.
+Such a client never starts or restarts the switchboard, names no paths (files go as contents),
+and attaches no session the runner didn't name. `teleclaude git-credential` and
+`teleclaude github-token --repo` in a runner's session read the session's token file instead
+(`TELECLAUDE_GIT_TOKENS`, see [the runner](#the-runner)), never the socket. When the switchboard
+restarts, the sessions and the runner link again in either order; a session that comes back
+before its runner has named it again is told to attach once the runner has, so it needs no restart.
 
 ## Briefs
 

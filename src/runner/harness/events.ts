@@ -178,6 +178,15 @@ export interface HarnessConnection extends HarnessSession {
   read(line: string): HarnessEvent[];
 }
 
+/** An MCP server the harness starts for the session: its command line and environment. */
+export interface McpServerLaunch {
+  command: string;
+  args: readonly string[];
+  env?: Readonly<Record<string, string>>;
+  /** Its tools are the runner's own (teleclaude's): called without asking for approval. */
+  trusted?: boolean;
+}
+
 /** How one process of the harness is started: what its arguments are made of. */
 export interface HarnessLaunch {
   /** The harness's executable. */
@@ -196,6 +205,11 @@ export interface HarnessLaunch {
   configArgs?: readonly string[];
   /** More arguments, after the runner's own: the ones after `--`. */
   extraArgs?: readonly string[];
+  /**
+   * MCP servers for the session, by name, for a harness that takes them per session (Codex,
+   * in the thread's config); claude gets teleclaude's through the plugin.
+   */
+  mcpServers?: Readonly<Record<string, McpServerLaunch>>;
 }
 
 /** What an adapter's sessions need of the runner. */
@@ -216,8 +230,17 @@ export interface HarnessAdapter {
    * connect command, for claude), written before anything else.
    */
   connect(bots: readonly (string | undefined)[]): string[];
-  /** A session over a started process, writing lines to its input. */
-  open(write: (line: string) => void, deps: HarnessDeps): HarnessConnection;
+  /**
+   * A session over a started process, writing lines to its input; `launch` is what the process
+   * was started with (a harness that takes its session's settings over its protocol, not its
+   * arguments, reads them there).
+   */
+  open(write: (line: string) => void, deps: HarnessDeps, launch: HarnessLaunch): HarnessConnection;
+  /**
+   * The provider its models are of, when the harness fixes it (`codex`: OpenAI's, through
+   * Codex); none: the launch's (claude runs Anthropic's models, or Codex's through the proxy).
+   */
+  provider?: string;
   /** The harness's processes, for the stall checks; none: it can't say. */
   processes?(): HarnessProcesses;
   /**

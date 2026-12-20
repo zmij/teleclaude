@@ -2083,6 +2083,24 @@ describe("Conversation checks a usage-limit refusal against the account's limits
     return { ...parts, limits: state };
   };
 
+  it("names no proxy for a session in Codex's own harness", async () => {
+    const reads: string[] = [];
+    const parts = setup("line", false, undefined, undefined, "codex", {
+      readLimits: async (source) => {
+        reads.push(source);
+        return reading(parts.clock.now, 100, true);
+      },
+    });
+    const { out, conversation } = parts;
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation);
+    await flush(conversation);
+    expect(reads).toEqual(["codex"]);
+    expect(conversation.paused).toBe(true);
+    expect(out.sent[0]?.text).toContain("the weekly window at 41%. Waiting for their reset");
+    expect(out.sent[0]?.text).not.toContain("proxy");
+  });
+
   it("pauses when the reading confirms it, until the reading's reset", async () => {
     const { out, clock, limits, logs, conversation } = checked();
     limits.next = (now) => reading(now, 100, true);

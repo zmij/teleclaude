@@ -5,6 +5,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
 
 /** The session the server acts for. */
 export interface McpSession {
@@ -29,6 +30,36 @@ export function sessionOf(
     return undefined;
   }
   const name = env.TELECLAUDE_NAME;
+  return { id, project: cwd, ...(name !== undefined && name !== "" && { name }) };
+}
+
+/**
+ * The session from the file the runner names (`TELECLAUDE_SESSION_FILE`): a harness that gives
+ * its MCP servers no session id, and starts them before its session has one (Codex starts them
+ * with the thread), gets the id written there once the session is up. Read at each call;
+ * undefined while there is none yet.
+ */
+export async function sessionFromFile(
+  file: string,
+  cwd: string,
+  name: string | undefined,
+  read: (file: string) => Promise<string> = (at) => readFile(at, "utf8"),
+): Promise<McpSession | undefined> {
+  let text: string;
+  try {
+    text = await read(file);
+  } catch {
+    return undefined;
+  }
+  let id: unknown;
+  try {
+    id = (JSON.parse(text) as { sessionId?: unknown } | null)?.sessionId;
+  } catch {
+    return undefined;
+  }
+  if (typeof id !== "string" || id === "") {
+    return undefined;
+  }
   return { id, project: cwd, ...(name !== undefined && name !== "" && { name }) };
 }
 
