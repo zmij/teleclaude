@@ -32,6 +32,7 @@ import type { StickersOutcome } from "../shared/stickers.js";
 import type { LogsResult } from "../shared/telemetry/query.js";
 import type { TimerOutcome } from "../shared/timers.js";
 import { groupTool, manageTopicsTool, membersTool } from "./admin.js";
+import { appTools } from "./apps.js";
 import { delegateTool } from "./delegate.js";
 import { doctorTool } from "./doctor.js";
 import {
@@ -2541,6 +2542,7 @@ export function tools(context: ToolContext): McpTool[] {
     widgetCreateTool(context),
     widgetUpdateTool(context),
     widgetsTool(context),
+    ...appTools(context),
     delegateTool(context),
     inlineTool(context),
     allWatchTool(context),
