@@ -54,6 +54,22 @@ describe("the command SDK", () => {
     client.close();
   });
 
+  it("waits for calls the handler didn't await, and reports those that failed", async () => {
+    const { toHandler, fromHandler, written, answer } = pipes();
+    answer(invocation);
+    const client = await connect(toHandler, fromHandler);
+    void client.log("not awaited");
+    client.send("also not awaited").catch(() => {});
+    await expect.poll(() => written.length).toBe(2);
+    const settled = client.settled();
+    answer({ id: 1, ok: true, result: {} });
+    answer({ id: 2, ok: false, error: "no such chat" });
+    const errors = await settled;
+    expect(errors.map((error) => error.message)).toEqual(["no such chat"]);
+    await expect(client.settled()).resolves.toEqual([]);
+    client.close();
+  });
+
   it("turns chatAction into a wire call, null into a stop", async () => {
     const { toHandler, fromHandler, written, answer } = pipes();
     answer(invocation);

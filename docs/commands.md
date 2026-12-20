@@ -88,7 +88,9 @@ await run(async (tc) => {
 ```
 
 `run` reads the call, runs your function, and exits with 1 (the error on standard error) if it
-throws. Standard output belongs to the SDK: log with `tc.log` or to standard error. The last 4 KB
+throws. Calls your function started without awaiting them (a `tc.log(...)`, say) are waited for
+before the run ends, and one of them failing fails the run too (`tc.settled()` does the same wait
+for a program that uses `connect`). Standard output belongs to the SDK: log with `tc.log` or to standard error. The last 4 KB
 of standard error go to the switchboard's log when a run fails.
 
 ### What a run gets
