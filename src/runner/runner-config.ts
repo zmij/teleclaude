@@ -28,6 +28,10 @@ export const DEFAULT_RUNNER_CONFIG = ".teleclaude.yaml";
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORT_LEVELS)[number];
 
+/** `harness.name`: the harness the session runs in (docs/design/harness-adapters.md). */
+export const HARNESSES = ["claude", "codex"] as const;
+export type HarnessName = (typeof HARNESSES)[number];
+
 /** `model.provider`: who answers the session (docs/codex.md). */
 export const MODEL_PROVIDERS = ["anthropic", "codex"] as const;
 export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
@@ -48,6 +52,8 @@ export interface RunnerConfig {
   addDirs: string[];
   /** `claude`: the harness, when not the one on PATH. */
   claude?: string;
+  /** `harness.name`: Claude Code (the default) or Codex (`codex app-server`). */
+  harness?: HarnessName;
   /** `harness.plugins`: plugin folders (claude's --plugin-dir). */
   plugins: string[];
   /**
@@ -280,7 +286,14 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
   }
   if (top.harness !== undefined) {
     const harness = mapping(top.harness, "harness", fail);
-    known(harness, ["plugins", "settings", "tools", "args"], "harness.", fail);
+    known(harness, ["name", "plugins", "settings", "tools", "args"], "harness.", fail);
+    if (harness.name !== undefined) {
+      const name = text_(harness.name, "harness.name", fail);
+      if (!(HARNESSES as readonly string[]).includes(name)) {
+        fail(`harness.name takes ${HARNESSES.join(", ")}, not "${name}"`);
+      }
+      config.harness = name as HarnessName;
+    }
     if (harness.plugins !== undefined) {
       config.plugins = list(harness.plugins, "harness.plugins", fail).map((value, index) =>
         place(value, `harness.plugins[${index}]`),
@@ -303,7 +316,7 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
           ? String(value)
           : text_(value, `harness.args[${index}]`, fail),
       );
-      const owned = ownedFlag(config.args);
+      const owned = config.harness === "codex" ? undefined : ownedFlag(config.args);
       if (owned !== undefined) {
         fail(`harness.args: ${owned.flag} can't go to claude here: ${owned.reason}`);
       }
@@ -514,6 +527,25 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
       }
     }
   }
+  if (config.harness === "codex") {
+    // What only claude takes: refused rather than left out unseen.
+    const claudeOnly = [
+      ["add-dirs", config.addDirs.length > 0],
+      ["claude", config.claude !== undefined],
+      ["harness.plugins", config.plugins.length > 0],
+      ["harness.settings", config.settings !== undefined],
+      ["harness.tools", config.allowTools.length > 0 || config.denyTools.length > 0],
+      ["model", config.model !== undefined || config.effort !== undefined],
+      ["model.provider", config.provider !== undefined],
+      ["custody", config.custody !== undefined],
+      ["commands", config.menu !== undefined],
+    ] as const;
+    for (const [key, given] of claudeOnly) {
+      if (given) {
+        fail(`${key} is for harness.name: claude; a Codex session doesn't take it yet`);
+      }
+    }
+  }
   return config;
 }
 
@@ -570,6 +602,8 @@ export interface EffectiveRun {
   spawn: { root: string; lifetime: SpawnLifetime; models: ReadonlyMap<string, ModelFilter> };
   /** Who answers: `--codex`, else `model.provider`, else Anthropic. */
   provider: ModelProvider;
+  /** `harness.name`, else Claude Code. */
+  harness: HarnessName;
   /** `model.name`, for the Codex models' defaults (claude gets it as --model too). */
   model?: string;
   /** `model.tiers`, with Codex. */
@@ -651,6 +685,7 @@ export function effectiveRun(
       models: config?.spawnModels ?? new Map(),
     },
     provider,
+    harness: config?.harness ?? "claude",
     ...(config?.model !== undefined && { model: config.model }),
     ...(config?.tiers !== undefined && { tiers: config.tiers }),
     ...(config?.capabilities !== undefined && { capabilities: config.capabilities }),
