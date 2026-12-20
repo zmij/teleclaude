@@ -29,6 +29,8 @@ import {
   type HelperAnswer,
   type HelperAsk,
   type ObservedEvent,
+  type PermissionCheck,
+  type PermissionVerdict,
   type ReloadOutcome,
   type Restarted,
   type RoleView,
@@ -299,6 +301,11 @@ export interface ExtensionHostDeps {
   capChecks?: readonly CapCheck[];
   /** The channel to the runner parts, once the switchboard serves (none: no runner parts). */
   runners?: () => PartChannel | undefined;
+  /**
+   * Checks a model tool's call against the per-user grants, asking the owner
+   * when nothing decides it (`sdk.permissions.check`; none: refused).
+   */
+  permissions?: (extension: string, request: PermissionCheck) => Promise<PermissionVerdict>;
   /** Hands a task to the triage helper and waits for its answer (none: always refused). */
   ask?: (extension: string, request: HelperAsk) => Promise<HelperAnswer>;
   /** Registers an extension's form with the switchboard's forms (none: refused). */
@@ -859,6 +866,14 @@ export class ExtensionHost {
       history: {
         messages: (query) => readHistory(deps, query),
         sessionMessages: (query) => readSessionHistory(deps, query),
+      },
+      permissions: {
+        check: async (request) => {
+          if (deps.permissions === undefined) {
+            throw new Error("this switchboard checks no permissions");
+          }
+          return deps.permissions(name, checkPermissionRequest(request));
+        },
       },
       helpers: {
         ask: async (request) => {
@@ -1785,4 +1800,51 @@ function parseSection(definition: ExtensionDefinition, section: ExtensionSection
 /** Whether a section is written the same (its value and where relative paths resolve). */
 function sameSection(a: ExtensionSection | undefined, b: ExtensionSection): boolean {
   return a !== undefined && a.baseDir === b.baseDir && sameValue(a.value, b.value);
+}
+
+/**
+ * A permission check as an extension asked it, checked before the switchboard
+ * acts on it: its capability, whom it names (a session's caller or an app's
+ * call, as the switchboard handed them), what the prompt shows, and its wait.
+ * Throws for anything else.
+ */
+function checkPermissionRequest(request: PermissionCheck): PermissionCheck {
+  if (typeof request !== "object" || request === null) {
+    throw new Error("a permission check is an object");
+  }
+  if (typeof request.capability !== "string" || request.capability === "") {
+    throw new Error("a permission check names its capability");
+  }
+  const attribution = request.attribution as Record<string, unknown> | undefined;
+  const session = attribution?.session as { identity?: unknown } | undefined;
+  const app = attribution?.app as { app?: { id?: unknown } } | undefined;
+  if (
+    !(
+      (session !== undefined && typeof session.identity === "string") ||
+      (app !== undefined && typeof app.app?.id === "string")
+    )
+  ) {
+    throw new Error("a permission check names the session's caller or the app's call");
+  }
+  const ask = request.ask as Partial<PermissionCheck["ask"]> | undefined;
+  if (
+    typeof ask !== "object" ||
+    ask === null ||
+    typeof ask.what !== "string" ||
+    ask.what.trim() === "" ||
+    (ask.details !== undefined &&
+      (!Array.isArray(ask.details) || ask.details.some((detail) => typeof detail !== "string"))) ||
+    (ask.preview !== undefined && typeof ask.preview !== "string")
+  ) {
+    throw new Error("a permission check's ask has what (text), and optional details and preview");
+  }
+  if (
+    request.timeoutMs !== undefined &&
+    (typeof request.timeoutMs !== "number" ||
+      !Number.isFinite(request.timeoutMs) ||
+      request.timeoutMs <= 0)
+  ) {
+    throw new Error("a permission check's timeoutMs is a positive number of ms");
+  }
+  return request;
 }

@@ -558,6 +558,65 @@ describe("ExtensionHost: the channel to runner parts and the helpers", () => {
     await extensions.stop();
   });
 
+  it("hands an extension's permission checks to the switchboard, checked first", async () => {
+    const events = new Logger({ level: "warn", sinks: [] });
+    const router = new EventRouter({
+      store: store.watch,
+      events,
+      toSession: () => true,
+      post: async () => {},
+    });
+    let sdk: ExtensionSdk | undefined;
+    const checks: unknown[][] = [];
+    const extensions = new ExtensionHost({
+      bot: { name: "alpha_bot", ownerId: 1001, fileKey: "alpha_bot" },
+      sections: parseExtensionSections({ images: {} }, "telegram.alpha_bot.extensions"),
+      load: async () => ({
+        name: "images",
+        activate: (given) => {
+          sdk = given;
+        },
+      }),
+      events,
+      dataDir: dir,
+      router,
+      telegram: { send: async () => [1] },
+      permissions: async (...args) => {
+        checks.push(args);
+        return { outcome: "allowed", reason: "config", text: "allowed", for: "Ann (5)" };
+      },
+    });
+    await extensions.start();
+    const caller = { identity: "id-1", roles: [], maySendTo: () => false };
+    const request = {
+      capability: "images.generate",
+      attribution: { session: caller },
+      ask: { what: "🎨 Image", details: ["1 image"], preview: "A harbour" },
+      timeoutMs: 60_000,
+    };
+    expect(await sdk?.permissions.check(request)).toMatchObject({ outcome: "allowed" });
+    expect(checks).toEqual([["images", request]]);
+    const app = { id: "board", title: "Board", mountPath: "/b/", url: "https://x/b/" };
+    await sdk?.permissions.check({
+      capability: "images.generate",
+      attribution: { app: { app: { ...app, isolation: "path" }, person: { userId: 5 } } },
+      ask: { what: "🎨 Image" },
+    });
+    expect(checks).toHaveLength(2);
+    // Malformed checks never reach the switchboard.
+    await expect(sdk?.permissions.check({ ...request, attribution: {} as never })).rejects.toThrow(
+      /names the session's caller or the app's call/,
+    );
+    await expect(sdk?.permissions.check({ ...request, ask: { what: "" } })).rejects.toThrow(
+      /ask has what/,
+    );
+    await expect(sdk?.permissions.check({ ...request, timeoutMs: -1 })).rejects.toThrow(
+      /timeoutMs/,
+    );
+    expect(checks).toHaveLength(2);
+    await extensions.stop();
+  });
+
   it("tells only the extensions that observe what the bot sees, a throw going no further", async () => {
     const events = new Logger({ level: "warn", sinks: [] });
     const router = new EventRouter({

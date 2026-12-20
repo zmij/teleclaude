@@ -7,6 +7,14 @@ import type {
   PollVoter,
 } from "../shared/polls.js";
 import type { SenderRef } from "../shared/protocol.js";
+import { parseWorkAttribution, type WorkAttribution } from "../shared/session-trust.js";
+
+/**
+ * Schema 70: whom the session that made a poll worked for then
+ * (docs/design/model-tools.md#whom-a-call-is-for), as JSON (WorkAttribution):
+ * the closed poll's work is theirs.
+ */
+export const POLL_ORIGIN_STEP = "ALTER TABLE polls ADD COLUMN origin TEXT";
 
 /**
  * Polls the bot sent and every vote cast in them, in the bot's database
@@ -61,6 +69,8 @@ export interface NewPoll {
   closesAt?: number | undefined;
   minAnswers?: number | undefined;
   notifyVotes: boolean;
+  /** Whom the session that made it worked for then. */
+  origin?: WorkAttribution | undefined;
 }
 
 interface PollRow {
@@ -103,8 +113,9 @@ export class PollStore {
     this.#db
       .prepare(
         `INSERT INTO polls (id, chat_id, thread_id, message_id, question, type, anonymous, multiple,
-                            correct, options, created_at, closes_at, min_answers, notify_votes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            correct, options, created_at, closes_at, min_answers, notify_votes,
+                            origin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         poll.id,
@@ -121,7 +132,23 @@ export class PollStore {
         poll.closesAt ?? null,
         poll.minAnswers ?? null,
         poll.notifyVotes ? 1 : 0,
+        poll.origin === undefined ? null : JSON.stringify(poll.origin),
       );
+  }
+
+  /** Whom the session that made a poll worked for then; undefined when not recorded. */
+  originOf(id: string): WorkAttribution | undefined {
+    const row = this.#db.prepare("SELECT origin FROM polls WHERE id = ?").get(id) as
+      | { origin: string | null }
+      | undefined;
+    if (row?.origin === null || row?.origin === undefined) {
+      return undefined;
+    }
+    try {
+      return parseWorkAttribution(JSON.parse(row.origin));
+    } catch {
+      return undefined;
+    }
   }
 
   /** A poll with its voters, or undefined when the bot has no such poll. */

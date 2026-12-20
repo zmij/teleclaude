@@ -7,6 +7,7 @@
  */
 
 import { nextDue, parseSchedule } from "../shared/schedule.js";
+import type { WorkAttribution } from "../shared/session-trust.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import {
   parseAt,
@@ -108,6 +109,7 @@ export class Timers {
     route?: TimerRoute,
     action?: TimerDo,
     data?: unknown,
+    attribution?: WorkAttribution,
   ): { timer: TimerRecord; replaced?: TimerRecord } {
     const now = this.#now();
     let when: TimerRecord["spec"]["when"];
@@ -147,6 +149,7 @@ export class Timers {
         ...(route !== undefined && { route }),
         ...(action !== undefined && { do: action }),
         ...(data !== undefined && { data }),
+        ...(attribution !== undefined && { for: attribution }),
       },
     };
     const replaced = this.#deps.store.put(timer);

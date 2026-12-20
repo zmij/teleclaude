@@ -8,6 +8,7 @@ import {
   type PollSummary,
 } from "../shared/polls.js";
 import type { SenderAccess, SenderRef, SessionEvent } from "../shared/protocol.js";
+import type { WorkAttribution } from "../shared/session-trust.js";
 import type { PollStore } from "./poll-store.js";
 import { senderName, type TgUser } from "./routing.js";
 import type { TelegramPort } from "./telegram.js";
@@ -75,7 +76,16 @@ export class PollManager {
   }
 
   /** Sends a poll, as a reply to `replyTo` when given. */
-  async create(spec: PollSpec, chatId: number, replyTo?: number): Promise<PollState> {
+  /**
+   * Sends a poll and keeps it; `origin` is whom the session that made it
+   * works for now (docs/design/model-tools.md#whom-a-call-is-for).
+   */
+  async create(
+    spec: PollSpec,
+    chatId: number,
+    replyTo?: number,
+    origin?: WorkAttribution,
+  ): Promise<PollState> {
     const now = this.#now();
     const closesAt = spec.closeAfterMs === undefined ? undefined : now + spec.closeAfterMs;
     const args: SendPollArgs = {
@@ -122,6 +132,7 @@ export class PollManager {
       closesAt,
       minAnswers: spec.minAnswers,
       notifyVotes: spec.notifyVotes ?? false,
+      origin,
     });
     if (closesAt !== undefined) {
       this.#schedule(poll.id, closesAt);
@@ -361,11 +372,13 @@ export class PollManager {
       this.#timers.delete(id);
     }
     if (this.#deps.store.close(id, this.#now(), reason)) {
+      const attribution = this.#deps.store.originOf(id);
       this.#deps.notify({
         type: "poll-closed",
         poll: this.results(id),
         reason,
         ...(unreachable !== undefined && { unreachable }),
+        ...(attribution !== undefined && { attribution }),
       });
     }
   }

@@ -41,6 +41,7 @@ import {
   MAX_CODE_STORAGE_BYTES,
   parseTimeout,
 } from "./code-commands.js";
+import { type GrantsConfig, parseGrants } from "./grants.js";
 import {
   DEFAULT_GUARD_MAX_PER_MINUTE,
   GUARD_DECISIONS,
@@ -512,6 +513,11 @@ export interface BotConfig {
    * their own sandbox, and what the sandbox sessions may reach.
    */
   sandboxes?: SandboxesConfig;
+  /**
+   * Grants given in advance (`grants:`, docs/design/model-tools.md#config):
+   * by capability, the calls a model tool may make with no prompt to the owner.
+   */
+  grants?: GrantsConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -1048,6 +1054,7 @@ export const RESERVED_COMMANDS = [
   "timers",
   "jobs",
   "secretary",
+  "grants",
 ] as const;
 
 /** A command the switchboard answers itself (its `BOT_COMMANDS` has exactly these). */
@@ -1488,6 +1495,7 @@ function parseConfigBody(
             "share",
             "creators",
             "sandboxes",
+            "grants",
             "roles",
             "instructions",
             "instructions-file",
@@ -1752,6 +1760,25 @@ function parseConfigBody(
                 })`,
         });
         checkCreatorDms(sandboxes, dms, where);
+        const grants = parseGrants(bot.grants, `${where}.grants`, {
+          fail: (message) => {
+            throw new ConfigError(message);
+          },
+          roleProblem: (role) =>
+            (parsedRoles ?? DEFAULT_ROLES).defined.has(role)
+              ? undefined
+              : `${role} is not a role the bot defines (${[
+                  ...(parsedRoles ?? DEFAULT_ROLES).defined.keys(),
+                ].join(", ")})`,
+          sandboxProblem: (profile) =>
+            sandboxes?.profiles.has(profile) === true
+              ? undefined
+              : `${profile} is not a sandbox profile of the bot (${where}.sandboxes${
+                  sandboxes === undefined || sandboxes.profiles.size === 0
+                    ? " defines none"
+                    : `: ${[...sandboxes.profiles.keys()].join(", ")}`
+                })`,
+        });
         const parsedBot: BotConfig = {
           name: canonical,
           environment,
@@ -1822,6 +1849,7 @@ function parseConfigBody(
           ...(jobs !== undefined && { jobs }),
           ...(share !== undefined && { share }),
           ...(sandboxes !== undefined && { sandboxes }),
+          ...(grants !== undefined && { grants }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
         };
         checkTriageHandoff(parsedBot, where);

@@ -47,6 +47,7 @@ import { rekeyChat, storedChatTitle } from "./chat-migration.js";
 import { DIALOGS_SCHEMA, DialogStore } from "./dialogs.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
+import { GRANTS_SCHEMA, GrantStore } from "./grant-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { handoffPath, writeHandoff } from "./handoff.js";
 import { JOB_RUN_OUTCOME_COLUMNS, JOB_RUNS_SCHEMA, JobStore } from "./job-store.js";
@@ -56,7 +57,7 @@ import {
   ONE_SHOT_LINKS_SENT_STEP,
   OneShotLinkStore,
 } from "./one-shot-links.js";
-import { POLL_SCHEMA, PollStore } from "./poll-store.js";
+import { POLL_ORIGIN_STEP, POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { PRIVATE_CHATS_BACKFILL, PRIVATE_CHATS_SCHEMA, PrivateChatStore } from "./private-chats.js";
 import { RESTART_NOTES_SCHEMA, RestartNoteStore } from "./restart-notes.js";
 import {
@@ -128,7 +129,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 69;
+const SCHEMA_VERSION = 70;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -815,6 +816,8 @@ export class MessageStore {
   readonly jobs: JobStore;
   /** The timers sessions set (docs/timers.md). */
   readonly timers: TimerStore;
+  /** Per-user grants and denials (docs/design/model-tools.md#grants-and-denials). */
+  readonly permissionGrants: GrantStore;
   /** Single-use links: uploads and secrets (one-shot-links.ts). */
   readonly oneShotLinks: OneShotLinkStore;
   readonly stickerStash: StickerStashStore;
@@ -861,6 +864,7 @@ export class MessageStore {
     this.stickers = new StickerSetStore(db);
     this.jobs = new JobStore(db);
     this.timers = new TimerStore(db);
+    this.permissionGrants = new GrantStore(db);
     this.oneShotLinks = new OneShotLinkStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
@@ -1042,6 +1046,15 @@ export class MessageStore {
         if (!columns.some((known) => known.name === column)) {
           db.exec(statement);
         }
+      }
+    }
+    if (version < 70) {
+      // 69 → 70: per-user grants and denials (grant-store.ts), and whom each poll's session
+      // worked for when it made it (poll-store.ts; docs/design/model-tools.md).
+      db.exec(GRANTS_SCHEMA);
+      const columns = db.prepare("PRAGMA table_info(polls)").all() as { name: string }[];
+      if (!columns.some((known) => known.name === "origin")) {
+        db.exec(POLL_ORIGIN_STEP);
       }
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);

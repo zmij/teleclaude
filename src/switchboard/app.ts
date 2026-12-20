@@ -7,6 +7,8 @@ import type {
   AppInfo as ExtensionAppInfo,
   ExtensionButton,
   ObservedEvent,
+  PermissionCheck,
+  PermissionVerdict,
 } from "../extension-sdk/index.js";
 import { askCustodian, claudeCredentials, OAUTH_TOKEN_ENV } from "../runner/custody.js";
 import { type AppsAction, followsTarget } from "../shared/apps.js";
@@ -160,6 +162,8 @@ import {
   FormRegistry,
   RESTARTING_LINE,
 } from "./form-engine.js";
+import { GrantGate } from "./grants.js";
+import { grantsForm } from "./grants-form.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { HttpRoutes } from "./http-routes.js";
@@ -2989,6 +2993,19 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return;
     }
     if (
+      decision.command === "grants" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      // The per-user grants (docs/design/model-tools.md#grants): a dialogue on the form engine.
+      if (decision.args.trim() !== "") {
+        await answerIn(message, "/grants takes nothing more: it lists the grants and denials.");
+        return;
+      }
+      await grantsForms.open({ chatId: message.chat.id, threadId: threadOf(message), input: {} });
+      return;
+    }
+    if (
       decision.command === "spawn" &&
       message.from?.id === bot.ownerId &&
       message.chat.id === bot.ownerId
@@ -4595,6 +4612,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             !(await onTimersPress(press)) &&
             !(await keptBoard.onPress(press)) &&
             !(await permissions.onPress(press)) &&
+            !(await grantGate.onPress(press)) &&
             !(await ownerRequests.onPress(press)) &&
             !(await accessRequests.onPress(press)) &&
             !(await guard.onPress(press)) &&
@@ -4962,6 +4980,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   };
   // The roles as the switchboard runs them: the start-up ones, or a live reload's.
   let liveRoles = bot.roles ?? DEFAULT_ROLES;
+  // The config's grants as the switchboard runs them (read per check).
+  let liveGrants = bot.grants;
   // Reloading the config (config-reload.ts): extensions' sections and the sandboxes go live.
   const reloader = new ConfigReloader({
     current: bot,
@@ -4980,6 +5000,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         return found;
       }),
     parts: [
+      {
+        // Read per check: live.
+        keys: ["grants"],
+        apply: async (next) => {
+          liveGrants = next.grants;
+          return { applied: ["grants"], restart: [] };
+        },
+      },
       {
         // Read per update and request: live.
         keys: ["secretary"],
@@ -5189,6 +5217,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       }
     },
     ask: (extension, request) => codeCommands.ask(extension, request),
+    // Per-user grants (sdk.permissions.check): whom a call is for is the switchboard's own record.
+    permissions: (extension, request) => checkGrant(extension, request),
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
     telegram: {
@@ -5887,6 +5917,16 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     formPort,
   );
   forms.add(cleanForms);
+  // /grants: the per-user grants and denials (docs/design/model-tools.md#grants).
+  const grantsForms = new FormEngine(
+    grantsForm({
+      store: store.permissionGrants,
+      config: () => liveGrants,
+      subjectText: (subject) => grantGate.subjectText(subject),
+    }),
+    formPort,
+  );
+  forms.add(grantsForms);
   /**
    * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,
@@ -6673,6 +6713,76 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
   });
 
+  // Per-user grants of model tools (docs/design/model-tools.md#permission-per-user-grants).
+  const grantGate = new GrantGate({
+    telegram,
+    ownerId: bot.ownerId,
+    store: store.permissionGrants,
+    config: () => liveGrants,
+    person: (userId) => {
+      const known = store.senderById(userId);
+      return known === undefined
+        ? undefined
+        : {
+            ...(known.name !== undefined && { name: known.name }),
+            ...(known.username !== undefined && { username: known.username }),
+          };
+    },
+    log,
+    events: events.child("grants"),
+  });
+  /**
+   * An extension's permission check (sdk.permissions.check): whom the call is
+   * for comes from the switchboard's own records, the session's work or the
+   * app's signed-in person, never from the extension's or the caller's word.
+   */
+  const checkGrant = async (
+    _extension: string,
+    request: PermissionCheck,
+  ): Promise<PermissionVerdict> => {
+    const base = {
+      capability: request.capability,
+      ask: request.ask,
+      ...(request.timeoutMs !== undefined && { timeoutMs: request.timeoutMs }),
+    };
+    if ("session" in request.attribution) {
+      const caller = server.grantCallerOf(request.attribution.session.identity);
+      if (caller === undefined) {
+        return {
+          outcome: "denied",
+          reason: "unattributed",
+          text: "the calling session is not attached to the bot: nobody to attribute the call to",
+          for: "nobody known",
+        };
+      }
+      const threadId = await server.ownerTopicFor(caller.sessionId);
+      return grantGate.check({
+        ...base,
+        attribution: caller.attribution,
+        ...(caller.role !== undefined && { role: caller.role }),
+        ...(caller.sandbox !== undefined && { sandbox: caller.sandbox }),
+        source: { kind: "session", name: caller.name, roles: caller.roles },
+        ...(threadId !== undefined && { threadId }),
+      });
+    }
+    const call = request.attribution.app;
+    const userId = call.person?.userId;
+    if (typeof userId !== "number" || !Number.isSafeInteger(userId)) {
+      return {
+        outcome: "denied",
+        reason: "unattributed",
+        text: "no person is signed in to the app: nobody to attribute the call to",
+        for: "nobody known",
+      };
+    }
+    // An app's prompt goes to the owner's active topic.
+    return grantGate.check({
+      ...base,
+      attribution: server.personWork(userId),
+      source: { kind: "app", id: call.app.id, title: call.app.title },
+    });
+  };
+
   const prune = (): void => {
     const now = Date.now();
     const removed = store.pruneBefore(now - bot.retentionMs, {
@@ -7403,7 +7513,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     describe,
     polls: {
-      create: (spec, chatId, replyTo) => polls.create(spec, chatId, replyTo),
+      create: (spec, chatId, replyTo, origin) => polls.create(spec, chatId, replyTo, origin),
       close: (id) => polls.close(id, "session"),
       results: (id) => polls.results(id),
       list: (openOnly) => polls.list(openOnly),
@@ -7809,6 +7919,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       polls.stopAll();
       admin.stopAll();
       permissions.stopAll();
+      grantGate.stopAll();
       widgets.stop();
       edits.stop();
       welcome.stop();

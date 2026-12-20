@@ -1,5 +1,5 @@
-import type { SenderAccess, SenderRef, SessionEvent } from "../shared/protocol.js";
-import type { WorkAttribution } from "../shared/session-trust.js";
+import type { RoutedEvent, SenderAccess, SenderRef, SessionEvent } from "../shared/protocol.js";
+import { parseWorkAttribution, type WorkAttribution } from "../shared/session-trust.js";
 import { isGithubItemEvent } from "../shared/watch.js";
 
 /**
@@ -110,15 +110,59 @@ export function workStartOf(
       return trigger("telegram-event");
     case "watch-event": {
       const watched = event.event;
-      if (watched !== undefined && isGithubItemEvent(watched)) {
-        return trigger(watched.via === "webhook" ? "github-webhook" : "github-poll");
-      }
-      return trigger("event-source");
+      const kind =
+        watched !== undefined && isGithubItemEvent(watched)
+          ? watched.via === "webhook"
+            ? "github-webhook"
+            : "github-poll"
+          : "event-source";
+      // The watch it is, as metering names it: grants are keyed on it.
+      const watch =
+        typeof event.watch?.source === "string" && typeof event.watch.target === "string"
+          ? `${event.watch.source}:${event.watch.target}`
+          : undefined;
+      return {
+        start: {
+          kind: "trigger",
+          trigger: kind,
+          ...(watch !== undefined && { watch }),
+        },
+      };
     }
     case "watch-backlog":
       return trigger("watch-backlog");
     case "poll-closed":
-      return trigger("poll-closed");
+      // The person the poll's session worked for when it made the poll (recorded with it);
+      // a poll from before that record is the bare trigger.
+      return event.attribution === undefined
+        ? trigger("poll-closed")
+        : { start: parseWorkAttribution(event.attribution) };
+    case "timer":
+      // Whom its setter worked for when it set it, and the timer: a fire from before that
+      // record starts nothing, as before.
+      return event.attribution === undefined
+        ? undefined
+        : { start: { ...parseWorkAttribution(event.attribution), timer: event.id } };
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The role the work an event starts is for (docs/design/model-tools.md#whom-a-call-is-for):
+ * the role it was dispatched through (`asRole`), or the role a message or a
+ * session message names; undefined when it came through none.
+ */
+export function workRoleOf(event: RoutedEvent): string | undefined {
+  if (event.asRole !== undefined) {
+    return event.asRole;
+  }
+  switch (event.type) {
+    case "message":
+    case "session-message":
+      return event.role;
+    case "held-messages":
+      return event.messages?.at(-1)?.role;
     default:
       return undefined;
   }

@@ -243,6 +243,8 @@ describe("switchboard IPC: timers", () => {
       setAt: NOON,
       scheduledFor: NOON + 30 * 60_000,
       firedAt: NOON + 30 * 60_000,
+      // Nothing delivered started the setter's work (its terminal): whom the fire works for.
+      attribution: { kind: "unknown" },
     });
     expect((await timer("a", { kind: "list" })).timer?.timers).toEqual([]);
   });

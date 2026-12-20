@@ -8,6 +8,7 @@
 
 import { FRONT_DESK_ROLE, GENERIC_ROLE, ROLE_NAME } from "./roles.js";
 import { nextDue, parseSchedule, ScheduleError } from "./schedule.js";
+import type { WorkAttribution } from "./session-trust.js";
 
 export class TimerError extends Error {}
 
@@ -161,6 +162,12 @@ export interface TimerEvent {
   failed?: string;
   /** What the program that set it kept with it (its data; may hold what people wrote). */
   data?: unknown;
+  /**
+   * Whom its setter worked for when it set it, as the switchboard recorded it
+   * (docs/design/model-tools.md#whom-a-call-is-for): the fire's work is that,
+   * started by this timer. Absent for a timer set before the record.
+   */
+  attribution?: WorkAttribution;
 }
 
 const UNITS: Record<string, number> = {

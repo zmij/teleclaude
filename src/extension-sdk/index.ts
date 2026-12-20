@@ -13,6 +13,7 @@
 import type { RunnerPeer } from "../shared/extension-channel.js";
 import type { Route, RouteDefinition } from "../shared/routes.js";
 import type { FormDefinition } from "../switchboard/form-engine.js";
+import type { PermissionAsk, PermissionVerdict } from "../switchboard/grants.js";
 
 export {
   CHANNEL_ERRORS,
@@ -369,6 +370,43 @@ export interface ExtensionSdk<C = unknown> {
      */
     ask: (request: HelperAsk) => Promise<HelperAnswer>;
   };
+  /**
+   * Per-user grants (docs/design/model-tools.md#permission-per-user-grants):
+   * whether a call of a model tool may go ahead. The switchboard finds whom
+   * the call is for from its own records of the session's work, or the app's
+   * signed-in person (never the caller's word), then: a call for a peer bot
+   * is denied; a stored denial denies; a stored grant or a matching `grants:`
+   * entry of the config allows; else the bot's owner is asked in their
+   * private chat (Allow once, Allow always, Deny, Deny always), and the check
+   * resolves once they answer or the prompt times out (a soft deny: nothing
+   * is stored, a new call asks again). Resolves the verdict with the reason;
+   * rejects only for a malformed request.
+   */
+  readonly permissions: {
+    check: (request: PermissionCheck) => Promise<PermissionVerdict>;
+  };
+}
+
+export type {
+  PermissionAsk,
+  PermissionOutcome,
+  PermissionReason,
+  PermissionVerdict,
+} from "../switchboard/grants.js";
+
+/** A call to check (`sdk.permissions.check`). */
+export interface PermissionCheck {
+  /** The capability it needs (`images.generate`). */
+  capability: string;
+  /**
+   * The call: a session's tool call (the {@link Caller} the tool got), or an
+   * app's (the {@link AppMethodCall} or {@link AppPageRequest} it came with).
+   */
+  attribution: { session: Caller } | { app: { app: AppContext; person?: AppPerson } };
+  /** What the owner's prompt shows about it, as data. */
+  ask: PermissionAsk;
+  /** How long the prompt waits for the owner, in ms (the extension's `permission-timeout`; default 5 minutes). */
+  timeoutMs?: number;
 }
 
 /** What an extension hands over with its restart (`sdk.bot.restart`). */

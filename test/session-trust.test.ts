@@ -167,6 +167,40 @@ describe("switchboard IPC: trust between sessions", () => {
     expect(peerMessages(artist)[1]?.trust).toBeUndefined();
   });
 
+  it("tells a grant check whom a session's call is for, and the role its work came through", async () => {
+    const dev = await attach("dev", ["front-desk", "dev"]);
+    const artist = await attach("artist", ["artist"]);
+    // Nothing delivered yet: its own terminal's work, unknown (the owner's, for grants).
+    expect(server.grantCallerOf(artist.identity)).toMatchObject({
+      sessionId: "artist",
+      name: "artist",
+      roles: ["artist"],
+      attribution: { kind: "unknown" },
+    });
+    await server.deliverMessage(groupMessage("@bot draw a cat", DM_USER));
+    await vi.waitFor(() => expect(dev.events.some((e) => e.type === "message")).toBe(true));
+    expect(server.grantCallerOf(dev.identity)).toMatchObject({
+      attribution: { kind: "person", id: DM_USER, access: "dm" },
+      role: "front-desk",
+    });
+    // Down the chain: artist works for the same person, as the role the multicast named.
+    await ctl({ type: "session-send", sessionId: "dev", to: "role:artist", text: "draw a cat" });
+    await vi.waitFor(() => expect(peerMessages(artist)).toHaveLength(1));
+    expect(server.grantCallerOf(artist.identity)).toMatchObject({
+      attribution: { kind: "person", id: DM_USER, access: "dm" },
+      role: "artist",
+    });
+    expect(server.grantCallerOf("")).toBeUndefined();
+    expect(server.grantCallerOf("no-such-identity")).toBeUndefined();
+    expect(server.personWork(DM_USER)).toEqual({ kind: "person", id: DM_USER, access: "dm" });
+    expect(server.personWork(OWNER_CHAT)).toEqual({
+      kind: "person",
+      id: OWNER_CHAT,
+      access: "owner",
+    });
+    expect(server.personWork(9)).toEqual({ kind: "person", id: 9, access: "stranger" });
+  });
+
   it("decides a held message when it is delivered, by the roles held then", async () => {
     const dev = await attach("dev", ["front-desk", "dev"]);
     const artist = await attach("artist", ["artist"]);

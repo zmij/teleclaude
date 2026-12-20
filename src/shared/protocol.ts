@@ -859,9 +859,17 @@ export type SessionEvent =
    * A poll closed, with its final result. `unreachable` is Telegram's answer
    * when the poll's chat can no longer be reached (the bot was removed, the
    * group moved to a supergroup): the poll was closed here, with the votes
-   * recorded so far, and may still be open in Telegram.
+   * recorded so far, and may still be open in Telegram. `attribution` is whom
+   * the session that made it worked for then, as the switchboard recorded it
+   * (docs/design/model-tools.md#whom-a-call-is-for): the closed poll's work is theirs.
    */
-  | { type: "poll-closed"; poll: PollState; reason: PollCloseReason; unreachable?: string }
+  | {
+      type: "poll-closed";
+      poll: PollState;
+      reason: PollCloseReason;
+      unreachable?: string;
+      attribution?: WorkAttribution;
+    }
   /** Someone changed their reaction on a message the session subscribed to. */
   | {
       type: "reaction";

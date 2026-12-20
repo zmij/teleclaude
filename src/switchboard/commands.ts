@@ -158,6 +158,9 @@ export async function answerCommand(
       return "Send /jobs in your private chat with me.";
     case "secretary":
       return context.secretary?.(args) ?? "This switchboard has no secretary mode.";
+    case "grants":
+      // The switchboard's app answers it in the owner's private chat; anywhere else, this.
+      return "Send /grants in your private chat with me.";
   }
 }
 
@@ -380,6 +383,7 @@ export function helpText(owner: boolean): string {
       "/timers: every timer sessions set, with a button to cancel each",
       "/jobs: every scheduled job, its next run and how the last one went",
       "/secretary [route|reply <chat> on|off]: secretary mode's chats: which come to the secretary, where it may answer as you",
+      "/grants: who may use model tools (image generation) without asking you, and who is denied; revoke any of them",
     );
   }
   return lines.join("\n");
