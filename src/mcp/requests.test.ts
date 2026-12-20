@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { LatestChat } from "../shared/latest-chat.js";
-import { commandAnswerTool, welcomePostTool } from "./requests.js";
+import {
+  appAnswerTool,
+  appPushTool,
+  commandAnswerTool,
+  welcomePostTool,
+  widgetAnswerTool,
+} from "./requests.js";
 import type { CtlReply } from "./session.js";
 
 function context(latest: LatestChat | undefined, answer: CtlReply, by?: "delegate" | "agent") {
@@ -66,5 +72,44 @@ describe("welcome_post", () => {
       },
     ]);
     expect((await welcomePostTool(h.context).call({ welcome_id: 3 })).isError).toBe(true);
+  });
+});
+
+describe("widget_answer, app_answer and app_push", () => {
+  it("answer a widget as the helper that answers it", async () => {
+    const h = context(undefined, { ok: true, widget: { summary: "answered" } }, "delegate");
+    expect((await widgetAnswerTool(h.context).call({ query_id: "q", bot: "b" })).text).toBe(
+      "answered",
+    );
+    expect(h.calls).toEqual([
+      {
+        args: ["widget"],
+        bot: "b",
+        stdin: JSON.stringify({ kind: "answer", queryId: "q", by: "delegate" }),
+      },
+    ]);
+  });
+
+  it("answer an app request as the session by default", async () => {
+    const h = context({ bot: "b", chatId: 1 }, { ok: true, apps: { summary: "answered r" } });
+    expect((await appAnswerTool(h.context).call({ request: "r", status: 200 })).text).toBe(
+      "answered r",
+    );
+    expect(h.calls.at(-1)?.stdin).toBe(
+      JSON.stringify({ kind: "answer", request: "r", status: 200, by: "agent" }),
+    );
+  });
+
+  it("push an event: the whole outcome for the session, the summary for a helper", async () => {
+    const outcome = { ok: true, apps: { summary: "pushed", notes: ["no pages open"] } };
+    const own = context({ bot: "b", chatId: 1 }, outcome);
+    expect(
+      (await appPushTool(own.context).call({ app: "a", channel: "app", type: "t" })).text,
+    ).toBe("pushed\nNote: no pages open");
+    const helper = context(undefined, outcome, "delegate");
+    expect(
+      (await appPushTool(helper.context).call({ app: "a", channel: "app", type: "t", bot: "b" }))
+        .text,
+    ).toBe("pushed");
   });
 });
