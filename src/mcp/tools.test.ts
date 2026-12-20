@@ -515,3 +515,92 @@ describe("the fifth batch", () => {
     ]);
   });
 });
+
+describe("the sixth batch", () => {
+  const latest = { bot: "a", chatId: 5, threadId: 2 };
+
+  it("keep: the latest chat, the range as flags, the outcome in words", async () => {
+    const { tool, calls } = setup(
+      { keep: { ok: true, kept: { chatId: 5, changed: 1, until: "forever" } } },
+      latest,
+    );
+    expect(await tool("keep").call({})).toMatchObject({ isError: true });
+    expect(await tool("keep").call({ keep_for: "30d", ids: [1.5] })).toMatchObject({
+      isError: true,
+    });
+    expect((await tool("keep").call({ keep_for: "forever", last: 3, since: " " })).text).toBe(
+      "1 message in chat 5: kept for ever.",
+    );
+    expect(calls).toEqual([{ args: ["keep", "--for=forever", "--chat=5", "--last=3"], bot: "a" }]);
+  });
+
+  it("secretary: checks the action's needs and sends a reply's text on stdin", async () => {
+    const { tool, calls } = setup(
+      { secretary: { ok: true, secretary: { action: "reply", messageId: 4 } } },
+      latest,
+    );
+    expect(await tool("secretary").call({ action: "nope" })).toMatchObject({ isError: true });
+    expect(await tool("secretary").call({ action: "history" })).toMatchObject({ isError: true });
+    expect(await tool("secretary").call({ action: "set", chat: "@ann" })).toMatchObject({
+      isError: true,
+    });
+    expect((await tool("secretary").call({ action: "reply", chat_id: 9, text: "hi" })).text).toBe(
+      "Sent on the owner's behalf via a (message_id 4).",
+    );
+    expect(calls).toEqual([
+      { args: ["secretary", "--action=reply", "--chat=9"], bot: "a", stdin: "hi" },
+    ]);
+  });
+
+  it("button_presses: lists them as data, marking what was not passed on", async () => {
+    const presses = [
+      {
+        at: Date.UTC(2026, 0, 2, 3, 4, 5),
+        text: "Yes",
+        label: "yes",
+        user: { id: 7, name: "Ann" },
+        allowed: false,
+      },
+    ];
+    const { tool, calls } = setup({ "button-presses": { ok: true, presses } }, latest);
+    expect((await tool("button_presses").call({ message_id: 3 })).text).toBe(
+      "Presses of the buttons under message 3 via @a (data, oldest first):\n" +
+        '- 2026-01-02 03:04:05 "Yes" (label: yes) by Ann (id 7) [no access: not passed to you]',
+    );
+    expect(calls).toEqual([{ args: ["button-presses", "--message=3", "--chat=5"], bot: "a" }]);
+  });
+
+  it("timer: a send goes to the latest chat and thread; cancel needs one name", async () => {
+    const { tool, calls } = setup({ timer: { ok: true, timer: { summary: "Set." } } }, latest);
+    expect(await tool("timer").call({ in: "1h", do: "send", text: "hi" })).toEqual({
+      text: "Set.",
+    });
+    expect(calls[0]).toEqual({
+      args: ["timer", "--action=set"],
+      bot: "a",
+      stdin: JSON.stringify({ in: "1h", do: { kind: "send", text: "hi", chatId: 5, threadId: 2 } }),
+    });
+    expect(await tool("timer").call({ action: "cancel" })).toMatchObject({ isError: true });
+    expect(await tool("timer").call({ in: "1h", do: "dance" })).toMatchObject({ isError: true });
+    await tool("timer").call({ all: true });
+    expect(calls.at(-1)).toEqual({ args: ["timer", "--action=list", "--all"], bot: "a" });
+  });
+
+  it("request_user: private chats only", async () => {
+    const { tool, calls } = setup(
+      { "request-users": { ok: true, usersRequest: { requestId: 1, messageId: 8 } } },
+      latest,
+    );
+    expect(await tool("request_user").call({ chat_id: -100 })).toMatchObject({ isError: true });
+    expect((await tool("request_user").call({ quantity: 2 })).text).toContain(
+      "Sent the user picker (request 1, message 8) to chat 5.",
+    );
+    expect(calls).toEqual([
+      {
+        args: ["request-users", "--chat=5", "--thread=2"],
+        bot: "a",
+        stdin: JSON.stringify({ quantity: 2 }),
+      },
+    ]);
+  });
+});

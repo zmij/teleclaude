@@ -44,6 +44,11 @@ describe("mcpCommand", () => {
       "sticker_pack",
       "upload_link",
       "secret_link",
+      "keep",
+      "secretary",
+      "button_presses",
+      "timer",
+      "request_user",
     ]);
   });
 
@@ -94,6 +99,11 @@ describe("mcpList and mcpCall", () => {
       "sticker_pack",
       "upload_link",
       "secret_link",
+      "keep",
+      "secretary",
+      "button_presses",
+      "timer",
+      "request_user",
     ]);
     expect(reply.tools[0].inputSchema.type).toBe("object");
   });
