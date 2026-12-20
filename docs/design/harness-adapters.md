@@ -238,21 +238,21 @@ keeps now:
 All the tools move to the server, and the session's side of that state moves with them; only
 what is the mod's own stays in the mod.
 
-- **The session's state goes to the server.** The watches a session restores after a reload, the
-  widget handlers chosen per bot and type, the bot each command or welcome request came through,
-  the bots the session is attached to and its name on each: none of it depends on Claude Code. The
-  server keeps it in a state file of the session's in the runtime folder, next to the latest chat
-  (`src/shared/latest-chat.ts`), and is its only writer. Where the switchboard already knows a fact
-  (a request's bot, the session's attachments), the server asks it rather than keeping a copy. The
-  runner hands a headless session's events to the same state, so the tools work the same under
-  either.
+- **The session's state goes to the bot's store.** The watches a session restores after a reload,
+  the widget handlers chosen per bot and type, its delegation: none of it depends on Claude Code.
+  Each bot's switchboard keeps it with the session's identity in its store, where a session's
+  settings are kept now to be given back when it resumes, and is the one place it is kept. What
+  the switchboard holds itself (the watched tags and topics) it records there whenever it changes,
+  and gives back to the session when it attaches again, after a restart of either. The server's
+  tools change it through the switchboard; the mod and the runner read it from there, and keep no
+  copy of their own. Where the switchboard already knows a fact (a request's bot, the session's
+  attachments), the server asks it.
 - **What is the mod's own stays in the mod.** Claude Code's helper agents (the delegate agent,
   widget, app and command agents), their bots and the agent of each call; the prompt context; and
   the bridge the mod drives. A call from an agent carries its bot and chat to the server, as
   `serverCall` passes them now; the server never learns about agents.
 - **The mod reads what it shows.** Where the mod shows the session's state (the prompt context,
-  `/teleclaude status`), it reads the server's state file, as it reads the latest chat, and keeps
-  no copy of its own.
+  `/teleclaude status`), it asks the switchboard, and keeps no copy of its own.
 
 `reply`, `delegate` and `escalate` move too: they act for the session's delegation, whose mode and
 instructions are the session's state, and the agent they answer for is passed in as above. The
@@ -268,6 +268,18 @@ installation script, published by teleclaude's releases with each version, run a
 `curl <the release's installation script> | bash`. It installs the runner, the switchboard and the
 MCP server (and the plugin, where Claude Code is installed). The plugin stays the way in for
 interactive Claude Code sessions.
+
+- **What and where:** each release publishes `install.sh` (its version filled in), and the assembled
+  plugin as `teleclaude.tar.gz` with its SHA-256; the script checks the download against it. Where
+  Claude Code is installed, the plugin is the installation: the script adds the marketplace and
+  installs or updates the plugin. Without Claude Code (or with `--no-plugin`), the release is
+  unpacked into `~/.local/share/teleclaude/releases/<version>` (`TELECLAUDE_HOME`), and `current`
+  points at it.
+- **One launcher for both:** `~/.local/bin/teleclaude` (the `install-cli` launcher) runs the
+  plugin's version when Claude Code has it, else `current`, so the two never both serve.
+- **Updates:** the plugin's as before; on its own, running the script again (the two releases
+  before stay, for a running service to finish on). A runner installed on its own doesn't update
+  itself yet: today's self-update follows the plugin cache.
 
 ## Protocol versions
 
@@ -290,8 +302,8 @@ a dependency.
 
 ## Open questions
 
-- **The installation script:** what it installs where, how it updates (today's self-update follows
-  Claude Code's plugin cache), and how it and the plugin share one installation.
+- **The installation script:** a runner installed on its own updating itself, as one on the plugin
+  does.
 - **Hooks:** the list, as needs show.
 
 ## Steps

@@ -150,6 +150,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "session-facts": allow,
   rename: allow,
   settings: allow,
+  "session-setting": allow,
   delegation: allow,
   extensions: allow,
   "hand-off": allow,

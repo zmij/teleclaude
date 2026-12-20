@@ -63,11 +63,19 @@ export interface PersistedTopicWatch {
 
 export interface PersistedBot {
   delegation?: PersistedDelegation;
-  /** Widget handlers chosen in this session, by widget type ({@link DEFAULT_WIDGET_TYPE}: default). */
+  /**
+   * Widget handlers chosen in this session, by widget type ({@link DEFAULT_WIDGET_TYPE}: default),
+   * as older plugins kept them; the switchboard keeps them now (widget_handler), and the plugin
+   * reads them from there.
+   */
   widgetHandlers?: Record<string, PersistedWidgetHandler>;
-  /** Changes to the bot's watched hashtags made in this session, in order. */
+  /**
+   * Changes to the bot's watched hashtags made in this session, as older
+   * plugins kept them; the switchboard keeps them now, and the plugin hands
+   * these over once (handOverWatches) and drops them.
+   */
   tagOverrides?: PersistedTagOverride[];
-  /** Forum topics this session watches, in order. */
+  /** Forum topics this session watches, as older plugins kept them (as tagOverrides). */
   topicWatches?: PersistedTopicWatch[];
   /**
    * What the bot does with this session's messages while it is away (#225):

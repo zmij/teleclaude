@@ -39,6 +39,8 @@
 //        #225, step 6)
 //   node ctl.mjs settings --session <id> [--bot <name>] < {JSON object}   (the attached session's
 //       runtime settings, recorded for a resume after its restart)
+//   node ctl.mjs session-setting --session <id> [--bot <name>] --key=<key> [--set]   (one of the
+//       attached session's settings; --set replaces it with the JSON value on stdin, null drops it)
 //   node ctl.mjs health [--session <id>] [--bot <name>]   (exit 0 ok, 1 degraded, 2 down)
 //   node ctl.mjs metrics [--bot <name>] [--format json|prometheus]   (a metrics snapshot)
 //   node ctl.mjs doctor [--bot <name>]   (local checks with fix hints; starts no switchboard;
@@ -300,6 +302,8 @@ const options = {
   pinned: { type: "boolean" },
   tag: { type: "string" },
   set: { type: "boolean" },
+  // session-setting: which setting.
+  key: { type: "string" },
   for: { type: "string" },
   action: { type: "string" },
   before: { type: "string" },
@@ -840,6 +844,19 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         action: values.action ?? "status",
         ...(values.placeholder !== undefined && { placeholder: values.placeholder }),
       } as RequestBody;
+    case "session-setting": {
+      if (values.set !== true) {
+        return { type: "session-setting", sessionId, key: values.key } as RequestBody;
+      }
+      let value: unknown;
+      try {
+        value = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("session-setting --set reads a JSON object (or null) on stdin");
+      }
+      // The switchboard validates it.
+      return { type: "session-setting", sessionId, key: values.key, value } as RequestBody;
+    }
     case "settings": {
       let settings: unknown;
       try {
