@@ -48,6 +48,7 @@ import { editTool, forwardTool, sendMediaTool } from "./messages.js";
 import { type SendContext, sendTool } from "./send.js";
 import type { McpTool, ToolResult } from "./server.js";
 import type { CtlReply, CtlRunner } from "./session.js";
+import { newPollTool, sessionSendTool, spawnTool } from "./sessions.js";
 
 /** What the tools need: `ctl` as the session, and where its replies go by default. */
 export { botLabel };
@@ -2518,6 +2519,9 @@ export function tools(context: ToolContext): McpTool[] {
     sendMediaTool(context),
     editTool(context),
     forwardTool(context),
+    newPollTool(context),
+    sessionSendTool(context),
+    spawnTool(context),
     contactsTool(context),
     topicsTool(context),
     infoTool(context),

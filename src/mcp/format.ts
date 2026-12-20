@@ -262,7 +262,7 @@ export function formatPins(bot: string, pins: PinInfo[]): string {
   ].join("\n");
 }
 
-function pollTime(at: number): string {
+export function pollTime(at: number): string {
   return new Date(at).toISOString().replace("T", " ").slice(0, 16);
 }
 
