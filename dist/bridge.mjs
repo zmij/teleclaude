@@ -10010,7 +10010,9 @@ var RESERVED_COMMANDS = [
   "settings",
   "reload_config",
   "restart_switchboard",
-  "timers"
+  "timers",
+  "jobs",
+  "secretary"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -11628,28 +11630,32 @@ function parseSecretary(value, where) {
   const list2 = map2.chats ?? [];
   if (!Array.isArray(list2)) {
     throw new ConfigError(
-      `${where}.chats must be a list of user ids, @usernames or { chat, reply }`
+      `${where}.chats must be a list of user ids, @usernames or { chat, route, reply }`
     );
   }
   const chats = list2.map((entry, index) => {
     const at = `${where}.chats[${index}]`;
     let chat = entry;
+    let route = true;
     let reply = false;
     if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
       const item = entry;
-      rejectUnknownKeys(item, ["chat", "reply"], at);
+      rejectUnknownKeys(item, ["chat", "route", "reply"], at);
       chat = item.chat;
-      const given = item.reply ?? false;
-      if (typeof given !== "boolean") {
-        throw new ConfigError(`${at}.reply must be true or false`);
+      const switches = { route: item.route ?? true, reply: item.reply ?? false };
+      for (const [key, value2] of Object.entries(switches)) {
+        if (typeof value2 !== "boolean") {
+          throw new ConfigError(`${at}.${key} must be true or false`);
+        }
       }
-      reply = given;
+      route = switches.route;
+      reply = switches.reply;
     }
     if (typeof chat === "number" && Number.isSafeInteger(chat) && chat > 0) {
-      return { id: chat, reply };
+      return { id: chat, route, reply };
     }
     if (typeof chat === "string" && /^@[A-Za-z0-9_]{3,64}$/.test(chat)) {
-      return { username: chat.slice(1).toLowerCase(), reply };
+      return { username: chat.slice(1).toLowerCase(), route, reply };
     }
     throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
   });
@@ -13919,6 +13925,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.tags !== void 0 && { tags: message.tags },
         ...message.topicWatches !== void 0 && { topicWatches: message.topicWatches },
         ...message.settings !== void 0 && { settings: message.settings },
+        ...message.setting !== void 0 && { setting: message.setting },
         ...message.identity !== void 0 && { identity: message.identity },
         ...message.roles !== void 0 && { roles: message.roles },
         ...message.lead !== void 0 && { lead: message.lead },
@@ -13956,6 +13963,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.runtimeSettings !== void 0 && {
           runtimeSettings: message.runtimeSettings
         },
+        ...message.jobs !== void 0 && { jobs: message.jobs },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },

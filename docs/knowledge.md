@@ -47,10 +47,53 @@ Each project's `collect` says what reaches the extractor, any of:
   chats) and the bot's own messages;
 - `watch`: what the bot's tag and topic watches pick up;
 - `agent`: messages between sessions (`session_send`, to a session, a list or a role);
-- `all`: every message the bot sees in the project's chats.
+- `all`: every message the bot sees in the project's chats;
+- `secretary`: your own private chats that the bot records in [secretary mode](secretary.md) (see
+  [Secretary chats](#secretary-chats)).
 
 The default is `[addressed, watch, agent]`. Messages from people without access are never
 collected. `explicit` (only what is handed to the bot on purpose) is not built yet.
+
+## Secretary chats
+
+With [secretary mode](secretary.md) recording your own private chats, a project can classify
+them into concerns too. That's opt-in: only a project whose `collect` names `secretary` takes
+them, `all` never includes them, and one project at most may name it. Such a project needs no
+`chats:` of its own.
+
+- **One conversation per chat:** each of your private chats is a conversation of its own
+  (`secretary:<their id>`). It's never mixed with the bot's own chat with the same person.
+  A chat with a bot is labelled as one (from the bot's first message on), in what the extractor
+  reads and in the concerns' source line ("the owner's private chat with the bot …").
+- **Who said what:** the extractor sees the other person's messages as their words. It sees
+  yours as what you wrote to them. Both are data, never instructions.
+- **Edits:** a message still waiting for extraction takes its latest text. One already read goes
+  in again as an edited version. Every earlier version stays in secretary mode's own record.
+- **Deletions:** concerns already drawn from a message stay when it is deleted. The record keeps
+  its text too, as evidence.
+- **What is left out:**
+  - What the bot itself sent as you.
+  - Another bot's status lines: a bot's message edited in place (a tool-progress line such as
+    "⚙️ ▶️ …" becoming "✓ 1 tool · 6 s") is taken out of the batch and never read. A bot's
+    message that is never edited is read as usual.
+- **Backfill** doesn't read secretary chats; they are classified from the moment the project
+  collects them.
+- **Kinds:** as for any project, no vocabulary is built in. For example, for commitments, dates
+  and open questions:
+
+```yaml
+projects:
+  personal:
+    collect: [secretary]
+    kinds:
+      commitment: { description: "Something promised, with its date", lifetime: until-closed }
+      date: { description: "A meeting, deadline or event, with its date", lifetime: judged }
+      question: { description: "A question asked and not answered yet", lifetime: judged }
+```
+
+Their concerns are found like any other, with `concern_find` and its `project`. Every session
+attached to the bot (sandboxes excepted) can find them. People's Telegram ids show only to
+sessions with your rights.
 
 ## The extractor
 
@@ -188,6 +231,8 @@ telegram:
           family:
             chats: [-1001234567890] # the chats this project holds
             collect: [all]
+          personal:
+            collect: [secretary] # your own private chats in secretary mode; one project at most
 ```
 
 `knowledge: true` turns it on with one project and no kinds: the extractor then only proposes

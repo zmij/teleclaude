@@ -125,3 +125,20 @@ await run({
   },
 });
 ```
+
+## Listing jobs
+
+`/jobs` in your private chat with the bot lists every scheduled job: its schedule and the timezone
+it is read in, where it posts, its next run, how its last run went (when it started, ok or failed
+with the error, how long it took, or still running), its last skipped turn and why (its last run
+still went, or its run for that minute had started before a restart), and whether it is failing
+(you were told once; you hear again only after a run goes well). The bot answers it itself, with no
+model.
+
+The same list comes from the `jobs` tool in a session (your sessions; not sandbox sessions, and
+another OS user's session only if it is trusted, as for `/settings`) and from
+`teleclaude jobs [--bot <name>]` in a terminal. A sandbox profile's scheduled digest shows there
+too, as `sandbox-digest:<profile>`.
+
+How each job's last run went is kept in the bot's store (schema 69), so it survives restarts; runs
+before that version show only when they were due.

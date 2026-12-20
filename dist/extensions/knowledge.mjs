@@ -7863,7 +7863,7 @@ function partyKey(party) {
 __name(partyKey, "partyKey");
 
 // extensions/knowledge/config.ts
-var COLLECT_POLICIES = ["all", "addressed", "watch", "agent"];
+var COLLECT_POLICIES = ["all", "addressed", "watch", "agent", "secretary"];
 var DEFAULT_PROJECT = "default";
 var DEFAULT_MODEL = "haiku";
 var DEFAULT_MAX_KINDS = 16;
@@ -7945,10 +7945,11 @@ function parseProject(name, value, where) {
       `${where}.${DEFAULT_PROJECT} takes no chats: it holds every chat no other project names`
     );
   }
-  if (name !== DEFAULT_PROJECT && chats.length === 0) {
+  const collect = map.collect ?? DEFAULT_COLLECT;
+  const secretaryOnly = Array.isArray(collect) && collect.includes("secretary");
+  if (name !== DEFAULT_PROJECT && chats.length === 0 && !secretaryOnly) {
     throw new Error(`${where}.${name}.chats must name the chats the project holds`);
   }
-  const collect = map.collect ?? DEFAULT_COLLECT;
   if (!Array.isArray(collect) || !collect.every((entry) => COLLECT_POLICIES.includes(entry))) {
     throw new Error(
       `${where}.${name}.collect must be a list of ${COLLECT_POLICIES.join(", ")} (explicit is not built yet)`
@@ -7999,8 +8000,17 @@ function parseKnowledgeSection(section, place) {
   }
   const projects = /* @__PURE__ */ new Map();
   const owners = /* @__PURE__ */ new Map();
+  let secretary;
   for (const [name, entry] of Object.entries(projectsValue)) {
     const project = parseProject(name, entry, `${where}.projects`);
+    if (project.collect.has("secretary")) {
+      if (secretary !== void 0) {
+        throw new Error(
+          `${where}.projects: the owner's secretary chats go to one project, not both ${secretary} and ${name}`
+        );
+      }
+      secretary = name;
+    }
     for (const chat of project.chats) {
       const other = owners.get(chat);
       if (other !== void 0) {
@@ -9725,6 +9735,10 @@ function chatConversation(chatId, threadId) {
   return `chat:${chatId}:${threadId ?? 0}`;
 }
 __name(chatConversation, "chatConversation");
+function secretaryConversation(chatId) {
+  return `secretary:${chatId}`;
+}
+__name(secretaryConversation, "secretaryConversation");
 function escapeHtml2(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -9747,6 +9761,11 @@ var Knowledge = class {
   #pruned = 0;
   #stopped = false;
   #ownTexts = /* @__PURE__ */ new Set();
+  /**
+   * Messages of bots in the owner's secretary chats that were edited in place:
+   * status lines ("⚙️ ▶️ …", "✓ 1 tool · 6 s"), never extracted.
+   */
+  #statusLines = /* @__PURE__ */ new Map();
   /** The owner's `/concerns backfill`: the stored history read back. */
   backfill;
   #stats = {
@@ -9907,6 +9926,9 @@ var Knowledge = class {
       case "session-message":
         this.#onSessionMessage(event);
         return;
+      case "business-message":
+        this.#onBusinessMessage(event);
+        return;
       case "topic-closed": {
         const project = this.projectOfChat(event.chatId);
         if (project === void 0) {
@@ -9942,6 +9964,89 @@ var Knowledge = class {
       for (const record of this.#deps.registry.live(project, { conversation, limit: 100 })) {
         this.#deps.registry.addParties(record.id, [sessionParty(session)]);
       }
+    }
+  }
+  /** The project that collects the owner's secretary chats: only one naming `secretary`. */
+  #secretaryProject() {
+    for (const project of this.#config.projects.values()) {
+      if (project.collect.has("secretary")) {
+        return project;
+      }
+    }
+    return void 0;
+  }
+  /**
+   * A message of the owner's own private chats (secretary mode), collected only
+   * by the project naming `secretary`. An edit replaces the text still waiting
+   * for extraction, or goes in as the message's new version once it was
+   * extracted. A bot's message edited in place is a status line, not
+   * conversation: it is taken out and never extracted.
+   */
+  #onBusinessMessage(event) {
+    const project = this.#secretaryProject();
+    if (project === void 0) {
+      return;
+    }
+    const conversation = secretaryConversation(event.chatId);
+    const id = `secretary:${event.chatId}:${event.messageId}`;
+    const bot = !event.outgoing && event.from.bot === true;
+    if (event.edited === true) {
+      if (bot) {
+        remember(this.#statusLines, id, true);
+        this.#withdraw(project.name, conversation, id);
+        return;
+      }
+      if (this.#replacePending(project.name, conversation, id, event.text)) {
+        return;
+      }
+    } else if (bot && this.#statusLines.has(id)) {
+      return;
+    }
+    const chatBot = event.chatBot === true || bot;
+    if (chatBot || !event.outgoing) {
+      const key = `secretary-chat:${event.chatId}`;
+      const known = this.#deps.storage.get(key);
+      if (known?.bot !== chatBot || event.chatName !== void 0 && known.name !== event.chatName) {
+        this.#deps.storage.set(key, {
+          bot: chatBot,
+          ...event.chatName !== void 0 && { name: event.chatName }
+        });
+      }
+    }
+    const name = event.from.name;
+    const chat = event.chatName ?? (chatBot ? "a bot" : "the other side");
+    const party = {
+      kind: bot ? "bot" : "person",
+      id: String(event.from.id),
+      ...name !== void 0 && { name }
+    };
+    const label = event.outgoing ? `the owner${name === void 0 ? "" : ` (${name})`}, writing to ${chatBot ? `the bot ${chat}` : chat} in their private chat` : `${name ?? (bot ? "a bot" : "a person")}${bot ? " (a bot)" : ""}, writing to the owner in their private chat`;
+    this.#collect(project.name, conversation, {
+      id,
+      party,
+      label: event.edited === true ? `${label} (an edited version)` : label,
+      text: event.text,
+      at: event.at
+    });
+  }
+  /** Replaces a message's text while it waits for extraction; false when it no longer waits. */
+  #replacePending(project, conversation, id, text) {
+    const message = this.#batches.get(`${project}|${conversation}`)?.messages.find((waiting) => waiting.id === id);
+    if (message === void 0) {
+      return false;
+    }
+    message.text = text;
+    return true;
+  }
+  /** Takes a message out of its conversation's waiting batch. */
+  #withdraw(project, conversation, id) {
+    const batch = this.#batches.get(`${project}|${conversation}`);
+    if (batch === void 0) {
+      return;
+    }
+    const index = batch.messages.findIndex((waiting) => waiting.id === id);
+    if (index >= 0) {
+      batch.messages.splice(index, 1);
     }
   }
   #onSessionMessage(event) {
@@ -10418,6 +10523,12 @@ var Knowledge = class {
     }
     if (record.conversation.startsWith("agent:")) {
       return "messages between sessions";
+    }
+    const secretary = /^secretary:(-?\d+)$/.exec(record.conversation);
+    if (secretary !== null) {
+      const known = this.#deps.storage.get(`secretary-chat:${secretary[1]}`);
+      const other = known?.bot === true ? `the bot ${known.name ?? secretary[1]}` : known !== void 0 ? `a person, ${secretary[1]}` : secretary[1];
+      return `the owner's private chat with ${other} (secretary mode)`;
     }
     return record.conversation;
   }

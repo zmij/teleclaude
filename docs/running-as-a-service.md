@@ -336,6 +336,7 @@ dir: ~/src/project # the session's working folder; default: the folder the runne
 add-dirs: [~/src/shared-lib] # more folders the session may access (claude's --add-dir)
 claude: ~/.local/bin/claude # the harness, when not the one on PATH (as --claude)
 harness:
+  name: claude # or codex: Codex's own harness (below)
   plugins: [~/src/my-plugin] # plugin folders (claude's --plugin-dir)
   settings: claude-settings.json # claude's --settings: a settings file, or the settings inline
   tools: { allow: ["Bash(git *)"], deny: [WebFetch] } # --allowedTools, --disallowedTools
@@ -390,6 +391,20 @@ the file and the key (exit code 2).
 gets the config's and the ones after `--`. A flag after `--` replaces the same flag in
 `harness.args` (`teleclaude run -- --permission-mode plan` beats the example's `auto`). The flags
 the runner sets itself are refused in `harness.args` as they are after `--`.
+
+`harness.name: codex` runs the session in Codex's own harness (`codex app-server`, the `codex` on
+`PATH`, signed in with `codex login`) instead of Claude Code; `claude` is the default. It is a
+first step (docs/design/harness-adapters.md): you talk to the session in your chat, steer it
+while it works and stop it. Its permission requests reach you as Claude Code's do. The runner
+attaches it to its bots as the plugin attaches a Claude Code session, hands it what they deliver
+(group messages and other events, marked as data as the plugin marks them), and gives it
+teleclaude's MCP server for its tools; the tools still served only by the plugin (among them
+`send` and `reply`) come next. Stall checks find and stop a stalled command, as for claude, and
+a usage-limit refusal is checked against Codex's own reading of the account's limits.
+`harness.args` then go to
+`codex app-server`. The keys only claude takes (`add-dirs`, `claude`, `harness.plugins`,
+`harness.settings`, `harness.tools`, `model`, `custody`, `commands`) are refused with it, rather
+than left out unseen; so is `--codex`, which runs claude on Codex models through the proxy instead.
 
 The session attaches to every bot under `teleclaude.bots`, each with its roles. One of them is the
 runner's own: `--bot` picks it, else it is the first listed (without bots in the config, the

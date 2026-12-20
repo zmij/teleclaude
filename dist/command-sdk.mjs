@@ -15,6 +15,7 @@ function connect(input = process.stdin, output = process.stdout) {
   const waiting = /* @__PURE__ */ new Map();
   let next = 1;
   let closed = false;
+  const inFlight = /* @__PURE__ */ new Set();
   return new Promise((resolveClient, rejectClient) => {
     let invocation;
     lines.on("line", (line) => {
@@ -59,11 +60,15 @@ function connect(input = process.stdin, output = process.stdout) {
       return Promise.reject(new CallFailed("the client is closed"));
     }
     const id = next++;
-    return new Promise((resolve, reject) => {
+    const pending = new Promise((resolve, reject) => {
       waiting.set(id, { resolve, reject });
       output.write(`${JSON.stringify({ id, call: name, args })}
 `);
     });
+    inFlight.add(pending);
+    const forget = /* @__PURE__ */ __name(() => inFlight.delete(pending), "forget");
+    pending.then(forget, forget);
+    return pending;
   }
   __name(call, "call");
   function makeClient(invocation) {
@@ -124,6 +129,17 @@ function connect(input = process.stdin, output = process.stdout) {
         cancel: /* @__PURE__ */ __name((timer) => call("timer", { op: "cancel", ...timer }), "cancel")
       },
       call,
+      settled: /* @__PURE__ */ __name(async () => {
+        const errors = [];
+        while (inFlight.size > 0) {
+          for (const outcome of await Promise.allSettled([...inFlight])) {
+            if (outcome.status === "rejected") {
+              errors.push(outcome.reason);
+            }
+          }
+        }
+        return errors;
+      }, "settled"),
       close: /* @__PURE__ */ __name(() => {
         closed = true;
         lines.close();
@@ -169,9 +185,15 @@ async function run(handler) {
     process.exitCode = 1;
     process.stderr.write(`${error.stack ?? String(error)}
 `);
-  } finally {
-    client.close();
   }
+  for (const error of await client.settled()) {
+    process.exitCode = 1;
+    process.stderr.write(
+      `a call the handler did not await failed: ${error.stack ?? String(error)}
+`
+    );
+  }
+  client.close();
 }
 __name(run, "run");
 export {

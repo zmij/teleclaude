@@ -10768,7 +10768,9 @@ var RESERVED_COMMANDS = [
   "settings",
   "reload_config",
   "restart_switchboard",
-  "timers"
+  "timers",
+  "jobs",
+  "secretary"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -12231,28 +12233,32 @@ function parseSecretary(value2, where) {
   const list2 = map2.chats ?? [];
   if (!Array.isArray(list2)) {
     throw new ConfigError(
-      `${where}.chats must be a list of user ids, @usernames or { chat, reply }`
+      `${where}.chats must be a list of user ids, @usernames or { chat, route, reply }`
     );
   }
   const chats = list2.map((entry, index) => {
     const at = `${where}.chats[${index}]`;
     let chat = entry;
+    let route = true;
     let reply = false;
     if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
       const item = entry;
-      rejectUnknownKeys(item, ["chat", "reply"], at);
+      rejectUnknownKeys(item, ["chat", "route", "reply"], at);
       chat = item.chat;
-      const given = item.reply ?? false;
-      if (typeof given !== "boolean") {
-        throw new ConfigError(`${at}.reply must be true or false`);
+      const switches = { route: item.route ?? true, reply: item.reply ?? false };
+      for (const [key, value3] of Object.entries(switches)) {
+        if (typeof value3 !== "boolean") {
+          throw new ConfigError(`${at}.${key} must be true or false`);
+        }
       }
-      reply = given;
+      route = switches.route;
+      reply = switches.reply;
     }
     if (typeof chat === "number" && Number.isSafeInteger(chat) && chat > 0) {
-      return { id: chat, reply };
+      return { id: chat, route, reply };
     }
     if (typeof chat === "string" && /^@[A-Za-z0-9_]{3,64}$/.test(chat)) {
-      return { username: chat.slice(1).toLowerCase(), reply };
+      return { username: chat.slice(1).toLowerCase(), route, reply };
     }
     throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
   });

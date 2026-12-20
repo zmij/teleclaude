@@ -36,9 +36,16 @@ Nothing recorded is overwritten: an edited message keeps every earlier version, 
 one keeps its text, marked deleted, until retention removes it. That makes the record useful as
 evidence if what was said is disputed later.
 
-The chats you list under `chats:` are also **routed**: each message there goes to a session
-holding the secretary role as it arrives, your own messages as a record of what you wrote, the
-other person's as data. With `reply: true` the role may answer there as you.
+Each chat has two switches, independent of each other:
+
+- **`route`**: its messages go to a session holding the secretary role as they arrive, your own
+  messages as a record of what you wrote, the other person's as data. Off, the chat is only
+  recorded.
+- **`reply`**: the role may answer there as you. It needs no routing: the role can answer in a
+  chat it only reads from the record.
+
+A chat listed by its id or username alone is routed, without answers (`route` defaults to true,
+`reply` to false). You change them while the bot runs, too (see below).
 
 ```yaml
 telegram:
@@ -55,11 +62,24 @@ telegram:
       chats: # optional; without it, everything is only recorded
         - 123456789 # a user id
         - "@a_friend" # a username
-        - { chat: "@colleague", reply: true }
+        - { chat: "@colleague", reply: true } # routed, and the role may answer
+        - { chat: 987654321, route: false, reply: true } # answers allowed, not routed
 ```
 
 The role must be one the bot's `roles:` defines. Give it its own instructions: how to read the
 chats, and when (if ever) to answer.
+
+## Changing chats while the bot runs
+
+`/secretary` in your private chat with the bot lists every chat with settings or recorded
+messages, with its two switches. `/secretary route <chat> on|off` and
+`/secretary reply <chat> on|off` change one (a chat is a user id or an `@username`). The session
+holding the secretary role can change them too, with the `secretary` tool's `set`.
+
+These changes are [runtime settings](configuration.md#saving-runtime-settings): kept in the
+bot's store, winning over `chats:`, listed by `/settings`; a change that matches the config again
+is dropped; `/settings save` writes them into `chats:` (in the bot's settings file when
+`secretary:` is kept there) and clears them, a chat with both switches off leaving the list.
 
 ## Edits and deletions
 
@@ -69,25 +89,40 @@ chats, and when (if ever) to answer.
   winning, and only when a small model finds it changes the meaning; the role sees the text it
   got before beside the new one. Edits of forwarded messages, of messages over a day old, and of
   messages that were never routed are only recorded.
-- **Deletions** are only recorded by default. With `deletions: notify`, deletions in a chat on
-  `chats:` reach the role too, with what the deleted messages said.
+- **Deletions** are only recorded by default. With `deletions: notify`, deletions in a routed
+  chat reach the role too, with what the deleted messages said.
 
 ## Chats with bots
 
 Your chats with bots are covered too: Telegram's settings can't leave bots out. They are treated
-like chats with people, under the [peer bots'](peers.md) loop guards (`peers:` limits, counted per
-chat): a bot that writes too fast or too many times in a row has its messages recorded but not
-passed on, and you are told once. Your chat with this bot itself is never part of it: those
-messages reach the bot the normal way.
+like chats with people, by the same two switches; the [peer bots'](peers.md) loop guards
+(`peers:` limits) are for groups only and don't apply here. Your chat with this bot itself is
+never part of it: those messages reach the bot the normal way. What the bot sent as you is
+never passed back to the session.
+
+A chat is marked as one with a bot once the bot has written there (Telegram marks each sender, not
+the chat): the secretary's `chats` list, its history, the messages passed on and the knowledge
+extension's concerns say so. Until then (only your own first message to it), it is not known yet.
 
 ## Who sees what
 
 - Only a session holding the secretary role reads the chats and answers there. With none
   attached, the routed messages are kept for the role; they never go to the front desk.
+- **Your own private chat with the bot** goes to the session holding the secretary role while
+  one is attached: it is the session that talks to you. With none attached, or without
+  `secretary:`, the front desk gets it, as for any bot. Groups and other people's private chats
+  stay with the front desk. A session's own topic, a reply to a session's message, and watches
+  still go to their session.
 - What the bot sent as you is recorded and never passed back to the session.
+- **Knowledge:** with the knowledge extension on, a project whose `collect` names `secretary`
+  classifies the recorded chats into concerns, such as commitments, dates and open questions,
+  without passing them to any session. Any session attached to the bot (sandboxes excepted) can
+  find those concerns with `concern_find`. See
+  [Knowledge: secretary chats](knowledge.md#secretary-chats).
 - Logs carry ids only, never names or texts.
 
 ## The session's side
 
 The `secretary` tool: `connections` (any session); for the secretary role, `chats` (your recorded
-chats), `history` (one chat's messages) and `reply` (a text into a chat with `reply: true`).
+chats, with their switches), `history` (one chat's messages), `reply` (a text into a chat whose
+`reply` is on) and `set` (a chat's `route` and `reply`, kept as a runtime setting).

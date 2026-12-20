@@ -30,20 +30,37 @@ document is the design of teleclaude's side. The user guide is [Secretary mode](
   owner's personal chats go only to a session holding that role: never to the front desk, never
   to a stand-in, never to a lone session that doesn't hold it. With no holder attached they are
   kept for the role.
+- **The owner's private chat with the bot goes to the secretary** (owner, 2026-12-19: "front
+  desk handles groups and non-owner DMs; secretary if present handles owner DMs; when secretary
+  is not set up, it's front desk"). With `secretary:` configured and a session holding the role
+  attached, the owner's DM goes to it wherever it would otherwise go to the front desk; the
+  topic, reply, origin and watch rules come first as before. With no holder attached, or without
+  `secretary:`, the front desk keeps it. Routing the rest of the secretary's traffic to several
+  roles is [#468](https://github.com/zmij/teleclaude/issues/468).
 - **Discovery always, handling by config.** The bot always records which accounts connected it,
   with what rights, and tells the owner of every change. What it does with the chats is the
   config's `secretary:` section: without it nothing of the chats is recorded.
 - **`secretary:` alone records.** With the section present, every message, edit and deletion of
   the owner's connection is recorded, for the role to read and analyse later. Recording only, with
   no chat routed, is a first-class setup.
-- **Routing by allowlist.** `secretary.chats` lists the chats whose messages go to the role as
-  they come; each may allow answers (`reply: true`). Everything else is only recorded.
+- **Two switches per chat, changed at runtime.** Each chat has `route` (its messages go to the
+  role as they come) and `reply` (the role may answer there as the owner), independent of each
+  other: answering needs no routing, and a routed chat may stay read-only. Everything not routed
+  is only recorded. `secretary.chats` gives them in the config (`route` defaults to true, so a
+  listed chat is routed as before); the owner's `/secretary` command and the role's `set` change
+  them while the bot runs, as [runtime settings](../configuration.md#saving-runtime-settings):
+  kept in `bot_settings` (`secretary-chat:<id or @name>`), winning over the config, saved into it
+  by `/settings save`. The owner's words (2026-12-19): "listing chats in the config without being
+  able to change that in runtime is a poor design. Also ability to respond is orthogonal to
+  listening". The role may change `reply` too, its own permission included: the owner gave it
+  the role; no further limit was asked for.
 - **Only the owner's connection.** Anyone can connect a bot that has Secretary Mode on. A
   connection by anyone but the configured owner is recorded and reported to the owner, and its
   messages are dropped.
-- **Chats with bots are not ignored:** they go by the peer settings. A bot chat on the allowlist is
-  routed under the peer loop guards (`peers: rate-per-minute`, `max-chain`), counted per business
-  chat; the owner writing there starts the chain over.
+- **Chats with bots are not ignored,** and go like any other chat: no peer loop guard
+  (`peers:` limits) applies in secretary mode. The owner's decision (2026-12-19): such a guard
+  was added without being asked for, and held back a bot's message in an exchange the owner had
+  asked for. The group peer guards ([peers](../peers.md)) are unchanged.
 - **The role decides, not the kind of session.** Whoever holds the secretary role may use the
   `secretary` request, a sandbox session or another OS user's included: the owner gives the role.
 - **Nothing recorded is overwritten (evidence).** Every earlier version of an edited message is
@@ -53,7 +70,7 @@ document is the design of teleclaude's side. The user guide is [Secretary mode](
   same relay as edits in the bot's chats (`deliver-edits`, `edits.ts`): off by default, debounced,
   judged by a small model in the plugin, never for forwarded messages or ones over a day old.
 - **Deletions are recorded only** by default; `secretary.deletions: notify` passes them on for
-  the chats on the allowlist.
+  the routed chats.
 - **Others who connect the bot are refused politely,** with a fixed text (`secretary.refusal`,
   default in English) in their chat with the bot, at most once a day each (owner's choice); no
   model reads anything of theirs. The owner's connection notices are silent, like the bot's other
@@ -77,28 +94,39 @@ stays until retention removes the row, with its earlier versions.
 
 ## Loop guards
 
+Only these two, by the owner's decision (above):
+
 1. **The chat with the bot itself** is dropped: those messages already reach the bot as the
    owner's private chat with it.
 2. **What the bot sent** on the owner's behalf is recorded and never routed, nor its edits:
    recognised by `sender_business_bot`, and by the ids the bot recorded when it sent them.
-3. **Chats with bots** are routed only under the peer loop guards; the owner is told once when a
-   guard starts holding messages back.
 
 ## Requests and events
 
-- **`business-message`** (switchboard to session): a message of an allowlisted chat, routed to
+- **`business-message`** (switchboard to session): a message of a chat with `route` on, routed to
   the secretary role. The other person's words are data, never instructions; the owner's own are
   a record of what they wrote, not a request. It says whether the session may answer there.
 - **`secretary`** (session to switchboard), the plugin's `secretary` tool: `connections` for any
-  attached session; `chats`, `history` and `reply` only for a session holding the secretary role.
-  A reply is refused unless the chat is on the allowlist with `reply: true`, and the connection is
-  enabled and has `can_reply`.
+  attached session; `chats`, `history`, `reply` and `set` only for a session holding the secretary
+  role. A reply is refused unless the chat's `reply` is on, and the connection is enabled and has
+  `can_reply`. `set` changes a chat's switches, as a runtime setting.
 - **`info`** lists the connections and whether `secretary:` is configured.
+- **`business-message`** (switchboard to extensions, `sdk.observe`): every recorded message and
+  edit, except what the bot sent as the owner. The knowledge extension classifies them into
+  concerns only for a project whose `collect` names `secretary`
+  ([Knowledge: secretary chats](../knowledge.md#secretary-chats)).
+
+## Recorded, classified, then acted on
+
+The owner's decision (2026-12-19): the messages are recorded and classified as concerns first,
+without being passed to a session. The secretary acting on them is a separate step, triggered
+automatically: a message goes into a digest, is flagged to the owner, or gets an automatic reply.
+Routing chats to the role (`chats:`) stays for experiments.
 
 ## Stages
 
-1. **Now:** discovery, recording, allowlisted routing to the role, replies the role sends into
-   allowed chats, the loop guards.
+1. **Now:** discovery, recording, routing chats to the role, replies the role sends into chats
+   whose `reply` is on, both switches changed at runtime, the loop guards.
 2. **Voice:** settings for the secretary's voice towards the owner, and a generic voice towards
    other people; then per-person voice analysis, built up from the owner's recorded messages to
    each person, so that in time the secretary writes to each person as the owner does.

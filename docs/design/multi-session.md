@@ -307,7 +307,8 @@ topic itself (the connection dot is dropped from the new title). A name given on
 the identity (`named_at`, schema 45): what the harness says on later attaches no longer replaces
 it. The session's own topic follows its name, with the connection dot after it; a name another
 attached session goes by is refused (a refused topic rename is put back), and a session the owner
-renamed is told (`renamed` event). Labels on the session's messages in General are not built: with
+renamed is told (`renamed` event, `by: owner`). So is a session that named itself (`by: session`), since its
+MCP server, not its harness, may have asked. Labels on the session's messages in General are not built: with
 two or more sessions attached each has its own topic, which already says who is talking.
 
 - **Keeping it:** the harness stores its id locally, per project and name, as the runner's state
@@ -385,7 +386,10 @@ poll, or presses on its buttons there, go to that session as today, marked as da
 ### The rules
 
 The switchboard routes each update in a group, and each of the owner's DMs, to one session, by the
-first rule that applies:
+first rule that applies. **With secretary mode** (`secretary:` configured and a session holding
+the secretary role attached), the owner's DM that no rule gives to a session goes to that holder
+instead of the front desk ([secretary mode](secretary.md#decisions)); groups and other people's
+DMs stay with the front desk. The rules, in order:
 
 1. **Topic binding.** In the owner's DM, each session's own topic goes to that session, and
    General and Status to the front desk; nothing there is bound by hand. In groups, a forum topic bound to a
