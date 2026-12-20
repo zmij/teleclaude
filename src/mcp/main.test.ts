@@ -32,6 +32,12 @@ describe("mcpCommand", () => {
       "polls",
       "poll_results",
       "poll_close",
+      "unsend",
+      "transcribe",
+      "download",
+      "react",
+      "subscribe_reactions",
+      "chat_action",
     ]);
   });
 
@@ -70,6 +76,12 @@ describe("mcpList and mcpCall", () => {
       "polls",
       "poll_results",
       "poll_close",
+      "unsend",
+      "transcribe",
+      "download",
+      "react",
+      "subscribe_reactions",
+      "chat_action",
     ]);
     expect(reply.tools[0].inputSchema.type).toBe("object");
   });
