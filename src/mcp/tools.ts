@@ -44,6 +44,7 @@ import {
   pollLine,
   senderLabel,
 } from "./format.js";
+import { allWatchTool, claimTool, inlineTool } from "./groups.js";
 import { botLabel } from "./labels.js";
 import { editTool, forwardTool, sendMediaTool } from "./messages.js";
 import { type SendContext, sendTool } from "./send.js";
@@ -2526,6 +2527,9 @@ export function tools(context: ToolContext): McpTool[] {
     sessionsTool(context),
     groupTool(context),
     membersTool(context),
+    inlineTool(context),
+    allWatchTool(context),
+    claimTool(context),
     contactsTool(context),
     topicsTool(context),
     infoTool(context),
