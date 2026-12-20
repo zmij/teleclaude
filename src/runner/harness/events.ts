@@ -223,6 +223,13 @@ export interface HarnessDeps {
 export interface HarnessAdapter {
   /** The harness: "claude", "codex", and whatever comes next. */
   readonly id: string;
+  /** Its executable, when the harness names it; none: the runner's claude. */
+  readonly executable?: string;
+  /**
+   * No plugin attaches its sessions: the runner attaches them to its bots, hands them the
+   * switchboards' events, and gives them teleclaude's MCP server (`HarnessLaunch.mcpServers`).
+   */
+  readonly attachedByRunner?: boolean;
   /** The command line of one process: the executable first. */
   args(launch: HarnessLaunch): string[];
   /**

@@ -7,6 +7,7 @@ import {
   codexAdapter,
   controlRequestOf,
   limitsOf,
+  threadSandbox,
   toolCallOf,
 } from "./codex.js";
 import type { HarnessEvent, HarnessLaunch } from "./events.js";
@@ -53,7 +54,11 @@ describe("the Codex connection", () => {
         },
       },
       { method: "initialized" },
-      { id: 2, method: "thread/start", params: { developerInstructions: "Be brief." } },
+      {
+        id: 2,
+        method: "thread/start",
+        params: { sandbox: "workspace-write", developerInstructions: "Be brief." },
+      },
     ]);
     expect(events).toEqual([{ type: "session", id: THREAD }]);
   });
@@ -71,6 +76,7 @@ describe("the Codex connection", () => {
       id: 2,
       method: "thread/start",
       params: {
+        sandbox: "workspace-write",
         config: {
           mcp_servers: {
             teleclaude: { ...server, default_tools_approval_mode: "approve" },
@@ -81,12 +87,39 @@ describe("the Codex connection", () => {
     });
   });
 
+  it("leaves the sandbox to the runner config's arguments when they choose one", () => {
+    expect(threadSandbox({ executable: "codex" })).toBe("workspace-write");
+    for (const configArgs of [
+      ["-c", "sandbox_mode=danger-full-access"],
+      ["-csandbox_mode=read-only"],
+      ["--config=sandbox_mode=read-only"],
+    ]) {
+      expect(threadSandbox({ executable: "codex", configArgs })).toBeUndefined();
+    }
+    expect(threadSandbox({ executable: "codex", extraArgs: ["--sandbox", "read-only"] })).toBe(
+      undefined,
+    );
+    expect(threadSandbox({ executable: "codex", configArgs: ["-c", "model=gpt-x"] })).toBe(
+      "workspace-write",
+    );
+    const { written } = started({ configArgs: ["-c", "sandbox_mode=read-only"] });
+    expect(written[2]).toEqual({ id: 2, method: "thread/start", params: {} });
+  });
+
   it("resumes a thread, and starts a new one when the resume fails", () => {
     const { written, read, logs } = open({ resume: "old" });
     read({ id: 1, result: {} });
-    expect(written[2]).toEqual({ id: 2, method: "thread/resume", params: { threadId: "old" } });
+    expect(written[2]).toEqual({
+      id: 2,
+      method: "thread/resume",
+      params: { threadId: "old", sandbox: "workspace-write" },
+    });
     expect(read({ id: 2, error: { code: -1, message: "no such thread" } })).toEqual([]);
-    expect(written[3]).toEqual({ id: 3, method: "thread/start", params: {} });
+    expect(written[3]).toEqual({
+      id: 3,
+      method: "thread/start",
+      params: { sandbox: "workspace-write" },
+    });
     expect(logs).toContain("codex could not resume thread old; starting a new one");
     expect(read({ id: 3, result: { thread: { id: THREAD } } })).toEqual([
       { type: "session", id: THREAD },
