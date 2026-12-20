@@ -4,7 +4,12 @@
  */
 
 import { createInterface } from "node:readline";
-import { latestChatPath, readLatestChat } from "../shared/latest-chat.js";
+import {
+  type LatestChat,
+  latestChatOf,
+  latestChatPath,
+  readLatestChat,
+} from "../shared/latest-chat.js";
 import { McpServer, type McpTool } from "./server.js";
 import { type CtlRunner, type McpSession, sessionFromFile, sessionOf } from "./session.js";
 import { type ToolContext, tools } from "./tools.js";
@@ -15,9 +20,15 @@ export function mcpTools(
   ctl: CtlRunner,
   runtime?: string,
   meter?: Pick<ToolContext, "meter" | "onMetered" | "by">,
+  /** The latest chat the call answers, in place of the session's (a helper agent's, the mod's). */
+  latest?: LatestChat,
 ): McpTool[] {
   const file = latestChatPath(session.id, runtime);
-  return tools({ ctl, latest: () => readLatestChat(file), ...meter });
+  return tools({
+    ctl,
+    latest: async () => (latest !== undefined ? latest : readLatestChat(file)),
+    ...meter,
+  });
 }
 
 export interface McpCommandDeps {
@@ -111,23 +122,49 @@ export interface McpCallDeps {
  * `{"ok":false,"message":...}` when there is no such call to make. With the session's meter
  * (`meter`), a request that makes a message carries it, and the line says how that request went
  * (`metered`: its bot, and its error when it failed), so the mod keeps a meter that was lost.
+ * `latest` (JSON) is the latest chat the call answers in place of the session's: the mod's
+ * helper agent's latest message, which `reply` answers.
  */
 export async function mcpCall(
-  call: { tool: string; session: McpSession; meter?: string; by?: "delegate" | "agent" },
+  call: {
+    tool: string;
+    session: McpSession;
+    meter?: string;
+    by?: "delegate" | "agent";
+    latest?: string;
+  },
   deps: McpCallDeps,
 ): Promise<number> {
+  let latest: LatestChat | undefined;
+  if (call.latest !== undefined) {
+    try {
+      latest = latestChatOf(JSON.parse(call.latest));
+    } catch {
+      latest = undefined;
+    }
+    if (latest === undefined) {
+      deps.write(JSON.stringify({ ok: false, message: "--latest must be a latest chat as JSON" }));
+      return 1;
+    }
+  }
   let metered: { bot?: string; error?: string } | undefined;
-  const tool = mcpTools(call.session, deps.ctl(call.session), undefined, {
-    ...(call.meter !== undefined && { meter: call.meter }),
-    ...(call.by !== undefined && { by: call.by }),
-    onMetered: (reply, bot) => {
-      const replyBot = typeof reply.bot === "string" ? reply.bot : bot;
-      metered = {
-        ...(replyBot !== undefined && { bot: replyBot }),
-        ...(!reply.ok && { error: reply.error ?? "failed" }),
-      };
+  const tool = mcpTools(
+    call.session,
+    deps.ctl(call.session),
+    undefined,
+    {
+      ...(call.meter !== undefined && { meter: call.meter }),
+      ...(call.by !== undefined && { by: call.by }),
+      onMetered: (reply, bot) => {
+        const replyBot = typeof reply.bot === "string" ? reply.bot : bot;
+        metered = {
+          ...(replyBot !== undefined && { bot: replyBot }),
+          ...(!reply.ok && { error: reply.error ?? "failed" }),
+        };
+      },
     },
-  }).find((entry) => entry.name === call.tool);
+    latest,
+  ).find((entry) => entry.name === call.tool);
   if (tool === undefined) {
     deps.write(JSON.stringify({ ok: false, message: `no tool ${call.tool}` }));
     return 1;

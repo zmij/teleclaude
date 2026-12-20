@@ -1628,19 +1628,19 @@ let promptFormatOption: "prose" | "envelope" = "envelope";
  */
 let capabilitiesOption = "";
 const bots = new Map<string, BotState>();
+/** A chat a reply goes to by default (src/shared/latest-chat.ts). */
+interface LatestChat {
+  bot: string;
+  chatId: number;
+  threadId?: number;
+  ephemeral?: { userId: number; id: number };
+}
 /**
  * Where replies go by default: the chat (and thread) of the latest message,
  * and, when that message was ephemeral, its sender and ephemeral id, so the
  * reply goes back ephemerally.
  */
-let lastChat:
-  | {
-      bot: string;
-      chatId: number;
-      threadId?: number;
-      ephemeral?: { userId: number; id: number };
-    }
-  | undefined;
+let lastChat: LatestChat | undefined;
 /**
  * Draft streaming (#57): the private-chat message handed to the session last,
  * waiting for the turn that answers it, and that turn's draft once it runs.
@@ -2431,24 +2431,6 @@ export const register: Register = (on, options) => {
         },
         isDeferred: true,
       });
-      // Tools for the delegate agent only (refused to anyone else).
-      await $.tool.register({
-        name: "reply",
-        description:
-          "Delegate agent only: answer the Telegram message you are handling (plain text). " +
-          "Without chat_id it answers the latest message's chat and thread.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            text: { type: "string" },
-            chat_id: { type: "integer" },
-            thread_id: { type: "integer" },
-            silent: { type: "boolean", description: "Send without a notification sound." },
-          },
-          required: ["text"],
-        },
-        isDeferred: true,
-      });
       await $.tool.register({
         name: "connect",
         description:
@@ -2545,20 +2527,6 @@ export const register: Register = (on, options) => {
             },
           },
           required: ["name"],
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: "escalate",
-        description:
-          "Delegate agent: pass the Telegram message you are handling to the developer's main " +
-          "session, with a one-line summary of what is needed. A sandbox session: ask the bot's " +
-          "owner for something its sandbox lacks (another repository, a chat, more apps, a " +
-          "settings change); the owner decides, and the answer comes as a message.",
-        inputSchema: {
-          type: "object",
-          properties: { summary: { type: "string" } },
-          required: ["summary"],
         },
         isDeferred: true,
       });
@@ -3150,7 +3118,9 @@ export const register: Register = (on, options) => {
       name === "welcome_post" ||
       name === "widget_answer" ||
       name === "app_answer" ||
-      name === "app_push"
+      name === "app_push" ||
+      name === "reply" ||
+      name === "escalate"
     ) {
       continue;
     }
@@ -3539,45 +3509,17 @@ export const register: Register = (on, options) => {
 
   on("tool.run", { tool: REPLY_TOOL_NAME }, async ($, e) => {
     const bot = botOfAgent(e.agentId);
-    const last = lastMessageOf(e.agentId);
     if (bot === undefined) {
       return {
         deny: "only teleclaude's delegate agent may use this tool; use mcp__teleclaude__send",
       };
     }
-    const input = e as unknown as {
-      text?: unknown;
-      chat_id?: unknown;
-      thread_id?: unknown;
-      silent?: unknown;
-    };
-    const text = typeof input.text === "string" ? input.text : "";
-    if (text.trim() === "") {
-      return { deny: "text must not be empty" };
-    }
-    const chatId = typeof input.chat_id === "number" ? input.chat_id : last?.chat.id;
-    const threadId =
-      typeof input.chat_id === "number"
-        ? typeof input.thread_id === "number"
-          ? input.thread_id
-          : undefined
-        : last?.chat.threadId;
-    const args = ["send"];
-    if (input.silent === true) {
-      args.push("--silent");
-    }
-    if (chatId !== undefined) {
-      args.push(`--chat=${chatId}`);
-    }
-    if (threadId !== undefined) {
-      args.push(`--thread=${threadId}`);
-    }
-    // An answer to an ephemeral message goes back ephemerally.
-    if (last?.ephemeral !== undefined && chatId === last.chat.id) {
-      args.push(`--to-user=${last.from.id}`, `--reply-to-ephemeral=${last.ephemeral.id}`);
-    }
-    const result = await meteredCtl($, meterPool(e.agentId), args, bot, text);
-    return result.ok ? { result: `Sent${sentLabel(result.sent)}.` } : { deny: failure(result) };
+    // The agent answers the message it handles: its bot, and the chat that message came from.
+    const last = lastMessageOf(e.agentId);
+    return serverCall($, "reply", e, {
+      bot,
+      ...(last !== undefined && { latest: latestChatOfMessage(bot, last) }),
+    });
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending failed" }));
 
   on("tool.run", { tool: ESCALATE_TOOL_NAME }, async ($, e) => {
@@ -3593,18 +3535,7 @@ export const register: Register = (on, options) => {
           deny: "only teleclaude's delegate agent, or a sandbox session, may use this tool",
         };
       }
-      const summary = String((e as unknown as { summary?: unknown }).summary ?? "").trim();
-      if (summary === "") {
-        return { deny: "say what you ask the owner for (summary)" };
-      }
-      const result = await ctl($, ["owner-request"], sandboxBot, summary);
-      return result.ok && result.ownerRequest !== undefined
-        ? {
-            result:
-              `Asked the owner (request ${result.ownerRequest.requestId}); their answer will come ` +
-              "as a message. The creator's DM shows it waiting for the owner's approval.",
-          }
-        : { deny: failure(result) };
+      return serverCall($, "escalate", e, { bot: sandboxBot });
     }
     const summary = String((e as unknown as { summary?: unknown }).summary ?? "").trim();
     // A prompt submitted from here, on the agent's behalf, never reaches the
@@ -7510,37 +7441,6 @@ const METER_LOST: ReadonlySet<string> = new Set([
   "bad-request",
 ]);
 
-/** How a send result reads: the message ids, ephemeral ids, or why it went publicly. */
-function sentLabel(sent: CtlResult["sent"]): string {
-  if (sent === undefined) {
-    return "";
-  }
-  if (sent.collected !== undefined) {
-    return (
-      ": kept for the combined reply (the role collects its holders' answers into one post, " +
-      `edited as they come; nothing was posted on its own). ${sent.collected}`
-    );
-  }
-  const notes = [
-    sent.formatFallback !== undefined && `not formatted: ${sent.formatFallback}`,
-    sent.pinned === true && "pinned",
-    sent.pinFailed !== undefined && `not pinned: ${sent.pinFailed}`,
-    sent.repliedTo !== undefined && `a reply to message #${sent.repliedTo}`,
-    sent.replyFallback !== undefined && `reply: ${sent.replyFallback}`,
-  ]
-    .filter(Boolean)
-    .map((note) => `; ${note}`)
-    .join("");
-  if (sent.ephemeralIds !== undefined && sent.ephemeralIds.length > 0) {
-    return ` ephemerally (only its recipient sees it; ephemeral ${sent.ephemeralIds.map((id) => `#e${id}`).join(", ")})${notes}`;
-  }
-  const ids =
-    sent.messageIds.length > 0
-      ? ` (message ${sent.messageIds.map((id) => `#${id}`).join(", ")})`
-      : "";
-  return `${ids}${sent.fallback !== undefined ? `; not ephemeral: ${sent.fallback}` : ""}${notes}`;
-}
-
 /**
  * The ctl options for a tool's reply_to (a message id, true for the latest
  * delivered message, false for none) and quote; `explicit` when it names a
@@ -8720,6 +8620,8 @@ const SERVER_TOOLS = [
   "widget_answer",
   "app_answer",
   "app_push",
+  "reply",
+  "escalate",
   "contacts",
   "topics",
   "info",
@@ -8775,6 +8677,8 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   app_answer: true,
   app_push: true,
   welcome_post: true,
+  reply: true,
+  escalate: true,
   contacts: false,
   topics: false,
   info: false,
@@ -8861,6 +8765,9 @@ const SERVER_TOOLS_AGENTS: Record<
   app_answer: "none",
   app_push: "none",
   welcome_post: "none",
+  // The delegate agent's: checked before the call, which carries its bot and latest message.
+  reply: "none",
+  escalate: "none",
   contacts: { own: { widget: false, chat: false, thread: false } },
   topics: { own: { widget: true, chat: true, thread: false } },
   info: "none",
@@ -8901,6 +8808,7 @@ const SERVER_TOOLS_METERED: ReadonlySet<ServerTool> = new Set([
   "edit",
   "forward",
   "poll",
+  "reply",
 ]);
 /** The properties of each server tool's input: what a call passes on. */
 const serverToolProperties = new Map<string, readonly string[]>();
@@ -8944,7 +8852,12 @@ async function serverCall(
   name: ServerTool,
   event: { agentId?: string },
   /** What the mod knows for this call: the bot of the request it answers, who answers it. */
-  prepared?: { bot?: string; by?: "delegate" | "agent" },
+  prepared?: {
+    bot?: string;
+    by?: "delegate" | "agent";
+    /** The latest chat the call answers, in place of the session's: a helper agent's. */
+    latest?: LatestChat;
+  },
 ): Promise<{ result: string } | { deny: string }> {
   const raw = event as unknown as Record<string, unknown>;
   const input: Record<string, unknown> = {};
@@ -9006,6 +8919,7 @@ async function serverCall(
     ...(sessionName !== "" ? [`--name=${sessionName}`] : []),
     ...meterArgs(meter),
     ...(prepared?.by !== undefined ? [`--by=${prepared.by}`] : []),
+    ...(prepared?.latest !== undefined ? [`--latest=${JSON.stringify(prepared.latest)}`] : []),
   );
   let reply: {
     ok?: boolean;
@@ -9043,6 +8957,18 @@ function botOfAgent(agentId: string | undefined): string | undefined {
 
 function lastMessageOf(agentId: string | undefined): IncomingMessage | undefined {
   return agentId === undefined ? undefined : agentMessages.get(agentId);
+}
+
+/** Where an answer to a message goes: its chat and thread, back ephemerally to an ephemeral one. */
+function latestChatOfMessage(bot: string, message: IncomingMessage): LatestChat {
+  return {
+    bot,
+    chatId: message.chat.id,
+    ...(message.chat.threadId !== undefined && { threadId: message.chat.threadId }),
+    ...(message.ephemeral !== undefined && {
+      ephemeral: { userId: message.from.id, id: message.ephemeral.id },
+    }),
+  };
 }
 
 /** Switches delegation on (or changes it); config defaults fill what is not given. */

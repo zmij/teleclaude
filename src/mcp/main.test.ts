@@ -45,6 +45,8 @@ describe("mcpCommand", () => {
       "widget_answer",
       "app_answer",
       "app_push",
+      "reply",
+      "escalate",
       "contacts",
       "topics",
       "info",
@@ -158,6 +160,8 @@ describe("mcpList and mcpCall", () => {
       "widget_answer",
       "app_answer",
       "app_push",
+      "reply",
+      "escalate",
       "contacts",
       "topics",
       "info",
@@ -212,6 +216,29 @@ describe("mcpList and mcpCall", () => {
     expect(await mcpCall({ tool: "nope", session }, deps("{}"))).toBe(1);
     expect(await mcpCall({ tool: "topics", session }, deps("[1]"))).toBe(1);
     expect(await mcpCall({ tool: "topics", session }, deps("{bad"))).toBe(1);
+  });
+
+  it("answers the latest chat it is given, in place of the session's", async () => {
+    const out: string[] = [];
+    const ctlCalls: { args: string[]; bot?: string; stdin?: string }[] = [];
+    const deps = {
+      ctl:
+        () =>
+        async (args: string[], options: { bot?: string } = {}) => {
+          ctlCalls.push({ args, ...options });
+          return { ok: true, sent: { messageIds: [2] } };
+        },
+      readInput: async () => '{"text":"hi"}',
+      write: (line: string) => out.push(line),
+    };
+    const session = { id: "s", project: "/p" };
+    const latest = JSON.stringify({ bot: "b", chatId: -3, threadId: 4 });
+    expect(await mcpCall({ tool: "reply", session, latest }, deps)).toBe(0);
+    expect(ctlCalls).toEqual([
+      { args: ["send", "--chat=-3", "--thread=4"], bot: "b", stdin: "hi" },
+    ]);
+    expect(JSON.parse(out.at(-1) ?? "").text).toBe("Sent (message #2).");
+    expect(await mcpCall({ tool: "reply", session, latest: '{"bot":1}' }, deps)).toBe(1);
   });
 
   it("carries the session's meter on a send, and says how the send went", async () => {
