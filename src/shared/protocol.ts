@@ -784,8 +784,11 @@ export type SessionEvent =
       from?: FrontDeskHolder;
       to?: FrontDeskHolder;
     }
-  /** The owner renamed this session in Telegram (#231): its name with the bot is now `name`. */
-  | { type: "renamed"; name: string }
+  /**
+   * This session was renamed (#231): its name with the bot is now `name`. `by` `owner`: the
+   * owner in Telegram; `session`: the session itself (`rename`).
+   */
+  | { type: "renamed"; name: string; by?: "owner" | "session" }
   /**
    * This session's roles on the bot changed (#255): `roles` is the set to
    * keep (a person's command: the plugin stores it; absent: none set), `held`

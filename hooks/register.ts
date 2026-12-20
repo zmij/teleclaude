@@ -414,8 +414,8 @@ type SessionEvent =
       from?: { session: string; name: string };
       to?: { session: string; name: string };
     }
-  /** The owner renamed this session in Telegram (#231). */
-  | { type: "renamed"; name: string }
+  /** This session was renamed (#231): by the owner in Telegram, or by itself. */
+  | { type: "renamed"; name: string; by?: "owner" | "session" }
   /**
    * This session's roles changed (docs/design/roles.md): by the owner's `/role`
    * in Telegram (`roles`: the set to keep), or the bot config dropped some.
@@ -1845,7 +1845,6 @@ const STATUS_TOOL_NAME = "mcp__teleclaude__status";
 const SESSIONS_TOOL_NAME = "mcp__teleclaude__sessions";
 const SESSION_SEND_TOOL_NAME = "mcp__teleclaude__session_send";
 const SPAWN_TOOL_NAME = "mcp__teleclaude__spawn";
-const SESSION_NAME_TOOL = "session_name";
 const SESSION_NAME_TOOL_NAME = "mcp__teleclaude__session_name";
 const DOCTOR_TOOL_NAME = "mcp__teleclaude__doctor";
 const ESCALATE_TOOL_NAME = "mcp__teleclaude__escalate";
@@ -2468,30 +2467,6 @@ export const register: Register = (on, options) => {
         },
         isDeferred: false,
       });
-      await $.tool.register({
-        name: SESSION_NAME_TOOL,
-        description:
-          "Name this session with a teleclaude bot (the same as /teleclaude name): the name it " +
-          "goes by in the sessions list, in the owner's chat and in the title of its own topic " +
-          "there. Kept with the session's identity across restarts and /clear. Only this " +
-          "session; a name another attached session goes by is refused. Use it when the owner " +
-          "asks you to name or rename the session.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            name: {
-              type: "string",
-              description: "The new name: one line, 1-64 characters.",
-            },
-            bot: {
-              type: "string",
-              description: "The bot; default: every bot this session is attached to.",
-            },
-          },
-          required: ["name"],
-        },
-        isDeferred: true,
-      });
       await registerServerTools($);
       report.steps.push("tools");
     } catch (error) {
@@ -3017,18 +2992,6 @@ export const register: Register = (on, options) => {
   on("tool.run", { tool: STATUS_TOOL_NAME }, ($, e) =>
     connectionTool($, STATUS_TOOL_NAME, e),
   ).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: status failed" }));
-  on("tool.run", { tool: SESSION_NAME_TOOL_NAME }, async ($, e) => {
-    if (startupProblem !== undefined) {
-      return { deny: `teleclaude could not start in this session: ${startupProblem}` };
-    }
-    const input = e as unknown as { name?: unknown; bot?: unknown };
-    if (typeof input.name !== "string" || input.name.trim() === "") {
-      return { deny: "teleclaude: name the session (1-64 characters)" };
-    }
-    const bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
-    const text = await nameSession($, input.name, bot);
-    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: naming failed" }));
   on("tool.run", { tool: DELEGATE_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as {
       mode?: unknown;
@@ -4103,7 +4066,10 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
         botIdentities.set(bot, { ...known, name: event.name });
         $.ui.invalidate("prompt.context");
       }
-      $.ui.toast(`teleclaude: the owner named this session ${event.name} on ${bot}`);
+      // A switchboard from before `by` told only of the owner's renames.
+      if (event.by !== "session") {
+        $.ui.toast(`teleclaude: the owner named this session ${event.name} on ${bot}`);
+      }
       return;
     }
     case "guidance":
@@ -8553,6 +8519,7 @@ const SERVER_TOOLS = [
   "app_push",
   "reply",
   "escalate",
+  "session_name",
   "contacts",
   "topics",
   "info",
@@ -8611,6 +8578,7 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   welcome_post: true,
   reply: true,
   escalate: true,
+  session_name: true,
   contacts: false,
   topics: false,
   info: false,
@@ -8701,6 +8669,7 @@ const SERVER_TOOLS_AGENTS: Record<
   // The delegate agent's: checked before the call, which carries its bot and latest message.
   reply: "none",
   escalate: "none",
+  session_name: "none",
   contacts: { own: { widget: false, chat: false, thread: false } },
   topics: { own: { widget: true, chat: true, thread: false } },
   info: "none",
