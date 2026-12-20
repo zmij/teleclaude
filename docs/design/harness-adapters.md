@@ -145,7 +145,8 @@ steer, and refuse every approval, so they are not used.
 | stop                                 | `turn/interrupt`                                                                                                                                                                     |
 | output                               | `item/started`, `item/completed`, `item/agentMessage/delta`, `turn/completed`                                                                                                        |
 | permissions                          | its requests to us: `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval`; MCP approvals as `mcpServer/elicitation/request` |
-| teleclaude's tools, our instructions | the thread's `config` (`mcp_servers`), `developerInstructions`                                                                                                                       |
+| teleclaude's tools, our instructions | the thread's `config` (`mcp_servers`, with the runner's variables the server needs in its `env`), `developerInstructions`                                                            |
+| the sandbox                          | the thread's `sandbox`: `workspace-write` unless the config's arguments name a `sandbox_mode`                                                                                        |
 | usage, limits                        | `thread/tokenUsage/updated`, `account/rateLimits/updated`, `account/rateLimits/read`                                                                                                 |
 | sign-in                              | `account/read`, `account/login/start`                                                                                                                                                |
 

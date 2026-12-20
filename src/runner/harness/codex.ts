@@ -566,7 +566,9 @@ export class CodexConnection implements HarnessConnection {
   #threadParams(): Json {
     const instructions = this.#launch.instructions;
     const servers = this.#launch.mcpServers;
+    const sandbox = threadSandbox(this.#launch);
     return {
+      ...(sandbox !== undefined && { sandbox }),
       ...(instructions !== undefined && { developerInstructions: instructions }),
       ...(servers !== undefined &&
         Object.keys(servers).length > 0 && {
@@ -695,6 +697,22 @@ export class CodexConnection implements HarnessConnection {
   }
 }
 
+/**
+ * The sandbox a runner session's thread runs in: `workspace-write`, so the session writes its
+ * own project without asking (Codex's own default for a project it doesn't trust is read-only);
+ * none when the runner config's arguments choose one (`-c sandbox_mode=…`), which then decide.
+ */
+export function threadSandbox(launch: HarnessLaunch): string | undefined {
+  const args = [...(launch.configArgs ?? []), ...(launch.extraArgs ?? [])];
+  const chosen = args.some(
+    (arg) =>
+      /^(?:-c|--config=)?sandbox_mode\s*=/.test(arg) ||
+      arg === "--sandbox" ||
+      arg.startsWith("--sandbox="),
+  );
+  return chosen ? undefined : "workspace-write";
+}
+
 function textInput(text: string): Json {
   return { type: "text", text, text_elements: [] };
 }
@@ -712,8 +730,11 @@ export function codexArgs(launch: HarnessLaunch): string[] {
 /** Codex, driven through `codex app-server`. */
 export const codexAdapter: HarnessAdapter = {
   id: "codex",
+  executable: "codex",
   args: codexArgs,
-  // No plugin attaches a Codex session: the runner links it to its bots itself.
+  // No plugin attaches a Codex session: the runner links it to its bots itself, and gives it
+  // teleclaude's MCP server.
+  attachedByRunner: true,
   connect: () => [],
   open: (write, deps, launch) => new CodexConnection(write, deps, launch),
   // OpenAI's models: API errors are named as theirs, refusals checked against Codex's limits.
