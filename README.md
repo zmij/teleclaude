@@ -25,6 +25,18 @@ Claude answers through the bot.
    Update later with `claude plugin update teleclaude@teleclaude`. The marketplace installs a
    ready-built plugin from the `release` branch, published from `master`.
 
+   Or with the installation script each release publishes, which also writes the `teleclaude`
+   launcher to `~/.local/bin`:
+
+   ```sh
+   curl -fsSL https://github.com/zmij/teleclaude/releases/latest/download/install.sh | bash
+   ```
+
+   Where Claude Code is installed it installs (or updates) the plugin as above. Without Claude
+   Code (a runner for another harness, such as Codex) it installs the release on its own, in
+   `~/.local/share/teleclaude` (`TELECLAUDE_HOME`); `| bash -s -- --no-plugin` does so with Claude
+   Code too. Run it again to update.
+
 2. **Configure** the bot in `~/.config/teleclaude/config.yaml` (`chmod 600`):
 
    ```yaml

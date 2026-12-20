@@ -33,6 +33,7 @@ import type { LogsResult } from "../shared/telemetry/query.js";
 import type { TimerOutcome } from "../shared/timers.js";
 import { groupTool, manageTopicsTool, membersTool } from "./admin.js";
 import { delegateTool } from "./delegate.js";
+import { escalateTool, replyTool } from "./delegation.js";
 import { doctorTool } from "./doctor.js";
 import {
   formatHistory,
@@ -49,6 +50,13 @@ import {
 import { allWatchTool, claimTool, inlineTool } from "./groups.js";
 import { botLabel } from "./labels.js";
 import { editTool, forwardTool, sendMediaTool } from "./messages.js";
+import {
+  appAnswerTool,
+  appPushTool,
+  commandAnswerTool,
+  welcomePostTool,
+  widgetAnswerTool,
+} from "./requests.js";
 import { type SendContext, sendTool } from "./send.js";
 import type { McpTool, ToolResult } from "./server.js";
 import type { CtlReply, CtlRunner, ProjectFile } from "./session.js";
@@ -60,6 +68,8 @@ import { widgetHandlerTool } from "./widget-handler.js";
 export { botLabel };
 
 export interface ToolContext extends SendContext {
+  /** Who answers a request: a helper agent (`--by=delegate`, the mod's) or the session. */
+  by?: "delegate" | "agent";
   ctl: CtlRunner;
   /** The session's latest chat, as whoever hands it its messages keeps it. */
   latest(): Promise<LatestChat | undefined>;
@@ -2542,6 +2552,13 @@ export function tools(context: ToolContext): McpTool[] {
     allWatchTool(context),
     claimTool(context),
     doctorTool(context),
+    commandAnswerTool(context),
+    welcomePostTool(context),
+    widgetAnswerTool(context),
+    appAnswerTool(context),
+    appPushTool(context),
+    replyTool(context),
+    escalateTool(context),
     contactsTool(context),
     topicsTool(context),
     infoTool(context),
