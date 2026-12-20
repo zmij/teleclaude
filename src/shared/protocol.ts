@@ -822,6 +822,8 @@ export type SessionEvent =
    * are now these, to remember for a restart.
    */
   | { type: "watches"; tagOverrides: TagOverride[]; topicWatches: TopicWatch[] }
+  /** One of this session's settings changed (`session-setting`): its value now, null if dropped. */
+  | { type: "setting"; key: SessionSettingKey; value: Record<string, unknown> | null }
   /**
    * The switchboard is in trouble (`recovered`: no longer): the same condition
    * an owner alert reports, whether or not the alert went out.
@@ -1823,6 +1825,19 @@ type RequestKind =
    */
   | { id: number; type: "settings"; sessionId: string; settings: Record<string, unknown> }
   /**
+   * One of the attached session's settings that its tools change one at a time
+   * (SESSION_SETTING_KEYS): read it, or with `value` replace it (`null` drops
+   * it). The switchboard keeps it with the others and tells the session
+   * (`setting` event); the session's own `settings` writes leave it as it is.
+   */
+  | {
+      id: number;
+      type: "session-setting";
+      sessionId: string;
+      key: SessionSettingKey;
+      value?: Record<string, unknown> | null;
+    }
+  /**
    * Stored messages of a chat (the owner's private chat by default), for the
    * attached session: only chats it may send to.
    */
@@ -2521,6 +2536,13 @@ const MAX_SESSION_FILE_PATH = 4096;
 /** The largest runtime settings a session may record, as JSON. */
 export const MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 
+/**
+ * The settings a session's tools change one at a time (`session-setting`):
+ * `widgetHandlers`, who answers each widget type's requests (widget_handler).
+ */
+export const SESSION_SETTING_KEYS = ["widgetHandlers"] as const;
+export type SessionSettingKey = (typeof SESSION_SETTING_KEYS)[number];
+
 /** How a session handles a bot's messages: itself, or through cheaper helpers. */
 export type DelegationMode = "off" | "triage" | "delegate" | "delegate+triage";
 
@@ -3163,6 +3185,8 @@ export type Response =
        * recorded, if any (what the session still holds).
        */
       settings?: Record<string, unknown>;
+      /** `session-setting`: the setting's value (null: none). */
+      setting?: Record<string, unknown> | null;
       /** On an attach: the identity the session is attached under (#225). */
       identity?: AttachIdentity;
       /** On an attach or a roles request: the session's roles (docs/design/roles.md). */
@@ -4366,6 +4390,29 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       } catch (error) {
         throw new ProtocolError((error as Error).message);
       }
+    }
+    case "session-setting": {
+      const key = record.key;
+      if (!SESSION_SETTING_KEYS.includes(key as SessionSettingKey)) {
+        throw new ProtocolError(`key must be one of ${SESSION_SETTING_KEYS.join(", ")}`);
+      }
+      const value = record.value;
+      if (value === undefined) {
+        return { id, type, sessionId, key: key as SessionSettingKey };
+      }
+      if (value !== null && (typeof value !== "object" || Array.isArray(value))) {
+        throw new ProtocolError("value must be an object, or null to drop it");
+      }
+      if (Buffer.byteLength(JSON.stringify(value)) > MAX_SESSION_SETTINGS_BYTES) {
+        throw new ProtocolError(`value must be at most ${MAX_SESSION_SETTINGS_BYTES} bytes`);
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        key: key as SessionSettingKey,
+        value: value as Record<string, unknown> | null,
+      };
     }
     case "settings": {
       const settings = record.settings;
