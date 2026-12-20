@@ -726,19 +726,6 @@ interface ButtonPress {
   at: number;
 }
 
-/** The reply_to option of the tools that post to Telegram (docs/messages.md#replies). */
-const REPLY_TO_SCHEMA = {
-  oneOf: [{ type: "integer" }, { type: "boolean" }],
-  description:
-    "The message this replies to. By default, in groups (forum topics too), an answer replies " +
-    "to the message you are answering: the latest one delivered to you in that chat (and " +
-    "thread), while it is recent (10 minutes) and you have not posted there since; in private " +
-    "chats only when other messages came after it there (an interleaved conversation). A message id of the target chat replies " +
-    "to that one (any sender, peer bots too; the topic is kept); true, to the latest delivered " +
-    "one even when the default would not; false, to none (a new topic, a status post). A " +
-    "message that is gone is no error: it goes without the reply link, and the result says so.",
-};
-
 interface PollState {
   id: string;
   chatId: number;
@@ -1689,13 +1676,10 @@ const PINS_TOOL_NAME = "mcp__teleclaude__pins";
 const TOPICS_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_topics";
 const GROUP_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_group";
 const MEMBERS_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_members";
-const WIDGET_CREATE_TOOL = "widget_create";
 const WIDGET_CREATE_TOOL_NAME = "mcp__teleclaude__widget_create";
-const WIDGET_UPDATE_TOOL = "widget_update";
 const WIDGET_UPDATE_TOOL_NAME = "mcp__teleclaude__widget_update";
 const WELCOME_POST_TOOL_NAME = "mcp__teleclaude__welcome_post";
 const WIDGET_ANSWER_TOOL_NAME = "mcp__teleclaude__widget_answer";
-const WIDGETS_TOOL = "widgets";
 const WIDGETS_TOOL_NAME = "mcp__teleclaude__widgets";
 const TAG_WATCH_TOOL_NAME = "mcp__teleclaude__tag_watch";
 const TOPIC_WATCH_TOOL_NAME = "mcp__teleclaude__topic_watch";
@@ -2038,122 +2022,6 @@ export const register: Register = (on, options) => {
     }
 
     try {
-      await $.tool.register({
-        name: WIDGET_CREATE_TOOL,
-        description:
-          "Send an HTML widget (Bot API 10.4): a small sandboxed page shown inside a message, " +
-          "with no network access, drawn from two data strings you control. Write the layout to a " +
-          "file first (one HTML document, inline <style>/<script>, at most 32 KB and 4 KB " +
-          "compressed; it reads TelegramWidget.publicData / chatData and listens for their change " +
-          "events; TelegramWidget.request(data) sends a request). The switchboard checks the sizes " +
-          "and refuses an invalid layout; it never reads the layout or data otherwise. Requests " +
-          "of an interactive widget come to you (or its type's handler, see widget_handler) " +
-          "without subscribing; a display-only one sends none, and that can't change later. " +
-          "The widget belongs to this session. Telegram shows widgets only in private chats " +
-          "with the bot for now. Returns the widget id. Example layout: " +
-          "examples/widgets/dashboard.html in the plugin; see docs/widgets.md.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            layout_path: { type: "string", description: "Absolute path of the HTML layout file." },
-            bot: {
-              type: "string",
-              description: "Bot to send through; defaults to the latest one.",
-            },
-            chat_id: {
-              type: "integer",
-              description: "Chat to send to; defaults to the latest one.",
-            },
-            thread_id: { type: "integer", description: "Topic in that chat, if any." },
-            reply_to: REPLY_TO_SCHEMA,
-            width: {
-              type: "integer",
-              description: "Width in logical pixels (200+); omit for full width.",
-            },
-            height: {
-              type: "integer",
-              description: "Height in logical pixels (50-600); omit to fit.",
-            },
-            public_data: {
-              type: "string",
-              description: "Initial public data, up to 1024 bytes (often JSON).",
-            },
-            chat_data: { type: "string", description: "Initial message data, up to 1024 bytes." },
-            caption: { type: "string", description: "Caption under the widget." },
-            type: {
-              type: "string",
-              description:
-                "The widget's type, which picks who handles its requests (widget_handler, the " +
-                "bot's widgets.types config); defaults to the layout file's name without extension.",
-            },
-            interactive: {
-              type: "boolean",
-              description:
-                "Whether it sends requests (default true). false sends it display-only: Telegram " +
-                "doesn't let that change later.",
-            },
-            inert_data: {
-              type: "string",
-              description:
-                "What the widget shows when nobody drives it (no session attached, or stopped): " +
-                "written once as its public_data, up to 1024 bytes; draw a 'closed' state from " +
-                "it in your layout. Without it the last state stays.",
-            },
-            silent: { type: "boolean", description: "Send without a notification sound." },
-          },
-          required: ["layout_path"],
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: WIDGET_UPDATE_TOOL,
-        description:
-          "Change a widget's data (public_data and/or chat_data, up to 1024 bytes each, opaque to " +
-          "the switchboard); the widget redraws. At most one change a second per widget is sent: " +
-          "faster changes are queued and the latest wins.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            widget_id: {
-              type: "integer",
-              description: "The widget, as widget_create or widgets gave it.",
-            },
-            public_data: {
-              type: "string",
-              description: "New public data (empty string clears it).",
-            },
-            chat_data: {
-              type: "string",
-              description: "New message data (empty string clears it).",
-            },
-            bot: { type: "string", description: "The bot; defaults to the latest one." },
-          },
-          required: ["widget_id"],
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: WIDGETS_TOOL,
-        description:
-          "List the bot's widgets, or act on one: remove (deletes its message, within 48 hours of " +
-          "sending), resend (sends it again, e.g. after it was deleted or scrolled away), stop " +
-          "(it shows its inert data and its requests are answered empty, even while you are " +
-          "attached: the way to end a widget you can no longer delete) or resume (live again). " +
-          "Requests need no subscription: they come by themselves.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            action: {
-              type: "string",
-              enum: ["list", "remove", "resend", "stop", "resume"],
-              description: "Default list.",
-            },
-            widget_id: { type: "integer", description: "The widget, for every action but list." },
-            bot: { type: "string", description: "The bot; defaults to the latest one." },
-          },
-        },
-        isDeferred: true,
-      });
       await $.tool.register({
         name: APP_PUBLISH_TOOL,
         description:
@@ -3153,124 +3021,6 @@ export const register: Register = (on, options) => {
     });
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: the apps request failed" },
-  );
-
-  on("tool.run", { tool: WIDGET_CREATE_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as Record<string, unknown>;
-    if (typeof input.layout_path !== "string" || !input.layout_path.startsWith("/")) {
-      return { deny: "layout_path must be the absolute path of the HTML layout you wrote" };
-    }
-    const { bot, fallback } = await pollTarget($, e.agentId, input.bot);
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const chatId =
-      typeof input.chat_id === "number" && Number.isSafeInteger(input.chat_id)
-        ? input.chat_id
-        : fallback?.chatId;
-    const threadId =
-      typeof input.thread_id === "number"
-        ? input.thread_id
-        : input.chat_id === undefined
-          ? fallback?.threadId
-          : undefined;
-    const action = compact({
-      kind: "create",
-      layoutPath: input.layout_path,
-      threadId,
-      width: input.width,
-      height: input.height,
-      publicData: input.public_data,
-      chatData: input.chat_data,
-      caption: input.caption,
-      type: input.type,
-      interactive: input.interactive,
-      inertData: input.inert_data,
-      silent: input.silent === true ? true : undefined,
-    });
-    const reply = replyArgs(input.reply_to, undefined);
-    if ("deny" in reply) {
-      return reply;
-    }
-    const result = await widgetCall($, bot, action, chatId, meterPool(e.agentId), reply.args);
-    if (!result.ok) {
-      return { deny: failure(result) };
-    }
-    const unlinked =
-      result.widget?.replyFallback !== undefined
-        ? ` Not a reply: ${result.widget.replyFallback}.`
-        : "";
-    return {
-      result: `${result.widget?.summary ?? "sent"}. ${widgetLine(result.widget?.widget)}${unlinked}`,
-    };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: sending the widget failed" },
-  );
-
-  on("tool.run", { tool: WIDGET_UPDATE_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as Record<string, unknown>;
-    if (typeof input.widget_id !== "number") {
-      return { deny: "widget_id is required" };
-    }
-    if (input.public_data === undefined && input.chat_data === undefined) {
-      return { deny: "give public_data, chat_data or both" };
-    }
-    const { bot } = await pollTarget($, e.agentId, input.bot);
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const result = await widgetCall(
-      $,
-      bot,
-      compact({
-        kind: "update",
-        widgetId: input.widget_id,
-        publicData: input.public_data,
-        chatData: input.chat_data,
-      }),
-      undefined,
-      meterPool(e.agentId),
-    );
-    return result.ok ? { result: result.widget?.summary ?? "updated" } : { deny: failure(result) };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: updating the widget failed" },
-  );
-
-  on("tool.run", { tool: WIDGETS_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as Record<string, unknown>;
-    const kind = typeof input.action === "string" ? input.action : "list";
-    if (!["list", "remove", "resend", "stop", "resume"].includes(kind)) {
-      return { deny: "action must be list, remove, resend, stop or resume" };
-    }
-    if (kind !== "list" && typeof input.widget_id !== "number") {
-      return { deny: `${kind} needs widget_id` };
-    }
-    if (kind !== "list" && e.agentId !== undefined && widgetAgentBots.has(e.agentId)) {
-      return { deny: "a widget handler may only list widgets; the session owns them" };
-    }
-    const { bot } = await pollTarget($, e.agentId, input.bot);
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const result = await widgetCall($, bot, compact({ kind, widgetId: input.widget_id }));
-    if (!result.ok) {
-      return { deny: failure(result) };
-    }
-    const outcome = result.widget;
-    if (kind === "list") {
-      const widgets = outcome?.widgets ?? [];
-      return {
-        result:
-          widgets.length === 0
-            ? `${botLabel(bot)} has no widgets.`
-            : [`Widgets of ${botLabel(bot)}:`, ...widgets.map((w) => `- ${widgetLine(w)}`)].join(
-                "\n",
-              ),
-      };
-    }
-    return { result: outcome?.summary ?? "done" };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: the widget action failed" },
   );
 
   on("tool.run", { tool: REPLY_TOOL_NAME }, async ($, e) => {
@@ -7199,42 +6949,6 @@ const METER_LOST: ReadonlySet<string> = new Set([
   "bad-request",
 ]);
 
-/**
- * The ctl options for a tool's reply_to (a message id, true for the latest
- * delivered message, false for none) and quote; `explicit` when it names a
- * message to reply to (such an answer is public). Absent: the switchboard's default.
- */
-function replyArgs(
-  replyTo: unknown,
-  quote: unknown,
-): { args: string[]; explicit: boolean } | { deny: string } {
-  const args: string[] = [];
-  let explicit = false;
-  if (replyTo === false) {
-    args.push("--reply-to-message=none");
-  } else if (replyTo === true) {
-    args.push("--reply-to-message=latest");
-    explicit = true;
-  } else if (typeof replyTo === "number" && Number.isSafeInteger(replyTo) && replyTo > 0) {
-    args.push(`--reply-to-message=${replyTo}`);
-    explicit = true;
-  } else if (replyTo !== undefined) {
-    return { deny: "reply_to must be a message id, true (the latest message) or false (none)" };
-  }
-  if (typeof quote === "string" && quote !== "") {
-    if (replyTo === false) {
-      return { deny: "quote needs a reply: leave reply_to out, or give it" };
-    }
-    if (replyTo === undefined) {
-      // A quote needs a message: the default one, named.
-      args.push("--reply-to-message=latest");
-      explicit = true;
-    }
-    args.push(`--quote=${quote}`);
-  }
-  return { args, explicit };
-}
-
 /** Runs an apps action for the main session (helpers never publish or send links). */
 async function appsTool(
   $: EngineInterface,
@@ -8195,6 +7909,9 @@ const SERVER_TOOLS = [
   "topic_watch",
   "widget_handler",
   "delegate",
+  "widget_create",
+  "widget_update",
+  "widgets",
   "inline",
   "all_watch",
   "claim",
@@ -8256,6 +7973,9 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   topic_watch: true,
   widget_handler: true,
   delegate: false,
+  widget_create: true,
+  widget_update: true,
+  widgets: true,
   inline: true,
   all_watch: true,
   claim: true,
@@ -8315,7 +8035,11 @@ const SERVER_TOOLS_AGENTS: Record<
       /** Only calls with this action. */
       action?: string;
     }
-  | { own: { widget: boolean; chat: boolean; thread: boolean } }
+  | {
+      own: { widget: boolean; chat: boolean; thread: boolean };
+      /** A widget helper agent may make only calls with this action (default list). */
+      widget?: { only: string; deny: string };
+    }
   | "default-bot"
   | "none"
 > = {
@@ -8347,6 +8071,12 @@ const SERVER_TOOLS_AGENTS: Record<
   topic_watch: { deny: "only the main session changes the watched topics", who: "any" },
   widget_handler: { deny: "only the main session chooses who answers widget requests", who: "any" },
   delegate: "none",
+  widget_create: { own: { widget: true, chat: true, thread: true } },
+  widget_update: { own: { widget: true, chat: false, thread: false } },
+  widgets: {
+    own: { widget: true, chat: false, thread: false },
+    widget: { only: "list", deny: "a widget handler may only list widgets; the session owns them" },
+  },
   inline: { deny: "inline mode is for the main session", who: "delegate" },
   all_watch: { deny: "only the main session changes the group watch", who: "any" },
   claim: "none",
@@ -8398,6 +8128,8 @@ const SERVER_TOOLS_AGENTS: Record<
 };
 /** The server tools that make a message: their calls carry the caller's meter (meteredCtl). */
 const SERVER_TOOLS_METERED: ReadonlySet<ServerTool> = new Set([
+  "widget_create",
+  "widget_update",
   "send",
   "send_media",
   "edit",
@@ -8484,6 +8216,13 @@ async function serverCall(
         return { deny: policy.deny };
       }
     } else {
+      if (
+        policy.widget !== undefined &&
+        widgetAgentBots.has(agentId) &&
+        (input.action ?? policy.widget.only) !== policy.widget.only
+      ) {
+        return { deny: policy.widget.deny };
+      }
       const agentBot =
         botOfAgent(agentId) ?? (policy.own.widget ? widgetAgentBots.get(agentId) : undefined);
       if (agentBot !== undefined) {
@@ -8861,44 +8600,6 @@ async function sendToAgent(
   delegation.agentId = spawned.agentId;
   agentBots.set(spawned.agentId, context.bot);
   agentMessages.set(spawned.agentId, context);
-}
-
-/** The bot and default chat for a poll tool call: the agent's own, else the latest. */
-async function pollTarget(
-  $: EngineInterface,
-  agentId: string | undefined,
-  requested: unknown,
-): Promise<{ bot?: string; fallback?: { chatId: number; threadId?: number } }> {
-  const agentBot =
-    botOfAgent(agentId) ?? (agentId === undefined ? undefined : widgetAgentBots.get(agentId));
-  if (agentBot !== undefined) {
-    const last = lastMessageOf(agentId);
-    return {
-      bot: agentBot,
-      ...(last !== undefined && {
-        fallback: {
-          chatId: last.chat.id,
-          ...(last.chat.threadId !== undefined && { threadId: last.chat.threadId }),
-        },
-      }),
-    };
-  }
-  const bot =
-    typeof requested === "string" && requested !== ""
-      ? requested
-      : (lastChat?.bot ?? (await defaultBot($)));
-  if (bot === undefined) {
-    return {};
-  }
-  return {
-    bot,
-    ...(lastChat?.bot === bot && {
-      fallback: {
-        chatId: lastChat.chatId,
-        ...(lastChat.threadId !== undefined && { threadId: lastChat.threadId }),
-      },
-    }),
-  };
 }
 
 /** `Name (@username, id N, owner)`: the id and access tell people apart, the name does not. */
@@ -9485,26 +9186,6 @@ async function widgetCall(
   return pool === undefined
     ? ctl($, args, bot, JSON.stringify(action))
     : meteredCtl($, pool, args, bot, JSON.stringify(action));
-}
-
-function widgetLine(widget: WidgetInfo | undefined): string {
-  if (widget === undefined) {
-    return "";
-  }
-  const state = widget.stopped
-    ? "stopped (inert until resumed)"
-    : widget.inert
-      ? "inert (nobody drives it)"
-      : widget.interactive
-        ? "live, requests come by themselves"
-        : "live";
-  return (
-    `widget ${widget.id} (type ${widget.type}${widget.interactive ? "" : ", display-only"}): ` +
-    `message #${widget.messageId} in chat ${widget.chatId}` +
-    `${widget.threadId !== undefined ? ` (topic ${widget.threadId})` : ""}, ` +
-    `layout ${widget.layoutPath}, data ${widget.publicBytes}+${widget.chatBytes} bytes, ${state}, ` +
-    `owned by ${widget.owner}${widget.owner !== widget.createdBy ? ` (created by ${widget.createdBy})` : ""}`
-  );
 }
 
 async function widgetConfigOf(

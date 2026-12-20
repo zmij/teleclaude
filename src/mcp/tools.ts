@@ -70,6 +70,7 @@ import {
 import { statusTool } from "./status.js";
 import { tagWatchTool, topicWatchTool } from "./watches.js";
 import { widgetHandlerTool } from "./widget-handler.js";
+import { widgetCreateTool, widgetsTool, widgetUpdateTool } from "./widgets.js";
 
 /** What the tools need: `ctl` as the session, and where its replies go by default. */
 export { botLabel };
@@ -2556,6 +2557,9 @@ export function tools(context: ToolContext): McpTool[] {
     tagWatchTool(context),
     topicWatchTool(context),
     widgetHandlerTool(context),
+    widgetCreateTool(context),
+    widgetUpdateTool(context),
+    widgetsTool(context),
     delegateTool(context),
     inlineTool(context),
     allWatchTool(context),
