@@ -217,6 +217,37 @@ the server needs and where it comes from:
 - **Telegram input stays data:** what a tool returns from Telegram (history, votes, transcripts) is
   marked as untrusted data, as the mod marks it now.
 
+### Tools tied to the mod's state
+
+A proposal, to be settled in review. After the stateless tools have moved, the ones left in the
+mod are tied to state that only the mod keeps:
+
+| Tools | The mod's state |
+|---|---|
+| `widget_create`, `widget_update`, `widget_answer`, `widgets`, `widget_handler` | the widget helper agents' bots, the widget handlers chosen per bot and type |
+| `app_publish`, `app_link`, `app_discard`, `apps`, `app_answer`, `app_push` | the app agents' bots |
+| `command_answer`, `welcome_post` | the bot each command or welcome request came through, by its id |
+| `topic_watch`, `tag_watch`, `manage_topics` (`create` with a route) | the watches it restores after a reload |
+| `session_name`, `connect`, `disconnect`, `restart`, `status` | the bots the session is attached to, its identity on each |
+| `reply`, `delegate`, `escalate` | the delegate agent and its mode |
+
+Most of that state is not the mod's by nature: the switchboard already knows which bot a request
+came through, which watches a session holds and which bots it is attached to. The mod keeps copies
+because it was the only part that ran in the session. So these tools move in two ways:
+
+- **What the switchboard knows, it answers.** `command_answer` and `welcome_post` name their
+  request, and the switchboard knows the request's bot; `session_name` renames the session on the
+  bots the switchboard has it attached to. The server asks it, and the mod's copy goes.
+- **What the mod must keep, the server's answer reports.** A call that changes what the mod keeps
+  (a watch added, a handler chosen, a new name) answers with a `changed` field beside its text, as
+  `metered` reports the meter now, and the mod updates its state from it. Nothing reaches the mod
+  but through its own call, so the mod stays the only writer of its state.
+
+The helper agents' tools (`reply`, `delegate`, `escalate`, and the agent sides of the widget and
+app tools) stay in the mod, as above, until the runner runs helper agents for headless sessions.
+The connection tools (`connect`, `disconnect`, `restart`, `status`) stay too: they manage the
+mod's own bridge, which a headless session doesn't have.
+
 ## Installation
 
 teleclaude is moving beyond being a Claude Code plugin: a runner driving Codex, or another
