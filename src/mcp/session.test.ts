@@ -1,5 +1,8 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { ctlArgv, ctlReplyOf, sessionOf } from "./session.js";
+import { ctlArgv, ctlReplyOf, readProjectFile, sessionOf } from "./session.js";
 
 describe("sessionOf", () => {
   it("takes Claude Code's session id, else the runner's, with the name", () => {
@@ -42,5 +45,27 @@ describe("ctlReplyOf", () => {
     expect(ctlReplyOf('noise\n{"ok":true,"x":1}\n')).toEqual({ ok: true, x: 1 });
     expect(ctlReplyOf("")).toMatchObject({ ok: false, error: "failed" });
     expect(ctlReplyOf('{"x":1}')).toMatchObject({ ok: false });
+  });
+});
+
+describe("readProjectFile", () => {
+  it("reads the default file, or the one named, and none when it is missing", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-mcp-project-"));
+    try {
+      const session = { id: "s", project: dir };
+      expect(await readProjectFile(session)).toEqual({
+        where: path.join(dir, ".claude/teleclaude.md"),
+      });
+      await mkdir(path.join(dir, ".claude"));
+      await writeFile(path.join(dir, ".claude/teleclaude.md"), "# default");
+      expect((await readProjectFile(session)).text).toBe("# default");
+      await writeFile(path.join(dir, "other.md"), "# other");
+      expect(await readProjectFile({ ...session, projectFile: "other.md" })).toEqual({
+        where: path.join(dir, "other.md"),
+        text: "# other",
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

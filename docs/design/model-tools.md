@@ -474,7 +474,11 @@ outside the per-user grants and the metering. It stays for now (owner's decision
 - Whether image calls count against the plan's five-hour and weekly windows or a limit of their own
   (the failure carries a `limitId`, which suggests a separate one).
 - Which `/v1/images/*` parameters CLIProxyAPI 8.1.27 passes on to the backend (`n`, sizes,
-  quality, background), and whether its answer carries usage.
+  quality, background), and whether its answer carries usage. Checked since, with one generation
+  (2026-12-20, `gpt-image-2`, `n: 2`, `1024x1024`, `low`, `png`): one image came back
+  (`1536x1024`), so `n` and the size were not kept; `quality: low` and `output_format: png` were
+  echoed; the answer carried `usage` (input and output tokens, text and image) and base64 data; it
+  took about 11 s. The edits route is still untried.
 - Whether the installed 0.179.0 matches the source commit read in every detail (the generated
   types agree on the `imageGeneration` item).
 

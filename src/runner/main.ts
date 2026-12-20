@@ -130,6 +130,7 @@ import {
   codexModels,
   muteErrorLogs,
   type ProxyDeps,
+  probeProxy,
   proxy,
   proxyHealth,
   proxyPaths,
@@ -2055,7 +2056,7 @@ async function main(): Promise<number> {
         return mcpList(write);
       }
       if (parsed.mcp.action === "call") {
-        const { tool, session, project, name } = parsed.mcp;
+        const { tool, session, project, name, projectFile } = parsed.mcp;
         return mcpCall(
           {
             tool,
@@ -2066,6 +2067,7 @@ async function main(): Promise<number> {
               id: session,
               project: project ?? process.cwd(),
               ...(name !== undefined && { name }),
+              ...(projectFile !== undefined && { projectFile }),
             },
           },
           { ctl, readInput: () => streamText(process.stdin), write },
@@ -2363,18 +2365,7 @@ function proxyDeps(): ProxyDeps {
     chmod: (file, mode) => chmod(file, mode),
     randomKey: () => `tc-${randomBytes(24).toString("hex")}`,
     terminal: process.stdin.isTTY === true && process.stdout.isTTY === true,
-    probe: async (port, key) => {
-      try {
-        const response = await fetch(`http://127.0.0.1:${port}/v1/models`, {
-          headers: { "x-api-key": key },
-          signal: AbortSignal.timeout(5_000),
-        });
-        return response.ok ? { ok: true } : { ok: false, why: `HTTP ${response.status}` };
-      } catch (error) {
-        const cause = (error as { cause?: { code?: string } }).cause?.code;
-        return { ok: false, why: cause ?? (error as Error).message };
-      }
-    },
+    probe: probeProxy,
     login: (binary, config, onLine, signal) =>
       new Promise((resolve, reject) => {
         const child = spawn(binary, ["-config", config, "-codex-device-login", "-no-browser"], {

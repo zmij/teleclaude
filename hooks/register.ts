@@ -9,7 +9,6 @@ import {
   readAttachments,
   type SessionIdentityNote,
   withBot,
-  withDelegation,
   withOffline,
   withoutBot,
   withRoles,
@@ -414,8 +413,8 @@ type SessionEvent =
       from?: { session: string; name: string };
       to?: { session: string; name: string };
     }
-  /** The owner renamed this session in Telegram (#231). */
-  | { type: "renamed"; name: string }
+  /** This session was renamed (#231): by the owner in Telegram, or by itself. */
+  | { type: "renamed"; name: string; by?: "owner" | "session" }
   /**
    * This session's roles changed (docs/design/roles.md): by the owner's `/role`
    * in Telegram (`roles`: the set to keep), or the bot config dropped some.
@@ -726,19 +725,6 @@ interface ButtonPress {
   refused?: "owner-only";
   at: number;
 }
-
-/** The reply_to option of the tools that post to Telegram (docs/messages.md#replies). */
-const REPLY_TO_SCHEMA = {
-  oneOf: [{ type: "integer" }, { type: "boolean" }],
-  description:
-    "The message this replies to. By default, in groups (forum topics too), an answer replies " +
-    "to the message you are answering: the latest one delivered to you in that chat (and " +
-    "thread), while it is recent (10 minutes) and you have not posted there since; in private " +
-    "chats only when other messages came after it there (an interleaved conversation). A message id of the target chat replies " +
-    "to that one (any sender, peer bots too; the topic is kept); true, to the latest delivered " +
-    "one even when the default would not; false, to none (a new topic, a status post). A " +
-    "message that is gone is no error: it goes without the reply link, and the result says so.",
-};
 
 interface PollState {
   id: string;
@@ -1690,24 +1676,15 @@ const PINS_TOOL_NAME = "mcp__teleclaude__pins";
 const TOPICS_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_topics";
 const GROUP_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_group";
 const MEMBERS_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_members";
-const WIDGET_CREATE_TOOL = "widget_create";
 const WIDGET_CREATE_TOOL_NAME = "mcp__teleclaude__widget_create";
-const WIDGET_UPDATE_TOOL = "widget_update";
 const WIDGET_UPDATE_TOOL_NAME = "mcp__teleclaude__widget_update";
 const WELCOME_POST_TOOL_NAME = "mcp__teleclaude__welcome_post";
 const WIDGET_ANSWER_TOOL_NAME = "mcp__teleclaude__widget_answer";
-const WIDGETS_TOOL = "widgets";
 const WIDGETS_TOOL_NAME = "mcp__teleclaude__widgets";
 const TAG_WATCH_TOOL_NAME = "mcp__teleclaude__tag_watch";
 const TOPIC_WATCH_TOOL_NAME = "mcp__teleclaude__topic_watch";
 const ACCESS_TOOL_NAME = "mcp__teleclaude__access";
 const INLINE_TOOL_NAME = "mcp__teleclaude__inline";
-/** What an unreadable watched group means, and the owner's fix (only theirs). */
-const ALL_WATCH_UNREADABLE_NOTE =
-  "The bot can't read the messages of a group marked so: there it sees only an @all that " +
-  "addresses it (one that replies to its message). For every @all to fan out, the owner makes " +
-  "the bot an administrator in the group, or turns its privacy mode off in @BotFather " +
-  "(/setprivacy, Disable).";
 
 /** A group of the group watch (`ctl all-watch`, status). */
 interface AllWatchGroupView {
@@ -1724,14 +1701,6 @@ interface AllWatchView {
   off: AllWatchGroupView[];
 }
 
-/** A group of the group watch, one line: its title, id, where it comes from, whether it's read. */
-function allWatchGroupText(entry: AllWatchGroupView): string {
-  return (
-    `${entry.title === undefined ? "" : `${entry.title} `}(${entry.chatId}, ` +
-    `${entry.source === "config" ? "config" : "all_watch"}` +
-    `${entry.unreadable === true ? ", the bot can't read its messages" : ""})`
-  );
-}
 const ALL_WATCH_TOOL_NAME = "mcp__teleclaude__all_watch";
 const CLAIM_TOOL_NAME = "mcp__teleclaude__claim";
 const BOTS_TOOL_NAME = "mcp__teleclaude__bots";
@@ -1845,7 +1814,6 @@ const STATUS_TOOL_NAME = "mcp__teleclaude__status";
 const SESSIONS_TOOL_NAME = "mcp__teleclaude__sessions";
 const SESSION_SEND_TOOL_NAME = "mcp__teleclaude__session_send";
 const SPAWN_TOOL_NAME = "mcp__teleclaude__spawn";
-const SESSION_NAME_TOOL = "session_name";
 const SESSION_NAME_TOOL_NAME = "mcp__teleclaude__session_name";
 const DOCTOR_TOOL_NAME = "mcp__teleclaude__doctor";
 const ESCALATE_TOOL_NAME = "mcp__teleclaude__escalate";
@@ -2054,160 +2022,6 @@ export const register: Register = (on, options) => {
     }
 
     try {
-      await $.tool.register({
-        name: "delegate",
-        description:
-          "Let cheaper helpers handle a teleclaude bot's routine Telegram messages while you work, " +
-          "or take them back. Modes: off (all messages come to you), triage (a small model answers " +
-          "routine messages, the rest come to you), delegate (a background helper agent answers what " +
-          "its instructions allow and escalates the rest to you), delegate+triage (routine messages " +
-          "go to the delegate, the rest straight to you). Defaults come from the bot's configuration " +
-          "(delegation: mode, and a triage: and delegate: definition each) and the project's " +
-          ".claude/teleclaude.md (optional); instructions add to those (what the helpers may handle " +
-          "themselves), or replace them with replace_instructions; model replaces both helpers' models.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            mode: { type: "string", enum: [...MODES] },
-            bot: {
-              type: "string",
-              description: "The bot; defaults to the latest one, else the default bot.",
-            },
-            model: { type: "string", description: "Model for the helpers, e.g. haiku." },
-            instructions: { type: "string", description: "Instructions for this session." },
-            replace_instructions: {
-              type: "boolean",
-              description:
-                "Use only these instructions, instead of adding them to the configured and project ones.",
-            },
-            escalation: {
-              type: "string",
-              enum: ["message", "tool"],
-              description:
-                "How the agent escalates: message (default; it messages you directly) or tool " +
-                "(through teleclaude, for setups where agents cannot message the main session).",
-            },
-          },
-          required: ["mode"],
-        },
-        isDeferred: false,
-      });
-      await $.tool.register({
-        name: WIDGET_CREATE_TOOL,
-        description:
-          "Send an HTML widget (Bot API 10.4): a small sandboxed page shown inside a message, " +
-          "with no network access, drawn from two data strings you control. Write the layout to a " +
-          "file first (one HTML document, inline <style>/<script>, at most 32 KB and 4 KB " +
-          "compressed; it reads TelegramWidget.publicData / chatData and listens for their change " +
-          "events; TelegramWidget.request(data) sends a request). The switchboard checks the sizes " +
-          "and refuses an invalid layout; it never reads the layout or data otherwise. Requests " +
-          "of an interactive widget come to you (or its type's handler, see widget_handler) " +
-          "without subscribing; a display-only one sends none, and that can't change later. " +
-          "The widget belongs to this session. Telegram shows widgets only in private chats " +
-          "with the bot for now. Returns the widget id. Example layout: " +
-          "examples/widgets/dashboard.html in the plugin; see docs/widgets.md.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            layout_path: { type: "string", description: "Absolute path of the HTML layout file." },
-            bot: {
-              type: "string",
-              description: "Bot to send through; defaults to the latest one.",
-            },
-            chat_id: {
-              type: "integer",
-              description: "Chat to send to; defaults to the latest one.",
-            },
-            thread_id: { type: "integer", description: "Topic in that chat, if any." },
-            reply_to: REPLY_TO_SCHEMA,
-            width: {
-              type: "integer",
-              description: "Width in logical pixels (200+); omit for full width.",
-            },
-            height: {
-              type: "integer",
-              description: "Height in logical pixels (50-600); omit to fit.",
-            },
-            public_data: {
-              type: "string",
-              description: "Initial public data, up to 1024 bytes (often JSON).",
-            },
-            chat_data: { type: "string", description: "Initial message data, up to 1024 bytes." },
-            caption: { type: "string", description: "Caption under the widget." },
-            type: {
-              type: "string",
-              description:
-                "The widget's type, which picks who handles its requests (widget_handler, the " +
-                "bot's widgets.types config); defaults to the layout file's name without extension.",
-            },
-            interactive: {
-              type: "boolean",
-              description:
-                "Whether it sends requests (default true). false sends it display-only: Telegram " +
-                "doesn't let that change later.",
-            },
-            inert_data: {
-              type: "string",
-              description:
-                "What the widget shows when nobody drives it (no session attached, or stopped): " +
-                "written once as its public_data, up to 1024 bytes; draw a 'closed' state from " +
-                "it in your layout. Without it the last state stays.",
-            },
-            silent: { type: "boolean", description: "Send without a notification sound." },
-          },
-          required: ["layout_path"],
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: WIDGET_UPDATE_TOOL,
-        description:
-          "Change a widget's data (public_data and/or chat_data, up to 1024 bytes each, opaque to " +
-          "the switchboard); the widget redraws. At most one change a second per widget is sent: " +
-          "faster changes are queued and the latest wins.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            widget_id: {
-              type: "integer",
-              description: "The widget, as widget_create or widgets gave it.",
-            },
-            public_data: {
-              type: "string",
-              description: "New public data (empty string clears it).",
-            },
-            chat_data: {
-              type: "string",
-              description: "New message data (empty string clears it).",
-            },
-            bot: { type: "string", description: "The bot; defaults to the latest one." },
-          },
-          required: ["widget_id"],
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: WIDGETS_TOOL,
-        description:
-          "List the bot's widgets, or act on one: remove (deletes its message, within 48 hours of " +
-          "sending), resend (sends it again, e.g. after it was deleted or scrolled away), stop " +
-          "(it shows its inert data and its requests are answered empty, even while you are " +
-          "attached: the way to end a widget you can no longer delete) or resume (live again). " +
-          "Requests need no subscription: they come by themselves.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            action: {
-              type: "string",
-              enum: ["list", "remove", "resend", "stop", "resume"],
-              description: "Default list.",
-            },
-            widget_id: { type: "integer", description: "The widget, for every action but list." },
-            bot: { type: "string", description: "The bot; defaults to the latest one." },
-          },
-        },
-        isDeferred: true,
-      });
       await $.tool.register({
         name: APP_PUBLISH_TOOL,
         description:
@@ -2449,46 +2263,6 @@ export const register: Register = (on, options) => {
                 "restart (default): restart the switchboard. reload: read the config again, no restart.",
             },
           },
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: "status",
-        description:
-          "Read-only: a teleclaude bot's status (the same as /teleclaude status): whether its " +
-          "switchboard runs and polls, which session is attached, and transcription.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            bot: {
-              type: "string",
-              description: "The bot; defaults to the project's bot (see /teleclaude bots).",
-            },
-          },
-        },
-        isDeferred: false,
-      });
-      await $.tool.register({
-        name: SESSION_NAME_TOOL,
-        description:
-          "Name this session with a teleclaude bot (the same as /teleclaude name): the name it " +
-          "goes by in the sessions list, in the owner's chat and in the title of its own topic " +
-          "there. Kept with the session's identity across restarts and /clear. Only this " +
-          "session; a name another attached session goes by is refused. Use it when the owner " +
-          "asks you to name or rename the session.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            name: {
-              type: "string",
-              description: "The new name: one line, 1-64 characters.",
-            },
-            bot: {
-              type: "string",
-              description: "The bot; default: every bot this session is attached to.",
-            },
-          },
-          required: ["name"],
         },
         isDeferred: true,
       });
@@ -2796,12 +2570,13 @@ export const register: Register = (on, options) => {
               text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
             };
           }
-          const text =
-            verb === "undelegate" || mode === "off"
-              ? await disableDelegation($, bot)
-              : await enableDelegation($, bot, { mode });
+          // Through the delegate tool, which the MCP server holds.
+          const done = await serverCall($, "delegate", {
+            bot,
+            ...(verb === "undelegate" ? { mode: "off" } : mode !== undefined && { mode }),
+          } as { agentId?: string });
           updateStatus($);
-          return { text };
+          return { text: "deny" in done ? done.deny : done.result };
         }
         if (verb === "offline") {
           const rest = e.args.trim().split(/\s+/).slice(1);
@@ -3017,62 +2792,6 @@ export const register: Register = (on, options) => {
   on("tool.run", { tool: STATUS_TOOL_NAME }, ($, e) =>
     connectionTool($, STATUS_TOOL_NAME, e),
   ).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: status failed" }));
-  on("tool.run", { tool: SESSION_NAME_TOOL_NAME }, async ($, e) => {
-    if (startupProblem !== undefined) {
-      return { deny: `teleclaude could not start in this session: ${startupProblem}` };
-    }
-    const input = e as unknown as { name?: unknown; bot?: unknown };
-    if (typeof input.name !== "string" || input.name.trim() === "") {
-      return { deny: "teleclaude: name the session (1-64 characters)" };
-    }
-    const bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
-    const text = await nameSession($, input.name, bot);
-    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: naming failed" }));
-  on("tool.run", { tool: DELEGATE_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as {
-      mode?: unknown;
-      bot?: unknown;
-      model?: unknown;
-      instructions?: unknown;
-      replace_instructions?: unknown;
-      escalation?: unknown;
-    };
-    const mode = (MODES as readonly unknown[]).includes(input.mode)
-      ? (input.mode as Mode)
-      : undefined;
-    if (mode === undefined) {
-      const renamed = input.mode === "agent" || input.mode === "agent+triage";
-      return {
-        deny: renamed
-          ? `mode ${input.mode} is now ${input.mode === "agent" ? "delegate" : "delegate+triage"}`
-          : `mode must be one of ${MODES.join(", ")}`,
-      };
-    }
-    const bot =
-      typeof input.bot === "string" && input.bot !== ""
-        ? input.bot
-        : (lastChat?.bot ?? (await defaultBot($)));
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const text =
-      mode === "off"
-        ? await disableDelegation($, bot)
-        : await enableDelegation($, bot, {
-            mode,
-            model: typeof input.model === "string" && input.model !== "" ? input.model : undefined,
-            instructions: typeof input.instructions === "string" ? input.instructions : undefined,
-            replaceInstructions: input.replace_instructions === true,
-            escalation:
-              input.escalation === "message" || input.escalation === "tool"
-                ? input.escalation
-                : undefined,
-          });
-    updateStatus($);
-    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: delegating failed" }));
-
   // The MCP server's tools (src/mcp/tools.ts): each call goes to the server (one process each).
   for (const name of SERVER_TOOLS) {
     if (
@@ -3082,7 +2801,8 @@ export const register: Register = (on, options) => {
       name === "app_answer" ||
       name === "app_push" ||
       name === "reply" ||
-      name === "escalate"
+      name === "escalate" ||
+      name === "status"
     ) {
       continue;
     }
@@ -3301,124 +3021,6 @@ export const register: Register = (on, options) => {
     });
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: the apps request failed" },
-  );
-
-  on("tool.run", { tool: WIDGET_CREATE_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as Record<string, unknown>;
-    if (typeof input.layout_path !== "string" || !input.layout_path.startsWith("/")) {
-      return { deny: "layout_path must be the absolute path of the HTML layout you wrote" };
-    }
-    const { bot, fallback } = await pollTarget($, e.agentId, input.bot);
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const chatId =
-      typeof input.chat_id === "number" && Number.isSafeInteger(input.chat_id)
-        ? input.chat_id
-        : fallback?.chatId;
-    const threadId =
-      typeof input.thread_id === "number"
-        ? input.thread_id
-        : input.chat_id === undefined
-          ? fallback?.threadId
-          : undefined;
-    const action = compact({
-      kind: "create",
-      layoutPath: input.layout_path,
-      threadId,
-      width: input.width,
-      height: input.height,
-      publicData: input.public_data,
-      chatData: input.chat_data,
-      caption: input.caption,
-      type: input.type,
-      interactive: input.interactive,
-      inertData: input.inert_data,
-      silent: input.silent === true ? true : undefined,
-    });
-    const reply = replyArgs(input.reply_to, undefined);
-    if ("deny" in reply) {
-      return reply;
-    }
-    const result = await widgetCall($, bot, action, chatId, meterPool(e.agentId), reply.args);
-    if (!result.ok) {
-      return { deny: failure(result) };
-    }
-    const unlinked =
-      result.widget?.replyFallback !== undefined
-        ? ` Not a reply: ${result.widget.replyFallback}.`
-        : "";
-    return {
-      result: `${result.widget?.summary ?? "sent"}. ${widgetLine(result.widget?.widget)}${unlinked}`,
-    };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: sending the widget failed" },
-  );
-
-  on("tool.run", { tool: WIDGET_UPDATE_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as Record<string, unknown>;
-    if (typeof input.widget_id !== "number") {
-      return { deny: "widget_id is required" };
-    }
-    if (input.public_data === undefined && input.chat_data === undefined) {
-      return { deny: "give public_data, chat_data or both" };
-    }
-    const { bot } = await pollTarget($, e.agentId, input.bot);
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const result = await widgetCall(
-      $,
-      bot,
-      compact({
-        kind: "update",
-        widgetId: input.widget_id,
-        publicData: input.public_data,
-        chatData: input.chat_data,
-      }),
-      undefined,
-      meterPool(e.agentId),
-    );
-    return result.ok ? { result: result.widget?.summary ?? "updated" } : { deny: failure(result) };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: updating the widget failed" },
-  );
-
-  on("tool.run", { tool: WIDGETS_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as Record<string, unknown>;
-    const kind = typeof input.action === "string" ? input.action : "list";
-    if (!["list", "remove", "resend", "stop", "resume"].includes(kind)) {
-      return { deny: "action must be list, remove, resend, stop or resume" };
-    }
-    if (kind !== "list" && typeof input.widget_id !== "number") {
-      return { deny: `${kind} needs widget_id` };
-    }
-    if (kind !== "list" && e.agentId !== undefined && widgetAgentBots.has(e.agentId)) {
-      return { deny: "a widget handler may only list widgets; the session owns them" };
-    }
-    const { bot } = await pollTarget($, e.agentId, input.bot);
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const result = await widgetCall($, bot, compact({ kind, widgetId: input.widget_id }));
-    if (!result.ok) {
-      return { deny: failure(result) };
-    }
-    const outcome = result.widget;
-    if (kind === "list") {
-      const widgets = outcome?.widgets ?? [];
-      return {
-        result:
-          widgets.length === 0
-            ? `${botLabel(bot)} has no widgets.`
-            : [`Widgets of ${botLabel(bot)}:`, ...widgets.map((w) => `- ${widgetLine(w)}`)].join(
-                "\n",
-              ),
-      };
-    }
-    return { result: outcome?.summary ?? "done" };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: the widget action failed" },
   );
 
   on("tool.run", { tool: REPLY_TOOL_NAME }, async ($, e) => {
@@ -4085,6 +3687,10 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       return;
     }
     case "setting":
+      if (event.key === "delegation") {
+        void followDelegation($, bot, event.value);
+        return;
+      }
       if (event.key === "widgetHandlers") {
         restoreWidgetHandlers(
           bot,
@@ -4103,7 +3709,10 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
         botIdentities.set(bot, { ...known, name: event.name });
         $.ui.invalidate("prompt.context");
       }
-      $.ui.toast(`teleclaude: the owner named this session ${event.name} on ${bot}`);
+      // A switchboard from before `by` told only of the owner's renames.
+      if (event.by !== "session") {
+        $.ui.toast(`teleclaude: the owner named this session ${event.name} on ${bot}`);
+      }
       return;
     }
     case "guidance":
@@ -6538,10 +6147,22 @@ async function applySettings(
   }).bots[bot];
   restoreWidgetHandlers(bot, kept?.widgetHandlers ?? {});
   note += await handOverWatches($, bot, entry);
-  if (entry.delegation !== undefined) {
-    const text = await enableDelegation($, bot, { ...entry.delegation });
-    if (text.startsWith("teleclaude:")) {
+  // The delegation is the switchboard's too (the delegate tool records it there).
+  if (kept?.delegation !== undefined) {
+    const text = await applyDelegation($, bot, kept.delegation);
+    const delegation = delegations.get(bot);
+    const recorded =
+      text === "" && delegation !== undefined
+        ? await ctl(
+            $,
+            ["delegation", `--mode=${delegation.mode}`, `--model=${reportedModel(delegation)}`],
+            bot,
+          )
+        : undefined;
+    if (text !== "") {
       note = `, but its delegation could not be restored (${text.slice("teleclaude: ".length)})`;
+    } else if (recorded !== undefined && !recorded.ok) {
+      note = `, but its delegation could not be recorded (${recorded.message ?? recorded.error ?? "unknown error"})`;
     }
   }
   return note;
@@ -6906,42 +6527,6 @@ interface AttachedSessionView {
   roleFit?: string[];
 }
 
-/** One line per attached session: the front desk first, this session marked. */
-function describeSessions(sessions: AttachedSessionView[], now: number): string[] {
-  return sessions.map((session) => {
-    const where = [
-      session.project,
-      session.user !== undefined && session.host !== undefined
-        ? `${session.user}@${session.host}`
-        : (session.host ?? session.user),
-    ]
-      .filter((part): part is string => part !== undefined && part !== "")
-      .join(", ");
-    const marks = [
-      session.frontDesk ? "front desk" : "",
-      session.self === true ? "this session" : "",
-      session.hosted === true ? "headless" : "",
-      session.otherUser === "trusted"
-        ? "trusted user"
-        : session.otherUser === "limited"
-          ? "other user"
-          : "",
-      session.viaSsh === true ? "via ssh" : "",
-      session.available === false ? "out of usage" : "",
-    ].filter(Boolean);
-    const roles = session.roles ?? [];
-    return (
-      `  • ${session.name}${where === "" ? "" : ` (${where})`}` +
-      `, attached ${shortAge(now - session.attachedAt)} ago` +
-      `, roles: ${roles.length === 0 ? "generic" : roles.join(", ")}` +
-      (marks.length > 0 ? ` [${marks.join(", ")}]` : "") +
-      (session.identity === undefined ? "" : ` — ${session.identity}`) +
-      (session.factsText === undefined ? "" : `\n    ${session.factsText}`) +
-      (session.roleFit ?? []).map((issue) => `\n    ⚠ ${issue}`).join("")
-    );
-  });
-}
-
 /** A sandbox session the bot's config expects, as the switchboard reports it (docs/sandboxes.md). */
 interface SandboxHealthView {
   profile: string;
@@ -6959,51 +6544,44 @@ interface SandboxHealthView {
   missing?: "runner" | "session";
 }
 
-/** The sandbox sessions, one line each: the missing ones say so first. */
-function describeSandboxHealth(entries: SandboxHealthView[], now: number): string[] {
-  const missing = entries.filter((entry) => entry.missing !== undefined).length;
-  const ago = (at: number | undefined): string =>
-    at === undefined ? "never" : `${shortAge(now - at)} ago`;
-  return [
-    `Sandbox sessions (${entries.length}${missing > 0 ? `, ${missing} missing` : ", all live"}):`,
-    ...entries.map((entry) => {
-      const state =
-        entry.missing === "runner"
-          ? "MISSING: no runner has claimed it"
-          : entry.missing === "session"
-            ? "MISSING: its runner has no live session for it"
-            : "attached";
-      const facts = [
-        `profile ${entry.profile}`,
-        entry.creator === undefined
-          ? "for everyone it serves"
-          : `creator ${entry.creator.name} (${entry.creator.id}), ${entry.connected === false ? "not connected yet: its terminal is your DM" : "connected"}`,
-        entry.model === undefined ? "" : `model ${entry.model}`,
-        entry.refusedModel === undefined ? "" : `stopped for model ${entry.refusedModel}`,
-        `last in ${ago(entry.lastInAt)}, out ${ago(entry.lastOutAt)}, turn ${ago(entry.lastTurnAt)}`,
-        entry.restarts === undefined ? "" : `restarted ${entry.restarts} time(s)`,
-      ].filter(Boolean);
-      return `  • ${entry.session}: ${state}; ${facts.join("; ")}`;
-    }),
-  ];
-}
-
-/** " as <name>" for the status, when the attached session has an identity. */
-function identityNote(identity: { id: string; name: string } | undefined): string {
-  return identity === undefined ? "" : ` as ${identity.name}`;
-}
-
 /** A bot's status: its switchboard, polling, the attached session, transcription. */
 async function statusOf($: EngineInterface, bot: string): Promise<string> {
-  const result = await ctl($, ["status"], bot);
-  if (!result.ok) {
-    return failure(result);
+  // The server says what the switchboard reports; this plugin adds what only it knows.
+  const [server, own] = await Promise.all([
+    serverCall($, "status", { bot } as { agentId?: string }),
+    ctl($, ["status"], bot),
+  ]);
+  if ("deny" in server) {
+    return server.deny;
   }
-  if (!result.running) {
-    return describeStatus(result, undefined, undefined);
+  const status = own.ok && own.running ? own.status : undefined;
+  const notes: string[] = [];
+  if (status !== undefined) {
+    const resumedAt = bots.get(bot)?.resumedAt;
+    if (status.attached && resumedAt !== undefined) {
+      notes.push(
+        `This session reconnected by itself ${shortAge(Date.now() - resumedAt)} ago, after it restarted.`,
+      );
+    }
+    if (status.permissionRelay === true && !permissionRelayOption) {
+      notes.push(
+        "This session's plugin has the permission relay off (turn on teleclaude's permissionRelay option in /config).",
+      );
+    } else if (status.permissionRelay !== true && permissionRelayOption) {
+      notes.push(
+        "Permission relay: on in the plugin, off for this bot (permission-relay in its config).",
+      );
+    }
+    if (!status.attached) {
+      // Connecting is this plugin's: it starts the bridge (a headless session's runner attaches it).
+      notes.push(`Run /teleclaude connect ${bot} to connect this session.`);
+    }
+    const older = olderBuildHint(status.version, await pluginVersion($));
+    if (older !== undefined) {
+      notes.push(older);
+    }
   }
-  const health = await ctl($, ["health"], bot);
-  return describeStatus(result, health.health, await pluginVersion($));
+  return [server.result, ...notes].join("\n");
 }
 
 /** This plugin's version, from its manifest (compared with the switchboard's build). */
@@ -7371,42 +6949,6 @@ const METER_LOST: ReadonlySet<string> = new Set([
   "bad-request",
 ]);
 
-/**
- * The ctl options for a tool's reply_to (a message id, true for the latest
- * delivered message, false for none) and quote; `explicit` when it names a
- * message to reply to (such an answer is public). Absent: the switchboard's default.
- */
-function replyArgs(
-  replyTo: unknown,
-  quote: unknown,
-): { args: string[]; explicit: boolean } | { deny: string } {
-  const args: string[] = [];
-  let explicit = false;
-  if (replyTo === false) {
-    args.push("--reply-to-message=none");
-  } else if (replyTo === true) {
-    args.push("--reply-to-message=latest");
-    explicit = true;
-  } else if (typeof replyTo === "number" && Number.isSafeInteger(replyTo) && replyTo > 0) {
-    args.push(`--reply-to-message=${replyTo}`);
-    explicit = true;
-  } else if (replyTo !== undefined) {
-    return { deny: "reply_to must be a message id, true (the latest message) or false (none)" };
-  }
-  if (typeof quote === "string" && quote !== "") {
-    if (replyTo === false) {
-      return { deny: "quote needs a reply: leave reply_to out, or give it" };
-    }
-    if (replyTo === undefined) {
-      // A quote needs a message: the default one, named.
-      args.push("--reply-to-message=latest");
-      explicit = true;
-    }
-    args.push(`--quote=${quote}`);
-  }
-  return { args, explicit };
-}
-
 /** Runs an apps action for the main session (helpers never publish or send links). */
 async function appsTool(
   $: EngineInterface,
@@ -7677,182 +7219,6 @@ function describeTranscription(result: CtlResult): string {
       return `Transcription for ${result.bot} ${where}: ${details}.`;
     }
   }
-}
-
-function describeStatus(
-  result: CtlResult,
-  health: CtlResult["health"],
-  pluginBuild: string | undefined,
-): string {
-  const ignored =
-    result.configWarnings !== undefined && result.configWarnings.length > 0
-      ? `\nConfig: ${result.configWarnings.join("; ")}.`
-      : "";
-  if (!result.running) {
-    return `Telegram bot ${result.bot}: switchboard not running.${ignored}`;
-  }
-  const status = result.status;
-  const now = Date.now();
-  const build =
-    status?.version === undefined
-      ? ""
-      : ` teleclaude ${status.version}${status.source !== undefined ? ` (${status.source})` : ""}` +
-        (status.startedAt !== undefined ? `, up ${shortAge(now - status.startedAt)}` : "") +
-        ".";
-  const lines = [
-    `Telegram bot ${result.bot}: switchboard running, polling ${status?.polling ? "on" : "stopped"}.${build}`,
-  ];
-  if (status?.environment === "test") {
-    lines.push("This bot is on Telegram's test server.");
-  }
-  if (status?.scope !== undefined) {
-    lines.push(
-      `The switchboard runs in its own systemd scope (${status.scope}), so restarting a session or its service doesn't stop it.`,
-    );
-  }
-  if (status?.sharedAs !== undefined && status.sharedVia !== undefined) {
-    lines.push(
-      `The switchboard runs on another host, reached over ssh; it takes this session for ${status.sharedAs}@${status.sharedVia.host}` +
-        (status.sharedTrusted === true
-          ? ", with the owner's rights (files travel as contents)."
-          : ": only the switchboard's owner restarts it, and files travel as contents."),
-    );
-  } else if (status?.sharedAs !== undefined) {
-    lines.push(
-      status.sharedTrusted === true
-        ? `This is another OS user's switchboard, shared with this session as ${status.sharedAs}, a trusted user: it has the owner's rights (it opens only files this user can read).`
-        : `This is another OS user's switchboard, shared with this session as ${status.sharedAs}: only its owner restarts it.`,
-    );
-  } else if (status?.sharedSocketError !== undefined) {
-    lines.push(
-      `Shared socket not open: ${status.sharedSocketError}. Sessions of other OS users can't connect; the switchboard tries again every minute (see docs/multi-user-and-hosts.md).`,
-    );
-  } else if (status?.sharedSocket !== undefined) {
-    lines.push(
-      `Shared with sessions of other OS users on ${status.sharedSocket}${
-        status.sharedTrustedUsers !== undefined && status.sharedTrustedUsers.length > 0
-          ? `; trusted (the owner's rights): ${
-              status.sharedTrustedUsers.includes("*")
-                ? "everyone the share lets in"
-                : status.sharedTrustedUsers.join(", ")
-            }`
-          : ""
-      } (see docs/multi-user-and-hosts.md).`,
-    );
-  }
-  if (status?.unknownTargets !== undefined && status.unknownTargets.length > 0) {
-    lines.push(
-      `⚠ Routes name session(s) no session goes by: ${status.unknownTargets.join(", ")}. What they route goes where it would without session: (rename a session, or fix the route).`,
-    );
-  }
-  for (const clash of status?.commandClashes ?? []) {
-    lines.push(
-      `Command /${clash.command} is in several sessions' projects: ${clash.winner.name}'s answers (the front desk's, else the session attached first); ${clash.shadowed.map((s) => `${s.name}'s`).join(", ")} ${clash.shadowed.length === 1 ? "is" : "are"} shadowed.`,
-    );
-  }
-  if (status?.setupMode === true) {
-    lines.push(
-      "Setup mode: no owner-id is configured, so the bot only tells people their id. Message it " +
-        "privately to learn yours, set it as owner-id, then restart the switchboard.",
-    );
-  }
-  const older = olderBuildHint(status?.version, pluginBuild);
-  if (older !== undefined) {
-    lines.push(older);
-  }
-  if (health !== undefined && health.status !== "ok") {
-    lines.push(`Health: ${health.status}.`);
-    for (const check of health.checks.filter((c) => c.status !== "ok")) {
-      lines.push(`  ${check.status === "down" ? "✗" : "!"} ${check.name}: ${check.detail}`);
-    }
-  }
-  const activity: string[] = [];
-  if (status?.lastUpdateAt !== undefined) {
-    activity.push(`last update ${shortAge(now - status.lastUpdateAt)} ago`);
-  }
-  if (status?.lastError !== undefined) {
-    activity.push(
-      `last error ${shortAge(now - status.lastError.at)} ago (${status.lastError.where}: ${status.lastError.message})`,
-    );
-  }
-  const queues = [
-    status?.transcriptionQueue ? `${status.transcriptionQueue} voice note(s) queued` : "",
-    status?.openPolls ? `${status.openPolls} open poll(s)` : "",
-    status?.pendingConfirmations
-      ? `${status.pendingConfirmations} confirmation(s) waiting for the owner`
-      : "",
-  ].filter(Boolean);
-  if (activity.length > 0) {
-    lines.push(`Telegram: ${activity.join("; ")}.`);
-  }
-  if (queues.length > 0) {
-    lines.push(`Waiting: ${queues.join(", ")}.`);
-  }
-  if (status?.attached) {
-    const resumedAt = result.bot === undefined ? undefined : bots.get(result.bot)?.resumedAt;
-    lines.push(
-      resumedAt === undefined
-        ? `This session is connected${identityNote(status.attachedIdentity)}.`
-        : `This session is connected${identityNote(status.attachedIdentity)} (reconnected by itself ${shortAge(now - resumedAt)} ago, after it restarted).`,
-    );
-  } else {
-    lines.push(
-      status?.attachedLabel
-        ? `Connected session: ${status.attachedLabel}.`
-        : "No session is connected.",
-    );
-    lines.push(`Run /teleclaude connect ${result.bot} to connect this session.`);
-  }
-  if (status?.factLines !== undefined && status.factLines.length > 0) {
-    lines.push("This session's facts:", ...status.factLines.map((line) => `  ${line}`));
-  }
-  if (status?.attachedSessions !== undefined && status.attachedSessions.length > 1) {
-    lines.push(`Attached sessions (${status.attachedSessions.length}):`);
-    lines.push(...describeSessions(status.attachedSessions, now));
-  }
-  if (status?.sandboxHealth !== undefined && status.sandboxHealth.length > 0) {
-    lines.push(...describeSandboxHealth(status.sandboxHealth, now));
-  }
-  if (status?.tags !== undefined && status.tags.watches.length > 0) {
-    lines.push(
-      `Watched tags${status.tags.changed ? " (changed by the connected session)" : ""}: ${status.tags.watches.join("; ")}.`,
-    );
-  }
-  if (status?.watches !== undefined && status.watches.length > 0) {
-    lines.push(`Watches: ${status.watches.join("; ")}.`);
-  }
-  if (status?.topicWatches !== undefined && status.topicWatches.length > 0) {
-    lines.push(`Watched topics: ${status.topicWatches.join("; ")}.`);
-  }
-  const allWatch = status?.allWatch;
-  if (allWatch !== undefined && allWatch.watched.length + allWatch.off.length > 0) {
-    const groups = [
-      ...allWatch.watched.map((entry) => `${allWatchGroupText(entry)}: on`),
-      ...allWatch.off.map((entry) => `${allWatchGroupText(entry)}: off`),
-    ];
-    lines.push(`Group watch (your @all): ${groups.join("; ")}.`);
-    if (allWatch.watched.some((entry) => entry.unreadable === true)) {
-      lines.push(ALL_WATCH_UNREADABLE_NOTE);
-    }
-  }
-  if (status?.extensions !== undefined && status.extensions.length > 0) {
-    lines.push(`Extensions:\n${status.extensions.map((line) => `  ${line}`).join("\n")}`);
-  }
-  if (status?.transcription !== undefined && status.transcription !== "not-configured") {
-    lines.push(`Voice transcription: ${status.transcription}.`);
-  }
-  if (status?.permissionRelay === true) {
-    lines.push(
-      permissionRelayOption
-        ? "Permission relay: on; permission prompts of the connected session also go to the owner in Telegram."
-        : "Permission relay: on for this bot, but this session's plugin has it off (turn on teleclaude's permissionRelay option in /config).",
-    );
-  } else if (permissionRelayOption && status !== undefined) {
-    lines.push(
-      "Permission relay: on in the plugin, off for this bot (permission-relay in its config).",
-    );
-  }
-  return lines.join("\n") + ignored;
 }
 
 // --- Hashtag watch -----------------------------------------------------
@@ -8542,6 +7908,10 @@ const SERVER_TOOLS = [
   "tag_watch",
   "topic_watch",
   "widget_handler",
+  "delegate",
+  "widget_create",
+  "widget_update",
+  "widgets",
   "inline",
   "all_watch",
   "claim",
@@ -8553,6 +7923,8 @@ const SERVER_TOOLS = [
   "app_push",
   "reply",
   "escalate",
+  "session_name",
+  "status",
   "contacts",
   "topics",
   "info",
@@ -8600,6 +7972,10 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   tag_watch: true,
   topic_watch: true,
   widget_handler: true,
+  delegate: false,
+  widget_create: true,
+  widget_update: true,
+  widgets: true,
   inline: true,
   all_watch: true,
   claim: true,
@@ -8611,6 +7987,8 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   welcome_post: true,
   reply: true,
   escalate: true,
+  session_name: true,
+  status: false,
   contacts: false,
   topics: false,
   info: false,
@@ -8657,7 +8035,11 @@ const SERVER_TOOLS_AGENTS: Record<
       /** Only calls with this action. */
       action?: string;
     }
-  | { own: { widget: boolean; chat: boolean; thread: boolean } }
+  | {
+      own: { widget: boolean; chat: boolean; thread: boolean };
+      /** A widget helper agent may make only calls with this action (default list). */
+      widget?: { only: string; deny: string };
+    }
   | "default-bot"
   | "none"
 > = {
@@ -8688,6 +8070,13 @@ const SERVER_TOOLS_AGENTS: Record<
   tag_watch: { deny: "only the main session changes the watched hashtags", who: "any" },
   topic_watch: { deny: "only the main session changes the watched topics", who: "any" },
   widget_handler: { deny: "only the main session chooses who answers widget requests", who: "any" },
+  delegate: "none",
+  widget_create: { own: { widget: true, chat: true, thread: true } },
+  widget_update: { own: { widget: true, chat: false, thread: false } },
+  widgets: {
+    own: { widget: true, chat: false, thread: false },
+    widget: { only: "list", deny: "a widget handler may only list widgets; the session owns them" },
+  },
   inline: { deny: "inline mode is for the main session", who: "delegate" },
   all_watch: { deny: "only the main session changes the group watch", who: "any" },
   claim: "none",
@@ -8701,6 +8090,9 @@ const SERVER_TOOLS_AGENTS: Record<
   // The delegate agent's: checked before the call, which carries its bot and latest message.
   reply: "none",
   escalate: "none",
+  session_name: "none",
+  // Its handler (connectionTool) refuses helper agents first.
+  status: "none",
   contacts: { own: { widget: false, chat: false, thread: false } },
   topics: { own: { widget: true, chat: true, thread: false } },
   info: "none",
@@ -8736,6 +8128,8 @@ const SERVER_TOOLS_AGENTS: Record<
 };
 /** The server tools that make a message: their calls carry the caller's meter (meteredCtl). */
 const SERVER_TOOLS_METERED: ReadonlySet<ServerTool> = new Set([
+  "widget_create",
+  "widget_update",
   "send",
   "send_media",
   "edit",
@@ -8822,6 +8216,13 @@ async function serverCall(
         return { deny: policy.deny };
       }
     } else {
+      if (
+        policy.widget !== undefined &&
+        widgetAgentBots.has(agentId) &&
+        (input.action ?? policy.widget.only) !== policy.widget.only
+      ) {
+        return { deny: policy.widget.deny };
+      }
       const agentBot =
         botOfAgent(agentId) ?? (policy.own.widget ? widgetAgentBots.get(agentId) : undefined);
       if (agentBot !== undefined) {
@@ -8850,6 +8251,8 @@ async function serverCall(
     `--session=${sessionId}`,
     `--project=${projectDir}`,
     ...(sessionName !== "" ? [`--name=${sessionName}`] : []),
+    // The project file the plugin's options name (delegate reads it).
+    ...(projectFileOption !== DEFAULT_PROJECT_FILE ? [`--project-file=${projectFileOption}`] : []),
     ...meterArgs(meter),
     ...(prepared?.by !== undefined ? [`--by=${prepared.by}`] : []),
     ...(prepared?.latest !== undefined ? [`--latest=${JSON.stringify(prepared.latest)}`] : []),
@@ -8904,12 +8307,16 @@ function latestChatOfMessage(bot: string, message: IncomingMessage): LatestChat 
   };
 }
 
-/** Switches delegation on (or changes it); config defaults fill what is not given. */
-async function enableDelegation(
+/**
+ * Runs the delegation the session chose (the delegate tool, which the MCP
+ * server holds, records it with the switchboard): its helpers, with config
+ * defaults for what the choice leaves out. Returns why it could not, or "".
+ */
+async function applyDelegation(
   $: EngineInterface,
   bot: string,
   options: {
-    mode?: Mode | undefined;
+    mode: Exclude<Mode, "off">;
     model?: string | undefined;
     instructions?: string | undefined;
     /** Use only `instructions`, not the configured and project ones. */
@@ -8942,10 +8349,7 @@ async function enableDelegation(
   if (!settings.ok) {
     return `teleclaude: ${settings.message ?? settings.error ?? "cannot read the delegation settings"}`;
   }
-  const mode = options.mode ?? (settings.mode as Mode | undefined) ?? "delegate";
-  if (mode === "off") {
-    return disableDelegation($, bot);
-  }
+  const mode = options.mode;
   // Each helper has its own model and instructions; the session's add to (or replace) both.
   const helper = (configured: { model?: string; instructions?: string } | undefined) => ({
     model: options.model ?? configured?.model ?? "haiku",
@@ -8963,15 +8367,6 @@ async function enableDelegation(
     handoff: settings.triage?.handoff ?? [],
     history: settings.triage?.history ?? NO_HISTORY,
   };
-
-  const recorded = await ctl(
-    $,
-    ["delegation", `--mode=${mode}`, `--model=${mode === "triage" ? triageHelper.model : model}`],
-    bot,
-  );
-  if (!recorded.ok) {
-    return `teleclaude: ${recorded.message ?? recorded.error ?? "cannot delegate"} (connect ${bot} first)`;
-  }
 
   const agentName = `telegram-${agentSafe(bot)}`;
   if (mode === "delegate" || mode === "delegate+triage") {
@@ -8995,41 +8390,45 @@ async function enableDelegation(
     escalation,
   };
   delegations.set(bot, delegation);
-  await rememberAttachments($, (saved) =>
-    withDelegation(saved, bot, {
-      mode,
-      // Only the session's own choice: the config's models are read again on restore.
-      ...(options.model !== undefined && { model: options.model }),
-      ...(options.instructions?.trim() && { instructions: options.instructions.trim() }),
-      ...(replace && { replaceInstructions: true }),
-      escalation,
-    }),
-  );
-  return `Delegating ${bot}: ${mode} on ${delegationModels(delegation)}.${
-    mode === "triage"
-      ? " Routine messages are answered by the model, the rest come here."
-      : mode === "delegate"
-        ? " The delegate answers what its instructions allow and escalates the rest here."
-        : " Routine messages go to the delegate, the rest come here."
-  }${
-    mode !== "delegate" && triageHelper.handoff.length > 0
-      ? ` Triage hands what belongs to ${triageHelper.handoff.map((entry) => entry.role).join(", ")} to that role's session (when one is available).`
-      : ""
-  }`;
+  return "";
 }
 
-async function disableDelegation(
+/**
+ * The session's delegation changed in the switchboard (the delegate tool):
+ * runs its helpers, or stops them.
+ */
+async function followDelegation(
   $: EngineInterface,
   bot: string,
-  reason?: string,
-): Promise<string> {
-  const had = delegations.delete(bot);
-  await ctl($, ["delegation", "--mode=off"], bot);
-  await rememberAttachments($, (saved) => withDelegation(saved, bot, undefined));
-  if (!had) {
-    return `${bot} was not delegating; its messages come to this session.`;
+  value: Record<string, unknown> | null,
+): Promise<void> {
+  const choice =
+    value === null
+      ? undefined
+      : readAttachments({ version: 1, bots: { [bot]: { delegation: value } } }).bots[bot]
+          ?.delegation;
+  if (choice === undefined) {
+    delegations.delete(bot);
+  } else {
+    const text = await applyDelegation($, bot, choice);
+    if (text !== "") {
+      $.ui.toast(`teleclaude: delegating ${bot} failed (${text.slice("teleclaude: ".length)})`);
+    }
   }
-  return `Stopped delegating ${bot}${reason ? ` (${reason})` : ""}; its messages come to this session again.`;
+  updateStatus($);
+}
+
+/**
+ * Delegation ends because its agent stopped: through the delegate tool, so the
+ * switchboard and the bot's store forget it too.
+ */
+async function disableDelegation($: EngineInterface, bot: string, reason: string): Promise<string> {
+  delegations.delete(bot);
+  const stopped = await serverCall($, "delegate", { mode: "off", bot } as { agentId?: string });
+  if ("deny" in stopped) {
+    return `teleclaude: stopping delegating ${bot} failed (${stopped.deny})`;
+  }
+  return `Stopped delegating ${bot} (${reason}); its messages come to this session again.`;
 }
 
 /** Routes one incoming message according to the bot's delegation. */
@@ -9192,53 +8591,15 @@ async function sendToAgent(
   if (spawned.agentId === undefined) {
     const why =
       "deny" in spawned && typeof spawned.deny === "string" ? spawned.deny : "unknown reason";
+    // Delegation ends, through the delegate tool (the switchboard and its store forget it).
     delegations.delete(context.bot);
-    await ctl($, ["delegation", "--mode=off"], context.bot);
-    await rememberAttachments($, (saved) => withDelegation(saved, context.bot, undefined));
+    await serverCall($, "delegate", { mode: "off", bot: context.bot } as { agentId?: string });
     onFail(why);
     return;
   }
   delegation.agentId = spawned.agentId;
   agentBots.set(spawned.agentId, context.bot);
   agentMessages.set(spawned.agentId, context);
-}
-
-/** The bot and default chat for a poll tool call: the agent's own, else the latest. */
-async function pollTarget(
-  $: EngineInterface,
-  agentId: string | undefined,
-  requested: unknown,
-): Promise<{ bot?: string; fallback?: { chatId: number; threadId?: number } }> {
-  const agentBot =
-    botOfAgent(agentId) ?? (agentId === undefined ? undefined : widgetAgentBots.get(agentId));
-  if (agentBot !== undefined) {
-    const last = lastMessageOf(agentId);
-    return {
-      bot: agentBot,
-      ...(last !== undefined && {
-        fallback: {
-          chatId: last.chat.id,
-          ...(last.chat.threadId !== undefined && { threadId: last.chat.threadId }),
-        },
-      }),
-    };
-  }
-  const bot =
-    typeof requested === "string" && requested !== ""
-      ? requested
-      : (lastChat?.bot ?? (await defaultBot($)));
-  if (bot === undefined) {
-    return {};
-  }
-  return {
-    bot,
-    ...(lastChat?.bot === bot && {
-      fallback: {
-        chatId: lastChat.chatId,
-        ...(lastChat.threadId !== undefined && { threadId: lastChat.threadId }),
-      },
-    }),
-  };
 }
 
 /** `Name (@username, id N, owner)`: the id and access tell people apart, the name does not. */
@@ -9825,26 +9186,6 @@ async function widgetCall(
   return pool === undefined
     ? ctl($, args, bot, JSON.stringify(action))
     : meteredCtl($, pool, args, bot, JSON.stringify(action));
-}
-
-function widgetLine(widget: WidgetInfo | undefined): string {
-  if (widget === undefined) {
-    return "";
-  }
-  const state = widget.stopped
-    ? "stopped (inert until resumed)"
-    : widget.inert
-      ? "inert (nobody drives it)"
-      : widget.interactive
-        ? "live, requests come by themselves"
-        : "live";
-  return (
-    `widget ${widget.id} (type ${widget.type}${widget.interactive ? "" : ", display-only"}): ` +
-    `message #${widget.messageId} in chat ${widget.chatId}` +
-    `${widget.threadId !== undefined ? ` (topic ${widget.threadId})` : ""}, ` +
-    `layout ${widget.layoutPath}, data ${widget.publicBytes}+${widget.chatBytes} bytes, ${state}, ` +
-    `owned by ${widget.owner}${widget.owner !== widget.createdBy ? ` (created by ${widget.createdBy})` : ""}`
-  );
 }
 
 async function widgetConfigOf(

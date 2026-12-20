@@ -94,7 +94,24 @@ export function apiErrorInfoOf(record: Record<string, unknown>, now: number): Ap
   if (info.status === undefined && head !== null) {
     info.status = Number(head[1]);
   }
-  const rest = text.replace(/^API Error:?\s*(?:\d{3}\b)?\s*/, "");
+  readErrorText(info, text, text.replace(/^API Error:?\s*(?:\d{3}\b)?\s*/, ""), now);
+  return info;
+}
+
+/**
+ * What an error answer's body says (its type, message, when the limit lifts, which limit), for
+ * a caller that got it over HTTP itself rather than from claude: the Codex proxy's image routes
+ * (extensions/images). The status is the caller's.
+ */
+export function errorBodyInfoOf(status: number, body: string, now: number): ApiErrorInfo {
+  const text = body.slice(0, MAX_READ);
+  const info: ApiErrorInfo = { status };
+  readErrorText(info, text, text.trim(), now);
+  return info;
+}
+
+/** Reads an error's text into `info`: `rest` is the text without claude's "API Error" head. */
+function readErrorText(info: ApiErrorInfo, text: string, rest: string, now: number): void {
   const fields: BodyFields = {};
   const body = jsonIn(rest);
   if (body !== undefined) {
@@ -121,7 +138,6 @@ export function apiErrorInfoOf(record: Record<string, unknown>, now: number): Ap
   if (limit !== undefined) {
     info.limit = limit;
   }
-  return info;
 }
 
 interface BodyFields {

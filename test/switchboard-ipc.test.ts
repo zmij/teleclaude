@@ -1800,7 +1800,7 @@ describe("switchboard IPC: resuming after a session restarts", () => {
 
   const SETTINGS = {
     tagOverrides: [{ tag: "bug", watch: { route: "triage" } }],
-    delegation: { mode: "delegate", model: "haiku" },
+    offline: "hold",
   };
 
   it("gives a resumed session back the settings it recorded", async () => {
@@ -2235,7 +2235,7 @@ describe("switchboard IPC: session identities (#225)", () => {
       id,
       name: "proj",
     });
-    await ctl({ type: "settings", sessionId: "a", settings: { delegation: { mode: "triage" } } });
+    await ctl({ type: "settings", sessionId: "a", settings: { offline: "hold" } });
     a.close();
     await vi.waitFor(() => expect(server.sessions).toBe(0));
 
@@ -2248,7 +2248,7 @@ describe("switchboard IPC: session identities (#225)", () => {
       identity: { id, name: "proj" },
     });
     expect(back.identity).toEqual({ id, name: "proj", fresh: false });
-    expect(back.settings).toEqual({ delegation: { mode: "triage" } });
+    expect(back.settings).toEqual({ offline: "hold" });
   });
 
   it("gives an old plugin (no identity) the one its session attached under", async () => {
@@ -2294,7 +2294,7 @@ describe("switchboard IPC: session identities (#225)", () => {
     await session("a");
     const first = await ctl({ type: "attach", sessionId: "a", identity: { name: "proj" } });
     const id = first.identity?.id ?? "";
-    await ctl({ type: "settings", sessionId: "a", settings: { delegation: { mode: "triage" } } });
+    await ctl({ type: "settings", sessionId: "a", settings: { offline: "hold" } });
     const forgot = await ctl({ type: "forget", sessionId: "a", identity: id });
     expect(forgot.forgotten).toBe(true);
     expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(false);
@@ -2642,7 +2642,7 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
   });
 
   it("lets a session name itself; its topic follows, and the name outlives a reattach (#231)", async () => {
-    await session("a");
+    const a = await session("a");
     await session("b");
     const alpha = await attach("a", "alpha");
     await attach("b", "beta");
@@ -2652,6 +2652,10 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
 
     const reply = await ctl({ type: "rename", sessionId: "a", name: "  tlc  main 🟢" });
     expect(reply.identity).toEqual({ id: alpha, name: "tlc main", fresh: false });
+    // Its own connection hears it too (the rename may come from its MCP server).
+    await vi.waitFor(() =>
+      expect(a.events).toContainEqual({ type: "renamed", name: "tlc main", by: "session" }),
+    );
     await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "tlc main 🟢"]));
     const listed = (await ctl({ type: "sessions", sessionId: "b" })).sessions ?? [];
     expect(listed.map((s) => s.name)).toContain("tlc main");
@@ -2689,7 +2693,9 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
       topicTitle: "renamed 🟢",
     });
     expect(done).toEqual({ ok: true, name: "renamed", previous: "alpha" });
-    await vi.waitFor(() => expect(a.events).toContainEqual({ type: "renamed", name: "renamed" }));
+    await vi.waitFor(() =>
+      expect(a.events).toContainEqual({ type: "renamed", name: "renamed", by: "owner" }),
+    );
     // The title the owner gave already shows the name and mark: no rename back.
     await new Promise((resolve) => setTimeout(resolve, 50));
     const ofThread = () => renames.filter(([t]) => t === thread);

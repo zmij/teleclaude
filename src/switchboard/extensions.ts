@@ -61,6 +61,7 @@ import {
 } from "../shared/extension-channel.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { SourceItemEvent } from "../shared/watch.js";
+import { type CapCheck, checkCaps } from "./caps.js";
 import { sameValue } from "./config-reload.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
@@ -296,6 +297,8 @@ export interface ExtensionHostDeps {
   apps?: () => HostApps | undefined;
   /** The bundled extensions' manifests (default: none). */
   bundled?: ReadonlyMap<string, BundledManifest>;
+  /** The cap checks model calls pass (`sdk.caps`; default: none, every call allowed). */
+  capChecks?: readonly CapCheck[];
   /** The channel to the runner parts, once the switchboard serves (none: no runner parts). */
   runners?: () => PartChannel | undefined;
   /**
@@ -817,6 +820,9 @@ export class ExtensionHost {
       },
       status: (report) => {
         loaded.status = report;
+      },
+      caps: {
+        check: (call) => checkCaps(deps.capChecks ?? [], call),
       },
       methods: {
         register: (method, handler) => {
