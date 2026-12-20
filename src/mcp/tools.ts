@@ -48,7 +48,13 @@ import {
 import { allWatchTool, claimTool, inlineTool } from "./groups.js";
 import { botLabel } from "./labels.js";
 import { editTool, forwardTool, sendMediaTool } from "./messages.js";
-import { commandAnswerTool, welcomePostTool } from "./requests.js";
+import {
+  appAnswerTool,
+  appPushTool,
+  commandAnswerTool,
+  welcomePostTool,
+  widgetAnswerTool,
+} from "./requests.js";
 import { type SendContext, sendTool } from "./send.js";
 import type { McpTool, ToolResult } from "./server.js";
 import type { CtlReply, CtlRunner } from "./session.js";
@@ -2541,6 +2547,9 @@ export function tools(context: ToolContext): McpTool[] {
     doctorTool(context),
     commandAnswerTool(context),
     welcomePostTool(context),
+    widgetAnswerTool(context),
+    appAnswerTool(context),
+    appPushTool(context),
     contactsTool(context),
     topicsTool(context),
     infoTool(context),
