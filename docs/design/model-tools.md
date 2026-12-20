@@ -168,6 +168,12 @@ interface ModelCapability {
   nothing about images, and a model capability is no routing fact.
 - Claude Code has no image capability, so a Claude host reports none; the list is per harness,
   and the next model tool adds its capability where a harness can serve it.
+- **Where the adapter answers:** an optional hook on the harness adapter (adapters are looked up
+  by name, `HARNESS_ADAPTERS` in `src/runner/harness/adapters.ts`), such as
+  `modelCapabilities?(plan, env): Promise<ModelCapability[]>`. The runner calls it once per
+  harness installed on its host, not per session, so a runner with every session stopped still
+  makes pictures. The Codex image adapter sits beside the Codex host and is reached through that
+  hook; the Claude adapter leaves it out.
 
 ### The opt-in on the plan
 
