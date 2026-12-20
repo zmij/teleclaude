@@ -31,6 +31,7 @@ import { REACTION_EMOJI } from "../shared/reactions.js";
 import type { StickersOutcome } from "../shared/stickers.js";
 import type { LogsResult } from "../shared/telemetry/query.js";
 import type { TimerOutcome } from "../shared/timers.js";
+import { groupTool, membersTool } from "./admin.js";
 import {
   formatHistory,
   formatInfo,
@@ -2523,6 +2524,8 @@ export function tools(context: ToolContext): McpTool[] {
     sessionSendTool(context),
     spawnTool(context),
     sessionsTool(context),
+    groupTool(context),
+    membersTool(context),
     contactsTool(context),
     topicsTool(context),
     infoTool(context),

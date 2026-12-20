@@ -1695,9 +1695,7 @@ const KEEP_TOOL_NAME = "mcp__teleclaude__keep";
 const PINS_TOOL_NAME = "mcp__teleclaude__pins";
 const TOPICS_ADMIN_TOOL = "manage_topics";
 const TOPICS_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_topics";
-const GROUP_ADMIN_TOOL = "manage_group";
 const GROUP_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_group";
-const MEMBERS_ADMIN_TOOL = "manage_members";
 const MEMBERS_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_members";
 const ADMIN_NOTE =
   "Acts on real people and chats, so only on the owner's instructions or where the bot's " +
@@ -2873,128 +2871,6 @@ export const register: Register = (on, options) => {
             },
           },
           required: ["action"],
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: GROUP_ADMIN_TOOL,
-        description:
-          "Administer a group where the bot is an administrator: pin and unpin, delete messages " +
-          "(under 48 hours old, up to 100), invite links, title, description, photo, member " +
-          "permissions; read the admins, member count and recent joins and leaves (member_events); " +
-          "watch_members delivers joins and leaves to you. " +
-          ADMIN_NOTE,
-        inputSchema: {
-          type: "object",
-          properties: {
-            action: {
-              type: "string",
-              enum: [
-                "pin",
-                "unpin",
-                "unpin_all",
-                "delete_messages",
-                "invite_create",
-                "invite_edit",
-                "invite_revoke",
-                "invite_export",
-                "set_title",
-                "set_description",
-                "set_photo",
-                "delete_photo",
-                "set_permissions",
-                "admins",
-                "member_count",
-                "member_events",
-                "watch_members",
-                "unwatch_members",
-              ],
-            },
-            bot: { type: "string", description: "The bot; defaults to the latest one." },
-            chat_id: { type: "integer", description: "The group; defaults to the latest chat." },
-            message_id: { type: "integer", description: "pin / unpin: the message." },
-            message_ids: {
-              type: "array",
-              items: { type: "integer" },
-              description: "delete_messages: 1-100 message ids.",
-            },
-            silent: { type: "boolean", description: "pin without notifying members." },
-            link: { type: "string", description: "invite_edit / invite_revoke: the invite link." },
-            name: { type: "string", description: "invite link name, up to 32 characters." },
-            expires_in_hours: {
-              type: "integer",
-              description: "invite link: hours until it expires.",
-            },
-            member_limit: {
-              type: "integer",
-              description: "invite link: at most this many joins (1-99999).",
-            },
-            join_request: { type: "boolean", description: "invite link: joining needs approval." },
-            title: { type: "string", description: "set_title: 1-128 characters." },
-            description: { type: "string", description: "set_description: up to 255 characters." },
-            path: {
-              type: "string",
-              description: "set_photo: absolute path of an image (up to 10 MB).",
-            },
-            permissions: {
-              type: "object",
-              description:
-                "set_permissions: rights such as can_send_messages, can_send_photos, " +
-                "can_invite_users, can_pin_messages, can_manage_topics: true or false.",
-            },
-            limit: { type: "integer", description: "member_events: how many (default 50)." },
-          },
-          required: ["action"],
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: MEMBERS_ADMIN_TOOL,
-        description:
-          "Manage members of a group where the bot is an administrator: ban, unban, restrict, " +
-          "promote (with rights and a custom title), demote, look one up (member), and approve or " +
-          "decline join requests. " +
-          ADMIN_NOTE,
-        inputSchema: {
-          type: "object",
-          properties: {
-            action: {
-              type: "string",
-              enum: [
-                "ban",
-                "unban",
-                "restrict",
-                "promote",
-                "demote",
-                "member",
-                "approve_join",
-                "decline_join",
-              ],
-            },
-            bot: { type: "string", description: "The bot; defaults to the latest one." },
-            chat_id: { type: "integer", description: "The group; defaults to the latest chat." },
-            user_id: { type: "integer", description: "The member's Telegram user id." },
-            hours: {
-              type: "integer",
-              description: "ban / restrict: for this many hours (default: for good).",
-            },
-            revoke_messages: { type: "boolean", description: "ban: also delete their messages." },
-            permissions: {
-              type: "object",
-              description: "restrict: rights such as can_send_messages: true or false.",
-            },
-            rights: {
-              type: "object",
-              description:
-                "promote: admin rights such as can_delete_messages, can_pin_messages, " +
-                "can_manage_topics, can_invite_users, can_restrict_members: true or false.",
-            },
-            custom_title: {
-              type: "string",
-              description: "promote: a title up to 16 characters, no emoji.",
-            },
-          },
-          required: ["action", "user_id"],
         },
         isDeferred: true,
       });
@@ -4340,18 +4216,6 @@ export const register: Register = (on, options) => {
     runAdminTool($, e, topicsAction(e as unknown as Record<string, unknown>)),
   ).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: the topic action failed" },
-  );
-
-  on("tool.run", { tool: GROUP_ADMIN_TOOL_NAME }, async ($, e) =>
-    runAdminTool($, e, groupAction(e as unknown as Record<string, unknown>)),
-  ).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: the group action failed" },
-  );
-
-  on("tool.run", { tool: MEMBERS_ADMIN_TOOL_NAME }, async ($, e) =>
-    runAdminTool($, e, membersAction(e as unknown as Record<string, unknown>)),
-  ).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: the member action failed" },
   );
 
   on("tool.run", { tool: REPLY_TOOL_NAME }, async ($, e) => {
@@ -9971,6 +9835,8 @@ const SERVER_TOOLS = [
   "session_send",
   "spawn",
   "sessions",
+  "manage_group",
+  "manage_members",
   "contacts",
   "topics",
   "info",
@@ -10012,6 +9878,8 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   session_send: true,
   spawn: true,
   sessions: true,
+  manage_group: true,
+  manage_members: true,
   contacts: false,
   topics: false,
   info: false,
@@ -10073,6 +9941,14 @@ const SERVER_TOOLS_AGENTS: Record<
     deny: "teleclaude: only the main session hands held messages over",
     who: "any",
     action: "handoff",
+  },
+  manage_group: {
+    deny: "admin actions are for the main session only; escalate the request",
+    who: "delegate",
+  },
+  manage_members: {
+    deny: "admin actions are for the main session only; escalate the request",
+    who: "delegate",
   },
   contacts: { own: { widget: false, chat: false, thread: false } },
   topics: { own: { widget: true, chat: true, thread: false } },
@@ -11072,13 +10948,6 @@ function forAgentProse(message: IncomingMessage): string {
   return `${what} from ${message.who} in ${where}${ageLabel(message.age)} (${ids}):\n\n${messageBody(message.text, message.media)}\n\n${(tagged + inboxNote(message.unread, message.replyTo, message.replyToOption) + ephemeralNote(message.ephemeral, message.replyToEphemeral)).trim()}`;
 }
 
-/** Seconds since the epoch, `hours` from now (for invite links and bans). */
-function hoursFromNow(hours: unknown): number | undefined {
-  return typeof hours === "number" && Number.isSafeInteger(hours) && hours > 0
-    ? Math.floor(Date.now() / 1000) + hours * 3600
-    : undefined;
-}
-
 /** Copies the defined values only (the switchboard validates everything again). */
 function compact(values: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
@@ -11140,81 +11009,6 @@ function topicsAction(input: Record<string, unknown>): Record<string, unknown> |
                 ? input.role.trim()
                 : undefined,
           }),
-  });
-}
-
-const GROUP_KINDS: Record<string, string> = {
-  pin: "pin",
-  unpin: "unpin",
-  unpin_all: "unpin-all",
-  delete_messages: "delete-messages",
-  invite_create: "invite-create",
-  invite_edit: "invite-edit",
-  invite_revoke: "invite-revoke",
-  invite_export: "invite-export",
-  set_title: "set-title",
-  set_description: "set-description",
-  set_photo: "set-photo",
-  delete_photo: "delete-photo",
-  set_permissions: "set-permissions",
-  admins: "admins",
-  member_count: "member-count",
-  member_events: "member-events",
-  watch_members: "watch-members",
-  unwatch_members: "unwatch-members",
-};
-
-/** manage_group input as an admin action, or why it cannot be one. */
-function groupAction(input: Record<string, unknown>): Record<string, unknown> | string {
-  const kind = GROUP_KINDS[String(input.action)];
-  if (kind === undefined) {
-    return `action must be one of ${Object.keys(GROUP_KINDS).join(", ")}`;
-  }
-  return compact({
-    kind,
-    messageId: input.message_id,
-    messageIds: input.message_ids,
-    silent: input.silent,
-    link: input.link,
-    name: input.name,
-    expireDate: hoursFromNow(input.expires_in_hours),
-    memberLimit: input.member_limit,
-    joinRequest: input.join_request,
-    title: input.title,
-    description: input.description,
-    path: input.path,
-    permissions: input.permissions,
-    limit: input.limit,
-  });
-}
-
-const MEMBER_KINDS: Record<string, string> = {
-  ban: "ban",
-  unban: "unban",
-  restrict: "restrict",
-  promote: "promote",
-  demote: "promote",
-  member: "member",
-  approve_join: "join-approve",
-  decline_join: "join-decline",
-};
-
-/** manage_members input as an admin action, or why it cannot be one. */
-function membersAction(input: Record<string, unknown>): Record<string, unknown> | string {
-  const action = String(input.action);
-  const kind = MEMBER_KINDS[action];
-  if (kind === undefined) {
-    return `action must be one of ${Object.keys(MEMBER_KINDS).join(", ")}`;
-  }
-  return compact({
-    kind,
-    userId: input.user_id,
-    untilDate: hoursFromNow(input.hours),
-    revokeMessages: input.revoke_messages,
-    permissions: input.permissions,
-    // Demoting is promoting with no rights.
-    rights: action === "demote" ? {} : input.rights,
-    customTitle: input.custom_title,
   });
 }
 
