@@ -2251,6 +2251,98 @@ describe("switchboard IPC: session identities (#225)", () => {
     expect(back.settings).toEqual({ offline: "hold" });
   });
 
+  it("tells a session's runner of its model jobs, again on a relink, and cancels them for it", async () => {
+    await session("a");
+    const attached = await ctl({ type: "attach", sessionId: "a", identity: { name: "proj" } });
+    const identity = attached.identity?.id ?? "";
+    await session("b");
+    await ctl({ type: "attach", sessionId: "b", identity: { name: "other" } });
+    const link = async (sessionId: string) => {
+      const connection = await SwitchboardConnection.connect(socketPath);
+      open.push(connection);
+      const events: SessionEvent[] = [];
+      connection.onEvent((event) => events.push(event));
+      await connection.request({ type: "runner", sessionId, name: sessionId });
+      return { connection, events };
+    };
+    const hosted = await link("a");
+    const other = await link("b");
+    const cancelled: string[] = [];
+    const watch = server.watchModelJob(identity, {
+      key: "images:img-1",
+      line: "🎨 Image job img-1",
+      cancel: () => cancelled.push("img-1"),
+    });
+    await vi.waitFor(() =>
+      expect(hosted.events).toEqual([
+        {
+          type: "model-job",
+          job: "images:img-1",
+          state: "running",
+          line: "🎨 Image job img-1",
+          runningMs: expect.any(Number),
+          cancellable: true,
+        },
+      ]),
+    );
+    // Another session's runner neither hears of it nor cancels it.
+    expect(
+      (
+        await other.connection.request({
+          type: "model-job-cancel",
+          sessionId: "b",
+          job: "images:img-1",
+        })
+      ).cancelled,
+    ).toBe(false);
+    await expect(
+      ctl({ type: "model-job-cancel", sessionId: "a", job: "images:img-1" }),
+    ).rejects.toMatchObject({ code: "not-attached" });
+    expect(cancelled).toEqual([]);
+    expect(other.events).toEqual([]);
+    // While the grant prompt waits, its age stands still: the runner is told it waits, then not.
+    watch.pause();
+    await vi.waitFor(() =>
+      expect(hosted.events.at(-1)).toMatchObject({ state: "running", waiting: true }),
+    );
+    watch.resume();
+    await vi.waitFor(() => expect(hosted.events).toHaveLength(3));
+    expect(hosted.events.at(-1)).not.toHaveProperty("waiting");
+    // Its runner links again: told again of what still runs.
+    hosted.connection.close();
+    const again = await link("a");
+    await vi.waitFor(() =>
+      expect(again.events).toEqual([expect.objectContaining({ job: "images:img-1" })]),
+    );
+    expect(
+      (
+        await again.connection.request({
+          type: "model-job-cancel",
+          sessionId: "a",
+          job: "images:img-1",
+        })
+      ).cancelled,
+    ).toBe(true);
+    expect(cancelled).toEqual(["img-1"]);
+    watch.end();
+    await vi.waitFor(() =>
+      expect(again.events.at(-1)).toEqual({
+        type: "model-job",
+        job: "images:img-1",
+        state: "ended",
+      }),
+    );
+    expect(
+      (
+        await again.connection.request({
+          type: "model-job-cancel",
+          sessionId: "a",
+          job: "images:img-1",
+        })
+      ).cancelled,
+    ).toBe(false);
+  });
+
   it("gives an old plugin (no identity) the one its session attached under", async () => {
     const a = await session("a");
     const first = await ctl({ type: "attach", sessionId: "a" });

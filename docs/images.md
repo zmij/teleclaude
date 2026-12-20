@@ -104,7 +104,9 @@ job id and whom the call is for; the session goes on with its turn. The result c
 - `denied`: the owner, a stored denial or a cap said no;
 - `timed-out`: the owner didn't answer the prompt in `permission-timeout`: a soft deny, the session
   may ask again;
-- `failed` or `unavailable`: no picture was made; the reason says why and what fixes it.
+- `failed` or `unavailable`: no picture was made; the reason says why and what fixes it (`failed`
+  with "the bot's owner cancelled it" when the owner pressed Cancel under its stall notice:
+  [When a call hangs](#when-a-call-hangs)).
 
 A session of the switchboard's own OS user gets the files written into `dir` by the switchboard.
 Another OS user's session, a sandbox's or one on another host gets them as contents, the way
@@ -115,8 +117,16 @@ folders. Its input images are read the same way: a path its user may read, or up
 
 An app whose manifest says `"images": true` may call `app.images.generate(...)` in the client
 library, as the person who opened it; see [Mini Apps: images](apps.md#images). The result's files
-are kept for the app and served under its own access rules, for the `keep` the call gives (7 days
-by default), never past `max-keep` when the config sets one.
+are kept for the app and served under its own access rules, for the `keep` the call gives. A call
+that gives no `keep` gets the config's `default-keep`, and is kept indefinitely when that isn't set.
+A `keep` past the config's `max-keep` is refused (400, naming the ceiling), and so is `forever`
+when `max-keep` is a duration. (Session calls have no `keep`: their files are written into the
+session's `dir`, and are the session's to delete.)
+
+The request's body carries the input pictures (base64 in JSON), so it is bound by the bot's upload
+limit, `apps.links.upload-max-size` ([one-shot links](one-shot-links.md); 2 GiB by default): a
+larger body is refused (413) before anything else, the model never called. Base64 makes a picture
+about a third larger than its file.
 
 ## Permission
 
@@ -124,7 +134,28 @@ Every call goes through the owner's per-person grants (capability `images.genera
 someone the owner already allowed runs at once; otherwise the owner is asked in Telegram with the
 prompt shown as the person's data, and Allow once, Allow always, Deny and Deny always. A prompt
 unanswered in `permission-timeout` (default 5 minutes) is a soft deny. The grants are managed with
-`/grants` and `grants:` in the config. The model's call itself has no time limit.
+`/grants` and `grants:` in the config. The model's call itself has no time limit: only the owner's
+Cancel ends one early ([When a call hangs](#when-a-call-hangs)).
+
+## When a call hangs
+
+A call runs as long as the model takes. Stall detection is the runner's: a session's call is
+watched by that session's runner (`teleclaude run`) from the tool's return until its
+`image-result` is out, between turns too, aged as a tool call with the runner's own stall
+thresholds (`runner: stall:`, [configuration](configuration.md#sessions); `--stall-tool` and
+`--no-stall-checks` count). Time waiting for the owner's answer to its prompt
+([Permission](#permission)) doesn't count: the clock stops while the prompt waits and goes on once
+it is answered.
+
+Past the `tool` threshold the runner tells the owner in the session's topic, as its other stall
+notices do, with **✖ Cancel** and **⏳ Keep waiting**; nothing is ended unless the owner presses.
+Cancel ends the call, and the session gets `failed`, "the bot's owner cancelled it". A runner that
+links again while the call runs is told of it again. When the call ends by itself after its
+notice, the notice says so and loses its buttons.
+
+Not watched yet: a Mini App's calls, a session's without a runner (Claude Code with the plugin
+alone), and the provider's health check. Model calls are moving out of the switchboard into the
+runners' harness hosts, where the runner's stall checks will cover them.
 
 ## Metering
 

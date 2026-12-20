@@ -202,6 +202,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "runner-check": refuse("a sandbox link takes no runner topic"),
   "runner-redact": refuse("a sandbox link takes no runner topic"),
   "runner-commands": refuse("a sandbox link takes no runner topic"),
+  "model-job-cancel": refuse("a sandbox link takes no runner topic"),
   // The channel between extension parts and the spawn form's queries are runners' (#364).
   "part-call": refuse("a sandbox link carries no extension channel"),
   "part-call-answer": refuse("a sandbox link carries no extension channel"),

@@ -258,7 +258,8 @@ at all. Not built yet; proposed, for the owner to decide: (a) a session's job is
 runner as a call until its `image-result` arrives, aged as a `tool` call with the runner's own
 thresholds and reported the same way, with the choice to cancel the job (the switchboard aborts its
 signal); (b) an app's job, and the health check, need a switchboard-side watch, which has no
-thresholds or owner report of its own today, so it needs a decision on both.
+thresholds or owner report of its own today, so it needs a decision on both. Decided: (a) is built
+([Hangs](#hangs)); for (b), model calls move into runners' harness hosts instead.
 
 **Why not the proxy's routes.** CLIProxyAPI 8.1.27 forwards `/v1/images/*` for `gpt-image-2` to the
 same endpoint, its body unchanged (`executeDirectOpenAIImage`,
@@ -281,7 +282,8 @@ telegram:
         model: gpt-image-2 # optional: the provider's image model; default the adapter's
         max-count: 4 # optional (4 is an example): the most images one call may ask for; default no limit
         permission-timeout: 5m # optional: how long a prompt waits for the owner; default 5m
-        max-keep: 30d # optional (30d is an example): the longest an app may keep a result, a duration or forever; default no ceiling
+        default-keep: 7d # optional (7d is an example): how long an app's result is kept when the call gives no keep, a duration or forever; default forever
+        max-keep: 30d # optional (30d is an example): the longest an app may ask to keep a result, a duration or forever; default no ceiling
     grants: # optional: grants given in advance, beside those the owner gives from prompts
       images.generate:
         - { people: [creator] } # every creator of the bot
@@ -369,7 +371,7 @@ const result = await app.images.generate({
   inputs: [file], // optional: File or Blob objects, or { result, index } of an earlier result
   size: "1024x1024", // optional
   count: 1, // optional
-  keep: "7d", // optional: how long the switchboard keeps the files; default 7d
+  keep: "7d", // optional: how long the switchboard keeps the files; default the config's default-keep, else forever
 });
 // result: { id, images: [{ url, mime, width, height }], revisedPrompt?, expires }
 ```
@@ -386,7 +388,9 @@ const result = await app.images.generate({
 - What happens next is the app's own business (owner's decision): it shows the image, stores its
   URL in its storage, shares it with others, or lets it expire.
 - Inputs are the person's data, like every request body; an earlier result is named by its id, so
-  an edit needn't upload it again.
+  an edit needn't upload it again. The body is bound by the bot's upload limit
+  (`apps.links.upload-max-size`, `sdk.apps.uploadMaxBytes`; owner's decision), since it carries
+  pictures: a larger one is refused (413) before the method runs.
 - The prompt comes from the page, so it is what the person sent: the page runs in their browser and
   they can call the endpoint with any prompt. The owner's prompt shows it as theirs.
 
@@ -403,8 +407,11 @@ how long it is kept, through the SDK; the switchboard enforces it.
   may open the app, with its session. Who gets to see a picture is the app's business (owner's
   decision): the switchboard adds no rule of its own about the person who asked. The result id is
   random.
-- **Kept:** for the `keep` the call gave, 7 days when it gives none, and never past the config's
-  `max-keep` when there is one (owner's decision); the switchboard records each result's expiry in the bot's
+- **Kept:** for the `keep` the call gave, or the config's `default-keep` when it gives none,
+  indefinitely when that isn't set (owner's decision). A `keep` past the config's `max-keep` (or
+  `forever` under a duration) is refused with 400 naming the ceiling, not shortened (owner's
+  decision). How `default-keep` relates to `max-keep` (unset under a duration, or above it) is not
+  decided yet: the default is used as it is; the switchboard records each result's expiry in the bot's
   store and sweeps expired ones (the way uploads go after `keep-uploads`). A result can also be
   deleted early (`app.images.delete(id)`), and the session sees and deletes an app's results with
   `apps` (`action: files`).
@@ -415,6 +422,31 @@ how long it is kept, through the SDK; the switchboard enforces it.
 
 The generic part (a served, swept folder per app) is the core's,
 so later model tools write their results there too.
+
+## Hangs
+
+A model call has no timeout (owner's decision): only a person's Cancel ends one early. Stall
+detection is the runner's (owner's decision): a call that hangs is caught by the stall checks that
+already watch runner sessions (`runner: stall:`), with no threshold of its own, and reported the
+way they report: a notice offering to cancel, which never ends anything by itself. While the grant
+prompt waits for the owner, the job's stall clock stands still (owner's decision):
+`sdk.jobs.watch`'s handle has `pause` and `resume`, and the runner is told the job waits
+(`waiting`, its age then) and again when the wait ends. The SDK's `sdk.jobs.watch` takes a job's
+id, a line for the notice, the calling session and its Cancel; with no runner to watch the job, it
+does nothing.
+
+- **A session's job** (`images_generate`): the switchboard tells that session's runner (`model-job`,
+  `running` from the tool's return, `ended` when its result is out, again when the runner links
+  while it runs, with its age). The runner ages it as a tool call with its own `tool` threshold,
+  between turns too, and reports it in the session's topic with ✖ Cancel and ⏳ Keep waiting. Cancel
+  sends `model-job-cancel`; the switchboard aborts the job's signal and the job ends `failed`
+  ("the bot's owner cancelled it"): no outcome of its own, since `failed` already means no picture
+  was made and its reason says why. Codex-harness runners have the same, as their stall checks are
+  the runner's. A session without a runner is not watched.
+- **Not watched yet:** an app's job, a session's without a runner, and the provider's health check.
+  The switchboard makes no model calls of its own in the end (owner's decision): every model call
+  is to run in a harness host inside a runner, where the runner's stall checks cover it. Moving
+  image calls there is a design change of its own.
 
 ## Permission: per-user grants
 

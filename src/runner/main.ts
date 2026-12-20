@@ -1635,6 +1635,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       drafts: common.drafts,
       onMessage: (message) => void conversation?.onOwnerMessage(message),
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
+      onModelJob: (event, bot) => conversation?.onModelJob(event, bot),
       onQueueAction: (action, chatId, messageId, bot) =>
         conversation?.onQueueAction(action, chatId, messageId, bot),
       onQueuedEdit: (message) => conversation?.onQueuedEdit(message),
@@ -1718,6 +1719,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       debug,
       persist: (value) => void state.update({ conversation: conversationField(value) }),
       ...(adapter.processes !== undefined && { processes: adapter.processes() }),
+      cancelJob: (job, bot) => link.cancelJob(job, bot),
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...(readBudget !== undefined && { readBudget }),
       ...(readLimits !== undefined && { readLimits }),

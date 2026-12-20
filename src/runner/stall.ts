@@ -1,7 +1,9 @@
 /**
  * Stall checks of the runner: a turn that waits on the model's API with
  * no output for a while, a tool call with no result for a while, a subagent
- * that shows nothing, or a background command that keeps running. The
+ * that shows nothing, a background command that keeps running, or a model
+ * job of the session (an image job) that runs on in the switchboard after
+ * its tool returned, aged as a tool call, between turns too. The
  * tracker only keeps times and decides, on the harness's neutral events (a
  * call's pace and command come from the harness's adapter); the conversation
  * tells the owner and acts on their choice.
@@ -29,7 +31,19 @@ export type Stall =
       command?: string;
     }
   | { kind: "agent"; key: string; since: number; line: string }
-  | { kind: "background"; key: string; since: number; line: string; command: string };
+  | { kind: "background"; key: string; since: number; line: string; command: string }
+  | {
+      kind: "job";
+      key: string;
+      since: number;
+      line: string;
+      /** The job's key, as the switchboard named it. */
+      job: string;
+      /** The bot whose switchboard runs it (none: the runner's own). */
+      bot?: string;
+      /** The switchboard can end it (Cancel). */
+      cancellable: boolean;
+    };
 
 interface ToolCall {
   id: string;
@@ -51,12 +65,26 @@ interface Background {
   startedAt: number;
 }
 
+/** A model job of the session, running in a switchboard. */
+interface Job {
+  key: string;
+  job: string;
+  line: string;
+  startedAt: number;
+  /** While it waits on the owner (a grant prompt): its age, standing still. */
+  waitingAge?: number;
+  bot?: string;
+  cancellable: boolean;
+}
+
 export class StallTracker {
   readonly #settings: StallSettings;
   /** Calls of the running turn without a result, by id. */
   readonly #calls = new Map<string, ToolCall>();
   /** Background commands the session started, until they are found gone. */
   readonly #background = new Map<string, Background>();
+  /** The session's model jobs running in a switchboard, by their stall key. */
+  readonly #jobs = new Map<string, Job>();
   /** The latest output of the main thread. */
   #activeAt = 0;
   /** While the owner is asked something, nothing ages. */
@@ -135,18 +163,67 @@ export class StallTracker {
     }
   }
 
-  /** The turn ended: its calls are over (background commands stay). */
+  /**
+   * A model job of the session runs in a switchboard (from its tool's return), for `runningMs`
+   * already: aged as a tool call until {@link jobDone}, whether or not a turn runs.
+   */
+  jobStarted(
+    now: number,
+    job: {
+      job: string;
+      line: string;
+      runningMs: number;
+      cancellable: boolean;
+      bot?: string;
+      /** It waits on the owner: its age stands at `runningMs` until told again without. */
+      waiting?: boolean;
+    },
+  ): void {
+    const key = `job:${job.bot ?? ""}:${job.job}`;
+    const age = Math.max(0, job.runningMs);
+    // Told again (its wait began or ended, a relink): the switchboard's age is the one.
+    this.#jobs.set(key, {
+      key,
+      job: job.job,
+      line: job.line,
+      startedAt: now - age,
+      ...(job.waiting === true && { waitingAge: age }),
+      cancellable: job.cancellable,
+      ...(job.bot !== undefined && { bot: job.bot }),
+    });
+  }
+
+  /** A model job's result is out (or it was cancelled). */
+  jobDone(job: string, bot?: string): void {
+    const key = `job:${bot ?? ""}:${job}`;
+    this.#jobs.delete(key);
+    this.#waived.delete(key);
+  }
+
+  /** The jobs a switchboard told of (`bot`; none: the runner's own), before it tells again. */
+  forgetJobs(bot?: string): void {
+    for (const job of [...this.#jobs.values()]) {
+      if (job.bot === bot) {
+        this.jobDone(job.job, bot);
+      }
+    }
+  }
+
+  /** The turn ended: its calls are over (background commands and jobs stay). */
   turnEnded(): void {
     this.#calls.clear();
     this.#pausedAt = undefined;
     for (const key of this.#waived) {
-      if (!key.startsWith("bg:")) {
+      if (!key.startsWith("bg:") && !key.startsWith("job:")) {
         this.#waived.delete(key);
       }
     }
   }
 
-  /** claude exited: its calls and background commands are gone with it. */
+  /**
+   * claude exited: its calls and background commands are gone with it. Its model jobs run on
+   * in the switchboard: still watched, told of again (their notices were closed).
+   */
   reset(): void {
     this.#calls.clear();
     this.#background.clear();
@@ -192,9 +269,9 @@ export class StallTracker {
     return this.#background.size;
   }
 
-  /** Whether anything could stall: a turn runs, or background commands are watched. */
+  /** Whether anything could stall: a turn runs, or background commands or jobs are watched. */
   watching(turnRunning: boolean): boolean {
-    return turnRunning || this.#background.size > 0;
+    return turnRunning || this.#background.size > 0 || this.#jobs.size > 0;
   }
 
   /** Background commands past their threshold, to check whether they still run. */
@@ -234,6 +311,20 @@ export class StallTracker {
     if (running && this.#pausedAt === undefined) {
       for (const stall of this.#current(now)) {
         current.set(stall.key, stall);
+      }
+    }
+    // Jobs run in the switchboard, turn or none: aged as a tool call.
+    for (const job of this.#jobs.values()) {
+      if ((job.waitingAge ?? now - job.startedAt) >= this.#settings.tool) {
+        current.set(job.key, {
+          kind: "job",
+          key: job.key,
+          since: job.startedAt,
+          line: job.line,
+          job: job.job,
+          cancellable: job.cancellable,
+          ...(job.bot !== undefined && { bot: job.bot }),
+        });
       }
     }
     const started: Stall[] = [];

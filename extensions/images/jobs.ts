@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import type {
+  Caller,
   ExtensionSdk,
   ImageFailure,
+  JobWatch,
   PermissionCheck,
   PermissionVerdict,
 } from "../../src/extension-sdk/index.js";
@@ -19,7 +21,9 @@ import {
  * One image call, whoever makes it (a session's tool, an app's page): the per-user grant check,
  * the cap hook, the provider's call and the metering, in that order
  * (docs/design/model-tools.md). The call has no timeout: only the owner's prompt waits for a
- * time (`permission-timeout`); the model's call runs until it ends, or the switchboard stops.
+ * time (`permission-timeout`); the model's call runs until it ends, the owner cancels it, or the
+ * switchboard stops. A session's job is watched for hangs by its runner's stall checks
+ * (`sdk.jobs.watch`), whose notice offers Cancel; an app's job isn't watched yet.
  */
 
 /** The capability image calls need (docs/design/model-tools.md#grants-and-denials). */
@@ -50,9 +54,20 @@ export type ImageJobEnd =
       verdict?: PermissionVerdict;
     };
 
+/** Who makes a call: a session (the caller, whose runner watches the job) or an app. */
+export type JobCaller =
+  | { kind: "session"; name: string; session: Caller }
+  | { kind: "app"; name: string };
+
+/** Why a cancelled job failed, for its caller. */
+export const CANCELLED_REASON = "the bot's owner cancelled it";
+
 /** What a job needs of the running extension. */
 export interface JobContext {
-  sdk: Pick<ExtensionSdk<ImagesConfig>, "permissions" | "caps" | "metering" | "log" | "config">;
+  sdk: Pick<
+    ExtensionSdk<ImagesConfig>,
+    "permissions" | "caps" | "metering" | "log" | "config" | "jobs"
+  >;
   provider: () => ImageProvider | undefined;
 }
 
@@ -96,10 +111,18 @@ export class ImageJobs {
     id: string,
     ask: ImageAsk,
     attribution: PermissionCheck["attribution"],
-    caller: { kind: "session" | "app"; name: string },
+    caller: JobCaller,
     settle: (end: ImageJobEnd) => Promise<void>,
   ): Promise<void> {
     const abort = new AbortController();
+    // A session's job is watched for hangs by its runner from now until its result is out; Cancel
+    // ends it, nothing else. Nothing watches an app's job yet (no runner runs it).
+    const watch = this.#context.sdk.jobs.watch({
+      id,
+      line: `🎨 Image job ${id}`,
+      ...(caller.kind === "session" && { session: caller.session }),
+      cancel: { text: "✖ Cancel", run: () => void this.cancel(id) },
+    });
     let settled = false;
     let done: () => void = () => {};
     const finished = new Promise<void>((resolve) => {
@@ -118,10 +141,14 @@ export class ImageJobs {
             error: (error as Error).message,
           });
         })
-        .finally(done);
+        .finally(() => {
+          // Watched until its result is out (the session's image-result, the app's answer).
+          watch.end();
+          done();
+        });
     };
     this.#running.set(id, { abort, end, finished });
-    this.#call(id, ask, attribution, caller, abort.signal).then(end, (error: unknown) => {
+    this.#call(id, ask, attribution, caller, abort.signal, watch).then(end, (error: unknown) => {
       this.#context.sdk.log.warn("job-failed", "an image job failed", {
         job: id,
         error: (error as Error).message,
@@ -129,6 +156,21 @@ export class ImageJobs {
       end({ outcome: "failed", reason: "the image job failed; the switchboard's log has why" });
     });
     return finished;
+  }
+
+  /**
+   * Ends a job in flight (the owner pressed Cancel under its stall notice): its call is aborted
+   * and its caller told it failed. False when it is no longer running.
+   */
+  cancel(id: string): boolean {
+    const job = this.#running.get(id);
+    if (job === undefined) {
+      return false;
+    }
+    this.#context.sdk.log.info("job-cancelled", "the owner cancelled an image job", { job: id });
+    job.abort.abort(new Error(CANCELLED_REASON));
+    job.end({ outcome: "failed", reason: CANCELLED_REASON });
+    return true;
   }
 
   /** Ends every job in flight (the switchboard stops): each is told it failed. */
@@ -145,9 +187,12 @@ export class ImageJobs {
     id: string,
     ask: ImageAsk,
     attribution: PermissionCheck["attribution"],
-    caller: { kind: "session" | "app"; name: string },
+    caller: JobCaller,
     signal: AbortSignal,
+    watch: JobWatch,
   ): Promise<ImageJobEnd> {
+    // A job ended while it waited (cancelled, the switchboard stopping) goes no further.
+    const over: ImageJobEnd = { outcome: "failed", reason: CANCELLED_REASON };
     const { sdk } = this.#context;
     const config = sdk.config;
     const provider = this.#context.provider();
@@ -161,7 +206,7 @@ export class ImageJobs {
       sdk.metering.images({
         provider: config.provider,
         model,
-        caller,
+        caller: { kind: caller.kind, name: caller.name },
         ...(verdict !== undefined && { verdict }),
         ...(ask.size !== undefined && { size: ask.size }),
         outcome,
@@ -170,12 +215,19 @@ export class ImageJobs {
         ...(result?.usage !== undefined && { spent: result.usage }),
       });
     const configured = config.model ?? "";
-    const verdict = await sdk.permissions.check({
-      capability: IMAGES_CAPABILITY,
-      attribution,
-      ask: { what: "🎨 Image", details: askLines(ask), preview: ask.prompt },
-      timeoutMs: config.permissionTimeoutMs,
-    });
+    // Waiting on the owner's answer stops the stall clock (owner's decision).
+    watch.pause();
+    const verdict = await sdk.permissions
+      .check({
+        capability: IMAGES_CAPABILITY,
+        attribution,
+        ask: { what: "🎨 Image", details: askLines(ask), preview: ask.prompt },
+        timeoutMs: config.permissionTimeoutMs,
+      })
+      .finally(() => watch.resume());
+    if (signal.aborted) {
+      return over;
+    }
     if (verdict.outcome !== "allowed") {
       meter("denied", configured, verdict);
       if (verdict.reason === "stopped") {
@@ -204,6 +256,9 @@ export class ImageJobs {
         inputs: ask.inputs.length,
       },
     });
+    if (signal.aborted) {
+      return over;
+    }
     if (!cap.allowed) {
       meter("denied", configured, verdict);
       return { outcome: "denied", reason: cap.why, verdict };
@@ -216,6 +271,9 @@ export class ImageJobs {
     try {
       if (model === "") {
         model = (await provider.models())[0]?.model ?? "";
+      }
+      if (signal.aborted) {
+        return over;
       }
       const request: ImageRequest = {
         model,
@@ -254,6 +312,9 @@ export class ImageJobs {
         failures,
       };
     } catch (error) {
+      if (signal.aborted) {
+        return over;
+      }
       if (!(error instanceof ImageError)) {
         throw error;
       }
