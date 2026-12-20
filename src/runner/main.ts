@@ -25,6 +25,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "../bridge/budget.js";
 import { runCustodian } from "../custodian/run.js";
+import { mcpCommand } from "../mcp/main.js";
+import { ctlRunner } from "../mcp/session.js";
 import type { BudgetFact, BudgetSource } from "../shared/budget.js";
 import {
   installLauncher,
@@ -2029,6 +2031,18 @@ async function main(): Promise<number> {
       return setup(parsed.setup, await setupDeps());
     case "proxy":
       return proxy(parsed.action, parsed.dryRun, proxyDeps());
+    case "mcp":
+      return mcpCommand({
+        env: process.env,
+        cwd: process.cwd(),
+        version: readBuild().version,
+        // ctl is bundled next to the runner (dist/ctl.mjs).
+        ctl: (session) =>
+          ctlRunner(path.join(path.dirname(fileURLToPath(import.meta.url)), "ctl.mjs"), session),
+        input: process.stdin,
+        write: (line) => process.stdout.write(`${line}\n`),
+        err: (line) => process.stderr.write(`${line}\n`),
+      });
     case "custodian":
       return custodianCommand(parsed.action, {
         // Asks only a custodian that runs: status and stop never start one.
