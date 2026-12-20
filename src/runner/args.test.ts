@@ -224,6 +224,12 @@ describe("parseArgs mcp", () => {
       kind: "mcp",
       mcp: { action: "call", tool: "topics", session: "s", project: "/p", name: "-n" },
     });
+    expect(
+      parseArgs(["mcp", "call", "reply", "--session=s", "--by=delegate", '--latest={"bot":"b"}']),
+    ).toEqual({
+      kind: "mcp",
+      mcp: { action: "call", tool: "reply", session: "s", by: "delegate", latest: '{"bot":"b"}' },
+    });
     expect(parseArgs(["mcp", "call", "topics"])).toMatchObject({ kind: "error" });
     expect(parseArgs(["mcp", "call", "--session=s"])).toMatchObject({ kind: "error" });
     expect(parseArgs(["mcp", "list", "x"])).toMatchObject({ kind: "error" });
