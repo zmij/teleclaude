@@ -879,7 +879,7 @@ export function redact(text: string): string {
     .replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "<redacted>");
 }
 
-function shortAge(ms: number): string {
+export function shortAge(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000));
   if (seconds < 90) {
     return `${seconds}s`;

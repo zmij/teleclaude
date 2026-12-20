@@ -23,6 +23,20 @@ describe("mcpCommand", () => {
     const [reply] = out.map((line) => JSON.parse(line));
     expect(reply.id).toBe(1);
     expect(reply.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
+      "send",
+      "send_media",
+      "edit",
+      "forward",
+      "poll",
+      "session_send",
+      "spawn",
+      "sessions",
+      "manage_group",
+      "manage_members",
+      "inline",
+      "all_watch",
+      "claim",
+      "doctor",
       "contacts",
       "topics",
       "info",
@@ -41,6 +55,17 @@ describe("mcpCommand", () => {
       "react",
       "subscribe_reactions",
       "chat_action",
+      "access",
+      "bots",
+      "sticker_create",
+      "sticker_pack",
+      "upload_link",
+      "secret_link",
+      "keep",
+      "secretary",
+      "button_presses",
+      "timer",
+      "request_user",
     ]);
   });
 
@@ -103,6 +128,20 @@ describe("mcpList and mcpCall", () => {
     const reply = JSON.parse(out[0] ?? "{}");
     expect(reply.ok).toBe(true);
     expect(reply.tools.map((tool: { name: string }) => tool.name)).toEqual([
+      "send",
+      "send_media",
+      "edit",
+      "forward",
+      "poll",
+      "session_send",
+      "spawn",
+      "sessions",
+      "manage_group",
+      "manage_members",
+      "inline",
+      "all_watch",
+      "claim",
+      "doctor",
       "contacts",
       "topics",
       "info",
@@ -121,6 +160,17 @@ describe("mcpList and mcpCall", () => {
       "react",
       "subscribe_reactions",
       "chat_action",
+      "access",
+      "bots",
+      "sticker_create",
+      "sticker_pack",
+      "upload_link",
+      "secret_link",
+      "keep",
+      "secretary",
+      "button_presses",
+      "timer",
+      "request_user",
     ]);
     expect(reply.tools[0].inputSchema.type).toBe("object");
   });
@@ -146,5 +196,38 @@ describe("mcpList and mcpCall", () => {
     expect(await mcpCall({ tool: "nope", session }, deps("{}"))).toBe(1);
     expect(await mcpCall({ tool: "topics", session }, deps("[1]"))).toBe(1);
     expect(await mcpCall({ tool: "topics", session }, deps("{bad"))).toBe(1);
+  });
+
+  it("carries the session's meter on a send, and says how the send went", async () => {
+    const out: string[] = [];
+    const ctlCalls: string[][] = [];
+    let answer: Record<string, unknown> = { ok: true, bot: "b", sent: { messageIds: [5] } };
+    const deps = {
+      ctl: () => async (args: string[]) => {
+        ctlCalls.push(args);
+        return answer as { ok: boolean };
+      },
+      readInput: async () => '{"text":"hi","bot":"b","chat_id":-1}',
+      write: (line: string) => out.push(line),
+    };
+    const session = { id: "s", project: "/p" };
+    expect(await mcpCall({ tool: "send", session, meter: '{"in":1}' }, deps)).toBe(0);
+    expect(ctlCalls).toEqual([["send", "--chat=-1", '--meter={"in":1}']]);
+    expect(JSON.parse(out.at(-1) ?? "")).toEqual({
+      ok: true,
+      text: "Sent to Telegram via b (message #5).",
+      metered: { bot: "b" },
+    });
+    answer = { ok: false, error: "not-running", message: "no switchboard" };
+    await mcpCall({ tool: "send", session, meter: '{"in":1}' }, deps);
+    expect(JSON.parse(out.at(-1) ?? "")).toEqual({
+      ok: true,
+      text: "teleclaude: no switchboard",
+      isError: true,
+      metered: { bot: "b", error: "not-running" },
+    });
+    // A call that makes no message says nothing of the meter.
+    await mcpCall({ tool: "jobs", session, meter: '{"in":1}' }, deps);
+    expect(JSON.parse(out.at(-1) ?? "").metered).toBeUndefined();
   });
 });

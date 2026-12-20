@@ -2059,6 +2059,7 @@ async function main(): Promise<number> {
         return mcpCall(
           {
             tool,
+            ...(parsed.mcp.meter !== undefined && { meter: parsed.mcp.meter }),
             session: {
               id: session,
               project: project ?? process.cwd(),
