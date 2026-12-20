@@ -1780,10 +1780,8 @@ const DOWNLOAD_TOOL = "download";
 const DOWNLOAD_TOOL_NAME = "mcp__teleclaude__download";
 const SEND_MEDIA_TOOL = "send_media";
 const SEND_MEDIA_TOOL_NAME = "mcp__teleclaude__send_media";
-const CONTACTS_TOOL = "contacts";
 const LOGS_TOOL = "logs";
 const USAGE_TOOL = "usage";
-const TOPICS_TOOL = "topics";
 const SECRETARY_TOOL = "secretary";
 const KEEP_TOOL = "keep";
 const KEEP_TOOL_NAME = "mcp__teleclaude__keep";
@@ -2910,26 +2908,6 @@ export const register: Register = (on, options) => {
         isDeferred: false,
       });
       await $.tool.register({
-        name: CONTACTS_TOOL,
-        description:
-          "Read-only: the people a teleclaude bot has received messages from (or granted access), " +
-          "and the groups it has received messages in, most recently active first, with their " +
-          "Telegram ids, access and activity. Use it to find a chat_id for send, history or info. " +
-          "Built from stored messages, so it covers the retention period; no message text.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            bot: { type: "string", description: "Bot to ask; defaults to the latest one." },
-            kind: { type: "string", enum: ["users", "groups", "all"], description: "Default all." },
-            limit: {
-              type: "integer",
-              description: "At most this many of each (default 50, up to 200).",
-            },
-          },
-        },
-        isDeferred: false,
-      });
-      await $.tool.register({
         name: USAGE_TOOL,
         description:
           "Read-only: the tokens sessions spent through a teleclaude bot (on its messages, by " +
@@ -3082,26 +3060,6 @@ export const register: Register = (on, options) => {
           },
         },
         isDeferred: true,
-      });
-      await $.tool.register({
-        name: TOPICS_TOOL,
-        description:
-          "Read-only: the forum topics a teleclaude bot has seen in a group (or in its private chat " +
-          "with the owner, when the bot uses private-chat topics), with names, thread ids, open or " +
-          "closed, last activity and a t.me link. Use the thread id as thread_id for send, history " +
-          "or poll. Names come from Telegram's topic messages; a topic the bot saw only through its " +
-          "messages has no name yet.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            bot: { type: "string", description: "Bot to ask; defaults to the latest one." },
-            chat_id: {
-              type: "integer",
-              description: "The group (or private chat); defaults to the latest one.",
-            },
-          },
-        },
-        isDeferred: false,
       });
       await $.tool.register({
         name: SECRETARY_TOOL,
@@ -4982,6 +4940,7 @@ export const register: Register = (on, options) => {
         },
         isDeferred: true,
       });
+      await registerServerTools($);
       report.steps.push("tools");
     } catch (error) {
       noteProblem(report, "registering the tools", error);
@@ -6365,30 +6324,12 @@ export const register: Register = (on, options) => {
       : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending media failed" }));
 
-  on("tool.run", { tool: CONTACTS_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as { bot?: unknown; kind?: unknown; limit?: unknown };
-    const bot =
-      botOfAgent(e.agentId) ??
-      (typeof input.bot === "string" && input.bot !== ""
-        ? input.bot
-        : (lastChat?.bot ?? (await defaultBot($))));
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const args = ["contacts"];
-    if (input.kind === "users" || input.kind === "groups" || input.kind === "all") {
-      args.push(`--kind=${input.kind}`);
-    }
-    if (typeof input.limit === "number" && Number.isSafeInteger(input.limit)) {
-      args.push(`--limit=${input.limit}`);
-    }
-    const result = await ctl($, args, bot);
-    return result.ok && result.contacts
-      ? { result: formatContacts(bot, result.contacts) }
-      : { deny: failure(result) };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: listing contacts failed" },
-  );
+  // The MCP server's tools (src/mcp/tools.ts): each call goes to the server (one process each).
+  for (const name of SERVER_TOOLS) {
+    on("tool.run", { tool: `mcp__teleclaude__${name}` }, async ($, e) =>
+      serverCall($, name, e),
+    ).catch((_$, e, next) => (next.called ? next(e) : { deny: `teleclaude: ${name} failed` }));
+  }
 
   on("tool.run", { tool: ACCESS_TOOL_NAME }, async ($, e) => {
     if (e.agentId !== undefined && botOfAgent(e.agentId) !== undefined) {
@@ -7057,28 +6998,6 @@ export const register: Register = (on, options) => {
       : { deny: failure(result) };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: reading the usage failed" },
-  );
-
-  on("tool.run", { tool: TOPICS_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as { bot?: unknown; chat_id?: unknown };
-    const { bot, fallback } = await pollTarget($, e.agentId, input.bot);
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const chatId =
-      typeof input.chat_id === "number" && Number.isSafeInteger(input.chat_id)
-        ? input.chat_id
-        : fallback?.chatId;
-    const result = await ctl(
-      $,
-      ["topics", ...(chatId !== undefined ? [`--chat=${chatId}`] : [])],
-      bot,
-    );
-    return result.ok && result.topics
-      ? { result: formatTopics(bot, result.topics) }
-      : { deny: failure(result) };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: listing topics failed" },
   );
 
   on("tool.run", { tool: SECRETARY_TOOL_NAME }, async ($, e) => {
@@ -10271,25 +10190,6 @@ function formatPins(bot: string, pins: PinInfo[]): string {
   ].join("\n");
 }
 
-/** Contacts as the model reads them: one line per user or group. */
-function formatTopics(bot: string, result: { chatId: number; topics: TopicInfo[] }): string {
-  if (result.topics.length === 0) {
-    return `${botLabel(bot)} has seen no topics in chat ${result.chatId}.`;
-  }
-  const time = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 16);
-  const lines = result.topics.map(
-    (topic) =>
-      `- ${topic.name !== undefined ? `"${topic.name}"` : "(unnamed)"}, thread_id ${topic.threadId}` +
-      `${topic.closed ? ", closed" : ""}${topic.hidden ? ", hidden" : ""}` +
-      `${topic.lastActivity !== undefined ? `, last message ${time(topic.lastActivity)} UTC` : ""}` +
-      `${topic.link !== undefined ? `, ${topic.link}` : ""}`,
-  );
-  return [
-    `Topics ${botLabel(bot)} has seen in chat ${result.chatId} (names are what Telegram reported; most recently active first):`,
-    ...lines,
-  ].join("\n");
-}
-
 /** The logs tool's input as a ctl query (ctl turns spans such as 2h into times). */
 function logsQueryOf(input: Record<string, unknown>): Record<string, unknown> {
   const query: Record<string, unknown> = {};
@@ -10401,48 +10301,6 @@ function formatBots(manager: string, bots: ManagedBotsOutcome): string {
     return `- ${name}(${handle}id ${bot.id}): created ${created}, ${where}`;
   });
   return [`${manager}: ${bots.summary}:`, ...lines].join("\n");
-}
-
-function formatContacts(bot: string, contacts: Contacts): string {
-  const day = (at: number | undefined) =>
-    at === undefined ? undefined : new Date(at).toISOString().slice(0, 10);
-  const users = contacts.users.map((user) => {
-    const access = [
-      user.owner ? "owner" : "",
-      user.access.dm ? "dm" : "",
-      user.access.group ? "group" : "",
-      user.peer ? "peer bot" : "",
-    ]
-      .filter(Boolean)
-      .join("+");
-    const activity = [
-      user.privateMessages > 0
-        ? `${user.privateMessages} private (last ${day(user.privateLastAt)})`
-        : "",
-      user.groupMessages > 0
-        ? `${user.groupMessages} in groups (last ${day(user.groupLastAt)})`
-        : "",
-    ]
-      .filter(Boolean)
-      .join(", ");
-    return (
-      `- ${user.name ?? "?"}${user.username ? ` (@${user.username})` : ""}, id ${user.id}` +
-      `; access: ${access || "none"}; ${activity || "no stored messages"}`
-    );
-  });
-  const groups = contacts.groups.map(
-    (group) =>
-      `- ${group.title ?? "(untitled)"}, id ${group.id} (${group.type}); ` +
-      `${group.messages} message(s), last ${day(group.lastAt)}` +
-      (group.botStatus !== undefined ? `; the bot is ${group.botStatus}` : ""),
-  );
-  return [
-    `Contacts of ${botLabel(bot)} (from stored messages and grants; names are what Telegram reported, not verified):`,
-    ...(contacts.users.length > 0 ? ["Users:", ...users] : []),
-    ...(contacts.groups.length > 0 ? ["Groups:", ...groups] : []),
-    ...(users.length + groups.length === 0 ? ["(none)"] : []),
-    ...(contacts.truncated ? ["(Less recently active entries were left out.)"] : []),
-  ].join("\n");
 }
 
 async function defaultBot($: EngineInterface): Promise<string | undefined> {
@@ -13940,6 +13798,99 @@ function describeDelegation(bot: string): string | undefined {
 
 function isOurAgentType(type: string): boolean {
   return type.startsWith(AGENT_TYPE_PREFIX);
+}
+
+/**
+ * The tools the MCP server holds (src/mcp/tools.ts, docs/design/harness-adapters.md#the-mcp-server):
+ * registered here from its list under the names they have always had, each call passed to it.
+ * Whether each is deferred, as before.
+ */
+const SERVER_TOOLS = ["contacts", "topics"] as const;
+const SERVER_TOOLS_DEFERRED: Record<(typeof SERVER_TOOLS)[number], boolean> = {
+  contacts: false,
+  topics: false,
+};
+/** The properties of each server tool's input: what a call passes on. */
+const serverToolProperties = new Map<string, readonly string[]>();
+
+/** The runner's bundle, which holds the MCP server (`teleclaude mcp`). */
+function serverArgv(...args: string[]): string[] {
+  return ["node", `${root}/dist/teleclaude.mjs`, "mcp", ...args];
+}
+
+/** Registers the server's tools (`teleclaude mcp list`) as this session's own. */
+async function registerServerTools($: EngineInterface): Promise<void> {
+  const run = await $.process.run(serverArgv("list"), {});
+  const line = String(run.stdout).trim().split("\n").pop() ?? "";
+  const listed = JSON.parse(line) as {
+    tools?: { name: string; description: string; inputSchema: Record<string, unknown> }[];
+  };
+  for (const tool of listed.tools ?? []) {
+    const name = SERVER_TOOLS.find((known) => known === tool.name);
+    if (name === undefined) {
+      continue;
+    }
+    const properties = (tool.inputSchema.properties ?? {}) as Record<string, unknown>;
+    serverToolProperties.set(name, Object.keys(properties));
+    await $.tool.register({
+      name,
+      description: tool.description,
+      inputSchema: tool.inputSchema as { type: "object" },
+      isDeferred: SERVER_TOOLS_DEFERRED[name],
+    });
+  }
+}
+
+/**
+ * One call of a server tool: its input, with a helper agent's bot (and the chat of the message it
+ * handles), passed to `teleclaude mcp call` as this session. The server fills in the latest chat
+ * the mod keeps (keepLatestChat).
+ */
+async function serverCall(
+  $: EngineInterface,
+  name: string,
+  event: { agentId?: string },
+): Promise<{ result: string } | { deny: string }> {
+  const raw = event as unknown as Record<string, unknown>;
+  const input: Record<string, unknown> = {};
+  for (const key of serverToolProperties.get(name) ?? []) {
+    if (raw[key] !== undefined) {
+      input[key] = raw[key];
+    }
+  }
+  const agentId = event.agentId;
+  const agentBot =
+    botOfAgent(agentId) ?? (agentId === undefined ? undefined : widgetAgentBots.get(agentId));
+  if (agentBot !== undefined) {
+    // A helper answers through its own bot, in the chat of the message it handles.
+    input.bot = agentBot;
+    const last = lastMessageOf(agentId);
+    if (
+      last !== undefined &&
+      input.chat_id === undefined &&
+      serverToolProperties.get(name)?.includes("chat_id") === true
+    ) {
+      input.chat_id = last.chat.id;
+    }
+  }
+  const argv = serverArgv(
+    "call",
+    name,
+    `--session=${sessionId}`,
+    `--project=${projectDir}`,
+    ...(sessionName !== "" ? [`--name=${sessionName}`] : []),
+  );
+  let reply: { ok?: boolean; text?: string; isError?: boolean; message?: string };
+  try {
+    const run = await $.process.run(argv, { stdin: JSON.stringify(input) });
+    reply = JSON.parse(String(run.stdout).trim().split("\n").pop() ?? "{}");
+  } catch (error) {
+    return { deny: `teleclaude: ${spawnError(error)}` };
+  }
+  if (reply.ok !== true || typeof reply.text !== "string") {
+    return { deny: `teleclaude: ${reply.message ?? `${name} failed`}` };
+  }
+  return reply.isError === true ? { deny: reply.text } : { result: reply.text };
 }
 
 function botOfAgent(agentId: string | undefined): string | undefined {

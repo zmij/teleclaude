@@ -213,3 +213,21 @@ describe("run --sandbox", () => {
     });
   });
 });
+
+describe("parseArgs mcp", () => {
+  it("serves, lists, or makes one call for a session", () => {
+    expect(parseArgs(["mcp"])).toEqual({ kind: "mcp", mcp: { action: "serve" } });
+    expect(parseArgs(["mcp", "list"])).toEqual({ kind: "mcp", mcp: { action: "list" } });
+    expect(
+      parseArgs(["mcp", "call", "topics", "--session=s", "--project=/p", "--name=-n"]),
+    ).toEqual({
+      kind: "mcp",
+      mcp: { action: "call", tool: "topics", session: "s", project: "/p", name: "-n" },
+    });
+    expect(parseArgs(["mcp", "call", "topics"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["mcp", "call", "--session=s"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["mcp", "list", "x"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["mcp", "other"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["mcp", "--help"])).toMatchObject({ kind: "help" });
+  });
+});

@@ -1,6 +1,6 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { mcpCommand } from "./main.js";
+import { mcpCall, mcpCommand, mcpList } from "./main.js";
 
 describe("mcpCommand", () => {
   it("serves the session until stdin closes", async () => {
@@ -17,8 +17,11 @@ describe("mcpCommand", () => {
     });
     input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
     expect(await done).toBe(0);
-    expect(out.map((line) => JSON.parse(line))).toEqual([
-      { jsonrpc: "2.0", id: 1, result: { tools: [] } },
+    const [reply] = out.map((line) => JSON.parse(line));
+    expect(reply.id).toBe(1);
+    expect(reply.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
+      "contacts",
+      "topics",
     ]);
   });
 
@@ -35,5 +38,39 @@ describe("mcpCommand", () => {
     });
     expect(code).toBe(2);
     expect(errs[0]).toContain("no session to act for");
+  });
+});
+
+describe("mcpList and mcpCall", () => {
+  it("lists the tools' definitions", () => {
+    const out: string[] = [];
+    expect(mcpList((line) => out.push(line))).toBe(0);
+    const reply = JSON.parse(out[0] ?? "{}");
+    expect(reply.ok).toBe(true);
+    expect(reply.tools.map((tool: { name: string }) => tool.name)).toEqual(["contacts", "topics"]);
+    expect(reply.tools[0].inputSchema.type).toBe("object");
+  });
+
+  it("makes one call for a session, and refuses what isn't one", async () => {
+    const out: string[] = [];
+    const ctlCalls: string[][] = [];
+    const deps = (input: string) => ({
+      ctl: () => async (args: string[]) => {
+        ctlCalls.push(args);
+        return { ok: true, topics: { chatId: -1, topics: [] } };
+      },
+      readInput: async () => input,
+      write: (line: string) => out.push(line),
+    });
+    const session = { id: "s", project: "/p" };
+    expect(await mcpCall({ tool: "topics", session }, deps('{"bot":"b","chat_id":-1}'))).toBe(0);
+    expect(JSON.parse(out.at(-1) ?? "")).toEqual({
+      ok: true,
+      text: "@b has seen no topics in chat -1.",
+    });
+    expect(ctlCalls).toEqual([["topics", "--chat=-1"]]);
+    expect(await mcpCall({ tool: "nope", session }, deps("{}"))).toBe(1);
+    expect(await mcpCall({ tool: "topics", session }, deps("[1]"))).toBe(1);
+    expect(await mcpCall({ tool: "topics", session }, deps("{bad"))).toBe(1);
   });
 });

@@ -55,6 +55,10 @@ and report the real results.
   a launcher to `~/.local/bin` on request). See `docs/design/headless-runner.md`. It also
   installs the Codex proxy (`proxy.ts`, `teleclaude proxy`) for sessions with Codex models; see
   `docs/codex.md`.
+- `src/mcp/` — teleclaude's MCP server (`teleclaude mcp`, in the runner's bundle): the session's
+  Telegram tools, moving over from the mod in batches. In Claude Code the mod registers them under
+  their usual names and passes each call on (`teleclaude mcp call`); see
+  `docs/design/harness-adapters.md#the-mcp-server`.
 - `src/custodian/` — the custodian of an OS user's plans (credential custody), run as
   `teleclaude custodian run` from the runner's bundle and started on demand by the runner
   (`src/runner/custody.ts`); see `docs/design/credential-custody.md`.
