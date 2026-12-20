@@ -52,6 +52,7 @@ import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/ext
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
+import { runtimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import { sandboxSocketPath } from "../shared/sandboxes.js";
 import type { SettingsReport } from "../shared/settings.js";
@@ -104,6 +105,7 @@ import {
 } from "./delivery.js";
 import { DraftBudget } from "./draft-budget.js";
 import { RunnerExtensions } from "./extensions.js";
+import { gitTokensRoot } from "./git-tokens.js";
 import { githubApp } from "./github-app.js";
 import { claudeAdapter } from "./harness/claude.js";
 import { codexAdapter } from "./harness/codex.js";
@@ -1340,6 +1342,15 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
           await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
           await rename(temp, file);
         },
+        writeSecret: async (file, text) => {
+          const temp = `${file}.${process.pid}.tmp`;
+          await rm(temp, { force: true });
+          await writeFile(temp, text.reveal(), { mode: 0o600, flag: "wx" });
+          await rename(temp, file);
+        },
+        remove: async (dir) => {
+          await rm(dir, { recursive: true, force: true });
+        },
       },
       git: (args, options) =>
         new Promise((resolve) => {
@@ -1377,6 +1388,7 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
       pluginDir: path.resolve(path.dirname(script), ".."),
       credentialHelper: (name) =>
         `!${shellWord(process.execPath)} ${shellWord(script)} git-credential --bot=${shellWord(name)}`,
+      tokensRoot: gitTokensRoot(runtimeDir()),
       ...(shell !== undefined && { shell }),
       clientEnv,
       ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
@@ -2428,6 +2440,17 @@ function credentialDeps(): CredentialDeps {
     out: (text) => process.stdout.write(text),
     err: (line) => process.stderr.write(`${line}\n`),
     ask: (bot, sessionId, input) => callExtensionTool(bot, sessionId, TOKEN_TOOL, input),
+    readFile: async (file) => {
+      try {
+        return await readFile(file, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          return undefined;
+        }
+        throw error;
+      }
+    },
+    now: Date.now,
   };
 }
 

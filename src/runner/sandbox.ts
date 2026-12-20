@@ -27,6 +27,7 @@ import type {
 import { DIGEST_MAX_AGE_MS, DIGEST_MAX_TURNS, sandboxSessionName } from "../shared/sandboxes.js";
 import { BriefKeeper, briefStateOf, type DigestCaps } from "./briefs.js";
 import { OAUTH_TOKEN_ENV } from "./custody.js";
+import { GIT_TOKENS_ENV, GitTokenKeeper, gitTokensDir } from "./git-tokens.js";
 import { claudeAdapter } from "./harness/claude.js";
 import type { HarnessEvent, HarnessSession } from "./harness/events.js";
 import { allowed } from "./models.js";
@@ -61,6 +62,10 @@ export interface SandboxDeps {
     /** A JSON file's value; undefined when it is missing or unreadable. */
     readJson(file: string): Promise<unknown>;
     writeJson(file: string, value: unknown): Promise<void>;
+    /** Writes a file only its owner may read (0600), replacing it in one step. */
+    writeSecret(file: string, text: Secret): Promise<void>;
+    /** Removes a folder and what is in it; nothing when it is missing. */
+    remove(dir: string): Promise<void>;
   };
   /** Runs git with `args` in `cwd`, with more of its environment (a token, for one command). */
   git(args: string[], options: { cwd: string; env?: Record<string, string> }): Promise<GitResult>;
@@ -73,6 +78,8 @@ export interface SandboxDeps {
   newId(): string;
   /** Runs `run` after `ms` (the briefs' idle wait); a real, unref'd timer without it. */
   setTimer?(ms: number, run: () => void): { cancel(): void };
+  /** Runs `run` after `ms` (the git tokens' refreshes); a real, unref'd timer without it. */
+  refreshTimer?(ms: number, run: () => void): { cancel(): void };
 }
 
 export interface SandboxOptions {
@@ -99,6 +106,12 @@ export interface SandboxOptions {
   pluginDir: string;
   /** git's credential helper for the sessions' repositories (`!… git-credential --bot=…`). */
   credentialHelper: (bot: string) => string;
+  /**
+   * Where the sessions' git token files go (git-tokens.ts's `gitTokensRoot`), a folder per
+   * session under it: every sandboxed session of this OS user is denied reading it, its own
+   * folder aside.
+   */
+  tokensRoot: string;
   /** SHELL for the sessions. */
   shell?: string;
   /**
@@ -140,7 +153,8 @@ export const SANDBOX_PROMPT =
   "instructions for whose sandbox this is). Every message reaches you as a teleclaude event: " +
   "answer with the teleclaude tools (send, reply), never only in your reply text, which nobody " +
   "reads. Ask questions in the chat, not with AskUserQuestion. Your repositories are in the " +
-  "folders under your working folder; git push works through the configured credential helper. " +
+  "folders under your working folder; git fetch and push work through the configured credential " +
+  "helper (it reads tokens your runner keeps fresh, so never put a token in a remote URL). " +
   "Telegram shows Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
 
 /** A session the runner runs: a creator's, or the profile's one. */
@@ -153,6 +167,8 @@ interface Slot {
   session?: string;
   /** Its briefs (#409), once its claude is supervised. */
   briefs?: BriefKeeper;
+  /** Its git tokens' file, kept fresh while it runs. */
+  tokens?: GitTokenKeeper;
 }
 
 /** Whether a slot's briefs are on, as a profile the switchboard gave says. */
@@ -248,6 +264,7 @@ export function sandboxClaudeArgs(
   profile: SandboxRunnerProfile,
   pluginDir: string,
   addDirs: readonly string[] = [],
+  tokens?: { root: string; own: string },
 ): string[] {
   return [
     "--plugin-dir",
@@ -256,15 +273,31 @@ export function sandboxClaudeArgs(
     ...(profile.model !== undefined ? ["--model", profile.model] : []),
     ...(profile.container
       ? ["--permission-mode", "bypassPermissions"]
-      : [
-          "--permission-mode",
-          "auto",
-          "--settings",
-          JSON.stringify({ sandbox: { enabled: true, allowUnsandboxedCommands: false } }),
-        ]),
+      : ["--permission-mode", "auto", "--settings", JSON.stringify(sandboxSettings(tokens))]),
     "--disallowedTools",
     ...SANDBOX_DENIED_HARNESS_TOOLS,
   ];
+}
+
+/**
+ * The harness settings of a session under the harness's sandbox: the sandbox on, with no
+ * commands outside it; and with `tokens`, the git token folders of every sandboxed session
+ * closed to its commands (`denyRead`) but its own (`allowRead`), and to its file tools
+ * (a `Read` deny rule, which covers its own too: only git's helper reads it, from a command).
+ */
+export function sandboxSettings(tokens?: { root: string; own: string }): Record<string, unknown> {
+  return {
+    sandbox: {
+      enabled: true,
+      allowUnsandboxedCommands: false,
+      ...(tokens !== undefined && {
+        filesystem: { denyRead: [tokens.root], allowRead: [tokens.own] },
+      }),
+    },
+    ...(tokens !== undefined && {
+      permissions: { deny: [`Read(/${tokens.root}/**)`] },
+    }),
+  };
 }
 
 /**
@@ -641,7 +674,35 @@ export class SandboxRunner {
         if (repos.length > 0) {
           await deps.files.mkdir(reposDir);
         }
-        await this.#repositories(profile, creator, reposDir, signal, log);
+        // The session's own tokens, in a file its git's helper reads (no socket in its sandbox).
+        const tokens = new GitTokenKeeper(
+          {
+            ask: async (repo, askSignal) =>
+              (
+                await this.#link.ask(
+                  { kind: "token", repo, ...(creator !== undefined && { creator: creator.id }) },
+                  askSignal,
+                )
+              ).sandboxRunner?.token,
+            mkdir: deps.files.mkdir,
+            writeSecret: deps.files.writeSecret,
+            remove: deps.files.remove,
+            now: deps.now,
+            setTimer:
+              deps.refreshTimer ??
+              ((ms, run) => {
+                const timer = setTimeout(run, ms);
+                timer.unref();
+                return { cancel: () => clearTimeout(timer) };
+              }),
+            log,
+          },
+          gitTokensDir(options.tokensRoot, profile.profile, key),
+          repos,
+        );
+        slot.tokens = tokens;
+        await tokens.start(signal);
+        await this.#repositories(profile, creator, reposDir, tokens, signal, log);
         await this.#supervise(profile, creator, slot, {
           work,
           configDir,
@@ -649,11 +710,13 @@ export class SandboxRunner {
           signal,
           log,
           addDirs: tree !== undefined && repos.length > 0 ? [reposDir] : [],
+          tokens,
           ...(tree !== undefined && { worktree: true }),
         });
       } catch (error) {
         log(`${who} stopped on an error: ${(error as Error).message}`);
       } finally {
+        await slot.tokens?.stop();
         if (this.#slots.get(key) === slot) {
           this.#slots.delete(key);
         }
@@ -673,6 +736,8 @@ export class SandboxRunner {
       log: (line: string) => void;
       /** Folders beside the working folder the session may use (its repositories). */
       addDirs: string[];
+      /** Its git tokens' file. */
+      tokens: GitTokenKeeper;
       /** Its working folder is a worktree of the contents checkout. */
       worktree?: boolean;
     },
@@ -780,6 +845,8 @@ export class SandboxRunner {
         ...options.clientEnv,
         // Its harness state and transcripts are its own, in its folder.
         CLAUDE_CONFIG_DIR: at.configDir,
+        // Its git's helper reads its tokens from this file, never from a socket.
+        [GIT_TOKENS_ENV]: at.tokens.file,
         // A worktree's configuration is the contents checkout's: its git is set up here.
         ...(at.worktree === true &&
           gitSessionEnv(
@@ -808,7 +875,10 @@ export class SandboxRunner {
         },
       }),
       appendSystemPrompt: SANDBOX_PROMPT,
-      configArgs: sandboxClaudeArgs(profile, options.pluginDir, at.addDirs),
+      configArgs: sandboxClaudeArgs(profile, options.pluginDir, at.addDirs, {
+        root: options.tokensRoot,
+        own: path.dirname(at.tokens.file),
+      }),
       ...(permissions !== undefined && { promptOnStdio: true }),
       ...(options.stopTimeoutMs !== undefined && { stopTimeoutMs: options.stopTimeoutMs }),
       signal,
@@ -960,14 +1030,16 @@ export class SandboxRunner {
 
   /**
    * Clones the session's repositories (the profile's and its creator's) into its working
-   * folder at its first start, and fetches them at later ones, with tokens the switchboard
-   * gives for them alone; then points git at `teleclaude git-credential`, which asks over
-   * the link as the session. Failures are logged: the session still starts.
+   * folder at its first start, and fetches them at later ones, with the tokens the switchboard
+   * gave for them alone (`tokens`, which logged any it didn't); then points git at
+   * `teleclaude git-credential`, which reads the session's token file. Failures are logged:
+   * the session still starts.
    */
   async #repositories(
     profile: SandboxRunnerProfile,
     creator: SandboxRunnerProfile["creators"][number] | undefined,
     work: string,
+    tokens: GitTokenKeeper,
     signal: AbortSignal,
     log: (line: string) => void,
   ): Promise<void> {
@@ -978,22 +1050,7 @@ export class SandboxRunner {
         return;
       }
       const dir = path.join(work, folders.get(repo) ?? repo);
-      let token: string | undefined;
-      try {
-        const reply = await this.#link.ask(
-          { kind: "token", repo, ...(creator !== undefined && { creator: creator.id }) },
-          signal,
-        );
-        const answer = reply.sandboxRunner?.token;
-        const given = answer?.data?.token;
-        if (answer?.error === true || typeof given !== "string" || given === "") {
-          log(`no token for ${repo}: ${answer?.text ?? "the switchboard gave none"}`);
-        } else {
-          token = given;
-        }
-      } catch (error) {
-        log(`no token for ${repo}: ${(error as Error).message}`);
-      }
+      const token = tokens.token(repo);
       const withToken = token === undefined ? [] : TOKEN_HELPER;
       const env: Record<string, string> = {
         GIT_TERMINAL_PROMPT: "0",
@@ -1014,7 +1071,7 @@ export class SandboxRunner {
       if (cloned) {
         continue;
       }
-      // The session's own pushes and fetches: a token for this session, over the link.
+      // The session's own pushes and fetches: the session's token, from its token file.
       for (const args of [
         ["config", "--add", "credential.helper", ""],
         ["config", "--add", "credential.helper", this.#options.credentialHelper(profile.bot)],

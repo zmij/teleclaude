@@ -33,6 +33,7 @@ import { type ClaudeProcess, type SpawnRequest, supervise } from "./supervisor.j
 const ALICE = 2001;
 const BOB = 2002;
 const WORKSPACE = "/workspace";
+const TOKENS = "/run/user/1000/teleclaude/sandbox-tokens";
 
 function playground(extra: Partial<SandboxRunnerProfile> = {}): SandboxRunnerProfile {
   return {
@@ -263,6 +264,11 @@ function harness(
   const git: { args: string[]; cwd: string; env?: Record<string, string> }[] = [];
   const dirs = new Set<string>();
   const logs: string[] = [];
+  /** The token files written (their text), and the folders removed. */
+  const secrets = new Map<string, string>();
+  const removed: string[] = [];
+  /** The tokens' refreshes, waiting. */
+  const refreshes: { ms: number; run: () => void }[] = [];
   /** The briefs' idle waits, run by the test. */
   const timers: (() => void)[] = [];
   const controller = new AbortController();
@@ -292,6 +298,17 @@ function harness(
       writeJson: async (file, value) => {
         files.set(file, value);
       },
+      writeSecret: async (file, text) => {
+        secrets.set(file, text.reveal());
+      },
+      remove: async (dir) => {
+        removed.push(dir);
+        for (const file of [...secrets.keys()]) {
+          if (file.startsWith(`${dir}/`)) {
+            secrets.delete(file);
+          }
+        }
+      },
     },
     git: async (args, options) => {
       git.push({ args, cwd: options.cwd, ...(options.env !== undefined && { env: options.env }) });
@@ -310,6 +327,18 @@ function harness(
     },
     now: () => 0,
     newId: () => `id-${++ids}`,
+    refreshTimer: (ms, run) => {
+      const entry = { ms, run };
+      refreshes.push(entry);
+      return {
+        cancel: () => {
+          const at = refreshes.indexOf(entry);
+          if (at !== -1) {
+            refreshes.splice(at, 1);
+          }
+        },
+      };
+    },
     setTimer: (_ms, run) => {
       timers.push(run);
       return {
@@ -329,6 +358,7 @@ function harness(
     claude: "claude",
     pluginDir: "/opt/teleclaude",
     credentialHelper: (bot) => `!teleclaude git-credential --bot=${bot}`,
+    tokensRoot: TOKENS,
     clientEnv: {
       TELECLAUDE_SOCKET: "/run/teleclaude/playground.sock",
       TELECLAUDE_SANDBOX: "playground",
@@ -349,7 +379,21 @@ function harness(
     }
     expect(children.length).toBeGreaterThanOrEqual(count);
   };
-  return { runner, children, git, dirs, logs, files, controller, settle, started, timers };
+  return {
+    runner,
+    children,
+    git,
+    dirs,
+    logs,
+    files,
+    controller,
+    settle,
+    started,
+    timers,
+    secrets,
+    removed,
+    refreshes,
+  };
 }
 
 describe("sandboxSessionName", () => {
@@ -395,6 +439,25 @@ describe("sandboxClaudeArgs", () => {
     expect(JSON.parse(settings)).toEqual({
       sandbox: { enabled: true, allowUnsandboxedCommands: false },
     });
+  });
+
+  it("closes every session's token folder to the sandbox's commands but its own", () => {
+    const args = sandboxClaudeArgs(playground({ container: false }), "/opt/teleclaude", [], {
+      root: TOKENS,
+      own: `${TOKENS}/playground/2001`,
+    });
+    expect(JSON.parse(args[args.indexOf("--settings") + 1] as string)).toEqual({
+      sandbox: {
+        enabled: true,
+        allowUnsandboxedCommands: false,
+        filesystem: { denyRead: [TOKENS], allowRead: [`${TOKENS}/playground/2001`] },
+      },
+      permissions: { deny: [`Read(/${TOKENS}/**)`] },
+    });
+    // In a container the container is the boundary: no harness settings.
+    expect(
+      sandboxClaudeArgs(playground(), "/opt/teleclaude", [], { root: TOKENS, own: TOKENS }),
+    ).not.toContain("--settings");
   });
 });
 
@@ -631,6 +694,19 @@ describe("SandboxRunner", () => {
     expect(first.logs.some((line) => line.includes("no token for me/bob"))).toBe(true);
     // The tokens asked for are the creator's.
     expect(board.events).toContain(`token ${BOB} me/shared`);
+    // The session's token file: its own tokens, named in its environment, its folder alone
+    // readable from its sandbox.
+    const file = `${TOKENS}/playground/${BOB}/tokens.json`;
+    expect(JSON.parse(first.secrets.get(file) ?? "{}")).toEqual({
+      repos: {
+        "me/shared": { token: "ghs_me/shared" },
+        "me/bob": { error: "not installed there" },
+      },
+    });
+    const [claude] = first.children;
+    expect(claude?.request.env.TELECLAUDE_GIT_TOKENS).toBe(file);
+    expect(JSON.stringify(claude?.request.env)).not.toContain("ghs_");
+    expect(JSON.stringify(claude?.request.argv)).not.toContain("ghs_");
     // The session's git asks over the link, as the session.
     const helper = first.git.find(
       (call) => call.cwd === path.join(work, "shared") && call.args.includes("credential.helper"),
@@ -645,6 +721,9 @@ describe("SandboxRunner", () => {
     ).toBe(true);
     first.controller.abort();
     await done;
+    // Gone with the session.
+    expect(first.removed).toEqual([`${TOKENS}/playground/${BOB}`]);
+    expect(first.secrets.size).toBe(0);
 
     // The next start fetches what is there.
     board.noToken.clear();

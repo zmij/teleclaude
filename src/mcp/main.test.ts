@@ -25,6 +25,16 @@ describe("mcpCommand", () => {
     expect(reply.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
       "contacts",
       "topics",
+      "info",
+      "history",
+      "history_count",
+      "pins",
+      "jobs",
+      "usage",
+      "logs",
+      "polls",
+      "poll_results",
+      "poll_close",
     ]);
   });
 
@@ -86,7 +96,20 @@ describe("mcpList and mcpCall", () => {
     expect(mcpList((line) => out.push(line))).toBe(0);
     const reply = JSON.parse(out[0] ?? "{}");
     expect(reply.ok).toBe(true);
-    expect(reply.tools.map((tool: { name: string }) => tool.name)).toEqual(["contacts", "topics"]);
+    expect(reply.tools.map((tool: { name: string }) => tool.name)).toEqual([
+      "contacts",
+      "topics",
+      "info",
+      "history",
+      "history_count",
+      "pins",
+      "jobs",
+      "usage",
+      "logs",
+      "polls",
+      "poll_results",
+      "poll_close",
+    ]);
     expect(reply.tools[0].inputSchema.type).toBe("object");
   });
 
