@@ -398,3 +398,120 @@ describe("the fourth batch", () => {
     }
   });
 });
+
+describe("the fifth batch", () => {
+  const latest = { bot: "a", chatId: -5 };
+
+  it("access: lists who may reach the session", async () => {
+    const access = {
+      status: "done",
+      summary: "1 entry",
+      entries: [{ id: 7, name: "Ann", username: "ann", scopes: ["dm", "group"] }],
+    };
+    const { tool, calls } = setup({ access: { ok: true, access } }, latest);
+    expect((await tool("access").call({ who: "@ann", scope: "" })).text).toBe(
+      "Who may reach the session through a besides the owner (names are what Telegram reported):\n" +
+        "- Ann (@ann, id 7): dm + group",
+    );
+    expect(calls).toEqual([{ args: ["access", "--action=list", "--who=@ann"], bot: "a" }]);
+  });
+
+  it("bots: asks the manager, with the fields on stdin", async () => {
+    const bots = {
+      status: "done",
+      summary: "1 managed bot",
+      bots: [{ id: 9, username: "kid_bot", createdAt: Date.UTC(2026, 1, 3) }],
+    };
+    const { tool, calls } = setup({ "managed-bots": { ok: true, bots } }, latest);
+    expect((await tool("bots").call({ short_description: "hi", name: "" })).text).toBe(
+      "a: 1 managed bot:\n- (@kid_bot, id 9): created 2026-02-03, not configured in teleclaude",
+    );
+    expect(calls).toEqual([
+      {
+        args: ["managed-bots"],
+        bot: "a",
+        stdin: JSON.stringify({ action: "list", shortDescription: "hi" }),
+      },
+    ]);
+  });
+
+  it("sticker_create and sticker_pack: build the action and write the outcome", async () => {
+    const stickers = {
+      summary: "Made the set",
+      set: {
+        name: "s_by_a",
+        title: "S",
+        url: "https://t.me/addstickers/s_by_a",
+        count: 1,
+        stickers: [{ position: 0, emoji: "🙂" }],
+      },
+      notes: ["converted"],
+    };
+    const { tool, calls } = setup({ stickers: { ok: true, stickers } }, latest);
+    expect(await tool("sticker_create").call({ dir: "rel", path: "/p.png" })).toMatchObject({
+      isError: true,
+    });
+    await tool("sticker_create").call({ dir: "/d", message_id: 4, trim: true });
+    expect(
+      (
+        await tool("sticker_pack").call({
+          op: "create",
+          name: "s",
+          title: "S",
+          stickers: [{ path: "/p.png", emoji: "🙂" }],
+        })
+      ).text,
+    ).toBe("Made the set\ns_by_a: S https://t.me/addstickers/s_by_a (1)\n  0: 🙂\nnote: converted");
+    expect(calls.map((call) => JSON.parse(call.stdin ?? "{}"))).toEqual([
+      { kind: "create", source: { messageId: 4 }, dir: "/d", cleanup: { trim: true } },
+      {
+        kind: "pack",
+        op: "create",
+        name: "s",
+        title: "S",
+        stickers: [{ source: { path: "/p.png" }, emoji: "🙂" }],
+      },
+    ]);
+    expect(await tool("sticker_pack").call({ op: "list", reply_to: 3 })).toMatchObject({
+      isError: true,
+    });
+  });
+
+  it("upload_link and secret_link: check the label, size and span", async () => {
+    const { tool, calls } = setup(
+      { "one-shot-link": { ok: true, oneShotLink: { summary: "Sent", url: "https://x/y" } } },
+      latest,
+    );
+    expect(await tool("upload_link").call({})).toMatchObject({ isError: true });
+    expect(await tool("secret_link").call({ label: "key", max_size: "1MB" })).toMatchObject({
+      isError: true,
+    });
+    expect(await tool("upload_link").call({ label: "logs", max_size: "1 lots" })).toMatchObject({
+      isError: true,
+    });
+    expect(await tool("upload_link").call({ label: "logs", expires: "soon" })).toMatchObject({
+      isError: true,
+    });
+    expect(
+      await tool("upload_link").call({
+        label: "logs",
+        max_size: "2KiB",
+        expires: "2h",
+        user_id: 7,
+      }),
+    ).toEqual({ text: "Sent\nhttps://x/y" });
+    expect(calls).toEqual([
+      {
+        args: ["one-shot-link"],
+        bot: "a",
+        stdin: JSON.stringify({
+          kind: "upload",
+          label: "logs",
+          userId: 7,
+          maxBytes: 2048,
+          expiresMs: 7_200_000,
+        }),
+      },
+    ]);
+  });
+});

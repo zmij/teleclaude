@@ -38,6 +38,12 @@ describe("mcpCommand", () => {
       "react",
       "subscribe_reactions",
       "chat_action",
+      "access",
+      "bots",
+      "sticker_create",
+      "sticker_pack",
+      "upload_link",
+      "secret_link",
     ]);
   });
 
@@ -82,6 +88,12 @@ describe("mcpList and mcpCall", () => {
       "react",
       "subscribe_reactions",
       "chat_action",
+      "access",
+      "bots",
+      "sticker_create",
+      "sticker_pack",
+      "upload_link",
+      "secret_link",
     ]);
     expect(reply.tools[0].inputSchema.type).toBe("object");
   });
