@@ -280,6 +280,10 @@ export const BOT_COMMANDS = {
     description: "Every scheduled job: its schedule, next run and how the last one went",
     ownerOnly: true,
   },
+  secretary: {
+    description: "Secretary mode's chats: /secretary, /secretary route|reply <chat> on|off",
+    ownerOnly: true,
+  },
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 } as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 

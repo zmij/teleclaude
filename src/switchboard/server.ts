@@ -894,6 +894,8 @@ export interface SwitchboardServerOptions {
     chats(): BusinessChatSummary[];
     history(chatId: number, limit: number): SecretaryResult;
     reply(chatId: number, text: string): Promise<number>;
+    /** Changes a chat's switches at runtime (kept in the store over the config). */
+    set(chat: string, change: { route?: boolean; reply?: boolean }): SecretaryResult;
   };
   /** The bot's reactions, and which messages' reactions the session hears about. */
   reactions?: {
@@ -14377,12 +14379,27 @@ export class SwitchboardServer {
           });
           return;
         }
+        case "set":
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            secretary: secretary.set(request.chat ?? String(request.chatId), {
+              ...(request.route !== undefined && { route: request.route }),
+              ...(request.reply !== undefined && { reply: request.reply }),
+            }),
+          });
+          return;
       }
     } catch (error) {
       this.#respond(
         connection,
         id,
-        request.action === "reply" ? "send-failed" : "history-failed",
+        request.action === "reply"
+          ? "send-failed"
+          : request.action === "set"
+            ? "bad-request"
+            : "history-failed",
         error as Error,
       );
     }

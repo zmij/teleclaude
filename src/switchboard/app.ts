@@ -201,7 +201,7 @@ import {
   type TgUser,
 } from "./routing.js";
 import { RuntimeSettings } from "./runtime-settings.js";
-import { Secretary } from "./secretary.js";
+import { Secretary, secretaryCommand } from "./secretary.js";
 import {
   type AttributionOption,
   type DraftRequest,
@@ -870,10 +870,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    * once they have started, and only when one of them asked.
    */
   let observe: ((event: ObservedEvent) => void) | undefined;
+  /** The peer bots' loop guards (peers.ts); this bot's own group messages count as a bot speaking. */
+  const peerGuard = new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now);
   const recordSent = (given: Parameters<MessageStore["recordSent"]>[0]): void => {
     // A send to a group that became a supergroup went to its new id (chat-migration.ts).
     const movedTo = migrations.movedTo(given.chatId);
     const sent = movedTo === undefined ? given : { ...given, chatId: movedTo };
+    if (sent.chatId < 0 && sent.messageIds.length > 0 && sent.ephemeralTo === undefined) {
+      peerGuard.spoke(sent.chatId);
+    }
     // The session it went out for, so the store (and the knowledge parties) can name it.
     const session = sent.by === "switchboard" ? undefined : server.requesterSession;
     store.recordSent({ ...sent, ...(session !== undefined && { session }) });
@@ -3031,6 +3036,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       build: { label: buildLabel(build), uptimeMs: now() - startedAt },
       botId: identity.id,
       budgetAlertConfigured: () => budgetAlertConfigured,
+      secretary: (args) => secretaryCommand(secretary, args, liveSecretary !== undefined),
       reloadConfig: () => reloader.reload(),
       settings: {
         describe: () => deps.telegram.describeBot(),
@@ -3350,8 +3356,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     });
   };
 
-  const peerGuard = new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now);
-
   /**
    * A peer bot's message on its way to the session (addressed, or for a
    * watched tag) passes the loop guards, or is held back: stored with the
@@ -3366,7 +3370,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     if (!bound) {
       return decision;
     }
-    const { verdict, notify } = peerGuard.admit(message.chat.id);
+    const { verdict, notify } = peerGuard.admit(message.chat.id, message.from?.id);
     telemetry.peer(verdict);
     const attributes = {
       chat_id: message.chat.id,
@@ -3409,16 +3413,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     botId: identity.id,
     ownerId: bot.ownerId,
     config: () => liveSecretary,
+    // The owner's runtime changes of its chats (`/secretary`, the tool's `set`), over the config.
+    chatSettings: {
+      list: () => store.settings.secretaryChats(),
+      set: (setting) => store.settings.setSecretaryChat(setting, now()),
+      clear: (key) => store.settings.clearSecretaryChat(key),
+    },
     store: store.business,
-    // Its own guard: business chats share ids with the bot's own chats.
-    peerGuard: new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now),
     callApi: (method, params) => telegram.callApi(method, params),
-    tellOwner: async (text, kind) => {
+    tellOwner: async (text) => {
       await sendText(bot.ownerId, text, undefined, "switchboard", {
-        silent: noticeSilent(
-          kind === "connection" ? "secretary-connection" : "peer-guard",
-          bot.quietNotices,
-        ),
+        silent: noticeSilent("secretary-connection", bot.quietNotices),
       });
     },
     deliver: (event) => server.deliverSecretary(event),
@@ -7409,6 +7414,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       chats: () => secretary.chats(),
       history: (chatId, limit) => secretary.history(chatId, limit),
       reply: (chatId, text) => secretary.reply(chatId, text),
+      set: (chat, change) => secretary.setChat(chat, change),
     },
     topics: (chatId) => ({
       chatId,
@@ -7638,6 +7644,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       },
       override: () => store.settings.budgetAlertOverride(),
       clear: () => store.settings.clearBudgetAlert(),
+    },
+    secretaryChats: {
+      configured: () => liveSecretary,
+      adoptConfig: (written) => {
+        liveSecretary = written;
+      },
+      overrides: () => store.settings.secretaryChats(),
+      clear: () => store.settings.clearSecretaryChat(),
     },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
     now,

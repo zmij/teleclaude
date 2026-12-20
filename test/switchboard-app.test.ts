@@ -1527,6 +1527,7 @@ describe("switchboard with Telegram, store and sessions", () => {
           "restart_switchboard",
           "timers",
           "jobs",
+          "secretary",
         ],
       },
     ]);
@@ -1853,6 +1854,7 @@ describe("switchboard with Telegram, store and sessions", () => {
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
     expect(ownerMenu().slice(-9)).toEqual([
       "jobs",
+      "secretary",
       "reload_plugins",
       "reload_skills",
       "model",
@@ -9652,15 +9654,34 @@ lines.on("line", async (line) => {
       expect(telegram.sent.slice(before)).toEqual([]);
     });
 
-    it("stops a chain of peer messages until a person writes, telling the owner quietly once", async () => {
+    it("never holds a run of one peer's messages as a loop", async () => {
+      await restartWithPeers({ ratePerMinute: 100, maxChain: 1 });
+      store.grantPeer({ id: PEER });
+      const events = await attachedSession("a");
+      await telegram.receive(inGroup(FRIEND, "a person starts", false));
+      await request({ type: "send", sessionId: "a", text: "@peer go", chatId: GROUP });
+      for (const text of ["one", "two", "three", "four"]) {
+        await telegram.receive(fromBot(PEER, `@test_bot ${text}`));
+      }
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(4));
+    });
+
+    it("stops bots answering each other until a person writes, telling the owner quietly once", async () => {
       await restartWithPeers({ ratePerMinute: 100, maxChain: 2 });
       store.grantPeer({ id: PEER });
       const events = await attachedSession("a");
+      await telegram.receive(inGroup(FRIEND, "a person starts", false));
       const sentBefore = telegram.sent.length;
+      const answer = (text: string) =>
+        request({ type: "send", sessionId: "a", text, chatId: GROUP });
+      await answer("hi peer");
       await telegram.receive(fromBot(PEER, "@test_bot one"));
+      await answer("back to you");
       await telegram.receive(fromBot(PEER, "@test_bot two"));
+      await answer("and again");
       const third = fromBot(PEER, "@test_bot three");
       await telegram.receive(third);
+      await answer("still here");
       await telegram.receive(fromBot(PEER, "@test_bot four"));
       await vi.waitFor(() =>
         expect(
@@ -9668,7 +9689,7 @@ lines.on("line", async (line) => {
         ).toHaveLength(1),
       );
       const notice = telegram.sent.slice(sentBefore).find((sent) => sent.chatId === OWNER);
-      expect(notice?.text).toMatch(/too many messages in a row in "Team"/);
+      expect(notice?.text).toMatch(/back and forth too many times in "Team"/);
       expect(telegram.silent[telegram.sent.indexOf(notice as (typeof telegram.sent)[number])]).toBe(
         true,
       );

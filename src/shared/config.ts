@@ -642,7 +642,7 @@ export const DEFAULT_DELIVER_EDITS: DeliverEditsConfig = {
 export interface PeerLimits {
   /** At most this many peer messages delivered per chat per minute (`rate-per-minute`). */
   ratePerMinute: number;
-  /** At most this many delivered in a row in a chat with no person writing (`max-chain`). */
+  /** At most this many exchanges (bots answering each other) in a chat with no person writing (`max-chain`). */
   maxChain: number;
 }
 
@@ -1047,6 +1047,7 @@ export const RESERVED_COMMANDS = [
   "restart_switchboard",
   "timers",
   "jobs",
+  "secretary",
 ] as const;
 
 /** A command the switchboard answers itself (its `BOT_COMMANDS` has exactly these). */
@@ -3254,8 +3255,11 @@ function parseAlerts(value: unknown, where: string): AlertsConfig {
 /**
  * A bot's `secretary:`: `role` (default `secretary`), `retention`, `deletions`
  * (`record` or `notify`), `refusal` (the text for others who connect the
- * bot), and `chats`, the allowlist: each a user id, an `@username`, or
- * `{ chat, reply }`.
+ * bot), and `chats`: each a user id, an `@username`, or `{ chat, route, reply }`,
+ * two independent switches. `route` (the role gets its messages as they come)
+ * defaults to true, as a listed chat always was; `reply` (the role may answer
+ * there as the owner) to false. The owner changes them at runtime too
+ * (`/secretary`, kept in the store over these).
  */
 export function parseSecretary(value: unknown, where: string): SecretaryConfig {
   const map = expectMap(value, where);
@@ -3275,28 +3279,32 @@ export function parseSecretary(value: unknown, where: string): SecretaryConfig {
   const list = map.chats ?? [];
   if (!Array.isArray(list)) {
     throw new ConfigError(
-      `${where}.chats must be a list of user ids, @usernames or { chat, reply }`,
+      `${where}.chats must be a list of user ids, @usernames or { chat, route, reply }`,
     );
   }
   const chats: SecretaryChat[] = list.map((entry: unknown, index) => {
     const at = `${where}.chats[${index}]`;
     let chat: unknown = entry;
+    let route = true;
     let reply = false;
     if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
       const item = entry as Record<string, unknown>;
-      rejectUnknownKeys(item, ["chat", "reply"], at);
+      rejectUnknownKeys(item, ["chat", "route", "reply"], at);
       chat = item.chat;
-      const given = item.reply ?? false;
-      if (typeof given !== "boolean") {
-        throw new ConfigError(`${at}.reply must be true or false`);
+      const switches = { route: item.route ?? true, reply: item.reply ?? false };
+      for (const [key, value] of Object.entries(switches)) {
+        if (typeof value !== "boolean") {
+          throw new ConfigError(`${at}.${key} must be true or false`);
+        }
       }
-      reply = given;
+      route = switches.route as boolean;
+      reply = switches.reply as boolean;
     }
     if (typeof chat === "number" && Number.isSafeInteger(chat) && chat > 0) {
-      return { id: chat, reply };
+      return { id: chat, route, reply };
     }
     if (typeof chat === "string" && /^@[A-Za-z0-9_]{3,64}$/.test(chat)) {
-      return { username: chat.slice(1).toLowerCase(), reply };
+      return { username: chat.slice(1).toLowerCase(), route, reply };
     }
     throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
   });
