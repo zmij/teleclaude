@@ -16,10 +16,10 @@ import { SPAWN_EXTENSION, SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/
 import type { RunArgs } from "./args.js";
 import type { CustodyChoice } from "./custody.js";
 import type { RunnerExtensionSection } from "./extensions.js";
+import { TELECLAUDE_TOOLS } from "./harness/claude.js";
 import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
 import { MODEL_PATTERN, type ModelFilter } from "./models.js";
 import { type MenuChoice, menuName } from "./session-commands.js";
-import { TELECLAUDE_TOOLS } from "./supervisor.js";
 
 /** The file read when `--config` is not given, in the launch folder. */
 export const DEFAULT_RUNNER_CONFIG = ".teleclaude.yaml";

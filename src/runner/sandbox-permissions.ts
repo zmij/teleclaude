@@ -1,9 +1,9 @@
 /**
  * A sandbox session's permission prompts, put to the bot's owner
- * (docs/design/sandboxes.md, "Escalation and oversight"). Its claude runs with
- * `--permission-prompt-tool stdio`, so whatever its permission mode (auto)
- * leaves to a person comes out as a `can_use_tool` control request instead of
- * being denied at once. The sandbox runner passes each one to the switchboard
+ * (docs/design/sandboxes.md, "Escalation and oversight"). Its harness asks the
+ * runner (claude with `--permission-prompt-tool stdio`), so whatever its
+ * permission mode (auto) leaves to a person comes out as a neutral control
+ * request (`harness/events.ts`) instead of being denied at once. The sandbox runner passes each one to the switchboard
  * over its link (`sandbox-runner` `permission`), which asks the owner in the
  * session's own topic of their DM, with Allow and Deny, and shows the creator
  * that one waits. Only the owner's press decides; the runner waits on it in
@@ -16,13 +16,13 @@
 import type { Reply } from "../shared/client.js";
 import { MAX_PREVIEW_LENGTH, MAX_WAIT_MS, type PermissionState } from "../shared/permission.js";
 import type { SandboxRunnerAction } from "../shared/protocol.js";
-import { controlError, controlResponse } from "./asks.js";
+import type { ControlAnswer, ControlRequest } from "./harness/events.js";
 
 export interface SandboxPermissionDeps {
   /** Asks the switchboard over the sandbox link (SandboxLink.ask). */
   ask(action: SandboxRunnerAction, signal: AbortSignal): Promise<Reply>;
-  /** Writes a line to claude's stdin (the control response). */
-  respond(line: string): void;
+  /** Answers one of the harness's control requests. */
+  answer(id: string, answer: ControlAnswer): void;
   /** The session id the runner named for the running claude. */
   session(): string | undefined;
   log(line: string): void;
@@ -46,10 +46,11 @@ export const DENIALS = {
 } as const;
 
 /** What the owner is shown of a call: the command, the file, the URL, or the input as JSON. */
-export function permissionPreview(request: Record<string, unknown>): string {
-  const input = (
-    request.input !== null && typeof request.input === "object" ? request.input : {}
-  ) as Record<string, unknown>;
+export function permissionPreview(request: {
+  input: Record<string, unknown>;
+  blockedPath?: string;
+}): string {
+  const input = request.input;
   const str = (key: string): string | undefined =>
     typeof input[key] === "string" && (input[key] as string).trim() !== ""
       ? (input[key] as string)
@@ -67,8 +68,8 @@ export function permissionPreview(request: Record<string, unknown>): string {
         return "";
       }
     })();
-  if (typeof request.blocked_path === "string" && request.blocked_path !== "") {
-    preview += `\nOutside the allowed folders: ${request.blocked_path}`;
+  if (request.blockedPath !== undefined) {
+    preview += `\nOutside the allowed folders: ${request.blockedPath}`;
   }
   return preview.length > MAX_PREVIEW_LENGTH
     ? `${preview.slice(0, MAX_PREVIEW_LENGTH - 1)}…`
@@ -99,38 +100,32 @@ export class SandboxPermissions {
     return this.#pending.size > 0;
   }
 
-  /** A control request from claude's stdout. */
-  onControlRequest(record: Record<string, unknown>): void {
-    const requestId = record.request_id;
-    const request = record.request;
-    if (typeof requestId !== "string" || request === null || typeof request !== "object") {
-      this.#deps.log("a malformed control request from claude; ignored");
+  /** A control request from the harness. */
+  onControlRequest(request: ControlRequest): void {
+    const requestId = request.id;
+    if (request.kind === "other") {
+      this.#deps.debug(`control request ${request.what}: not handled`);
+      this.#deps.answer(requestId, {
+        kind: "unhandled",
+        message: "not handled by the teleclaude sandbox runner",
+      });
       return;
     }
-    const body = request as Record<string, unknown>;
-    if (body.subtype !== "can_use_tool") {
-      this.#deps.debug(`control request ${String(body.subtype)}: not handled`);
-      this.#deps.respond(controlError(requestId, "not handled by the teleclaude sandbox runner"));
-      return;
-    }
-    const tool = typeof body.tool_name === "string" ? body.tool_name.trim() : "";
-    if (body.tool_name === "AskUserQuestion") {
+    if (request.kind === "question") {
       this.#deny(requestId, "Ask in the chat with the teleclaude tools, not with AskUserQuestion.");
       return;
     }
+    const tool = request.tool.trim();
     const session = this.#deps.session();
     if (tool === "" || session === undefined) {
       this.#deny(requestId, DENIALS.failed);
       return;
     }
-    const input = (
-      body.input !== null && typeof body.input === "object" ? body.input : {}
-    ) as Record<string, unknown>;
     const controller = new AbortController();
     const pending: Pending = { session, controller };
     this.#pending.set(requestId, pending);
     this.#deps.log(`a permission request for the owner (${tool})`);
-    void this.#relay(requestId, pending, tool.slice(0, 200), permissionPreview(body), input);
+    void this.#relay(requestId, pending, tool.slice(0, 200), permissionPreview(request));
   }
 
   /** claude no longer needs an answer (the turn was interrupted). */
@@ -155,13 +150,7 @@ export class SandboxPermissions {
     this.#close(pending, reason);
   }
 
-  async #relay(
-    requestId: string,
-    pending: Pending,
-    tool: string,
-    preview: string,
-    input: Record<string, unknown>,
-  ): Promise<void> {
+  async #relay(requestId: string, pending: Pending, tool: string, preview: string): Promise<void> {
     const signal = AbortSignal.any([this.#deps.signal, pending.controller.signal]);
     const ask = (action: Extract<SandboxRunnerAction, { kind: "permission" }>["action"]) =>
       this.#deps.ask({ kind: "permission", session: pending.session, action }, signal);
@@ -210,7 +199,7 @@ export class SandboxPermissions {
     this.#pending.delete(requestId);
     if (state === "allowed") {
       this.#deps.log("the owner allowed it");
-      this.#deps.respond(controlResponse(requestId, { behavior: "allow", updatedInput: input }));
+      this.#deps.answer(requestId, { kind: "allow" });
       return;
     }
     if (state === "pending") {
@@ -225,7 +214,7 @@ export class SandboxPermissions {
   }
 
   #deny(requestId: string, message: string): void {
-    this.#deps.respond(controlResponse(requestId, { behavior: "deny", message }));
+    this.#deps.answer(requestId, { kind: "deny", message });
   }
 
   /** Closes the switchboard's request, when there is one; its outcome is then the switchboard's. */

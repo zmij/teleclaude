@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { Secret } from "../shared/config.js";
+import { claudeAdapter, userLine as userMessage } from "./harness/claude.js";
+import type { HarnessSession } from "./harness/events.js";
 import {
   type ClaudeProcess,
-  claudeArgs,
   FIRST_BACKOFF_MS,
   HEALTHY_RUN_MS,
   KILL_GRACE_MS,
   MAX_BACKOFF_MS,
   MAX_FAILED_RESUMES,
   nextBackoff,
-  parseOutputLine,
   Relaunch,
   type RunnerState,
   rolesEnv,
@@ -17,7 +17,6 @@ import {
   StopSwitch,
   type SupervisorDeps,
   supervise,
-  userMessage,
 } from "./supervisor.js";
 
 /** A fake claude: lines are pushed by the test, and it exits when told to. */
@@ -85,6 +84,7 @@ function harness(initial: RunnerState = {}) {
   const debugs: string[] = [];
   let spawned: (() => void) | undefined;
   const deps: SupervisorDeps = {
+    adapter: claudeAdapter,
     spawn: (request) => {
       const child = new FakeClaude(request);
       children.push(child);
@@ -148,87 +148,7 @@ function harness(initial: RunnerState = {}) {
   };
 }
 
-const base = { claude: "/bin/claude", cwd: "/proj" };
-
-describe("claudeArgs", () => {
-  it("runs claude headless with JSON in and out, the teleclaude tools allowed", () => {
-    const controller = new AbortController();
-    expect(
-      claudeArgs(
-        {
-          ...base,
-          extraArgs: ["--permission-mode", "auto", "--model", "x"],
-          partialMessages: true,
-          promptOnStdio: true,
-          signal: controller.signal,
-        },
-        "abc",
-      ),
-    ).toEqual([
-      "/bin/claude",
-      "-p",
-      "--input-format",
-      "stream-json",
-      "--output-format",
-      "stream-json",
-      "--allowedTools",
-      "mcp__teleclaude__*",
-      "--verbose",
-      "--replay-user-messages",
-      "--include-partial-messages",
-      "--permission-prompt-tool",
-      "stdio",
-      "--resume",
-      "abc",
-      "--permission-mode",
-      "auto",
-      "--model",
-      "x",
-    ]);
-  });
-
-  it("puts the runner config's arguments ahead of a flag of its own, before the ones after --", () => {
-    const controller = new AbortController();
-    const args = claudeArgs(
-      {
-        ...base,
-        configArgs: ["--disallowedTools", "Bash", "WebFetch", "--model", "opus"],
-        extraArgs: ["--effort", "low"],
-        signal: controller.signal,
-      },
-      undefined,
-    );
-    const at = args.indexOf("--disallowedTools");
-    expect(args.slice(at, at + 6)).toEqual([
-      "--disallowedTools",
-      "Bash",
-      "WebFetch",
-      "--model",
-      "opus",
-      "--verbose",
-    ]);
-    expect(args.slice(-2)).toEqual(["--effort", "low"]);
-  });
-});
-
-describe("parseOutputLine", () => {
-  it("reads the type, subtype and session id, and keeps the record for the conversion", () => {
-    const init = { type: "system", subtype: "init", session_id: "s1", cwd: "/x" };
-    expect(parseOutputLine(JSON.stringify(init))).toEqual({
-      type: "system",
-      subtype: "init",
-      sessionId: "s1",
-      record: init,
-    });
-    const assistant = { type: "assistant", message: { content: "hi" } };
-    expect(parseOutputLine(JSON.stringify(assistant))).toEqual({
-      type: "assistant",
-      record: assistant,
-    });
-    expect(parseOutputLine("not json")).toEqual({ type: "unparsed" });
-    expect(parseOutputLine("  ")).toBeUndefined();
-  });
-});
+const base = { executable: "/bin/claude", cwd: "/proj" };
 
 describe("rolesEnv", () => {
   it("writes each bot's roles, leaving out bots without any", () => {
@@ -429,13 +349,13 @@ describe("supervise", () => {
   it("hands each process's stdin and output to the conversion hooks", async () => {
     const h = harness();
     const seen: string[] = [];
-    const writers: ((line: string) => void)[] = [];
+    const writers: HarnessSession[] = [];
     h.deps.hooks = {
-      started: (write, info) => {
-        writers.push(write);
+      started: (session, info) => {
+        writers.push(session);
         seen.push(`started connecting=${info.connecting}`);
       },
-      output: (record) => seen.push(`output ${String(record.type)}`),
+      output: (event) => seen.push(`output ${event.type}`),
       session: (id) => seen.push(`session ${id}`),
       exited: () => seen.push("exited"),
       stopping: () => seen.push("stopping"),
@@ -449,8 +369,8 @@ describe("supervise", () => {
     expect(child.request.argv).toEqual(
       expect.arrayContaining(["--append-system-prompt", "be brief"]),
     );
-    writers[0]?.("hello");
-    expect(child.written.at(-1)).toBe("hello");
+    writers[0]?.send("hello");
+    expect(child.written.at(-1)).toBe(userMessage("hello"));
     child.emit({ type: "system", subtype: "init", session_id: "s1" });
     child.emit({ type: "result", subtype: "success" });
     await h.settle();
@@ -460,8 +380,9 @@ describe("supervise", () => {
     expect(seen).toEqual([
       "started connecting=true",
       "session s1",
-      "output system",
-      "output result",
+      "output session",
+      "output init",
+      "output turn-end",
       // Before claude's stdin closes: nothing more may go in.
       "stopping",
       "exited",

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { attachClaude, feed } from "../../test/fixtures/claude-session.js";
 import type { ProviderModels } from "../shared/spawn.js";
 import type { AskButton } from "./asks.js";
-import { Conversation, type OwnerMessage, type TelegramOut, userLine } from "./conversion.js";
+import { Conversation, type OwnerMessage, type TelegramOut } from "./conversion.js";
+import { userLine } from "./harness/claude.js";
 import {
   initModelOf,
   MAX_BUTTONS,
@@ -196,9 +198,9 @@ function controlled(start: { model?: string; provider?: string } = {}) {
   );
   /** claude (again): its connect turn, with the init that reports `model`. */
   const up = (model?: string) => {
-    conversation.attach((line) => stdin.push(line), { connecting: true });
-    conversation.onOutput(init(model));
-    conversation.onOutput(result());
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: true });
+    feed(conversation, init(model));
+    feed(conversation, result());
   };
   const flush = async () => {
     for (let i = 0; i < 3; i++) {
@@ -259,11 +261,11 @@ describe("Conversation: the owner's session control", () => {
     await flush();
     expect(texts().at(-1)).toBe("🔀 Switching to haiku (Anthropic) at the end of the turn.");
     expect(stdin.at(-1)).toBe(userLine("work"));
-    conversation.onOutput(result());
+    feed(conversation, result());
     const request = JSON.parse(stdin.at(-1) ?? "{}");
     expect(request.request).toEqual({ subtype: "set_model", model: "haiku" });
     // What waits goes in once claude answered.
-    conversation.onOutput({
+    feed(conversation, {
       type: "control_response",
       response: {
         subtype: "success",
@@ -275,7 +277,7 @@ describe("Conversation: the owner's session control", () => {
     expect(texts()).toContain("🔀 On haiku now.");
     expect(done).toEqual(["keep haiku anthropic"]);
     expect(stdin.at(-1)).toBe(userLine("next"));
-    conversation.onOutput(init("haiku"));
+    feed(conversation, init("haiku"));
     expect(conversation.reportedModel).toBe("haiku");
   });
 
@@ -285,7 +287,7 @@ describe("Conversation: the owner's session control", () => {
     await conversation.onOwnerMessage(command("model", "sonnet"));
     await flush();
     const request = JSON.parse(stdin.at(-1) ?? "{}");
-    conversation.onOutput({
+    feed(conversation, {
       type: "control_response",
       response: { subtype: "error", request_id: request.request_id, error: "not found" },
     });
@@ -358,7 +360,7 @@ describe("Conversation: the owner's session control", () => {
     await flush();
     expect(texts().at(-1)).toBe("↻ Restarting the session at the end of the turn.");
     expect(done).toEqual([]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(done).toEqual(["relaunch"]);
     conversation.detach();
     up();
@@ -425,7 +427,7 @@ describe("Conversation: the owner's session control", () => {
     expect(conversation.stopping).toBe(true);
     await flush();
     expect(texts().at(-1)).toBe("⏹ Stopping the session at the end of the turn.");
-    conversation.onOutput(result());
+    feed(conversation, result());
     await flush();
     expect(done).toEqual(["stop"]);
     expect(conversation.stopped).toBe(true);
@@ -467,7 +469,7 @@ describe("Conversation: the owner's session control", () => {
       { out, now: () => 0, setTimer: () => ({ cancel: () => {} }), log: () => {}, debug: () => {} },
       { progress: "none" },
     );
-    conversation.attach((line) => stdin.push(line), { connecting: false });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: false });
     await conversation.onOwnerMessage(command("clear"));
     expect(stdin).toEqual([userLine("/clear")]);
   });
