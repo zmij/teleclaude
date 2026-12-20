@@ -1717,12 +1717,6 @@ const TOPIC_WATCH_TOOL = "topic_watch";
 const TOPIC_WATCH_TOOL_NAME = "mcp__teleclaude__topic_watch";
 const ACCESS_TOOL_NAME = "mcp__teleclaude__access";
 const INLINE_TOOL_NAME = "mcp__teleclaude__inline";
-/** What an unreadable watched group means, and the owner's fix (only theirs). */
-const ALL_WATCH_UNREADABLE_NOTE =
-  "The bot can't read the messages of a group marked so: there it sees only an @all that " +
-  "addresses it (one that replies to its message). For every @all to fan out, the owner makes " +
-  "the bot an administrator in the group, or turns its privacy mode off in @BotFather " +
-  "(/setprivacy, Disable).";
 
 /** A group of the group watch (`ctl all-watch`, status). */
 interface AllWatchGroupView {
@@ -1739,14 +1733,6 @@ interface AllWatchView {
   off: AllWatchGroupView[];
 }
 
-/** A group of the group watch, one line: its title, id, where it comes from, whether it's read. */
-function allWatchGroupText(entry: AllWatchGroupView): string {
-  return (
-    `${entry.title === undefined ? "" : `${entry.title} `}(${entry.chatId}, ` +
-    `${entry.source === "config" ? "config" : "all_watch"}` +
-    `${entry.unreadable === true ? ", the bot can't read its messages" : ""})`
-  );
-}
 const ALL_WATCH_TOOL_NAME = "mcp__teleclaude__all_watch";
 const CLAIM_TOOL_NAME = "mcp__teleclaude__claim";
 const BOTS_TOOL_NAME = "mcp__teleclaude__bots";
@@ -2730,22 +2716,6 @@ export const register: Register = (on, options) => {
         },
         isDeferred: true,
       });
-      await $.tool.register({
-        name: "status",
-        description:
-          "Read-only: a teleclaude bot's status (the same as /teleclaude status): whether its " +
-          "switchboard runs and polls, which session is attached, and transcription.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            bot: {
-              type: "string",
-              description: "The bot; defaults to the project's bot (see /teleclaude bots).",
-            },
-          },
-        },
-        isDeferred: false,
-      });
       await registerServerTools($);
       report.steps.push("tools");
     } catch (error) {
@@ -3324,7 +3294,8 @@ export const register: Register = (on, options) => {
       name === "app_answer" ||
       name === "app_push" ||
       name === "reply" ||
-      name === "escalate"
+      name === "escalate" ||
+      name === "status"
     ) {
       continue;
     }
@@ -7197,42 +7168,6 @@ interface AttachedSessionView {
   roleFit?: string[];
 }
 
-/** One line per attached session: the front desk first, this session marked. */
-function describeSessions(sessions: AttachedSessionView[], now: number): string[] {
-  return sessions.map((session) => {
-    const where = [
-      session.project,
-      session.user !== undefined && session.host !== undefined
-        ? `${session.user}@${session.host}`
-        : (session.host ?? session.user),
-    ]
-      .filter((part): part is string => part !== undefined && part !== "")
-      .join(", ");
-    const marks = [
-      session.frontDesk ? "front desk" : "",
-      session.self === true ? "this session" : "",
-      session.hosted === true ? "headless" : "",
-      session.otherUser === "trusted"
-        ? "trusted user"
-        : session.otherUser === "limited"
-          ? "other user"
-          : "",
-      session.viaSsh === true ? "via ssh" : "",
-      session.available === false ? "out of usage" : "",
-    ].filter(Boolean);
-    const roles = session.roles ?? [];
-    return (
-      `  • ${session.name}${where === "" ? "" : ` (${where})`}` +
-      `, attached ${shortAge(now - session.attachedAt)} ago` +
-      `, roles: ${roles.length === 0 ? "generic" : roles.join(", ")}` +
-      (marks.length > 0 ? ` [${marks.join(", ")}]` : "") +
-      (session.identity === undefined ? "" : ` — ${session.identity}`) +
-      (session.factsText === undefined ? "" : `\n    ${session.factsText}`) +
-      (session.roleFit ?? []).map((issue) => `\n    ⚠ ${issue}`).join("")
-    );
-  });
-}
-
 /** A sandbox session the bot's config expects, as the switchboard reports it (docs/sandboxes.md). */
 interface SandboxHealthView {
   profile: string;
@@ -7250,51 +7185,40 @@ interface SandboxHealthView {
   missing?: "runner" | "session";
 }
 
-/** The sandbox sessions, one line each: the missing ones say so first. */
-function describeSandboxHealth(entries: SandboxHealthView[], now: number): string[] {
-  const missing = entries.filter((entry) => entry.missing !== undefined).length;
-  const ago = (at: number | undefined): string =>
-    at === undefined ? "never" : `${shortAge(now - at)} ago`;
-  return [
-    `Sandbox sessions (${entries.length}${missing > 0 ? `, ${missing} missing` : ", all live"}):`,
-    ...entries.map((entry) => {
-      const state =
-        entry.missing === "runner"
-          ? "MISSING: no runner has claimed it"
-          : entry.missing === "session"
-            ? "MISSING: its runner has no live session for it"
-            : "attached";
-      const facts = [
-        `profile ${entry.profile}`,
-        entry.creator === undefined
-          ? "for everyone it serves"
-          : `creator ${entry.creator.name} (${entry.creator.id}), ${entry.connected === false ? "not connected yet: its terminal is your DM" : "connected"}`,
-        entry.model === undefined ? "" : `model ${entry.model}`,
-        entry.refusedModel === undefined ? "" : `stopped for model ${entry.refusedModel}`,
-        `last in ${ago(entry.lastInAt)}, out ${ago(entry.lastOutAt)}, turn ${ago(entry.lastTurnAt)}`,
-        entry.restarts === undefined ? "" : `restarted ${entry.restarts} time(s)`,
-      ].filter(Boolean);
-      return `  • ${entry.session}: ${state}; ${facts.join("; ")}`;
-    }),
-  ];
-}
-
-/** " as <name>" for the status, when the attached session has an identity. */
-function identityNote(identity: { id: string; name: string } | undefined): string {
-  return identity === undefined ? "" : ` as ${identity.name}`;
-}
-
 /** A bot's status: its switchboard, polling, the attached session, transcription. */
 async function statusOf($: EngineInterface, bot: string): Promise<string> {
-  const result = await ctl($, ["status"], bot);
-  if (!result.ok) {
-    return failure(result);
+  // The server says what the switchboard reports; this plugin adds what only it knows.
+  const [server, own] = await Promise.all([
+    serverCall($, "status", { bot } as { agentId?: string }),
+    ctl($, ["status"], bot),
+  ]);
+  if ("deny" in server) {
+    return server.deny;
   }
-  if (!result.running) {
-    return describeStatus(result, undefined, undefined);
+  const status = own.ok && own.running ? own.status : undefined;
+  const notes: string[] = [];
+  if (status !== undefined) {
+    const resumedAt = bots.get(bot)?.resumedAt;
+    if (status.attached && resumedAt !== undefined) {
+      notes.push(
+        `This session reconnected by itself ${shortAge(Date.now() - resumedAt)} ago, after it restarted.`,
+      );
+    }
+    if (status.permissionRelay === true && !permissionRelayOption) {
+      notes.push(
+        "This session's plugin has the permission relay off (turn on teleclaude's permissionRelay option in /config).",
+      );
+    } else if (status.permissionRelay !== true && permissionRelayOption) {
+      notes.push(
+        "Permission relay: on in the plugin, off for this bot (permission-relay in its config).",
+      );
+    }
+    const older = olderBuildHint(status.version, await pluginVersion($));
+    if (older !== undefined) {
+      notes.push(older);
+    }
   }
-  const health = await ctl($, ["health"], bot);
-  return describeStatus(result, health.health, await pluginVersion($));
+  return [server.result, ...notes].join("\n");
 }
 
 /** This plugin's version, from its manifest (compared with the switchboard's build). */
@@ -7974,182 +7898,6 @@ function describeTranscription(result: CtlResult): string {
       return `Transcription for ${result.bot} ${where}: ${details}.`;
     }
   }
-}
-
-function describeStatus(
-  result: CtlResult,
-  health: CtlResult["health"],
-  pluginBuild: string | undefined,
-): string {
-  const ignored =
-    result.configWarnings !== undefined && result.configWarnings.length > 0
-      ? `\nConfig: ${result.configWarnings.join("; ")}.`
-      : "";
-  if (!result.running) {
-    return `Telegram bot ${result.bot}: switchboard not running.${ignored}`;
-  }
-  const status = result.status;
-  const now = Date.now();
-  const build =
-    status?.version === undefined
-      ? ""
-      : ` teleclaude ${status.version}${status.source !== undefined ? ` (${status.source})` : ""}` +
-        (status.startedAt !== undefined ? `, up ${shortAge(now - status.startedAt)}` : "") +
-        ".";
-  const lines = [
-    `Telegram bot ${result.bot}: switchboard running, polling ${status?.polling ? "on" : "stopped"}.${build}`,
-  ];
-  if (status?.environment === "test") {
-    lines.push("This bot is on Telegram's test server.");
-  }
-  if (status?.scope !== undefined) {
-    lines.push(
-      `The switchboard runs in its own systemd scope (${status.scope}), so restarting a session or its service doesn't stop it.`,
-    );
-  }
-  if (status?.sharedAs !== undefined && status.sharedVia !== undefined) {
-    lines.push(
-      `The switchboard runs on another host, reached over ssh; it takes this session for ${status.sharedAs}@${status.sharedVia.host}` +
-        (status.sharedTrusted === true
-          ? ", with the owner's rights (files travel as contents)."
-          : ": only the switchboard's owner restarts it, and files travel as contents."),
-    );
-  } else if (status?.sharedAs !== undefined) {
-    lines.push(
-      status.sharedTrusted === true
-        ? `This is another OS user's switchboard, shared with this session as ${status.sharedAs}, a trusted user: it has the owner's rights (it opens only files this user can read).`
-        : `This is another OS user's switchboard, shared with this session as ${status.sharedAs}: only its owner restarts it.`,
-    );
-  } else if (status?.sharedSocketError !== undefined) {
-    lines.push(
-      `Shared socket not open: ${status.sharedSocketError}. Sessions of other OS users can't connect; the switchboard tries again every minute (see docs/multi-user-and-hosts.md).`,
-    );
-  } else if (status?.sharedSocket !== undefined) {
-    lines.push(
-      `Shared with sessions of other OS users on ${status.sharedSocket}${
-        status.sharedTrustedUsers !== undefined && status.sharedTrustedUsers.length > 0
-          ? `; trusted (the owner's rights): ${
-              status.sharedTrustedUsers.includes("*")
-                ? "everyone the share lets in"
-                : status.sharedTrustedUsers.join(", ")
-            }`
-          : ""
-      } (see docs/multi-user-and-hosts.md).`,
-    );
-  }
-  if (status?.unknownTargets !== undefined && status.unknownTargets.length > 0) {
-    lines.push(
-      `⚠ Routes name session(s) no session goes by: ${status.unknownTargets.join(", ")}. What they route goes where it would without session: (rename a session, or fix the route).`,
-    );
-  }
-  for (const clash of status?.commandClashes ?? []) {
-    lines.push(
-      `Command /${clash.command} is in several sessions' projects: ${clash.winner.name}'s answers (the front desk's, else the session attached first); ${clash.shadowed.map((s) => `${s.name}'s`).join(", ")} ${clash.shadowed.length === 1 ? "is" : "are"} shadowed.`,
-    );
-  }
-  if (status?.setupMode === true) {
-    lines.push(
-      "Setup mode: no owner-id is configured, so the bot only tells people their id. Message it " +
-        "privately to learn yours, set it as owner-id, then restart the switchboard.",
-    );
-  }
-  const older = olderBuildHint(status?.version, pluginBuild);
-  if (older !== undefined) {
-    lines.push(older);
-  }
-  if (health !== undefined && health.status !== "ok") {
-    lines.push(`Health: ${health.status}.`);
-    for (const check of health.checks.filter((c) => c.status !== "ok")) {
-      lines.push(`  ${check.status === "down" ? "✗" : "!"} ${check.name}: ${check.detail}`);
-    }
-  }
-  const activity: string[] = [];
-  if (status?.lastUpdateAt !== undefined) {
-    activity.push(`last update ${shortAge(now - status.lastUpdateAt)} ago`);
-  }
-  if (status?.lastError !== undefined) {
-    activity.push(
-      `last error ${shortAge(now - status.lastError.at)} ago (${status.lastError.where}: ${status.lastError.message})`,
-    );
-  }
-  const queues = [
-    status?.transcriptionQueue ? `${status.transcriptionQueue} voice note(s) queued` : "",
-    status?.openPolls ? `${status.openPolls} open poll(s)` : "",
-    status?.pendingConfirmations
-      ? `${status.pendingConfirmations} confirmation(s) waiting for the owner`
-      : "",
-  ].filter(Boolean);
-  if (activity.length > 0) {
-    lines.push(`Telegram: ${activity.join("; ")}.`);
-  }
-  if (queues.length > 0) {
-    lines.push(`Waiting: ${queues.join(", ")}.`);
-  }
-  if (status?.attached) {
-    const resumedAt = result.bot === undefined ? undefined : bots.get(result.bot)?.resumedAt;
-    lines.push(
-      resumedAt === undefined
-        ? `This session is connected${identityNote(status.attachedIdentity)}.`
-        : `This session is connected${identityNote(status.attachedIdentity)} (reconnected by itself ${shortAge(now - resumedAt)} ago, after it restarted).`,
-    );
-  } else {
-    lines.push(
-      status?.attachedLabel
-        ? `Connected session: ${status.attachedLabel}.`
-        : "No session is connected.",
-    );
-    lines.push(`Run /teleclaude connect ${result.bot} to connect this session.`);
-  }
-  if (status?.factLines !== undefined && status.factLines.length > 0) {
-    lines.push("This session's facts:", ...status.factLines.map((line) => `  ${line}`));
-  }
-  if (status?.attachedSessions !== undefined && status.attachedSessions.length > 1) {
-    lines.push(`Attached sessions (${status.attachedSessions.length}):`);
-    lines.push(...describeSessions(status.attachedSessions, now));
-  }
-  if (status?.sandboxHealth !== undefined && status.sandboxHealth.length > 0) {
-    lines.push(...describeSandboxHealth(status.sandboxHealth, now));
-  }
-  if (status?.tags !== undefined && status.tags.watches.length > 0) {
-    lines.push(
-      `Watched tags${status.tags.changed ? " (changed by the connected session)" : ""}: ${status.tags.watches.join("; ")}.`,
-    );
-  }
-  if (status?.watches !== undefined && status.watches.length > 0) {
-    lines.push(`Watches: ${status.watches.join("; ")}.`);
-  }
-  if (status?.topicWatches !== undefined && status.topicWatches.length > 0) {
-    lines.push(`Watched topics: ${status.topicWatches.join("; ")}.`);
-  }
-  const allWatch = status?.allWatch;
-  if (allWatch !== undefined && allWatch.watched.length + allWatch.off.length > 0) {
-    const groups = [
-      ...allWatch.watched.map((entry) => `${allWatchGroupText(entry)}: on`),
-      ...allWatch.off.map((entry) => `${allWatchGroupText(entry)}: off`),
-    ];
-    lines.push(`Group watch (your @all): ${groups.join("; ")}.`);
-    if (allWatch.watched.some((entry) => entry.unreadable === true)) {
-      lines.push(ALL_WATCH_UNREADABLE_NOTE);
-    }
-  }
-  if (status?.extensions !== undefined && status.extensions.length > 0) {
-    lines.push(`Extensions:\n${status.extensions.map((line) => `  ${line}`).join("\n")}`);
-  }
-  if (status?.transcription !== undefined && status.transcription !== "not-configured") {
-    lines.push(`Voice transcription: ${status.transcription}.`);
-  }
-  if (status?.permissionRelay === true) {
-    lines.push(
-      permissionRelayOption
-        ? "Permission relay: on; permission prompts of the connected session also go to the owner in Telegram."
-        : "Permission relay: on for this bot, but this session's plugin has it off (turn on teleclaude's permissionRelay option in /config).",
-    );
-  } else if (permissionRelayOption && status !== undefined) {
-    lines.push(
-      "Permission relay: on in the plugin, off for this bot (permission-relay in its config).",
-    );
-  }
-  return lines.join("\n") + ignored;
 }
 
 // --- Hashtag watch -----------------------------------------------------
@@ -9301,6 +9049,7 @@ const SERVER_TOOLS = [
   "reply",
   "escalate",
   "session_name",
+  "status",
   "contacts",
   "topics",
   "info",
@@ -9356,6 +9105,7 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   reply: true,
   escalate: true,
   session_name: true,
+  status: false,
   contacts: false,
   topics: false,
   info: false,
@@ -9440,6 +9190,8 @@ const SERVER_TOOLS_AGENTS: Record<
   reply: "none",
   escalate: "none",
   session_name: "none",
+  // Its handler (connectionTool) refuses helper agents first.
+  status: "none",
   contacts: { own: { widget: false, chat: false, thread: false } },
   topics: { own: { widget: true, chat: true, thread: false } },
   info: "none",

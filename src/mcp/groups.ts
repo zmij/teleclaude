@@ -171,14 +171,14 @@ export function inlineTool(context: SendContext): McpTool {
 }
 
 /** What an unreadable watched group means, and the owner's fix (only theirs). */
-const ALL_WATCH_UNREADABLE_NOTE =
+export const ALL_WATCH_UNREADABLE_NOTE =
   "The bot can't read the messages of a group marked so: there it sees only an @all that " +
   "addresses it (one that replies to its message). For every @all to fan out, the owner makes " +
   "the bot an administrator in the group, or turns its privacy mode off in @BotFather " +
   "(/setprivacy, Disable).";
 
 /** A group of the group watch, one line: its title, id, where it comes from, whether it's read. */
-function allWatchGroupText(entry: AllWatchGroup): string {
+export function allWatchGroupText(entry: AllWatchGroup): string {
   return (
     `${entry.title === undefined ? "" : `${entry.title} `}(${entry.chatId}, ` +
     `${entry.source === "config" ? "config" : "all_watch"}` +

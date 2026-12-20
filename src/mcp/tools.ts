@@ -66,6 +66,7 @@ import {
   sessionsTool,
   spawnTool,
 } from "./sessions.js";
+import { statusTool } from "./status.js";
 
 /** What the tools need: `ctl` as the session, and where its replies go by default. */
 export { botLabel };
@@ -2543,6 +2544,7 @@ export function tools(context: ToolContext): McpTool[] {
     spawnTool(context),
     sessionsTool(context),
     sessionNameTool(context),
+    statusTool(context),
     groupTool(context),
     membersTool(context),
     inlineTool(context),
