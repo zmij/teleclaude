@@ -1880,6 +1880,30 @@ describe("switchboard IPC: resuming after a session restarts", () => {
     expect(resumed.settings).toEqual(SETTINGS);
   });
 
+  it("keeps a session's watches with its settings and restores them on attach", async () => {
+    await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "tags", sessionId: "a", overrides: [{ tag: "bug" }] });
+    // The plugin's settings keep the switchboard's watches.
+    await ctl({ type: "settings", sessionId: "a", settings: SETTINGS });
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+
+    await startServer();
+    await session("a");
+    const resumed = await ctl({ type: "attach", sessionId: "a", resume: true });
+    expect(resumed.settings).toMatchObject(SETTINGS);
+    const tags = await ctl({ type: "tags", sessionId: "a" });
+    expect(tags.tags?.overrides).toEqual([{ tag: "bug" }]);
+
+    // Dropping them drops them from the store too.
+    await ctl({ type: "tags", sessionId: "a", overrides: [] });
+    const identity = resumed.identity?.id ?? "";
+    expect(JSON.parse(store.sessions.settings(identity) ?? "{}")).toEqual(SETTINGS);
+  });
+
   it("records settings only from the attached session", async () => {
     await session("a");
     await session("b");

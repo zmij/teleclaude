@@ -314,6 +314,9 @@ import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
 import { messageKey, triggerOf, UsageTriggers } from "./usage-triggers.js";
 import { workStartOf } from "./work-attribution.js";
 
+/** The key of a session's settings under which the switchboard keeps its watches (#saveWatches). */
+const WATCHES_SETTING = "watches";
+
 /** Which stored messages a history or history-count request asks for. */
 export interface HistoryLookup {
   chatId: number;
@@ -6297,6 +6300,8 @@ export class SwitchboardServer {
     this.#topicWatches.delete(from);
     this.#setOrDelete(this.#tagOverrides, to, mergedTags);
     this.#setOrDelete(this.#topicWatches, to, mergedTopics);
+    this.#saveWatches(from);
+    this.#saveWatches(to);
     const giver = this.#attachments.attachedSession(from);
     if (giver !== undefined) {
       this.#write(giver.connection, {
@@ -6310,6 +6315,51 @@ export class SwitchboardServer {
     });
     this.#log(`watches carried over between sessions: ${tags.length + topics.length}`);
     return tags.length + topics.length;
+  }
+
+  /**
+   * Keeps a session's watches (tag changes and topic watches) with its identity's settings in the
+   * store, so that it has them back when it attaches again: after a restart of the switchboard or
+   * of the session, whichever part of it asks (docs/design/harness-adapters.md).
+   */
+  #saveWatches(sessionId: string): void {
+    const identity = this.#identities.get(sessionId);
+    if (identity === undefined) {
+      return;
+    }
+    const tags = this.#tagOverrides.get(sessionId) ?? [];
+    const topics = this.#topicWatches.get(sessionId) ?? [];
+    const { [WATCHES_SETTING]: _old, ...rest } = this.#recordedSettings(identity.id) ?? {};
+    const settings =
+      tags.length === 0 && topics.length === 0
+        ? rest
+        : { ...rest, [WATCHES_SETTING]: { tags, topics } };
+    try {
+      this.#options.sessions?.saveSettings(identity.id, JSON.stringify(settings));
+    } catch (error) {
+      this.#log(`recording a session's watches failed: ${(error as Error).message}`);
+    }
+  }
+
+  /** Gives a session that attached again the watches kept for it, unless it holds some now. */
+  #restoreWatches(sessionId: string, kept: unknown): void {
+    if (kept === null || typeof kept !== "object" || Array.isArray(kept)) {
+      return;
+    }
+    const { tags, topics } = kept as { tags?: unknown; topics?: unknown };
+    if (Array.isArray(tags) && tags.length > 0 && !this.#tagOverrides.has(sessionId)) {
+      this.#tagOverrides.set(sessionId, (tags as TagOverride[]).slice(-MAX_TAG_OVERRIDES));
+    }
+    if (Array.isArray(topics) && topics.length > 0 && !this.#topicWatches.has(sessionId)) {
+      // A topic closed meanwhile has nothing to watch.
+      const closed = this.#options.topicClosed;
+      const open = (topics as TopicWatch[]).filter(
+        (watch) => closed === undefined || !closed(watch.chatId, watch.threadId),
+      );
+      if (open.length > 0) {
+        this.#topicWatches.set(sessionId, open.slice(-MAX_SESSION_TOPIC_WATCHES));
+      }
+    }
   }
 
   #setOrDelete<T>(map: Map<string, T[]>, key: string, value: T[]): void {
@@ -6429,6 +6479,7 @@ export class SwitchboardServer {
       } else {
         this.#topicWatches.set(sessionId, kept);
       }
+      this.#saveWatches(sessionId);
     }
     if (event !== undefined) {
       for (const session of told) {
@@ -6467,6 +6518,7 @@ export class SwitchboardServer {
       };
     }
     this.#topicWatches.set(sessionId, [...current, watch]);
+    this.#saveWatches(sessionId);
     return {
       ...outcome,
       summary: `${outcome.summary}, watched (${describeTopicWatch(watch)})`,
@@ -8647,6 +8699,9 @@ export class SwitchboardServer {
           identity !== undefined && !identity.fresh
             ? this.#recordedSettings(identity.id)
             : undefined;
+        if (settings !== undefined) {
+          this.#restoreWatches(sessionId, settings[WATCHES_SETTING]);
+        }
         this.#write(connection, {
           type: "response",
           id,
@@ -9320,6 +9375,7 @@ export class SwitchboardServer {
           } else {
             this.#tagOverrides.set(sessionId, request.overrides);
           }
+          this.#saveWatches(sessionId);
         }
         const overrides = this.#tagOverrides.get(sessionId) ?? [];
         const config = [...(this.#options.tagWatches ?? [])];
@@ -9353,6 +9409,7 @@ export class SwitchboardServer {
           } else {
             this.#topicWatches.set(sessionId, watches);
           }
+          this.#saveWatches(sessionId);
         }
         const session = this.#topicWatches.get(sessionId) ?? [];
         const config = [...(this.#options.topicWatches ?? [])];
@@ -9381,7 +9438,15 @@ export class SwitchboardServer {
         try {
           const identity = this.#identities.get(sessionId);
           if (identity !== undefined) {
-            this.#options.sessions?.saveSettings(identity.id, JSON.stringify(request.settings));
+            // The watches are the switchboard's own (#saveWatches): a session's settings keep them.
+            const watches = this.#recordedSettings(identity.id)?.[WATCHES_SETTING];
+            const { [WATCHES_SETTING]: _given, ...settings } = request.settings;
+            this.#options.sessions?.saveSettings(
+              identity.id,
+              JSON.stringify(
+                watches === undefined ? settings : { ...settings, [WATCHES_SETTING]: watches },
+              ),
+            );
           }
         } catch (error) {
           this.#log(`recording a session's settings failed: ${(error as Error).message}`);
