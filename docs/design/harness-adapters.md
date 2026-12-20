@@ -189,12 +189,16 @@ the server needs and where it comes from:
 
 - **The server:** `teleclaude mcp`, a stdio MCP server in the runner's bundle (`src/mcp/`). It
   implements only the stable core of MCP (`initialize`, `tools/list`, `tools/call`), written here,
-  with no SDK dependency. The harness starts it per session: Claude Code through the plugin's
-  `.mcp.json`, and under the runner through `--mcp-config`; Codex through the thread's
-  `mcp_servers`. It is named `teleclaude`. Whether the tools keep their names
-  (`mcp__teleclaude__send`) is checked first: the skill and users' permission rules name them,
-  and Claude Code may name a plugin's servers differently.
-- **The session it acts for:** the harness's session id, from the environment the harness gives the server (`CLAUDE_CODE_SESSION_ID`, if Claude Code passes it to MCP servers; to be checked). A harness that gives none gets it from the runner as
+  with no SDK dependency. The harness starts it per session: Codex through the thread's `mcp_servers`,
+  other harnesses through their own MCP configuration, under the name `teleclaude`. In Claude
+  Code the tools keep their names (`mcp__teleclaude__send`, which the skill and users' permission
+  rules name) only as the mod's: Claude Code names a plugin's server's tools
+  `mcp__plugin_<plugin>_<server>__<tool>` (checked with Claude Code 2.1.341), so served from the
+  plugin's `.mcp.json` they would be `mcp__plugin_teleclaude_teleclaude__send`. So in Claude Code
+  the mod registers the server's tools as its own, from the server's `tools/list`, and passes each
+  call to the server (`teleclaude mcp call`, one call per process): one definition, the server's,
+  under the names they have now.
+- **The session it acts for:** the harness's session id, from the environment the harness gives the server (Claude Code gives its MCP servers `CLAUDE_CODE_SESSION_ID`, and the project folder as their working directory; checked with 2.1.341). A server that lives on while the session's id changes (`/clear`) acts for the id it started with, so a call through the mod names the session it is for. A harness that gives none gets it from the runner as
   `TELECLAUDE_SESSION_ID`, with `TELECLAUDE_NAME` and the project as today. It calls the
   switchboard as that session, through the same requests `ctl` makes; the switchboard's checks
   are unchanged (only the attached session, only chats it may send to).

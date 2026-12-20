@@ -39,6 +39,11 @@ installed on the repository, is refused rather than given another App.
 `teleclaude github-token` are refused unless they name the App (`--app`), and only on the owner's
 own connection to the switchboard (your OS user, or a trusted one's).
 
+**In a sandbox profile's session**, the harness's sandbox allows no socket, so both commands read
+a file the sandbox runner keeps fresh with the session's own tokens (`TELECLAUDE_GIT_TOKENS`)
+instead of asking the switchboard; `github-token` then needs `--repo` and takes no `--app`. See
+[Sandboxes](sandboxes.md#the-runner).
+
 Only the repositories the bot is configured for (`extensions.github.repos`) get a token; any other
 is refused, whatever is installed. On a configured repository none of the bot's Apps is installed
 on, a session that named no App (not a sandbox's) gets the bot's configured token instead, if it has one, and is told

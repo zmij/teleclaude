@@ -12,11 +12,13 @@ import {
 } from "./credential.js";
 
 const FAKE = "ghs_fake_for_tests";
+const NOW = Date.parse("2026-12-20T12:00:00Z");
 
 function deps(
   stdin: string,
   answer: ExtensionAnswer = { text: "a token", data: { token: FAKE } },
   env: NodeJS.ProcessEnv = { CLAUDE_CODE_SESSION_ID: "session-1" },
+  files: Record<string, string> = {},
 ) {
   const out: string[] = [];
   const err: string[] = [];
@@ -30,6 +32,8 @@ function deps(
       asked.push({ ...(bot !== undefined && { bot }), sessionId, input });
       return answer;
     },
+    readFile: async (file) => files[file],
+    now: () => NOW,
   };
   return { value, out, err, asked };
 }
@@ -161,5 +165,86 @@ describe("the command line", () => {
     expect(parseArgs(["git-credential", "--bot=x"])).toMatchObject({ kind: "error" });
     expect(parseArgs(["github-token", "get"])).toMatchObject({ kind: "error" });
     expect(parseArgs(["github-token", "--token=x"])).toMatchObject({ kind: "error" });
+  });
+});
+
+describe("git-credential in a sandboxed session (the runner's token file)", () => {
+  const FILE = "/run/user/1000/teleclaude/sandbox-tokens/playground/2001/tokens.json";
+  const SANDBOXED = { CLAUDE_CODE_SESSION_ID: "session-1", TELECLAUDE_GIT_TOKENS: FILE };
+  const tokens = (repos: Record<string, unknown>): Record<string, string> => ({
+    [FILE]: JSON.stringify({ repos }),
+  });
+
+  it("answers from the file, never asking the switchboard", async () => {
+    const io = deps(
+      GET,
+      undefined,
+      SANDBOXED,
+      tokens({ "zmij/teleclaude": { token: FAKE, expiresAt: "2026-12-20T13:00:00Z" } }),
+    );
+    expect(await gitCredential({ bot: "tcldbot", operation: "get" }, io.value)).toBe(0);
+    expect(io.out.join("")).toBe(`username=x-access-token\npassword=${FAKE}\n`);
+    expect(io.asked).toEqual([]);
+    const printed = deps(
+      "",
+      undefined,
+      SANDBOXED,
+      tokens({ "zmij/teleclaude": { token: FAKE, expiresAt: "2026-12-20T13:00:00Z" } }),
+    );
+    expect(await githubToken({ repo: "Zmij/Teleclaude" }, printed.value)).toBe(0);
+    expect(printed.out).toEqual([`${FAKE}\n`]);
+  });
+
+  it("refuses repositories the file doesn't cover, and leaves other hosts to git", async () => {
+    const io = deps(GET, undefined, SANDBOXED, tokens({ "zmij/other": { token: FAKE } }));
+    expect(await gitCredential({ operation: "get" }, io.value)).toBe(1);
+    expect(io.out).toEqual([]);
+    expect(io.err.join("")).toContain("no token for zmij/teleclaude");
+    expect(io.err.join("")).toContain("zmij/other");
+    const other = deps("protocol=https\nhost=gitlab.com\npath=a/b.git\n", undefined, SANDBOXED);
+    expect(await gitCredential({ operation: "get" }, other.value)).toBe(0);
+    expect(other.out).toEqual([]);
+  });
+
+  it("says a token expired, with why the runner couldn't refresh it", async () => {
+    const io = deps(
+      GET,
+      undefined,
+      SANDBOXED,
+      tokens({
+        "zmij/teleclaude": {
+          token: FAKE,
+          expiresAt: "2026-12-20T11:59:00Z",
+          error: "the App isn't installed there",
+        },
+      }),
+    );
+    expect(await gitCredential({ operation: "get" }, io.value)).toBe(1);
+    expect(io.out).toEqual([]);
+    expect(io.err.join("")).toContain("expired at 2026-12-20T11:59:00Z");
+    expect(io.err.join("")).toContain("the App isn't installed there");
+    expect(io.err.join("")).not.toContain(FAKE);
+  });
+
+  it("says when the file is missing, or the runner got no token at all", async () => {
+    const missing = deps(GET, undefined, SANDBOXED);
+    expect(await gitCredential({ operation: "get" }, missing.value)).toBe(1);
+    expect(missing.err.join("")).toContain(`no token file ${FILE}`);
+    const none = deps(
+      GET,
+      undefined,
+      SANDBOXED,
+      tokens({ "zmij/teleclaude": { error: "not installed there" } }),
+    );
+    expect(await gitCredential({ operation: "get" }, none.value)).toBe(1);
+    expect(none.err.join("")).toContain(
+      "the runner got no token for zmij/teleclaude: not installed there",
+    );
+  });
+
+  it("serves no other App than the session's own", async () => {
+    const io = deps("", undefined, SANDBOXED, tokens({ "zmij/teleclaude": { token: FAKE } }));
+    expect(await githubToken({ repo: "zmij/teleclaude", app: "other" }, io.value)).toBe(1);
+    expect(io.out).toEqual([]);
   });
 });

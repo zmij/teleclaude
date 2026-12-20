@@ -50,6 +50,7 @@ import { writeConfigEdit } from "../shared/config-edit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
+import { runtimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import { sandboxSocketPath } from "../shared/sandboxes.js";
 import type { SettingsReport } from "../shared/settings.js";
@@ -96,8 +97,10 @@ import {
 } from "./custody.js";
 import { DraftBudget } from "./draft-budget.js";
 import { RunnerExtensions } from "./extensions.js";
+import { gitTokensRoot } from "./git-tokens.js";
 import { githubApp } from "./github-app.js";
 import { claudeAdapter } from "./harness/claude.js";
+import { codexAdapter } from "./harness/codex.js";
 import { type LaunchPlan, launchSettings, modelOf } from "./launch.js";
 import {
   cleanLeftover,
@@ -131,6 +134,7 @@ import {
   type EffectiveRun,
   effectiveRun,
   findRunnerConfig,
+  type HarnessName,
   type ModelProvider,
   type RunnerConfig,
   RunnerConfigError,
@@ -477,6 +481,12 @@ async function runRunner(run: RunArgs): Promise<number> {
     throw error;
   }
   const { cwd, bot, roles, others } = effective;
+  if (effective.harness === "codex" && effective.provider === "codex") {
+    process.stderr.write(
+      "teleclaude: --codex runs claude on Codex models through the proxy; with harness.name: codex the session is Codex's own (leave --codex out)\n",
+    );
+    return 2;
+  }
   // One way to the custodian for all the runner's sessions: its version checked first.
   const custodian =
     effective.custody === undefined
@@ -942,6 +952,7 @@ async function runRunner(run: RunArgs): Promise<number> {
   process.env[RUNNER_PID_ENV] = String(process.pid);
   const common: SessionCommon = {
     claude,
+    harness: effective.harness,
     restart,
     ...(bot !== undefined && { bot }),
     others,
@@ -1322,6 +1333,15 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
           await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
           await rename(temp, file);
         },
+        writeSecret: async (file, text) => {
+          const temp = `${file}.${process.pid}.tmp`;
+          await rm(temp, { force: true });
+          await writeFile(temp, text.reveal(), { mode: 0o600, flag: "wx" });
+          await rename(temp, file);
+        },
+        remove: async (dir) => {
+          await rm(dir, { recursive: true, force: true });
+        },
       },
       git: (args, options) =>
         new Promise((resolve) => {
@@ -1359,6 +1379,7 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
       pluginDir: path.resolve(path.dirname(script), ".."),
       credentialHelper: (name) =>
         `!${shellWord(process.execPath)} ${shellWord(script)} git-credential --bot=${shellWord(name)}`,
+      tokensRoot: gitTokensRoot(runtimeDir()),
       ...(shell !== undefined && { shell }),
       clientEnv,
       ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
@@ -1388,6 +1409,8 @@ interface OtherBot {
 /** What the runner's sessions share: the harness, the bots, the settings. */
 interface SessionCommon {
   claude: string;
+  /** The harness the sessions run in (`harness.name`). */
+  harness: HarnessName;
   /** The runner's restart in its own place: asked for by the owner, checked at each turn's end. */
   restart: RunnerRestart;
   bot?: string;
@@ -1575,8 +1598,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   };
   // Stopped by the owner: kept stopped across the runner's restarts until started.
   const stopSwitch = new StopSwitch(spec.saved.stopped === true);
-  // The harness of the session: claude, for now.
-  const adapter = claudeAdapter;
+  // The harness of the session: Claude Code, or Codex's own app-server (`harness.name`).
+  const adapter = common.harness === "codex" ? codexAdapter : claudeAdapter;
   // Its readings of the account's limits, in claude's environment (which its bridges read the
   // budget with): the budget, which ends a usage-limit pause early, and a fresh reading for the
   // provider an API refusal came from (refusals.ts). On a plan there is no budget to read:
@@ -1791,7 +1814,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     try {
       await supervise(
         {
-          executable: common.claude,
+          executable: common.harness === "codex" ? "codex" : common.claude,
           cwd: spec.cwd,
           ...(common.bot !== undefined && { bot: common.bot }),
           name: spec.name,
@@ -2325,6 +2348,17 @@ function credentialDeps(): CredentialDeps {
     out: (text) => process.stdout.write(text),
     err: (line) => process.stderr.write(`${line}\n`),
     ask: (bot, sessionId, input) => callExtensionTool(bot, sessionId, TOKEN_TOOL, input),
+    readFile: async (file) => {
+      try {
+        return await readFile(file, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          return undefined;
+        }
+        throw error;
+      }
+    },
+    now: Date.now,
   };
 }
 
