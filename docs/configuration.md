@@ -851,16 +851,21 @@ telegram:
   my_bot:
     extensions:
       images: # optional: image generation for sessions and Mini Apps; no section, no tools
-        provider: codex # required: the local Codex proxy (codex.md); the only provider so far
+        provider: codex # required: Codex's image endpoints, with the Codex CLI's sign-in, where Codex's own image tool works (images.md); the only provider so far
         model: gpt-image-2 # optional: the provider's image model; default gpt-image-2
+        max-count: 4 # optional (4 is an example): the most pictures one call may ask for, a whole number from 1; default no limit
         permission-timeout: 5m # optional: how long a permission prompt waits for you (90s, 2m, 1h); default 5m
         max-keep: 30d # optional: the longest a Mini App may keep a result, a duration (7d, 1m for months) or forever; default no ceiling
 ```
 
-A provider that is configured but can't be called now (the proxy not installed, not signed in, or
-not answering) is shown in `/teleclaude status` and `/teleclaude doctor` with the fix; the bot runs
-on. A mistake in the section turns only this extension off, shown there too. The section may sit in
-a [settings file](#settings-files): the Codex provider has no credentials of its own.
+A provider that is configured but can't be called now (for Codex: the CLI not installed or signed
+out, or a sign-in, plan or provider Codex's own image tool doesn't work with; see
+[Images](images.md#the-codex-provider)) is shown in `/teleclaude status` and `/teleclaude doctor` with the fix;
+the bot runs on. A call asking for more pictures than `max-count` is refused as invalid; the Codex
+provider makes one picture per request, so a call for several makes several requests. A mistake in
+the section turns only this extension off, shown there too. The section may sit in a
+[settings file](#settings-files): the Codex provider has no credentials of its own (it uses the
+Codex CLI's sign-in).
 
 ## Inline mode
 

@@ -29,6 +29,16 @@ describe("the images section", () => {
     expect(parse({ provider: "codex", "max-keep": "forever" })).not.toHaveProperty("maxKeepMs");
   });
 
+  it("takes max-count, a whole number from 1; without it, any count", () => {
+    expect(parse({ provider: "codex", "max-count": 4 })).toMatchObject({ maxCount: 4 });
+    expect(parse({ provider: "codex" })).not.toHaveProperty("maxCount");
+    for (const bad of [0, -1, 1.5, "4", true]) {
+      expect(() => parse({ provider: "codex", "max-count": bad })).toThrow(
+        /\.max-count must be a whole number from 1/,
+      );
+    }
+  });
+
   it("refuses what it can't use, saying where", () => {
     expect(() => parse(true)).toThrow(/extensions\.images must be a map with provider \(codex\)/);
     expect(() => parse({})).toThrow(/\.provider must be one of codex/);

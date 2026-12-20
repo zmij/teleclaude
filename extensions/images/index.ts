@@ -1,11 +1,9 @@
-import { readdir, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { spawnCodex } from "../../src/bridge/budget.js";
 import {
   defineExtension,
   type ExtensionDefinition,
   type ExtensionStatus,
 } from "../../src/extension-sdk/index.js";
-import { probeProxy, proxyPaths } from "../../src/runner/proxy.js";
 import { CODEX_PROVIDER, type CodexImageDeps, CodexImageProvider } from "./codex.js";
 import { type ImagesConfig, parseImagesSection } from "./config.js";
 import type { ImageProvider, ProviderHealth } from "./provider.js";
@@ -19,12 +17,20 @@ import type { ImageProvider, ProviderHealth } from "./provider.js";
  * the app method and the metering come in later steps (#500).
  */
 
-/** Makes a provider's adapter for a model (undefined: the adapter's default). */
-export type ProviderFactory = (model: string | undefined) => ImageProvider;
+/** What a provider's adapter is made with, from the config. */
+export interface ProviderOptions {
+  /** The image model; undefined: the adapter's default. */
+  model?: string;
+  /** The most images one call may ask for; undefined: any number. */
+  maxCount?: number;
+}
+
+/** Makes a provider's adapter. */
+export type ProviderFactory = (options: ProviderOptions) => ImageProvider;
 
 /** What tests replace. */
 export interface ImagesExtensionOptions {
-  /** The adapters by name (default: the Codex proxy's, on this OS user's system). */
+  /** The adapters by name (default: Codex's, with this OS user's Codex CLI). */
   providers?: Readonly<Record<string, ProviderFactory>>;
 }
 
@@ -36,38 +42,18 @@ export interface ImagesExtensionHandle {
   health?: ProviderHealth;
 }
 
-/** The system as the Codex adapter sees it: the OS user's proxy files, loopback HTTP. */
+/** The system as the Codex adapter sees it: this OS user's `codex app-server`, HTTPS. */
 export function systemCodexDeps(): CodexImageDeps {
   return {
-    paths: proxyPaths(homedir()),
-    readFile: async (file) => {
-      try {
-        return await readFile(file, "utf8");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-          return undefined;
-        }
-        throw error;
-      }
-    },
-    listDir: async (dir) => {
-      try {
-        return await readdir(dir);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-          return [];
-        }
-        throw error;
-      }
-    },
-    probe: probeProxy,
+    startCodex: spawnCodex,
+    env: process.env,
     fetch: (input, init) => fetch(input, init),
     now: Date.now,
   };
 }
 
 export const DEFAULT_PROVIDERS: Readonly<Record<string, ProviderFactory>> = {
-  [CODEX_PROVIDER]: (model) => new CodexImageProvider(systemCodexDeps(), model),
+  [CODEX_PROVIDER]: (options) => new CodexImageProvider(systemCodexDeps(), options),
 };
 
 export function imagesExtension(
@@ -88,7 +74,10 @@ export function imagesExtension(
           throw new Error(`no image provider ${config.provider}`);
         }
         handle.config = config;
-        handle.provider = factory(config.model);
+        handle.provider = factory({
+          ...(config.model !== undefined && { model: config.model }),
+          ...(config.maxCount !== undefined && { maxCount: config.maxCount }),
+        });
         delete handle.health;
         checking = undefined;
       };
