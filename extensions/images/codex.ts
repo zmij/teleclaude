@@ -6,6 +6,7 @@ import {
   readCodexImageAccess,
 } from "./codex-sign-in.js";
 import {
+  callFailureOf,
   formatMime,
   type GeneratedImage,
   ImageError,
@@ -140,27 +141,46 @@ export class CodexImageProvider implements ImageProvider {
     }
   }
 
-  /** One call per image asked for, one after another; their images and usage together. */
+  /**
+   * One call per image asked for, one after another; their images and usage together. A call
+   * that fails fails alone: the others still run, and the result lists it under `failures`. The
+   * request fails only when every call failed, with the first call's error.
+   */
   async #run(request: ImageRequest, route: string, signal: AbortSignal): Promise<ImageResult> {
     const endpoint = await this.#endpoint(signal);
     const body = JSON.stringify(requestBody(request));
     const images: GeneratedImage[] = [];
+    const errors: ImageError[] = [];
     let revisedPrompt: string | undefined;
     let usage: Record<string, number> | undefined;
     for (let made = 0; made < request.count; made++) {
       if (signal.aborted) {
         throw signal.reason;
       }
-      const response = await this.#post(endpoint, route, body, signal);
-      const result = await this.#result(response, request, signal);
+      let result: ImageResult;
+      try {
+        const response = await this.#post(endpoint, route, body, signal);
+        result = await this.#result(response, request, signal);
+      } catch (error) {
+        if (signal.aborted || !(error instanceof ImageError)) {
+          throw error;
+        }
+        errors.push(error);
+        continue;
+      }
       images.push(...result.images);
       revisedPrompt ??= result.revisedPrompt;
       usage = addUsage(usage, result.usage);
+    }
+    const [first] = errors;
+    if (first !== undefined && errors.length === request.count) {
+      throw first;
     }
     return {
       images,
       ...(revisedPrompt !== undefined && { revisedPrompt }),
       ...(usage !== undefined && { usage }),
+      ...(errors.length > 0 && { failures: errors.map(callFailureOf) }),
     };
   }
 

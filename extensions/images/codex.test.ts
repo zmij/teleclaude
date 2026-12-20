@@ -318,15 +318,34 @@ describe("the Codex image adapter", () => {
     );
   });
 
-  it("stops at the first failing call of several", async () => {
+  it("returns the images of a batch's other calls when one fails, with that call's failure", async () => {
     const { deps, calls } = fakeDeps({
       answers: [json(ANSWER), json({ error: { message: "boom" } }, 500), json(ANSWER)],
     });
+    const result = await new CodexImageProvider(deps).generate({ ...REQUEST, count: 3 }, signal());
+    expect(calls).toHaveLength(3);
+    expect(result.images).toHaveLength(2);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures?.[0]?.kind).toBe("failed");
+    expect(result.failures?.[0]?.message).toEqual(expect.any(String));
+  });
+
+  it("fails the request with the first call's error only when every call failed", async () => {
+    const { deps, calls } = fakeDeps({
+      answers: [json({ error: { message: "no" } }, 403), json({ error: { message: "boom" } }, 500)],
+    });
     const error = await refusal(
-      new CodexImageProvider(deps).generate({ ...REQUEST, count: 3 }, signal()),
+      new CodexImageProvider(deps).generate({ ...REQUEST, count: 2 }, signal()),
     );
-    expect(error.kind).toBe("failed");
     expect(calls).toHaveLength(2);
+    expect(error.kind).toBe("unavailable");
+  });
+
+  it("has no failures when every call of a batch made its image", async () => {
+    const { deps } = fakeDeps({ answers: [json(ANSWER), json(ANSWER)] });
+    const result = await new CodexImageProvider(deps).generate({ ...REQUEST, count: 2 }, signal());
+    expect(result.images).toHaveLength(2);
+    expect(result).not.toHaveProperty("failures");
   });
 
   it("fetches an image answered by URL, and keeps the revised prompt", async () => {
@@ -474,6 +493,21 @@ describe("the Codex image adapter", () => {
     await expect(new CodexImageProvider(deps).generate(REQUEST, controller.signal)).rejects.toThrow(
       "cancelled",
     );
+
+    const midBatch = new AbortController();
+    const batch = fakeDeps({
+      answers: [
+        json(ANSWER),
+        () => {
+          midBatch.abort(new Error("stopped"));
+          throw new DOMException("aborted", "AbortError");
+        },
+      ],
+    });
+    await expect(
+      new CodexImageProvider(batch.deps).generate({ ...REQUEST, count: 3 }, midBatch.signal),
+    ).rejects.toThrow("stopped");
+    expect(batch.calls).toHaveLength(2);
 
     const waiting = new AbortController();
     const silent = fakeDeps({ app: { getAuthStatus: "silent" } });

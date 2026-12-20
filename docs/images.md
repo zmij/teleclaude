@@ -75,8 +75,10 @@ What the endpoint does with a request, as checked (2026-12-20, `gpt-image-2`, co
 
 - It makes **one picture a call**: asking for two gave one, for a new picture and for an edit
   (Codex's own tool asks for none). A call for several pictures makes one request per picture, one
-  after another, and adds up what they spent; if one of them fails, the call fails with it.
-  `max-count` caps how many one call may ask for.
+  after another, and adds up what they spent. A request that fails fails alone: the others still
+  run, and the result carries the pictures made and, for each failed request, its failure (its
+  kind and our message). The call fails as a whole only when every request failed, with the first
+  one's error. `max-count` caps how many one call may ask for.
 - It **picks the size itself**: `1024x1024` and `1024x1536` both came back `1536x1024`. Codex's own
   tool asks for `auto`, and so does the provider; a call asking for another size is refused as
   `invalid` rather than answered with a size it didn't ask for. The provider lists `auto` as its

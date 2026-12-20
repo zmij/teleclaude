@@ -99,6 +99,12 @@ interface ImageResult {
   revisedPrompt?: string;
   /** What the provider reported it spent, when it reports it (tokens, credits). */
   usage?: Record<string, number>;
+  /**
+   * A batch's failed calls while others made their images: one per failed call, as its error
+   * says it (kind, message, fix, retryAt, limit, providerMessage; detail for the log only).
+   * When every call failed there is no result: the call fails with the first call's error.
+   */
+  failures?: ImageCallFailure[];
 }
 
 interface ImageModelInfo {
@@ -198,6 +204,39 @@ OpenAI provider.
   the adapter keeps the deprecated one, for the token only; everything else comes from v2 requests.
   If a CLI drops it, the provider is `unavailable` ("the Codex CLI didn't say how to make
   images"). Whether to stay on it is the owner's decision.
+- **What was searched for a replacement** (openai/codex master `ad29dc1`, 2026-12-20), and why
+  none fits:
+  - _v2 requests_ (`ClientRequest` in `common.rs`): none makes an image or runs a built-in tool.
+    There is no `image/generate` or tool call. `thread/images/read` reads images a turn already
+    made. `turn/start`'s `tool_output` supplies a tool's output rather than calling the tool, and
+    `thread/inject_items` adds items to history without running them. `dynamic_tools` are the
+    client's own tools, which the client runs. `mcpServer/tool/call` reaches external MCP
+    servers, and `command/exec`, `process/spawn` and `thread/shellCommand` run commands. The
+    token-bearing fields are `AttestationGenerateResponse.token` (an opaque client attestation),
+    `EnvironmentAddParams.authBearerToken`, the `chatgptAuthTokens` login and its refresh, and
+    each goes into Codex, not out.
+  - _The SDKs_ (`sdk/typescript`, `sdk/python`): they run `codex exec` or app-server and pass an
+    API key or sign-in in. Neither reads a token or makes images directly.
+  - _CLI subcommands_ (`codex-rs/cli/src/main.rs`): `codex login` has `--with-api-key`,
+    `--with-access-token`, `--device-auth` and `status`, and nothing prints a token. `codex mcp`
+    manages external servers. The hidden `codex git-credential` gives the ChatGPT bearer only to
+    Git, for `/backend-api/codex/sites/git/` URLs on chatgpt.com. The hidden `responses-api-proxy`
+    forwards only `POST /v1/responses`, with an API key. `codex exec` takes input images (`--image`)
+    but has no image output request.
+  - _The deprecation's discussion_ (openai/codex#6336): `account/read` leaves the token out on
+    purpose. The reviewers called `includeToken` "a mistake" and said the token shouldn't go back
+    to clients unless they ask; the option was dropped from `account/read`.
+  - _Release notes_ (rust-v0.157 to v0.174): they add to the image tool (background, GIFs,
+    metadata, deferred generation in code mode) but give clients no new way in.
+  - _Still current:_ `getAuthStatus` is still served, Codex's own `codex exec` still calls it
+    (`codex-rs/exec/src/lib.rs`, with `includeToken: false`, to tell "not logged in"), and the
+    app-server README still documents its behaviour ("PAT sessions continue to return no bearer
+    token from `getAuthStatus`").
+  - _The one supported way Codex makes the call itself_ is a model turn: an ephemeral thread whose
+    `turn/start` asks for the picture, so that the model calls its `image_gen` tool and the
+    picture arrives as an `imageGeneration` item. It costs a model turn on top of the image. The
+    model words the prompt and may decline, and the count and size can't be set. It isn't used
+    here; it is the fallback if `includeToken` goes.
 - **Health:** the same questions without the token.
 - **`max-count`:** the most images one request may ask for; unset, any number.
 
@@ -292,8 +331,12 @@ returned:
   result is never lost to a detach.
 - **Carrying** the job id; the outcome, `done`, `denied` (by the owner, by a stored denial, or
   for a peer bot), `timed-out` (the prompt went unanswered: a soft deny, the session may ask
-  again), `failed` or `unavailable`, with the reason; on `done`, the
-  files' paths in `dir` and the revised prompt, when there is one.
+  again), `partial`, `failed` or `unavailable`, with the reason; on `done` and `partial`, the
+  files' paths in `dir` and the revised prompt, when there is one. `partial` is a batch some of
+  whose calls failed: it carries the pictures made and, for each failed call, its kind and
+  message (and a fix or a reset time when there is one), so the session can say what it got and
+  what it didn't; a provider's message is data, as a refusal is. `failed` and `unavailable` are a
+  call none of whose pictures were made.
 - **Whom it is for:** it starts work attributed as the call was, so the session goes on working for
   the person (or the timer or watch) it made the picture for, as an answer to a session message
   carries the requester's attribution.
