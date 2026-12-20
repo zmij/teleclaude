@@ -48,6 +48,7 @@ import {
   type TextFormat,
   type TgEntity,
 } from "../shared/format.js";
+import { formatJobsReport } from "../shared/jobs.js";
 import { describeJoinSource } from "../shared/join-source.js";
 import type { OneShotLinkSpec } from "../shared/one-shot-links.js";
 import { botPaths } from "../shared/paths.js";
@@ -2545,6 +2546,18 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   };
 
   /**
+   * `/jobs`, the owner's, in their private chat (docs/jobs.md#listing-jobs):
+   * every scheduled job, its next run and how its last one went.
+   */
+  const jobsCommand = async (message: TgMessage, args: string): Promise<void> => {
+    if (args.trim() !== "") {
+      await answerIn(message, "/jobs takes no arguments: it lists every scheduled job.");
+      return;
+    }
+    await answerIn(message, formatJobsReport({ jobs: jobClock.list() }));
+  };
+
+  /**
    * `/timers`, the owner's, in their private chat (docs/timers.md): every
    * timer on the bot, with a button to cancel each.
    */
@@ -2952,6 +2965,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       message.chat.id === bot.ownerId
     ) {
       await restartSwitchboardCommand(message);
+      return;
+    }
+    if (
+      decision.command === "jobs" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await jobsCommand(message, decision.args);
       return;
     }
     if (
@@ -7309,6 +7330,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     fanOuts: store.fanOuts,
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
+    jobs: () => ({ jobs: jobClock.list() }),
     runtimeSettings: {
       report: () => runtimeSettings.report(),
       save: (expect) => runtimeSettings.save(expect),

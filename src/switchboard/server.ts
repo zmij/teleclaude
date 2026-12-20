@@ -29,6 +29,7 @@ import type { CommandConfig, HandoffUnavailable, Secret } from "../shared/config
 import type { Formatted } from "../shared/format.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { cleanSessionName, MAX_IDENTITY_NAME } from "../shared/identity.js";
+import type { JobsReport } from "../shared/jobs.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import type {
   OneShotLinkEvent,
@@ -725,6 +726,8 @@ export interface SwitchboardServerOptions {
    * The bot's runtime settings that override the config, and saving them
    * into it (`runtime-settings`; runtime-settings.ts). Unset: not offered.
    */
+  /** The bot's scheduled jobs (docs/jobs.md#listing-jobs); none: no clock. */
+  jobs?: () => JobsReport;
   runtimeSettings?: {
     report(): Promise<SettingsReport>;
     save(expect: string): Promise<SettingsReport>;
@@ -1359,6 +1362,7 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "handoff",
   "all-watch",
   "runtime-settings",
+  "jobs",
 ]);
 
 /**
@@ -1377,6 +1381,7 @@ const SANDBOX_DENIED_TOOLS = [
   "command_answer",
   "info",
   "inline",
+  "jobs",
   "logs",
   "manage_group",
   "manage_members",
@@ -10362,6 +10367,18 @@ export class SwitchboardServer {
           id,
           ok: true,
           allWatch: await this.allWatchReport(),
+        });
+        return;
+      }
+      case "jobs": {
+        // The owner's OS user (or a trusted one, #gate): a session or a terminal
+        // (teleclaude jobs), attached or not.
+        const jobs = this.#options.jobs;
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          jobs: jobs === undefined ? { jobs: [] } : jobs(),
         });
         return;
       }

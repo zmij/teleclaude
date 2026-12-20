@@ -1046,6 +1046,7 @@ export const RESERVED_COMMANDS = [
   "reload_config",
   "restart_switchboard",
   "timers",
+  "jobs",
 ] as const;
 
 /** A command the switchboard answers itself (its `BOT_COMMANDS` has exactly these). */

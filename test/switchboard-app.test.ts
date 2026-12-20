@@ -1526,6 +1526,7 @@ describe("switchboard with Telegram, store and sessions", () => {
           "reload_config",
           "restart_switchboard",
           "timers",
+          "jobs",
         ],
       },
     ]);
@@ -1851,7 +1852,7 @@ describe("switchboard with Telegram, store and sessions", () => {
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
     expect(ownerMenu().slice(-9)).toEqual([
-      "timers",
+      "jobs",
       "reload_plugins",
       "reload_skills",
       "model",
@@ -5980,6 +5981,31 @@ lines.on("line", async (line) => {
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(posts()).toHaveLength(1);
       expect(idle).toBe(0);
+    });
+
+    it("lists its jobs, next run and last run, by /jobs and over IPC", async () => {
+      await restartWithJob(at);
+      await vi.waitFor(() => expect(posts()).toHaveLength(1), { timeout: 10_000 });
+      await vi.waitFor(async () => {
+        const listed = await request({ type: "jobs", sessionId: "ctl" });
+        expect(listed.jobs?.jobs[0]).toMatchObject({
+          name: "hourly",
+          schedule: "7 * * * *",
+          timezone: "UTC",
+          chatId: GROUP,
+          threadId: 9,
+          next: "2026-12-17T17:07:00.000Z",
+          last: { scheduled: "2026-12-17T16:07:00.000Z", outcome: "ok" },
+        });
+      });
+      await telegram.receive({
+        ...dm(OWNER, "/jobs"),
+        entities: [{ type: "bot_command", offset: 0, length: "/jobs".length }],
+      });
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)?.text ?? "").toMatch(/^Scheduled jobs \(1\):\n• hourly: 7/),
+      );
+      expect(telegram.sent.at(-1)?.text).toContain("last: 2026-12-17 16:07 UTC, ok");
     });
 
     it("keeps a sticker a job sent from a pack in history, with its topic and reply", async () => {

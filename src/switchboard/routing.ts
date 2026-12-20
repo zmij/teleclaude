@@ -276,6 +276,10 @@ export const BOT_COMMANDS = {
     description: "Every timer sessions set, with a button to cancel each",
     ownerOnly: true,
   },
+  jobs: {
+    description: "Every scheduled job: its schedule, next run and how the last one went",
+    ownerOnly: true,
+  },
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 } as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 

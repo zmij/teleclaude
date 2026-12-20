@@ -151,6 +151,9 @@ export async function answerCommand(
     case "timers":
       // The switchboard's app answers it in the owner's private chat; anywhere else, this.
       return "Send /timers in your private chat with me.";
+    case "jobs":
+      // The switchboard's app answers it in the owner's private chat; anywhere else, this.
+      return "Send /jobs in your private chat with me.";
   }
 }
 
@@ -371,6 +374,7 @@ export function helpText(owner: boolean): string {
       "/sessions: the runners' sessions; change one's model, restart, clear, stop or start it, or end a spawn",
       "/restart_switchboard: restart my switchboard; I say so once it is back",
       "/timers: every timer sessions set, with a button to cancel each",
+      "/jobs: every scheduled job, its next run and how the last one went",
     );
   }
   return lines.join("\n");
