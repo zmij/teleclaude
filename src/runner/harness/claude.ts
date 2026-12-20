@@ -538,6 +538,10 @@ export class ClaudeConnection implements HarnessConnection {
     this.#write(commandsRequestLine(requestId));
   }
 
+  recap(): void {
+    this.send(RECAP_COMMAND);
+  }
+
   setModel(model: string): void {
     const requestId = `${SET_MODEL_REQUEST}${this.#nextRequest++}`;
     this.#modelRequest = requestId;
@@ -732,6 +736,9 @@ export class ClaudeConnection implements HarnessConnection {
 }
 
 /** Claude Code, driven headless with stream-json. */
+/** Claude Code's command that writes a one-line recap of the session (2.1.341). */
+export const RECAP_COMMAND = "/recap";
+
 export const claudeAdapter: HarnessAdapter = {
   id: "claude",
   args: claudeArgs,

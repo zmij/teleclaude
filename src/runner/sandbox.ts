@@ -25,7 +25,7 @@ import type {
   SessionEvent,
 } from "../shared/protocol.js";
 import { DIGEST_MAX_AGE_MS, DIGEST_MAX_TURNS, sandboxSessionName } from "../shared/sandboxes.js";
-import { BriefKeeper, briefStateOf, type DigestCaps, RECAP_COMMAND } from "./briefs.js";
+import { BriefKeeper, briefStateOf, type DigestCaps } from "./briefs.js";
 import { OAUTH_TOKEN_ENV } from "./custody.js";
 import { claudeAdapter } from "./harness/claude.js";
 import type { HarnessEvent, HarnessSession } from "./harness/events.js";
@@ -715,10 +715,10 @@ export class SandboxRunner {
     const briefs = new BriefKeeper(
       {
         submit: () => {
-          if (write === undefined || running) {
+          if (write?.recap === undefined || running) {
             return false;
           }
-          write.send(RECAP_COMMAND);
+          write.recap();
           return true;
         },
         idle: () => write !== undefined && !running && ownTurns === 0,

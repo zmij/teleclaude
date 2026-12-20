@@ -165,6 +165,11 @@ export interface HarnessSession {
   listCommands(): void;
   /** Switches the model in place: a `model-set` event answers. */
   setModel(model: string): void;
+  /**
+   * Asks for a one-line recap of the session, as a turn of its own (the brief's); none: the
+   * harness has no such command.
+   */
+  recap?(): void;
 }
 
 /** A harness session over a started process: what it is asked, and what its output says. */

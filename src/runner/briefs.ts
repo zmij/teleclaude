@@ -30,9 +30,6 @@
 import { MAX_SANDBOX_DIGEST } from "../shared/protocol.js";
 import type { HarnessEvent, TurnEnd } from "./harness/events.js";
 
-/** Claude Code's command that writes a one-line recap of the session (2.1.341). */
-export const RECAP_COMMAND = "/recap";
-
 /**
  * How long the session stays idle after a turn before its brief is made: long enough that a
  * conversation going on isn't recapped turn by turn, short enough that the prompt cache (five
@@ -86,7 +83,7 @@ export interface BriefTimer {
 /** What the keeper needs of the runner. */
 export interface BriefHost {
   /**
-   * Writes {@link RECAP_COMMAND} to claude as a turn of the runner's own, when claude is free
+   * Asks the session for its recap (`HarnessSession.recap`) as a turn of the runner's own, when claude is free
    * for it now; false when it isn't (a turn runs, a message waits, it is stopping).
    */
   submit(): boolean;

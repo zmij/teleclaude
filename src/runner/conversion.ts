@@ -15,7 +15,6 @@ import type { RunnerProgress } from "../shared/config.js";
 import type { QueueAction, SessionEvent } from "../shared/protocol.js";
 import { type ApiErrorInfo, apiErrorHint, apiName, saidLine, transientWhat } from "./api-errors.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
-import { RECAP_COMMAND } from "./briefs.js";
 import { nextPlan, planButtons, planText } from "./custody.js";
 import type { DraftSlots } from "./draft-budget.js";
 import type {
@@ -955,7 +954,7 @@ export class Conversation {
     if (
       !this.idle ||
       this.#stopped ||
-      this.#session === undefined ||
+      this.#session?.recap === undefined ||
       this.#switching !== undefined ||
       this.#change !== undefined ||
       this.#applying !== undefined ||
@@ -967,8 +966,8 @@ export class Conversation {
     this.#muteNext = true;
     this.#recapping = true;
     this.#inflight = { at: this.#deps.now() };
-    this.#deps.debug("a recap for the brief to claude");
-    this.#session.send(RECAP_COMMAND);
+    this.#deps.debug("a recap for the brief to the session");
+    this.#session.recap();
     return true;
   }
 
