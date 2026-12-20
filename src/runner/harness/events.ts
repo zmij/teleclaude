@@ -236,6 +236,11 @@ export interface HarnessAdapter {
    * arguments, reads them there).
    */
   open(write: (line: string) => void, deps: HarnessDeps, launch: HarnessLaunch): HarnessConnection;
+  /**
+   * The provider its models are of, when the harness fixes it (`codex`: OpenAI's, through
+   * Codex); none: the launch's (claude runs Anthropic's models, or Codex's through the proxy).
+   */
+  provider?: string;
   /** The harness's processes, for the stall checks; none: it can't say. */
   processes?(): HarnessProcesses;
   /**

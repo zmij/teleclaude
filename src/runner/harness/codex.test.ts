@@ -409,6 +409,26 @@ describe("the pieces", () => {
     });
   });
 
+  it("names its provider, and has the stall checks' processes and the limits' readings", () => {
+    expect(codexAdapter.provider).toBe("codex");
+    expect(codexAdapter.processes).toBeDefined();
+    const limits = codexAdapter.limits?.(
+      () => ({}),
+      60_000,
+      () => {},
+    );
+    expect(limits?.budget).toBeDefined();
+  });
+
+  it("reads no other source's limits", async () => {
+    const limits = codexAdapter.limits?.(
+      () => ({}),
+      60_000,
+      () => {},
+    );
+    expect(await limits?.limits("claude", 1000)).toBeUndefined();
+  });
+
   it("starts codex app-server with the config's arguments", () => {
     expect(
       codexAdapter.args({

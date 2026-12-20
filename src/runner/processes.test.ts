@@ -102,6 +102,41 @@ describe("process matching", () => {
     expect(matchTool(procs, plain, CLAUDE, "ls").kind).toBe("none");
   });
 
+  it("finds a command Codex runs in its sandbox, and kills the sandbox with what it started", () => {
+    // codex app-server (200) → its sandbox wrapper, leading a group → bwrap, leading its own.
+    const codex: ProcessInfo[] = [
+      { pid: 1, ppid: 0, pgid: 1 },
+      { pid: 100, ppid: 1, pgid: 100 },
+      { pid: 200, ppid: 100, pgid: 100 },
+      { pid: 210, ppid: 200, pgid: 210 },
+      { pid: 220, ppid: 200, pgid: 220 },
+      { pid: 221, ppid: 220, pgid: 221 },
+      { pid: 222, ppid: 221, pgid: 222 },
+    ];
+    const script = (command: string) =>
+      `__CODEX_SNAPSHOT_OVERRIDE_SET_0="\${X+x}"\nexport PATH\n${command}`;
+    const codexArgs = new Map<number, string>([
+      [200, "codex app-server"],
+      [210, "/home/u/.codex/bin/codex-code-mode-host --listen grpc+stdio://"],
+      [
+        220,
+        `/home/u/.codex/tmp/codex-linux-sandbox --sandbox-policy-cwd /w --command-cwd /w -- /bin/bash -c ${script("sleep 31 && echo done")}`,
+      ],
+      [
+        221,
+        `bwrap --as-pid-1 --new-session --die-with-parent -- /bin/bash -c ${script("sleep 31 && echo done")}`,
+      ],
+      [222, "sleep 31"],
+    ]);
+    const match = matchTool(codex, codexArgs, 200, "sleep 31 && echo done");
+    expect(match).toEqual({ kind: "found", proc: codex[4] });
+    expect(killPlan(codex, codex[4] as ProcessInfo, codex[2])).toEqual({
+      group: 220,
+      pids: [221, 222],
+    });
+    expect(matchTool(codex, codexArgs, 200, "sleep 99 && echo done").kind).toBe("none");
+  });
+
   it("plans to signal the command's group and what left it, never claude", () => {
     const claude = procs[2];
     expect(killPlan(procs, procs[3] as ProcessInfo, claude)).toEqual({ group: 300, pids: [302] });

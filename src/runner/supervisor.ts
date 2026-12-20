@@ -482,7 +482,9 @@ async function runOnce(
     connecting: connects.length > 0,
     ...(child.pid !== undefined && { pid: child.pid }),
     ...(launch !== undefined && { plan: launch.plan }),
-    ...(settings.provider !== undefined && { provider: settings.provider }),
+    ...((deps.adapter.provider ?? settings.provider) !== undefined && {
+      provider: deps.adapter.provider ?? settings.provider,
+    }),
   });
   if (resume !== undefined) {
     // Link to the owner's chat at once with the stored id; an init with another

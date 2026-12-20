@@ -6,6 +6,12 @@
  * among claude's descendants by its quoted form, and killed with its process
  * group (and any descendant that left the group).
  *
+ * Codex (`codex app-server`) runs a command as a direct child too, in a process group of its
+ * own, whose command line holds the command as it is: its sandbox wrapper
+ * (`codex-linux-sandbox … -- /bin/bash -c '<its shell setup> … <the command>'`, checked with
+ * 0.179.0), or the shell itself without the sandbox. The match by the command as it is finds
+ * that one, and the kill takes the wrapper with what it started.
+ *
  * The process table sits behind {@link ProcessTable}, so the matching and the
  * kill plan are tested on fixtures; {@link systemProcessTable} reads the real one.
  */
@@ -225,6 +231,42 @@ export async function killTool(
     }
   }
   return { kind: "killed", processes: targets.size, forced: left.length > 0 };
+}
+
+/**
+ * A harness's commands as the stall checks see them (`HarnessProcesses`): whether one still runs
+ * under the harness's process (`pid`), and killing it. The harness's own way of starting a command
+ * is in {@link matchTool}.
+ */
+export function harnessProcesses(table: ProcessTable = systemProcessTable()): {
+  find(pid: number, command: string): Promise<ToolMatch["kind"]>;
+  kill(pid: number, command: string): Promise<KillOutcome>;
+} {
+  return {
+    find: async (pid, command) => {
+      const procs = await table.list();
+      const args = new Map<number, string>();
+      for (const proc of descendants(procs, pid)) {
+        const line = await table.args(proc.pid);
+        if (line !== undefined) {
+          args.set(proc.pid, line);
+        }
+      }
+      return matchTool(procs, args, pid, command).kind;
+    },
+    kill: (pid, command) =>
+      killTool(
+        {
+          table,
+          signal: (target, signal) => {
+            process.kill(target, signal);
+          },
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        },
+        pid,
+        command,
+      ),
+  };
 }
 
 /** Parses `/proc/<pid>/stat`: the parent and the process group (after the command's parentheses). */
