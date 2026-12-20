@@ -175,6 +175,10 @@ without an equivalent says so as a capability, and nothing is allowed silently i
   adapters of its own, one per harness that has plans to hold.
 - **Harness commands and skills** (`/h_`, the plugin menu, briefs through `/recap`) are naturally
   harness-specific; considered separately.
+- **Model calls** (proposed, [model tools](model-tools.md#where-model-calls-run)): the switchboard
+  makes none. A harness host advertises the model tools it can serve (image generation through
+  Codex's sign-in) as facts on the runner's link, found from the harness installed and the plan
+  allowing it, and makes the calls the switchboard gives it, with or without a running session.
 
 ## The MCP server
 

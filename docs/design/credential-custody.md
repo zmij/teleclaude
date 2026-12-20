@@ -403,6 +403,9 @@ The owner's answers:
 - macOS: a real `setup-token` turn (the environment token wrote nothing to the Keychain with a
   fake token); pinning the proxy's version there.
 - Sessions without a runner.
+- Model tools on a plan (proposed, [model tools](model-tools.md#the-opt-in-on-the-plan)): a plan
+  says which model tools its account may be spent on (`allow: [images.generate]`), and runners
+  offer those calls only on plans that allow them.
 
 ## Assumptions for review
 
