@@ -62,6 +62,10 @@ export interface PersistedTopicWatch {
 }
 
 export interface PersistedBot {
+  /**
+   * How the session delegates the bot's messages, as older plugins kept it; the switchboard
+   * keeps it now (the delegate tool), and the plugin reads it from there.
+   */
   delegation?: PersistedDelegation;
   /**
    * Widget handlers chosen in this session, by widget type ({@link DEFAULT_WIDGET_TYPE}: default),

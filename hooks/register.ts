@@ -9,7 +9,6 @@ import {
   readAttachments,
   type SessionIdentityNote,
   withBot,
-  withDelegation,
   withOffline,
   withoutBot,
   withRoles,
@@ -2060,44 +2059,6 @@ export const register: Register = (on, options) => {
 
     try {
       await $.tool.register({
-        name: "delegate",
-        description:
-          "Let cheaper helpers handle a teleclaude bot's routine Telegram messages while you work, " +
-          "or take them back. Modes: off (all messages come to you), triage (a small model answers " +
-          "routine messages, the rest come to you), delegate (a background helper agent answers what " +
-          "its instructions allow and escalates the rest to you), delegate+triage (routine messages " +
-          "go to the delegate, the rest straight to you). Defaults come from the bot's configuration " +
-          "(delegation: mode, and a triage: and delegate: definition each) and the project's " +
-          ".claude/teleclaude.md (optional); instructions add to those (what the helpers may handle " +
-          "themselves), or replace them with replace_instructions; model replaces both helpers' models.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            mode: { type: "string", enum: [...MODES] },
-            bot: {
-              type: "string",
-              description: "The bot; defaults to the latest one, else the default bot.",
-            },
-            model: { type: "string", description: "Model for the helpers, e.g. haiku." },
-            instructions: { type: "string", description: "Instructions for this session." },
-            replace_instructions: {
-              type: "boolean",
-              description:
-                "Use only these instructions, instead of adding them to the configured and project ones.",
-            },
-            escalation: {
-              type: "string",
-              enum: ["message", "tool"],
-              description:
-                "How the agent escalates: message (default; it messages you directly) or tool " +
-                "(through teleclaude, for setups where agents cannot message the main session).",
-            },
-          },
-          required: ["mode"],
-        },
-        isDeferred: false,
-      });
-      await $.tool.register({
         name: WIDGET_CREATE_TOOL,
         description:
           "Send an HTML widget (Bot API 10.4): a small sandboxed page shown inside a message, " +
@@ -2954,12 +2915,13 @@ export const register: Register = (on, options) => {
               text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
             };
           }
-          const text =
-            verb === "undelegate" || mode === "off"
-              ? await disableDelegation($, bot)
-              : await enableDelegation($, bot, { mode });
+          // Through the delegate tool, which the MCP server holds.
+          const done = await serverCall($, "delegate", {
+            bot,
+            ...(verb === "undelegate" ? { mode: "off" } : mode !== undefined && { mode }),
+          } as { agentId?: string });
           updateStatus($);
-          return { text };
+          return { text: "deny" in done ? done.deny : done.result };
         }
         if (verb === "offline") {
           const rest = e.args.trim().split(/\s+/).slice(1);
@@ -3187,50 +3149,6 @@ export const register: Register = (on, options) => {
     const text = await nameSession($, input.name, bot);
     return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: naming failed" }));
-  on("tool.run", { tool: DELEGATE_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as {
-      mode?: unknown;
-      bot?: unknown;
-      model?: unknown;
-      instructions?: unknown;
-      replace_instructions?: unknown;
-      escalation?: unknown;
-    };
-    const mode = (MODES as readonly unknown[]).includes(input.mode)
-      ? (input.mode as Mode)
-      : undefined;
-    if (mode === undefined) {
-      const renamed = input.mode === "agent" || input.mode === "agent+triage";
-      return {
-        deny: renamed
-          ? `mode ${input.mode} is now ${input.mode === "agent" ? "delegate" : "delegate+triage"}`
-          : `mode must be one of ${MODES.join(", ")}`,
-      };
-    }
-    const bot =
-      typeof input.bot === "string" && input.bot !== ""
-        ? input.bot
-        : (lastChat?.bot ?? (await defaultBot($)));
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const text =
-      mode === "off"
-        ? await disableDelegation($, bot)
-        : await enableDelegation($, bot, {
-            mode,
-            model: typeof input.model === "string" && input.model !== "" ? input.model : undefined,
-            instructions: typeof input.instructions === "string" ? input.instructions : undefined,
-            replaceInstructions: input.replace_instructions === true,
-            escalation:
-              input.escalation === "message" || input.escalation === "tool"
-                ? input.escalation
-                : undefined,
-          });
-    updateStatus($);
-    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: delegating failed" }));
-
   // The MCP server's tools (src/mcp/tools.ts): each call goes to the server (one process each).
   for (const name of SERVER_TOOLS) {
     on("tool.run", { tool: `mcp__teleclaude__${name}` }, async ($, e) =>
@@ -4330,6 +4248,10 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       return;
     }
     case "setting":
+      if (event.key === "delegation") {
+        void followDelegation($, bot, event.value);
+        return;
+      }
       if (event.key === "widgetHandlers") {
         restoreWidgetHandlers(
           bot,
@@ -6783,10 +6705,22 @@ async function applySettings(
   }).bots[bot];
   restoreWidgetHandlers(bot, kept?.widgetHandlers ?? {});
   note += await handOverWatches($, bot, entry);
-  if (entry.delegation !== undefined) {
-    const text = await enableDelegation($, bot, { ...entry.delegation });
-    if (text.startsWith("teleclaude:")) {
+  // The delegation is the switchboard's too (the delegate tool records it there).
+  if (kept?.delegation !== undefined) {
+    const text = await applyDelegation($, bot, kept.delegation);
+    const delegation = delegations.get(bot);
+    const recorded =
+      text === "" && delegation !== undefined
+        ? await ctl(
+            $,
+            ["delegation", `--mode=${delegation.mode}`, `--model=${reportedModel(delegation)}`],
+            bot,
+          )
+        : undefined;
+    if (text !== "") {
       note = `, but its delegation could not be restored (${text.slice("teleclaude: ".length)})`;
+    } else if (recorded !== undefined && !recorded.ok) {
+      note = `, but its delegation could not be recorded (${recorded.message ?? recorded.error ?? "unknown error"})`;
     }
   }
   return note;
@@ -8818,6 +8752,7 @@ const SERVER_TOOLS = [
   "tag_watch",
   "topic_watch",
   "widget_handler",
+  "delegate",
   "inline",
   "all_watch",
   "claim",
@@ -8869,6 +8804,7 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   tag_watch: true,
   topic_watch: true,
   widget_handler: true,
+  delegate: false,
   inline: true,
   all_watch: true,
   claim: true,
@@ -8950,6 +8886,7 @@ const SERVER_TOOLS_AGENTS: Record<
   tag_watch: { deny: "only the main session changes the watched hashtags", who: "any" },
   topic_watch: { deny: "only the main session changes the watched topics", who: "any" },
   widget_handler: { deny: "only the main session chooses who answers widget requests", who: "any" },
+  delegate: "none",
   inline: { deny: "inline mode is for the main session", who: "delegate" },
   all_watch: { deny: "only the main session changes the group watch", who: "any" },
   claim: "none",
@@ -9092,6 +9029,8 @@ async function serverCall(
     `--session=${sessionId}`,
     `--project=${projectDir}`,
     ...(sessionName !== "" ? [`--name=${sessionName}`] : []),
+    // The project file the plugin's options name (delegate reads it).
+    ...(projectFileOption !== DEFAULT_PROJECT_FILE ? [`--project-file=${projectFileOption}`] : []),
     ...meterArgs(meter),
   );
   let reply: {
@@ -9132,12 +9071,16 @@ function lastMessageOf(agentId: string | undefined): IncomingMessage | undefined
   return agentId === undefined ? undefined : agentMessages.get(agentId);
 }
 
-/** Switches delegation on (or changes it); config defaults fill what is not given. */
-async function enableDelegation(
+/**
+ * Runs the delegation the session chose (the delegate tool, which the MCP
+ * server holds, records it with the switchboard): its helpers, with config
+ * defaults for what the choice leaves out. Returns why it could not, or "".
+ */
+async function applyDelegation(
   $: EngineInterface,
   bot: string,
   options: {
-    mode?: Mode | undefined;
+    mode: Exclude<Mode, "off">;
     model?: string | undefined;
     instructions?: string | undefined;
     /** Use only `instructions`, not the configured and project ones. */
@@ -9170,10 +9113,7 @@ async function enableDelegation(
   if (!settings.ok) {
     return `teleclaude: ${settings.message ?? settings.error ?? "cannot read the delegation settings"}`;
   }
-  const mode = options.mode ?? (settings.mode as Mode | undefined) ?? "delegate";
-  if (mode === "off") {
-    return disableDelegation($, bot);
-  }
+  const mode = options.mode;
   // Each helper has its own model and instructions; the session's add to (or replace) both.
   const helper = (configured: { model?: string; instructions?: string } | undefined) => ({
     model: options.model ?? configured?.model ?? "haiku",
@@ -9191,15 +9131,6 @@ async function enableDelegation(
     handoff: settings.triage?.handoff ?? [],
     history: settings.triage?.history ?? NO_HISTORY,
   };
-
-  const recorded = await ctl(
-    $,
-    ["delegation", `--mode=${mode}`, `--model=${mode === "triage" ? triageHelper.model : model}`],
-    bot,
-  );
-  if (!recorded.ok) {
-    return `teleclaude: ${recorded.message ?? recorded.error ?? "cannot delegate"} (connect ${bot} first)`;
-  }
 
   const agentName = `telegram-${agentSafe(bot)}`;
   if (mode === "delegate" || mode === "delegate+triage") {
@@ -9223,41 +9154,45 @@ async function enableDelegation(
     escalation,
   };
   delegations.set(bot, delegation);
-  await rememberAttachments($, (saved) =>
-    withDelegation(saved, bot, {
-      mode,
-      // Only the session's own choice: the config's models are read again on restore.
-      ...(options.model !== undefined && { model: options.model }),
-      ...(options.instructions?.trim() && { instructions: options.instructions.trim() }),
-      ...(replace && { replaceInstructions: true }),
-      escalation,
-    }),
-  );
-  return `Delegating ${bot}: ${mode} on ${delegationModels(delegation)}.${
-    mode === "triage"
-      ? " Routine messages are answered by the model, the rest come here."
-      : mode === "delegate"
-        ? " The delegate answers what its instructions allow and escalates the rest here."
-        : " Routine messages go to the delegate, the rest come here."
-  }${
-    mode !== "delegate" && triageHelper.handoff.length > 0
-      ? ` Triage hands what belongs to ${triageHelper.handoff.map((entry) => entry.role).join(", ")} to that role's session (when one is available).`
-      : ""
-  }`;
+  return "";
 }
 
-async function disableDelegation(
+/**
+ * The session's delegation changed in the switchboard (the delegate tool):
+ * runs its helpers, or stops them.
+ */
+async function followDelegation(
   $: EngineInterface,
   bot: string,
-  reason?: string,
-): Promise<string> {
-  const had = delegations.delete(bot);
-  await ctl($, ["delegation", "--mode=off"], bot);
-  await rememberAttachments($, (saved) => withDelegation(saved, bot, undefined));
-  if (!had) {
-    return `${bot} was not delegating; its messages come to this session.`;
+  value: Record<string, unknown> | null,
+): Promise<void> {
+  const choice =
+    value === null
+      ? undefined
+      : readAttachments({ version: 1, bots: { [bot]: { delegation: value } } }).bots[bot]
+          ?.delegation;
+  if (choice === undefined) {
+    delegations.delete(bot);
+  } else {
+    const text = await applyDelegation($, bot, choice);
+    if (text !== "") {
+      $.ui.toast(`teleclaude: delegating ${bot} failed (${text.slice("teleclaude: ".length)})`);
+    }
   }
-  return `Stopped delegating ${bot}${reason ? ` (${reason})` : ""}; its messages come to this session again.`;
+  updateStatus($);
+}
+
+/**
+ * Delegation ends because its agent stopped: through the delegate tool, so the
+ * switchboard and the bot's store forget it too.
+ */
+async function disableDelegation($: EngineInterface, bot: string, reason: string): Promise<string> {
+  delegations.delete(bot);
+  const stopped = await serverCall($, "delegate", { mode: "off", bot } as { agentId?: string });
+  if ("deny" in stopped) {
+    return `teleclaude: stopping delegating ${bot} failed (${stopped.deny})`;
+  }
+  return `Stopped delegating ${bot} (${reason}); its messages come to this session again.`;
 }
 
 /** Routes one incoming message according to the bot's delegation. */
@@ -9420,9 +9355,9 @@ async function sendToAgent(
   if (spawned.agentId === undefined) {
     const why =
       "deny" in spawned && typeof spawned.deny === "string" ? spawned.deny : "unknown reason";
+    // Delegation ends, through the delegate tool (the switchboard and its store forget it).
     delegations.delete(context.bot);
-    await ctl($, ["delegation", "--mode=off"], context.bot);
-    await rememberAttachments($, (saved) => withDelegation(saved, context.bot, undefined));
+    await serverCall($, "delegate", { mode: "off", bot: context.bot } as { agentId?: string });
     onFail(why);
     return;
   }

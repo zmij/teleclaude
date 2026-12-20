@@ -5,7 +5,9 @@
  */
 
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { DEFAULT_PROJECT_FILE, MAX_PROJECT_FILE_BYTES } from "../shared/project.js";
 
 /** The session the server acts for. */
 export interface McpSession {
@@ -15,6 +17,8 @@ export interface McpSession {
   project: string;
   /** The session's name (the runner's --name), if it has one. */
   name?: string;
+  /** The project's teleclaude file, when not the default (`.claude/teleclaude.md`). */
+  projectFile?: string;
 }
 
 /**
@@ -125,4 +129,28 @@ export function ctlRunner(ctl: string, session: McpSession): CtlRunner {
       child.once("close", () => resolve(ctlReplyOf(stdout)));
       child.stdin.end(options.stdin ?? "");
     });
+}
+
+/** The project's teleclaude file: its path, its text when there is one, or why it can't be read. */
+export interface ProjectFile {
+  where: string;
+  text?: string;
+  error?: string;
+}
+
+/** Reads the session's project file (`projectFile`, relative to the project, or the default). */
+export async function readProjectFile(session: McpSession): Promise<ProjectFile> {
+  const where = path.resolve(session.project, session.projectFile ?? DEFAULT_PROJECT_FILE);
+  try {
+    const { size } = await stat(where);
+    if (size > MAX_PROJECT_FILE_BYTES) {
+      return { where, error: `${where} is larger than 64 KiB` };
+    }
+    return { where, text: await readFile(where, "utf8") };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { where };
+    }
+    return { where, error: `cannot read ${where}: ${(error as Error).message}` };
+  }
 }

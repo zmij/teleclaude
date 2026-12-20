@@ -559,10 +559,12 @@ export const MCP_USAGE = `Usage:
   teleclaude mcp list
       Its tools, as one JSON line: what the plugin registers in Claude Code.
   teleclaude mcp call <tool> --session=<id> [--project=<dir>] [--name=<name>] [--meter=<json>]
+                           [--project-file=<path>]
       One call of a tool for a session, its arguments as JSON on stdin; prints one JSON line
       ({"ok":true,"text":...,"isError"?:true}). The plugin passes its calls this way; --meter
       is the session's meter, carried by a request that makes a message ("metered" in the
-      line says how that request went).
+      line says how that request went); --project-file names the project's teleclaude file
+      when it is not .claude/teleclaude.md.
 `;
 
 /** \`mcp\`, \`mcp list\`, \`mcp call <tool> ...\`. */
@@ -575,6 +577,8 @@ export type McpArgs =
       session: string;
       project?: string;
       name?: string;
+      /** The project's teleclaude file, where the harness names another than the default. */
+      projectFile?: string;
       /** The session's meter (the mod's), carried by a request that makes a message. */
       meter?: string;
     };
@@ -599,7 +603,7 @@ function parseMcpArgs(rest: readonly string[]): Parsed {
   let tool: string | undefined;
   const values: Record<string, string> = {};
   for (const arg of more) {
-    const match = /^--(session|project|name|meter)=(.*)$/s.exec(arg);
+    const match = /^--(session|project|name|meter|project-file)=(.*)$/s.exec(arg);
     if (match !== null) {
       values[match[1] as string] = match[2] as string;
     } else if (tool === undefined && !arg.startsWith("-")) {
@@ -620,6 +624,8 @@ function parseMcpArgs(rest: readonly string[]): Parsed {
       ...(values.project !== undefined && values.project !== "" && { project: values.project }),
       ...(values.name !== undefined && values.name !== "" && { name: values.name }),
       ...(values.meter !== undefined && values.meter !== "" && { meter: values.meter }),
+      ...(values["project-file"] !== undefined &&
+        values["project-file"] !== "" && { projectFile: values["project-file"] }),
     },
   };
 }

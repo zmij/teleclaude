@@ -2055,7 +2055,7 @@ async function main(): Promise<number> {
         return mcpList(write);
       }
       if (parsed.mcp.action === "call") {
-        const { tool, session, project, name } = parsed.mcp;
+        const { tool, session, project, name, projectFile } = parsed.mcp;
         return mcpCall(
           {
             tool,
@@ -2064,6 +2064,7 @@ async function main(): Promise<number> {
               id: session,
               project: project ?? process.cwd(),
               ...(name !== undefined && { name }),
+              ...(projectFile !== undefined && { projectFile }),
             },
           },
           { ctl, readInput: () => streamText(process.stdin), write },

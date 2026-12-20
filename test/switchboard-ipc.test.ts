@@ -1800,7 +1800,7 @@ describe("switchboard IPC: resuming after a session restarts", () => {
 
   const SETTINGS = {
     tagOverrides: [{ tag: "bug", watch: { route: "triage" } }],
-    delegation: { mode: "delegate", model: "haiku" },
+    offline: "hold",
   };
 
   it("gives a resumed session back the settings it recorded", async () => {
@@ -2235,7 +2235,7 @@ describe("switchboard IPC: session identities (#225)", () => {
       id,
       name: "proj",
     });
-    await ctl({ type: "settings", sessionId: "a", settings: { delegation: { mode: "triage" } } });
+    await ctl({ type: "settings", sessionId: "a", settings: { offline: "hold" } });
     a.close();
     await vi.waitFor(() => expect(server.sessions).toBe(0));
 
@@ -2248,7 +2248,7 @@ describe("switchboard IPC: session identities (#225)", () => {
       identity: { id, name: "proj" },
     });
     expect(back.identity).toEqual({ id, name: "proj", fresh: false });
-    expect(back.settings).toEqual({ delegation: { mode: "triage" } });
+    expect(back.settings).toEqual({ offline: "hold" });
   });
 
   it("gives an old plugin (no identity) the one its session attached under", async () => {
@@ -2294,7 +2294,7 @@ describe("switchboard IPC: session identities (#225)", () => {
     await session("a");
     const first = await ctl({ type: "attach", sessionId: "a", identity: { name: "proj" } });
     const id = first.identity?.id ?? "";
-    await ctl({ type: "settings", sessionId: "a", settings: { delegation: { mode: "triage" } } });
+    await ctl({ type: "settings", sessionId: "a", settings: { offline: "hold" } });
     const forgot = await ctl({ type: "forget", sessionId: "a", identity: id });
     expect(forgot.forgotten).toBe(true);
     expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(false);
