@@ -26,6 +26,12 @@ describe("mcpCommand", () => {
       "history",
       "history_count",
       "pins",
+      "jobs",
+      "usage",
+      "logs",
+      "polls",
+      "poll_results",
+      "poll_close",
     ]);
   });
 
@@ -58,6 +64,12 @@ describe("mcpList and mcpCall", () => {
       "history",
       "history_count",
       "pins",
+      "jobs",
+      "usage",
+      "logs",
+      "polls",
+      "poll_results",
+      "poll_close",
     ]);
     expect(reply.tools[0].inputSchema.type).toBe("object");
   });

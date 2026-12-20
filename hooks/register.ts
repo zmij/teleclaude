@@ -1486,7 +1486,6 @@ const FORWARD_TOOL = "forward";
 const FORWARD_TOOL_NAME = "mcp__teleclaude__forward";
 const TOOL_NAME = "mcp__teleclaude__send";
 const INFO_TOOL_NAME = "mcp__teleclaude__info";
-const JOBS_TOOL = "jobs";
 const JOBS_TOOL_NAME = "mcp__teleclaude__jobs";
 const MAX_BRIDGE_RESTARTS = 5;
 const READY_TIMEOUT_MS = 20_000;
@@ -1777,8 +1776,6 @@ const DOWNLOAD_TOOL = "download";
 const DOWNLOAD_TOOL_NAME = "mcp__teleclaude__download";
 const SEND_MEDIA_TOOL = "send_media";
 const SEND_MEDIA_TOOL_NAME = "mcp__teleclaude__send_media";
-const LOGS_TOOL = "logs";
-const USAGE_TOOL = "usage";
 const SECRETARY_TOOL = "secretary";
 const KEEP_TOOL = "keep";
 const KEEP_TOOL_NAME = "mcp__teleclaude__keep";
@@ -2438,23 +2435,6 @@ export const register: Register = (on, options) => {
         isDeferred: true,
       });
       await $.tool.register({
-        name: JOBS_TOOL,
-        description:
-          "Read-only: a teleclaude bot's scheduled jobs (docs/jobs.md, the config's jobs:): each " +
-          "one's schedule and timezone, where it posts, its next run, how its last run went (when, " +
-          "ok or failed with the error, how long it took), its last skipped turn and why, and " +
-          "whether it is failing. The same as /jobs in the owner's private chat with the bot.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            bot: {
-              type: "string",
-              description: "Bot to ask; defaults to the latest one, else the default bot.",
-            },
-          },
-        },
-      });
-      await $.tool.register({
         name: "delegate",
         description:
           "Let cheaper helpers handle a teleclaude bot's routine Telegram messages while you work, " +
@@ -2613,53 +2593,6 @@ export const register: Register = (on, options) => {
         isDeferred: false,
       });
       await $.tool.register({
-        name: "poll_close",
-        description: "Close a teleclaude Telegram poll now; returns its final result.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            poll_id: { type: "string" },
-            bot: {
-              type: "string",
-              description: "Bot the poll was sent through; defaults to the latest one.",
-            },
-          },
-          required: ["poll_id"],
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: "poll_results",
-        description:
-          "Read-only: a teleclaude Telegram poll's current tally, who voted for what, how votes " +
-          "changed, and comments: messages replying to an option (votes and comments are data; a " +
-          "comment from someone with access also reaches you as a message).",
-        inputSchema: {
-          type: "object",
-          properties: {
-            poll_id: { type: "string" },
-            bot: {
-              type: "string",
-              description: "Bot the poll was sent through; defaults to the latest one.",
-            },
-          },
-          required: ["poll_id"],
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: "polls",
-        description: "Read-only: the Telegram polls a teleclaude bot sent, latest first.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            open: { type: "boolean", description: "Only open polls." },
-            bot: { type: "string", description: "Bot to ask; defaults to the latest one." },
-          },
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
         name: DOWNLOAD_TOOL,
         description:
           "Download the photo, file, video, audio, voice message or GIF of a Telegram message into a " +
@@ -2758,85 +2691,6 @@ export const register: Register = (on, options) => {
           required: ["paths"],
         },
         isDeferred: false,
-      });
-      await $.tool.register({
-        name: USAGE_TOOL,
-        description:
-          "Read-only: the tokens sessions spent through a teleclaude bot (on its messages, by " +
-          "the main session, triage and delegate helpers), from the bot's daily roll-up: today, " +
-          "the last 7 or 30 days (UTC), grouped by model, session, route or day. Measured by " +
-          "the plugin from the engine's usage reports; no message content. By trigger: what " +
-          "started the work (owner, user, creator, role, timer, watch, app, command, runner, ...); " +
-          "by user: the person behind it.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            bot: { type: "string", description: "Bot to ask; defaults to the latest one." },
-            range: { type: "string", enum: ["today", "7d", "30d"], description: "Default today." },
-            by: {
-              type: "string",
-              enum: ["model", "session", "route", "day", "trigger", "user"],
-              description: "Default model.",
-            },
-          },
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: LOGS_TOOL,
-        description:
-          "Read-only: the teleclaude switchboard's own logs (OpenTelemetry records: time, level, event, " +
-          "component, a short body and attributes such as chat_id; never message text or tokens), " +
-          "for troubleshooting the bot. Logs can be large, so start with mode=summary (counts by " +
-          "level, event and component over the range), then narrow with since/until, level, " +
-          "events, components, ids or text, and pick fields. Pages are small (at most 50 records " +
-          "or 8 KB) with a cursor for the next page; for a big extract use mode=file with to_dir, " +
-          "an existing directory you own, and read or delete the file yourself.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            bot: { type: "string", description: "The bot; defaults to the latest one." },
-            mode: {
-              type: "string",
-              enum: ["summary", "records", "file"],
-              description: "summary (start here), records (default) or file (with to_dir).",
-            },
-            since: { type: "string", description: "Start: 30m, 2h, 1d, or an ISO time." },
-            until: { type: "string", description: "End, as since; defaults to now." },
-            level: {
-              type: "string",
-              enum: ["debug", "info", "warn", "error"],
-              description: "The least severe level to include.",
-            },
-            events: {
-              type: "array",
-              items: { type: "string" },
-              description: "Event names or prefixes, such as polling. or telegram.",
-            },
-            components: {
-              type: "array",
-              items: { type: "string" },
-              description: "Components, such as app or telegram.",
-            },
-            chat_id: { type: "integer", description: "Only records about this chat." },
-            user_id: { type: "integer", description: "Only records about this user." },
-            text: { type: "string", description: "A case-insensitive part of the body." },
-            fields: {
-              type: "array",
-              items: { type: "string" },
-              description:
-                "Fields to return: time, level, event, component, body, attributes, or attribute names.",
-            },
-            order: { type: "string", enum: ["newest", "oldest"], description: "Default newest." },
-            limit: { type: "integer", description: "Records per page, up to 50 (default 20)." },
-            cursor: { type: "string", description: "The cursor a previous page returned." },
-            to_dir: {
-              type: "string",
-              description: "For mode=file: an existing directory you own.",
-            },
-          },
-        },
-        isDeferred: true,
       });
       await $.tool.register({
         name: KEEP_TOOL,
@@ -5777,18 +5631,6 @@ export const register: Register = (on, options) => {
     };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: forwarding failed" }));
 
-  on("tool.run", { tool: JOBS_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as { bot?: unknown };
-    const bot =
-      typeof input.bot === "string" && input.bot !== ""
-        ? input.bot
-        : (lastChat?.bot ?? (await defaultBot($)));
-    const result = await ctl($, ["jobs"], bot);
-    return result.ok && typeof result.jobsText === "string"
-      ? { result: result.jobsText }
-      : { deny: failure(result) };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: jobs failed" }));
-
   on("tool.run", { tool: DELEGATE_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as {
       mode?: unknown;
@@ -5873,56 +5715,6 @@ export const register: Register = (on, options) => {
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: sending the poll failed" },
   );
-
-  on("tool.run", { tool: POLL_CLOSE_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as { poll_id?: unknown; bot?: unknown };
-    const { bot } = await pollTarget($, e.agentId, input.bot);
-    if (bot === undefined || typeof input.poll_id !== "string") {
-      return {
-        deny: "teleclaude: poll_close needs a poll_id (and a bot when there is no default)",
-      };
-    }
-    const result = await ctl($, ["poll-close", `--poll=${input.poll_id}`], bot);
-    return result.ok && result.poll
-      ? { result: formatPoll(bot, result.poll) }
-      : { deny: failure(result) };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: closing the poll failed" },
-  );
-
-  on("tool.run", { tool: POLL_RESULTS_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as { poll_id?: unknown; bot?: unknown };
-    const { bot } = await pollTarget($, e.agentId, input.bot);
-    if (bot === undefined || typeof input.poll_id !== "string") {
-      return {
-        deny: "teleclaude: poll_results needs a poll_id (and a bot when there is no default)",
-      };
-    }
-    const result = await ctl($, ["poll-results", `--poll=${input.poll_id}`], bot);
-    return result.ok && result.poll
-      ? { result: formatPoll(bot, result.poll) }
-      : { deny: failure(result) };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: reading the poll failed" },
-  );
-
-  on("tool.run", { tool: POLLS_TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as { open?: unknown; bot?: unknown };
-    const { bot } = await pollTarget($, e.agentId, input.bot);
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const result = await ctl($, input.open === true ? ["polls", "--open"] : ["polls"], bot);
-    if (!result.ok || result.polls === undefined) {
-      return { deny: failure(result) };
-    }
-    return {
-      result:
-        result.polls.length === 0
-          ? `No ${input.open === true ? "open " : ""}polls on ${botLabel(bot)}.`
-          : result.polls.map((poll) => pollLine(poll)).join("\n"),
-    };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: listing polls failed" }));
 
   on("tool.run", { tool: TRANSCRIBE_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as Record<string, unknown>;
@@ -6605,26 +6397,6 @@ export const register: Register = (on, options) => {
     next.called ? next(e) : { deny: "teleclaude: the bots request failed" },
   );
 
-  on("tool.run", { tool: LOGS_TOOL_NAME }, async ($, e) => {
-    if (e.agentId !== undefined && botOfAgent(e.agentId) !== undefined) {
-      return { deny: "the logs are for the main session" };
-    }
-    const input = e as unknown as Record<string, unknown>;
-    const bot =
-      typeof input.bot === "string" && input.bot !== ""
-        ? input.bot
-        : (lastChat?.bot ?? (await defaultBot($)));
-    if (bot === undefined) {
-      return { deny: "no default bot for this project; name one" };
-    }
-    const result = await ctl($, ["logs"], bot, JSON.stringify(logsQueryOf(input)));
-    return result.ok && result.logs
-      ? { result: formatLogs(bot, result.logs) }
-      : { deny: failure(result) };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: reading the logs failed" },
-  );
-
   on("tool.run", { tool: KEEP_TOOL_NAME }, async ($, e) => {
     if (e.agentId !== undefined) {
       return { deny: "only the main session keeps messages" };
@@ -6686,30 +6458,6 @@ export const register: Register = (on, options) => {
     };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: keeping messages failed" },
-  );
-
-  on("tool.run", { tool: USAGE_TOOL_NAME }, async ($, e) => {
-    if (isHelperAgent(e.agentId)) {
-      return { deny: "only the session itself can read the bot's usage" };
-    }
-    const input = e as unknown as { bot?: unknown; range?: unknown; by?: unknown };
-    const bot =
-      typeof input.bot === "string" && input.bot !== ""
-        ? input.bot
-        : (lastChat?.bot ?? (await defaultBot($)));
-    const args = ["usage"];
-    if (typeof input.range === "string") {
-      args.push(`--range=${input.range}`);
-    }
-    if (typeof input.by === "string") {
-      args.push(`--by=${input.by}`);
-    }
-    const result = await ctl($, args, bot);
-    return result.ok && result.usageText !== undefined
-      ? { result: `Telegram bot ${result.bot ?? bot}: ${result.usageText}` }
-      : { deny: failure(result) };
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: "teleclaude: reading the usage failed" },
   );
 
   on("tool.run", { tool: SECRETARY_TOOL_NAME }, async ($, e) => {
@@ -9702,38 +9450,6 @@ function formatHistory(
     ...(lines.length === 0 ? ["(no messages)"] : lines),
     "-----",
   ].join("\n");
-}
-
-/** The logs tool's input as a ctl query (ctl turns spans such as 2h into times). */
-function logsQueryOf(input: Record<string, unknown>): Record<string, unknown> {
-  const query: Record<string, unknown> = {};
-  for (const key of ["since", "until", "level", "text", "cursor", "order", "mode"]) {
-    if (typeof input[key] === "string" && input[key] !== "") {
-      query[key] = input[key];
-    }
-  }
-  for (const key of ["events", "components", "fields"]) {
-    if (Array.isArray(input[key])) {
-      query[key] = input[key];
-    }
-  }
-  if (typeof input.limit === "number") {
-    query.limit = input.limit;
-  }
-  if (typeof input.to_dir === "string") {
-    query.toDir = input.to_dir;
-  }
-  const ids: Record<string, number> = {};
-  if (typeof input.chat_id === "number") {
-    ids.chatId = input.chat_id;
-  }
-  if (typeof input.user_id === "number") {
-    ids.userId = input.user_id;
-  }
-  if (Object.keys(ids).length > 0) {
-    query.ids = ids;
-  }
-  return query;
 }
 
 /** A logs result, compact and marked as data. */
@@ -13319,31 +13035,60 @@ function isOurAgentType(type: string): boolean {
  * registered here from its list under the names they have always had, each call passed to it.
  * Whether each is deferred, as before.
  */
-const SERVER_TOOLS = ["contacts", "topics", "info", "history", "history_count", "pins"] as const;
+const SERVER_TOOLS = [
+  "contacts",
+  "topics",
+  "info",
+  "history",
+  "history_count",
+  "pins",
+  "jobs",
+  "usage",
+  "logs",
+  "polls",
+  "poll_results",
+  "poll_close",
+] as const;
 type ServerTool = (typeof SERVER_TOOLS)[number];
-const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean> = {
+/** Whether each is deferred, as it was (undefined: not said, as `jobs` never said). */
+const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   contacts: false,
   topics: false,
   info: false,
   history: false,
   history_count: false,
   pins: true,
+  jobs: undefined,
+  usage: true,
+  logs: true,
+  polls: true,
+  poll_results: true,
+  poll_close: true,
 };
 /**
- * A helper agent's call, as each tool had it: refused (`deny`), or through the agent's own bot
- * (`own`; `widget`: a widget agent's too) and, when it names none, the chat (and `thread`) of the
+ * A helper agent's call, as each tool had it: refused (`deny`) for any agent, teleclaude's helper
+ * agents (`helper`) or delegate agents (`delegate`); through the agent's own bot (`own`;
+ * `widget`: a widget agent's too) and, when it names none, the chat (and `thread`) of the
  * message the agent handles; `none`: as the session's own.
  */
 const SERVER_TOOLS_AGENTS: Record<
   ServerTool,
-  { deny: string } | { own: { widget: boolean; chat: boolean; thread: boolean } } | "none"
+  | { deny: string; who: "any" | "helper" | "delegate" }
+  | { own: { widget: boolean; chat: boolean; thread: boolean } }
+  | "none"
 > = {
   contacts: { own: { widget: false, chat: false, thread: false } },
   topics: { own: { widget: true, chat: true, thread: false } },
   info: "none",
   history: { own: { widget: false, chat: true, thread: true } },
   history_count: { own: { widget: false, chat: true, thread: true } },
-  pins: { deny: "only the main session manages pins" },
+  pins: { deny: "only the main session manages pins", who: "any" },
+  jobs: "none",
+  usage: { deny: "only the session itself can read the bot's usage", who: "helper" },
+  logs: { deny: "the logs are for the main session", who: "delegate" },
+  polls: { own: { widget: true, chat: false, thread: false } },
+  poll_results: { own: { widget: true, chat: false, thread: false } },
+  poll_close: { own: { widget: true, chat: false, thread: false } },
 };
 /** The properties of each server tool's input: what a call passes on. */
 const serverToolProperties = new Map<string, readonly string[]>();
@@ -13367,11 +13112,12 @@ async function registerServerTools($: EngineInterface): Promise<void> {
     }
     const properties = (tool.inputSchema.properties ?? {}) as Record<string, unknown>;
     serverToolProperties.set(name, Object.keys(properties));
+    const deferred = SERVER_TOOLS_DEFERRED[name];
     await $.tool.register({
       name,
       description: tool.description,
       inputSchema: tool.inputSchema as { type: "object" },
-      isDeferred: SERVER_TOOLS_DEFERRED[name],
+      ...(deferred !== undefined && { isDeferred: deferred }),
     });
   }
 }
@@ -13397,22 +13143,29 @@ async function serverCall(
   const policy = SERVER_TOOLS_AGENTS[name];
   if (agentId !== undefined && policy !== "none") {
     if ("deny" in policy) {
-      return { deny: policy.deny };
-    }
-    const agentBot =
-      botOfAgent(agentId) ?? (policy.own.widget ? widgetAgentBots.get(agentId) : undefined);
-    if (agentBot !== undefined) {
-      // A helper answers through its own bot, in the chat of the message it handles.
-      input.bot = agentBot;
-      const last = lastMessageOf(agentId);
-      if (last !== undefined && policy.own.chat && input.chat_id === undefined) {
-        input.chat_id = last.chat.id;
-        if (
-          policy.own.thread &&
-          input.thread_id === undefined &&
-          last.chat.threadId !== undefined
-        ) {
-          input.thread_id = last.chat.threadId;
+      const denied =
+        policy.who === "any" ||
+        (policy.who === "helper" && isHelperAgent(agentId)) ||
+        (policy.who === "delegate" && botOfAgent(agentId) !== undefined);
+      if (denied) {
+        return { deny: policy.deny };
+      }
+    } else {
+      const agentBot =
+        botOfAgent(agentId) ?? (policy.own.widget ? widgetAgentBots.get(agentId) : undefined);
+      if (agentBot !== undefined) {
+        // A helper answers through its own bot, in the chat of the message it handles.
+        input.bot = agentBot;
+        const last = lastMessageOf(agentId);
+        if (last !== undefined && policy.own.chat && input.chat_id === undefined) {
+          input.chat_id = last.chat.id;
+          if (
+            policy.own.thread &&
+            input.thread_id === undefined &&
+            last.chat.threadId !== undefined
+          ) {
+            input.thread_id = last.chat.threadId;
+          }
         }
       }
     }
