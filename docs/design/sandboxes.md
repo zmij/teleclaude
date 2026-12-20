@@ -259,8 +259,9 @@ The built-in part says:
   to an App (`roles.<role>.github-app`). The owner creates them with `/github_app` ("For" a role,
   a new one included) and installs each only on the repositories it needs. Commits and
   pull requests then show who did what, without GitHub accounts for the creators.
-- `teleclaude git-credential` in the container goes over the sandbox link, so no key or long-lived
-  token is ever inside the container.
+- The session's git gets its tokens from the runner, never a key or a long-lived token: the
+  runner asks over the sandbox link and keeps them in a file only that session reads
+  ([below](#git-in-a-harness-sandboxed-session)).
 - Starting point: one shared repository per profile. Per-creator repositories are added to the
   profile when wanted. Nothing else changes.
 
@@ -436,8 +437,9 @@ workspace: /workspace # a folder per creator under it
   init reports a model `models` refuses; creators have no `/model`. The plan's token is in the
   container, so this binds the runner, not a hostile program beside it.
 - **Repositories:** cloned with a token the switchboard mints for that repository alone (the
-  App of the session's roles, else the bot's default), then git is pointed at `teleclaude git-credential`, which asks
-  as the session. Commits carry the creator's name and `<profile>-<id>@sandbox.invalid`.
+  App of the session's roles, else the bot's default), then git is pointed at `teleclaude git-credential`, which reads
+  the session's token file ([below](#git-in-a-harness-sandboxed-session)). Commits carry the
+  creator's name and `<profile>-<id>@sandbox.invalid`.
 - **Over ssh,** `relay --sandbox` takes the link as the profile without `auth-remote`.
 - **A refused model** is reported by the runner (`sandbox-runner` `model-refused`); the
   switchboard writes the notes itself: the creator is told in their chat which model it was and
@@ -471,6 +473,41 @@ workspace: /workspace # a folder per creator under it
   and creator's repositories are cloned beside it (`<workspace>/<id>/repos`) and given with
   `--add-dir`. In a container, the worktree and the checkout's `.git` are mounted at their host
   paths, never the settings checkout around them.
+
+### Git in a harness-sandboxed session
+
+The harness's sandbox on Linux refuses every Unix socket to the commands it runs (a seccomp
+filter on `socket()`; `allowUnixSockets` by path has no effect there, and `allowAllUnixSockets`
+would open every socket of the OS user, the owner's own switchboard's included), so a helper
+that asked the switchboard over the profile's socket can't. The runner, outside the sandbox,
+asks instead:
+
+- **The file:** `<runtime>/sandbox-tokens/<profile>/<key>/tokens.json` (`<runtime>` is
+  `$XDG_RUNTIME_DIR/teleclaude`, else `$TMPDIR/teleclaude-<uid>`; `<key>` the creator's id, or
+  `profile`), folders 0700, the file 0600 and replaced whole. It holds the session's token for
+  each of its repositories, `{repos: {"owner/name": {token, expiresAt, error?}}}`: the same token
+  the switchboard's `sandbox-runner` `token` gives (the session's roles' App, never another). The
+  runner writes it before cloning (and clones with it), names it in the session's environment
+  (`TELECLAUDE_GIT_TOKENS`), and removes the folder when the session ends.
+- **Refresh:** each token is asked for again four minutes before its `expiresAt` (the
+  switchboard hands one out until five minutes before and mints a new one after); one without
+  an expiry every five minutes. A refusal or a dropped link keeps the token it has, records why
+  (`error`), logs it once, and tries again after 1, 2, 5, 10, then every 30 seconds.
+- **The helper:** `teleclaude git-credential` with `TELECLAUDE_GIT_TOKENS` set reads the file
+  and never a socket: it answers `get` for `https://github.com/<owner>/<name>` with that
+  repository's token, ignores other hosts, `store` and `erase`, and refuses a repository the
+  file doesn't cover, a token past its expiry (with the runner's `error`), a missing file and
+  `--app`. `github-token --repo` reads it the same way. The repositories cloned before keep their
+  `--bot` helper in `.git/config`; the environment makes it read the file all the same.
+- **Other sessions:** every sandboxed session's `--settings` deny its commands the whole
+  `sandbox-tokens` folder (`sandbox.filesystem.denyRead`) but its own folder (`allowRead`), and
+  deny its file tools all of it (`permissions.deny` `Read(//<root>/**)`): one creator's session
+  can't read another's tokens, though they run as the same OS user. Measured with
+  `claude -p --permission-mode auto` and these settings: git's helper got the own token; the
+  other session's file read as missing to the helper and to `cat`, `ls` of the profile's folder
+  listed the own folder alone, and the Read tool was refused for both. Without the `filesystem`
+  settings, the other file was readable. In a container (`bypassPermissions`, no harness
+  sandbox) the container is the boundary, and the file serves the same.
 
 ## Follow-ups
 

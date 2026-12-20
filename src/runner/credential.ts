@@ -11,9 +11,14 @@
  *
  * git runs the helper as `teleclaude git-credential --bot=<bot> get` with
  * `protocol=`, `host=` and (with `credential.useHttpPath`) `path=` on stdin.
+ *
+ * A sandboxed session (a sandbox profile's, under the harness's sandbox) can't reach any
+ * socket: its runner keeps a file of the session's tokens instead, named by
+ * `TELECLAUDE_GIT_TOKENS` in its environment, and the helper reads that (git-tokens.ts).
  */
 
 import type { ExtensionAnswer } from "../shared/protocol.js";
+import { GIT_TOKENS_ENV, tokenFromFile } from "./git-tokens.js";
 
 export interface CredentialArgs {
   bot?: string;
@@ -35,6 +40,9 @@ export interface CredentialDeps {
     sessionId: string,
     input: { repo?: string; app?: string },
   ) => Promise<ExtensionAnswer>;
+  /** A file's text; undefined when it is missing (the sandboxed sessions' token file). */
+  readFile: (file: string) => Promise<string | undefined>;
+  now: () => number;
 }
 
 /** The tool the GitHub extension adds for sessions. */
@@ -72,6 +80,19 @@ async function tokenOf(
   repo: string | undefined,
   deps: CredentialDeps,
 ): Promise<{ token: string; note?: string } | { problem: string }> {
+  const file = deps.env[GIT_TOKENS_ENV];
+  if (file !== undefined && file !== "") {
+    if (args.app !== undefined) {
+      return { problem: `in a sandboxed session only the session's own App's tokens (${file})` };
+    }
+    let text: string | undefined;
+    try {
+      text = await deps.readFile(file);
+    } catch (error) {
+      return { problem: `reading the token file ${file}: ${(error as Error).message}` };
+    }
+    return tokenFromFile(text, file, repo, deps.now());
+  }
   const own = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
   const inSession = own !== undefined && own !== "";
   if (!inSession && args.app === undefined) {
