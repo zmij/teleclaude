@@ -48,6 +48,7 @@ import {
 import { allWatchTool, claimTool, inlineTool } from "./groups.js";
 import { botLabel } from "./labels.js";
 import { editTool, forwardTool, sendMediaTool } from "./messages.js";
+import { commandAnswerTool, welcomePostTool } from "./requests.js";
 import { type SendContext, sendTool } from "./send.js";
 import type { McpTool, ToolResult } from "./server.js";
 import type { CtlReply, CtlRunner } from "./session.js";
@@ -58,6 +59,8 @@ import { tagWatchTool, topicWatchTool } from "./watches.js";
 export { botLabel };
 
 export interface ToolContext extends SendContext {
+  /** Who answers a request: a helper agent (`--by=delegate`, the mod's) or the session. */
+  by?: "delegate" | "agent";
   ctl: CtlRunner;
   /** The session's latest chat, as whoever hands it its messages keeps it. */
   latest(): Promise<LatestChat | undefined>;
@@ -2536,6 +2539,8 @@ export function tools(context: ToolContext): McpTool[] {
     allWatchTool(context),
     claimTool(context),
     doctorTool(context),
+    commandAnswerTool(context),
+    welcomePostTool(context),
     contactsTool(context),
     topicsTool(context),
     infoTool(context),

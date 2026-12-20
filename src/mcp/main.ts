@@ -14,7 +14,7 @@ export function mcpTools(
   session: McpSession,
   ctl: CtlRunner,
   runtime?: string,
-  meter?: Pick<ToolContext, "meter" | "onMetered">,
+  meter?: Pick<ToolContext, "meter" | "onMetered" | "by">,
 ): McpTool[] {
   const file = latestChatPath(session.id, runtime);
   return tools({ ctl, latest: () => readLatestChat(file), ...meter });
@@ -113,12 +113,13 @@ export interface McpCallDeps {
  * (`metered`: its bot, and its error when it failed), so the mod keeps a meter that was lost.
  */
 export async function mcpCall(
-  call: { tool: string; session: McpSession; meter?: string },
+  call: { tool: string; session: McpSession; meter?: string; by?: "delegate" | "agent" },
   deps: McpCallDeps,
 ): Promise<number> {
   let metered: { bot?: string; error?: string } | undefined;
   const tool = mcpTools(call.session, deps.ctl(call.session), undefined, {
     ...(call.meter !== undefined && { meter: call.meter }),
+    ...(call.by !== undefined && { by: call.by }),
     onMetered: (reply, bot) => {
       const replyBot = typeof reply.bot === "string" ? reply.bot : bot;
       metered = {
