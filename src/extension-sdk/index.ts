@@ -284,6 +284,14 @@ export interface ExtensionSdk<C = unknown> {
   /** How the extension is doing, for status and doctor (called when they are asked). */
   readonly status: (report: () => ExtensionStatus) => void;
   /**
+   * The cap hook (docs/design/model-tools.md#metering): a model tool asks it before each call,
+   * after the permission check. It is only the place a cap check goes: none is registered, and
+   * every call is allowed.
+   */
+  readonly caps: {
+    check: (call: CapCall) => Promise<CapVerdict>;
+  };
+  /**
    * What its runner parts may call (docs/design/runner-extensions.md#the-switchboard-part-and-its-runner-parts).
    * A handler gets the input as untrusted JSON (validate it) and the runner
    * that called; what it returns (JSON, up to 64 KB) is the result, a throw
@@ -1045,6 +1053,21 @@ export interface ExtensionStatus {
   problem?: string;
   lines?: string[];
 }
+
+/** One model call, as the cap hook is asked about it. */
+export interface CapCall {
+  /** The capability, as grants name it (`images.generate`). */
+  capability: string;
+  /** Whom the call is for, as the permission check found it. */
+  attribution: unknown;
+  /** Who makes it: a session by name, or an app by id. */
+  caller: { kind: "session"; name: string } | { kind: "app"; id: string };
+  /** The request, as the extension passes it (no secrets). */
+  request: unknown;
+}
+
+/** A cap check's answer: allowed, or refused and why. */
+export type CapVerdict = { allowed: true } | { allowed: false; why: string };
 
 /** Names extensions, their tools, commands, sources and route types may use. */
 export const EXTENSION_NAME = /^[a-z][a-z0-9-]{0,31}$/;

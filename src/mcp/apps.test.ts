@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { appTools, formatApps } from "./apps.js";
+import { formatApps } from "./app-format.js";
+import { appTools } from "./apps.js";
 import type { CtlReply } from "./session.js";
 
 const APP = {
