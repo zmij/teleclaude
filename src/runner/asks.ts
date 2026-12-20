@@ -1,10 +1,11 @@
 /**
  * Questions and permission requests of the runner session, put to the owner
- * in Telegram (#203). claude runs with `--permission-prompt-tool stdio`, so
- * whenever it would ask in a terminal it writes a `can_use_tool` control
- * request on stdout instead: for a tool that needs the owner's permission,
- * and for AskUserQuestion. Each becomes a message with buttons in the owner's
- * chat, and the answer goes back as the control response.
+ * in Telegram (#203): the control part of the runner. Whenever the harness
+ * would ask a person, its adapter gives a neutral control request instead
+ * (`harness/events.ts`; claude's `can_use_tool` control requests, for a tool
+ * that needs the owner's permission and for AskUserQuestion). Each becomes a
+ * message with buttons in the owner's chat, and the answer goes back to the
+ * harness session.
  *
  * A permission is answered only by a press of that request's Allow or Deny
  * button (the switchboard passes on only the owner's presses under the runner's
@@ -14,6 +15,7 @@
  * claude exiting ends it. Nothing here logs what was asked or answered.
  */
 import type { SessionEvent } from "../shared/protocol.js";
+import type { ControlAnswer, ControlRequest, Question } from "./harness/events.js";
 
 export type ButtonPressEvent = Extract<SessionEvent, { type: "button-press" }>;
 
@@ -40,8 +42,8 @@ export interface AskOut {
 
 export interface AsksDeps {
   out: AskOut;
-  /** Writes a line to claude's stdin (the control response). */
-  respond(line: string): void;
+  /** Answers one of the harness's control requests. */
+  answer(id: string, answer: ControlAnswer): void;
   /** Runs a Telegram step in the conversation's order. */
   enqueue(step: () => Promise<void>): void;
   /** Something now waits for the owner, or nothing does any more. */
@@ -56,74 +58,6 @@ const BUTTON_TEXT_MAX = 64;
 export const MAX_SHOWN_INPUT = 1_500;
 /** What claude is told when the owner denies a permission. */
 export const DENIED_MESSAGE = "The owner denied this in Telegram.";
-
-/** The stdin line answering one of claude's control requests. */
-export function controlResponse(requestId: string, response: Record<string, unknown>): string {
-  return JSON.stringify({
-    type: "control_response",
-    response: { subtype: "success", request_id: requestId, response },
-  });
-}
-
-/** The stdin line refusing a control request the runner does not handle. */
-export function controlError(requestId: string, error: string): string {
-  return JSON.stringify({
-    type: "control_response",
-    response: { subtype: "error", request_id: requestId, error },
-  });
-}
-
-interface Option {
-  label: string;
-  description?: string;
-}
-
-interface Question {
-  question: string;
-  header?: string;
-  options: Option[];
-  multiSelect: boolean;
-}
-
-/** AskUserQuestion's questions, or undefined when they are not what the tool takes. */
-export function parseQuestions(input: Record<string, unknown>): Question[] | undefined {
-  const raw = input.questions;
-  if (!Array.isArray(raw) || raw.length === 0) {
-    return undefined;
-  }
-  const questions: Question[] = [];
-  for (const item of raw) {
-    if (item === null || typeof item !== "object") {
-      return undefined;
-    }
-    const q = item as Record<string, unknown>;
-    if (typeof q.question !== "string" || q.question.trim() === "" || !Array.isArray(q.options)) {
-      return undefined;
-    }
-    const options: Option[] = [];
-    for (const o of q.options as unknown[]) {
-      if (o === null || typeof o !== "object") {
-        return undefined;
-      }
-      const option = o as Record<string, unknown>;
-      if (typeof option.label !== "string" || option.label.trim() === "") {
-        return undefined;
-      }
-      options.push({
-        label: option.label,
-        ...(typeof option.description === "string" &&
-          option.description.trim() !== "" && { description: option.description }),
-      });
-    }
-    questions.push({
-      question: q.question,
-      ...(typeof q.header === "string" && q.header.trim() !== "" && { header: q.header }),
-      options,
-      multiSelect: q.multiSelect === true,
-    });
-  }
-  return questions;
-}
 
 /** The footer under a question: a typed message answers it too. */
 export const TYPE_HINT = "Or type your own answer.";
@@ -151,28 +85,23 @@ function buttonText(text: string): string {
  * what it would run or touch, so the owner knows what they allow. This is
  * the owner's private chat, and it is the same as a terminal shows.
  */
-export function permissionText(request: Record<string, unknown>): string {
-  const tool = typeof request.tool_name === "string" ? request.tool_name : "a tool";
-  const shownName = typeof request.display_name === "string" ? request.display_name : tool;
-  const input = (
-    request.input !== null && typeof request.input === "object" ? request.input : {}
-  ) as Record<string, unknown>;
+export function permissionText(request: Extract<ControlRequest, { kind: "permission" }>): string {
+  const tool = request.tool === "" ? "a tool" : request.tool;
+  const shownName = request.displayName ?? tool;
+  const input = request.input;
   const str = (key: string): string | undefined =>
     typeof input[key] === "string" && (input[key] as string).trim() !== ""
       ? (input[key] as string)
       : undefined;
   const lines = [`🔐 <b>Allow ${plain(shownName)}?</b>`];
-  const description =
-    typeof request.description === "string" && request.description.trim() !== ""
-      ? request.description
-      : str("description");
+  const description = request.description ?? str("description");
   if (description !== undefined) {
     lines.push(plain(description.split("\n")[0] ?? ""));
   }
-  const command = str("command");
+  const command = request.command;
   const file = str("file_path") ?? str("notebook_path") ?? str("path");
   const url = str("url");
-  if (tool === "Bash" && command !== undefined) {
+  if (command !== undefined) {
     lines.push(inCode(command));
   } else if (file !== undefined) {
     lines.push(`📄 ${plain(file)}`);
@@ -181,8 +110,8 @@ export function permissionText(request: Record<string, unknown>): string {
   } else if (Object.keys(input).length > 0) {
     lines.push(inCode(JSON.stringify(input, null, 1)));
   }
-  if (typeof request.blocked_path === "string" && request.blocked_path !== "") {
-    lines.push(`Outside the allowed folders: ${plain(request.blocked_path)}`);
+  if (request.blockedPath !== undefined) {
+    lines.push(`Outside the allowed folders: ${plain(request.blockedPath)}`);
   }
   return lines.join("\n");
 }
@@ -195,7 +124,6 @@ function answered(question: Question, answers: Record<string, string>): string {
 interface Pending {
   key: number;
   requestId: string;
-  input: Record<string, unknown>;
   /** The message it is asked in, once sent. */
   messageId?: number;
   text: string;
@@ -222,48 +150,38 @@ export class Asks {
     return this.#pending.size > 0;
   }
 
-  /** A control request from claude's stdout. */
-  onControlRequest(record: Record<string, unknown>): void {
-    const requestId = record.request_id;
-    const request = record.request;
-    if (typeof requestId !== "string" || request === null || typeof request !== "object") {
-      this.#deps.log("a malformed control request from claude; ignored");
+  /** A control request from the harness. */
+  onControlRequest(request: ControlRequest): void {
+    const requestId = request.id;
+    if (request.kind === "other") {
+      this.#deps.debug(`control request ${request.what}: not handled`);
+      this.#deps.answer(requestId, {
+        kind: "unhandled",
+        message: "not handled by the teleclaude runner",
+      });
       return;
     }
-    const body = request as Record<string, unknown>;
-    if (body.subtype !== "can_use_tool") {
-      this.#deps.debug(`control request ${String(body.subtype)}: not handled`);
-      this.#deps.respond(controlError(requestId, "not handled by the teleclaude runner"));
-      return;
-    }
-    const input = (
-      body.input !== null && typeof body.input === "object" ? body.input : {}
-    ) as Record<string, unknown>;
     const pending: Pending = {
       key: this.#nextKey++,
       requestId,
-      input,
       text: "",
       index: 0,
       answers: {},
       picked: new Set(),
     };
-    if (body.tool_name === "AskUserQuestion") {
-      const questions = parseQuestions(input);
-      if (questions === undefined) {
-        this.#deps.respond(
-          controlResponse(requestId, {
-            behavior: "deny",
-            message: "The question could not be shown in Telegram: it is not in the expected form.",
-          }),
-        );
+    if (request.kind === "question") {
+      if (request.questions === undefined) {
+        this.#deps.answer(requestId, {
+          kind: "deny",
+          message: "The question could not be shown in Telegram: it is not in the expected form.",
+        });
         return;
       }
-      pending.questions = questions;
+      pending.questions = request.questions;
       this.#deps.log("a question for the owner");
     } else {
-      pending.text = permissionText(body);
-      this.#deps.log(`a permission request for the owner (${String(body.tool_name)})`);
+      pending.text = permissionText(request);
+      this.#deps.log(`a permission request for the owner (${request.tool})`);
     }
     this.#pending.set(pending.key, pending);
     this.#changed();
@@ -285,12 +203,10 @@ export class Asks {
    */
   stopAll(): void {
     for (const pending of [...this.#pending.values()]) {
-      this.#deps.respond(
-        controlResponse(pending.requestId, {
-          behavior: "deny",
-          message: "The owner stopped the turn.",
-        }),
-      );
+      this.#deps.answer(pending.requestId, {
+        kind: "deny",
+        message: "The owner stopped the turn.",
+      });
       this.#close(pending, "⏹ Stopped.");
     }
   }
@@ -314,15 +230,11 @@ export class Asks {
     if (pending.questions === undefined) {
       if (what === "allow") {
         this.#deps.log("the owner allowed it");
-        this.#deps.respond(
-          controlResponse(pending.requestId, { behavior: "allow", updatedInput: pending.input }),
-        );
+        this.#deps.answer(pending.requestId, { kind: "allow" });
         this.#close(pending, "✅ Allowed.");
       } else if (what === "deny") {
         this.#deps.log("the owner denied it");
-        this.#deps.respond(
-          controlResponse(pending.requestId, { behavior: "deny", message: DENIED_MESSAGE }),
-        );
+        this.#deps.answer(pending.requestId, { kind: "deny", message: DENIED_MESSAGE });
         this.#close(pending, "❌ Denied.");
       }
       return;
@@ -389,12 +301,7 @@ export class Asks {
       return;
     }
     this.#deps.log("the owner answered");
-    this.#deps.respond(
-      controlResponse(pending.requestId, {
-        behavior: "allow",
-        updatedInput: { ...pending.input, answers: pending.answers },
-      }),
-    );
+    this.#deps.answer(pending.requestId, { kind: "answers", answers: pending.answers });
     this.#close(pending, undefined);
   }
 
@@ -416,12 +323,10 @@ export class Asks {
         // Nobody can answer it: claude goes on without, rather than wait forever.
         this.#deps.log("a question for the owner could not be sent; denied");
         this.#pending.delete(pending.key);
-        this.#deps.respond(
-          controlResponse(pending.requestId, {
-            behavior: "deny",
-            message: "The owner could not be asked in Telegram.",
-          }),
-        );
+        this.#deps.answer(pending.requestId, {
+          kind: "deny",
+          message: "The owner could not be asked in Telegram.",
+        });
         this.#changed();
         return;
       }

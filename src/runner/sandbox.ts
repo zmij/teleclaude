@@ -27,15 +27,11 @@ import type {
 import { DIGEST_MAX_AGE_MS, DIGEST_MAX_TURNS, sandboxSessionName } from "../shared/sandboxes.js";
 import { BriefKeeper, briefStateOf, type DigestCaps, RECAP_COMMAND } from "./briefs.js";
 import { OAUTH_TOKEN_ENV } from "./custody.js";
+import { claudeAdapter } from "./harness/claude.js";
+import type { HarnessEvent, HarnessSession } from "./harness/events.js";
 import { allowed } from "./models.js";
 import { SandboxPermissions } from "./sandbox-permissions.js";
-import {
-  connectCommand,
-  type LaunchSettings,
-  type SupervisorDeps,
-  type SupervisorOptions,
-  userMessage,
-} from "./supervisor.js";
+import type { LaunchSettings, SupervisorDeps, SupervisorOptions } from "./supervisor.js";
 
 /** The connection to the profile's socket, as the runner uses it. */
 export interface SandboxConnection {
@@ -118,6 +114,19 @@ export { sandboxSessionName };
 
 /** The session id the runner's own requests carry: it runs sessions, and is none. */
 export const RUNNER_SESSION = "sandbox-runner";
+
+/** The harness's events that show a turn of the session running. */
+const TURN_WORK: ReadonlySet<HarnessEvent["type"]> = new Set([
+  "session",
+  "init",
+  "delta",
+  "message",
+  "text",
+  "tool",
+  "api-error",
+  "taken",
+  "results",
+]);
 
 /** Back-off between attempts to link, as the owner's runner's link. */
 export const LINK_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
@@ -671,7 +680,8 @@ export class SandboxRunner {
     const deps = this.#deps;
     const options = this.#options;
     const { signal, log } = at;
-    let write: ((line: string) => void) | undefined;
+    /** The running harness session, while there is one. */
+    let write: HarnessSession | undefined;
     let expected: string | undefined;
     /** How many times claude started for this slot in this run: restarts are the rest. */
     let launches = 0;
@@ -690,7 +700,7 @@ export class SandboxRunner {
       ? undefined
       : new SandboxPermissions({
           ask: (action, askSignal) => this.#link.ask(action, askSignal),
-          respond: (line) => write?.(line),
+          answer: (id, answer) => write?.answer(id, answer),
           session: () => slot.session,
           log,
           debug: deps.debug,
@@ -708,7 +718,7 @@ export class SandboxRunner {
           if (write === undefined || running) {
             return false;
           }
-          write(userMessage(RECAP_COMMAND));
+          write.send(RECAP_COMMAND);
           return true;
         },
         idle: () => write !== undefined && !running && ownTurns === 0,
@@ -754,7 +764,7 @@ export class SandboxRunner {
     slot.briefs = briefs;
     const plan = profile.plan;
     const supervisorOptions: SupervisorOptions = {
-      claude: options.claude,
+      executable: options.claude,
       cwd: at.work,
       bot: profile.bot,
       name: sandboxSessionName(profile.profile, creator),
@@ -810,6 +820,7 @@ export class SandboxRunner {
       mark: "sandbox",
     };
     await deps.supervise(supervisorOptions, {
+      adapter: claudeAdapter,
       spawn: deps.spawn,
       readState: async () => {
         const value = await deps.files.readJson(at.stateFile);
@@ -849,29 +860,27 @@ export class SandboxRunner {
             () => {
               if (write !== undefined) {
                 ownTurns += 1;
-                write(userMessage(connectCommand(profile.bot)));
+                for (const connect of claudeAdapter.connect([profile.bot])) {
+                  write.send(connect);
+                }
               }
             },
             (error: unknown) =>
               log(`naming session ${session} failed: ${(error as Error).message}`),
           );
         },
-        output: (record) => {
-          if (permissions !== undefined && record.type === "control_request") {
-            permissions.onControlRequest(record);
+        output: (event) => {
+          if (permissions !== undefined && event.type === "control") {
+            permissions.onControlRequest(event.request);
             return;
           }
-          if (
-            permissions !== undefined &&
-            record.type === "control_cancel_request" &&
-            typeof record.request_id === "string"
-          ) {
-            permissions.onCancel(record.request_id);
+          if (permissions !== undefined && event.type === "control-cancelled") {
+            permissions.onCancel(event.id);
             return;
           }
           const session = slot.session;
-          briefs.observe(record);
-          if (record.type === "result") {
+          briefs.observe(event);
+          if (event.type === "turn-end") {
             running = false;
             // The recap's own turn, the connect, or the session's work.
             const recap = briefs.pending;
@@ -879,33 +888,25 @@ export class SandboxRunner {
             if (own) {
               ownTurns -= 1;
             }
-            briefs.turnEnded(record, recap || own);
+            briefs.turnEnded(event.end, recap || own);
             if (session !== undefined && !recap) {
               report({ kind: "report", session, turn: true });
             }
             return;
           }
-          if (
-            record.type === "stream_event" ||
-            record.type === "assistant" ||
-            record.type === "user" ||
-            (record.type === "system" && record.subtype === "init")
-          ) {
+          if (TURN_WORK.has(event.type)) {
             running = true;
           }
-          if (
-            record.type !== "system" ||
-            record.subtype !== "init" ||
-            typeof record.model !== "string"
-          ) {
+          if (event.type !== "init" || event.model === undefined) {
             return;
           }
-          const problem = modelProblem(profile, record.model);
+          const model = event.model;
+          const problem = modelProblem(profile, model);
           if (problem !== undefined) {
             log(`${problem}: stopping the session (fix the profile's model)`);
             if (session !== undefined) {
               // The creator and the owner are told, in words, by the switchboard.
-              report({ kind: "model-refused", session, model: record.model });
+              report({ kind: "model-refused", session, model });
             }
             slot.controller.abort();
             return;
@@ -914,7 +915,7 @@ export class SandboxRunner {
             report({
               kind: "report",
               session,
-              model: record.model,
+              model,
               restarts: Math.max(0, launches - 1),
             });
           }

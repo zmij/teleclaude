@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { attachClaude, feed } from "../../test/fixtures/claude-session.js";
 import { FakeCli, PLUGINS } from "../../test/fixtures/fake-plugin-cli.js";
 import type { BudgetFact } from "../shared/budget.js";
 import type { RunnerProgress } from "../shared/config.js";
 import type { QueuedMessageRef } from "../shared/protocol.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import {
-  apiErrorOf,
   CONTINUE_PROMPT,
   Conversation,
   type ConversationState,
@@ -14,16 +14,13 @@ import {
   DRAFT_INTERVAL_MS,
   DRAFT_MAX,
   DRAFT_REFRESH_MS,
-  describeTool,
   draftTail,
   FIRST_RETRY_MS,
   formatSpan,
-  interruptLine,
   LIMIT_CHECK_MS,
   LIMIT_CONTINUE_PROMPT,
   LIMIT_RESUME_SLACK_MS,
   type LimitsReading,
-  MAX_ARG,
   MAX_PROGRESS_LINES,
   MAX_QUEUED,
   MAX_RETRIES,
@@ -36,7 +33,6 @@ import {
   PROGRESS_INTERVAL_MS,
   pauseButtons,
   RETRY_AFTER_SLACK_MS,
-  rateLimitOf,
   recoverButtons,
   restartPrompt,
   STALL_CONTINUE_PROMPT,
@@ -45,11 +41,18 @@ import {
   type TurnRecord,
   TYPING_REFRESH_MS,
   usageAvailable,
-  usageLimitOf,
-  userLine,
 } from "./conversion.js";
 import { planButtons } from "./custody.js";
 import { DraftBudget } from "./draft-budget.js";
+import {
+  apiErrorOf,
+  describeTool,
+  interruptLine,
+  MAX_ARG,
+  rateLimitOf,
+  usageLimitOf,
+  userLine,
+} from "./harness/claude.js";
 import type { PluginCli } from "./harness-commands.js";
 import type { KillOutcome } from "./processes.js";
 import { FRESH_LIMITS_MS, MAX_SUSPECT_RETRIES, SUSPECT_RETRY_MS } from "./refusals.js";
@@ -196,10 +199,12 @@ function setup(
       onLimits: (reading) => limits.push(reading),
     },
   );
-  conversation.attach((line) => stdin.push(line), {
-    connecting: false,
-    ...(provider !== undefined && { provider }),
-  });
+  attachClaude(
+    conversation,
+    (line) => stdin.push(line),
+    { connecting: false, ...(provider !== undefined && { provider }) },
+    () => clock.now,
+  );
   return { out, clock, stdin, logs, waiting, limits, conversation };
 }
 
@@ -267,7 +272,7 @@ describe("Conversation: harness commands", () => {
       owner("/reload_plugins", { command: { name: "reload_plugins", args: "" } }),
     );
     expect(stdin).toEqual([userLine("/reload-plugins")]);
-    conversation.onOutput(result({ result: "Reloaded: 2 plugins", num_turns: 0 }));
+    feed(conversation, result({ result: "Reloaded: 2 plugins", num_turns: 0 }));
     await conversation.onOwnerMessage(
       owner("/reload_skills", { command: { name: "reload_skills", args: "" } }),
     );
@@ -287,10 +292,10 @@ describe("Conversation: harness commands", () => {
     expect(out.sent.map((m) => m.text)).not.toContain("Reloading plugins after the current turn.");
     expect(out.sent.map((m) => m.text)).not.toContain("Reloading skills after the current turn.");
     expect(stdin).toEqual([userLine("work")]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.settled();
     expect(stdin).toEqual([userLine("work"), userLine("/reload-plugins")]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.settled();
     expect(stdin).toEqual([
       userLine("work"),
@@ -306,7 +311,7 @@ describe("Conversation: harness commands", () => {
     await conversation.settled();
     expect(out.sent.map((m) => m.text)).toContain("Reloading plugins after the current turn.");
     expect(stdin).toEqual([userLine("work")]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(stdin).toEqual([userLine("work"), userLine("/reload-plugins")]);
   });
 
@@ -470,14 +475,14 @@ describe("Conversation: the session's commands as /h_", () => {
         ...(menu !== null && { menu }),
       },
     );
-    conversation.attach((line) => stdin.push(line), { connecting: false });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: false });
     /** claude's answer to the latest request for its commands. */
     const answer = (commands: unknown[]) => {
       const asked = stdin
         .map((line) => JSON.parse(line) as { type: string; request_id?: string })
         .filter((line) => line.type === "control_request")
         .at(-1);
-      conversation.onOutput({
+      feed(conversation, {
         type: "control_response",
         response: { subtype: "success", request_id: asked?.request_id, response: { commands } },
       });
@@ -528,9 +533,9 @@ describe("Conversation: the session's commands as /h_", () => {
         { command: "h_compact", description: "Free up context" },
       ],
     ]);
-    conversation.onOutput({ type: "system", subtype: "init", slash_commands: ["compact", "x"] });
+    feed(conversation, { type: "system", subtype: "init", slash_commands: ["compact", "x"] });
     answer([...COMMANDS, { name: "x", description: "X" }]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(logged.filter((line) => line.includes("/nothing"))).toEqual([
       "commands.menu: /nothing is not in the menu: the session has no such command or skill",
     ]);
@@ -546,7 +551,7 @@ describe("Conversation: the session's commands as /h_", () => {
     expect(menus).toEqual([[]]);
     stdin.length = 0;
     await h("h_compact");
-    conversation.onOutput(result());
+    feed(conversation, result());
     await h("h_teleclaude_telegram", "hi");
     expect(stdin).toEqual([userLine("/compact"), userLine("/teleclaude:telegram hi")]);
   });
@@ -566,7 +571,7 @@ describe("Conversation: the session's commands as /h_", () => {
     stdin.length = 0;
     await h("h_reload_plugins");
     expect(stdin).toEqual([userLine("/reload-plugins")]);
-    conversation.onOutput(result({ num_turns: 0 }));
+    feed(conversation, result({ num_turns: 0 }));
     stdin.length = 0;
     await h("h_plugin", "list");
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -603,19 +608,19 @@ describe("Conversation: the session's commands as /h_", () => {
     const { asks, answer, h, conversation, menus } = withMenu();
     answer(COMMANDS);
     expect(asks()).toBe(1);
-    conversation.onOutput({
+    feed(conversation, {
       type: "system",
       subtype: "init",
       slash_commands: COMMANDS.map((c) => c.name),
     });
     expect(asks()).toBe(1);
-    conversation.onOutput({ type: "system", subtype: "init", slash_commands: ["compact"] });
+    feed(conversation, { type: "system", subtype: "init", slash_commands: ["compact"] });
     expect(asks()).toBe(2);
     answer(COMMANDS.slice(0, 1));
     expect(menus.at(-1)).toEqual([{ command: "h_compact", description: "Free up context" }]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     await h("h_reload_skills");
-    conversation.onOutput(result({ num_turns: 0 }));
+    feed(conversation, result({ num_turns: 0 }));
     expect(asks()).toBe(3);
   });
 
@@ -643,12 +648,12 @@ describe("Conversation: the session's commands as /h_", () => {
       },
       { progress: "none", onMenu: () => {} },
     );
-    conversation.attach((line) => stdin.push(line), { connecting: false, plan: "sfp" });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: false, plan: "sfp" });
     const asked = () =>
       stdin
         .map((line) => JSON.parse(line) as { type: string; request_id?: string })
         .filter((line) => line.type === "control_request");
-    conversation.onOutput({
+    feed(conversation, {
       type: "control_response",
       response: {
         subtype: "success",
@@ -663,15 +668,15 @@ describe("Conversation: the session's commands as /h_", () => {
       owner("/h_compact", { command: { name: "h_compact", args: "" } }),
     );
     expect(stdin.at(-1)).toBe(userLine("/compact"));
-    conversation.onOutput(result());
+    feed(conversation, result());
     conversation.detach();
-    conversation.attach((line) => stdin.push(line), { connecting: false, plan: "max2" });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: false, plan: "max2" });
     expect(asked()).toHaveLength(2);
   });
 
   it("ignores answers to other requests, and asks nothing without a menu to report", () => {
     const { menus, conversation } = withMenu();
-    conversation.onOutput({
+    feed(conversation, {
       type: "control_response",
       response: { subtype: "success", request_id: "other", response: { commands: COMMANDS } },
     });
@@ -686,9 +691,9 @@ describe("Conversation", () => {
     const { out, stdin, conversation } = setup();
     await conversation.onOwnerMessage(owner("hello"));
     expect(stdin).toEqual([userLine("hello")]);
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(assistant(text("Hi **there**")));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, assistant(text("Hi **there**")));
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent).toEqual([{ id: 100, text: "Hi **there**", markdown: true }]);
     expect(out.calls[0]).toBe("typing");
@@ -702,15 +707,15 @@ describe("Conversation", () => {
     await conversation.onOwnerMessage(owner("three", { messageId: 52 }));
     expect(stdin).toEqual([userLine("one"), userLine("two"), userLine("three")]);
     expect(conversation.queued).toBe(0);
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(replay("one"));
-    conversation.onOutput(assistant(tool("Bash", { command: "sleep 5" })));
-    conversation.onOutput(toolResult("t"));
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, replay("one"));
+    feed(conversation, assistant(tool("Bash", { command: "sleep 5" })));
+    feed(conversation, toolResult("t"));
     // Taken in at the tool call's end.
-    conversation.onOutput(replay("two"));
-    conversation.onOutput(replay("three"));
-    conversation.onOutput(assistant(text("all three")));
-    conversation.onOutput(result());
+    feed(conversation, replay("two"));
+    feed(conversation, replay("three"));
+    feed(conversation, assistant(text("all three")));
+    feed(conversation, result());
     await conversation.settled();
     expect(conversation.busy).toBe(false);
     expect(conversation.idle).toBe(true);
@@ -719,35 +724,35 @@ describe("Conversation", () => {
   it("stays busy while claude still holds a message the turn didn't take in", async () => {
     const { stdin, conversation } = setup();
     await conversation.onOwnerMessage(owner("ok"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
     await conversation.onOwnerMessage(owner("ok", { messageId: 51 }));
     // The turn's own message: not the one written after it, though the text is the same.
-    conversation.onOutput(replay("ok"));
-    conversation.onOutput(assistant(text("fine")));
-    conversation.onOutput(result());
+    feed(conversation, replay("ok"));
+    feed(conversation, assistant(text("fine")));
+    feed(conversation, result());
     expect(conversation.busy).toBe(true);
     expect(conversation.idle).toBe(false);
     // Into the turn claude runs for it.
     await conversation.onOwnerMessage(owner("three", { messageId: 52 }));
     expect(stdin).toEqual([userLine("ok"), userLine("ok"), userLine("three")]);
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(replay("ok"));
-    conversation.onOutput(replay("three"));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, replay("ok"));
+    feed(conversation, replay("three"));
+    feed(conversation, result());
     expect(conversation.busy).toBe(false);
   });
 
   it("writes again to the next claude what the one that stopped had not taken", async () => {
     const { stdin, conversation } = setup();
     await conversation.onOwnerMessage(owner("one"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(replay("one"));
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, replay("one"));
     await conversation.onOwnerMessage(owner("two", { messageId: 51 }));
     expect(stdin).toEqual([userLine("one"), userLine("two")]);
     conversation.detach();
     expect(conversation.queued).toBe(1);
     // The cut turn is offered first; going on goes on with it, then this.
-    conversation.attach((line) => stdin.push(line), { connecting: false });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: false });
     await conversation.settled();
     expect(stdin).toHaveLength(2);
     await conversation.onOwnerMessage(owner("go on", { messageId: 52 }));
@@ -760,14 +765,14 @@ describe("Conversation", () => {
 
   it("writes the owner's message into a turn the plugin started", async () => {
     const { stdin, conversation } = setup();
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
     await conversation.onOwnerMessage(owner("now"));
     expect(stdin).toEqual([userLine("now")]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(conversation.busy).toBe(true);
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(replay("now"));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, replay("now"));
+    feed(conversation, result());
     expect(conversation.busy).toBe(false);
   });
 
@@ -778,7 +783,7 @@ describe("Conversation", () => {
     await conversation.onOwnerMessage(owner("after it", { messageId: 51 }));
     // Behind a command that waits, the owner's message waits too: they go in order.
     expect(stdin).toEqual([userLine("one")]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(stdin).toEqual([userLine("one"), userLine("/compact"), userLine("after it")]);
   });
 
@@ -790,7 +795,7 @@ describe("Conversation", () => {
       { out, now: () => 0, setTimer: () => ({ cancel() {} }), log: () => {}, debug: () => {} },
       { progress: "line", drafts: false },
     );
-    conversation.attach((line) => stdin.push(line), { connecting: true });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: true });
     for (let i = 0; i <= MAX_QUEUED + 1; i++) {
       await conversation.onOwnerMessage(owner(`m${i}`));
     }
@@ -807,12 +812,12 @@ describe("Conversation", () => {
       { out, now: () => 0, setTimer: () => ({ cancel() {} }), log: () => {}, debug: () => {} },
       { progress: "line", drafts: true },
     );
-    conversation.attach((line) => stdin.push(line), { connecting: true });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: true });
     await conversation.onOwnerMessage(owner("early"));
     expect(stdin).toEqual([]);
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(assistant(text("teleclaude: Connected to Telegram bot x.")));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, assistant(text("teleclaude: Connected to Telegram bot x.")));
+    feed(conversation, result());
     await conversation.settled();
     expect(out.calls).toEqual([]);
     expect(stdin).toEqual([userLine("early")]);
@@ -820,19 +825,19 @@ describe("Conversation", () => {
 
   it("sends only the main thread's text, not a subagent's", async () => {
     const { out, conversation } = setup();
-    conversation.onOutput({
+    feed(conversation, {
       type: "assistant",
       parent_tool_use_id: "toolu_1",
       message: { content: [text("subagent chatter")] },
     });
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent).toEqual([]);
   });
 
   it("line: one progress line, edited at most every interval, summarised at the end", async () => {
     const { out, clock, conversation } = setup("line");
-    conversation.onOutput(assistant(tool("Read", { file_path: "/repo/src/app.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "/repo/src/app.ts" })));
     await conversation.settled();
     // The progress line carries the turn's Stop button.
     // One tool: just the line, no list.
@@ -845,8 +850,8 @@ describe("Conversation", () => {
         buttons: stopButtons(FIRST_TURN),
       },
     ]);
-    conversation.onOutput(assistant(tool("Bash", { description: "Run tests", command: "x" })));
-    conversation.onOutput(assistant(tool("Grep", { pattern: "TODO" })));
+    feed(conversation, assistant(tool("Bash", { description: "Run tests", command: "x" })));
+    feed(conversation, assistant(tool("Grep", { pattern: "TODO" })));
     await conversation.settled();
     expect(out.edits).toEqual([]);
     clock.advance(PROGRESS_INTERVAL_MS);
@@ -858,7 +863,7 @@ describe("Conversation", () => {
       { id: 100, text: `⚙️ 🔎 TODO + 2 tools\n${list}`, buttons: stopButtons(FIRST_TURN) },
     ]);
     clock.advance(65_000);
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.settled();
     // The summary, over the list, which stays.
     expect(out.edits.at(-1)).toEqual({
@@ -872,18 +877,18 @@ describe("Conversation", () => {
 
   it("line: a turn with one tool ends with the summary alone", async () => {
     const { out, conversation } = setup("line");
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
-    conversation.onOutput(result());
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, result());
     await conversation.settled();
     expect(out.edits.at(-1)).toEqual({ id: 100, text: "✓ 1 tool · 0 s", removeButtons: true });
   });
 
   it("line: tool descriptions are escaped for HTML", async () => {
     const { out, clock, conversation } = setup("line");
-    conversation.onOutput(assistant(tool("Grep", { pattern: "a<b>&c" })));
+    feed(conversation, assistant(tool("Grep", { pattern: "a<b>&c" })));
     await conversation.settled();
     expect(out.sent[0]?.text).toBe("⚙️ 🔎 a&lt;b&gt;&amp;c");
-    conversation.onOutput(assistant(tool("Bash", { description: "</blockquote><b>x" })));
+    feed(conversation, assistant(tool("Bash", { description: "</blockquote><b>x" })));
     clock.advance(PROGRESS_INTERVAL_MS);
     await conversation.settled();
     expect(out.edits.at(-1)?.text).toBe(
@@ -896,12 +901,13 @@ describe("Conversation", () => {
     const { out, clock, conversation } = setup("line");
     const count = MAX_PROGRESS_LINES + 15;
     for (let i = 0; i < count; i++) {
-      conversation.onOutput(
+      feed(
+        conversation,
         assistant(tool("Bash", { description: `step ${i} ${"x".repeat(MAX_ARG)}` })),
       );
     }
     clock.advance(PROGRESS_INTERVAL_MS);
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.settled();
     const last = out.edits.at(-1)?.text ?? "";
     const quoted = last.split("<blockquote expandable>")[1]?.split("\n") ?? [];
@@ -915,10 +921,10 @@ describe("Conversation", () => {
 
   it("line: a subagent is one line with the count of its calls", async () => {
     const { out, clock, conversation } = setup("line");
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" }, "r1")));
-    conversation.onOutput(assistant(tool("Agent", { description: "Find the formatter" }, "a1")));
-    conversation.onOutput(sub("a1", tool("Grep", { pattern: "format" }, "s1")));
-    conversation.onOutput(sub("a1", tool("Read", { file_path: "format.ts" }, "s2")));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    feed(conversation, assistant(tool("Agent", { description: "Find the formatter" }, "a1")));
+    feed(conversation, sub("a1", tool("Grep", { pattern: "format" }, "s1")));
+    feed(conversation, sub("a1", tool("Read", { file_path: "format.ts" }, "s2")));
     clock.advance(PROGRESS_INTERVAL_MS);
     await conversation.settled();
     // The one subagent running: its own latest call shows on the first line.
@@ -927,8 +933,8 @@ describe("Conversation", () => {
         "<blockquote expandable>📖 a.ts\n🤖 Find the formatter · 2 tools</blockquote>",
     );
     // Two subagents at once: the first line shows the subagent's line instead.
-    conversation.onOutput(assistant(tool("Agent", { description: "Check docs" }, "a2")));
-    conversation.onOutput(sub("a2", tool("Glob", { pattern: "docs/*" }, "s3")));
+    feed(conversation, assistant(tool("Agent", { description: "Check docs" }, "a2")));
+    feed(conversation, sub("a2", tool("Glob", { pattern: "docs/*" }, "s3")));
     clock.advance(PROGRESS_INTERVAL_MS);
     await conversation.settled();
     expect(out.edits.at(-1)?.text).toBe(
@@ -936,12 +942,12 @@ describe("Conversation", () => {
         "<blockquote expandable>📖 a.ts\n🤖 Find the formatter · 2 tools\n🤖 Check docs · 1 tool</blockquote>",
     );
     // The first one is done: the other is the one running again.
-    conversation.onOutput(toolResult("a1"));
-    conversation.onOutput(sub("a2", tool("Read", { file_path: "README.md" }, "s4")));
+    feed(conversation, toolResult("a1"));
+    feed(conversation, sub("a2", tool("Read", { file_path: "README.md" }, "s4")));
     clock.advance(PROGRESS_INTERVAL_MS);
     await conversation.settled();
     expect(out.edits.at(-1)?.text.split("\n")[0]).toBe("⚙️ 🤖 Check docs › 📖 README.md + 6 tools");
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.settled();
     expect(out.edits.at(-1)?.text.split("\n")[0]).toBe("✓ 7 tools · 9 s");
   });
@@ -949,11 +955,11 @@ describe("Conversation", () => {
   it("line: Stop leaves the list under the stopped summary", async () => {
     const { out, conversation } = setup("line");
     await conversation.onOwnerMessage(owner("go"));
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
-    conversation.onOutput(assistant(tool("Read", { file_path: "b.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "b.ts" })));
     await conversation.settled();
     conversation.onButtonPress(press(100, `stop:${FIRST_TURN}`));
-    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    feed(conversation, result({ subtype: "error_during_execution", is_error: true }));
     await conversation.settled();
     expect(out.edits.at(-1)).toEqual({
       id: 100,
@@ -964,8 +970,8 @@ describe("Conversation", () => {
 
   it("line: no progress message for a turn without tools", async () => {
     const { out, conversation } = setup("line");
-    conversation.onOutput(assistant(text("just text")));
-    conversation.onOutput(result());
+    feed(conversation, assistant(text("just text")));
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent.map((m) => m.text)).toEqual(["just text"]);
     expect(out.edits).toEqual([]);
@@ -973,20 +979,20 @@ describe("Conversation", () => {
 
   it("each: tool lines go out in batches", async () => {
     const { out, clock, conversation } = setup("each");
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
-    conversation.onOutput(assistant(tool("Read", { file_path: "b.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "b.ts" })));
     clock.advance(PROGRESS_INTERVAL_MS);
-    conversation.onOutput(assistant(tool("Write", { file_path: "c.ts" })));
-    conversation.onOutput(result());
+    feed(conversation, assistant(tool("Write", { file_path: "c.ts" })));
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent.map((m) => m.text)).toEqual(["📖 a.ts\n📖 b.ts", "✏️ c.ts"]);
   });
 
   it("none: no tool activity at all", async () => {
     const { out, clock, conversation } = setup("none");
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
     clock.advance(PROGRESS_INTERVAL_MS);
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent).toEqual([]);
     expect(out.edits).toEqual([]);
@@ -1019,8 +1025,8 @@ describe("Conversation", () => {
     expect(stdin).toEqual([]);
     expect(out.sent.map((m) => m.text)).toEqual(["Progress: each."]);
     expect(conversation.progress).toBe("each");
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
-    conversation.onOutput(result());
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent.map((m) => m.text)).toEqual(["Progress: each.", "📖 a.ts"]);
     expect(out.edits).toEqual([]);
@@ -1029,12 +1035,12 @@ describe("Conversation", () => {
   it("/progress mid-turn keeps a shown progress line to the turn's end", async () => {
     const { out, conversation } = setup("line");
     await conversation.onOwnerMessage(owner("go"));
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
     await conversation.settled();
     await conversation.onOwnerMessage(
       owner("/progress none", { command: { name: "progress", args: "none" } }),
     );
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent.map((m) => m.text)).toContain("Progress: none from the next turn.");
     // The line became its summary, without the Stop button.
@@ -1042,8 +1048,8 @@ describe("Conversation", () => {
     expect(out.edits.at(-1)?.removeButtons).toBe(true);
     const before = out.sent.length;
     await conversation.onOwnerMessage(owner("again"));
-    conversation.onOutput(assistant(tool("Read", { file_path: "b.ts" })));
-    conversation.onOutput(result());
+    feed(conversation, assistant(tool("Read", { file_path: "b.ts" })));
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent.length).toBe(before);
   });
@@ -1071,10 +1077,10 @@ describe("Conversation", () => {
   it("/stop interrupts the current turn and the summary says it stopped", async () => {
     const { out, stdin, conversation } = setup("line");
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput(assistant(tool("Bash", { description: "Long job" })));
+    feed(conversation, assistant(tool("Bash", { description: "Long job" })));
     await conversation.onOwnerMessage(owner("/stop", { command: { name: "stop", args: "" } }));
     expect(stdin[1]).toBe(interruptLine("teleclaude-stop-1"));
-    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    feed(conversation, result({ subtype: "error_during_execution", is_error: true }));
     await conversation.settled();
     expect(out.sent.map((m) => m.text)).toContain("Stopping the current turn.");
     expect(out.edits.at(-1)?.text).toMatch(/^⏹ stopped 1 tool/);
@@ -1091,16 +1097,17 @@ describe("Conversation", () => {
 
   it("a turn that ends in an error says so", async () => {
     const { out, conversation } = setup();
-    conversation.onOutput(assistant(text("trying")));
-    conversation.onOutput(result({ subtype: "error_max_turns", is_error: true }));
+    feed(conversation, assistant(text("trying")));
+    feed(conversation, result({ subtype: "error_max_turns", is_error: true }));
     await conversation.settled();
     expect(out.sent.at(-1)?.text).toBe("⚠️ The turn ended with an error (error_max_turns).");
   });
 
   it("a turn marked success but an error shows the error's text", async () => {
     const { out, conversation } = setup();
-    conversation.onOutput(assistant(text("trying")));
-    conversation.onOutput(
+    feed(conversation, assistant(text("trying")));
+    feed(
+      conversation,
       result({ subtype: "success", is_error: true, result: "API Error: 400 model not found" }),
     );
     await conversation.settled();
@@ -1111,8 +1118,9 @@ describe("Conversation", () => {
 
   it("a turn marked success but an error whose result is the answer sent says nothing more", async () => {
     const { out, conversation } = setup();
-    conversation.onOutput(assistant(text("Here is the answer.")));
-    conversation.onOutput(
+    feed(conversation, assistant(text("Here is the answer.")));
+    feed(
+      conversation,
       result({ subtype: "success", is_error: true, result: "Here is the answer." }),
     );
     await conversation.settled();
@@ -1124,8 +1132,8 @@ describe("Conversation", () => {
 
   it("a turn marked success but an error with no text says only that", async () => {
     const { out, conversation } = setup();
-    conversation.onOutput(assistant(text("trying")));
-    conversation.onOutput(result({ subtype: "success", is_error: true }));
+    feed(conversation, assistant(text("trying")));
+    feed(conversation, result({ subtype: "success", is_error: true }));
     await conversation.settled();
     expect(out.sent.at(-1)?.text).toBe("⚠️ The turn ended with an error.");
   });
@@ -1152,13 +1160,13 @@ describe("Conversation", () => {
   it("a claude that exits ends its turn and holds messages until the next one", async () => {
     const { stdin, conversation } = setup("line");
     await conversation.onOwnerMessage(owner("one"));
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
     conversation.detach();
     expect(conversation.busy).toBe(false);
     await conversation.onOwnerMessage(owner("two"));
     expect(stdin).toEqual([userLine("one")]);
     const next: string[] = [];
-    conversation.attach((line) => next.push(line), { connecting: false });
+    attachClaude(conversation, (line) => next.push(line), { connecting: false });
     // Writing while the cut turn waits goes on with it, the message into that turn.
     expect(next).toEqual([userLine(restartPrompt("claude stopped", [])), userLine("two")]);
   });
@@ -1168,15 +1176,15 @@ describe("Conversation with drafts", () => {
   it("shows typing… until text streams, then the answer as it is written; no empty draft", async () => {
     const { out, clock, conversation } = setup("line", true);
     await conversation.onOwnerMessage(owner("hello"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
     await conversation.settled();
     expect(out.drafts).toEqual([]);
     expect(out.calls).toEqual(["typing"]);
-    conversation.onOutput(delta("Hi "));
+    feed(conversation, delta("Hi "));
     await conversation.settled();
     // The first text shows at once.
     expect(out.drafts.map((d) => d.text)).toEqual(["Hi"]);
-    conversation.onOutput(delta("**there**"));
+    feed(conversation, delta("**there**"));
     await conversation.settled();
     // Throttled: the next update waits for the interval, with everything since.
     expect(out.drafts).toHaveLength(1);
@@ -1185,8 +1193,8 @@ describe("Conversation with drafts", () => {
     expect(out.drafts.map((d) => d.text)).toEqual(["Hi", "Hi **there**"]);
     const id = out.drafts[0]?.id;
     expect(out.drafts.every((d) => d.id === id)).toBe(true);
-    conversation.onOutput(assistant(text("Hi **there**")));
-    conversation.onOutput(result());
+    feed(conversation, assistant(text("Hi **there**")));
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent.map((m) => m.text)).toEqual(["Hi **there**"]);
     clock.advance(DRAFT_REFRESH_MS * 2);
@@ -1204,7 +1212,7 @@ describe("Conversation with drafts", () => {
         { out, now: () => clock.now, setTimer: clock.setTimer, log: () => {}, debug: () => {} },
         { progress: "none", drafts: true, draftSlots: budget },
       );
-      conversation.attach(() => {}, { connecting: false });
+      attachClaude(conversation, () => {}, { connecting: false });
       return { out, conversation };
     };
     const a = session();
@@ -1212,19 +1220,19 @@ describe("Conversation with drafts", () => {
     await a.conversation.onOwnerMessage(owner("one"));
     await b.conversation.onOwnerMessage(owner("two"));
     // Alone, a session drafts at once and then once a second, as without the budget.
-    a.conversation.onOutput(delta("A1"));
+    feed(a.conversation, delta("A1"));
     await a.conversation.settled();
     expect(a.out.drafts.map((d) => d.text)).toEqual(["A1"]);
     // Both streaming: the chat's one update a second goes to each in turn.
-    b.conversation.onOutput(delta("B1"));
-    a.conversation.onOutput(delta(" A2"));
+    feed(b.conversation, delta("B1"));
+    feed(a.conversation, delta(" A2"));
     await b.conversation.settled();
     expect(b.out.drafts).toEqual([]);
     clock.advance(DRAFT_INTERVAL_MS);
     await Promise.all([a.conversation.settled(), b.conversation.settled()]);
     expect(b.out.drafts.map((d) => d.text)).toEqual(["B1"]);
     expect(a.out.drafts).toHaveLength(1);
-    b.conversation.onOutput(delta(" B2"));
+    feed(b.conversation, delta(" B2"));
     clock.advance(DRAFT_INTERVAL_MS);
     await Promise.all([a.conversation.settled(), b.conversation.settled()]);
     expect(a.out.drafts.map((d) => d.text)).toEqual(["A1", "A1 A2"]);
@@ -1233,16 +1241,16 @@ describe("Conversation with drafts", () => {
     await Promise.all([a.conversation.settled(), b.conversation.settled()]);
     expect(b.out.drafts.map((d) => d.text)).toEqual(["B1", "B1 B2"]);
     // A finished message is never held back by the budget.
-    a.conversation.onOutput(delta(" A3"));
-    b.conversation.onOutput(assistant(text("B1 B2 done")));
-    b.conversation.onOutput(result());
+    feed(a.conversation, delta(" A3"));
+    feed(b.conversation, assistant(text("B1 B2 done")));
+    feed(b.conversation, result());
     await b.conversation.settled();
     expect(b.out.sent.map((m) => m.text)).toEqual(["B1 B2 done"]);
     // b's turn is over: a has the chat's budget to itself again.
     clock.advance(DRAFT_INTERVAL_MS);
     await a.conversation.settled();
     expect(a.out.drafts.map((d) => d.text)).toEqual(["A1", "A1 A2", "A1 A2 A3"]);
-    a.conversation.onOutput(delta(" A4"));
+    feed(a.conversation, delta(" A4"));
     clock.advance(DRAFT_INTERVAL_MS);
     await a.conversation.settled();
     expect(a.out.drafts.at(-1)?.text).toBe("A1 A2 A3 A4");
@@ -1252,11 +1260,11 @@ describe("Conversation with drafts", () => {
   it("follows up with what streamed while a draft was on its way", async () => {
     const { out, clock, conversation } = setup("none", true);
     await conversation.onOwnerMessage(owner("go"));
-    conversation.onOutput(delta("One"));
+    feed(conversation, delta("One"));
     // The draft is queued, not yet sent, when more comes.
-    conversation.onOutput(delta(" two"));
+    feed(conversation, delta(" two"));
     await conversation.settled();
-    conversation.onOutput(delta(" three"));
+    feed(conversation, delta(" three"));
     await conversation.settled();
     clock.advance(DRAFT_INTERVAL_MS);
     await conversation.settled();
@@ -1266,17 +1274,17 @@ describe("Conversation with drafts", () => {
   it("keeps typing… up between messages and while tools run, with no draft", async () => {
     const { out, clock, conversation } = setup("none", true);
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput(assistant(text("Looking.")));
+    feed(conversation, assistant(text("Looking.")));
     await conversation.settled();
     expect(out.calls).toEqual(["typing", "send Looking.", "typing"]);
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
     clock.advance(TYPING_REFRESH_MS);
     await conversation.settled();
     clock.advance(TYPING_REFRESH_MS);
     await conversation.settled();
     expect(out.calls).toEqual(["typing", "send Looking.", "typing", "typing", "typing"]);
     expect(out.drafts).toEqual([]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     clock.advance(TYPING_REFRESH_MS * 2);
     await conversation.settled();
     // The turn is over: no more typing….
@@ -1286,7 +1294,7 @@ describe("Conversation with drafts", () => {
   it("leaves a subagent's text out of the draft", async () => {
     const { out, clock, conversation } = setup("none", true);
     await conversation.onOwnerMessage(owner("go"));
-    conversation.onOutput(delta("secret plan", "toolu_1"));
+    feed(conversation, delta("secret plan", "toolu_1"));
     clock.advance(DRAFT_INTERVAL_MS);
     await conversation.settled();
     expect(out.drafts).toEqual([]);
@@ -1295,7 +1303,7 @@ describe("Conversation with drafts", () => {
   it("Stop under the draft interrupts the turn and keeps what was written", async () => {
     const { out, stdin, clock, conversation } = setup("none", true);
     await conversation.onOwnerMessage(owner("write a lot"));
-    conversation.onOutput(delta("Part one"));
+    feed(conversation, delta("Part one"));
     clock.advance(DRAFT_INTERVAL_MS);
     await conversation.settled();
     const id = out.drafts[0]?.id as number;
@@ -1303,9 +1311,9 @@ describe("Conversation with drafts", () => {
     expect(stdin).toHaveLength(1);
     conversation.onDraftStopped(id);
     expect(stdin[1]).toBe(interruptLine("teleclaude-stop-1"));
-    conversation.onOutput(delta(" and two"));
+    feed(conversation, delta(" and two"));
     clock.advance(DRAFT_INTERVAL_MS);
-    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    feed(conversation, result({ subtype: "error_during_execution", is_error: true }));
     await conversation.settled();
     // Stop ends the drafts at once.
     expect(out.drafts).toHaveLength(1);
@@ -1316,15 +1324,15 @@ describe("Conversation with drafts", () => {
     const { out, clock, conversation } = setup("none", true);
     out.draftOk = false;
     await conversation.onOwnerMessage(owner("hi"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
     await conversation.settled();
     expect(out.calls).toEqual(["typing"]);
-    conversation.onOutput(delta("text"));
+    feed(conversation, delta("text"));
     await conversation.settled();
     expect(out.calls).toEqual(["typing", "draft text", "typing"]);
-    conversation.onOutput(delta(" more"));
+    feed(conversation, delta(" more"));
     clock.advance(DRAFT_INTERVAL_MS);
-    conversation.onOutput(assistant(text("text more")));
+    feed(conversation, assistant(text("text more")));
     await conversation.settled();
     expect(out.calls).toEqual(["typing", "draft text", "typing", "send text more", "typing"]);
   });
@@ -1430,7 +1438,8 @@ describe("Conversation with questions and permissions", () => {
     const { out, stdin, waiting, conversation } = setup("none");
     await conversation.onOwnerMessage(owner("check the host"));
     const input = { command: "cat /etc/hostname", description: "Print the hostname" };
-    conversation.onOutput(
+    feed(
+      conversation,
       canUse("r1", "Bash", input, {
         description: "Print the hostname",
         blocked_path: "/etc/hostname",
@@ -1479,7 +1488,7 @@ describe("Conversation with questions and permissions", () => {
   it("denies when the owner presses Deny", async () => {
     const { out, stdin, conversation } = setup("none");
     await conversation.onOwnerMessage(owner("edit"));
-    conversation.onOutput(canUse("r2", "Write", { file_path: "/tmp/<x>.txt", content: "secret" }));
+    feed(conversation, canUse("r2", "Write", { file_path: "/tmp/<x>.txt", content: "secret" }));
     await conversation.settled();
     const asked = out.sent.at(-1);
     // The file, escaped; never the content.
@@ -1516,7 +1525,7 @@ describe("Conversation with questions and permissions", () => {
         },
       ],
     };
-    conversation.onOutput(canUse("q1", "AskUserQuestion", input));
+    feed(conversation, canUse("q1", "AskUserQuestion", input));
     await conversation.settled();
     const asked = out.sent.at(-1);
     expect(asked?.text).toBe(
@@ -1571,7 +1580,7 @@ describe("Conversation with questions and permissions", () => {
         },
       ],
     };
-    conversation.onOutput(canUse("q2", "AskUserQuestion", input));
+    feed(conversation, canUse("q2", "AskUserQuestion", input));
     await conversation.settled();
     const id = out.sent.at(-1)?.id ?? 0;
     expect(out.sent.at(-1)?.buttons?.at(-1)).toEqual([{ text: "Done", label: "ask:1:0:done" }]);
@@ -1597,7 +1606,7 @@ describe("Conversation with questions and permissions", () => {
   it("takes typed text as the answer to a multiple-choice question, but never for a permission", async () => {
     const { out, stdin, conversation } = setup("none");
     await conversation.onOwnerMessage(owner("pick"));
-    conversation.onOutput(canUse("p1", "Bash", { command: "make" }));
+    feed(conversation, canUse("p1", "Bash", { command: "make" }));
     await conversation.settled();
     // Only a permission waits: text is never its answer, it goes to claude as a message.
     await conversation.onOwnerMessage(owner("yes"));
@@ -1609,7 +1618,7 @@ describe("Conversation with questions and permissions", () => {
         { question: "Which?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] },
       ],
     };
-    conversation.onOutput(canUse("q3", "AskUserQuestion", input));
+    feed(conversation, canUse("q3", "AskUserQuestion", input));
     await conversation.settled();
     const id = out.sent.at(-1)?.id ?? 0;
     conversation.onButtonPress(press(id, "ask:2:0:0"));
@@ -1638,7 +1647,7 @@ describe("Conversation with questions and permissions", () => {
     const input = {
       questions: [{ question: "Go?", options: [{ label: "Yes" }, { label: "No" }] }],
     };
-    conversation.onOutput(canUse("q4", "AskUserQuestion", input));
+    feed(conversation, canUse("q4", "AskUserQuestion", input));
     await conversation.settled();
     const id = out.sent.at(-1)?.id ?? 0;
     await conversation.onOwnerMessage(owner("/stop", { command: { name: "stop", args: "" } }));
@@ -1656,11 +1665,11 @@ describe("Conversation with questions and permissions", () => {
   it("ends what waits on /stop and on claude's cancel, and when claude exits", async () => {
     const { out, stdin, waiting, conversation } = setup("none");
     await conversation.onOwnerMessage(owner("go"));
-    conversation.onOutput(canUse("r1", "Bash", { command: "rm -rf build" }));
-    conversation.onOutput(canUse("r2", "Bash", { command: "make" }));
+    feed(conversation, canUse("r1", "Bash", { command: "rm -rf build" }));
+    feed(conversation, canUse("r2", "Bash", { command: "make" }));
     await conversation.settled();
     const [first, second] = out.sent.slice(-2);
-    conversation.onOutput({ type: "control_cancel_request", request_id: "r1" });
+    feed(conversation, { type: "control_cancel_request", request_id: "r1" });
     await conversation.settled();
     expect(out.edits.at(-1)).toMatchObject({ id: first?.id, removeButtons: true });
     expect(out.edits.at(-1)?.text.endsWith("⏹ Cancelled.")).toBe(true);
@@ -1679,10 +1688,10 @@ describe("Conversation with questions and permissions", () => {
     expect(out.edits.find((e) => e.id === second?.id)?.text.endsWith("⏹ Stopped.")).toBe(true);
     expect(waiting).toEqual([true, false]);
     // claude cancels it too: nothing more happens.
-    conversation.onOutput({ type: "control_cancel_request", request_id: "r2" });
-    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    feed(conversation, { type: "control_cancel_request", request_id: "r2" });
+    feed(conversation, result({ subtype: "error_during_execution", is_error: true }));
     await conversation.onOwnerMessage(owner("again"));
-    conversation.onOutput(canUse("r3", "Bash", { command: "ls" }));
+    feed(conversation, canUse("r3", "Bash", { command: "ls" }));
     await conversation.settled();
     conversation.detach();
     await conversation.settled();
@@ -1693,11 +1702,11 @@ describe("Conversation with questions and permissions", () => {
   it("pauses the draft while a question waits", async () => {
     const { out, clock, conversation } = setup("none", true);
     await conversation.onOwnerMessage(owner("go"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(delta("Checking"));
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, delta("Checking"));
     await conversation.settled();
     expect(out.drafts).toHaveLength(1);
-    conversation.onOutput(canUse("r1", "Bash", { command: "ls" }));
+    feed(conversation, canUse("r1", "Bash", { command: "ls" }));
     await conversation.settled();
     const typed = out.calls.filter((c) => c === "typing").length;
     clock.advance(DRAFT_REFRESH_MS * 3);
@@ -1716,9 +1725,9 @@ describe("Conversation with questions and permissions", () => {
     const { out, stdin, conversation } = setup("none");
     await conversation.onOwnerMessage(owner("go"));
     out.sendOk = false;
-    conversation.onOutput(canUse("r1", "Bash", { command: "ls" }));
-    conversation.onOutput(canUse("q1", "AskUserQuestion", { questions: "what?" }));
-    conversation.onOutput({
+    feed(conversation, canUse("r1", "Bash", { command: "ls" }));
+    feed(conversation, canUse("q1", "AskUserQuestion", { questions: "what?" }));
+    feed(conversation, {
       type: "control_request",
       request_id: "h1",
       request: { subtype: "hook_callback" },
@@ -1748,7 +1757,7 @@ describe("Conversation's Stop button", () => {
   it("line: Stop on the progress line stops its own turn, and goes when the turn ends", async () => {
     const { out, stdin, conversation } = setup("line");
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput(assistant(tool("Bash", { description: "Long job" })));
+    feed(conversation, assistant(tool("Bash", { description: "Long job" })));
     await conversation.settled();
     expect(out.sent[0]?.buttons).toEqual(stopButtons(FIRST_TURN));
     // Another turn's Stop, or a Stop label under another message: ignored.
@@ -1757,7 +1766,7 @@ describe("Conversation's Stop button", () => {
     expect(stdin).toHaveLength(1);
     conversation.onButtonPress(press(100, `stop:${FIRST_TURN}`));
     expect(stdin[1]).toBe(interruptLine("teleclaude-stop-1"));
-    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    feed(conversation, result({ subtype: "error_during_execution", is_error: true }));
     await conversation.settled();
     expect(out.edits.at(-1)).toMatchObject({ id: 100, removeButtons: true });
     expect(out.edits.at(-1)?.text).toMatch(/^⏹ stopped 1 tool/);
@@ -1771,15 +1780,15 @@ describe("Conversation's Stop button", () => {
 
   it("each: the turn's first batch carries Stop, taken off when the turn ends", async () => {
     const { out, clock, conversation } = setup("each");
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
-    conversation.onOutput(assistant(tool("Read", { file_path: "b.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "b.ts" })));
     clock.advance(PROGRESS_INTERVAL_MS);
     await conversation.settled();
     expect(out.sent).toEqual([
       { id: 100, text: "📖 a.ts\n📖 b.ts", silent: true, buttons: stopButtons(FIRST_TURN) },
     ]);
-    conversation.onOutput(assistant(tool("Write", { file_path: "c.ts" })));
-    conversation.onOutput(result());
+    feed(conversation, assistant(tool("Write", { file_path: "c.ts" })));
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent[1]).toEqual({ id: 101, text: "✏️ c.ts", silent: true });
     expect(out.edits).toEqual([{ id: 100, text: "📖 a.ts\n📖 b.ts", removeButtons: true }]);
@@ -1803,9 +1812,9 @@ describe("apiErrorOf", () => {
 describe("Conversation after API errors", () => {
   /** One failed attempt: claude's init, its API error, and the turn's end. */
   const fail = (conversation: Conversation, kind?: string) => {
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(apiFailure(kind));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, apiFailure(kind));
+    feed(conversation, result());
   };
 
   it("goes on after a transient one with a back-off, in one status edited in place", async () => {
@@ -1828,9 +1837,9 @@ describe("Conversation after API errors", () => {
     expect(out.edits.at(-1)?.text).toMatch(/going on in 10 s \(attempt 2 of 5\)/);
     clock.advance(FIRST_RETRY_MS * 2);
     expect(stdin[2]).toBe(userLine(CONTINUE_PROMPT));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(assistant(text("Done.")));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, assistant(text("Done.")));
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent.map((m) => m.text)).toEqual([out.sent[0]?.text, "Done."]);
     expect(out.edits.at(-1)).toEqual({ id: 100, text: "✓ Went on after the API error." });
@@ -1909,9 +1918,9 @@ describe("Conversation after API errors that say when they lift", () => {
     },
   })}`;
   const fail = (conversation: Conversation, message: string, extra = {}) => {
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput({ ...assistant(text(message)), error: "rate_limit", ...extra });
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, { ...assistant(text(message)), error: "rate_limit", ...extra });
+    feed(conversation, result());
   };
   const codex = () => setup("line", false, undefined, undefined, "codex");
 
@@ -2012,12 +2021,12 @@ describe("Conversation after API errors that say when they lift", () => {
   it("a turn the model answered ends a usage limit remembered from before", async () => {
     const { limits, conversation } = setup("line");
     const resetsAt = Math.round(1_000_000 / 1000) + 3600;
-    conversation.onOutput(rateLimitEvent("rejected", resetsAt));
+    feed(conversation, rateLimitEvent("rejected", resetsAt));
     expect(limits.at(-1)?.limited).toBe(true);
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(assistant(text("Done.")));
-    conversation.onOutput(result({ usage: { output_tokens: 3 } }));
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, assistant(text("Done.")));
+    feed(conversation, result({ usage: { output_tokens: 3 } }));
     await conversation.settled();
     expect(limits.at(-1)).toMatchObject({ limited: false });
     expect(limits.at(-1)?.resetsAt).toBeUndefined();
@@ -2035,9 +2044,9 @@ describe("Conversation checks a usage-limit refusal against the account's limits
   })}`;
   const COOLING_MS = (2 * 3600 + 22 * 60 + 16) * 1000;
   const fail = (conversation: Conversation, message = cooling, extra = {}) => {
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput({ ...assistant(text(message)), error: "rate_limit", ...extra });
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, { ...assistant(text(message)), error: "rate_limit", ...extra });
+    feed(conversation, result());
   };
   const flush = async (conversation: Conversation) => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -2127,8 +2136,8 @@ describe("Conversation checks a usage-limit refusal against the account's limits
     clock.advance(1);
     expect(stdin[1]).toBe(userLine(CONTINUE_PROMPT));
     // It goes through this time.
-    conversation.onOutput(assistant(text("Done.")));
-    conversation.onOutput(result({ usage: { output_tokens: 3 } }));
+    feed(conversation, assistant(text("Done.")));
+    feed(conversation, result({ usage: { output_tokens: 3 } }));
     await flush(conversation);
     expect(out.edits.at(-1)?.text).toBe("✓ Went on after the API error.");
   });
@@ -2277,15 +2286,15 @@ describe("rateLimitOf and usageLimitOf (#225, step 6)", () => {
 
 describe("Conversation at a usage limit (#225, step 6)", () => {
   const limitHit = (conversation: Conversation, resetsAtMs: number) => {
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(rateLimitEvent("rejected", Math.round(resetsAtMs / 1000), 1));
-    conversation.onOutput(apiFailure("rate_limit"));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, rateLimitEvent("rejected", Math.round(resetsAtMs / 1000), 1));
+    feed(conversation, apiFailure("rate_limit"));
+    feed(conversation, result());
   };
 
   it("reports each reading", () => {
     const { limits, conversation } = setup("line");
-    conversation.onOutput(rateLimitEvent("allowed", 1_800_000_000));
+    feed(conversation, rateLimitEvent("allowed", 1_800_000_000));
     expect(limits).toHaveLength(1);
     expect(limits[0]?.limited).toBe(false);
   });
@@ -2293,9 +2302,9 @@ describe("Conversation at a usage limit (#225, step 6)", () => {
   it("retries a plain 429 with a back-off, with no pause", async () => {
     const { out, clock, stdin, conversation } = setup("line");
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(apiFailure("rate_limit"));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, apiFailure("rate_limit"));
+    feed(conversation, result());
     await conversation.settled();
     expect(conversation.paused).toBe(false);
     expect(out.sent[0]?.text).toMatch(/rate limiting .*going on in 5 s \(attempt 1 of 5\)/);
@@ -2329,7 +2338,7 @@ describe("Conversation at a usage limit (#225, step 6)", () => {
       text: "▶️ The usage limit lifted: going on.",
       removeButtons: true,
     });
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(stdin[2]).toBe(userLine("later"));
   });
 
@@ -2361,7 +2370,7 @@ describe("Conversation at a usage limit (#225, step 6)", () => {
       "✖ Not going on after the usage limit. 1 waiting message(s) go now.",
     );
 
-    conversation.onOutput(result());
+    feed(conversation, result());
     limitHit(conversation, clock.now + 3_600_000);
     await conversation.onOwnerMessage(owner("/stop", { command: { name: "stop", args: "" } }));
     await conversation.settled();
@@ -2373,22 +2382,22 @@ describe("Conversation at a usage limit (#225, step 6)", () => {
   it("pauses on claude's usage-limit message even without a rejected event", async () => {
     const { clock, conversation } = setup("line");
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput({
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, {
       ...assistant(text(`Claude AI usage limit reached|${Math.round(clock.now / 1000) + 3600}`)),
       error: "rate_limit",
     });
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(conversation.paused).toBe(true);
   });
 });
 
 describe("Conversation's usage-limit pause ends early when usage is available again", () => {
   const limitHit = (conversation: Conversation, resetsAtMs: number) => {
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(rateLimitEvent("rejected", Math.round(resetsAtMs / 1000), 1));
-    conversation.onOutput(apiFailure("rate_limit"));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, rateLimitEvent("rejected", Math.round(resetsAtMs / 1000), 1));
+    feed(conversation, apiFailure("rate_limit"));
+    feed(conversation, result());
   };
   const fact = (at: number, percent: number): BudgetFact => ({
     source: "claude",
@@ -2424,8 +2433,8 @@ describe("Conversation's usage-limit pause ends early when usage is available ag
       "codex",
     );
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput({
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, {
       ...assistant(
         text(
           'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"All credentials for model gpt-6.3-astra are cooling down via provider codex (last error: usage_limit_reached: The usage limit has been reached) (retry after 2h22m16s)"}}',
@@ -2433,7 +2442,7 @@ describe("Conversation's usage-limit pause ends early when usage is available ag
       ),
       error: "rate_limit",
     });
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.settled();
     expect(out.sent[0]?.text).toMatch(
       /The session goes on by itself at the reset, or sooner once usage is available again; a message of yours tries again at once\./,
@@ -2487,7 +2496,7 @@ describe("Conversation's usage-limit pause ends early when usage is available ag
       text: "▶️ Usage is available again: going on.",
       removeButtons: true,
     });
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(stdin[2]).toBe(userLine("later"));
     // Neither the checks nor the reset timer do anything more.
     clock.advance(3 * 86_400_000);
@@ -2501,7 +2510,7 @@ describe("Conversation's usage-limit pause ends early when usage is available ag
     await conversation.onOwnerMessage(owner("work"));
     limitHit(conversation, clock.now + 86_400_000);
     await conversation.settled();
-    conversation.onOutput(rateLimitEvent("allowed", Math.round(clock.now / 1000) + 3600, 0.03));
+    feed(conversation, rateLimitEvent("allowed", Math.round(clock.now / 1000) + 3600, 0.03));
     await conversation.settled();
     expect(conversation.paused).toBe(false);
     expect(stdin[1]).toBe(userLine(LIMIT_CONTINUE_PROMPT));
@@ -2542,7 +2551,7 @@ describe("Conversation's usage-limit pause ends early when usage is available ag
     expect(out.sent.at(-1)?.text).toMatch(/goes on by itself at the reset\.$/);
     const reads = budget.reads;
     clock.advance(10 * LIMIT_CHECK_MS);
-    conversation.onOutput(rateLimitEvent("allowed", Math.round(clock.now / 1000) + 3600, 0.03));
+    feed(conversation, rateLimitEvent("allowed", Math.round(clock.now / 1000) + 3600, 0.03));
     await flush(conversation);
     expect(conversation.paused).toBe(true);
     expect(budget.reads).toBe(reads);
@@ -2550,9 +2559,9 @@ describe("Conversation's usage-limit pause ends early when usage is available ag
     // A turn that goes through makes readings count again.
     conversation.onButtonPress(press(out.sent.at(-1)?.id ?? 0, "limit:2:resume"));
     await conversation.settled();
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(assistant(text("Done.")));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, assistant(text("Done.")));
+    feed(conversation, result());
     await conversation.settled();
     await conversation.onOwnerMessage(owner("more"));
     limitHit(conversation, clock.now + 86_400_000);
@@ -2581,9 +2590,9 @@ function restored(state: Partial<ConversationState> = {}, progress: RunnerProgre
   conversation.restore(state);
   /** claude comes up: the connect turn runs and ends. */
   const start = () => {
-    conversation.attach((line) => stdin.push(line), { connecting: true });
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(result());
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: true });
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, result());
   };
   return { out, clock, stdin, saved, conversation, start };
 }
@@ -2607,20 +2616,20 @@ describe("Conversation across restarts", () => {
     // Written at once; until claude takes it, it is kept to go again.
     await conversation.onOwnerMessage(owner("two"));
     expect(saved.at(-1)?.queue).toEqual(["two"]);
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
     await conversation.settled();
     const turn = saved.at(-1)?.turn;
     expect(turn?.prompt).toBeUndefined();
     expect(turn).toMatchObject({ tools: 1, lines: ["📖 a.ts"], progressId: 100 });
-    conversation.onOutput(result());
+    feed(conversation, result());
     // The turn didn't take it in: claude runs it next.
     expect(conversation.busy).toBe(true);
     expect(saved.at(-1)?.queue).toEqual(["two"]);
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(replay("two"));
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, replay("two"));
     expect(saved.at(-1)?.queue).toEqual([]);
-    conversation.onOutput(assistant(text("done")));
-    conversation.onOutput(result());
+    feed(conversation, assistant(text("done")));
+    feed(conversation, result());
     expect(saved.at(-1)?.turn).toBeUndefined();
     expect(conversation.idle).toBe(true);
   });
@@ -2711,7 +2720,8 @@ describe("Conversation across restarts", () => {
     const { out, stdin, saved, conversation, start } = restored();
     start();
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput(
+    feed(
+      conversation,
       assistant(tool("Bash", { description: "Serve", run_in_background: true }, "b1")),
     );
     conversation.hold();
@@ -2742,7 +2752,7 @@ describe("Conversation across restarts", () => {
     const { out, stdin, conversation, start } = restored();
     start();
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
     conversation.detach();
     start();
     await conversation.settled();
@@ -2759,7 +2769,7 @@ describe("Conversation across restarts", () => {
     expect(conversation.idle).toBe(true);
     await conversation.onOwnerMessage(owner("work"));
     expect(conversation.idle).toBe(false);
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(conversation.idle).toBe(true);
     conversation.hold();
     expect(conversation.idle).toBe(false);
@@ -2821,7 +2831,7 @@ describe("Conversation stall checks", () => {
       },
       { progress, stall: SETTINGS },
     );
-    conversation.attach((line) => stdin.push(line), { connecting: false, pid: 4242 });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: false, pid: 4242 });
     /** Moves the clock by `ms`, in steps the stall checks run at. */
     const tick = async (ms: number) => {
       for (let left = ms; left > 0; left -= STALL_CHECK_MS) {
@@ -2856,7 +2866,7 @@ describe("Conversation stall checks", () => {
   it("tells the owner about a long-running command, marks the progress line, and says when it ends", async () => {
     const { out, conversation, tick } = stalled();
     await conversation.onOwnerMessage(owner("test it"));
-    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    feed(conversation, assistant(bash("pnpm test", "Run the tests", "b1")));
     await tick(SETTINGS.tool - STALL_CHECK_MS);
     expect(notices(out)).toEqual([]);
     await tick(2 * STALL_CHECK_MS);
@@ -2872,7 +2882,7 @@ describe("Conversation stall checks", () => {
     ]);
     await tick(PROGRESS_INTERVAL_MS);
     expect(out.edits.some((e) => e.text.startsWith("⏳ ▶️ Run the tests · 10 m"))).toBe(true);
-    conversation.onOutput(toolResult("b1"));
+    feed(conversation, toolResult("b1"));
     await tick(STALL_CHECK_MS);
     expect(out.edits.find((e) => e.id === notice?.id)).toMatchObject({
       text: expect.stringMatching(/^✓ ▶️ Run the tests finished after 10 m/),
@@ -2885,7 +2895,7 @@ describe("Conversation stall checks", () => {
   it("kills the stalled command on the owner's press", async () => {
     const { out, kills, conversation, tick } = stalled();
     await conversation.onOwnerMessage(owner("test it"));
-    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    feed(conversation, assistant(bash("pnpm test", "Run the tests", "b1")));
     await tick(SETTINGS.tool + STALL_CHECK_MS);
     const notice = notices(out)[0];
     conversation.onButtonPress(press(notice?.id ?? 0, "stall:1:kill"));
@@ -2896,7 +2906,7 @@ describe("Conversation stall checks", () => {
       "🔪 Killed ▶️ Run the tests (2 processes).",
     ]);
     // claude gets the killed command's result: the notice stays as it is.
-    conversation.onOutput(toolResult("b1"));
+    feed(conversation, toolResult("b1"));
     await tick(STALL_CHECK_MS);
     expect(out.edits.filter((e) => e.id === notice?.id)).toHaveLength(2);
   });
@@ -2905,7 +2915,7 @@ describe("Conversation stall checks", () => {
     const { out, conversation, tick, setKilled } = stalled();
     setKilled({ kind: "ambiguous", count: 2 });
     await conversation.onOwnerMessage(owner("test it"));
-    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    feed(conversation, assistant(bash("pnpm test", "Run the tests", "b1")));
     await tick(SETTINGS.tool + STALL_CHECK_MS);
     const notice = notices(out)[0];
     conversation.onButtonPress(press(notice?.id ?? 0, "stall:1:kill"));
@@ -2918,7 +2928,7 @@ describe("Conversation stall checks", () => {
   it("waits a stall out when the owner says so, and doesn't tell again", async () => {
     const { out, stdin, conversation, tick } = stalled();
     await conversation.onOwnerMessage(owner("test it"));
-    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    feed(conversation, assistant(bash("pnpm test", "Run the tests", "b1")));
     await tick(SETTINGS.tool + STALL_CHECK_MS);
     const notice = notices(out)[0];
     conversation.onButtonPress(press(notice?.id ?? 0, "stall:1:wait"));
@@ -2931,7 +2941,7 @@ describe("Conversation stall checks", () => {
   it("stops the turn on the owner's press", async () => {
     const { out, stdin, conversation, tick } = stalled();
     await conversation.onOwnerMessage(owner("test it"));
-    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    feed(conversation, assistant(bash("pnpm test", "Run the tests", "b1")));
     await tick(SETTINGS.tool + STALL_CHECK_MS);
     conversation.onButtonPress(press(notices(out)[0]?.id ?? 0, "stall:1:stop"));
     expect(JSON.parse(stdin.at(-1) ?? "{}").request).toEqual({ subtype: "interrupt" });
@@ -2940,7 +2950,7 @@ describe("Conversation stall checks", () => {
   it("tells a quick tool's stall sooner", async () => {
     const { out, conversation, tick } = stalled();
     await conversation.onOwnerMessage(owner("read it"));
-    conversation.onOutput(assistant(tool("Read", { file_path: "/a/b.ts" }, "r1")));
+    feed(conversation, assistant(tool("Read", { file_path: "/a/b.ts" }, "r1")));
     await tick(SETTINGS.quick + STALL_CHECK_MS);
     expect(notices(out).map((m) => m.text)).toEqual(["⏳ 📖 b.ts has been running for 2 m."]);
     // No command to kill.
@@ -2953,7 +2963,7 @@ describe("Conversation stall checks", () => {
   it("tells a stall waiting on the API, and goes on after stopping it", async () => {
     const { out, stdin, conversation, tick } = stalled();
     await conversation.onOwnerMessage(owner("hello"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
     await tick(SETTINGS.model - STALL_CHECK_MS);
     expect(notices(out)).toEqual([]);
     await tick(2 * STALL_CHECK_MS);
@@ -2961,7 +2971,7 @@ describe("Conversation stall checks", () => {
     expect(notice?.text).toMatch(/^⏳ No output from Claude's API for 2 m/);
     conversation.onButtonPress(press(notice?.id ?? 0, "stall:1:cont"));
     expect(JSON.parse(stdin.at(-1) ?? "{}").request).toEqual({ subtype: "interrupt" });
-    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    feed(conversation, result({ subtype: "error_during_execution", is_error: true }));
     expect(stdin.at(-1)).toBe(userLine(STALL_CONTINUE_PROMPT));
   });
 
@@ -2969,7 +2979,7 @@ describe("Conversation stall checks", () => {
     const { out, conversation, tick } = stalled();
     await conversation.onOwnerMessage(owner("write a lot"));
     for (let i = 0; i < 20; i++) {
-      conversation.onOutput(delta("more "));
+      feed(conversation, delta("more "));
       await tick(STALL_CHECK_MS);
     }
     expect(notices(out)).toEqual([]);
@@ -2980,7 +2990,7 @@ describe("Conversation stall checks", () => {
     await conversation.onOwnerMessage(owner("hello"));
     await tick(SETTINGS.model + STALL_CHECK_MS);
     const notice = notices(out)[0];
-    conversation.onOutput(delta("Hi"));
+    feed(conversation, delta("Hi"));
     await tick(STALL_CHECK_MS);
     expect(out.edits.find((e) => e.id === notice?.id)?.text).toMatch(/^✓ Claude went on after/);
   });
@@ -2988,10 +2998,10 @@ describe("Conversation stall checks", () => {
   it("closes what is still out when the turn ends", async () => {
     const { out, conversation, tick } = stalled();
     await conversation.onOwnerMessage(owner("test it"));
-    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    feed(conversation, assistant(bash("pnpm test", "Run the tests", "b1")));
     await tick(SETTINGS.tool + STALL_CHECK_MS);
     const notice = notices(out)[0];
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.settled();
     expect(out.edits.find((e) => e.id === notice?.id)).toMatchObject({
       text: "⏳ ▶️ Run the tests has been running for 10 m 15 s; the turn ended.",
@@ -3002,8 +3012,8 @@ describe("Conversation stall checks", () => {
   it("doesn't count the time a question waits for the owner", async () => {
     const { out, conversation, tick } = stalled("none");
     await conversation.onOwnerMessage(owner("go"));
-    conversation.onOutput(assistant(bash("rm -rf build", "Clean the build", "b1")));
-    conversation.onOutput(canUse("q1", "Bash", { command: "rm -rf build" }));
+    feed(conversation, assistant(bash("rm -rf build", "Clean the build", "b1")));
+    feed(conversation, canUse("q1", "Bash", { command: "rm -rf build" }));
     await tick(SETTINGS.tool * 2);
     expect(notices(out)).toEqual([]);
   });
@@ -3011,11 +3021,11 @@ describe("Conversation stall checks", () => {
   it("looks at a subagent's own activity, not its whole time", async () => {
     const { out, conversation, tick } = stalled();
     await conversation.onOwnerMessage(owner("research"));
-    conversation.onOutput(assistant(tool("Agent", { description: "Find it" }, "a1")));
+    feed(conversation, assistant(tool("Agent", { description: "Find it" }, "a1")));
     for (let i = 0; i < 8; i++) {
       // A subagent that keeps working, well past the model threshold in all.
-      conversation.onOutput(sub("a1", tool("Read", { file_path: "/x" }, `s${i}`)));
-      conversation.onOutput({
+      feed(conversation, sub("a1", tool("Read", { file_path: "/x" }, `s${i}`)));
+      feed(conversation, {
         type: "user",
         parent_tool_use_id: "a1",
         message: { role: "user", content: [{ type: "tool_result", tool_use_id: `s${i}` }] },
@@ -3033,8 +3043,8 @@ describe("Conversation stall checks", () => {
   it("tells a stalled command inside a subagent as that command's stall", async () => {
     const { out, conversation, tick } = stalled();
     await conversation.onOwnerMessage(owner("research"));
-    conversation.onOutput(assistant(tool("Agent", { description: "Build it" }, "a1")));
-    conversation.onOutput(sub("a1", bash("make all", "Build everything", "s1")));
+    feed(conversation, assistant(tool("Agent", { description: "Build it" }, "a1")));
+    feed(conversation, sub("a1", bash("make all", "Build everything", "s1")));
     await tick(SETTINGS.tool + STALL_CHECK_MS);
     expect(notices(out).map((m) => m.text)).toEqual([
       "⏳ ▶️ Build everything has been running for 10 m.",
@@ -3044,11 +3054,12 @@ describe("Conversation stall checks", () => {
   it("checks a background command past its time, and tells while it still runs", async () => {
     const { out, finds, conversation, tick, setFound } = stalled();
     await conversation.onOwnerMessage(owner("serve"));
-    conversation.onOutput(
+    feed(
+      conversation,
       assistant(bash("pnpm dev", "Start the dev server", "b1", { run_in_background: true })),
     );
-    conversation.onOutput(toolResult("b1"));
-    conversation.onOutput(result());
+    feed(conversation, toolResult("b1"));
+    feed(conversation, result());
     await tick(SETTINGS.background + STALL_CHECK_MS);
     expect(finds).toEqual(["4242 pnpm dev"]);
     const [notice] = notices(out);
@@ -3066,11 +3077,9 @@ describe("Conversation stall checks", () => {
     const { out, finds, conversation, tick, setFound } = stalled();
     setFound("none");
     await conversation.onOwnerMessage(owner("build"));
-    conversation.onOutput(
-      assistant(bash("pnpm build", "Build", "b1", { run_in_background: true })),
-    );
-    conversation.onOutput(toolResult("b1"));
-    conversation.onOutput(result());
+    feed(conversation, assistant(bash("pnpm build", "Build", "b1", { run_in_background: true })));
+    feed(conversation, toolResult("b1"));
+    feed(conversation, result());
     await tick(SETTINGS.background * 2);
     expect(finds).toEqual(["4242 pnpm build"]);
     expect(notices(out)).toEqual([]);
@@ -3079,7 +3088,7 @@ describe("Conversation stall checks", () => {
   it("does nothing without stall checks", async () => {
     const { out, clock, conversation } = setup();
     await conversation.onOwnerMessage(owner("test it"));
-    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    feed(conversation, assistant(bash("pnpm test", "Run the tests", "b1")));
     clock.advance(SETTINGS.tool * 3);
     await conversation.settled();
     expect(notices(out)).toEqual([]);
@@ -3131,21 +3140,21 @@ describe("Conversation on custody plans: switching", () => {
       },
       { progress: "none" },
     );
-    conversation.attach((line) => stdin.push(line), { connecting: false, plan: on });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: false, plan: on });
     /** claude exits and starts again on `plan`, its connect turn done. */
     const restart = (plan: string) => {
       conversation.detach();
-      conversation.attach((line) => stdin.push(line), { connecting: true, plan });
-      conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-      conversation.onOutput(result());
+      attachClaude(conversation, (line) => stdin.push(line), { connecting: true, plan });
+      feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+      feed(conversation, result());
     };
     return { out, clock, stdin, logs, plans, conversation, restart };
   };
   const limitHit = (conversation: Conversation, resetsAtMs: number) => {
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
-    conversation.onOutput(rateLimitEvent("rejected", Math.round(resetsAtMs / 1000), 1));
-    conversation.onOutput(apiFailure("rate_limit"));
-    conversation.onOutput(result());
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, rateLimitEvent("rejected", Math.round(resetsAtMs / 1000), 1));
+    feed(conversation, apiFailure("rate_limit"));
+    feed(conversation, result());
   };
   const plan = (args = "") => owner(`/plans ${args}`.trim(), { command: { name: "plans", args } });
   const flush = async (conversation: Conversation) => {
@@ -3212,7 +3221,7 @@ describe("Conversation on custody plans: switching", () => {
     expect(conversation.paused).toBe(true);
     expect(stdin).toHaveLength(1);
     // A reading of the session's own (a turn's rate_limit_event) still counts.
-    conversation.onOutput(rateLimitEvent("allowed", Math.round(clock.now / 1000) + 3600));
+    feed(conversation, rateLimitEvent("allowed", Math.round(clock.now / 1000) + 3600));
     expect(conversation.paused).toBe(false);
   });
 
@@ -3237,13 +3246,13 @@ describe("Conversation on custody plans: switching", () => {
   it("switches at the end of the current turn, holding what waits until then", async () => {
     const { out, stdin, plans, conversation, restart } = onPlans(["sfp", "max2"], "sfp");
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
     await conversation.onOwnerMessage(plan("max2"));
     await flush(conversation);
     expect(out.sent.at(-1)?.text).toBe("🔀 Switching to plan max2 at the end of the turn.");
     expect(plans.relaunches).toBe(0);
     await conversation.onOwnerMessage(owner("next"));
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(plans.relaunches).toBe(1);
     expect(stdin).toEqual([userLine("work")]);
 
@@ -3281,14 +3290,14 @@ describe("Conversation on custody plans: switching", () => {
   it("stays when switched back before the turn ended", async () => {
     const { out, stdin, plans, conversation } = onPlans(["sfp", "max2"], "sfp");
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
     await conversation.onOwnerMessage(plan("max2"));
     await conversation.onOwnerMessage(plan("sfp"));
     await conversation.onOwnerMessage(owner("next"));
     await flush(conversation);
     expect(out.sent.at(-1)?.text).toBe("Staying on plan sfp.");
     expect(plans.chosen).toBe("sfp");
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(plans.relaunches).toBe(0);
     expect(stdin.at(-1)).toBe(userLine("next"));
   });
@@ -3308,7 +3317,7 @@ describe("Conversation on custody plans: switching", () => {
   it("goes on on the new plan when the old one runs out while the switch waits", async () => {
     const { clock, stdin, plans, conversation, restart } = onPlans(["sfp", "max2"], "sfp");
     await conversation.onOwnerMessage(owner("work"));
-    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
     await conversation.onOwnerMessage(plan("max2"));
     await flush(conversation);
     limitHit(conversation, clock.now + 3_600_000);
@@ -3353,13 +3362,13 @@ describe("Conversation: Claude's models", () => {
       { progress: "line", drafts: false, onModels: (models) => reported.push(models) },
     );
     expect(conversation.askAgain()).toBe(false);
-    conversation.attach((line) => stdin.push(line), { connecting: false });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: false });
     const answer = (models: unknown[]) => {
       const asked = stdin
         .map((line) => JSON.parse(line) as { type: string; request_id?: string })
         .filter((line) => line.type === "control_request")
         .at(-1);
-      conversation.onOutput({
+      feed(conversation, {
         type: "control_response",
         response: {
           subtype: "success",
@@ -3405,10 +3414,10 @@ describe("Conversation: recaps for briefs (#409)", () => {
       {
         progress: "line",
         drafts: false,
-        onTurnEnd: (record, own) => ends.push({ own, result: record.result }),
+        onTurnEnd: (end, own) => ends.push({ own, result: end.text }),
       },
     );
-    conversation.attach((line) => stdin.push(line), { connecting: true });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: true });
     return { out, stdin, ends, briefArgs, conversation };
   }
 
@@ -3416,20 +3425,20 @@ describe("Conversation: recaps for briefs (#409)", () => {
     const { out, stdin, ends, conversation } = briefing();
     // The connect runs: not free.
     expect(conversation.recap()).toBe(false);
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(ends).toEqual([{ own: true }]);
     await conversation.onOwnerMessage(owner("hello"));
-    conversation.onOutput(assistant(text("hi")));
+    feed(conversation, assistant(text("hi")));
     expect(conversation.recap()).toBe(false);
-    conversation.onOutput(result());
+    feed(conversation, result());
     expect(ends.at(-1)).toEqual({ own: false });
     expect(conversation.recap()).toBe(true);
     expect(stdin.at(-1)).toBe(userLine("/recap"));
     // The owner's message meanwhile waits for it.
     await conversation.onOwnerMessage(owner("next"));
     expect(stdin.at(-1)).toBe(userLine("/recap"));
-    conversation.onOutput(assistant(text("Working on X; next: Y.")));
-    conversation.onOutput(result({ result: "Working on X; next: Y." }));
+    feed(conversation, assistant(text("Working on X; next: Y.")));
+    feed(conversation, result({ result: "Working on X; next: Y." }));
     await conversation.settled();
     expect(ends.at(-1)).toEqual({ own: true, result: "Working on X; next: Y." });
     expect(out.sent.map((message) => message.text)).not.toContain("Working on X; next: Y.");
@@ -3438,7 +3447,7 @@ describe("Conversation: recaps for briefs (#409)", () => {
 
   it("answers /brief through the briefs, never claude", async () => {
     const { out, stdin, briefArgs, conversation } = briefing();
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.onOwnerMessage(
       owner("/brief on", { command: { name: "brief", args: "on" } }),
     );
@@ -3488,7 +3497,7 @@ describe("queued messages (#214)", () => {
       conversation.restore(state);
     }
     // claude is starting: the connect turn runs, so the owner's messages wait.
-    conversation.attach((line) => stdin.push(line), { connecting: true });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: true });
     return { out, stdin, saved, conversation };
   }
 
@@ -3504,7 +3513,7 @@ describe("queued messages (#214)", () => {
     // claude is starting (the connect turn runs): the message waits, marked.
     await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
     expect(out.holds).toEqual([{ chatId: 7, messageId: 1, fromId: 7 }]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     await flush();
     expect(out.releases).toEqual([[{ chatId: 7, messageId: 1, fromId: 7 }]]);
     expect(stdin).toEqual([userLine("one")]);
@@ -3521,7 +3530,7 @@ describe("queued messages (#214)", () => {
     await conversation.onOwnerMessage(owner("three", { messageId: 3 }));
     // The press reached the switchboard, but not (yet) the runner.
     out.cancelled.add(2);
-    conversation.onOutput(result());
+    feed(conversation, result());
     await flush();
     expect(stdin).toEqual([userLine("one"), userLine("three")]);
   });
@@ -3535,7 +3544,7 @@ describe("queued messages (#214)", () => {
     expect(saved.at(-1)?.queue).toEqual([
       { text: "one", ref: { chatId: 7, messageId: 1, fromId: 7 } },
     ]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     await flush();
     expect(stdin).toEqual([userLine("one")]);
   });
@@ -3556,7 +3565,7 @@ describe("queued messages (#214)", () => {
       text: "later",
       ref: { chatId: 7, messageId: 3, fromId: 7, bot: "other_bot" },
     });
-    conversation.onOutput(result());
+    feed(conversation, result());
     await flush();
     expect(stdin).toEqual([userLine("two"), userLine("later")]);
   });
@@ -3568,7 +3577,7 @@ describe("queued messages (#214)", () => {
     await conversation.onOwnerMessage(owner("three", { messageId: 3 }));
     conversation.onQueueAction("send-now", 7, 3);
     expect(stdin.at(-1)).toMatch(/"subtype":"interrupt"/);
-    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    feed(conversation, result({ subtype: "error_during_execution", is_error: true }));
     await flush();
     expect(stdin.slice(1)).toEqual([userLine("three"), userLine("one"), userLine("two")]);
   });
@@ -3578,7 +3587,7 @@ describe("queued messages (#214)", () => {
     out.reachable = false;
     await conversation.onOwnerMessage(owner("one", { messageId: 1 }));
     await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
-    conversation.onOutput(result());
+    feed(conversation, result());
     await flush();
     expect(stdin).toEqual([userLine("one"), userLine("two")]);
   });
@@ -3589,7 +3598,7 @@ describe("queued messages (#214)", () => {
     await conversation.onOwnerMessage(owner("two", { messageId: 2 }));
     conversation.onQueuedEdit(owner("two, edited", { messageId: 2 }));
     conversation.onQueuedEdit(owner("not waiting", { messageId: 9 }));
-    conversation.onOutput(result());
+    feed(conversation, result());
     await flush();
     expect(stdin).toEqual([userLine("one"), userLine("two, edited")]);
   });
@@ -3606,7 +3615,7 @@ describe("queued messages (#214)", () => {
     const state = conversationStateOf(JSON.parse(JSON.stringify({ queue: left?.queue })));
     const second = queueSetup(state);
     second.out.cancelled.add(2);
-    second.conversation.onOutput(result());
+    feed(second.conversation, result());
     await flush();
     expect(second.out.releases).toHaveLength(2);
     expect(second.stdin).toEqual([userLine("one")]);
@@ -3630,7 +3639,7 @@ describe("queued messages (#214)", () => {
     conversation.onQueueAction("cancel", 7, 5);
     expect(conversation.queued).toBe(0);
     expect(saved.at(-1)?.queue).toEqual([]);
-    conversation.onOutput(result());
+    feed(conversation, result());
     await flush();
     expect(stdin).toEqual([]);
   });
@@ -3640,7 +3649,7 @@ describe("queued messages (#214)", () => {
     await conversation.onOwnerMessage(photo(5, "look"));
     await conversation.onOwnerMessage(photo(6));
     await conversation.onOwnerMessage(owner("and this", { messageId: 8 }));
-    conversation.onOutput(result());
+    feed(conversation, result());
     await flush();
     expect(out.releases).toEqual([
       [{ chatId: 7, messageId: 5, fromId: 7 }],
@@ -3654,14 +3663,14 @@ describe("queued messages (#214)", () => {
     await cancelled.conversation.onOwnerMessage(photo(6));
     await cancelled.conversation.onOwnerMessage(owner("and this", { messageId: 8 }));
     cancelled.out.cancelled.add(5);
-    cancelled.conversation.onOutput(result());
+    feed(cancelled.conversation, result());
     await flush();
     expect(cancelled.stdin).toEqual([userLine("and this")]);
   });
 
   it("writes an album at once while a turn runs, unmarked", async () => {
     const { out, stdin, conversation } = queueSetup();
-    conversation.onOutput(result());
+    feed(conversation, result());
     await conversation.onOwnerMessage(owner("go", { messageId: 1 }));
     await conversation.onOwnerMessage(photo(5, "look"));
     await conversation.onOwnerMessage(photo(6));

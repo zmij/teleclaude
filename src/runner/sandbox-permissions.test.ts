@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type Reply, SwitchboardError } from "../shared/client.js";
 import type { PermissionAction, PermissionState } from "../shared/permission.js";
 import type { SandboxRunnerAction } from "../shared/protocol.js";
+import { ClaudeConnection } from "./harness/claude.js";
 import { DENIALS, permissionPreview, SandboxPermissions } from "./sandbox-permissions.js";
 
 /** A sandbox session's prompts, relayed over the link: denied whenever the owner can't allow them. */
@@ -10,6 +11,12 @@ function setup(answer: (action: PermissionAction) => Promise<Reply>) {
   const actions: PermissionAction[] = [];
   const written: { request_id: string; response?: { behavior: string; message?: string } }[] = [];
   const controller = new AbortController();
+  // claude's side: its control requests read as events, the answers written as its stdin.
+  const claude = new ClaudeConnection((line) => written.push(JSON.parse(line).response), {
+    now: () => 0,
+    log: () => {},
+    debug: () => {},
+  });
   const permissions = new SandboxPermissions({
     ask: async (action: SandboxRunnerAction) => {
       if (action.kind !== "permission") {
@@ -19,14 +26,23 @@ function setup(answer: (action: PermissionAction) => Promise<Reply>) {
       actions.push(action.action);
       return answer(action.action);
     },
-    respond: (line) => written.push(JSON.parse(line).response),
+    answer: (id, answer) => claude.answer(id, answer),
     session: () => "s-1",
     log: () => {},
     debug: () => {},
     signal: controller.signal,
   });
-  const ask = (requestId: string, request: Record<string, unknown>): void =>
-    permissions.onControlRequest({ type: "control_request", request_id: requestId, request });
+  const ask = (requestId: string, request: Record<string, unknown>): void => {
+    for (const event of claude.events({
+      type: "control_request",
+      request_id: requestId,
+      request,
+    })) {
+      if (event.type === "control") {
+        permissions.onControlRequest(event.request);
+      }
+    }
+  };
   const settle = async (): Promise<void> => {
     for (let round = 0; round < 20; round++) {
       await new Promise((resolve) => setTimeout(resolve, 1));
@@ -104,7 +120,7 @@ describe("SandboxPermissions", () => {
     expect(permissionPreview({ input: { file_path: "/etc/hosts", content: "x" } })).toBe(
       "/etc/hosts",
     );
-    expect(permissionPreview({ input: { a: 1 }, blocked_path: "/home" })).toBe(
+    expect(permissionPreview({ input: { a: 1 }, blockedPath: "/home" })).toBe(
       '{"a":1}\nOutside the allowed folders: /home',
     );
   });

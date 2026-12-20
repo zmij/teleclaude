@@ -12,24 +12,19 @@
 import { type BudgetFact, type BudgetSource, budgetText } from "../shared/budget.js";
 import { clockText } from "../shared/clock.js";
 import type { RunnerProgress } from "../shared/config.js";
-import type {
-  LimitWindow,
-  QueueAction,
-  QueuedMessageRef,
-  SessionEvent,
-} from "../shared/protocol.js";
-import {
-  type ApiErrorInfo,
-  apiErrorHint,
-  apiErrorInfoOf,
-  apiName,
-  saidLine,
-  transientWhat,
-} from "./api-errors.js";
+import type { QueueAction, QueuedMessageRef, SessionEvent } from "../shared/protocol.js";
+import { type ApiErrorInfo, apiErrorHint, apiName, saidLine, transientWhat } from "./api-errors.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
 import { RECAP_COMMAND } from "./briefs.js";
 import { nextPlan, planButtons, planText } from "./custody.js";
 import type { DraftSlots } from "./draft-budget.js";
+import type {
+  HarnessEvent,
+  HarnessSession,
+  LimitsReading,
+  ToolCall,
+  TurnEnd,
+} from "./harness/events.js";
 import {
   addMarketplace,
   HARNESS_USAGE,
@@ -46,7 +41,6 @@ import {
   updateMarketplaces,
   updatePlugins,
 } from "./harness-commands.js";
-import { claudeModelsOf } from "./models.js";
 import { PluginMenu } from "./plugin-menu.js";
 import type { KillOutcome, ToolMatch } from "./processes.js";
 import {
@@ -60,19 +54,14 @@ import {
   SUSPECT_RETRY_MS,
 } from "./refusals.js";
 import {
-  COMMANDS_REQUEST,
   CommandTable,
-  commandsOf,
-  commandsRequestLine,
   differs,
   HARNESS_PREFIX,
-  initCommandsOf,
   type MenuEntry,
   resolveCommand,
   unresolvedText,
 } from "./session-commands.js";
 import {
-  initModelOf,
   isRunnerProgress,
   type ModelChoice,
   modelButtons,
@@ -82,9 +71,7 @@ import {
   progressOfLabel,
   progressText,
   providerName,
-  SET_MODEL_REQUEST,
   type SessionControl,
-  setModelLine,
 } from "./session-control.js";
 import { STALL_CHECK_MS, type Stall, type StallSettings, StallTracker } from "./stall.js";
 
@@ -330,8 +317,6 @@ export type OwnerMessage = Extract<SessionEvent, { type: "message" }> & { bot?: 
 export const PROGRESS_INTERVAL_MS = 3_000;
 /** Owner messages waiting for a turn; more are refused. */
 export const MAX_QUEUED = 20;
-/** The longest argument a progress line shows. */
-export const MAX_ARG = 60;
 /** The most lines the progress line's expandable list shows; earlier ones are counted. */
 export const MAX_PROGRESS_LINES = 40;
 /** At most one draft update this often. */
@@ -446,97 +431,7 @@ export function killText(line: string, outcome: KillOutcome): string {
  */
 const TRANSIENT_API_ERRORS = new Set(["overloaded", "server_error", "unknown", "rate_limit"]);
 
-/**
- * The session's usage reading from claude's `rate_limit_event` (#225, step 6):
- * its windows, and whether a usage limit was hit, lifting at `resetsAt`.
- */
-export interface LimitsReading {
-  windows: LimitWindow[];
-  limited: boolean;
-  /** ms since epoch. */
-  resetsAt?: number;
-}
-
-/**
- * Reads a `rate_limit_event` record:
- * `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"|"allowed_warning"|"rejected",
- * "resetsAt":<s>,"rateLimitType":"five_hour","isUsingOverage":false,"utilization":0.4,
- * "unifiedWindows":{"seven_day":{"utilization":0.4,"resetsAt":<s>,"status":"allowed"}}}}`.
- * A rejected status (not covered by overage) is a usage limit hit. Undefined when it is none.
- */
-export function rateLimitOf(record: Record<string, unknown>): LimitsReading | undefined {
-  const info = record.rate_limit_info;
-  if (record.type !== "rate_limit_event" || typeof info !== "object" || info === null) {
-    return undefined;
-  }
-  const { status, resetsAt, rateLimitType, isUsingOverage, utilization, unifiedWindows } =
-    info as Record<string, unknown>;
-  const ms = (seconds: unknown): number | undefined =>
-    typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
-      ? Math.round(seconds * 1000)
-      : undefined;
-  // Utilization is a fraction of the window.
-  const percent = (fraction: number) => Math.round(Math.max(0, fraction) * 1000) / 10;
-  const windows: LimitWindow[] = [];
-  if (typeof unifiedWindows === "object" && unifiedWindows !== null) {
-    for (const [kind, value] of Object.entries(unifiedWindows as Record<string, unknown>)) {
-      if (typeof value !== "object" || value === null) {
-        continue;
-      }
-      const window = value as Record<string, unknown>;
-      if (typeof window.utilization !== "number" || !Number.isFinite(window.utilization)) {
-        continue;
-      }
-      const at = ms(window.resetsAt);
-      windows.push({
-        kind: kind.slice(0, 40),
-        percentUsed: percent(window.utilization),
-        ...(at !== undefined && { resetsAt: at }),
-      });
-    }
-  }
-  if (
-    windows.length === 0 &&
-    typeof rateLimitType === "string" &&
-    rateLimitType !== "" &&
-    typeof utilization === "number" &&
-    Number.isFinite(utilization)
-  ) {
-    const at = ms(resetsAt);
-    windows.push({
-      kind: rateLimitType.slice(0, 40),
-      percentUsed: percent(utilization),
-      ...(at !== undefined && { resetsAt: at }),
-    });
-  }
-  const limited = status === "rejected" && isUsingOverage !== true;
-  const at = ms(resetsAt);
-  return {
-    windows: windows.slice(0, 8),
-    limited,
-    ...(limited && at !== undefined && { resetsAt: at }),
-  };
-}
-
-/**
- * Whether an assistant record is claude's usage-limit message ("Claude AI
- * usage limit reached|<reset, s>", "You've hit your limit · resets 3pm"):
- * then a usage limit, with its reset time when the text carries one.
- */
-export function usageLimitOf(record: Record<string, unknown>): { resetsAt?: number } | undefined {
-  for (const block of contentBlocks(record)) {
-    if (block.type !== "text" || typeof block.text !== "string") {
-      continue;
-    }
-    const text = block.text.trim();
-    if (!/usage limit reached|hit your (usage )?limit/i.test(text)) {
-      continue;
-    }
-    const epoch = /\|(\d{9,11})\b/.exec(text);
-    return epoch === null ? {} : { resetsAt: Number(epoch[1]) * 1000 };
-  }
-  return undefined;
-}
+export type { LimitsReading } from "./harness/events.js";
 
 /** Waiting past a usage limit's reset before going on, for clocks that differ a little. */
 export const LIMIT_RESUME_SLACK_MS = 30_000;
@@ -665,112 +560,6 @@ export function recoverButtons(offer: number): AskButton[][] {
 /** The button under a turn's progress line that stops the turn, as /stop does. */
 export function stopButtons(turnId: number): AskButton[][] {
   return [[{ text: "⏹ Stop", label: `stop:${turnId}` }]];
-}
-
-/** The kind of API error an assistant record wraps, or undefined when it is none. */
-export function apiErrorOf(record: Record<string, unknown>): string | undefined {
-  if (typeof record.error === "string" && record.error !== "") {
-    return record.error;
-  }
-  // Older producers: the error is only the message's text.
-  for (const block of contentBlocks(record)) {
-    if (block.type === "text" && typeof block.text === "string") {
-      if (/^API Error\b/.test(block.text.trim())) {
-        return "unknown";
-      }
-    }
-  }
-  return undefined;
-}
-
-/** Whether a turn's result shows the model answered (output tokens), not a local command. */
-function answeredByModel(record: Record<string, unknown>): boolean {
-  const usage = record.usage;
-  if (usage === null || typeof usage !== "object") {
-    return false;
-  }
-  const output = (usage as { output_tokens?: unknown }).output_tokens;
-  return typeof output === "number" && output > 0;
-}
-
-/** The stdin line of a user message. */
-export function userLine(text: string): string {
-  return JSON.stringify({ type: "user", message: { role: "user", content: text } });
-}
-
-/** The stdin line that interrupts claude's current turn (stream-json control request). */
-export function interruptLine(requestId: string): string {
-  return JSON.stringify({
-    type: "control_request",
-    request_id: requestId,
-    request: { subtype: "interrupt" },
-  });
-}
-
-/**
- * One tool call as the progress shows it: the tool's name and a short,
- * harmless argument (a file's name, a pattern, Bash's own description),
- * never its output, and never a whole command line, which can hold secrets.
- */
-export function describeTool(name: string, input: unknown): string {
-  const args = (input !== null && typeof input === "object" ? input : {}) as Record<
-    string,
-    unknown
-  >;
-  const str = (key: string): string | undefined => {
-    const value = args[key];
-    return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-  };
-  const short = (text: string): string => {
-    const line = text.split("\n")[0] ?? "";
-    return line.length > MAX_ARG ? `${line.slice(0, MAX_ARG - 1)}…` : line;
-  };
-  const base = (file: string): string => file.split("/").filter(Boolean).pop() ?? file;
-  const teleclaude = /^mcp__teleclaude__(.+)$/.exec(name);
-  if (teleclaude !== null) {
-    return `📨 telegram ${teleclaude[1]}`;
-  }
-  switch (name) {
-    case "Bash": {
-      const description = str("description");
-      return `▶️ ${description !== undefined ? short(description) : "a command"}`;
-    }
-    case "Read":
-      return `📖 ${str("file_path") !== undefined ? base(str("file_path") as string) : "a file"}`;
-    case "Edit":
-    case "MultiEdit":
-    case "Write":
-    case "NotebookEdit": {
-      const file = str("file_path") ?? str("notebook_path");
-      return `✏️ ${file !== undefined ? base(file) : "a file"}`;
-    }
-    case "Grep":
-    case "Glob": {
-      const pattern = str("pattern");
-      return `🔎 ${pattern !== undefined ? short(pattern) : name}`;
-    }
-    case "WebFetch": {
-      const url = str("url");
-      let host: string | undefined;
-      try {
-        host = url === undefined ? undefined : new URL(url).host;
-      } catch {
-        host = undefined;
-      }
-      return `🌐 ${host ?? "a page"}`;
-    }
-    case "WebSearch":
-      return "🌐 web search";
-    case "Task":
-    case "Agent": {
-      const description = str("description");
-      return `🤖 ${description !== undefined ? short(description) : "an agent"}`;
-    }
-    case "TodoWrite":
-      return "📝 todo list";
-    default:
-      return `🔧 ${short(name)}`;
-  }
 }
 
 /** Escapes text for Telegram's HTML: &, < and >. */
@@ -980,7 +769,8 @@ export class Conversation {
   /** The chat's draft budget, shared with the runner's other sessions; none: its own pace. */
   readonly #draftSlots: DraftSlots | undefined;
   #nextDraft: number;
-  #write: ((line: string) => void) | undefined;
+  /** The running harness session, while there is one. */
+  #session: HarnessSession | undefined;
   #turn: Turn | undefined;
   /** A user message went to stdin and its turn has not ended yet. */
   #submitted = false;
@@ -999,7 +789,6 @@ export class Conversation {
   #releasing = false;
   /** Telegram calls, one at a time, in order. */
   #chain: Promise<void> = Promise.resolve();
-  #nextRequest = 1;
   /** Questions and permission requests waiting for the owner. */
   readonly #asks: Asks;
   /** API errors in a row the runner went on after. */
@@ -1056,7 +845,7 @@ export class Conversation {
   /** The session's commands and skills, by menu name, once claude has listed them. */
   #commands: CommandTable | undefined;
   /** An `initialize` request for the commands is out, by its id. */
-  #commandsRequest: string | undefined;
+  #commandsRequest = false;
   /** The menu last reported, as JSON. */
   #reportedMenu: string | undefined;
   /** `commands.menu`: what the menu offers, by Claude Code's names. */
@@ -1074,7 +863,7 @@ export class Conversation {
   /** What was done of it, waiting for the new process or for claude's answer to set_model. */
   #applying: ControlChange | undefined;
   /** The set_model request out, by its id. */
-  #modelRequest: string | undefined;
+  #modelRequest = false;
   /** The owner stopped the session's claude: it stays stopped until started. */
   #stopped = false;
   /** The model claude's latest `system`/`init` reported. */
@@ -1082,7 +871,7 @@ export class Conversation {
   /** A recap for the session's brief went to claude (briefs.ts): its turn is the runner's own. */
   #recapping = false;
   /** A turn ended: the runner's own (the connect, a recap) or the session's. */
-  readonly #onTurnEnd: ((record: Record<string, unknown>, own: boolean) => void) | undefined;
+  readonly #onTurnEnd: ((end: TurnEnd, own: boolean) => void) | undefined;
 
   constructor(
     deps: ConversionDeps,
@@ -1118,7 +907,7 @@ export class Conversation {
        * A turn ended (its `result`): `own` when it was the runner's own (the connect, a recap
        * for the brief), not the owner's or the session's work.
        */
-      onTurnEnd?: (record: Record<string, unknown>, own: boolean) => void;
+      onTurnEnd?: (end: TurnEnd, own: boolean) => void;
     },
   ) {
     this.#deps = deps;
@@ -1148,7 +937,7 @@ export class Conversation {
     this.#draftSlots = options.draftSlots;
     this.#asks = new Asks({
       out: deps.out,
-      respond: (line) => this.#write?.(line),
+      answer: (id, answer) => this.#session?.answer(id, answer),
       enqueue: (step) => this.#enqueue(step),
       onWaiting: (waiting) => {
         options.onWaiting?.(waiting);
@@ -1234,7 +1023,7 @@ export class Conversation {
     if (
       !this.idle ||
       this.#stopped ||
-      this.#write === undefined ||
+      this.#session === undefined ||
       this.#switching !== undefined ||
       this.#change !== undefined ||
       this.#applying !== undefined ||
@@ -1247,7 +1036,7 @@ export class Conversation {
     this.#recapping = true;
     this.#inflight = { at: this.#deps.now() };
     this.#deps.debug("a recap for the brief to claude");
-    this.#write(userLine(RECAP_COMMAND));
+    this.#session.send(RECAP_COMMAND);
     return true;
   }
 
@@ -1282,14 +1071,14 @@ export class Conversation {
    * of Telegram.
    */
   attach(
-    write: (line: string) => void,
+    harness: HarnessSession,
     options: { connecting: boolean; pid?: number; plan?: string; provider?: string },
   ): void {
-    this.#write = write;
+    this.#session = harness;
     this.#provider = options.provider;
     this.#pid = options.pid;
     // Before anything else, as the Agent SDK does: the new process's commands.
-    this.#commandsRequest = undefined;
+    this.#commandsRequest = false;
     this.#askCommands();
     this.#relaunching = false;
     this.#onPlan = options.plan;
@@ -1316,7 +1105,7 @@ export class Conversation {
 
   /** The claude process exited: a turn it was in is over. */
   detach(): void {
-    this.#write = undefined;
+    this.#session = undefined;
     const turn = this.#turn;
     // A turn of the owner's that claude's exit cuts off: the owner is asked
     // whether to go on with it once claude is up again (in this run, or, when
@@ -1345,9 +1134,9 @@ export class Conversation {
     this.#relaunching = false;
     this.#initModel = undefined;
     this.#recapping = false;
-    if (this.#modelRequest !== undefined) {
+    if (this.#modelRequest) {
       // claude went before it answered the switch of models: its next launch takes the model.
-      this.#modelRequest = undefined;
+      this.#modelRequest = false;
       const model = this.#applying?.model;
       if (model !== undefined) {
         this.#applying = { ...this.#applying, restart: true };
@@ -1375,41 +1164,27 @@ export class Conversation {
     this.#save();
   }
 
-  /** One record of claude's stdout. */
-  onOutput(record: Record<string, unknown>): void {
-    const type = record.type;
-    if (type === "result") {
-      this.#onResult(record);
-      return;
-    }
-    if (type === "control_request") {
-      // A question or permission request (--permission-prompt-tool stdio).
-      this.#asks.onControlRequest(record);
-      return;
-    }
-    if (type === "control_response") {
-      this.#onControlResponse(record);
-      return;
-    }
-    if (type === "system" && record.subtype === "init") {
-      this.#initModel = initModelOf(record) ?? this.#initModel;
-      // Each turn's init lists the commands by name: a change (a plugin
-      // installed from the session, say) asks for the list again.
-      const names = initCommandsOf(record);
-      const known = this.#commands?.known;
-      if (names !== undefined && known !== undefined && differs(known, names)) {
-        this.#askCommands();
-      }
-    }
-    if (type === "control_cancel_request") {
-      if (typeof record.request_id === "string") {
-        this.#asks.onCancel(record.request_id);
-      }
-      return;
-    }
-    if (type === "rate_limit_event") {
-      const reading = rateLimitOf(record);
-      if (reading !== undefined) {
+  /** One event of the harness session's output. */
+  onEvent(event: HarnessEvent): void {
+    switch (event.type) {
+      case "turn-end":
+        this.#onResult(event.end);
+        return;
+      case "control":
+        // A question or permission request.
+        this.#asks.onControlRequest(event.request);
+        return;
+      case "control-cancelled":
+        this.#asks.onCancel(event.id);
+        return;
+      case "commands":
+        this.#onCommands(event);
+        return;
+      case "model-set":
+        this.#onModelSet(event);
+        return;
+      case "limits": {
+        const reading = event.reading;
         this.#usageLimit = reading.limited
           ? reading.resetsAt === undefined
             ? {}
@@ -1417,85 +1192,93 @@ export class Conversation {
           : undefined;
         this.#lastLimits = reading;
         this.#onLimits?.(reading);
-        // Nothing goes to claude while paused: a reading now is newer than the pause.
+        // Nothing goes to the harness while paused: a reading now is newer than the pause.
         const pause = this.#pause;
         if (pause?.early === true && !reading.limited) {
           this.#endPause(pause, "available");
         }
+        return;
       }
-      return;
-    }
-    const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === undefined;
-    // Anything from claude shows it (or one of its subagents) is alive.
-    this.#stall?.activity(
-      this.#deps.now(),
-      topLevel ? undefined : String(record.parent_tool_use_id),
-    );
-    if (type === "stream_event") {
-      const turn = this.#startTurn();
-      const piece = textDelta(record);
-      if (topLevel && piece !== undefined && !turn.muted) {
-        turn.streamText += piece;
-        this.#scheduleDraft(turn);
-      }
-      return;
-    }
-    if (type === "assistant") {
-      const turn = this.#startTurn();
-      if (topLevel) {
-        // The message is complete: what the draft showed of it is sent below.
-        turn.streamText = "";
-        let apiError = apiErrorOf(record);
-        const usageLimit = usageLimitOf(record);
-        if (usageLimit !== undefined && (apiError === "rate_limit" || apiError === "unknown")) {
-          // The usage-limit message: a limit even when no rate-limit event said so.
-          apiError = "rate_limit";
-          this.#usageLimit = { ...this.#usageLimit, ...usageLimit };
+      case "init": {
+        this.#initModel = event.model ?? this.#initModel;
+        // Each turn's init lists the commands by name: a change (a plugin
+        // installed from the session, say) asks for the list again.
+        const known = this.#commands?.known;
+        if (event.commands !== undefined && known !== undefined && differs(known, event.commands)) {
+          this.#askCommands();
         }
-        if (apiError !== undefined) {
-          // claude's own "API Error: …" text is no answer: the end of the turn
-          // goes on after it, or tells the owner what went wrong.
-          turn.apiError = apiError;
-          const info = apiErrorInfoOf(record, this.#deps.now());
-          turn.apiErrorInfo = info;
-          this.#deps.log(
-            `claude reported an API error (${apiError}${info.status === undefined ? "" : `, ${info.status}`})`,
-          );
-          return;
-        }
+        break;
       }
-      const parent = topLevel ? undefined : String(record.parent_tool_use_id);
-      for (const block of contentBlocks(record)) {
-        if (block.type === "text" && topLevel && typeof block.text === "string") {
-          if (!turn.muted && block.text.trim() !== "") {
-            this.#sendText(block.text);
-          }
-        } else if (block.type === "tool_use" && typeof block.name === "string") {
-          this.#onTool(turn, block.name, block, parent);
+      default:
+        break;
+    }
+    const agent = "agent" in event ? event.agent : undefined;
+    // Anything from the harness shows it (or one of its subagents) is alive.
+    this.#stall?.activity(this.#deps.now(), agent);
+    switch (event.type) {
+      case "delta": {
+        const turn = this.#startTurn();
+        if (agent === undefined && event.text !== undefined && !turn.muted) {
+          turn.streamText += event.text;
+          this.#scheduleDraft(turn);
         }
+        return;
       }
-      return;
-    }
-    if (type === "user" && record.isReplay === true) {
-      this.#onReplay(record);
-    }
-    if (type === "user" || (type === "system" && record.subtype === "init")) {
-      const turn = this.#startTurn();
-      if (type === "user") {
-        for (const block of contentBlocks(record)) {
-          if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
-            this.#stall?.toolDone(this.#deps.now(), block.tool_use_id);
-            if (topLevel) {
-              // A subagent's result came back: it is done.
-              const agent = agentEntry(turn, block.tool_use_id);
-              if (agent !== undefined) {
-                agent.done = true;
-              }
+      case "message": {
+        const turn = this.#startTurn();
+        if (agent === undefined) {
+          // The message is complete: what the draft showed of it is sent as it comes.
+          turn.streamText = "";
+        }
+        return;
+      }
+      case "api-error": {
+        const turn = this.#startTurn();
+        if (event.usageLimit !== undefined) {
+          this.#usageLimit = { ...this.#usageLimit, ...event.usageLimit };
+        }
+        // The harness's own "API Error: …" text is no answer: the end of the turn
+        // goes on after it, or tells the owner what went wrong.
+        turn.apiError = event.kind;
+        turn.apiErrorInfo = event.info;
+        this.#deps.log(
+          `claude reported an API error (${event.kind}${event.info.status === undefined ? "" : `, ${event.info.status}`})`,
+        );
+        return;
+      }
+      case "text": {
+        const turn = this.#startTurn();
+        if (agent === undefined && !turn.muted && event.text.trim() !== "") {
+          this.#sendText(event.text);
+        }
+        return;
+      }
+      case "tool":
+        this.#onTool(this.#startTurn(), event.call);
+        return;
+      case "taken":
+        this.#onTaken(event.text);
+        return;
+      case "results": {
+        const turn = this.#startTurn();
+        for (const id of event.ids) {
+          this.#stall?.toolDone(this.#deps.now(), id);
+          if (agent === undefined) {
+            // A subagent's result came back: it is done.
+            const entry = agentEntry(turn, id);
+            if (entry !== undefined) {
+              entry.done = true;
             }
           }
         }
         this.#armStall();
+        return;
       }
+      case "init":
+        this.#startTurn();
+        return;
+      default:
+        return;
     }
   }
 
@@ -1789,12 +1572,12 @@ export class Conversation {
     }
     this.#queue.unshift(...album);
     this.#save();
-    if (this.#write !== undefined && (this.#turn !== undefined || this.#submitted)) {
+    if (this.#session !== undefined && (this.#turn !== undefined || this.#submitted)) {
       if (this.#turn !== undefined) {
         this.#turn.interrupted = true;
       }
       this.#deps.log("interrupting the current turn (Send now)");
-      this.#write(interruptLine(`teleclaude-stop-${this.#nextRequest++}`));
+      this.#session.interrupt();
       this.#asks.stopAll();
       return;
     }
@@ -1980,12 +1763,14 @@ export class Conversation {
    * answer counts.
    */
   #askCommands(): void {
-    if ((this.#onMenu === undefined && this.#onModels === undefined) || this.#write === undefined) {
+    if (
+      (this.#onMenu === undefined && this.#onModels === undefined) ||
+      this.#session === undefined
+    ) {
       return;
     }
-    const requestId = `${COMMANDS_REQUEST}${this.#nextRequest++}`;
-    this.#commandsRequest = requestId;
-    this.#write(commandsRequestLine(requestId));
+    this.#commandsRequest = true;
+    this.#session.listCommands();
   }
 
   /**
@@ -1993,36 +1778,30 @@ export class Conversation {
    * models), when it runs: the model list's daily refresh.
    */
   askAgain(): boolean {
-    if (this.#write === undefined) {
+    if (this.#session === undefined) {
       return false;
     }
     this.#askCommands();
     return true;
   }
 
-  /** claude's answer to a control request of the runner's: the commands, when asked. */
-  #onControlResponse(record: Record<string, unknown>): void {
-    const response = record.response as { request_id?: unknown; error?: unknown } | undefined;
-    const requestId = response?.request_id;
-    if (typeof requestId === "string" && requestId === this.#modelRequest) {
-      this.#onModelSet(response as Record<string, unknown>);
+  /** The harness's answer to the runner's request for its commands (and models). */
+  #onCommands(event: Extract<HarnessEvent, { type: "commands" }>): void {
+    if (!this.#commandsRequest) {
       return;
     }
-    if (typeof requestId !== "string" || requestId !== this.#commandsRequest) {
-      return;
-    }
-    this.#commandsRequest = undefined;
-    const models = claudeModelsOf(record);
+    this.#commandsRequest = false;
+    const models = event.models;
     if (models !== undefined && models.length > 0) {
       this.#onModels?.(models);
     }
     if (this.#onMenu === undefined) {
       return;
     }
-    const commands = commandsOf(record);
+    const commands = event.commands;
     if (commands === undefined) {
       this.#deps.log(
-        `claude did not list its commands${typeof response?.error === "string" ? `: ${response.error.slice(0, 200)}` : ""}`,
+        `claude did not list its commands${event.error === undefined ? "" : `: ${event.error}`}`,
       );
       return;
     }
@@ -2088,7 +1867,7 @@ export class Conversation {
     const midTurn = this.busy && this.#takesMidTurn(head);
     if (
       (this.busy && !midTurn) ||
-      this.#write === undefined ||
+      this.#session === undefined ||
       this.#holding ||
       this.#cut !== undefined ||
       // Waiting to start again on another plan: the next turn runs there.
@@ -2142,7 +1921,7 @@ export class Conversation {
       this.#unseen.push(next);
       this.#save();
       this.#deps.debug(`owner message to claude mid-turn (${this.#queue.length} still queued)`);
-      this.#write(userLine(next));
+      this.#session.send(next);
       // The next one (an album's next file) goes too.
       this.#pump();
       return;
@@ -2152,7 +1931,7 @@ export class Conversation {
     this.#inflight = { at: this.#deps.now(), prompt: next };
     this.#save();
     this.#deps.debug(`owner message to claude (${this.#queue.length} still queued)`);
-    this.#write(userLine(next));
+    this.#session.send(next);
     this.#stall?.submitted(this.#deps.now());
     this.#armStall();
     // The owner's messages behind it go into its turn.
@@ -2184,12 +1963,7 @@ export class Conversation {
    * claude echoed a user message as it took it (`--replay-user-messages`): one the runner
    * wrote while a turn ran is in claude's hands now.
    */
-  #onReplay(record: Record<string, unknown>): void {
-    const message = record.message as { content?: unknown } | null | undefined;
-    const content = message?.content;
-    if (typeof content !== "string") {
-      return;
-    }
+  #onTaken(content: string): void {
     if (content === this.#turnPrompt) {
       this.#turnPrompt = undefined;
       return;
@@ -2258,7 +2032,7 @@ export class Conversation {
     if (
       cut === undefined ||
       this.#offer !== undefined ||
-      this.#write === undefined ||
+      this.#session === undefined ||
       this.busy ||
       // Asked once claude is up on the plan switched to.
       this.#switching !== undefined
@@ -2382,7 +2156,7 @@ export class Conversation {
       this.#pump();
       return;
     }
-    if (!this.busy || this.#write === undefined) {
+    if (!this.busy || this.#session === undefined) {
       this.#enqueue(async () => {
         await this.#deps.out.send("Nothing is running.", { silent: true });
       });
@@ -2392,7 +2166,7 @@ export class Conversation {
       this.#turn.interrupted = true;
     }
     this.#deps.log("interrupting the current turn (/stop)");
-    this.#write(interruptLine(`teleclaude-stop-${this.#nextRequest++}`));
+    this.#session.interrupt();
     // What waits for the owner is over too (claude cancels it after the interrupt).
     this.#asks.stopAll();
     const waiting = this.#queue.length;
@@ -2432,7 +2206,7 @@ export class Conversation {
     return turn;
   }
 
-  #onResult(record: Record<string, unknown>): void {
+  #onResult(end: TurnEnd): void {
     const turn = this.#turn;
     // The runner's own turn: the connect, or a recap for the brief.
     const own = this.#recapping || (turn === undefined ? this.#muteNext : turn.muted);
@@ -2470,8 +2244,7 @@ export class Conversation {
       });
     }
     if (turn !== undefined && !turn.muted) {
-      const failed =
-        turn.apiError !== undefined || record.is_error === true || record.subtype !== "success";
+      const failed = turn.apiError !== undefined || end.outcome === "failed";
       const status = turn.interrupted ? "⏹ stopped" : failed ? "⚠️ ended with an error" : "✓";
       this.#finish(turn, status);
       if (turn.interrupted) {
@@ -2484,7 +2257,7 @@ export class Conversation {
       } else {
         this.#recovered();
         if (failed) {
-          const text = turnErrorText(record, turn.lastText);
+          const text = turnErrorText(end, turn.lastText);
           if (text !== undefined) {
             this.#enqueue(async () => {
               await this.#deps.out.send(text, { silent: true });
@@ -2496,11 +2269,11 @@ export class Conversation {
     if (turn !== undefined && turn.apiError === undefined && !turn.interrupted) {
       // A turn went through: the usage the reading showed was real.
       this.#liftedEarly = false;
-      if (record.is_error !== true && answeredByModel(record)) {
+      if (end.answered) {
         this.#limitLifted();
       }
     }
-    this.#onTurnEnd?.(record, own);
+    this.#onTurnEnd?.(end, own);
     // A turn boundary: a switch of plans waiting for it goes now, and the owner's change.
     this.#relaunchForSwitch();
     this.#applyChange();
@@ -2778,12 +2551,12 @@ export class Conversation {
     });
     this.#retryTimer = this.#deps.setTimer(wait, () => {
       this.#retryTimer = undefined;
-      if (this.#write === undefined || this.busy) {
+      if (this.#session === undefined || this.busy) {
         return;
       }
       this.#submitted = true;
       this.#inflight = { at: this.#deps.now() };
-      this.#write(userLine(CONTINUE_PROMPT));
+      this.#session.send(CONTINUE_PROMPT);
       this.#stall?.submitted(this.#deps.now());
       this.#armStall();
     });
@@ -3087,7 +2860,7 @@ export class Conversation {
     if (plans === undefined || this.#switching === undefined || this.#relaunching) {
       return;
     }
-    if (this.#write === undefined) {
+    if (this.#session === undefined) {
       plans.relaunch();
       return;
     }
@@ -3111,7 +2884,7 @@ export class Conversation {
 
   /** A claude process runs now (attached, not exited). */
   get running(): boolean {
-    return this.#write !== undefined;
+    return this.#session !== undefined;
   }
 
   /** The session starts stopped: the owner stopped it before the runner's restart. */
@@ -3393,8 +3166,8 @@ export class Conversation {
     if (control === undefined || change === undefined || this.#applying !== undefined) {
       return;
     }
-    const write = this.#write;
-    if (write !== undefined && (this.busy || this.#asks.waiting || this.#holding)) {
+    const harness = this.#session;
+    if (harness !== undefined && (this.busy || this.#asks.waiting || this.#holding)) {
       return;
     }
     this.#change = undefined;
@@ -3403,14 +3176,13 @@ export class Conversation {
     const relaunch = change.restart === true || change.fresh === true || change.stop === true;
     if (
       model !== undefined &&
-      write !== undefined &&
+      harness !== undefined &&
       !relaunch &&
       model.provider === control.model().provider
     ) {
       // The same provider's: claude switches in place, the conversation going on.
-      const requestId = `${SET_MODEL_REQUEST}${this.#nextRequest++}`;
-      this.#modelRequest = requestId;
-      write(setModelLine(requestId, model.model));
+      this.#modelRequest = true;
+      harness.setModel(model.model);
       return;
     }
     void (async () => {
@@ -3429,7 +3201,7 @@ export class Conversation {
         return;
       }
       control.relaunch(change.fresh === true);
-      if (write === undefined) {
+      if (harness === undefined) {
         // No claude to end: its next launch takes the change.
         this.#started();
       }
@@ -3451,14 +3223,17 @@ export class Conversation {
   }
 
   /** claude answered the set_model request: switched, or a relaunch on the model instead. */
-  #onModelSet(response: Record<string, unknown>): void {
-    this.#modelRequest = undefined;
+  #onModelSet(response: { ok: boolean; error?: string }): void {
+    if (!this.#modelRequest) {
+      return;
+    }
+    this.#modelRequest = false;
     const applying = this.#applying;
     const model = applying?.model;
     if (applying === undefined || model === undefined) {
       return;
     }
-    if (response.subtype === "success") {
+    if (response.ok) {
       this.#applying = undefined;
       this.#deps.log(`on model ${model.model} now`);
       this.#notify(`🔀 On ${model.model} now.`);
@@ -3480,7 +3255,7 @@ export class Conversation {
   /** A new claude process (or the change done with none running): what was asked is done. */
   #started(): void {
     const done = this.#applying;
-    if (done === undefined || this.#modelRequest !== undefined) {
+    if (done === undefined || this.#modelRequest) {
       return;
     }
     this.#applying = undefined;
@@ -3686,29 +3461,31 @@ export class Conversation {
    * or Task call: its subagent's line); a subagent's own call counts under
    * its subagent's line.
    */
-  #onTool(turn: Turn, name: string, block: ContentBlock, parent: string | undefined): void {
-    const line = describeTool(name, block.input);
-    const input = block.input as { run_in_background?: unknown } | null | undefined;
-    if (input !== null && typeof input === "object" && input.run_in_background === true) {
+  #onTool(turn: Turn, call: ToolCall): void {
+    const line = call.title;
+    const parent = call.agent;
+    if (call.background) {
       // Stops with claude: a restart tells it so.
       this.#background = [...this.#background, line].slice(-MAX_BACKGROUND);
     }
     turn.tools += 1;
     turn.latest = line;
     turn.latestAgent = undefined;
-    if (typeof block.id === "string" && !turn.muted) {
+    if (call.id !== undefined && !turn.muted) {
       this.#stall?.toolStarted(this.#deps.now(), {
-        id: block.id,
-        name,
+        id: call.id,
+        name: call.name,
         line,
+        pace: call.pace,
+        background: call.background,
+        ...(call.command !== undefined && { command: call.command }),
         ...(parent !== undefined && { parent }),
-        input: block.input,
       });
       this.#armStall();
     }
     if (parent === undefined) {
-      if ((name === "Agent" || name === "Task") && typeof block.id === "string") {
-        turn.entries.push({ kind: "agent", id: block.id, line, tools: 0, done: false });
+      if (call.pace === "agent" && call.id !== undefined) {
+        turn.entries.push({ kind: "agent", id: call.id, line, tools: 0, done: false });
       } else {
         turn.entries.push({ kind: "tool", line });
       }
@@ -4113,17 +3890,6 @@ interface StallNotice {
   acted: boolean;
 }
 
-interface ContentBlock {
-  type?: unknown;
-  text?: unknown;
-  name?: unknown;
-  input?: unknown;
-  /** tool_use: its id. */
-  id?: unknown;
-  /** tool_result: the call it answers. */
-  tool_use_id?: unknown;
-}
-
 /** The turn's line for the subagent started by the call `id`, if there is one. */
 function agentEntry(turn: Turn, id: string): AgentEntry | undefined {
   for (const entry of turn.entries) {
@@ -4134,53 +3900,22 @@ function agentEntry(turn: Turn, id: string): AgentEntry | undefined {
   return undefined;
 }
 
-/** The text a stream event adds to the message being written (`--include-partial-messages`). */
-function textDelta(record: Record<string, unknown>): string | undefined {
-  const event = record.event;
-  if (event === null || typeof event !== "object") {
-    return undefined;
-  }
-  const e = event as { type?: unknown; delta?: { type?: unknown; text?: unknown } };
-  if (e.type !== "content_block_delta" || e.delta?.type !== "text_delta") {
-    return undefined;
-  }
-  return typeof e.delta.text === "string" ? e.delta.text : undefined;
-}
-
-function contentBlocks(record: Record<string, unknown>): ContentBlock[] {
-  const message = record.message;
-  if (message === null || typeof message !== "object") {
-    return [];
-  }
-  const content = (message as { content?: unknown }).content;
-  if (!Array.isArray(content)) {
-    return [];
-  }
-  return content.filter(
-    (block): block is ContentBlock => block !== null && typeof block === "object",
-  );
-}
-
 /** Longest error text from a result shown in Telegram. */
 const MAX_TURN_ERROR = 500;
 
 /**
- * What the owner is told about a turn that ended with an error: its subtype,
- * or, for one claude marks `success` but an error (`is_error`), the error's own
- * text from `result`. Claude Code also marks a turn that finished with its
+ * What the owner is told about a turn that ended with an error: the harness's kind of
+ * failure, or, for one it marks only as an error, the error's own text (its final text).
+ * Claude Code also marks a turn that finished with its
  * answer that way after a tool call failed (auto mode's classifier timing
  * out): its `result` is then that answer, already sent, and nothing more is
  * said (undefined); the turn's summary still shows the error.
  */
-export function turnErrorText(
-  record: Record<string, unknown>,
-  lastText?: string,
-): string | undefined {
-  const subtype = typeof record.subtype === "string" ? record.subtype : "error";
-  if (subtype !== "success") {
-    return `⚠️ The turn ended with an error (${subtype}).`;
+export function turnErrorText(end: TurnEnd, lastText?: string): string | undefined {
+  if (end.reason !== undefined) {
+    return `⚠️ The turn ended with an error (${end.reason}).`;
   }
-  const result = typeof record.result === "string" ? record.result.trim() : "";
+  const result = end.text ?? "";
   if (result === "") {
     return "⚠️ The turn ended with an error.";
   }

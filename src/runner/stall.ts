@@ -1,28 +1,17 @@
 /**
- * Stall checks of the runner: a turn that waits on Claude's API with
+ * Stall checks of the runner: a turn that waits on the model's API with
  * no output for a while, a tool call with no result for a while, a subagent
  * that shows nothing, or a background command that keeps running. The
- * tracker only keeps times and decides; the conversation tells the owner and
- * acts on their choice.
+ * tracker only keeps times and decides, on the harness's neutral events (a
+ * call's pace and command come from the harness's adapter); the conversation
+ * tells the owner and acts on their choice.
  */
 
 import type { RunnerStall } from "../shared/config.js";
+import type { ToolPace } from "./harness/events.js";
 
 /** The thresholds (`runner: stall:`), in milliseconds. */
 export type StallSettings = RunnerStall;
-
-/** Tools that finish in moments unless something is wrong. */
-export const QUICK_TOOLS: ReadonlySet<string> = new Set([
-  "Read",
-  "Grep",
-  "Glob",
-  "Edit",
-  "MultiEdit",
-  "Write",
-  "NotebookEdit",
-  "TodoWrite",
-  "LS",
-]);
 
 /** How often the stall checks run while something could stall. */
 export const STALL_CHECK_MS = 15_000;
@@ -46,6 +35,7 @@ interface ToolCall {
   id: string;
   name: string;
   line: string;
+  pace: ToolPace;
   startedAt: number;
   parent?: string | undefined;
   command?: string;
@@ -100,24 +90,31 @@ export class StallTracker {
     this.#activeAt = now;
   }
 
+  /**
+   * A tool call started: `pace` sets how long it may take (a subagent's own output counts
+   * instead); `command` is a shell command that can be found and killed.
+   */
   toolStarted(
     now: number,
-    call: { id: string; name: string; line: string; parent?: string; input: unknown },
+    call: {
+      id: string;
+      name: string;
+      line: string;
+      pace: ToolPace;
+      background: boolean;
+      command?: string;
+      parent?: string;
+    },
   ): void {
-    const input = (call.input !== null && typeof call.input === "object" ? call.input : {}) as {
-      command?: unknown;
-      run_in_background?: unknown;
-    };
     this.#calls.set(call.id, {
       id: call.id,
       name: call.name,
       line: call.line,
+      pace: call.pace,
       startedAt: now,
       parent: call.parent,
-      ...(call.name === "Bash" &&
-        typeof input.command === "string" &&
-        input.command.trim() !== "" && { command: input.command }),
-      background: input.run_in_background === true,
+      ...(call.command !== undefined && { command: call.command }),
+      background: call.background,
       activeAt: now,
     });
     this.activity(now, call.parent);
@@ -269,14 +266,12 @@ export class StallTracker {
   #current(now: number): Stall[] {
     const out: Stall[] = [];
     const s = this.#settings;
-    const agents = [...this.#calls.values()].filter(
-      (call) => call.name === "Agent" || call.name === "Task",
-    );
+    const agents = [...this.#calls.values()].filter((call) => call.pace === "agent");
     for (const call of this.#calls.values()) {
-      if (call.name === "Agent" || call.name === "Task" || call.background) {
+      if (call.pace === "agent" || call.background) {
         continue;
       }
-      const limit = QUICK_TOOLS.has(call.name) ? s.quick : s.tool;
+      const limit = call.pace === "quick" ? s.quick : s.tool;
       if (now - call.startedAt >= limit) {
         out.push({
           kind: "tool",

@@ -96,6 +96,7 @@ import {
 import { DraftBudget } from "./draft-budget.js";
 import { RunnerExtensions } from "./extensions.js";
 import { githubApp } from "./github-app.js";
+import { claudeAdapter } from "./harness/claude.js";
 import { type LaunchPlan, launchSettings, modelOf } from "./launch.js";
 import {
   cleanLeftover,
@@ -1824,6 +1825,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   }
 
   const deps: SupervisorDeps = {
+    adapter: claudeAdapter,
     spawn: spawnClaude,
     readState: async (): Promise<RunnerState> => {
       await state.flushed();
@@ -1837,9 +1839,9 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     debug,
     hooks: {
       started: (write, info) => talk.attach(write, info),
-      output: (record) => {
-        briefs.observe(record);
-        talk.onOutput(record);
+      output: (event) => {
+        briefs.observe(event);
+        talk.onEvent(event);
       },
       session: (sessionId) => link.setSession(sessionId),
       exited: () => {
@@ -1888,7 +1890,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     try {
       await supervise(
         {
-          claude: common.claude,
+          executable: common.claude,
           cwd: spec.cwd,
           ...(common.bot !== undefined && { bot: common.bot }),
           name: spec.name,

@@ -1,12 +1,14 @@
 /**
- * The runner's supervisor: runs `claude -p` with JSON on stdin and
- * stdout, attaches it to a bot on its first start, keeps its session id, and
- * starts it again with `--resume` when it exits. Process spawning, time and
- * the state file sit behind {@link SupervisorDeps}, so the logic is tested with
- * fakes (see docs/design/headless-runner.md).
+ * The runner's supervisor, half of the harness host (docs/design/harness-adapters.md): runs the
+ * harness's process, attaches its session to the bots on each start, keeps its session id, and
+ * starts it again, resumed, when it exits. How to start and talk to the harness is its adapter's
+ * (`harness/`): the supervisor hands the adapter's neutral events on. Process spawning, time and
+ * the state file sit behind {@link SupervisorDeps}, so the logic is tested with fakes (see
+ * docs/design/headless-runner.md).
  */
 import type { Secret } from "../shared/config.js";
 import { SPAWN_ID_ENV } from "../shared/spawn.js";
+import type { HarnessAdapter, HarnessEvent, HarnessSession } from "./harness/events.js";
 
 /** A running `claude`, as the supervisor needs it. */
 export interface ClaudeProcess {
@@ -41,6 +43,8 @@ export interface RunnerState {
 }
 
 export interface SupervisorDeps {
+  /** The harness: how to start it and talk to it. */
+  adapter: HarnessAdapter;
   spawn(request: SpawnRequest): ClaudeProcess;
   readState(): Promise<RunnerState>;
   writeState(state: RunnerState): Promise<void>;
@@ -60,11 +64,11 @@ export interface SupervisorHooks {
    * custody plan it runs on, when it runs on one.
    */
   started?(
-    write: (line: string) => void,
+    session: HarnessSession,
     info: { connecting: boolean; pid?: number; plan?: string; provider?: string },
   ): void;
-  /** One record of its stdout (a JSON object). */
-  output?(record: Record<string, unknown>): void;
+  /** One event of its output. */
+  output?(event: HarnessEvent): void;
   /** The session id it reported. */
   session?(sessionId: string): void;
   /** It exited. */
@@ -74,8 +78,8 @@ export interface SupervisorHooks {
 }
 
 export interface SupervisorOptions {
-  /** The claude executable. */
-  claude: string;
+  /** The harness's executable. */
+  executable: string;
   /** The project folder the session runs in. */
   cwd: string;
   /** The runner's own bot, attached first; the project's default bot when absent. */
@@ -254,45 +258,6 @@ export const DEFAULT_STOP_TIMEOUT_MS = 60_000;
 /** After SIGTERM, how long claude gets before SIGKILL. */
 export const KILL_GRACE_MS = 10_000;
 
-/** The tools teleclaude registers: allowed, so a headless session can answer through them. */
-export const TELECLAUDE_TOOLS = "mcp__teleclaude__*";
-
-/** The `claude` arguments for one run: resuming `resume`, or starting session `fresh`. */
-export function claudeArgs(
-  options: SupervisorOptions,
-  resume: string | undefined,
-  fresh?: string,
-): string[] {
-  return [
-    options.claude,
-    "-p",
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--allowedTools",
-    TELECLAUDE_TOOLS,
-    // Ahead of a flag of the runner's own: some of claude's options take several values.
-    ...(options.configArgs ?? []),
-    "--verbose",
-    // Each user message echoed as claude takes it: whether one written mid-turn went into it.
-    "--replay-user-messages",
-    ...(options.partialMessages === true ? ["--include-partial-messages"] : []),
-    ...(options.promptOnStdio === true ? ["--permission-prompt-tool", "stdio"] : []),
-    ...(resume !== undefined ? ["--resume", resume] : []),
-    ...(resume === undefined && fresh !== undefined ? ["--session-id", fresh] : []),
-    ...(options.appendSystemPrompt !== undefined
-      ? ["--append-system-prompt", options.appendSystemPrompt]
-      : []),
-    ...(options.extraArgs ?? []),
-  ];
-}
-
-/** The stdin line of a user message. */
-export function userMessage(text: string): string {
-  return JSON.stringify({ type: "user", message: { role: "user", content: text } });
-}
-
 /**
  * TELECLAUDE_ROLES for the session's roles on each bot: `bot=role,role;bot=role`; bots
  * without roles are left out. Undefined when no bot has any.
@@ -302,44 +267,6 @@ export function rolesEnv(roles: ReadonlyMap<string, readonly string[]>): string 
     .filter(([, list]) => list.length > 0)
     .map(([bot, list]) => `${bot}=${list.join(",")}`);
   return entries.length === 0 ? undefined : entries.join(";");
-}
-
-/** The command that attaches a fresh session to its bot. */
-export function connectCommand(bot: string | undefined): string {
-  return bot === undefined ? "/teleclaude connect" : `/teleclaude connect ${bot}`;
-}
-
-/** What the supervisor reads off one stdout line; never the text people or Claude wrote. */
-export interface OutputEvent {
-  type: string;
-  subtype?: string;
-  sessionId?: string;
-  /** The whole record, for the conversion layer; never logged. */
-  record?: Record<string, unknown>;
-}
-
-export function parseOutputLine(line: string): OutputEvent | undefined {
-  const trimmed = line.trim();
-  if (trimmed === "") {
-    return undefined;
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(trimmed);
-  } catch {
-    return { type: "unparsed" };
-  }
-  if (typeof value !== "object" || value === null) {
-    return { type: "unparsed" };
-  }
-  const record = value as Record<string, unknown>;
-  const type = typeof record.type === "string" ? record.type : "unknown";
-  return {
-    type,
-    ...(typeof record.subtype === "string" && { subtype: record.subtype }),
-    ...(typeof record.session_id === "string" && { sessionId: record.session_id }),
-    record,
-  };
 }
 
 /** The back-off before the next start, after a run that lasted `ranMs`. */
@@ -508,31 +435,35 @@ async function runOnce(
   if (known !== undefined && options.prepare !== undefined) {
     await options.prepare(known);
   }
+  const configArgs = settings.configArgs ?? options.configArgs;
+  const extraArgs = settings.extraArgs ?? options.extraArgs;
   const child = deps.spawn({
-    argv: claudeArgs(
-      {
-        ...options,
-        ...(settings.configArgs !== undefined && { configArgs: settings.configArgs }),
-        ...(settings.extraArgs !== undefined && { extraArgs: settings.extraArgs }),
-      },
-      resume,
-      fresh,
-    ),
+    argv: deps.adapter.args({
+      executable: options.executable,
+      ...(resume !== undefined && { resume }),
+      ...(fresh !== undefined && { fresh }),
+      ...(options.appendSystemPrompt !== undefined && {
+        instructions: options.appendSystemPrompt,
+      }),
+      ...(options.partialMessages === true && { streaming: true }),
+      ...(options.promptOnStdio === true && { promptsToRunner: true }),
+      ...(configArgs !== undefined && { configArgs }),
+      ...(extraArgs !== undefined && { extraArgs }),
+    }),
     cwd: options.cwd,
     env,
     ...(launch !== undefined && { secretEnv: launch.secretEnv }),
   });
   deps.log(resume === undefined ? "started a new claude session" : `resuming session ${resume}`);
-  // The session attaches itself to the bot, fresh or resumed: a resumed `-p`
-  // session prints nothing (not even its init) until its first input, so the
-  // connect also brings the init that confirms the session (#216). It is a
-  // local command: no model turn.
-  child.write(userMessage(connectCommand(options.bot)));
-  // Then every other bot it is to attach to, each with its own roles.
-  for (const other of options.others ?? []) {
-    child.write(userMessage(connectCommand(other)));
+  // The session attaches itself to the runner's own bot, fresh or resumed, then to every other
+  // bot it is to attach to, each with its own roles. A resumed `-p` claude prints nothing (not
+  // even its init) until its first input, so the connect also brings the init that confirms the
+  // session (#216). It is a local command: no model turn.
+  const session = deps.adapter.open((line) => child.write(line), deps);
+  for (const connect of deps.adapter.connect([options.bot, ...(options.others ?? [])])) {
+    session.send(connect);
   }
-  deps.hooks?.started?.((line) => child.write(line), {
+  deps.hooks?.started?.(session, {
     connecting: true,
     ...(child.pid !== undefined && { pid: child.pid }),
     ...(launch !== undefined && { plan: launch.plan }),
@@ -586,25 +517,15 @@ async function runOnce(
   let sessionId: string | undefined;
   const reading = (async () => {
     for await (const line of child.lines) {
-      const event = parseOutputLine(line);
-      if (event === undefined) {
-        continue;
-      }
-      if (event.type !== "stream_event") {
-        // Partial messages come by the hundred: not logged one by one.
-        deps.debug(`event ${event.type}${event.subtype === undefined ? "" : `/${event.subtype}`}`);
-      }
-      if (event.type === "system" && event.subtype === "init" && event.sessionId !== undefined) {
-        if (event.sessionId !== sessionId) {
-          sessionId = event.sessionId;
+      for (const event of session.read(line)) {
+        if (event.type === "session" && event.id !== sessionId) {
+          sessionId = event.id;
           deps.log(`session ${sessionId}`);
           await deps.writeState({ sessionId });
           deps.hooks?.session?.(sessionId);
         }
-      }
-      if (event.record !== undefined) {
         try {
-          deps.hooks?.output?.(event.record);
+          deps.hooks?.output?.(event);
         } catch (error) {
           deps.log(`handling claude's output failed: ${(error as Error).message}`);
         }
