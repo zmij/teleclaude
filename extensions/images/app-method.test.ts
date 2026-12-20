@@ -7,6 +7,7 @@ import type {
   ExtensionSdk,
   PermissionCheck,
   PermissionVerdict,
+  WatchedJob,
 } from "../../src/extension-sdk/index.js";
 import { DEFAULT_KEEP_MS, keepOf, registerAppMethod } from "./app-method.js";
 import type { ImagesConfig } from "./config.js";
@@ -32,6 +33,7 @@ function setup(
   const answers: { id: string; answer: AppRequestAnswer }[] = [];
   const writes: { appId: string; count: number; keepMs: number | undefined }[] = [];
   const checks: PermissionCheck[] = [];
+  const watched: WatchedJob[] = [];
   const provider: ImageProvider = options.provider ?? {
     name: "codex",
     health: async () => ({ ok: true }),
@@ -59,7 +61,14 @@ function setup(
     caps: { check: async () => ({ allowed: true }) },
     metering: { images: () => {} },
     log: { info: () => {}, warn: () => {}, error: () => {} },
+    jobs: {
+      watch: (job: WatchedJob) => {
+        watched.push(job);
+        return { end: () => {} };
+      },
+    },
     apps: {
+      uploadMaxBytes: () => 1234,
       pages: {
         register: (definition: AppPageDefinition) => {
           page = definition;
@@ -103,12 +112,29 @@ function setup(
       ...request,
     } as AppPageRequest);
   };
-  return { call, answers, writes, checks, page: () => page };
+  return { call, answers, writes, checks, watched, page: () => page };
 }
 
 describe("the images app method", () => {
   it("is a session page for POST", () => {
     expect(setup().page()).toMatchObject({ path: "generate", session: true, methods: ["POST"] });
+  });
+
+  it("bounds its body by the bot's upload limit, asked at each request", () => {
+    const bound = setup().page()?.maxBodyBytes;
+    expect(typeof bound === "function" ? bound() : bound).toBe(1234);
+  });
+
+  it("has the switchboard watch its job, with Cancel", async () => {
+    const { call, watched } = setup();
+    await call({ body: { prompt: "a cat" } });
+    expect(watched).toEqual([
+      expect.objectContaining({
+        line: expect.stringMatching(/^🎨 Image job img-[0-9a-f]+ \(app sketch\)$/),
+        cancel: expect.objectContaining({ text: "✖ Cancel" }),
+      }),
+    ]);
+    expect(watched[0]).not.toHaveProperty("session");
   });
 
   it("refuses apps that didn't declare images, and visitors without a person", async () => {
@@ -221,13 +247,36 @@ describe("the images app method", () => {
     expect(partial.writes).toEqual([{ appId: "sketch", count: 1, keepMs: DEFAULT_KEEP_MS }]);
   });
 
-  it("keeps results 7 days by default, as asked, or for ever, never past max-keep", () => {
+  it("keeps results 7 days by default, as asked, or for ever, within max-keep", () => {
     expect(keepOf(undefined, undefined)).toEqual({ keepMs: 7 * DAY });
     expect(keepOf("12h", undefined)).toEqual({ keepMs: 12 * 60 * 60 * 1000 });
     expect(keepOf("forever", undefined)).toEqual({ keepMs: undefined });
-    expect(keepOf("forever", 30 * DAY)).toEqual({ keepMs: 30 * DAY });
-    expect(keepOf("90d", 30 * DAY)).toEqual({ keepMs: 30 * DAY });
+    expect(keepOf("30d", 30 * DAY)).toEqual({ keepMs: 30 * DAY });
+    // The default alone is held to max-keep: the call asked for nothing.
     expect(keepOf(undefined, DAY)).toEqual({ keepMs: DAY });
     expect(typeof keepOf("soon", undefined)).toBe("string");
+  });
+
+  it("refuses a keep past max-keep, forever too, naming the ceiling", () => {
+    expect(keepOf("90d", 30 * DAY)).toBe(
+      "keep is at most 1m on this bot (its max-keep): ask for that or less",
+    );
+    expect(keepOf("forever", 2 * DAY)).toBe(
+      "keep is at most 2d on this bot (its max-keep): ask for that or less",
+    );
+  });
+
+  it("answers 400 for a keep past max-keep, before any model call", async () => {
+    const { call, answers, checks } = setup({ maxKeepMs: DAY });
+    const answer = await call({ body: { prompt: "a cat", keep: "2d" } });
+    expect(answer).toMatchObject({
+      status: 400,
+      json: { error: { code: "bad_request", message: expect.stringContaining("at most 1d") } },
+    });
+    expect(await call({ body: { prompt: "a cat", keep: "forever" } })).toMatchObject({
+      status: 400,
+    });
+    expect(checks).toEqual([]);
+    expect(answers).toEqual([]);
   });
 });

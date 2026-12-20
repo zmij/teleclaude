@@ -1061,7 +1061,8 @@ export class AppsHttp {
     }
     let body: unknown;
     if (method === "POST") {
-      const read = await readJson(req, page.maxBodyBytes ?? 4096);
+      const cap = typeof page.maxBodyBytes === "function" ? page.maxBodyBytes() : page.maxBodyBytes;
+      const read = await readJson(req, cap ?? 4096);
       if (!read.ok) {
         json(res, read.status, headers, error(read.code, read.message));
         return;

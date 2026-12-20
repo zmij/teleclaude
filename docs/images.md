@@ -104,7 +104,9 @@ job id and whom the call is for; the session goes on with its turn. The result c
 - `denied`: the owner, a stored denial or a cap said no;
 - `timed-out`: the owner didn't answer the prompt in `permission-timeout`: a soft deny, the session
   may ask again;
-- `failed` or `unavailable`: no picture was made; the reason says why and what fixes it.
+- `failed` or `unavailable`: no picture was made; the reason says why and what fixes it (`failed`
+  with "the bot's owner cancelled it" when the owner pressed Cancel under its stall notice:
+  [When a call hangs](#when-a-call-hangs)).
 
 A session of the switchboard's own OS user gets the files written into `dir` by the switchboard.
 Another OS user's session, a sandbox's or one on another host gets them as contents, the way
@@ -116,7 +118,14 @@ folders. Its input images are read the same way: a path its user may read, or up
 An app whose manifest says `"images": true` may call `app.images.generate(...)` in the client
 library, as the person who opened it; see [Mini Apps: images](apps.md#images). The result's files
 are kept for the app and served under its own access rules, for the `keep` the call gives (7 days
-by default), never past `max-keep` when the config sets one.
+by default). A `keep` past the config's `max-keep` is refused (400, naming the ceiling), and so is
+`forever` when `max-keep` is a duration; a call that gives no `keep` gets 7 days, or `max-keep` when
+that is shorter.
+
+The request's body carries the input pictures (base64 in JSON), so it is bound by the bot's upload
+limit, `apps.links.upload-max-size` ([one-shot links](one-shot-links.md); 2 GiB by default): a
+larger body is refused (413) before anything else, the model never called. Base64 makes a picture
+about a third larger than its file.
 
 ## Permission
 
@@ -124,7 +133,31 @@ Every call goes through the owner's per-person grants (capability `images.genera
 someone the owner already allowed runs at once; otherwise the owner is asked in Telegram with the
 prompt shown as the person's data, and Allow once, Allow always, Deny and Deny always. A prompt
 unanswered in `permission-timeout` (default 5 minutes) is a soft deny. The grants are managed with
-`/grants` and `grants:` in the config. The model's call itself has no time limit.
+`/grants` and `grants:` in the config. The model's call itself has no time limit: only the owner's
+Cancel ends one early ([When a call hangs](#when-a-call-hangs)).
+
+## When a call hangs
+
+A call runs as long as the model takes. The bot's stall checks watch it, with the thresholds the
+config already sets for runner sessions (`runner: stall:`, [configuration](configuration.md#sessions);
+the runner's defaults when the bot has no `runner:` section), and tell the owner when one has
+been running past them; nothing is ended unless the owner presses.
+
+- **A session's call** is watched by that session's runner (`teleclaude run`) from the tool's return
+  until its `image-result` is out, between turns too, aged as a tool call with the runner's own
+  `tool` threshold (`--stall-tool` and `--no-stall-checks` count). The notice comes in the
+  session's topic, as the runner's other stall notices do, with **✖ Cancel** and **⏳ Keep waiting**.
+  Cancel ends the call; the session gets `failed`, "the bot's owner cancelled it". A runner that
+  links again while the call runs is told of it again. A session without a runner (Claude Code
+  with the plugin alone) isn't watched.
+- **An app's call** is watched by the switchboard with the bot's `runner.stall.tool` (`stall: false`
+  turns it off): the notice comes to the owner's private chat, silent, with **✖ Cancel** and
+  **⏳ Keep waiting**. Cancel ends the call, and the app's request is answered `failed`.
+- **The provider's health check** (for `codex`, a `codex app-server` asked whether it can make
+  images, run for status and doctor) is watched the same way; its notice offers **⏹ Stop it**,
+  which kills that process. Unless the owner presses, it runs on.
+
+When a watched call ends by itself after its notice, the notice says so and loses its buttons.
 
 ## Metering
 

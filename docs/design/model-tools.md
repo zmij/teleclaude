@@ -386,7 +386,9 @@ const result = await app.images.generate({
 - What happens next is the app's own business (owner's decision): it shows the image, stores its
   URL in its storage, shares it with others, or lets it expire.
 - Inputs are the person's data, like every request body; an earlier result is named by its id, so
-  an edit needn't upload it again.
+  an edit needn't upload it again. The body is bound by the bot's upload limit
+  (`apps.links.upload-max-size`, `sdk.apps.uploadMaxBytes`; owner's decision), since it carries
+  pictures: a larger one is refused (413) before the method runs.
 - The prompt comes from the page, so it is what the person sent: the page runs in their browser and
   they can call the endpoint with any prompt. The owner's prompt shows it as theirs.
 
@@ -404,7 +406,9 @@ how long it is kept, through the SDK; the switchboard enforces it.
   decision): the switchboard adds no rule of its own about the person who asked. The result id is
   random.
 - **Kept:** for the `keep` the call gave, 7 days when it gives none, and never past the config's
-  `max-keep` when there is one (owner's decision); the switchboard records each result's expiry in the bot's
+  `max-keep` when there is one (owner's decision): a `keep` past it (or `forever` under a duration)
+  is refused with 400 naming the ceiling, not shortened (owner's decision), and the default alone
+  is held to it; the switchboard records each result's expiry in the bot's
   store and sweeps expired ones (the way uploads go after `keep-uploads`). A result can also be
   deleted early (`app.images.delete(id)`), and the session sees and deletes an app's results with
   `apps` (`action: files`).
@@ -415,6 +419,27 @@ how long it is kept, through the SDK; the switchboard enforces it.
 
 The generic part (a served, swept folder per app) is the core's,
 so later model tools write their results there too.
+
+## Hangs
+
+A model call has no timeout (owner's decision): only a person's Cancel ends one early. A call that
+hangs is caught by the stall checks that already watch runner sessions (`runner: stall:`), with no
+threshold of its own, and reported the way they report (owner's decision): a notice offering to
+cancel, which never ends anything by itself. The SDK's `sdk.jobs.watch` takes a job's id, a line
+for the notice, the calling session (if any) and its Cancel.
+
+- **A session's job** (`images_generate`): the switchboard tells that session's runner (`model-job`,
+  `running` from the tool's return, `ended` when its result is out, again when the runner links
+  while it runs, with its age). The runner ages it as a tool call with its own `tool` threshold,
+  between turns too, and reports it in the session's topic with ✖ Cancel and ⏳ Keep waiting. Cancel
+  sends `model-job-cancel`; the switchboard aborts the job's signal and the job ends `failed`
+  ("the bot's owner cancelled it"): no outcome of its own, since `failed` already means no picture
+  was made and its reason says why. Codex-harness runners have the same, as their stall checks are
+  the runner's. A session without a runner is not watched.
+- **An app's job, and the provider's health check:** the switchboard watches them with the bot's
+  `runner.stall.tool` (the runner's default without a `runner:` section; `stall: false` turns it
+  off), and reports to the owner's private chat with Cancel (an app's job) or Stop (the health
+  check's `codex app-server`, killed only on that press) and Keep waiting.
 
 ## Permission: per-user grants
 

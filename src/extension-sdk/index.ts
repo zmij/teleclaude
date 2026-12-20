@@ -210,6 +210,11 @@ export interface ExtensionSdk<C = unknown> {
     /** The bot's apps that are live (not discarded). */
     list: () => AppInfo[];
     /**
+     * The bot's upload limit (`apps.links.upload-max-size`, docs/one-shot-links.md), in bytes:
+     * the bound of a request that carries a person's files.
+     */
+    uploadMaxBytes: () => number;
+    /**
      * Methods apps' routes may call (docs/design/extensions.md#mini-apps-using-extensions):
      * a route `{"type": "method", "extension": <this one>, "method": <name>}` in
      * app.json hands its request's input to the handler, and answers with what it
@@ -430,12 +435,40 @@ export interface ExtensionSdk<C = unknown> {
     imageResult: (to: Caller, result: ImageResultDelivery) => Promise<void>;
   };
   /**
+   * Model jobs in flight, watched for hangs by the stall checks (docs/design/model-tools.md#hangs):
+   * a session's job by its runner, with the runner's own `tool` threshold, in the session's
+   * topic; any other (an app's, a provider's health check) by the switchboard, with the bot's
+   * `runner.stall.tool` threshold (`stall: false`: not watched), in the owner's private chat. A
+   * notice never ends anything: its button (`cancel`) does, when the owner presses it. `end`
+   * when the job is over, however it ended.
+   */
+  readonly jobs: {
+    watch: (job: WatchedJob) => JobWatch;
+  };
+  /**
    * Metering of model tools (docs/design/model-tools.md#metering): each call counted in the
    * bot's daily roll-up, read with `/usage ... images` and the `usage` tool.
    */
   readonly metering: {
     images: (call: MeteredImageCall) => void;
   };
+}
+
+/** A model job to watch for hangs (`sdk.jobs.watch`). */
+export interface WatchedJob {
+  /** Its id, unique among the extension's jobs. */
+  id: string;
+  /** What a notice calls it: one short line, never a person's words ("🎨 Image job img-…"). */
+  line: string;
+  /** A session's job: that session's runner watches it. None: the switchboard does. */
+  session?: Caller;
+  /** The notice's button and what a press does (ends the job); none: no button. */
+  cancel?: { text: string; run: () => void };
+}
+
+/** A watched job: `end` when it is over (a second call does nothing). */
+export interface JobWatch {
+  end: () => void;
 }
 
 /** What a session's image job came to, for `sdk.sessions.imageResult`. */
@@ -1028,8 +1061,12 @@ export interface AppPageDefinition {
   methods?: readonly ("GET" | "POST")[];
   /** Per person (or address), e.g. { count: 10, windowMs: 60_000 }. */
   rate?: { count: number; windowMs: number };
-  /** The largest JSON body a POST takes (default 4 KiB). */
-  maxBodyBytes?: number;
+  /**
+   * The largest JSON body a POST takes (default 4 KiB); a function is asked at each request
+   * (`() => sdk.apps.uploadMaxBytes()`, for a body that carries a person's files). A larger
+   * body is answered 413 before the page's handler runs.
+   */
+  maxBodyBytes?: number | (() => number);
   handle: (request: AppPageRequest) => Promise<AppRouteAnswer>;
 }
 

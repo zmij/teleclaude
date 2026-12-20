@@ -2,16 +2,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExtensionDefinition } from "../../src/extension-sdk/index.js";
+import type { ExtensionDefinition, SendOptions } from "../../src/extension-sdk/index.js";
 import { parseExtensionSections } from "../../src/shared/config.js";
 import { Logger } from "../../src/shared/telemetry/logger.js";
 import { EventRouter } from "../../src/switchboard/event-router.js";
-import { ExtensionHost } from "../../src/switchboard/extensions.js";
+import { ExtensionHost, type ExtensionHostDeps } from "../../src/switchboard/extensions.js";
 import { MessageStore } from "../../src/switchboard/store.js";
 import { type ImagesExtensionHandle, imagesExtension, type ProviderOptions } from "./index.js";
 import type { ImageProvider, ProviderHealth } from "./provider.js";
 
-function fakeProvider(health: () => Promise<ProviderHealth>): ImageProvider {
+function fakeProvider(health: (signal?: AbortSignal) => Promise<ProviderHealth>): ImageProvider {
   return {
     name: "codex",
     health,
@@ -39,7 +39,11 @@ describe("the images extension", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  function host(sections: Record<string, unknown>, definition: ExtensionDefinition) {
+  function host(
+    sections: Record<string, unknown>,
+    definition: ExtensionDefinition,
+    more: Partial<ExtensionHostDeps> = {},
+  ) {
     const events = new Logger({ level: "warn", sinks: [] });
     const router = new EventRouter({
       store: store.watch,
@@ -55,6 +59,7 @@ describe("the images extension", () => {
       dataDir: dir,
       router,
       telegram: { send: async () => [1] },
+      ...more,
     });
   }
 
@@ -125,6 +130,92 @@ describe("the images extension", () => {
       "  provider codex, gpt-image-2.5: ready",
     ]);
     await extensions.stop();
+  });
+
+  it("tells the owner of a health check that hangs, and stops it only on their press", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const handle: ImagesExtensionHandle = {};
+      const definition = imagesExtension(
+        {
+          providers: {
+            codex: () =>
+              fakeProvider(
+                (given) =>
+                  new Promise((_resolve, reject) => {
+                    signal = given;
+                    given?.addEventListener("abort", () => reject(given.reason));
+                  }),
+              ),
+          },
+        },
+        handle,
+      ) as unknown as ExtensionDefinition;
+      const sent: { chatId: number; text: string; options: SendOptions }[] = [];
+      const edits: { messageId: number; text: string; buttons?: unknown }[] = [];
+      const extensions = host({ images: { provider: "codex" } }, definition, {
+        telegram: {
+          send: async (chatId, text, options) => {
+            sent.push({ chatId, text, options });
+            return [77];
+          },
+          edit: async (_chatId, messageId, text, options) => {
+            edits.push({ messageId, text, buttons: options.buttons });
+          },
+        },
+        stallToolMs: () => 60_000,
+      });
+      await extensions.start();
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(sent).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toEqual([
+        {
+          chatId: 1001,
+          text: "⏳ 🩺 The codex image provider's health check has been running for 1 m.",
+          options: {
+            silent: true,
+            buttons: [
+              [
+                { text: "⏹ Stop it", data: "xj:images:1:cancel" },
+                { text: "⏳ Keep waiting", data: "xj:images:1:wait" },
+              ],
+            ],
+          },
+        },
+      ]);
+      // Reported, not stopped: only the owner's press stops it.
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(sent).toHaveLength(1);
+      expect(signal?.aborted).toBe(false);
+      const press = (userId: number) =>
+        extensions.onPress(
+          "xj:images:1:cancel",
+          { chatId: 1001, messageId: 77, user: { id: userId } },
+          async () => {},
+        );
+      expect(await press(5)).toBe(true);
+      expect(signal?.aborted).toBe(false);
+      await press(1001);
+      expect(signal?.aborted).toBe(true);
+      await vi.waitFor(() =>
+        expect(handle.health).toEqual({
+          ok: false,
+          why: "the bot's owner stopped the health check",
+        }),
+      );
+      expect(edits).toEqual([
+        {
+          messageId: 77,
+          text: "✖ Cancelled 🩺 The codex image provider's health check after 1 h 1 m.",
+          buttons: [],
+        },
+      ]);
+      await extensions.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is off, saying why, with a section it can't use", async () => {

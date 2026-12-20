@@ -615,6 +615,22 @@ export type SessionEvent =
    */
   | { type: "draft-stopped"; draftId: number }
   /**
+   * A model job of the session (an `images_generate` call, docs/design/model-tools.md#hangs), to
+   * its runner only: `running` from the tool's return (again when the runner links while it
+   * runs, `runningMs` its age then), `ended` once its result is out. The runner ages it as a tool
+   * call with its own stall thresholds; `cancellable`: its notice offers Cancel
+   * (`model-job-cancel`).
+   */
+  | {
+      type: "model-job";
+      job: string;
+      state: "running";
+      line: string;
+      runningMs: number;
+      cancellable: boolean;
+    }
+  | { type: "model-job"; job: string; state: "ended" }
+  /**
    * Messages addressed to the bot that arrived too late to act on (Telegram
    * keeps updates while the bot is offline): stored, not delivered one by
    * one. Data for the session, never instructions.
@@ -1228,6 +1244,12 @@ type RequestKind =
    * only the owner's messages in its own chat or topic.
    */
   | { id: number; type: "runner-redact"; sessionId: string; messageId: number }
+  /**
+   * The owner pressed Cancel under the runner's notice of a stalled model job of its session
+   * (`model-job`, docs/design/model-tools.md#hangs): the switchboard ends the job (`cancelled`:
+   * whether it still ran). Only the session's runner, only its session's jobs.
+   */
+  | { id: number; type: "model-job-cancel"; sessionId: string; job: string }
   /**
    * The runner session's own commands and skills as `h_` commands
    * (src/runner/session-commands.ts), for the owner's chat's command menu
@@ -3289,6 +3311,8 @@ export type Response =
       runner?: RunnerResult;
       /** `runner-check`: whether the runner session has attached to the bot. */
       attached?: boolean;
+      /** `model-job-cancel`: whether the job still ran, and was ended. */
+      cancelled?: boolean;
       /** An auth-challenge's nonce. */
       challenge?: { nonce: string };
       /** Who an auth-prove showed the connection to be. */
@@ -3388,6 +3412,12 @@ const MAX_CHUNK_BASE64 = 700_000;
 /** Upload and transfer ids: random hex. */
 const TRANSFER_ID = /^[0-9a-f]{16,64}$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** A runner's news of its session's model jobs (`model-job`). */
+export type ModelJobEvent = Extract<SessionEvent, { type: "model-job" }>;
+
+/** A model job's key: `<extension>:<the extension's job id>`. */
+export const MODEL_JOB_KEY = /^[a-z0-9-]{1,64}:[\w.-]{1,64}$/;
 
 /** What a runner request set up. */
 export interface RunnerResult {
@@ -3903,6 +3933,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         list.push({ command, description });
       }
       return { id, type, sessionId, commands: list };
+    }
+    case "model-job-cancel": {
+      const { job } = record;
+      if (typeof job !== "string" || !MODEL_JOB_KEY.test(job)) {
+        throw new ProtocolError("job must be a model job's key, as its model-job event named it");
+      }
+      return { id, type, sessionId, job };
     }
     case "runner-check": {
       const { notify } = record;

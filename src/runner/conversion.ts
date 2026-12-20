@@ -10,9 +10,9 @@
  */
 
 import { type BudgetFact, type BudgetSource, budgetText } from "../shared/budget.js";
-import { clockText } from "../shared/clock.js";
+import { clockText, formatSpan } from "../shared/clock.js";
 import type { RunnerProgress } from "../shared/config.js";
-import type { QueueAction, SessionEvent } from "../shared/protocol.js";
+import type { ModelJobEvent, QueueAction, SessionEvent } from "../shared/protocol.js";
 import { type ApiErrorInfo, apiErrorHint, apiName, saidLine, transientWhat } from "./api-errors.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
 import { nextPlan, planButtons, planText } from "./custody.js";
@@ -150,6 +150,11 @@ export interface ConversionDeps {
    * still runs, and killing a stalled command (with what it started).
    */
   processes?: HarnessProcesses;
+  /**
+   * Ends a model job of the session in the switchboard of `bot` (none: the runner's own), for
+   * the owner's Cancel under its stall notice: whether it still ran.
+   */
+  cancelJob?(job: string, bot?: string): Promise<boolean>;
   /** The `claude plugin` CLI, for the owner's plugin commands (harness-commands.ts). */
   plugins?: PluginCli;
   /**
@@ -308,6 +313,10 @@ export function stallButtons(n: number, stall: Stall): AskButton[][] {
       return [[{ text: "⏹ Stop turn", label: `stall:${n}:stop` }, wait]];
     case "background":
       return [[{ text: "🔪 Kill", label: `stall:${n}:kill` }, wait]];
+    case "job":
+      return [
+        [...(stall.cancellable ? [{ text: "✖ Cancel", label: `stall:${n}:cancel` }] : []), wait],
+      ];
     case "tool":
       return [
         [
@@ -330,6 +339,7 @@ export function stallText(stall: Stall, now: number): string {
     case "background":
       return `⏳ The background command ${stall.line} has been running for ${span}.`;
     case "tool":
+    case "job":
       return `⏳ ${stall.line} has been running for ${span}.`;
   }
 }
@@ -567,22 +577,6 @@ export function listHtml(
     shown.unshift(`… ${earlier} earlier`);
   }
   return `${first}\n<blockquote expandable>${shown.join("\n")}</blockquote>`;
-}
-
-/** A duration for people: 45 s, 3 m 20 s, 1 h 5 m. */
-export function formatSpan(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  if (seconds < 60) {
-    return `${seconds} s`;
-  }
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) {
-    const rest = seconds % 60;
-    return rest === 0 ? `${minutes} m` : `${minutes} m ${rest} s`;
-  }
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest === 0 ? `${hours} h` : `${hours} h ${rest} m`;
 }
 
 /** When something lifts: "16:42 (in 2 h 22 m)". */
@@ -1083,6 +1077,8 @@ export class Conversation {
     this.#stallTimer?.cancel();
     this.#stallTimer = undefined;
     this.#closeStallNotices("claude stopped");
+    // The session's model jobs run on in the switchboard: still watched.
+    this.#armStall();
     // A new process starts afresh: no going on after the old one's API errors.
     this.#retryTimer?.cancel();
     this.#retryTimer = undefined;
@@ -1212,6 +1208,35 @@ export class Conversation {
     }
   }
 
+  /**
+   * A model job of the session (docs/design/model-tools.md#hangs), from the switchboard of `bot`
+   * (none: the runner's own): watched as a tool call from its tool's return until its result is
+   * out, between turns too. None: the link to that switchboard (re)opens, and it tells again of
+   * the jobs that still run.
+   */
+  onModelJob(event: ModelJobEvent | undefined, bot?: string): void {
+    const tracker = this.#stall;
+    if (tracker === undefined) {
+      return;
+    }
+    if (event === undefined) {
+      tracker.forgetJobs(bot);
+      return;
+    }
+    if (event.state === "running") {
+      tracker.jobStarted(this.#deps.now(), {
+        job: event.job,
+        line: event.line,
+        runningMs: event.runningMs,
+        cancellable: event.cancellable,
+        ...(bot !== undefined && { bot }),
+      });
+      this.#armStall();
+      return;
+    }
+    tracker.jobDone(event.job, bot);
+  }
+
   /** The owner pressed Stop under a draft: the turn it belongs to stops, as with /stop. */
   onDraftStopped(draftId: number): void {
     const turn = this.#turn;
@@ -1266,7 +1291,7 @@ export class Conversation {
       this.#endPause(pause, limit[2] === "resume" ? "resume" : "cancel");
       return;
     }
-    const stall = /^stall:(\d+):(kill|stop|cont|wait)$/.exec(event.label);
+    const stall = /^stall:(\d+):(kill|stop|cont|wait|cancel)$/.exec(event.label);
     if (stall !== null) {
       this.#onStallPress(Number(stall[1]), stall[2] as StallChoice);
       return;
@@ -3565,7 +3590,10 @@ export class Conversation {
     }
     this.#checkBackground(now);
     if (turn !== undefined && !turn.muted) {
-      const oldest = tracker.reported.find((stall) => stall.kind !== "background");
+      // The turn's own: background commands and model jobs run outside it.
+      const oldest = tracker.reported.find(
+        (stall) => stall.kind !== "background" && stall.kind !== "job",
+      );
       const head = oldest === undefined ? undefined : stallHead(oldest, now);
       if (head !== turn.stallHead) {
         turn.stallHead = head;
@@ -3652,7 +3680,7 @@ export class Conversation {
       const now = this.#deps.now();
       const span = formatSpan(now - stall.since);
       const text =
-        ending !== undefined
+        ending !== undefined && stall.kind !== "job"
           ? stallTextWith(stall, now, ending)
           : stall.kind === "model"
             ? `✓ Claude went on after ${span}.`
@@ -3689,6 +3717,10 @@ export class Conversation {
       this.#stallNotices.delete(n);
       tracker.waive(stall.key);
       this.#editNotice(notice, stallTextWith(stall, this.#deps.now(), ": waiting."));
+      return;
+    }
+    if (choice === "cancel") {
+      this.#cancelJob(n, notice, stall);
       return;
     }
     if (choice === "stop" || choice === "cont") {
@@ -3751,6 +3783,40 @@ export class Conversation {
     );
   }
 
+  /** The owner's Cancel under a model job's stall notice: the switchboard ends the job. */
+  #cancelJob(n: number, notice: StallNotice, stall: Stall): void {
+    const cancel = this.#deps.cancelJob;
+    if (stall.kind !== "job" || !stall.cancellable || cancel === undefined) {
+      this.#deps.debug("a cancel under a stall that is no job; ignored");
+      return;
+    }
+    notice.acted = true;
+    this.#editNotice(notice, `✖ Cancelling ${stall.line}…`);
+    void cancel(stall.job, stall.bot).then(
+      (cancelled) => {
+        this.#deps.log(`stall: cancel: ${cancelled ? "cancelled" : "already over"}`);
+        this.#stallNotices.delete(n);
+        this.#stall?.jobDone(stall.job, stall.bot);
+        this.#editNotice(
+          notice,
+          cancelled
+            ? `✖ Cancelled ${stall.line} after ${formatSpan(this.#deps.now() - stall.since)}.`
+            : `✓ ${stall.line} was already over.`,
+        );
+      },
+      (error: unknown) => {
+        // Nothing changed: the notice can be acted on again.
+        notice.acted = false;
+        this.#deps.log(`stall: cancel failed: ${(error as Error).message}`);
+        this.#editNotice(
+          notice,
+          stallTextWith(stall, this.#deps.now(), "; cancelling it failed."),
+          stallButtons(n, stall),
+        );
+      },
+    );
+  }
+
   #enqueue(step: () => Promise<void>): void {
     this.#chain = this.#chain.then(step).catch((error: unknown) => {
       this.#deps.log(`telegram: ${(error as Error).message}`);
@@ -3758,7 +3824,7 @@ export class Conversation {
   }
 }
 
-type StallChoice = "kill" | "stop" | "cont" | "wait";
+type StallChoice = "kill" | "stop" | "cont" | "wait" | "cancel";
 
 /** A stall notice out: the stall, its message, and whether the owner acted on it. */
 interface StallNotice {

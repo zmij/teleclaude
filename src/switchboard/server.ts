@@ -1887,6 +1887,14 @@ export class SwitchboardServer {
       models?: readonly ProviderModels[];
     }
   >();
+  /**
+   * Sessions' model jobs in flight, by key (docs/design/model-tools.md#hangs): whose, what the
+   * runner's notice calls it, since when, and how a Cancel ends it.
+   */
+  readonly #modelJobs = new Map<
+    string,
+    { identity: string; line: string; since: number; cancel?: () => void }
+  >();
   /** What each runner's link was last told of its group's busy folders, as JSON. */
   readonly #toldBusy = new Map<ConnectionId, string>();
   /** What {@link SwitchboardServerOptions.onRunnerCommandsChange} last reported, as JSON. */
@@ -7648,6 +7656,69 @@ export class SwitchboardServer {
     return delivered;
   }
 
+  /**
+   * A session's model job runs (docs/design/model-tools.md#hangs): the session's runner, if it
+   * has one linked (now or later, while the job runs), watches it with its own stall thresholds
+   * and may cancel it. The returned function says it is over.
+   */
+  watchModelJob(
+    identity: string,
+    job: { key: string; line: string; cancel?: () => void },
+  ): () => void {
+    const record = {
+      identity,
+      line: job.line,
+      since: Date.now(),
+      ...(job.cancel !== undefined && { cancel: job.cancel }),
+    };
+    this.#modelJobs.set(job.key, record);
+    const runner = this.#runnerOf(identity);
+    if (runner !== undefined) {
+      this.#tellModelJob(runner, job.key, record);
+    }
+    return () => {
+      if (this.#modelJobs.get(job.key) !== record) {
+        return;
+      }
+      this.#modelJobs.delete(job.key);
+      const linked = this.#runnerOf(identity);
+      if (linked !== undefined) {
+        this.#write(linked, {
+          type: "event",
+          event: { type: "model-job", job: job.key, state: "ended" },
+        });
+      }
+    };
+  }
+
+  /** The runner's connection of the session with this identity, when one is linked. */
+  #runnerOf(identity: string): ConnectionId | undefined {
+    for (const [sessionId, runner] of this.#runners) {
+      if (this.#knownIdentity(sessionId)?.id === identity) {
+        return runner.connection;
+      }
+    }
+    return undefined;
+  }
+
+  #tellModelJob(
+    connection: ConnectionId,
+    key: string,
+    job: { line: string; since: number; cancel?: () => void },
+  ): void {
+    this.#write(connection, {
+      type: "event",
+      event: {
+        type: "model-job",
+        job: key,
+        state: "running",
+        line: job.line,
+        runningMs: Math.max(0, Date.now() - job.since),
+        cancellable: job.cancel !== undefined,
+      },
+    });
+  }
+
   /** The images of a result for another user's session, in a hand-off: its id. */
   async #handOffImages(images: readonly { bytes: Uint8Array; name: string }[]): Promise<string> {
     const folder = await mkdtemp(path.join(await this.#transfers.dir(), "images-"));
@@ -9035,6 +9106,35 @@ export class SwitchboardServer {
           },
         });
         this.#shareBusy();
+        // Its session's model jobs still running: it watches them from here.
+        for (const [key, job] of this.#modelJobs) {
+          if (identity?.id === job.identity) {
+            this.#tellModelJob(connection, key, job);
+          }
+        }
+        return;
+      }
+      case "model-job-cancel": {
+        const runner = this.#runners.get(sessionId);
+        if (runner === undefined || runner.connection !== connection) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the session's runner cancels its jobs",
+          );
+          return;
+        }
+        const job = this.#modelJobs.get(request.job);
+        const identity = this.#knownIdentity(sessionId);
+        if (job === undefined || identity?.id !== job.identity || job.cancel === undefined) {
+          // Over already (or not this session's): nothing to end.
+          this.#write(connection, { type: "response", id, ok: true, cancelled: false });
+          return;
+        }
+        this.#log(`session ${sessionId}: the owner cancelled its model job ${request.job}`);
+        job.cancel();
+        this.#write(connection, { type: "response", id, ok: true, cancelled: true });
         return;
       }
       case "spawn-models": {

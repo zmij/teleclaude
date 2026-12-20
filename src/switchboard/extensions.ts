@@ -63,6 +63,7 @@ import {
   type RunnerPeer,
 } from "../shared/extension-channel.js";
 import { cleanFailure, type ImageResultEvent, madeImages } from "../shared/model-results.js";
+import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { SourceItemEvent } from "../shared/watch.js";
 import { type CapCheck, checkCaps } from "./caps.js";
@@ -71,6 +72,7 @@ import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
 import { routeProblem } from "./http-routes.js";
 import type { ImageCall } from "./image-usage-store.js";
+import { JOB_BUTTON_PREFIX, JobWatcher, jobStallMs } from "./job-watch.js";
 import type { HeadSide } from "./runner-channel.js";
 import type { SessionMessageCursor, StoredSessionMessage } from "./session-message-store.js";
 import {
@@ -340,6 +342,22 @@ export interface ExtensionHostDeps {
     event: ImageResultEvent,
     images: readonly { bytes: Uint8Array; name: string }[],
   ) => Promise<void>;
+  /**
+   * Watches a session's model job through that session's runner (`sdk.jobs.watch`): its runner,
+   * when it has one, is told the job runs until the returned function is called, and may cancel
+   * it (`cancel`). None: sessions' jobs are not watched.
+   */
+  watchSessionJob?: (
+    identity: string,
+    job: { key: string; line: string; cancel?: () => void },
+  ) => () => void;
+  /**
+   * The bot's `runner.stall.tool` threshold for the jobs the switchboard watches (`sdk.jobs.watch`
+   * without a session); false: not watched. Default: the runner's default.
+   */
+  stallToolMs?: () => number | false;
+  /** The bot's upload limit (`sdk.apps.uploadMaxBytes`; default: the one-shot links' default). */
+  uploadMaxBytes?: () => number;
   /** Counts an image call in the bot's roll-up (`sdk.metering.images`; none: not counted). */
   meterImages?: (call: ImageCall) => void;
   /** Hands a task to the triage helper and waits for its answer (none: always refused). */
@@ -424,6 +442,8 @@ interface Loaded {
   listeners: Map<string, ((data: unknown, from: RunnerPeer) => void)[]>;
   /** What it is told of what the bot sees (`sdk.observe`). */
   observers: ((event: ObservedEvent) => void)[];
+  /** Its jobs the switchboard watches for hangs (`sdk.jobs.watch`), once it watches one. */
+  jobWatcher?: JobWatcher;
   /** Its section as written, and as its parser returned it (both the latest after a reload). */
   section?: ExtensionSection;
   config?: unknown;
@@ -517,6 +537,8 @@ export class ExtensionHost {
       delete loaded.status;
       delete loaded.onRestarted;
       delete loaded.onConfigChanged;
+      loaded.jobWatcher?.stop();
+      delete loaded.jobWatcher;
     }
     for (const [key, endpoint] of this.#endpoints) {
       if (endpoint.extension === name) {
@@ -548,8 +570,29 @@ export class ExtensionHost {
           error: (error as Error).message,
         });
       }
+      loaded.jobWatcher?.stop();
       loaded.storage?.close();
     }
+  }
+
+  /** The switchboard's watch on an extension's jobs: notices in the owner's private chat. */
+  #jobWatcher(extension: string): JobWatcher {
+    const deps = this.#deps;
+    const owner = deps.bot.ownerId;
+    return new JobWatcher({
+      owner: extension,
+      thresholdMs: deps.stallToolMs ?? (() => jobStallMs(undefined)),
+      send: async (text, buttons) =>
+        (await deps.telegram.send(owner, text, { silent: true, buttons })).at(-1),
+      edit: async (messageId, text, buttons) => {
+        if (deps.telegram.edit === undefined) {
+          throw new Error("this bot can't edit extensions' messages");
+        }
+        await deps.telegram.edit(owner, messageId, text, { buttons: buttons ?? [] });
+      },
+      log: (event, message, attributes) =>
+        deps.events.warn(`extension.${event}`, message, { extension, ...attributes }),
+    });
   }
 
   /**
@@ -766,6 +809,7 @@ export class ExtensionHost {
         canOpen: async (appId, userId) => (await deps.apps?.()?.canOpen(appId, userId)) ?? false,
         directLink: (appId, param) => deps.apps?.()?.directLink(appId, param),
         list: () => deps.apps?.()?.list?.() ?? [],
+        uploadMaxBytes: () => deps.uploadMaxBytes?.() ?? DEFAULT_UPLOAD_MAX_BYTES,
         methods: {
           register: (method, handler) => {
             if (!APP_METHOD_NAME.test(method)) {
@@ -829,6 +873,29 @@ export class ExtensionHost {
             },
             madeImages(result.outcome) ? (result.images ?? []) : [],
           );
+        },
+      },
+      jobs: {
+        watch: (job) => {
+          if (job.session !== undefined) {
+            const end =
+              deps.watchSessionJob?.(job.session.identity, {
+                key: `${name}:${job.id}`,
+                line: job.line,
+                ...(job.cancel !== undefined && { cancel: job.cancel.run }),
+              }) ?? (() => {});
+            let ended = false;
+            return {
+              end: () => {
+                if (!ended) {
+                  ended = true;
+                  end();
+                }
+              },
+            };
+          }
+          loaded.jobWatcher ??= host.#jobWatcher(name);
+          return loaded.jobWatcher.watch(job);
         },
       },
       metering: {
@@ -1671,6 +1738,18 @@ export class ExtensionHost {
     /** Sends a message only the presser sees (before the press is answered). */
     ephemeral?: (text: string, keyboard: InlineKeyboard | undefined) => Promise<void>,
   ): Promise<boolean> {
+    if (data.startsWith(JOB_BUTTON_PREFIX)) {
+      // A stalled job's notice (the switchboard's own buttons, the owner's alone).
+      const rest = data.slice(JOB_BUTTON_PREFIX.length);
+      const colon = rest.indexOf(":");
+      const watcher = colon < 0 ? undefined : this.#loaded.get(rest.slice(0, colon))?.jobWatcher;
+      if (press.user.id !== this.#deps.bot.ownerId || watcher === undefined) {
+        await answer();
+        return true;
+      }
+      await answer(watcher.press(rest.slice(colon + 1)));
+      return true;
+    }
     if (!data.startsWith(EXTENSION_BUTTON_PREFIX)) {
       return false;
     }

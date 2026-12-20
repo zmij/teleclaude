@@ -850,11 +850,18 @@ const result = await app.images.generate({
   in its published folder, and served at `<mount>_tc/files/<result id>/<n>.<ext>` to whoever may
   open the app, with its session. Who sees a picture is the app's business: store its URL, show it,
   share it.
-- `keep` is a duration (`12h`, `7d`) or `forever`; the config's `max-keep` is the ceiling, and a
-  longer `keep` is held to it. The switchboard sweeps results whose keep ran out. While the app is
+- `keep` is a duration (`12h`, `7d`) or `forever`; the config's `max-keep` is the ceiling: a
+  longer `keep`, or `forever` under a duration, is refused with `bad_request` naming it, and a call
+  without `keep` gets 7 days or `max-keep`, whichever is shorter. The switchboard sweeps results whose keep ran out. While the app is
   discarded its mount answers 410 and the files aren't served; they go when their keep runs out,
   or when the app is forgotten.
 - An earlier result's image is an input by `{ result: id, index }`, without uploading it again.
+- The request's body (with its input pictures, base64) is bound by the bot's upload limit
+  (`apps.links.upload-max-size`, [one-shot links](one-shot-links.md)); a larger one is refused
+  with 413 before anything else.
+- A call that runs long is reported to the bot's owner with Cancel
+  ([Images: when a call hangs](images.md#when-a-call-hangs)); a cancelled call answers `server`
+  (`failed`).
 
 ## Live events
 

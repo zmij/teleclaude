@@ -4,7 +4,7 @@ import type {
   AppRouteAnswer,
   ExtensionSdk,
 } from "../../src/extension-sdk/index.js";
-import { parseDuration } from "../../src/shared/config.js";
+import { formatDuration, parseDuration } from "../../src/shared/config.js";
 import type { ImagesConfig } from "./config.js";
 import { type ImageJobEnd, type ImageJobs, newJobId } from "./jobs.js";
 import { type ImageInput, sniffMime } from "./provider.js";
@@ -21,12 +21,6 @@ import { type ImageInput, sniffMime } from "./provider.js";
 /** How long a result is kept when the call gives no `keep` (owner's decision). */
 export const DEFAULT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
-/**
- * The largest request body the page reads: input images come base64 in the JSON. Reading a
- * request into memory needs a bound; this one is not from the design (see the PR's questions).
- */
-export const GENERATE_BODY_BYTES = 32 * 1024 * 1024;
-
 type Refusal = { status: 400 | 403 | 404; code: string; message: string };
 
 const refuse = (status: Refusal["status"], code: string, message: string): AppRouteAnswer => ({
@@ -34,15 +28,23 @@ const refuse = (status: Refusal["status"], code: string, message: string): AppRo
   json: { error: { code, message } },
 });
 
-/** How long to keep a result: the call's `keep` (a duration, or forever), within max-keep. */
+/**
+ * How long to keep a result: the call's `keep` (a duration, or forever), or the default when it
+ * gives none. A `keep` past the config's max-keep is refused, not shortened (owner's decision),
+ * `forever` too when max-keep is a duration; the default alone is held to max-keep, since the
+ * call asked for nothing.
+ */
 export function keepOf(
   keep: unknown,
   maxKeepMs: number | undefined,
 ): { keepMs: number | undefined } | string {
-  let asked: number | undefined;
   if (keep === undefined) {
-    asked = DEFAULT_KEEP_MS;
-  } else if (keep === "forever") {
+    return {
+      keepMs: maxKeepMs === undefined ? DEFAULT_KEEP_MS : Math.min(DEFAULT_KEEP_MS, maxKeepMs),
+    };
+  }
+  let asked: number | undefined;
+  if (keep === "forever") {
     asked = undefined;
   } else {
     try {
@@ -51,9 +53,8 @@ export function keepOf(
       return "keep must be a duration such as 7d or 12h, or forever";
     }
   }
-  // Never past the config's max-keep (owner's decision): a longer keep is held to it.
   if (maxKeepMs !== undefined && (asked === undefined || asked > maxKeepMs)) {
-    return { keepMs: maxKeepMs };
+    return `keep is at most ${formatDuration(maxKeepMs)} on this bot (its max-keep): ask for that or less`;
   }
   return { keepMs: asked };
 }
@@ -160,7 +161,9 @@ export function registerAppMethod(sdk: ExtensionSdk<ImagesConfig>, jobs: ImageJo
     path: "generate",
     session: true,
     methods: ["POST"],
-    maxBodyBytes: GENERATE_BODY_BYTES,
+    // Input pictures come base64 in the body: it is bound by the bot's upload limit, asked at
+    // each request, and a larger one is refused (413) before anything else.
+    maxBodyBytes: () => sdk.apps.uploadMaxBytes(),
     handle: (request) => generate(sdk, jobs, request),
   });
 }

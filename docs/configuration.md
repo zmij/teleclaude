@@ -196,7 +196,7 @@ telegram:
         updates: true,
         brief: false,
         stall: { model: 2m, tool: 10m },
-      } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), whether each session's /recap comes to its topic when it goes idle after work (brief; default false; `/brief on|off` in a session's topic wins for that session), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); a runner attached to several bots takes each bot's drafts for that bot's chat, and the rest from its own bot; see docs/running-as-a-service.md#the-teleclaude-runner
+      } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), whether each session's /recap comes to its topic when it goes idle after work (brief; default false; `/brief on|off` in a session's topic wins for that session), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off; `tool` also watches image calls, docs/images.md#when-a-call-hangs); a runner attached to several bots takes each bot's drafts for that bot's chat, and the rest from its own bot; see docs/running-as-a-service.md#the-teleclaude-runner
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     budget-alert: false # optional: tell you when a session's usage window reaches warning and critical; /budget_alert wins over it until /settings save writes it here; default false; see docs/routing.md#session-facts
@@ -855,8 +855,12 @@ telegram:
         model: gpt-image-2 # optional: the provider's image model; default gpt-image-2
         max-count: 4 # optional (4 is an example): the most pictures one call may ask for, a whole number from 1; default no limit
         permission-timeout: 5m # optional: how long a permission prompt waits for you (90s, 2m, 1h); default 5m
-        max-keep: 30d # optional: the longest a Mini App may keep a result, a duration (7d, 1m for months) or forever; default no ceiling
+        max-keep: 30d # optional: the longest a Mini App may keep a result, a duration (7d, 1m for months) or forever; a longer keep is refused; default no ceiling
 ```
+
+Image calls are watched for hangs with the bot's `runner: stall:` thresholds
+([Sessions](#sessions); [Images: when a call hangs](images.md#when-a-call-hangs)), and an app's
+request body is bound by `apps.links.upload-max-size`.
 
 A provider that is configured but can't be called now (for Codex: the CLI not installed or signed
 out, or a sign-in, plan or provider Codex's own image tool doesn't work with; see

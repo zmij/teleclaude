@@ -162,6 +162,7 @@ export function deliveryOf(bot: string, event: SessionEvent): Delivery | undefin
     case "attach-again":
     case "detached":
     case "draft-stopped":
+    case "model-job":
     case "queue-action":
     case "sandbox-control":
       return undefined;
