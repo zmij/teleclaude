@@ -558,16 +558,26 @@ export const MCP_USAGE = `Usage:
       in (CLAUDE_CODE_SESSION_ID, or TELECLAUDE_SESSION_ID from the runner). Not run by hand.
   teleclaude mcp list
       Its tools, as one JSON line: what the plugin registers in Claude Code.
-  teleclaude mcp call <tool> --session=<id> [--project=<dir>] [--name=<name>]
+  teleclaude mcp call <tool> --session=<id> [--project=<dir>] [--name=<name>] [--meter=<json>]
       One call of a tool for a session, its arguments as JSON on stdin; prints one JSON line
-      ({"ok":true,"text":...,"isError"?:true}). The plugin passes its calls this way.
+      ({"ok":true,"text":...,"isError"?:true}). The plugin passes its calls this way; --meter
+      is the session's meter, carried by a request that makes a message ("metered" in the
+      line says how that request went).
 `;
 
 /** \`mcp\`, \`mcp list\`, \`mcp call <tool> ...\`. */
 export type McpArgs =
   | { action: "serve" }
   | { action: "list" }
-  | { action: "call"; tool: string; session: string; project?: string; name?: string };
+  | {
+      action: "call";
+      tool: string;
+      session: string;
+      project?: string;
+      name?: string;
+      /** The session's meter (the mod's), carried by a request that makes a message. */
+      meter?: string;
+    };
 
 function parseMcpArgs(rest: readonly string[]): Parsed {
   if (rest.some((arg) => arg === "--help" || arg === "-h" || arg === "help")) {
@@ -589,7 +599,7 @@ function parseMcpArgs(rest: readonly string[]): Parsed {
   let tool: string | undefined;
   const values: Record<string, string> = {};
   for (const arg of more) {
-    const match = /^--(session|project|name)=(.*)$/s.exec(arg);
+    const match = /^--(session|project|name|meter)=(.*)$/s.exec(arg);
     if (match !== null) {
       values[match[1] as string] = match[2] as string;
     } else if (tool === undefined && !arg.startsWith("-")) {
@@ -609,6 +619,7 @@ function parseMcpArgs(rest: readonly string[]): Parsed {
       session: values.session,
       ...(values.project !== undefined && values.project !== "" && { project: values.project }),
       ...(values.name !== undefined && values.name !== "" && { name: values.name }),
+      ...(values.meter !== undefined && values.meter !== "" && { meter: values.meter }),
     },
   };
 }
