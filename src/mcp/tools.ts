@@ -67,6 +67,7 @@ import {
   sessionsTool,
   spawnTool,
 } from "./sessions.js";
+import { statusTool } from "./status.js";
 import { tagWatchTool, topicWatchTool } from "./watches.js";
 import { widgetHandlerTool } from "./widget-handler.js";
 
@@ -2548,6 +2549,7 @@ export function tools(context: ToolContext): McpTool[] {
     spawnTool(context),
     sessionsTool(context),
     sessionNameTool(context),
+    statusTool(context),
     groupTool(context),
     membersTool(context),
     manageTopicsTool(context),
