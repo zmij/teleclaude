@@ -7,7 +7,7 @@ import type {
 } from "../../src/extension-sdk/index.js";
 import type { ImagesConfig } from "./config.js";
 import { IMAGES_CAPABILITY, type ImageJobEnd, ImageJobs, type JobContext } from "./jobs.js";
-import { ImageError, type ImageProvider, type ImageRequest } from "./provider.js";
+import { ImageError, type ImageProvider, type ImageRequest, type ImageResult } from "./provider.js";
 
 const allowed: PermissionVerdict = {
   outcome: "allowed",
@@ -26,14 +26,7 @@ interface Fakes {
 }
 
 function fakeProvider(
-  run: (
-    request: ImageRequest,
-    signal: AbortSignal,
-  ) => Promise<{
-    images: { bytes: Uint8Array; mime: string }[];
-    usage?: Record<string, number>;
-    failures?: unknown[];
-  }>,
+  run: (request: ImageRequest, signal: AbortSignal) => Promise<ImageResult>,
   calls: { kind: string; request: ImageRequest }[] = [],
 ): ImageProvider {
   return {

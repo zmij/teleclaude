@@ -8,7 +8,7 @@ import { Logger } from "../../src/shared/telemetry/logger.js";
 import { EventRouter } from "../../src/switchboard/event-router.js";
 import { ExtensionHost } from "../../src/switchboard/extensions.js";
 import { MessageStore } from "../../src/switchboard/store.js";
-import { type ImagesExtensionHandle, imagesExtension } from "./index.js";
+import { type ImagesExtensionHandle, imagesExtension, type ProviderOptions } from "./index.js";
 import type { ImageProvider, ProviderHealth } from "./provider.js";
 
 function fakeProvider(health: () => Promise<ProviderHealth>): ImageProvider {
@@ -62,8 +62,8 @@ describe("the images extension", () => {
     const made: (string | undefined)[] = [];
     const definition = imagesExtension({
       providers: {
-        codex: (model) => {
-          made.push(model);
+        codex: (options) => {
+          made.push(options.model);
           return fakeProvider(async () => ({ ok: true }));
         },
       },
@@ -77,38 +77,41 @@ describe("the images extension", () => {
   });
 
   it("with its section makes the configured provider and shows its health", async () => {
-    const made: (string | undefined)[] = [];
+    const made: ProviderOptions[] = [];
     let health: ProviderHealth = {
       ok: false,
-      why: "the Codex proxy isn't installed",
-      fix: "teleclaude proxy install",
+      why: "the Codex CLI isn't installed",
+      fix: "install the Codex CLI, then codex login",
     };
     const handle: ImagesExtensionHandle = {};
     const definition = imagesExtension(
       {
         providers: {
-          codex: (model) => {
-            made.push(model);
+          codex: (options) => {
+            made.push(options);
             return fakeProvider(async () => health);
           },
         },
       },
       handle,
     ) as unknown as ExtensionDefinition;
-    const extensions = host({ images: { provider: "codex", model: "gpt-image-2.5" } }, definition);
+    const extensions = host(
+      { images: { provider: "codex", model: "gpt-image-2.5", "max-count": 3 } },
+      definition,
+    );
     await extensions.start();
-    expect(made).toEqual(["gpt-image-2.5"]);
+    expect(made).toEqual([{ model: "gpt-image-2.5", maxCount: 3 }]);
     expect(extensions.tools().map((tool) => tool.name)).toEqual(["images_generate"]);
     await vi.waitFor(() => expect(handle.health).toBeDefined());
     expect(extensions.describe()).toEqual([
-      "extension images: on, failing: provider codex, gpt-image-2.5: the Codex proxy isn't installed (fix: teleclaude proxy install)",
+      "extension images: on, failing: provider codex, gpt-image-2.5: the Codex CLI isn't installed (fix: install the Codex CLI, then codex login)",
     ]);
     expect(extensions.health()).toEqual([
       {
         extension: "images",
         ok: false,
         message:
-          "provider codex, gpt-image-2.5: the Codex proxy isn't installed (fix: teleclaude proxy install)",
+          "provider codex, gpt-image-2.5: the Codex CLI isn't installed (fix: install the Codex CLI, then codex login)",
       },
     ]);
     health = { ok: true };

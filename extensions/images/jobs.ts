@@ -7,6 +7,7 @@ import type {
 } from "../../src/extension-sdk/index.js";
 import type { ImagesConfig } from "./config.js";
 import {
+  type ImageCallFailure,
   ImageError,
   type ImageInput,
   type ImageProvider,
@@ -233,7 +234,7 @@ export class ImageJobs {
         ? await provider.edit(request, signal)
         : await provider.generate(request, signal);
       meter("done", model, verdict, result);
-      const failures = batchFailures(result).map((failure) => {
+      const failures = (result.failures ?? []).map((failure) => {
         if (failure.detail !== undefined) {
           sdk.log.warn("provider-failed", "a picture of a batch failed", {
             job: id,
@@ -244,7 +245,7 @@ export class ImageJobs {
         return publicFailure(failure);
       });
       // The raw failures (with their log-only details) stay here: only `failures` goes on.
-      const { failures: _raw, ...made } = result as ImageResult & { failures?: unknown };
+      const { failures: _raw, ...made } = result;
       return {
         outcome: failures.length > 0 && result.images.length > 0 ? "partial" : "done",
         result: made,
@@ -274,44 +275,15 @@ export class ImageJobs {
   }
 }
 
-/**
- * One failed call of a batch, as the provider reports it in `ImageResult.failures`
- * (#519's shape, read here without depending on it): `detail` is for the log only.
- */
-interface BatchFailure {
-  kind: string;
-  message: string;
-  fix?: string;
-  retryAt?: number;
-  limit?: string;
-  providerMessage?: string;
-  detail?: string;
-}
-
-function batchFailures(result: ImageResult): BatchFailure[] {
-  const failures = (result as ImageResult & { failures?: unknown }).failures;
-  return Array.isArray(failures)
-    ? failures.filter(
-        (failure): failure is BatchFailure =>
-          failure !== null &&
-          typeof failure === "object" &&
-          typeof (failure as BatchFailure).kind === "string" &&
-          typeof (failure as BatchFailure).message === "string",
-      )
-    : [];
-}
-
 /** A batch failure without its log-only detail. */
-function publicFailure(failure: BatchFailure): ImageFailure {
+function publicFailure(failure: ImageCallFailure): ImageFailure {
   return {
     kind: failure.kind,
     message: failure.message,
-    ...(typeof failure.fix === "string" && { fix: failure.fix }),
-    ...(typeof failure.retryAt === "number" && { retryAt: failure.retryAt }),
-    ...(typeof failure.limit === "string" && { limit: failure.limit }),
-    ...(typeof failure.providerMessage === "string" && {
-      providerMessage: failure.providerMessage,
-    }),
+    ...(failure.fix !== undefined && { fix: failure.fix }),
+    ...(failure.retryAt !== undefined && { retryAt: failure.retryAt }),
+    ...(failure.limit !== undefined && { limit: failure.limit }),
+    ...(failure.providerMessage !== undefined && { providerMessage: failure.providerMessage }),
   };
 }
 

@@ -43,6 +43,22 @@ export interface ImageResult {
    * metering roll-up adds these up as they come.
    */
   usage?: Record<string, number>;
+  /**
+   * The calls of a batch that failed while others made their images, one entry per failed
+   * call, in the order they were made. Absent when every call made its images; when every call
+   * failed there is no result: the request fails with the first call's error.
+   */
+  failures?: ImageCallFailure[];
+}
+
+/**
+ * One failed call of a batch, as its `ImageError` would say it; `detail` stays for the log only,
+ * as there.
+ */
+export interface ImageCallFailure extends ImageErrorDetails {
+  kind: ImageErrorKind;
+  /** Ours, for the person. */
+  message: string;
 }
 
 export interface ImageModelInfo {
@@ -80,7 +96,7 @@ export const IMAGE_ERROR_KINDS = [
 export type ImageErrorKind = (typeof IMAGE_ERROR_KINDS)[number];
 
 export interface ImageErrorDetails {
-  /** `unavailable`: what to run to fix it (`teleclaude proxy install`). */
+  /** `unavailable`: what to run to fix it (`codex login`). */
   fix?: string;
   /** `limited`: when the limit lifts, ms since epoch, when known. */
   retryAt?: number;
@@ -124,6 +140,19 @@ export class ImageError extends Error {
       this.detail = details.detail;
     }
   }
+}
+
+/** An error as one failed call of a batch. */
+export function callFailureOf(error: ImageError): ImageCallFailure {
+  return {
+    kind: error.kind,
+    message: error.message,
+    ...(error.fix !== undefined && { fix: error.fix }),
+    ...(error.retryAt !== undefined && { retryAt: error.retryAt }),
+    ...(error.limit !== undefined && { limit: error.limit }),
+    ...(error.providerMessage !== undefined && { providerMessage: error.providerMessage }),
+    ...(error.detail !== undefined && { detail: error.detail }),
+  };
 }
 
 /** The MIME type of a format. */

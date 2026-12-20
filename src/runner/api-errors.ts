@@ -100,7 +100,7 @@ export function apiErrorInfoOf(record: Record<string, unknown>, now: number): Ap
 
 /**
  * What an error answer's body says (its type, message, when the limit lifts, which limit), for
- * a caller that got it over HTTP itself rather than from claude: the Codex proxy's image routes
+ * a caller that got it over HTTP itself rather than from claude: Codex's image endpoints
  * (extensions/images). The status is the caller's.
  */
 export function errorBodyInfoOf(status: number, body: string, now: number): ApiErrorInfo {

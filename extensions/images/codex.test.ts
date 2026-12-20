@@ -1,20 +1,33 @@
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
-import { proxyPaths } from "../../src/runner/proxy.js";
+import type { CodexProcess } from "../../src/bridge/budget.js";
 import {
+  addUsage,
   CODEX_DEFAULT_MODEL,
   type CodexImageDeps,
   CodexImageProvider,
   errorOf,
   flattenUsage,
 } from "./codex.js";
+import { accessOf, authClaimsOf, readCodexImageAccess } from "./codex-sign-in.js";
 import { ImageError, type ImageRequest } from "./provider.js";
 
-const KEY = "tc-fakefakefakefakefakefakefake0123";
-const PORT = 18317;
+const ACCOUNT = "acct-fake-0001";
+
+/** A fake access token: a JWT's shape, with the auth claims Codex's tokens carry. */
+function fakeToken(claims: Record<string, unknown>): string {
+  return [
+    Buffer.from('{"alg":"none"}').toString("base64url"),
+    Buffer.from(JSON.stringify({ "https://api.openai.com/auth": claims })).toString("base64url"),
+    "fakesignaturefakesignature",
+  ].join(".");
+}
+
+const TOKEN = fakeToken({ chatgpt_account_id: ACCOUNT });
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
 const NOW = 1_800_000_000_000;
+const USER_AGENT = "teleclaude/0.179.0 (Ubuntu 26.4.0; x86_64) xterm";
 
 interface Call {
   url: string;
@@ -23,25 +36,110 @@ interface Call {
 
 type Answer = Response | Error | ((call: Call) => Response | Promise<Response>);
 
-function fakeDeps(options: {
-  settings?: string | undefined;
-  signedIn?: boolean;
-  answers?: Answer[];
-  probe?: { ok: true } | { ok: false; why: string };
-}) {
-  const paths = proxyPaths("/home/someone");
+/** How the fake `codex app-server` answers one method: a result, an error, or nothing. */
+type MethodAnswer = { result: unknown } | { error: { message: string } } | "silent";
+
+/** The answers of a signed-in CLI on the OpenAI provider, as the real one gave (shapes). */
+const DEFAULT_ANSWERS: Record<string, MethodAnswer> = {
+  initialize: { result: { userAgent: USER_AGENT, codexHome: "/home/someone/.codex" } },
+  getAuthStatus: {
+    result: { authMethod: "chatgpt", authToken: TOKEN, requiresOpenaiAuth: true },
+  },
+  "account/read": {
+    result: { account: { type: "chatgpt", email: null, planType: "plus" }, userId: null },
+  },
+  "modelProvider/list": {
+    result: {
+      data: [
+        {
+          id: "openai",
+          name: "OpenAI",
+          canEdit: false,
+          baseUrl: null,
+          settings: { type: "openai" },
+        },
+      ],
+      defaultProviderId: "openai",
+      canChangeDefault: true,
+    },
+  },
+  "modelProvider/capabilities/read": { result: { imageGeneration: true, webSearch: true } },
+  "experimentalFeature/list": {
+    result: {
+      data: [{ name: "view_image", enabled: true }],
+      nextCursor: "page-2",
+    },
+  },
+  "experimentalFeature/list#page-2": {
+    result: { data: [{ name: "image_generation", enabled: true }], nextCursor: null },
+  },
+  "configRequirements/read": { result: { requirements: null } },
+};
+
+interface FakeCodex {
+  start: () => CodexProcess;
+  /** What each started process was sent, a list of messages per process. */
+  sent: Record<string, unknown>[][];
+  killed: number;
+}
+
+function fakeCodex(
+  overrides: Record<string, MethodAnswer> = {},
+  exit?: NodeJS.ErrnoException,
+): FakeCodex {
+  const answers = { ...DEFAULT_ANSWERS, ...overrides };
+  const fake: FakeCodex = { start: () => undefined as never, sent: [], killed: 0 };
+  fake.start = () => {
+    const sent: Record<string, unknown>[] = [];
+    fake.sent.push(sent);
+    let onLine: ((line: string) => void) | undefined;
+    let onExit: ((error?: Error) => void) | undefined;
+    return {
+      write: (line) => {
+        const message = JSON.parse(line) as Record<string, unknown>;
+        sent.push(message);
+        if (message.id === undefined) {
+          return;
+        }
+        if (exit !== undefined) {
+          queueMicrotask(() => onExit?.(exit));
+          return;
+        }
+        const cursor = (message.params as { cursor?: string } | undefined)?.cursor;
+        const answer = answers[`${message.method}${cursor === undefined ? "" : `#${cursor}`}`];
+        if (answer === undefined || answer === "silent") {
+          return;
+        }
+        queueMicrotask(() => onLine?.(JSON.stringify({ id: message.id, ...answer })));
+      },
+      onLine: (listener) => {
+        onLine = listener;
+      },
+      onExit: (listener) => {
+        onExit = listener;
+      },
+      kill: () => {
+        fake.killed++;
+      },
+    };
+  };
+  return fake;
+}
+
+function fakeDeps(
+  options: {
+    app?: Record<string, MethodAnswer>;
+    exit?: NodeJS.ErrnoException;
+    answers?: Answer[];
+    env?: Record<string, string>;
+  } = {},
+) {
   const calls: Call[] = [];
   const answers = [...(options.answers ?? [])];
-  const settings =
-    "settings" in options
-      ? options.settings
-      : JSON.stringify({ binary: "/usr/bin/cli-proxy-api", port: PORT, key: KEY });
+  const codex = fakeCodex(options.app, options.exit);
   const deps: CodexImageDeps = {
-    paths,
-    readFile: async (file) => (file === paths.settings ? settings : undefined),
-    listDir: async (dir) =>
-      dir === paths.auth && options.signedIn !== false ? ["codex-someone@example.com.json"] : [],
-    probe: async () => options.probe ?? { ok: true },
+    startCodex: codex.start,
+    env: options.env ?? {},
     fetch: async (input, init) => {
       const call = { url: String(input), init };
       calls.push(call);
@@ -56,7 +154,7 @@ function fakeDeps(options: {
     },
     now: () => NOW,
   };
-  return { deps, calls };
+  return { deps, calls, codex };
 }
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -68,9 +166,9 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
 
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
-/** The shape the real proxy answered with (CLIProxyAPI 8.1.27), images shortened. */
+/** The shape Codex's image endpoint answered with (2026-12-20), the image shortened. */
 const ANSWER = {
-  created: 1797785337,
+  created: 1797786678,
   background: "opaque",
   data: [{ b64_json: b64(PNG), encrypted_edit_state: "opaque", generation_id: "g-1" }],
   model: "gpt-image-2-codex",
@@ -79,19 +177,28 @@ const ANSWER = {
   safety_identifier: null,
   size: "1536x1024",
   usage: {
-    input_tokens: 14,
-    input_tokens_details: { image_tokens: 0, text_tokens: 14 },
+    input_tokens: 19,
+    input_tokens_details: { image_tokens: 0, text_tokens: 19 },
     output_tokens: 343,
     output_tokens_details: { image_tokens: 343, text_tokens: 0 },
-    total_tokens: 357,
+    total_tokens: 362,
   },
+};
+
+const USAGE = {
+  input_tokens: 19,
+  "input_tokens_details.image_tokens": 0,
+  "input_tokens_details.text_tokens": 19,
+  output_tokens: 343,
+  "output_tokens_details.image_tokens": 343,
+  "output_tokens_details.text_tokens": 0,
+  total_tokens: 362,
 };
 
 const REQUEST: ImageRequest = {
   model: CODEX_DEFAULT_MODEL,
   prompt: "A red circle",
   count: 1,
-  size: "1024x1024",
   quality: "low",
   format: "png",
 };
@@ -108,36 +215,137 @@ async function refusal(promise: Promise<unknown>): Promise<ImageError> {
 }
 
 describe("the Codex image adapter", () => {
-  it("generates through the proxy's route with its key and reads the base64 answer", async () => {
-    const { deps, calls } = fakeDeps({ answers: [json(ANSWER)] });
+  it("generates at Codex's endpoint with the CLI's sign-in and Codex's headers", async () => {
+    const { deps, calls, codex } = fakeDeps({ answers: [json(ANSWER)] });
     const result = await new CodexImageProvider(deps).generate(REQUEST, signal());
+    const sent = codex.sent[0] ?? [];
+    expect(sent.slice(0, 3)).toEqual([
+      { id: 0, method: "initialize", params: { clientInfo: { name: "teleclaude", version: "1" } } },
+      { method: "initialized" },
+      { id: 1, method: "getAuthStatus", params: { includeToken: true, refreshToken: false } },
+    ]);
+    expect(sent.map((message) => message.method).slice(3)).toEqual([
+      "account/read",
+      "modelProvider/list",
+      "modelProvider/capabilities/read",
+      "experimentalFeature/list",
+      "configRequirements/read",
+      "experimentalFeature/list",
+    ]);
+    expect(codex.sent).toHaveLength(1);
+    expect(codex.killed).toBe(1);
     expect(calls).toHaveLength(1);
     const call = calls[0] as Call;
-    expect(call.url).toBe(`http://127.0.0.1:${PORT}/v1/images/generations`);
+    expect(call.url).toBe("https://chatgpt.com/backend-api/codex/images/generations");
     expect(call.init?.method).toBe("POST");
-    expect(call.init?.headers).toMatchObject({
-      authorization: `Bearer ${KEY}`,
+    expect(call.init?.headers).toEqual({
+      originator: "teleclaude",
+      "user-agent": USER_AGENT,
+      version: "0.179.0",
+      "chatgpt-account-id": ACCOUNT,
       "content-type": "application/json",
+      authorization: `Bearer ${TOKEN}`,
     });
+    // As Codex's own tool sends it: no n, the size auto.
     expect(JSON.parse(String(call.init?.body))).toEqual({
       model: "gpt-image-2",
       prompt: "A red circle",
-      n: 1,
-      size: "1024x1024",
+      size: "auto",
       quality: "low",
       output_format: "png",
     });
     expect(result.images).toEqual([{ bytes: PNG, mime: "image/png" }]);
     expect(result.revisedPrompt).toBeUndefined();
-    expect(result.usage).toEqual({
-      input_tokens: 14,
-      "input_tokens_details.image_tokens": 0,
-      "input_tokens_details.text_tokens": 14,
-      output_tokens: 343,
-      "output_tokens_details.image_tokens": 343,
-      "output_tokens_details.text_tokens": 0,
-      total_tokens: 357,
+    expect(result.usage).toEqual(USAGE);
+  });
+
+  it("calls the provider's base URL when Codex's config moves it, with its other headers", async () => {
+    const { deps, calls } = fakeDeps({
+      answers: [json(ANSWER)],
+      env: { OPENAI_ORGANIZATION: "org-fake", OPENAI_PROJECT: "proj-fake" },
+      app: {
+        getAuthStatus: {
+          result: {
+            authMethod: "chatgptAuthTokens",
+            authToken: fakeToken({ chatgpt_account_id: ACCOUNT, chatgpt_account_is_fedramp: true }),
+          },
+        },
+        "modelProvider/list": {
+          result: {
+            data: [
+              {
+                id: "openai",
+                baseUrl: "https://gateway.example/backend-api/codex/",
+                settings: { type: "openai" },
+              },
+            ],
+            defaultProviderId: "openai",
+          },
+        },
+        "configRequirements/read": { result: { requirements: { enforceResidency: "us" } } },
+      },
     });
+    await new CodexImageProvider(deps).generate(REQUEST, signal());
+    expect(calls[0]?.url).toBe("https://gateway.example/backend-api/codex/images/generations");
+    expect(calls[0]?.init?.headers).toMatchObject({
+      "OpenAI-Organization": "org-fake",
+      "OpenAI-Project": "proj-fake",
+      "x-openai-internal-codex-residency": "us",
+      "X-OpenAI-Fedramp": "true",
+      "chatgpt-account-id": ACCOUNT,
+    });
+  });
+
+  it("makes several images with a call each, adding up their usage", async () => {
+    const { deps, calls, codex } = fakeDeps({
+      answers: [json(ANSWER), json({ ...ANSWER, data: [{ b64_json: b64(JPEG) }] }), json(ANSWER)],
+    });
+    const result = await new CodexImageProvider(deps).generate(
+      { ...REQUEST, count: 3, size: "auto" },
+      signal(),
+    );
+    expect(calls).toHaveLength(3);
+    // One sign-in for the request.
+    expect(codex.sent).toHaveLength(1);
+    expect(new Set(calls.map((call) => call.init?.body)).size).toBe(1);
+    expect(result.images).toEqual([
+      { bytes: PNG, mime: "image/png" },
+      { bytes: JPEG, mime: "image/jpeg" },
+      { bytes: PNG, mime: "image/png" },
+    ]);
+    expect(result.usage).toEqual(
+      Object.fromEntries(Object.entries(USAGE).map(([name, value]) => [name, value * 3])),
+    );
+  });
+
+  it("returns the images of a batch's other calls when one fails, with that call's failure", async () => {
+    const { deps, calls } = fakeDeps({
+      answers: [json(ANSWER), json({ error: { message: "boom" } }, 500), json(ANSWER)],
+    });
+    const result = await new CodexImageProvider(deps).generate({ ...REQUEST, count: 3 }, signal());
+    expect(calls).toHaveLength(3);
+    expect(result.images).toHaveLength(2);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures?.[0]?.kind).toBe("failed");
+    expect(result.failures?.[0]?.message).toEqual(expect.any(String));
+  });
+
+  it("fails the request with the first call's error only when every call failed", async () => {
+    const { deps, calls } = fakeDeps({
+      answers: [json({ error: { message: "no" } }, 403), json({ error: { message: "boom" } }, 500)],
+    });
+    const error = await refusal(
+      new CodexImageProvider(deps).generate({ ...REQUEST, count: 2 }, signal()),
+    );
+    expect(calls).toHaveLength(2);
+    expect(error.kind).toBe("unavailable");
+  });
+
+  it("has no failures when every call of a batch made its image", async () => {
+    const { deps } = fakeDeps({ answers: [json(ANSWER), json(ANSWER)] });
+    const result = await new CodexImageProvider(deps).generate({ ...REQUEST, count: 2 }, signal());
+    expect(result.images).toHaveLength(2);
+    expect(result).not.toHaveProperty("failures");
   });
 
   it("fetches an image answered by URL, and keeps the revised prompt", async () => {
@@ -159,68 +367,120 @@ describe("the Codex image adapter", () => {
     expect(result.usage).toBeUndefined();
   });
 
-  it("edits with the inputs as multipart: image for one, image[] for several", async () => {
-    const { deps, calls } = fakeDeps({ answers: [json(ANSWER), json(ANSWER)] });
-    const provider = new CodexImageProvider(deps);
-    const input = { bytes: PNG, mime: "image/png", name: "sketch.png" };
-    await provider.edit({ ...REQUEST, inputs: [input] }, signal());
-    await provider.edit(
-      { ...REQUEST, inputs: [input, { bytes: JPEG, mime: "image/jpeg" }] },
+  it("edits with the inputs as data URLs in images, as Codex's edit request has them", async () => {
+    const { deps, calls } = fakeDeps({ answers: [json(ANSWER)] });
+    await new CodexImageProvider(deps).edit(
+      {
+        ...REQUEST,
+        background: "transparent",
+        inputs: [
+          { bytes: PNG, mime: "image/png", name: "sketch.png" },
+          { bytes: JPEG, mime: "image/jpeg" },
+        ],
+      },
       signal(),
     );
-    expect(calls.map((call) => call.url)).toEqual([
-      `http://127.0.0.1:${PORT}/v1/images/edits`,
-      `http://127.0.0.1:${PORT}/v1/images/edits`,
-    ]);
-    const one = calls[0]?.init?.body as FormData;
-    expect(one).toBeInstanceOf(FormData);
-    expect(one.get("model")).toBe("gpt-image-2");
-    expect(one.get("prompt")).toBe("A red circle");
-    expect(one.get("n")).toBe("1");
-    expect(one.get("size")).toBe("1024x1024");
-    expect(one.get("output_format")).toBe("png");
-    const file = one.get("image") as File;
-    expect(file.name).toBe("sketch.png");
-    expect(new Uint8Array(await file.arrayBuffer())).toEqual(PNG);
-    expect(calls[0]?.init?.headers).toEqual({ authorization: `Bearer ${KEY}` });
-    const several = calls[1]?.init?.body as FormData;
-    expect(several.getAll("image[]").map((entry) => (entry as File).name)).toEqual([
-      "sketch.png",
-      "input-2",
-    ]);
-    expect(several.get("image")).toBeNull();
+    expect(calls[0]?.url).toBe("https://chatgpt.com/backend-api/codex/images/edits");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      model: "gpt-image-2",
+      prompt: "A red circle",
+      images: [
+        { image_url: `data:image/png;base64,${b64(PNG)}` },
+        { image_url: `data:image/jpeg;base64,${b64(JPEG)}` },
+      ],
+      size: "auto",
+      quality: "low",
+      background: "transparent",
+      output_format: "png",
+    });
   });
 
-  it("refuses without the proxy, naming the fix, and calls nothing", async () => {
-    const missing = fakeDeps({ settings: undefined });
-    const notInstalled = await refusal(
-      new CodexImageProvider(missing.deps).generate(REQUEST, signal()),
-    );
-    expect(notInstalled.kind).toBe("unavailable");
-    expect(notInstalled.fix).toBe("teleclaude proxy install");
-    expect(missing.calls).toEqual([]);
-
-    const signedOut = fakeDeps({ signedIn: false });
-    const notSignedIn = await refusal(
-      new CodexImageProvider(signedOut.deps).generate(REQUEST, signal()),
-    );
-    expect(notSignedIn.kind).toBe("unavailable");
-    expect(notSignedIn.fix).toBe("teleclaude proxy login");
-    expect(signedOut.calls).toEqual([]);
+  it("refuses what Codex itself makes no images with, naming why, and calls nothing", async () => {
+    const auth = (result: Record<string, unknown>): Record<string, MethodAnswer> => ({
+      getAuthStatus: { result },
+    });
+    for (const [app, why, fix] of [
+      [auth({ authMethod: null, authToken: null }), "the Codex CLI isn't signed in", "codex login"],
+      [
+        auth({ authMethod: "apikey", authToken: "sk-fake" }),
+        "Codex makes no images with its apikey sign-in, only with a ChatGPT one",
+        "codex login",
+      ],
+      [
+        auth({ authMethod: "personalAccessToken", authToken: null }),
+        "Codex makes images with its personalAccessToken sign-in, but codex app-server never gives that sign-in's credentials to a client",
+        undefined,
+      ],
+      [
+        auth({ authMethod: "chatgpt", authToken: null }),
+        "the Codex CLI's ChatGPT sign-in has no token to use",
+        "codex login",
+      ],
+      [
+        { "account/read": { result: { account: { type: "chatgpt", planType: "free" } } } },
+        "Codex makes no images on the ChatGPT Free plan",
+        undefined,
+      ],
+      [
+        {
+          "experimentalFeature/list": {
+            result: { data: [{ name: "image_generation", enabled: false }], nextCursor: null },
+          },
+        },
+        "Codex's image_generation feature is off",
+        "codex features enable image_generation",
+      ],
+      [
+        { "modelProvider/capabilities/read": { result: { imageGeneration: false } } },
+        "Codex's model provider doesn't offer image generation",
+        undefined,
+      ],
+      [
+        {
+          "modelProvider/list": {
+            result: {
+              data: [{ id: "corp", baseUrl: null, settings: { type: "customGateway" } }],
+              defaultProviderId: "corp",
+            },
+          },
+        },
+        "Codex's model provider is corp (customGateway); images are made only with the OpenAI provider, whose headers clients can see",
+        undefined,
+      ],
+      [
+        { getAuthStatus: { error: { message: "unknown method" } } },
+        "the Codex CLI didn't say how to make images",
+        "codex login",
+      ],
+    ] as [Record<string, MethodAnswer>, string, string | undefined][]) {
+      const { deps, calls } = fakeDeps({ app });
+      const error = await refusal(new CodexImageProvider(deps).generate(REQUEST, signal()));
+      expect(error).toMatchObject({ kind: "unavailable", message: why });
+      expect(error.fix).toBe(fix);
+      expect(calls).toEqual([]);
+    }
+    const missing = fakeDeps({
+      exit: Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }),
+    });
+    const error = await refusal(new CodexImageProvider(missing.deps).generate(REQUEST, signal()));
+    expect(error).toMatchObject({
+      kind: "unavailable",
+      message: "the Codex CLI isn't installed",
+      fix: "install the Codex CLI, then codex login",
+    });
   });
 
-  it("is unavailable when the proxy doesn't answer", async () => {
+  it("fails when the endpoint can't be reached", async () => {
     const down = Object.assign(new TypeError("fetch failed"), {
-      cause: { code: "ECONNREFUSED" },
+      cause: { code: "ENOTFOUND" },
     });
     const { deps } = fakeDeps({ answers: [down] });
     const error = await refusal(new CodexImageProvider(deps).generate(REQUEST, signal()));
-    expect(error.kind).toBe("unavailable");
-    expect(error.message).toContain("ECONNREFUSED");
-    expect(error.fix).toBe("teleclaude proxy status");
+    expect(error.kind).toBe("failed");
+    expect(error.detail).toBe("ENOTFOUND");
   });
 
-  it("passes the caller's abort on as it is", async () => {
+  it("passes the caller's abort on as it is, from the call and from app-server", async () => {
     const controller = new AbortController();
     const { deps } = fakeDeps({
       answers: [
@@ -233,24 +493,66 @@ describe("the Codex image adapter", () => {
     await expect(new CodexImageProvider(deps).generate(REQUEST, controller.signal)).rejects.toThrow(
       "cancelled",
     );
+
+    const midBatch = new AbortController();
+    const batch = fakeDeps({
+      answers: [
+        json(ANSWER),
+        () => {
+          midBatch.abort(new Error("stopped"));
+          throw new DOMException("aborted", "AbortError");
+        },
+      ],
+    });
+    await expect(
+      new CodexImageProvider(batch.deps).generate({ ...REQUEST, count: 3 }, midBatch.signal),
+    ).rejects.toThrow("stopped");
+    expect(batch.calls).toHaveLength(2);
+
+    const waiting = new AbortController();
+    const silent = fakeDeps({ app: { getAuthStatus: "silent" } });
+    const pending = new CodexImageProvider(silent.deps).generate(REQUEST, waiting.signal);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    waiting.abort(new Error("gone"));
+    await expect(pending).rejects.toThrow("gone");
+    expect(silent.codex.killed).toBe(1);
+    expect(silent.calls).toEqual([]);
   });
 
-  it("refuses what no call could answer, before calling", async () => {
-    const { deps, calls } = fakeDeps({});
-    const provider = new CodexImageProvider(deps);
-    for (const [request, edit] of [
-      [{ ...REQUEST, prompt: "  " }, false],
-      [{ ...REQUEST, count: 0 }, false],
-      [{ ...REQUEST, count: 2 }, false],
-      [{ ...REQUEST, inputs: [{ bytes: PNG, mime: "image/png" }] }, false],
-      [REQUEST, true],
-    ] as [ImageRequest, boolean][]) {
+  it("refuses what it can't make, before calling: a size, more than max-count", async () => {
+    const { deps, calls, codex } = fakeDeps({});
+    const provider = new CodexImageProvider(deps, { maxCount: 2 });
+    for (const [request, edit, message] of [
+      [{ ...REQUEST, prompt: "  " }, false, "the prompt is empty"],
+      [{ ...REQUEST, count: 0 }, false, "the count must be a whole number from 1"],
+      [{ ...REQUEST, count: 3 }, false, "at most 2 images a call (max-count); 3 were asked"],
+      [
+        { ...REQUEST, size: "1024x1024" },
+        false,
+        "Codex's image endpoint picks the size itself; 1024x1024 can't be asked (only auto)",
+      ],
+      [
+        { ...REQUEST, inputs: [{ bytes: PNG, mime: "image/png" }] },
+        false,
+        "input images go to an edit, not a new image",
+      ],
+      [REQUEST, true, "an edit needs at least one input image"],
+    ] as [ImageRequest, boolean, string][]) {
       const error = await refusal(
         edit ? provider.edit(request, signal()) : provider.generate(request, signal()),
       );
-      expect(error.kind).toBe("invalid");
+      expect(error).toMatchObject({ kind: "invalid", message });
     }
     expect(calls).toEqual([]);
+    expect(codex.sent).toEqual([]);
+  });
+
+  it("without max-count takes any count", async () => {
+    const answers = Array.from({ length: 5 }, () => json(ANSWER));
+    const { deps, calls } = fakeDeps({ answers });
+    const result = await new CodexImageProvider(deps).generate({ ...REQUEST, count: 5 }, signal());
+    expect(result.images).toHaveLength(5);
+    expect(calls).toHaveLength(5);
   });
 
   it("fails an answer with no images", async () => {
@@ -259,38 +561,76 @@ describe("the Codex image adapter", () => {
     expect(error.kind).toBe("failed");
   });
 
-  it("reports the model it uses, one image a call, and the proxy's health", async () => {
-    expect(await new CodexImageProvider(fakeDeps({}).deps, "gpt-image-2.5").models()).toEqual([
-      { model: "gpt-image-2.5", edits: true, maxCount: 1 },
+  it("reports the model, the one size, the max count, and Codex's gates as health", async () => {
+    expect(
+      await new CodexImageProvider(fakeDeps().deps, { model: "gpt-image-2.5" }).models(),
+    ).toEqual([{ model: "gpt-image-2.5", edits: true, sizes: ["auto"] }]);
+    expect(await new CodexImageProvider(fakeDeps().deps, { maxCount: 4 }).models()).toEqual([
+      { model: "gpt-image-2", edits: true, sizes: ["auto"], maxCount: 4 },
     ]);
-    expect(await new CodexImageProvider(fakeDeps({}).deps).health()).toEqual({ ok: true });
-    expect(await new CodexImageProvider(fakeDeps({ settings: undefined }).deps).health()).toEqual({
-      ok: false,
-      why: "the Codex proxy isn't installed",
-      fix: "teleclaude proxy install",
-    });
-    expect(await new CodexImageProvider(fakeDeps({ signedIn: false }).deps).health()).toEqual({
-      ok: false,
-      why: "the Codex proxy isn't signed in to ChatGPT",
-      fix: "teleclaude proxy login",
+    const healthy = fakeDeps({ app: { getAuthStatus: { result: { authMethod: "chatgpt" } } } });
+    expect(await new CodexImageProvider(healthy.deps).health()).toEqual({ ok: true });
+    // Health asks without the token.
+    expect(healthy.codex.sent[0]?.[2]).toEqual({
+      id: 1,
+      method: "getAuthStatus",
+      params: { includeToken: false, refreshToken: false },
     });
     expect(
       await new CodexImageProvider(
-        fakeDeps({ probe: { ok: false, why: "ECONNREFUSED" } }).deps,
+        fakeDeps({ app: { getAuthStatus: { result: { authMethod: null } } } }).deps,
       ).health(),
-    ).toEqual({
-      ok: false,
-      why: "the Codex proxy doesn't answer (ECONNREFUSED)",
-      fix: "teleclaude proxy status",
-    });
+    ).toEqual({ ok: false, why: "the Codex CLI isn't signed in", fix: "codex login" });
+    expect(
+      await new CodexImageProvider(
+        fakeDeps({
+          app: { "account/read": { result: { account: { type: "chatgpt", planType: "free" } } } },
+        }).deps,
+      ).health(),
+    ).toEqual({ ok: false, why: "Codex makes no images on the ChatGPT Free plan" });
   });
 
-  it("never shows the key in what it throws", async () => {
+  it("never shows the token in what it throws", async () => {
     const { deps } = fakeDeps({ answers: [json({ error: { message: "boom" } }, 500)] });
     const error = await refusal(new CodexImageProvider(deps).generate(REQUEST, signal()));
     expect(error.kind).toBe("failed");
     expect(error.detail).toBe("HTTP 500: boom");
-    expect(`${inspect(error)} ${JSON.stringify(error)}`).not.toContain(KEY);
+    expect(`${inspect(error)} ${JSON.stringify(error)}`).not.toContain(TOKEN);
+  });
+});
+
+describe("what Codex says about making images", () => {
+  it("keeps the token secret", () => {
+    const access = accessOf({
+      method: "chatgpt",
+      token: TOKEN,
+      wantToken: true,
+      account: { account: { type: "chatgpt", planType: "pro" } },
+      providers: {
+        data: [{ id: "openai", settings: { type: "openai" } }],
+        defaultProviderId: "openai",
+      },
+      capabilities: { imageGeneration: true },
+      featureEnabled: true,
+      requirements: null,
+      userAgent: USER_AGENT,
+      env: {},
+    });
+    expect(access.ok).toBe(true);
+    expect(`${inspect(access)} ${JSON.stringify(access)}`).not.toContain(TOKEN);
+  });
+
+  it("reads no claims from a token that isn't a JWT", () => {
+    expect(authClaimsOf("opaque-token")).toBeUndefined();
+    expect(authClaimsOf("a.not-base64-json.c")).toBeUndefined();
+    expect(authClaimsOf(`x.${Buffer.from('{"sub":"u"}').toString("base64url")}.y`)).toBeUndefined();
+  });
+
+  it("reports an app-server that ends before answering", async () => {
+    const codex = fakeCodex({}, new Error("crashed"));
+    await expect(
+      readCodexImageAccess(codex.start, { token: false, env: {} }, signal()),
+    ).rejects.toThrow("crashed");
   });
 });
 
@@ -338,7 +678,7 @@ describe("the images API's errors", () => {
     });
     expect(errorOf(401, "{}", headers(), NOW)).toMatchObject({
       kind: "unavailable",
-      fix: "teleclaude proxy login",
+      fix: "codex login",
     });
     expect(errorOf(502, "upstream", headers(), NOW)).toMatchObject({
       kind: "failed",
@@ -347,10 +687,17 @@ describe("the images API's errors", () => {
   });
 });
 
-describe("flattenUsage", () => {
+describe("flattenUsage and addUsage", () => {
   it("keeps numbers by their dotted path and nothing else", () => {
     expect(flattenUsage({ a: 1, b: { c: 2, d: "x" }, e: [3] })).toEqual({ a: 1, "b.c": 2 });
     expect(flattenUsage(undefined)).toBeUndefined();
     expect(flattenUsage({})).toBeUndefined();
+  });
+
+  it("adds two calls' usage by name", () => {
+    expect(addUsage(undefined, undefined)).toBeUndefined();
+    expect(addUsage(undefined, { a: 1 })).toEqual({ a: 1 });
+    expect(addUsage({ a: 1, b: 2 }, { a: 3, c: 4 })).toEqual({ a: 4, b: 2, c: 4 });
+    expect(addUsage({ a: 1 }, undefined)).toEqual({ a: 1 });
   });
 });
