@@ -13,6 +13,7 @@ import type {
   HarnessEvent,
   HarnessLaunch,
   HarnessSession,
+  McpServerLaunch,
 } from "./harness/events.js";
 
 /** A running `claude`, as the supervisor needs it. */
@@ -148,6 +149,8 @@ export interface SupervisorOptions {
    * and awaited: a sandbox's runner names the session's creator to the switchboard.
    */
   prepare?: (sessionId: string) => Promise<void>;
+  /** MCP servers for the session, for a harness that takes them per session (HarnessLaunch). */
+  mcpServers?: Readonly<Record<string, McpServerLaunch>>;
   /**
    * TELECLAUDE_RUNNER for claude: `1` (the default) for the owner's runner sessions, which
    * the runner answers for; `sandbox` for a sandbox's, which the plugin answers for.
@@ -453,6 +456,7 @@ async function runOnce(
     ...(options.promptOnStdio === true && { promptsToRunner: true }),
     ...(configArgs !== undefined && { configArgs }),
     ...(extraArgs !== undefined && { extraArgs }),
+    ...(options.mcpServers !== undefined && { mcpServers: options.mcpServers }),
   };
   const child = deps.spawn({
     argv: deps.adapter.args(harnessLaunch),

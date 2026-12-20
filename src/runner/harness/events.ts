@@ -178,6 +178,15 @@ export interface HarnessConnection extends HarnessSession {
   read(line: string): HarnessEvent[];
 }
 
+/** An MCP server the harness starts for the session: its command line and environment. */
+export interface McpServerLaunch {
+  command: string;
+  args: readonly string[];
+  env?: Readonly<Record<string, string>>;
+  /** Its tools are the runner's own (teleclaude's): called without asking for approval. */
+  trusted?: boolean;
+}
+
 /** How one process of the harness is started: what its arguments are made of. */
 export interface HarnessLaunch {
   /** The harness's executable. */
@@ -196,6 +205,11 @@ export interface HarnessLaunch {
   configArgs?: readonly string[];
   /** More arguments, after the runner's own: the ones after `--`. */
   extraArgs?: readonly string[];
+  /**
+   * MCP servers for the session, by name, for a harness that takes them per session (Codex,
+   * in the thread's config); claude gets teleclaude's through the plugin.
+   */
+  mcpServers?: Readonly<Record<string, McpServerLaunch>>;
 }
 
 /** What an adapter's sessions need of the runner. */

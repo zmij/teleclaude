@@ -395,8 +395,11 @@ the runner sets itself are refused in `harness.args` as they are after `--`.
 `harness.name: codex` runs the session in Codex's own harness (`codex app-server`, the `codex` on
 `PATH`, signed in with `codex login`) instead of Claude Code; `claude` is the default. It is a
 first step (docs/design/harness-adapters.md): you talk to the session in your chat, steer it
-while it works and stop it. Its permission requests reach you as Claude Code's do. teleclaude's
-tools and the delivery of group messages and other events come next. `harness.args` then go to
+while it works and stop it. Its permission requests reach you as Claude Code's do. The runner
+attaches it to its bots as the plugin attaches a Claude Code session, hands it what they deliver
+(group messages and other events, marked as data as the plugin marks them), and gives it
+teleclaude's MCP server for its tools; the tools still served only by the plugin (among them
+`send` and `reply`) come next. `harness.args` then go to
 `codex app-server`. The keys only claude takes (`add-dirs`, `claude`, `harness.plugins`,
 `harness.settings`, `harness.tools`, `model`, `custody`, `commands`) are refused with it, rather
 than left out unseen; so is `--codex`, which runs claude on Codex models through the proxy instead.

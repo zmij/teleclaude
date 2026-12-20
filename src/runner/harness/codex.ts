@@ -564,7 +564,27 @@ export class CodexConnection implements HarnessConnection {
 
   #threadParams(): Json {
     const instructions = this.#launch.instructions;
-    return { ...(instructions !== undefined && { developerInstructions: instructions }) };
+    const servers = this.#launch.mcpServers;
+    return {
+      ...(instructions !== undefined && { developerInstructions: instructions }),
+      ...(servers !== undefined &&
+        Object.keys(servers).length > 0 && {
+          config: {
+            mcp_servers: Object.fromEntries(
+              Object.entries(servers).map(([name, server]) => [
+                name,
+                {
+                  command: server.command,
+                  args: [...server.args],
+                  ...(server.env !== undefined && { env: { ...server.env } }),
+                  // Codex asks before each MCP tool call otherwise, and refuses it under `never`.
+                  ...(server.trusted === true && { default_tools_approval_mode: "approve" }),
+                },
+              ]),
+            ),
+          },
+        }),
+    };
   }
 
   #beginTurn(turnId: string): void {
