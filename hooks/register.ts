@@ -2916,24 +2916,6 @@ export const register: Register = (on, options) => {
         isDeferred: true,
       });
       await $.tool.register({
-        name: "doctor",
-        description:
-          "Read-only: check teleclaude's setup (the same as /teleclaude doctor): the config file and " +
-          "its permissions, Node, the build, folders, the plugin's last start, each bot's switchboard " +
-          "(health, build, Telegram's getMe) and transcription, with a fix for each problem. " +
-          "Starts no switchboard. Use it when something about the Telegram bot doesn't work.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            bot: {
-              type: "string",
-              description: "Only this bot; default: every configured bot.",
-            },
-          },
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
         name: "escalate",
         description:
           "Delegate agent: pass the Telegram message you are handling to the developer's main " +
@@ -3484,16 +3466,6 @@ export const register: Register = (on, options) => {
     const text = await nameSession($, input.name, bot);
     return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: naming failed" }));
-  on("tool.run", { tool: DOCTOR_TOOL_NAME }, async ($, e) => {
-    if (startupProblem !== undefined) {
-      return { deny: `teleclaude could not start in this session: ${startupProblem}` };
-    }
-    const input = e as unknown as { bot?: unknown };
-    const bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
-    const text = await runDoctor($, bot);
-    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: doctor failed" }));
-
   on("tool.run", { tool: DELEGATE_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as {
       mode?: unknown;
@@ -9630,6 +9602,7 @@ const SERVER_TOOLS = [
   "inline",
   "all_watch",
   "claim",
+  "doctor",
   "contacts",
   "topics",
   "info",
@@ -9676,6 +9649,7 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   inline: true,
   all_watch: true,
   claim: true,
+  doctor: true,
   contacts: false,
   topics: false,
   info: false,
@@ -9749,6 +9723,7 @@ const SERVER_TOOLS_AGENTS: Record<
   inline: { deny: "inline mode is for the main session", who: "delegate" },
   all_watch: { deny: "only the main session changes the group watch", who: "any" },
   claim: "none",
+  doctor: "none",
   contacts: { own: { widget: false, chat: false, thread: false } },
   topics: { own: { widget: true, chat: true, thread: false } },
   info: "none",

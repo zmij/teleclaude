@@ -32,6 +32,7 @@ import type { StickersOutcome } from "../shared/stickers.js";
 import type { LogsResult } from "../shared/telemetry/query.js";
 import type { TimerOutcome } from "../shared/timers.js";
 import { groupTool, membersTool } from "./admin.js";
+import { doctorTool } from "./doctor.js";
 import {
   formatHistory,
   formatInfo,
@@ -2530,6 +2531,7 @@ export function tools(context: ToolContext): McpTool[] {
     inlineTool(context),
     allWatchTool(context),
     claimTool(context),
+    doctorTool(context),
     contactsTool(context),
     topicsTool(context),
     infoTool(context),
