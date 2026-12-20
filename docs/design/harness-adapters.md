@@ -269,6 +269,18 @@ installation script, published by teleclaude's releases with each version, run a
 MCP server (and the plugin, where Claude Code is installed). The plugin stays the way in for
 interactive Claude Code sessions.
 
+- **What and where:** each release publishes `install.sh` (its version filled in), and the assembled
+  plugin as `teleclaude.tar.gz` with its SHA-256; the script checks the download against it. Where
+  Claude Code is installed, the plugin is the installation: the script adds the marketplace and
+  installs or updates the plugin. Without Claude Code (or with `--no-plugin`), the release is
+  unpacked into `~/.local/share/teleclaude/releases/<version>` (`TELECLAUDE_HOME`), and `current`
+  points at it.
+- **One launcher for both:** `~/.local/bin/teleclaude` (the `install-cli` launcher) runs the
+  plugin's version when Claude Code has it, else `current`, so the two never both serve.
+- **Updates:** the plugin's as before; on its own, running the script again (the two releases
+  before stay, for a running service to finish on). A runner installed on its own doesn't update
+  itself yet: today's self-update follows the plugin cache.
+
 ## Protocol versions
 
 Neither harness's wire protocol is pinned, and none of their generated types are vendored. The
@@ -290,8 +302,8 @@ a dependency.
 
 ## Open questions
 
-- **The installation script:** what it installs where, how it updates (today's self-update follows
-  Claude Code's plugin cache), and how it and the plugin share one installation.
+- **The installation script:** a runner installed on its own updating itself, as one on the plugin
+  does.
 - **Hooks:** the list, as needs show.
 
 ## Steps
