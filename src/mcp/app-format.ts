@@ -1,4 +1,4 @@
-/** An apps action's outcome as the session reads it (the plugin's mod wrote it so). */
+/** An apps action's outcome as the session reads it: the app tools' and app_push's. */
 
 import type { AppInfo, AppsOutcome } from "../shared/apps.js";
 
