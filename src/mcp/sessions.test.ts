@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LatestChat } from "../shared/latest-chat.js";
 import type { CtlReply } from "./session.js";
-import { newPollTool, sessionSendTool, spawnTool } from "./sessions.js";
+import { newPollTool, sessionSendTool, sessionsTool, spawnTool } from "./sessions.js";
 
 function context(latest: LatestChat | undefined, answer: CtlReply, meter?: string) {
   const calls: { args: string[]; bot?: string; stdin?: string }[] = [];
@@ -171,5 +171,79 @@ describe("spawn", () => {
     expect((await tool.call({ roles: "dev" })).isError).toBe(true);
     expect((await tool.call({ folder_spec: [] })).isError).toBe(true);
     expect((await tool.call({ message: 3 })).isError).toBe(true);
+  });
+});
+
+describe("sessions", () => {
+  const now = () => 10 * 60_000;
+  const session = {
+    name: "main",
+    label: "app 1234",
+    project: "app",
+    host: "box",
+    user: "me",
+    attachedAt: 0,
+    frontDesk: true,
+    roles: [],
+    self: true,
+  };
+
+  it("lists the sessions, the front desk first, and the sandboxes", async () => {
+    const h = context(latest, {
+      ok: true,
+      sessions: [
+        session,
+        {
+          ...session,
+          name: "dev",
+          frontDesk: false,
+          self: false,
+          roles: ["dev"],
+          available: false,
+        },
+      ],
+      sandboxHealth: [
+        { profile: "kids", session: "sb", runner: false, attached: false, missing: "runner" },
+      ],
+    });
+    const result = await sessionsTool(h.context, now).call({});
+    expect(result.text).toBe(
+      [
+        "Sessions attached to home (2); new messages go to the front desk:",
+        "  • main (app, me@box), attached 10m ago, roles: generic [front desk, this session]",
+        "  • dev (app, me@box), attached 10m ago, roles: dev [out of usage]",
+        "Sandbox sessions (1, 1 missing):",
+        "  • sb: MISSING: no runner has claimed it; profile kids; for everyone it serves; last in never, out never, turn never",
+      ].join("\n"),
+    );
+    expect(h.calls.at(-1)).toEqual({ args: ["sessions"], bot: "home" });
+  });
+
+  it("lists one role's holders", async () => {
+    const h = context(latest, { ok: true, sessions: [] });
+    const result = await sessionsTool(h.context, now).call({ bot: "b", role: " Dev " });
+    expect(result.text).toBe("No attached session of b holds the dev role.");
+    expect(h.calls.at(-1)).toEqual({ args: ["sessions", "--role=dev"], bot: "b" });
+    expect((await sessionsTool(h.context).call({ role: "no such" })).isError).toBe(true);
+  });
+
+  it("hands held messages over", async () => {
+    const h = context(latest, {
+      ok: true,
+      handoff: { count: 2, from: "old", to: "new", delivered: false },
+    });
+    const result = await sessionsTool(h.context).call({
+      action: "handoff",
+      from: "old ",
+      to: "new",
+    });
+    expect(result.text).toBe("2 held item(s) of old are now held for new, who is away.");
+    expect(h.calls.at(-1)).toEqual({
+      args: ["handoff", "--from-session=old", "--target=new"],
+      bot: "home",
+    });
+    expect((await sessionsTool(h.context).call({ action: "handoff", from: "old" })).isError).toBe(
+      true,
+    );
   });
 });

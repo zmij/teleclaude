@@ -1,11 +1,17 @@
 /**
- * `poll`, `session_send` and `spawn`, moved over from the plugin's mod
+ * `poll`, `session_send`, `spawn` and `sessions`, moved over from the plugin's mod
  * (docs/design/harness-adapters.md#the-mcp-server) with its names, descriptions, schemas and
  * output. A poll is a Telegram message, so it carries the session's meter as `send` does.
  */
 
+import { shortAge } from "../shared/doctor.js";
 import type { PollState } from "../shared/polls.js";
-import type { SessionSendResult } from "../shared/protocol.js";
+import type {
+  AttachedSessionInfo,
+  HandoffResult,
+  SandboxHealth,
+  SessionSendResult,
+} from "../shared/protocol.js";
 import type { SpawnResult } from "../shared/spawn.js";
 import { pollTime } from "./format.js";
 import { botLabel } from "./labels.js";
@@ -566,6 +572,195 @@ export function spawnTool(context: SendContext): McpTool {
           `${spawned.runner}'s runner. It attaches to ${bot} on its own; message it with ` +
           `mcp__teleclaude__session_send (to: "${spawned.name}").`,
       };
+    },
+  };
+}
+
+const SESSIONS_DEFINITION: Definition = {
+  name: "sessions",
+  description:
+    "The sessions attached to a teleclaude bot, front desk first (the session " +
+    "that gets new Telegram messages; the role and its switchovers matter only with several " +
+    "sessions), with each one's name, project, host and user, when " +
+    "it attached, and which one is this session (list, the default; role: only that role's " +
+    "holders, generic: the sessions with no role, each marked when it is out of usage). " +
+    "handoff, only on the owner's instructions: hands what is held for a session that is " +
+    "away (from) to another (to), which gets it at once, as one batch, or when it attaches " +
+    "again.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["list", "handoff"] },
+      role: {
+        type: "string",
+        description:
+          "list: only the sessions holding this role (generic: those with no role); a " +
+          "session_send to role:<name> reaches the ones not out of usage.",
+      },
+      from: {
+        type: "string",
+        description: "handoff: the session whose held messages go, by name or identity.",
+      },
+      to: {
+        type: "string",
+        description: "handoff: the session that takes them, by name or identity.",
+      },
+      bot: {
+        type: "string",
+        description: "The bot; defaults to the project's bot (see /teleclaude bots).",
+      },
+    },
+  },
+};
+
+/** One line per attached session: the front desk first, this session marked. */
+export function describeSessions(sessions: AttachedSessionInfo[], now: number): string[] {
+  return sessions.map((session) => {
+    const where = [
+      session.project,
+      session.user !== undefined && session.host !== undefined
+        ? `${session.user}@${session.host}`
+        : (session.host ?? session.user),
+    ]
+      .filter((part): part is string => part !== undefined && part !== "")
+      .join(", ");
+    const marks = [
+      session.frontDesk ? "front desk" : "",
+      session.self === true ? "this session" : "",
+      session.hosted === true ? "headless" : "",
+      session.otherUser === "trusted"
+        ? "trusted user"
+        : session.otherUser === "limited"
+          ? "other user"
+          : "",
+      session.viaSsh === true ? "via ssh" : "",
+      session.available === false ? "out of usage" : "",
+    ].filter(Boolean);
+    const roles = session.roles ?? [];
+    return (
+      `  • ${session.name}${where === "" ? "" : ` (${where})`}` +
+      `, attached ${shortAge(now - session.attachedAt)} ago` +
+      `, roles: ${roles.length === 0 ? "generic" : roles.join(", ")}` +
+      (marks.length > 0 ? ` [${marks.join(", ")}]` : "") +
+      (session.identity === undefined ? "" : ` — ${session.identity}`) +
+      (session.factsText === undefined ? "" : `\n    ${session.factsText}`) +
+      (session.roleFit ?? []).map((issue) => `\n    ⚠ ${issue}`).join("")
+    );
+  });
+}
+
+/** The sandbox sessions, one line each: the missing ones say so first. */
+export function describeSandboxHealth(entries: SandboxHealth[], now: number): string[] {
+  const missing = entries.filter((entry) => entry.missing !== undefined).length;
+  const ago = (at: number | undefined): string =>
+    at === undefined ? "never" : `${shortAge(now - at)} ago`;
+  return [
+    `Sandbox sessions (${entries.length}${missing > 0 ? `, ${missing} missing` : ", all live"}):`,
+    ...entries.map((entry) => {
+      const state =
+        entry.missing === "runner"
+          ? "MISSING: no runner has claimed it"
+          : entry.missing === "session"
+            ? "MISSING: its runner has no live session for it"
+            : "attached";
+      const facts = [
+        `profile ${entry.profile}`,
+        entry.creator === undefined
+          ? "for everyone it serves"
+          : `creator ${entry.creator.name} (${entry.creator.id}), ${entry.connected === false ? "not connected yet: its terminal is your DM" : "connected"}`,
+        entry.model === undefined ? "" : `model ${entry.model}`,
+        entry.refusedModel === undefined ? "" : `stopped for model ${entry.refusedModel}`,
+        `last in ${ago(entry.lastInAt)}, out ${ago(entry.lastOutAt)}, turn ${ago(entry.lastTurnAt)}`,
+        entry.restarts === undefined ? "" : `restarted ${entry.restarts} time(s)`,
+      ].filter(Boolean);
+      return `  • ${entry.session}: ${state}; ${facts.join("; ")}`;
+    }),
+  ];
+}
+
+/** The sessions attached to a bot, or one role's holders. */
+function formatSessions(
+  bot: string,
+  reply: CtlReply,
+  role: string | undefined,
+  now: number,
+): string {
+  const sessions = (reply.sessions as AttachedSessionInfo[] | undefined) ?? [];
+  if (role !== undefined) {
+    const holding = role === "generic" ? "no role (generic)" : `the ${role} role`;
+    if (sessions.length === 0) {
+      return `No attached session of ${bot} holds ${holding}.`;
+    }
+    return [
+      `Sessions attached to ${bot} holding ${holding} (${sessions.length}); a multicast to role:${role} reaches the ones not marked out of usage now, and is held for the rest:`,
+      ...describeSessions(sessions, now),
+    ].join("\n");
+  }
+  const health = reply.sandboxHealth as SandboxHealth[] | undefined;
+  const sandboxes =
+    health === undefined || health.length === 0 ? [] : describeSandboxHealth(health, now);
+  if (sessions.length === 0) {
+    return [`No session is attached to ${bot}.`, ...sandboxes].join("\n");
+  }
+  return [
+    `Sessions attached to ${bot} (${sessions.length}); new messages go to the front desk:`,
+    ...describeSessions(sessions, now),
+    ...sandboxes,
+  ].join("\n");
+}
+
+/**
+ * `sessions`: list the bot's sessions, or hand what is held for one over to another. The mod
+ * refuses the handoff to helper agents (SERVER_TOOLS_AGENTS).
+ */
+export function sessionsTool(context: SendContext, now: () => number = Date.now): McpTool {
+  return {
+    ...SESSIONS_DEFINITION,
+    async call(input) {
+      const bot =
+        typeof input.bot === "string" && input.bot !== "" ? input.bot : await defaultBot(context);
+      if (bot === undefined) {
+        return NO_BOT;
+      }
+      if (input.action === "handoff") {
+        if (
+          typeof input.from !== "string" ||
+          input.from.trim() === "" ||
+          typeof input.to !== "string" ||
+          input.to.trim() === ""
+        ) {
+          return refused("teleclaude: handoff needs from and to: the sessions' names");
+        }
+        const result = await context.ctl(
+          ["handoff", `--from-session=${input.from.trim()}`, `--target=${input.to.trim()}`],
+          { bot },
+        );
+        const done = result.handoff as HandoffResult | undefined;
+        if (!result.ok || done === undefined) {
+          return failed(result);
+        }
+        return {
+          text:
+            done.count === 0
+              ? `Nothing is held for ${done.from}.`
+              : done.delivered
+                ? `${done.count} held item(s) of ${done.from} handed to ${done.to}.`
+                : `${done.count} held item(s) of ${done.from} are now held for ${done.to}, who is away.`,
+        };
+      }
+      const role =
+        typeof input.role === "string" ? input.role.trim().toLowerCase() || undefined : undefined;
+      if (role !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(role)) {
+        return refused("teleclaude: role must be a role's name, or generic");
+      }
+      const result = await context.ctl(
+        ["sessions", ...(role === undefined ? [] : [`--role=${role}`])],
+        { bot },
+      );
+      if (!result.ok) {
+        return failed(result);
+      }
+      return { text: formatSessions(bot, result, role, now()) };
     },
   };
 }

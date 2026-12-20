@@ -1868,7 +1868,6 @@ const CONNECT_TOOL_NAME = "mcp__teleclaude__connect";
 const DISCONNECT_TOOL_NAME = "mcp__teleclaude__disconnect";
 const RESTART_TOOL_NAME = "mcp__teleclaude__restart";
 const STATUS_TOOL_NAME = "mcp__teleclaude__status";
-const SESSIONS_TOOL = "sessions";
 const SESSIONS_TOOL_NAME = "mcp__teleclaude__sessions";
 const SESSION_SEND_TOOL_NAME = "mcp__teleclaude__session_send";
 const SPAWN_TOOL_NAME = "mcp__teleclaude__spawn";
@@ -3117,43 +3116,6 @@ export const register: Register = (on, options) => {
         isDeferred: true,
       });
       await $.tool.register({
-        name: SESSIONS_TOOL,
-        description:
-          "The sessions attached to a teleclaude bot, front desk first (the session " +
-          "that gets new Telegram messages; the role and its switchovers matter only with several " +
-          "sessions), with each one's name, project, host and user, when " +
-          "it attached, and which one is this session (list, the default; role: only that role's " +
-          "holders, generic: the sessions with no role, each marked when it is out of usage). " +
-          "handoff, only on the owner's instructions: hands what is held for a session that is " +
-          "away (from) to another (to), which gets it at once, as one batch, or when it attaches " +
-          "again.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            action: { type: "string", enum: ["list", "handoff"] },
-            role: {
-              type: "string",
-              description:
-                "list: only the sessions holding this role (generic: those with no role); a " +
-                "session_send to role:<name> reaches the ones not out of usage.",
-            },
-            from: {
-              type: "string",
-              description: "handoff: the session whose held messages go, by name or identity.",
-            },
-            to: {
-              type: "string",
-              description: "handoff: the session that takes them, by name or identity.",
-            },
-            bot: {
-              type: "string",
-              description: "The bot; defaults to the project's bot (see /teleclaude bots).",
-            },
-          },
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
         name: "doctor",
         description:
           "Read-only: check teleclaude's setup (the same as /teleclaude doctor): the config file and " +
@@ -3710,55 +3672,6 @@ export const register: Register = (on, options) => {
   on("tool.run", { tool: STATUS_TOOL_NAME }, ($, e) =>
     connectionTool($, STATUS_TOOL_NAME, e),
   ).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: status failed" }));
-  on("tool.run", { tool: SESSIONS_TOOL_NAME }, async ($, e) => {
-    if (startupProblem !== undefined) {
-      return { deny: `teleclaude could not start in this session: ${startupProblem}` };
-    }
-    const input = e as unknown as { bot?: unknown; action?: unknown; from?: unknown; to?: unknown };
-    const bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : await defaultBot($);
-    if (bot === undefined) {
-      return { deny: "teleclaude: no default bot for this project; name one" };
-    }
-    if (input.action === "handoff") {
-      if (e.agentId !== undefined) {
-        return { deny: "teleclaude: only the main session hands held messages over" };
-      }
-      if (
-        typeof input.from !== "string" ||
-        input.from.trim() === "" ||
-        typeof input.to !== "string" ||
-        input.to.trim() === ""
-      ) {
-        return { deny: "teleclaude: handoff needs from and to: the sessions' names" };
-      }
-      const result = await ctl(
-        $,
-        ["handoff", `--from-session=${input.from.trim()}`, `--target=${input.to.trim()}`],
-        bot,
-      );
-      if (!result.ok || result.handoff === undefined) {
-        return { deny: failure(result) };
-      }
-      const done = result.handoff;
-      return {
-        result:
-          done.count === 0
-            ? `Nothing is held for ${done.from}.`
-            : done.delivered
-              ? `${done.count} held item(s) of ${done.from} handed to ${done.to}.`
-              : `${done.count} held item(s) of ${done.from} are now held for ${done.to}, who is away.`,
-      };
-    }
-    const role =
-      typeof (input as { role?: unknown }).role === "string"
-        ? (input as { role: string }).role.trim().toLowerCase() || undefined
-        : undefined;
-    if (role !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(role)) {
-      return { deny: "teleclaude: role must be a role's name, or generic" };
-    }
-    const text = await sessionsOf($, bot, role);
-    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sessions failed" }));
   on("tool.run", { tool: SESSION_NAME_TOOL_NAME }, async ($, e) => {
     if (startupProblem !== undefined) {
       return { deny: `teleclaude could not start in this session: ${startupProblem}` };
@@ -8019,36 +7932,6 @@ function describeSandboxHealth(entries: SandboxHealthView[], now: number): strin
   ];
 }
 
-/** The sessions attached to a bot, for the read-only sessions tool. */
-async function sessionsOf($: EngineInterface, bot: string, role?: string): Promise<string> {
-  const result = await ctl($, ["sessions", ...(role === undefined ? [] : [`--role=${role}`])], bot);
-  if (!result.ok) {
-    return failure(result);
-  }
-  const sessions = result.sessions ?? [];
-  if (role !== undefined) {
-    if (sessions.length === 0) {
-      return `No attached session of ${bot} holds ${role === "generic" ? "no role (generic)" : `the ${role} role`}.`;
-    }
-    return [
-      `Sessions attached to ${bot} holding ${role === "generic" ? "no role (generic)" : `the ${role} role`} (${sessions.length}); a multicast to role:${role} reaches the ones not marked out of usage now, and is held for the rest:`,
-      ...describeSessions(sessions, Date.now()),
-    ].join("\n");
-  }
-  const sandboxes =
-    result.sandboxHealth === undefined || result.sandboxHealth.length === 0
-      ? []
-      : describeSandboxHealth(result.sandboxHealth, Date.now());
-  if (sessions.length === 0) {
-    return [`No session is attached to ${bot}.`, ...sandboxes].join("\n");
-  }
-  return [
-    `Sessions attached to ${bot} (${sessions.length}); new messages go to the front desk:`,
-    ...describeSessions(sessions, Date.now()),
-    ...sandboxes,
-  ].join("\n");
-}
-
 /** " as <name>" for the status, when the attached session has an identity. */
 function identityNote(identity: { id: string; name: string } | undefined): string {
   return identity === undefined ? "" : ` as ${identity.name}`;
@@ -10087,6 +9970,7 @@ const SERVER_TOOLS = [
   "poll",
   "session_send",
   "spawn",
+  "sessions",
   "contacts",
   "topics",
   "info",
@@ -10127,6 +10011,7 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   poll: false,
   session_send: true,
   spawn: true,
+  sessions: true,
   contacts: false,
   topics: false,
   info: false,
@@ -10161,12 +10046,18 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
  * A helper agent's call, as each tool had it: refused (`deny`) for any agent, teleclaude's helper
  * agents (`helper`), delegate agents (`delegate`) or those and app agents (`delegate-or-app`);
  * through the agent's own bot (`own`; `widget`: a widget agent's too) and, when it names none,
- * the chat (and `thread`) of the message the agent handles; through a delegate agent's bot when
+ * the chat (and `thread`) of the message the agent handles; a `deny` with an `action` refuses only
+ * the calls with that action; through a delegate agent's bot when
  * the call names none (`default-bot`); `none`: as the session's own.
  */
 const SERVER_TOOLS_AGENTS: Record<
   ServerTool,
-  | { deny: string; who: "any" | "helper" | "delegate" | "delegate-or-app" }
+  | {
+      deny: string;
+      who: "any" | "helper" | "delegate" | "delegate-or-app";
+      /** Only calls with this action. */
+      action?: string;
+    }
   | { own: { widget: boolean; chat: boolean; thread: boolean } }
   | "default-bot"
   | "none"
@@ -10178,6 +10069,11 @@ const SERVER_TOOLS_AGENTS: Record<
   poll: { own: { widget: true, chat: true, thread: true } },
   session_send: "none",
   spawn: "none",
+  sessions: {
+    deny: "teleclaude: only the main session hands held messages over",
+    who: "any",
+    action: "handoff",
+  },
   contacts: { own: { widget: false, chat: false, thread: false } },
   topics: { own: { widget: true, chat: true, thread: false } },
   info: "none",
@@ -10279,10 +10175,11 @@ async function serverCall(
     if ("deny" in policy) {
       const delegate = botOfAgent(agentId) !== undefined;
       const denied =
-        policy.who === "any" ||
-        (policy.who === "helper" && isHelperAgent(agentId)) ||
-        (policy.who === "delegate" && delegate) ||
-        (policy.who === "delegate-or-app" && (delegate || appAgentBots.has(agentId)));
+        (policy.action === undefined || input.action === policy.action) &&
+        (policy.who === "any" ||
+          (policy.who === "helper" && isHelperAgent(agentId)) ||
+          (policy.who === "delegate" && delegate) ||
+          (policy.who === "delegate-or-app" && (delegate || appAgentBots.has(agentId))));
       if (denied) {
         return { deny: policy.deny };
       }
