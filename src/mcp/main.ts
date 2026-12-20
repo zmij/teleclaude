@@ -6,7 +6,7 @@
 import { createInterface } from "node:readline";
 import { latestChatPath, readLatestChat } from "../shared/latest-chat.js";
 import { McpServer, type McpTool } from "./server.js";
-import { type CtlRunner, type McpSession, sessionOf } from "./session.js";
+import { type CtlRunner, type McpSession, sessionFromFile, sessionOf } from "./session.js";
 import { tools } from "./tools.js";
 
 /** The tools, for the session and how it asks the switchboard. */
@@ -29,13 +29,19 @@ export interface McpCommandDeps {
 /** Serves until the client closes stdin; 2 when there is no session to act for. */
 export async function mcpCommand(deps: McpCommandDeps): Promise<number> {
   const session = sessionOf(deps.env, deps.cwd);
-  if (session === undefined) {
+  const file = deps.env.TELECLAUDE_SESSION_FILE;
+  let serverTools: McpTool[];
+  if (session !== undefined) {
+    serverTools = mcpTools(session, deps.ctl(session));
+  } else if (file !== undefined && file !== "") {
+    serverTools = lazyTools(file, deps);
+  } else {
     deps.err(
-      "teleclaude mcp: no session to act for (CLAUDE_CODE_SESSION_ID or TELECLAUDE_SESSION_ID); the harness starts it",
+      "teleclaude mcp: no session to act for (CLAUDE_CODE_SESSION_ID, TELECLAUDE_SESSION_ID or TELECLAUDE_SESSION_FILE); the harness starts it",
     );
     return 2;
   }
-  const server = new McpServer(mcpTools(session, deps.ctl(session)), {
+  const server = new McpServer(serverTools, {
     write: deps.write,
     log: (line) => deps.err(`teleclaude mcp: ${line}`),
     info: { name: "teleclaude", version: deps.version },
@@ -51,6 +57,29 @@ export async function mcpCommand(deps: McpCommandDeps): Promise<number> {
   }
   await Promise.all(pending);
   return 0;
+}
+
+/** The tools for a session named by the runner's file: read at each call, as it may change. */
+function lazyTools(
+  file: string,
+  deps: Pick<McpCommandDeps, "env" | "cwd" | "ctl">,
+  runtime?: string,
+): McpTool[] {
+  const current = () => sessionFromFile(file, deps.cwd, deps.env.TELECLAUDE_NAME);
+  return tools({
+    ctl: async (args, options) => {
+      const session = await current();
+      return session === undefined
+        ? { ok: false, error: "no-session", message: "the session has not started yet" }
+        : deps.ctl(session)(args, options);
+    },
+    latest: async () => {
+      const session = await current();
+      return session === undefined
+        ? undefined
+        : readLatestChat(latestChatPath(session.id, runtime));
+    },
+  });
 }
 
 /** `teleclaude mcp list`: the tools' definitions, as one JSON line (the plugin registers them). */

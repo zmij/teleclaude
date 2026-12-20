@@ -24,6 +24,7 @@ import { createInterface } from "node:readline";
 import { text as streamText } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { REMOTE_RETRY_DELAYS_MS } from "../bridge/bridge.js";
 import { runCustodian } from "../custodian/run.js";
 import { mcpCall, mcpCommand, mcpList } from "../mcp/main.js";
 import { ctlRunner, type McpSession } from "../mcp/session.js";
@@ -49,6 +50,7 @@ import {
 import { writeConfigEdit } from "../shared/config-edit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
+import { latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import { sandboxSocketPath } from "../shared/sandboxes.js";
@@ -94,11 +96,18 @@ import {
   planProblem,
   plansFor,
 } from "./custody.js";
+import {
+  type DeliveryBot,
+  SessionDelivery,
+  sessionFilePath,
+  writeSessionFile,
+} from "./delivery.js";
 import { DraftBudget } from "./draft-budget.js";
 import { RunnerExtensions } from "./extensions.js";
 import { githubApp } from "./github-app.js";
 import { claudeAdapter } from "./harness/claude.js";
 import { codexAdapter } from "./harness/codex.js";
+import type { McpServerLaunch } from "./harness/events.js";
 import { type LaunchPlan, launchSettings, modelOf } from "./launch.js";
 import {
   cleanLeftover,
@@ -1522,6 +1531,67 @@ interface RunningSession {
   done: Promise<void>;
 }
 
+/** The runner's own attachment of a session, for a harness with no plugin to do it. */
+interface RunnerDelivery {
+  events: SessionDelivery;
+  /** Where its MCP server finds the session's id. */
+  sessionFile: string;
+  mcpServers: Readonly<Record<string, McpServerLaunch>>;
+}
+
+function sessionDelivery(
+  common: SessionCommon,
+  spec: SessionSpec,
+  talk: Conversation,
+): RunnerDelivery {
+  const { log, debug } = spec;
+  // ctl and the runner are bundled together (dist/ctl.mjs, dist/teleclaude.mjs).
+  const bundle = fileURLToPath(import.meta.url);
+  const ctlScript = path.join(path.dirname(bundle), "ctl.mjs");
+  const botOf = (
+    bot: string,
+    target: Awaited<ReturnType<typeof resolveTarget>>,
+    roles: readonly string[],
+  ): DeliveryBot => ({
+    bot,
+    roles,
+    connect: () => connectOrStartSwitchboard(target),
+    ...(target.bot.remote !== undefined && { retryDelaysMs: REMOTE_RETRY_DELAYS_MS }),
+  });
+  const bots = [
+    botOf(common.target.bot.name, common.target, spec.roles),
+    ...common.others.flatMap((other) => {
+      const terminal = common.terminals.find((each) => each.bot === other.bot);
+      return terminal === undefined ? [] : [botOf(other.bot, terminal.target, other.roles)];
+    }),
+  ];
+  const sessionFile = sessionFilePath(spec.cwd, spec.name);
+  const events = new SessionDelivery(
+    {
+      ctl: (sessionId, args, bot) =>
+        ctlRunner(ctlScript, { id: sessionId, project: spec.cwd, name: spec.name })(args, { bot }),
+      deliver: (text) => talk.deliver(text),
+      keepLatest: (sessionId, chat) => writeLatestChat(latestChatPath(sessionId), chat),
+      log,
+      debug,
+    },
+    bots,
+    spec.name,
+  );
+  return {
+    events,
+    sessionFile,
+    mcpServers: {
+      teleclaude: {
+        command: process.execPath,
+        args: [bundle, "mcp"],
+        env: { TELECLAUDE_SESSION_FILE: sessionFile, TELECLAUDE_NAME: spec.name },
+        trusted: true,
+      },
+    },
+  };
+}
+
 /**
  * Starts one session: its link to the owner's chat (its own topic), the
  * conversation, and the supervisor that keeps claude running.
@@ -1735,6 +1805,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     link.setSession(storedSession);
   }
 
+  // A harness with no plugin to attach the session and hand it the switchboard's events (Codex):
+  // the runner does, and gives it teleclaude's MCP server for its tools.
+  const delivery = common.harness === "codex" ? sessionDelivery(common, spec, talk) : undefined;
+
   // The session's output: the brief keeper first, then the conversation that renders it.
   const output = new SessionOutput(log)
     .add("the brief keeper", (event) => briefs.observe(event))
@@ -1755,7 +1829,17 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     hooks: {
       started: (write, info) => talk.attach(write, info),
       output: (event) => output.emit(event),
-      session: (sessionId) => link.setSession(sessionId),
+      session: (sessionId) => {
+        link.setSession(sessionId);
+        if (delivery !== undefined) {
+          // Named to its MCP server before it is attached, so its tools act as it at once.
+          void writeSessionFile(delivery.sessionFile, sessionId)
+            .catch((error: unknown) => {
+              log(`naming the session to its MCP server failed: ${(error as Error).message}`);
+            })
+            .then(() => delivery.events.start(sessionId));
+        }
+      },
       exited: () => {
         briefs.detached();
         talk.detach();
@@ -1763,6 +1847,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       stopping: () => talk.hold(),
     },
   };
+  if (delivery !== undefined) {
+    // Its registrations close with the session.
+    linkController.signal.addEventListener("abort", () => delivery.events.stop(), { once: true });
+  }
   const running: RunningSession = {
     get provider() {
       return launch.provider;
@@ -1844,6 +1932,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           partialMessages: true,
           // Questions and permission requests come to the runner, which asks the owner.
           promptOnStdio: true,
+          ...(delivery !== undefined && { mcpServers: delivery.mcpServers }),
           signal: AbortSignal.any([common.signal, ending.signal]),
         },
         deps,

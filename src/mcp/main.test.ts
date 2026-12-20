@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { mcpCall, mcpCommand, mcpList } from "./main.js";
@@ -23,6 +26,42 @@ describe("mcpCommand", () => {
       "contacts",
       "topics",
     ]);
+  });
+
+  it("acts for the session the runner's file names, read at each call", async () => {
+    const file = path.join(await mkdtemp(path.join(tmpdir(), "tc-mcp-")), "session.json");
+    const input = new PassThrough();
+    const out: string[] = [];
+    const sessions: unknown[] = [];
+    const done = mcpCommand({
+      env: { TELECLAUDE_SESSION_FILE: file, TELECLAUDE_NAME: "main" },
+      cwd: "/p",
+      version: "1.0.0",
+      ctl: (session) => async () => {
+        sessions.push(session);
+        return { ok: true, topics: { chatId: -1, topics: [] } };
+      },
+      input,
+      write: (line) => out.push(line),
+      err: () => {},
+    });
+    const call = (id: number) =>
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "topics", arguments: { bot: "b", chat_id: -1 } },
+      })}\n`;
+    input.write(call(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await writeFile(file, JSON.stringify({ sessionId: "thread-1" }));
+    input.end(call(2));
+    expect(await done).toBe(0);
+    const replies = out.map((line) => JSON.parse(line));
+    expect(replies[0].result.isError).toBe(true);
+    expect(replies[0].result.content[0].text).toContain("the session has not started yet");
+    expect(replies[1].result.isError).toBeUndefined();
+    expect(sessions).toEqual([{ id: "thread-1", project: "/p", name: "main" }]);
   });
 
   it("refuses to run outside a session", async () => {

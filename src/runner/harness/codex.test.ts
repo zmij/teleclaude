@@ -58,6 +58,29 @@ describe("the Codex connection", () => {
     expect(events).toEqual([{ type: "session", id: THREAD }]);
   });
 
+  it("gives the thread the runner's MCP servers", () => {
+    const server = {
+      command: "/usr/bin/node",
+      args: ["/x/teleclaude.mjs", "mcp"],
+      env: { A: "b" },
+    };
+    const { written } = started({
+      mcpServers: { teleclaude: { ...server, trusted: true }, other: server },
+    });
+    expect(written[2]).toEqual({
+      id: 2,
+      method: "thread/start",
+      params: {
+        config: {
+          mcp_servers: {
+            teleclaude: { ...server, default_tools_approval_mode: "approve" },
+            other: server,
+          },
+        },
+      },
+    });
+  });
+
   it("resumes a thread, and starts a new one when the resume fails", () => {
     const { written, read, logs } = open({ resume: "old" });
     read({ id: 1, result: {} });

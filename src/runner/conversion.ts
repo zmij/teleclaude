@@ -1431,6 +1431,15 @@ export class Conversation {
   }
 
   /**
+   * What the switchboard delivered for the session when the runner holds its attachment
+   * (src/runner/delivery.ts): already marked as data where it is someone else's words. It goes
+   * at once while a turn runs, as the plugin's deliveries do.
+   */
+  deliver(text: string): void {
+    this.#take(text, undefined, { live: true });
+  }
+
+  /**
    * A prompt for claude: queued, and written once it is free. The owner's own words (`live`)
    * go at once while a turn runs; claude takes them in at its next tool call. One from the
    * owner's message (`ref`) that has to wait (claude is starting, paused, stopped) is marked

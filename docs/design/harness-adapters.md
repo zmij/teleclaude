@@ -199,7 +199,11 @@ the server needs and where it comes from:
   call to the server (`teleclaude mcp call`, one call per process): one definition, the server's,
   under the names they have now.
 - **The session it acts for:** the harness's session id, from the environment the harness gives the server (Claude Code gives its MCP servers `CLAUDE_CODE_SESSION_ID`, and the project folder as their working directory; checked with 2.1.341). A server that lives on while the session's id changes (`/clear`) acts for the id it started with, so a call through the mod names the session it is for. A harness that gives none gets it from the runner as
-  `TELECLAUDE_SESSION_ID`, with `TELECLAUDE_NAME` and the project as today. It calls the
+  `TELECLAUDE_SESSION_ID`, with `TELECLAUDE_NAME` and the project as today. A harness that starts
+  its MCP servers before the session has an id (Codex starts them with the thread, and gives them
+  no thread id; checked with 0.179.0) gets a file instead, `TELECLAUDE_SESSION_FILE`, which the
+  runner writes the id into once it is known; the server reads it at each call. The runner marks
+  its own server's tools as needing no approval (Codex's `default_tools_approval_mode`). It calls the
   switchboard as that session, through the same requests `ctl` makes; the switchboard's checks
   are unchanged (only the attached session, only chats it may send to).
 - **Defaults are kept by whoever hands the session its messages:** the mod for an interactive
