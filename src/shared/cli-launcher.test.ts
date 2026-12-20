@@ -240,11 +240,27 @@ describe("the teleclaude launcher", () => {
     expect(JSON.parse(result.stdout).args).toEqual(["--help"]);
   });
 
-  it("says so when the plugin is not installed", async () => {
+  it("says so when nothing is installed", async () => {
     await installLauncher({ home, nodePath: process.execPath, pathList: "" });
     await expect(runLauncher([])).rejects.toMatchObject({
-      stderr: expect.stringContaining("no teleclaude plugin installed"),
+      stderr: expect.stringContaining("no teleclaude installed"),
     });
+  });
+
+  it("runs the installation script's version without the plugin; the plugin's with it", async () => {
+    await installLauncher({ home, nodePath: process.execPath, pathList: "" });
+    const current = path.join(home, ".local", "share", "teleclaude", "current");
+    await mkdir(path.join(current, "dist"), { recursive: true });
+    await writeFile(
+      path.join(current, "dist", "teleclaude.mjs"),
+      'console.log(JSON.stringify({ version: "standalone", args: process.argv.slice(2) }));\n',
+    );
+    expect(JSON.parse((await runLauncher(["run"])).stdout)).toEqual({
+      version: "standalone",
+      args: ["run"],
+    });
+    await installPlugin("0.1.200");
+    expect(JSON.parse((await runLauncher([])).stdout).version).toBe("0.1.200");
   });
 
   it("is idempotent, executable, and reports whether its folder is on PATH", async () => {
