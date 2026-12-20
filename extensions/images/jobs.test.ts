@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type {
+  Caller,
   CapVerdict,
   MeteredImageCall,
   PermissionCheck,
   PermissionVerdict,
+  WatchedJob,
 } from "../../src/extension-sdk/index.js";
 import type { ImagesConfig } from "./config.js";
-import { IMAGES_CAPABILITY, type ImageJobEnd, ImageJobs, type JobContext } from "./jobs.js";
+import {
+  CANCELLED_REASON,
+  IMAGES_CAPABILITY,
+  type ImageJobEnd,
+  ImageJobs,
+  type JobContext,
+} from "./jobs.js";
 import { ImageError, type ImageProvider, type ImageRequest, type ImageResult } from "./provider.js";
 
 const allowed: PermissionVerdict = {
@@ -48,6 +56,10 @@ function jobs(fakes: Fakes) {
   const checks: PermissionCheck[] = [];
   const metered: MeteredImageCall[] = [];
   const caps: unknown[] = [];
+  const watched: WatchedJob[] = [];
+  const unwatched: string[] = [];
+  /** What happened, in order: the stall clock's pauses and the grant checks. */
+  const clock: string[] = [];
   const config = {
     provider: "codex",
     permissionTimeoutMs: 300_000,
@@ -58,6 +70,7 @@ function jobs(fakes: Fakes) {
     permissions: {
       check: async (check: PermissionCheck) => {
         checks.push(check);
+        clock.push("check");
         const verdict = fakes.verdict ?? allowed;
         return typeof verdict === "function" ? verdict() : verdict;
       },
@@ -70,6 +83,16 @@ function jobs(fakes: Fakes) {
     },
     metering: { images: (call: MeteredImageCall) => metered.push(call) },
     log: { info: () => {}, warn: () => {}, error: () => {} },
+    jobs: {
+      watch: (job: WatchedJob) => {
+        watched.push(job);
+        return {
+          end: () => unwatched.push(job.id),
+          pause: () => clock.push("pause"),
+          resume: () => clock.push("resume"),
+        };
+      },
+    },
   } as unknown as JobContext["sdk"];
   const running = new ImageJobs({ sdk, provider: () => fakes.provider });
   const run = async (inputs = 0, count = 1): Promise<ImageJobEnd> => {
@@ -82,7 +105,7 @@ function jobs(fakes: Fakes) {
         count,
       },
       { kind: "session", sessionId: "s1" } as unknown as PermissionCheck["attribution"],
-      { kind: "session", name: "dev" },
+      { kind: "session", name: "dev", session: SESSION },
       async (end) => {
         ended = end;
       },
@@ -92,8 +115,10 @@ function jobs(fakes: Fakes) {
     }
     return ended;
   };
-  return { running, run, checks, metered, caps };
+  return { running, run, checks, metered, caps, watched, unwatched, clock };
 }
+
+const SESSION = { identity: "id-dev", name: "dev", roles: [] } as unknown as Caller;
 
 describe("image jobs", () => {
   it("asks the grant check with the prompt as data and the configured timeout, then calls the provider", async () => {
@@ -243,5 +268,87 @@ describe("image jobs", () => {
     await fake.running.stop();
     expect(await ending).toMatchObject({ outcome: "failed" });
     expect(fake.running.size).toBe(0);
+  });
+
+  it("is watched for hangs by its session's runner until it ends, with Cancel", async () => {
+    const fake = jobs({ provider: fakeProvider(async () => ({ images: [] })) });
+    await fake.run();
+    expect(fake.watched).toEqual([
+      expect.objectContaining({
+        id: "img-1",
+        line: "🎨 Image job img-1",
+        session: SESSION,
+        cancel: expect.objectContaining({ text: "✖ Cancel" }),
+      }),
+    ]);
+    expect(fake.unwatched).toEqual(["img-1"]);
+  });
+
+  it("stops its stall clock while the grant prompt waits", async () => {
+    let answer: (verdict: PermissionVerdict) => void = () => {};
+    const fake = jobs({
+      verdict: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      provider: fakeProvider(async () => ({ images: [] })),
+    });
+    const ending = fake.run();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fake.clock).toEqual(["pause", "check"]);
+    answer(allowed);
+    await ending;
+    expect(fake.clock).toEqual(["pause", "check", "resume"]);
+    // A denial resumes it too (the job ends right after).
+    const denied = jobs({
+      verdict: { outcome: "denied", reason: "denied-once", text: "denied", for: "Ann" },
+    });
+    await denied.run();
+    expect(denied.clock).toEqual(["pause", "check", "resume"]);
+  });
+
+  it("ends on the owner's Cancel: the call is aborted, and the job failed", async () => {
+    let signal: AbortSignal | undefined;
+    let started: () => void = () => {};
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const provider = fakeProvider(
+      (_request, given) =>
+        new Promise((_resolve, reject) => {
+          signal = given;
+          started();
+          given.addEventListener("abort", () => reject(given.reason));
+        }),
+    );
+    const fake = jobs({ provider });
+    const ending = fake.run();
+    await running;
+    fake.watched[0]?.cancel?.run();
+    expect(await ending).toEqual({ outcome: "failed", reason: CANCELLED_REASON });
+    expect(signal?.aborted).toBe(true);
+    expect(fake.running.size).toBe(0);
+    expect(fake.unwatched).toEqual(["img-1"]);
+    expect(fake.running.cancel("img-1")).toBe(false);
+  });
+
+  it("goes no further when cancelled while the owner's prompt waits", async () => {
+    let answer: (verdict: PermissionVerdict) => void = () => {};
+    const calls: { kind: string; request: ImageRequest }[] = [];
+    const fake = jobs({
+      verdict: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      provider: fakeProvider(async () => ({ images: [] }), calls),
+    });
+    const ending = fake.run();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fake.running.cancel("img-1")).toBe(true);
+    expect(await ending).toMatchObject({ outcome: "failed", reason: CANCELLED_REASON });
+    answer(allowed);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(calls).toEqual([]);
+    expect(fake.caps).toEqual([]);
   });
 });

@@ -16,6 +16,7 @@ import { type Reply, SwitchboardError } from "../shared/client.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import {
   MAX_WRAP_COMMANDS,
+  type ModelJobEvent,
   type QueueAction,
   type QueuedMessageRef,
   type RequestBody,
@@ -165,6 +166,7 @@ export class SwitchboardLink implements TelegramOut {
   readonly #name: string;
   readonly #onMessage: (message: OwnerMessage) => void;
   readonly #onDraftStopped: ((draftId: number) => void) | undefined;
+  readonly #onModelJob: ((event: ModelJobEvent | undefined, bot?: string) => void) | undefined;
   readonly #onPress: ((event: ButtonPressEvent) => void) | undefined;
   readonly #onQueuedEdit: ((message: OwnerMessage) => void) | undefined;
   readonly #onQueueAction:
@@ -205,6 +207,11 @@ export class SwitchboardLink implements TelegramOut {
       onMessage: (message: OwnerMessage) => void;
       /** The owner pressed Stop under one of the runner's drafts. */
       onDraftStopped?: (draftId: number) => void;
+      /**
+       * A model job of the session runs or ended in the switchboard of `bot` (none: the own
+       * bot's); undefined as the link to it (re)opens: it tells again of what still runs.
+       */
+      onModelJob?: (event: ModelJobEvent | undefined, bot?: string) => void;
       /** The owner pressed a button under one of the runner's messages. */
       onPress?: (event: ButtonPressEvent) => void;
       /** A press on a waiting message's Send now or Cancel (#214); `bot`: another bot's chat. */
@@ -251,6 +258,7 @@ export class SwitchboardLink implements TelegramOut {
     this.#name = options.name;
     this.#onMessage = options.onMessage;
     this.#onDraftStopped = options.onDraftStopped;
+    this.#onModelJob = options.onModelJob;
     this.#onPress = options.onPress;
     this.#onQueueAction = options.onQueueAction;
     this.#onQueuedEdit = options.onQueuedEdit;
@@ -536,6 +544,8 @@ export class SwitchboardLink implements TelegramOut {
       this.#onMessage({ ...event, ...bot });
     } else if (event.type === "draft-stopped") {
       this.#onDraftStopped?.(event.draftId);
+    } else if (event.type === "model-job") {
+      this.#onModelJob?.(event, t.bot);
     } else if (event.type === "message-edit" && event.queued === true) {
       this.#onQueuedEdit?.({ type: "message", ...event.message, ...bot });
     } else if (event.type === "queue-action") {
@@ -577,6 +587,8 @@ export class SwitchboardLink implements TelegramOut {
         connection = opened;
         const closed = new Promise<void>((resolve) => opened.onClose(resolve));
         opened.onEvent((event) => this.#onEvent(t, opened, sessionId, event));
+        // What it said of the session's model jobs before is stale: it tells again once linked.
+        this.#onModelJob?.(undefined, t.bot);
         const reply = await opened.request({
           type: "runner",
           sessionId,
@@ -877,6 +889,24 @@ export class SwitchboardLink implements TelegramOut {
       );
       return false;
     }
+  }
+
+  /**
+   * Ends a model job of the session in the switchboard of `bot` (none: the own bot's), for the
+   * owner's Cancel: whether it still ran. Rejects when the link is down or the request failed.
+   */
+  async cancelJob(job: string, bot?: string): Promise<boolean> {
+    const t = this.#terminalOf(bot);
+    const hosted = t === undefined ? undefined : await this.#ready(t);
+    if (hosted === undefined) {
+      throw new Error(`not linked to ${bot ?? "the bot"}`);
+    }
+    const reply = await hosted.connection.request({
+      type: "model-job-cancel",
+      sessionId: hosted.sessionId,
+      job,
+    });
+    return reply.cancelled === true;
   }
 
   /** Edits one of the runner's messages (by the lead's id) on every terminal that has it. */

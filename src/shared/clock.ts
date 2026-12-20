@@ -26,3 +26,19 @@ export function clockText(at: number, now: number, timeZone?: string): string {
   }
   return `${day(at)} ${time}`;
 }
+
+/** A duration for people: 45 s, 3 m 20 s, 1 h 5 m. */
+export function formatSpan(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) {
+    return `${seconds} s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    const rest = seconds % 60;
+    return rest === 0 ? `${minutes} m` : `${minutes} m ${rest} s`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} m`;
+}

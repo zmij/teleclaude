@@ -98,19 +98,13 @@ import {
   planProblem,
   plansFor,
 } from "./custody.js";
-import {
-  type DeliveryBot,
-  SessionDelivery,
-  sessionFilePath,
-  writeSessionFile,
-} from "./delivery.js";
+import type { DeliveryBot } from "./delivery.js";
 import { DraftBudget } from "./draft-budget.js";
 import { RunnerExtensions } from "./extensions.js";
 import { gitTokensRoot } from "./git-tokens.js";
 import { githubApp } from "./github-app.js";
-import { claudeAdapter } from "./harness/claude.js";
-import { codexAdapter } from "./harness/codex.js";
-import type { McpServerLaunch } from "./harness/events.js";
+import { HARNESS_ADAPTERS } from "./harness/adapters.js";
+import { type RunnerAttachment, runnerAttachment } from "./harness/attachment.js";
 import { type LaunchPlan, launchSettings, modelOf } from "./launch.js";
 import {
   cleanLeftover,
@@ -1545,20 +1539,15 @@ interface RunningSession {
   done: Promise<void>;
 }
 
-/** The runner's own attachment of a session, for a harness with no plugin to do it. */
-interface RunnerDelivery {
-  events: SessionDelivery;
-  /** Where its MCP server finds the session's id. */
-  sessionFile: string;
-  mcpServers: Readonly<Record<string, McpServerLaunch>>;
-}
-
-function sessionDelivery(
+/**
+ * The runner's own attachment of a session, for a harness with no plugin to do it
+ * (`HarnessAdapter.attachedByRunner`): to the runner's bots, with teleclaude's MCP server.
+ */
+function attachByRunner(
   common: SessionCommon,
   spec: SessionSpec,
   talk: Conversation,
-): RunnerDelivery {
-  const { log, debug } = spec;
+): RunnerAttachment {
   // ctl and the runner are bundled together (dist/ctl.mjs, dist/teleclaude.mjs).
   const bundle = fileURLToPath(import.meta.url);
   const ctlScript = path.join(path.dirname(bundle), "ctl.mjs");
@@ -1572,38 +1561,24 @@ function sessionDelivery(
     connect: () => connectOrStartSwitchboard(target),
     ...(target.bot.remote !== undefined && { retryDelaysMs: REMOTE_RETRY_DELAYS_MS }),
   });
-  const bots = [
-    botOf(common.target.bot.name, common.target, spec.roles),
-    ...common.others.flatMap((other) => {
-      const terminal = common.terminals.find((each) => each.bot === other.bot);
-      return terminal === undefined ? [] : [botOf(other.bot, terminal.target, other.roles)];
-    }),
-  ];
-  const sessionFile = sessionFilePath(spec.cwd, spec.name);
-  const events = new SessionDelivery(
-    {
-      ctl: (sessionId, args, bot) =>
-        ctlRunner(ctlScript, { id: sessionId, project: spec.cwd, name: spec.name })(args, { bot }),
-      deliver: (text) => talk.deliver(text),
-      keepLatest: (sessionId, chat) => writeLatestChat(latestChatPath(sessionId), chat),
-      log,
-      debug,
-    },
-    bots,
-    spec.name,
-  );
-  return {
-    events,
-    sessionFile,
-    mcpServers: {
-      teleclaude: {
-        command: process.execPath,
-        args: [bundle, "mcp"],
-        env: { TELECLAUDE_SESSION_FILE: sessionFile, TELECLAUDE_NAME: spec.name },
-        trusted: true,
-      },
-    },
-  };
+  return runnerAttachment({
+    cwd: spec.cwd,
+    name: spec.name,
+    bundle,
+    bots: [
+      botOf(common.target.bot.name, common.target, spec.roles),
+      ...common.others.flatMap((other) => {
+        const terminal = common.terminals.find((each) => each.bot === other.bot);
+        return terminal === undefined ? [] : [botOf(other.bot, terminal.target, other.roles)];
+      }),
+    ],
+    ctl: (sessionId) => ctlRunner(ctlScript, { id: sessionId, project: spec.cwd, name: spec.name }),
+    deliver: (text) => talk.deliver(text),
+    keepLatest: (sessionId, chat) => writeLatestChat(latestChatPath(sessionId), chat),
+    env: { ...process.env, ...spec.env },
+    log: spec.log,
+    debug: spec.debug,
+  });
 }
 
 /**
@@ -1635,6 +1610,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       drafts: common.drafts,
       onMessage: (message) => void conversation?.onOwnerMessage(message),
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
+      onModelJob: (event, bot) => conversation?.onModelJob(event, bot),
       onQueueAction: (action, chatId, messageId, bot) =>
         conversation?.onQueueAction(action, chatId, messageId, bot),
       onQueuedEdit: (message) => conversation?.onQueuedEdit(message),
@@ -1671,7 +1647,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   // Stopped by the owner: kept stopped across the runner's restarts until started.
   const stopSwitch = new StopSwitch(spec.saved.stopped === true);
   // The harness of the session: Claude Code, or Codex's own app-server (`harness.name`).
-  const adapter = common.harness === "codex" ? codexAdapter : claudeAdapter;
+  const adapter = HARNESS_ADAPTERS[common.harness];
   // Its readings of the account's limits, in claude's environment (which its bridges read the
   // budget with): the budget, which ends a usage-limit pause early, and a fresh reading for the
   // provider an API refusal came from (refusals.ts). On a plan there is no budget to read:
@@ -1718,11 +1694,12 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       debug,
       persist: (value) => void state.update({ conversation: conversationField(value) }),
       ...(adapter.processes !== undefined && { processes: adapter.processes() }),
+      cancelJob: (job, bot) => link.cancelJob(job, bot),
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...(readBudget !== undefined && { readBudget }),
       ...(readLimits !== undefined && { readLimits }),
-      // A session in Codex's own harness never goes through the proxy.
-      ...(common.harness !== "codex" && {
+      // Only a harness whose provider is the launch's (claude) goes through the proxy.
+      ...(adapter.provider === undefined && {
         restartProxy: () => restartProxyService(proxyDeps()),
       }),
       ...(onPlans &&
@@ -1822,9 +1799,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     link.setSession(storedSession);
   }
 
-  // A harness with no plugin to attach the session and hand it the switchboard's events (Codex):
+  // A harness with no plugin to attach the session and hand it the switchboard's events:
   // the runner does, and gives it teleclaude's MCP server for its tools.
-  const delivery = common.harness === "codex" ? sessionDelivery(common, spec, talk) : undefined;
+  const delivery =
+    adapter.attachedByRunner === true ? attachByRunner(common, spec, talk) : undefined;
 
   // The session's output: the brief keeper first, then the conversation that renders it.
   const output = new SessionOutput(log)
@@ -1848,14 +1826,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       output: (event) => output.emit(event),
       session: (sessionId) => {
         link.setSession(sessionId);
-        if (delivery !== undefined) {
-          // Named to its MCP server before it is attached, so its tools act as it at once.
-          void writeSessionFile(delivery.sessionFile, sessionId)
-            .catch((error: unknown) => {
-              log(`naming the session to its MCP server failed: ${(error as Error).message}`);
-            })
-            .then(() => delivery.events.start(sessionId));
-        }
+        void delivery?.started(sessionId);
       },
       exited: () => {
         briefs.detached();
@@ -1866,7 +1837,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   };
   if (delivery !== undefined) {
     // Its registrations close with the session.
-    linkController.signal.addEventListener("abort", () => delivery.events.stop(), { once: true });
+    linkController.signal.addEventListener("abort", () => delivery.stop(), { once: true });
   }
   const running: RunningSession = {
     get provider() {
@@ -1907,7 +1878,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     try {
       await supervise(
         {
-          executable: common.harness === "codex" ? "codex" : common.claude,
+          executable: adapter.executable ?? common.claude,
           cwd: spec.cwd,
           ...(common.bot !== undefined && { bot: common.bot }),
           name: spec.name,

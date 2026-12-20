@@ -29,6 +29,17 @@ describe("the images section", () => {
     expect(parse({ provider: "codex", "max-keep": "forever" })).not.toHaveProperty("maxKeepMs");
   });
 
+  it("takes the default keep: a duration, or forever (the same as none)", () => {
+    expect(parse({ provider: "codex", "default-keep": "7d" })).toMatchObject({
+      defaultKeepMs: 7 * 24 * 60 * 60 * 1000,
+    });
+    expect(parse({ provider: "codex", "default-keep": "forever" })).not.toHaveProperty(
+      "defaultKeepMs",
+    );
+    expect(parse({ provider: "codex" })).not.toHaveProperty("defaultKeepMs");
+    expect(() => parse({ provider: "codex", "default-keep": "soon" })).toThrow(/default-keep/);
+  });
+
   it("takes max-count, a whole number from 1; without it, any count", () => {
     expect(parse({ provider: "codex", "max-count": 4 })).toMatchObject({ maxCount: 4 });
     expect(parse({ provider: "codex" })).not.toHaveProperty("maxCount");

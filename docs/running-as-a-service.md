@@ -401,6 +401,9 @@ attaches it to its bots as the plugin attaches a Claude Code session, hands it w
 teleclaude's MCP server for its tools; the tools still served only by the plugin (among them
 `send` and `reply`) come next. Stall checks find and stop a stalled command, as for claude, and
 a usage-limit refusal is checked against Codex's own reading of the account's limits.
+Its thread runs in Codex's `workspace-write` sandbox: it writes in its project without asking,
+and asks you for anything outside it. A `sandbox_mode` in `harness.args`
+(`-c sandbox_mode=read-only`) chooses another one instead.
 `harness.args` then go to
 `codex app-server`. The keys only claude takes (`add-dirs`, `claude`, `harness.plugins`,
 `harness.settings`, `harness.tools`, `model`, `custody`, `commands`) are refused with it, rather

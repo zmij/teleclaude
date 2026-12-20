@@ -52,7 +52,7 @@ import {
 } from "../shared/format.js";
 import { formatJobsReport } from "../shared/jobs.js";
 import { describeJoinSource } from "../shared/join-source.js";
-import type { OneShotLinkSpec } from "../shared/one-shot-links.js";
+import { DEFAULT_UPLOAD_MAX_BYTES, type OneShotLinkSpec } from "../shared/one-shot-links.js";
 import { botPaths } from "../shared/paths.js";
 import type {
   ButtonsOption,
@@ -5280,6 +5280,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         hand_off: delivered.handOff !== undefined,
       });
     },
+    // Model jobs watched for hangs (docs/design/model-tools.md#hangs): a session's by its runner,
+    // the rest nowhere yet.
+    watchSessionJob: (identity, job) => server.watchModelJob(identity, job),
+    // A request that carries a person's files is bound by the bot's upload limit.
+    uploadMaxBytes: () => drops?.maxUploadBytes ?? DEFAULT_UPLOAD_MAX_BYTES,
     // Model tools' metering (docs/design/model-tools.md#metering).
     meterImages: (call) => {
       store.imageUsage.add(call);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { attachClaude, feed } from "../../test/fixtures/claude-session.js";
 import { FakeCli, PLUGINS } from "../../test/fixtures/fake-plugin-cli.js";
 import type { BudgetFact } from "../shared/budget.js";
+import { formatSpan } from "../shared/clock.js";
 import type { RunnerProgress } from "../shared/config.js";
 import type { QueuedMessageRef } from "../shared/protocol.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
@@ -16,7 +17,6 @@ import {
   DRAFT_REFRESH_MS,
   draftTail,
   FIRST_RETRY_MS,
-  formatSpan,
   LIMIT_CHECK_MS,
   LIMIT_CONTINUE_PROMPT,
   LIMIT_RESUME_SLACK_MS,
@@ -2829,6 +2829,7 @@ describe("Conversation stall checks", () => {
     const finds: string[] = [];
     let found: "found" | "none" | "ambiguous" = "found";
     let killed: KillOutcome = { kind: "killed", processes: 2, forced: false };
+    const cancels: string[] = [];
     const conversation = new Conversation(
       {
         out,
@@ -2836,6 +2837,10 @@ describe("Conversation stall checks", () => {
         setTimer: clock.setTimer,
         log: () => {},
         debug: () => {},
+        cancelJob: async (job, bot) => {
+          cancels.push(`${bot ?? "own"} ${job}`);
+          return true;
+        },
         processes: {
           find: async (pid, command) => {
             finds.push(`${pid} ${command}`);
@@ -2866,6 +2871,7 @@ describe("Conversation stall checks", () => {
       stdin,
       kills,
       finds,
+      cancels,
       conversation,
       tick,
       setFound: (value: typeof found) => {
@@ -2908,6 +2914,122 @@ describe("Conversation stall checks", () => {
     });
     // Told once.
     expect(notices(out)).toHaveLength(1);
+  });
+
+  it("watches a session's model job as a tool call, between turns too, until it ends", async () => {
+    const { out, conversation, tick } = stalled();
+    conversation.onModelJob({
+      type: "model-job",
+      job: "images:img-1",
+      state: "running",
+      line: "🎨 Image job img-1",
+      runningMs: 0,
+      cancellable: true,
+    });
+    await tick(SETTINGS.tool - STALL_CHECK_MS);
+    expect(notices(out)).toEqual([]);
+    await tick(2 * STALL_CHECK_MS);
+    const [notice] = notices(out);
+    expect(notice?.text).toBe("⏳ 🎨 Image job img-1 has been running for 10 m.");
+    expect(notice?.silent).toBe(true);
+    expect(notice?.buttons).toEqual([
+      [
+        { text: "✖ Cancel", label: "stall:1:cancel" },
+        { text: "⏳ Keep waiting", label: "stall:1:wait" },
+      ],
+    ]);
+    // Reported, never ended by the runner: told once.
+    await tick(SETTINGS.tool * 3);
+    expect(notices(out)).toHaveLength(1);
+    conversation.onModelJob({ type: "model-job", job: "images:img-1", state: "ended" });
+    await tick(STALL_CHECK_MS);
+    expect(out.edits.find((e) => e.id === notice?.id)).toMatchObject({
+      text: expect.stringMatching(/^✓ 🎨 Image job img-1 finished after 4\d m/),
+      removeButtons: true,
+    });
+  });
+
+  it("doesn't age a model job while it waits on the owner's grant prompt", async () => {
+    const { out, conversation, tick } = stalled();
+    const told = (runningMs: number, waiting: boolean) =>
+      conversation.onModelJob({
+        type: "model-job",
+        job: "images:img-3",
+        state: "running",
+        line: "🎨 Image job img-3",
+        runningMs,
+        cancellable: true,
+        ...(waiting && { waiting: true }),
+      });
+    told(0, false);
+    await tick(STALL_CHECK_MS);
+    // The prompt is put to the owner: the switchboard says it waits, at its age then.
+    told(STALL_CHECK_MS, true);
+    await tick(SETTINGS.tool * 3);
+    expect(notices(out)).toEqual([]);
+    // Answered: it ages again from there.
+    told(STALL_CHECK_MS, false);
+    await tick(SETTINGS.tool - 2 * STALL_CHECK_MS);
+    expect(notices(out)).toEqual([]);
+    await tick(2 * STALL_CHECK_MS);
+    expect(notices(out).map((notice) => notice.text)).toEqual([
+      expect.stringMatching(/^⏳ 🎨 Image job img-3 has been running for 10 m/),
+    ]);
+  });
+
+  it("counts a job's age from its tool's return when told of it after a relink", async () => {
+    const { out, conversation, tick } = stalled();
+    conversation.onModelJob(undefined, "other_bot");
+    conversation.onModelJob(
+      {
+        type: "model-job",
+        job: "images:img-2",
+        state: "running",
+        line: "🎨 Image job img-2",
+        runningMs: SETTINGS.tool - STALL_CHECK_MS,
+        cancellable: false,
+      },
+      "other_bot",
+    );
+    await tick(2 * STALL_CHECK_MS);
+    const [notice] = notices(out);
+    expect(notice?.text).toMatch(/^⏳ 🎨 Image job img-2 has been running for 10 m/);
+    expect(notice?.buttons).toEqual([[{ text: "⏳ Keep waiting", label: "stall:1:wait" }]]);
+    // The link opens again: what it said is stale, and the job is told of again if it runs.
+    conversation.onModelJob(undefined, "other_bot");
+    await tick(STALL_CHECK_MS);
+    expect(out.edits.find((e) => e.id === notice?.id)?.text).toMatch(/^✓ /);
+  });
+
+  it("cancels a stalled model job on the owner's press, through its bot's switchboard", async () => {
+    const { out, cancels, conversation, tick } = stalled();
+    conversation.onModelJob(
+      {
+        type: "model-job",
+        job: "images:img-1",
+        state: "running",
+        line: "🎨 Image job img-1",
+        runningMs: 0,
+        cancellable: true,
+      },
+      "other_bot",
+    );
+    await tick(SETTINGS.tool + STALL_CHECK_MS);
+    const notice = notices(out)[0];
+    conversation.onButtonPress(press(notice?.id ?? 0, "stall:1:cancel"));
+    await tick(1);
+    expect(cancels).toEqual(["other_bot images:img-1"]);
+    expect(out.edits.filter((e) => e.id === notice?.id).map((e) => e.text)).toEqual([
+      "✖ Cancelling 🎨 Image job img-1…",
+      expect.stringMatching(/^✖ Cancelled 🎨 Image job img-1 after 10 m/),
+    ]);
+    // Its end comes after: the notice stays as it is.
+    conversation.onModelJob(
+      { type: "model-job", job: "images:img-1", state: "ended" },
+      "other_bot",
+    );
+    await tick(STALL_CHECK_MS);
+    expect(out.edits.filter((e) => e.id === notice?.id)).toHaveLength(2);
   });
 
   it("kills the stalled command on the owner's press", async () => {

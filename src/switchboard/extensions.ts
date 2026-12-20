@@ -31,6 +31,7 @@ import {
   type FormHandle,
   type HelperAnswer,
   type HelperAsk,
+  type JobWatch,
   type ObservedEvent,
   type PermissionCheck,
   type PermissionVerdict,
@@ -63,6 +64,7 @@ import {
   type RunnerPeer,
 } from "../shared/extension-channel.js";
 import { cleanFailure, type ImageResultEvent, madeImages } from "../shared/model-results.js";
+import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { SourceItemEvent } from "../shared/watch.js";
 import { type CapCheck, checkCaps } from "./caps.js";
@@ -340,6 +342,17 @@ export interface ExtensionHostDeps {
     event: ImageResultEvent,
     images: readonly { bytes: Uint8Array; name: string }[],
   ) => Promise<void>;
+  /**
+   * Watches a session's model job through that session's runner (`sdk.jobs.watch`): its runner,
+   * when it has one, is told the job runs until `end`, and may cancel it (`cancel`). None:
+   * sessions' jobs are not watched.
+   */
+  watchSessionJob?: (
+    identity: string,
+    job: { key: string; line: string; cancel?: () => void },
+  ) => JobWatch;
+  /** The bot's upload limit (`sdk.apps.uploadMaxBytes`; default: the one-shot links' default). */
+  uploadMaxBytes?: () => number;
   /** Counts an image call in the bot's roll-up (`sdk.metering.images`; none: not counted). */
   meterImages?: (call: ImageCall) => void;
   /** Hands a task to the triage helper and waits for its answer (none: always refused). */
@@ -766,6 +779,7 @@ export class ExtensionHost {
         canOpen: async (appId, userId) => (await deps.apps?.()?.canOpen(appId, userId)) ?? false,
         directLink: (appId, param) => deps.apps?.()?.directLink(appId, param),
         list: () => deps.apps?.()?.list?.() ?? [],
+        uploadMaxBytes: () => deps.uploadMaxBytes?.() ?? DEFAULT_UPLOAD_MAX_BYTES,
         methods: {
           register: (method, handler) => {
             if (!APP_METHOD_NAME.test(method)) {
@@ -829,6 +843,39 @@ export class ExtensionHost {
             },
             madeImages(result.outcome) ? (result.images ?? []) : [],
           );
+        },
+      },
+      jobs: {
+        watch: (job) => {
+          if (job.session !== undefined) {
+            const watch = deps.watchSessionJob?.(job.session.identity, {
+              key: `${name}:${job.id}`,
+              line: job.line,
+              ...(job.cancel !== undefined && { cancel: job.cancel.run }),
+            });
+            let ended = false;
+            return {
+              end: () => {
+                if (!ended) {
+                  ended = true;
+                  watch?.end();
+                }
+              },
+              pause: () => {
+                if (!ended) {
+                  watch?.pause();
+                }
+              },
+              resume: () => {
+                if (!ended) {
+                  watch?.resume();
+                }
+              },
+            };
+          }
+          // No runner to watch it (an app's job): nothing watches it yet; model calls are
+          // moving into the runners' harness hosts (docs/design/model-tools.md#hangs).
+          return { end: () => {}, pause: () => {}, resume: () => {} };
         },
       },
       metering: {
