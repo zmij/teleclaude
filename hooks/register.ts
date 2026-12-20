@@ -7702,37 +7702,6 @@ const METER_LOST: ReadonlySet<string> = new Set([
   "bad-request",
 ]);
 
-/** How a send result reads: the message ids, ephemeral ids, or why it went publicly. */
-function sentLabel(sent: CtlResult["sent"]): string {
-  if (sent === undefined) {
-    return "";
-  }
-  if (sent.collected !== undefined) {
-    return (
-      ": kept for the combined reply (the role collects its holders' answers into one post, " +
-      `edited as they come; nothing was posted on its own). ${sent.collected}`
-    );
-  }
-  const notes = [
-    sent.formatFallback !== undefined && `not formatted: ${sent.formatFallback}`,
-    sent.pinned === true && "pinned",
-    sent.pinFailed !== undefined && `not pinned: ${sent.pinFailed}`,
-    sent.repliedTo !== undefined && `a reply to message #${sent.repliedTo}`,
-    sent.replyFallback !== undefined && `reply: ${sent.replyFallback}`,
-  ]
-    .filter(Boolean)
-    .map((note) => `; ${note}`)
-    .join("");
-  if (sent.ephemeralIds !== undefined && sent.ephemeralIds.length > 0) {
-    return ` ephemerally (only its recipient sees it; ephemeral ${sent.ephemeralIds.map((id) => `#e${id}`).join(", ")})${notes}`;
-  }
-  const ids =
-    sent.messageIds.length > 0
-      ? ` (message ${sent.messageIds.map((id) => `#${id}`).join(", ")})`
-      : "";
-  return `${ids}${sent.fallback !== undefined ? `; not ephemeral: ${sent.fallback}` : ""}${notes}`;
-}
-
 /**
  * The ctl options for a tool's reply_to (a message id, true for the latest
  * delivered message, false for none) and quote; `explicit` when it names a
