@@ -729,7 +729,6 @@ interface ButtonPress {
   at: number;
 }
 
-/** The JSON Schema of the buttons option on send and send_media. */
 /** The reply_to option of the tools that post to Telegram (docs/messages.md#replies). */
 const REPLY_TO_SCHEMA = {
   oneOf: [{ type: "integer" }, { type: "boolean" }],
@@ -742,83 +741,6 @@ const REPLY_TO_SCHEMA = {
     "one even when the default would not; false, to none (a new topic, a status post). A " +
     "message that is gone is no error: it goes without the reply link, and the result says so.",
 };
-
-const BUTTONS_SCHEMA = {
-  type: "array",
-  description:
-    "Buttons under the message: rows (top to bottom) of buttons (left to right), at most 8 per " +
-    'row and 100 in all. A button is {"text":"Yes","label":"yes"} (pressing it tells you the ' +
-    "label; label defaults to the text; toast: a short notice shown to the presser), " +
-    '{"text":"Open PR","url":"https://…"} (a link), {"text":"Copy","copy":"text to copy"}, or ' +
-    '{"text":"Open board","app":"board"} (opens that Mini App: inside Telegram in a private ' +
-    "chat; in a group a press sends the presser their own entry link). " +
-    'Only presses by people with access reach you; who:"owner" (on the message or one button) ' +
-    "lets only the owner's presses through. Use them for quick choices from the person " +
-    "you are talking to; use a poll to collect several people's votes.",
-  items: {
-    type: "array",
-    items: {
-      type: "object",
-      properties: {
-        text: { type: "string" },
-        label: { type: "string" },
-        toast: { type: "string" },
-        reply: { type: "string" },
-        who: { type: "string", enum: ["owner", "access"] },
-        url: { type: "string" },
-        copy: { type: "string" },
-        app: { type: "string" },
-      },
-      required: ["text"],
-    },
-  },
-} as const;
-
-/** The format option of send, send_media and edit. */
-const FORMAT_SCHEMA = {
-  type: "string",
-  enum: ["plain", "markdown", "html"],
-  description:
-    "How the text is written (default plain). markdown: **bold**, *italic*, ~~strike~~, " +
-    "||spoiler||, `code`, ```fenced code```, [link](https://…), > quoted lines. html: Telegram's " +
-    "tags (b, i, u, s, tg-spoiler, a href, code, pre, blockquote). If the formatting is not " +
-    "valid, the text goes out plain and the result says so.",
-} as const;
-
-/** The link preview option of send and edit. */
-const LINK_PREVIEW_SCHEMA = {
-  description:
-    'Link preview for the first link: false hides it; {"url":"https://…","above":true,"large":true} ' +
-    "picks another link, shows it above the text, or makes it large. Default: Telegram's preview.",
-  oneOf: [
-    { type: "boolean" },
-    {
-      type: "object",
-      properties: {
-        url: { type: "string" },
-        above: { type: "boolean" },
-        large: { type: "boolean" },
-      },
-    },
-  ],
-} as const;
-
-/** The who option that goes with buttons. */
-const WHO_SCHEMA = {
-  type: "string",
-  enum: ["owner", "access"],
-  description:
-    "Whose presses count (default access: anyone with access). owner: only the bot's owner; " +
-    "anyone else is told so, and their press does not reach you (button_presses still lists it). " +
-    "A button's own who overrides it.",
-} as const;
-
-/** The once option that goes with buttons. */
-const ONCE_SCHEMA = {
-  type: "boolean",
-  description:
-    "Remove the buttons after the first press by someone with access (default: they stay).",
-} as const;
 
 interface PollState {
   id: string;
@@ -1477,10 +1399,8 @@ const COMMAND_REFRESH_DELAY_MS = 3000;
 // registered again on the first turn (module state: a reload starts it over).
 let startupHome: string | undefined;
 let commandRefreshed = false;
-const EDIT_TOOL = "edit";
 const EDIT_TOOL_NAME = "mcp__teleclaude__edit";
 const UNSEND_TOOL_NAME = "mcp__teleclaude__unsend";
-const FORWARD_TOOL = "forward";
 const FORWARD_TOOL_NAME = "mcp__teleclaude__forward";
 const TOOL_NAME = "mcp__teleclaude__send";
 const INFO_TOOL_NAME = "mcp__teleclaude__info";
@@ -1770,7 +1690,6 @@ const HISTORY_TOOL_NAME = "mcp__teleclaude__history";
 const HISTORY_COUNT_TOOL_NAME = "mcp__teleclaude__history_count";
 const TRANSCRIBE_TOOL_NAME = "mcp__teleclaude__transcribe";
 const DOWNLOAD_TOOL_NAME = "mcp__teleclaude__download";
-const SEND_MEDIA_TOOL = "send_media";
 const SEND_MEDIA_TOOL_NAME = "mcp__teleclaude__send_media";
 const KEEP_TOOL_NAME = "mcp__teleclaude__keep";
 const PINS_TOOL_NAME = "mcp__teleclaude__pins";
@@ -2165,71 +2084,6 @@ export const register: Register = (on, options) => {
 
     try {
       await $.tool.register({
-        name: EDIT_TOOL,
-        description:
-          "Change one of the bot's own Telegram messages (never anyone else's): its text or " +
-          "caption, its buttons, its formatting. Prefer editing one progress message over sending " +
-          "many. Give message_id, or ephemeral_id for an ephemeral message; chat_id defaults to " +
-          "the latest chat. The earlier text is kept in history.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            message_id: { type: "integer", description: "The bot's message to change." },
-            ephemeral_id: {
-              type: "integer",
-              description: "An ephemeral message of the bot's, by its ephemeral id.",
-            },
-            text: { type: "string", description: "The new text (for a text message)." },
-            caption: { type: "string", description: "The new caption (for a file or picture)." },
-            buttons: { ...BUTTONS_SCHEMA, description: "New buttons, replacing the old ones." },
-            who: WHO_SCHEMA,
-            remove_buttons: { type: "boolean", description: "Take the buttons off." },
-            format: FORMAT_SCHEMA,
-            link_preview: LINK_PREVIEW_SCHEMA,
-            bot: { type: "string", description: "The bot; defaults to the latest one." },
-            chat_id: { type: "integer", description: "Its chat; defaults to the latest one." },
-          },
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
-        name: FORWARD_TOOL,
-        description:
-          "Forward Telegram messages to another chat or forum topic through a teleclaude bot, or " +
-          "copy them (copy: true) so they arrive without the 'Forwarded from' header. The source " +
-          "must be a chat the bot may read (as history), the target one it may send to (as send). " +
-          "Without from_chat_id it forwards from the latest chat; without chat_id, to it as well " +
-          "(give thread_id for another topic of the same group).",
-        inputSchema: {
-          type: "object",
-          properties: {
-            message_ids: {
-              type: "array",
-              items: { type: "integer" },
-              description: "1 to 100 message ids of the source chat.",
-            },
-            from_chat_id: {
-              type: "integer",
-              description: "Chat the messages are in; defaults to the latest one.",
-            },
-            chat_id: {
-              type: "integer",
-              description: "Chat to send to; defaults to the latest one.",
-            },
-            thread_id: { type: "integer", description: "Forum topic in the target chat." },
-            copy: {
-              type: "boolean",
-              description: "Send copies without the 'Forwarded from' header (default: forward).",
-            },
-            protect: { type: "boolean", description: "Forbid forwarding and saving them." },
-            silent: { type: "boolean", description: "Send without a notification sound." },
-            bot: { type: "string", description: "The bot; defaults to the latest one." },
-          },
-          required: ["message_ids"],
-        },
-        isDeferred: true,
-      });
-      await $.tool.register({
         name: "delegate",
         description:
           "Let cheaper helpers handle a teleclaude bot's routine Telegram messages while you work, " +
@@ -2355,83 +2209,6 @@ export const register: Register = (on, options) => {
             },
           },
           required: ["question", "options"],
-        },
-        isDeferred: false,
-      });
-      await $.tool.register({
-        name: SEND_MEDIA_TOOL,
-        description:
-          "Send files to Telegram: one file, or an album of 2-10 (photos and videos mixed, or only " +
-          "documents, or only audio). The kind is guessed from the extension (images as photos, " +
-          "mp4 as video, gif as GIF, mp3/m4a as audio, ogg as a voice message, anything else as a " +
-          "document) unless given; kind sticker sends a 512 px .webp or .png as a sticker (no caption; " +
-          "make one with sticker_create). Files are read when sent, up to 50 MB each; once this returns, " +
-          "Telegram has them and you may delete your copies. Without chat_id it answers the chat " +
-          "of the latest Telegram message.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            paths: {
-              type: "array",
-              items: { type: "string" },
-              description: "Absolute paths of the files, in order (1-10).",
-            },
-            kinds: {
-              type: "array",
-              items: {
-                type: "string",
-                enum: ["photo", "document", "video", "audio", "voice", "animation", "sticker"],
-              },
-              description: "Optional kind per path, in the same order.",
-            },
-            caption: { type: "string", description: "Caption (on the first file of an album)." },
-            chat_id: {
-              type: "integer",
-              description: "Chat to send to; defaults to the latest one.",
-            },
-            thread_id: { type: "integer", description: "Thread or forum topic in that chat." },
-            fan_out: {
-              type: "string",
-              description:
-                "Answers the owner's @all (or a role's work every holder got) with files: the " +
-                "fan_out attribute of the message. Without chat_id they go to the chat and topic " +
-                "it came from, as a reply to it. When the role collects its answers, they count " +
-                "as your answer: listed under your entry in the combined reply (the caption is " +
-                "your answer's text) and sent as a reply to it.",
-            },
-            silent: { type: "boolean", description: "Send without a notification sound." },
-            spoiler: { type: "boolean", description: "Blur photos, videos and GIFs until tapped." },
-            notify_reactions: {
-              type: "boolean",
-              description: "Tell you when people react to the sent files; default no.",
-            },
-            to_user_id: {
-              type: "integer",
-              description:
-                "In a group: send one file ephemerally, so only this user (and the bot) sees it " +
-                "(Telegram has no ephemeral albums).",
-            },
-            public: {
-              type: "boolean",
-              description: "Answer an ephemeral message in the open chat instead of ephemerally.",
-            },
-            reply_to: REPLY_TO_SCHEMA,
-            bot: {
-              type: "string",
-              description: "Bot to send through; defaults to the latest one.",
-            },
-            buttons: {
-              ...BUTTONS_SCHEMA,
-              description: `${BUTTONS_SCHEMA.description} One file only: albums take no buttons.`,
-            },
-            format: {
-              ...FORMAT_SCHEMA,
-              description: `The caption's format. ${FORMAT_SCHEMA.description}`,
-            },
-            once: ONCE_SCHEMA,
-            who: WHO_SCHEMA,
-          },
-          required: ["paths"],
         },
         isDeferred: false,
       });
@@ -4478,108 +4255,6 @@ export const register: Register = (on, options) => {
     return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: doctor failed" }));
 
-  on("tool.run", { tool: EDIT_TOOL_NAME }, async ($, e) => {
-    if (botOfAgent(e.agentId) !== undefined) {
-      return { deny: "the Telegram agent cannot change the bot's messages" };
-    }
-    const input = e as unknown as {
-      message_id?: unknown;
-      ephemeral_id?: unknown;
-      text?: unknown;
-      caption?: unknown;
-      buttons?: unknown;
-      who?: unknown;
-      remove_buttons?: unknown;
-      format?: unknown;
-      link_preview?: unknown;
-      bot?: unknown;
-      chat_id?: unknown;
-    };
-    const target = ownMessageTarget(input.bot, input.chat_id);
-    const body = {
-      ...(typeof input.message_id === "number" && { messageId: input.message_id }),
-      ...(typeof input.ephemeral_id === "number" && { ephemeralId: input.ephemeral_id }),
-      ...(typeof input.text === "string" && { text: input.text }),
-      ...(typeof input.caption === "string" && { caption: input.caption }),
-      ...(input.buttons !== undefined && { buttons: input.buttons }),
-      ...(input.buttons !== undefined && typeof input.who === "string" && { who: input.who }),
-      ...(input.remove_buttons === true && { removeButtons: true }),
-      ...(typeof input.format === "string" && { format: input.format }),
-      ...(input.link_preview !== undefined && { linkPreview: input.link_preview }),
-    };
-    const bot = target.bot ?? (await defaultBot($));
-    const result = await meteredCtl(
-      $,
-      meterPool(e.agentId),
-      ["edit", ...target.args],
-      bot,
-      JSON.stringify(body),
-    );
-    return result.ok && result.own !== undefined
-      ? {
-          result:
-            `teleclaude: ${result.own.summary}.` +
-            (result.own.formatFallback !== undefined
-              ? ` Not formatted: ${result.own.formatFallback}.`
-              : ""),
-        }
-      : { deny: failure(result) };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: editing failed" }));
-
-  on("tool.run", { tool: FORWARD_TOOL_NAME }, async ($, e) => {
-    if (botOfAgent(e.agentId) !== undefined) {
-      return { deny: "the Telegram agent cannot forward messages" };
-    }
-    const input = e as unknown as {
-      message_ids?: unknown;
-      from_chat_id?: unknown;
-      chat_id?: unknown;
-      thread_id?: unknown;
-      copy?: unknown;
-      protect?: unknown;
-      silent?: unknown;
-      bot?: unknown;
-    };
-    const ids = Array.isArray(input.message_ids)
-      ? input.message_ids.filter((id) => Number.isSafeInteger(id))
-      : [];
-    if (ids.length === 0) {
-      return { deny: "message_ids must list the messages to forward" };
-    }
-    // The target defaults to the latest chat, like send; so does the source.
-    const target = ownMessageTarget(input.bot, input.chat_id);
-    const args = ["forward", ...target.args, `--ids=${ids.join(",")}`];
-    const from =
-      typeof input.from_chat_id === "number"
-        ? input.from_chat_id
-        : lastChat !== undefined && (target.bot === undefined || target.bot === lastChat.bot)
-          ? lastChat.chatId
-          : undefined;
-    if (from !== undefined) {
-      args.push(`--from-chat=${from}`);
-    }
-    if (typeof input.thread_id === "number") {
-      args.push(`--thread=${input.thread_id}`);
-    }
-    for (const flag of ["copy", "protect", "silent"] as const) {
-      if (input[flag] === true) {
-        args.push(`--${flag}`);
-      }
-    }
-    const bot = target.bot ?? (await defaultBot($));
-    const result = await meteredCtl($, meterPool(e.agentId), args, bot);
-    if (!result.ok) {
-      return { deny: failure(result) };
-    }
-    const sent = result.sent?.messageIds ?? [];
-    const verb = input.copy === true ? "Copied" : "Forwarded";
-    return {
-      result:
-        `${verb} ${ids.length} message${ids.length === 1 ? "" : "s"} via ${bot ?? "the bot"}` +
-        (sent.length > 0 ? ` (sent as ${sent.map((id) => `#${id}`).join(", ")}).` : "."),
-    };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: forwarding failed" }));
-
   on("tool.run", { tool: DELEGATE_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as {
       mode?: unknown;
@@ -4664,97 +4339,6 @@ export const register: Register = (on, options) => {
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: sending the poll failed" },
   );
-
-  on("tool.run", { tool: SEND_MEDIA_TOOL_NAME }, async ($, e) => {
-    if (botOfAgent(e.agentId) !== undefined) {
-      return { deny: "the Telegram agent cannot send files" };
-    }
-    const input = e as unknown as Record<string, unknown>;
-    const paths = Array.isArray(input.paths)
-      ? input.paths.filter((value): value is string => typeof value === "string")
-      : [];
-    if (paths.length === 0) {
-      return { deny: "paths must list 1 to 10 absolute file paths" };
-    }
-    const kinds: unknown[] = Array.isArray(input.kinds) ? input.kinds : [];
-    const fanOut =
-      typeof input.fan_out === "string" && input.fan_out !== "" ? input.fan_out : undefined;
-    if (fanOut !== undefined && !/^fo-[0-9a-f]{12}$/.test(fanOut)) {
-      return { deny: "fan_out must be the fan_out attribute of the @all message (fo-...)" };
-    }
-    const body = {
-      files: paths.map((path, index) => ({
-        path,
-        ...(typeof kinds[index] === "string" && { kind: kinds[index] }),
-      })),
-      ...(typeof input.caption === "string" && input.caption !== "" && { caption: input.caption }),
-      ...(input.silent === true && { silent: true }),
-      ...(input.spoiler === true && { spoiler: true }),
-      ...(input.notify_reactions === true && { notifyReactions: true }),
-      ...(input.buttons !== undefined && { buttons: input.buttons }),
-      ...(input.buttons !== undefined && input.once === true && { once: true }),
-      ...(input.buttons !== undefined && typeof input.who === "string" && { who: input.who }),
-      ...(typeof input.format === "string" && input.format !== "plain" && { format: input.format }),
-      ...(fanOut !== undefined && { fanOut }),
-    };
-    const reply = replyArgs(input.reply_to, undefined);
-    if ("deny" in reply) {
-      return reply;
-    }
-    if (fanOut !== undefined && reply.explicit) {
-      return { deny: "reply_to does not go with fan_out: an answer to the @all replies to it" };
-    }
-    const args = ["send-media", ...reply.args];
-    let bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
-    let toLatest = false;
-    if (typeof input.chat_id === "number") {
-      args.push(`--chat=${input.chat_id}`);
-      if (typeof input.thread_id === "number") {
-        args.push(`--thread=${input.thread_id}`);
-      }
-      toLatest = isLatestChat(bot, input.chat_id, input.thread_id);
-    } else if (lastChat !== undefined && (bot === undefined || bot === lastChat.bot)) {
-      bot = lastChat.bot;
-      toLatest = true;
-    }
-    // An answer to a fan-out goes where the @all came from, unless a chat is named.
-    if (
-      typeof input.chat_id !== "number" &&
-      fanOut === undefined &&
-      toLatest &&
-      lastChat !== undefined
-    ) {
-      args.push(`--chat=${lastChat.chatId}`);
-      if (lastChat.threadId !== undefined) {
-        args.push(`--thread=${lastChat.threadId}`);
-      }
-    }
-    // Ephemeral answers carry one file (Telegram has no ephemeral albums).
-    args.push(
-      ...ephemeralArgs(
-        input.to_user_id,
-        input.public === true || paths.length > 1 || reply.explicit,
-        toLatest,
-      ),
-    );
-    bot ??= lastChat?.bot ?? (await defaultBot($));
-    const result = await meteredCtl($, meterPool(e.agentId), args, bot, JSON.stringify(body));
-    const count = paths.length;
-    const what = count === 1 ? "the file" : `${count} files`;
-    if (result.ok && result.sent?.collected !== undefined) {
-      return {
-        result:
-          `Sent ${what} via ${result.bot} as a reply to the combined reply, which lists them ` +
-          `under your entry (the role collects its holders' answers): ${result.sent.collected} ` +
-          "Telegram has them, so your copies can be deleted.",
-      };
-    }
-    return result.ok
-      ? {
-          result: `Sent ${what} to Telegram via ${result.bot}${sentLabel(result.sent)}; Telegram has them, so your copies can be deleted.`,
-        }
-      : { deny: failure(result) };
-  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending media failed" }));
 
   // The MCP server's tools (src/mcp/tools.ts): each call goes to the server (one process each).
   for (const name of SERVER_TOOLS) {
@@ -9369,37 +8953,6 @@ const METER_LOST: ReadonlySet<string> = new Set([
   "bad-request",
 ]);
 
-/**
- * Whether an explicit chat (and thread) is where the latest Telegram message
- * came from, through the same bot: an answer to it, like a send without chat_id.
- */
-function isLatestChat(bot: string | undefined, chatId: number, threadId: unknown): boolean {
-  if (lastChat === undefined || chatId !== lastChat.chatId) {
-    return false;
-  }
-  if (bot !== undefined && bot !== lastChat.bot) {
-    return false;
-  }
-  const thread = typeof threadId === "number" ? threadId : undefined;
-  return thread === lastChat.threadId;
-}
-
-/**
- * Arguments that make a send ephemeral: to `toUserId` when given, else, for
- * an answer to the latest message (`toLatest`) when that was ephemeral, back
- * to its sender as a reply to it; `asPublic` turns that default off.
- */
-function ephemeralArgs(toUserId: unknown, asPublic: boolean, toLatest: boolean): string[] {
-  if (typeof toUserId === "number" && Number.isSafeInteger(toUserId)) {
-    return [`--to-user=${toUserId}`];
-  }
-  const latest = lastChat?.ephemeral;
-  if (asPublic || !toLatest || latest === undefined) {
-    return [];
-  }
-  return [`--to-user=${latest.userId}`, `--reply-to-ephemeral=${latest.id}`];
-}
-
 /** How a send result reads: the message ids, ephemeral ids, or why it went publicly. */
 function sentLabel(sent: CtlResult["sent"]): string {
   if (sent === undefined) {
@@ -9429,21 +8982,6 @@ function sentLabel(sent: CtlResult["sent"]): string {
       ? ` (message ${sent.messageIds.map((id) => `#${id}`).join(", ")})`
       : "";
   return `${ids}${sent.fallback !== undefined ? `; not ephemeral: ${sent.fallback}` : ""}${notes}`;
-}
-
-/** The bot and chat an edit or delete of the bot's own messages is for: given, else the latest. */
-function ownMessageTarget(bot: unknown, chatId: unknown): { bot?: string; args: string[] } {
-  const named = typeof bot === "string" && bot !== "" ? bot : undefined;
-  if (typeof chatId === "number") {
-    return {
-      ...((named ?? lastChat?.bot) !== undefined && { bot: named ?? lastChat?.bot }),
-      args: [`--chat=${chatId}`],
-    };
-  }
-  if (lastChat !== undefined && (named === undefined || named === lastChat.bot)) {
-    return { bot: lastChat.bot, args: [`--chat=${lastChat.chatId}`] };
-  }
-  return { ...(named !== undefined && { bot: named }), args: [] };
 }
 
 /**
@@ -11058,6 +10596,9 @@ function isOurAgentType(type: string): boolean {
  */
 const SERVER_TOOLS = [
   "send",
+  "send_media",
+  "edit",
+  "forward",
   "contacts",
   "topics",
   "info",
@@ -11092,6 +10633,9 @@ type ServerTool = (typeof SERVER_TOOLS)[number];
 /** Whether each is deferred, as it was (undefined: not said, as `jobs` never said). */
 const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   send: false,
+  send_media: false,
+  edit: true,
+  forward: true,
   contacts: false,
   topics: false,
   info: false,
@@ -11137,6 +10681,9 @@ const SERVER_TOOLS_AGENTS: Record<
   | "none"
 > = {
   send: "none",
+  send_media: { deny: "the Telegram agent cannot send files", who: "delegate" },
+  edit: { deny: "the Telegram agent cannot change the bot's messages", who: "delegate" },
+  forward: { deny: "the Telegram agent cannot forward messages", who: "delegate" },
   contacts: { own: { widget: false, chat: false, thread: false } },
   topics: { own: { widget: true, chat: true, thread: false } },
   info: "none",
@@ -11171,7 +10718,12 @@ const SERVER_TOOLS_AGENTS: Record<
   request_user: { own: { widget: true, chat: true, thread: true } },
 };
 /** The server tools that make a message: their calls carry the caller's meter (meteredCtl). */
-const SERVER_TOOLS_METERED: ReadonlySet<ServerTool> = new Set(["send"]);
+const SERVER_TOOLS_METERED: ReadonlySet<ServerTool> = new Set([
+  "send",
+  "send_media",
+  "edit",
+  "forward",
+]);
 /** The properties of each server tool's input: what a call passes on. */
 const serverToolProperties = new Map<string, readonly string[]>();
 

@@ -44,6 +44,7 @@ import {
   senderLabel,
 } from "./format.js";
 import { botLabel } from "./labels.js";
+import { editTool, forwardTool, sendMediaTool } from "./messages.js";
 import { type SendContext, sendTool } from "./send.js";
 import type { McpTool, ToolResult } from "./server.js";
 import type { CtlReply, CtlRunner } from "./session.js";
@@ -2514,6 +2515,9 @@ function requestUserTool(context: ToolContext): McpTool {
 export function tools(context: ToolContext): McpTool[] {
   return [
     sendTool(context),
+    sendMediaTool(context),
+    editTool(context),
+    forwardTool(context),
     contactsTool(context),
     topicsTool(context),
     infoTool(context),

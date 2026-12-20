@@ -314,11 +314,11 @@ export async function meteredCtl(
   context: SendContext,
   args: string[],
   bot: string | undefined,
-  stdin: string,
+  stdin?: string,
 ): Promise<CtlReply> {
   const reply = await context.ctl(
     [...args, ...(context.meter !== undefined ? [`--meter=${context.meter}`] : [])],
-    { ...(bot !== undefined && { bot }), stdin },
+    { ...(bot !== undefined && { bot }), ...(stdin !== undefined && { stdin }) },
   );
   context.onMetered?.(reply, bot);
   return reply;

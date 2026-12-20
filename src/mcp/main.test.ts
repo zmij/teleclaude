@@ -21,6 +21,9 @@ describe("mcpCommand", () => {
     expect(reply.id).toBe(1);
     expect(reply.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
       "send",
+      "send_media",
+      "edit",
+      "forward",
       "contacts",
       "topics",
       "info",
@@ -77,6 +80,9 @@ describe("mcpList and mcpCall", () => {
     expect(reply.ok).toBe(true);
     expect(reply.tools.map((tool: { name: string }) => tool.name)).toEqual([
       "send",
+      "send_media",
+      "edit",
+      "forward",
       "contacts",
       "topics",
       "info",
