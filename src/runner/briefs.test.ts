@@ -7,10 +7,24 @@ import {
   briefStateOf,
   type DigestCaps,
   digestText,
-  nearLimitOf,
-  needsActionOf,
   recapTextOf,
 } from "./briefs.js";
+import { ClaudeConnection, nearLimitOf, needsActionOf, turnEndOf } from "./harness/claude.js";
+
+/** claude's stdout, read as the neutral events the keeper takes. */
+const claude = new ClaudeConnection(() => {}, { now: () => 0, log: () => {}, debug: () => {} });
+
+/** One record of claude's stdout, given to the keeper as events. */
+function observe(briefs: BriefKeeper, record: Record<string, unknown>): void {
+  for (const event of claude.events(record)) {
+    briefs.observe(event);
+  }
+}
+
+/** A turn's `result`, given to the keeper as the turn's end. */
+function ended(briefs: BriefKeeper, record: Record<string, unknown>, own: boolean): void {
+  briefs.turnEnded(turnEndOf(record), own);
+}
 
 /** A keeper with a fake host: the test runs its timers and says whether claude is free. */
 function keeper(options: { on?: boolean; state?: Partial<BriefState>; digest?: DigestCaps } = {}) {
@@ -64,9 +78,9 @@ function keeper(options: { on?: boolean; state?: Partial<BriefState>; digest?: D
   };
   const work = (): void => {
     now += 10;
-    briefs.observe({ type: "assistant", message: { content: [] } });
+    observe(briefs, { type: "assistant", message: { content: [] } });
     now += 10;
-    briefs.turnEnded({ type: "result", subtype: "success" }, false);
+    ended(briefs, { type: "result", subtype: "success" }, false);
   };
   return {
     briefs,
@@ -93,7 +107,7 @@ describe("BriefKeeper", () => {
     k.fire();
     expect(k.host.submitted).toBe(1);
     expect(k.briefs.pending).toBe(true);
-    k.briefs.turnEnded(RECAP, true);
+    ended(k.briefs, RECAP, true);
     expect(k.posts).toEqual([{ text: "Porting the parser; next: tests.", kind: "brief" }]);
     expect(k.briefs.turns).toBe(0);
     expect(k.saved.at(-1)).toEqual({ turns: 0 });
@@ -101,11 +115,11 @@ describe("BriefKeeper", () => {
 
   it("makes none when nothing happened since the last brief, or the turn was the runner's own", () => {
     const k = keeper();
-    k.briefs.turnEnded({ type: "result", subtype: "success" }, true);
+    ended(k.briefs, { type: "result", subtype: "success" }, true);
     expect(k.timers).toHaveLength(0);
     k.work();
     k.fire();
-    k.briefs.turnEnded(RECAP, true);
+    ended(k.briefs, RECAP, true);
     // The recap itself is no work: no brief after it.
     expect(k.timers).toHaveLength(0);
   });
@@ -114,7 +128,7 @@ describe("BriefKeeper", () => {
     const k = keeper();
     k.work();
     k.tick(5);
-    k.briefs.observe({ type: "stream_event", event: {} });
+    observe(k.briefs, { type: "stream_event", event: {} });
     k.fire();
     expect(k.host.submitted).toBe(0);
     k.work();
@@ -129,12 +143,12 @@ describe("BriefKeeper", () => {
 
   it("skips near the rate limit, and when claude isn't free", () => {
     const k = keeper();
-    k.briefs.observe({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning" } });
+    observe(k.briefs, { type: "rate_limit_event", rate_limit_info: { status: "allowed_warning" } });
     k.work();
     k.fire();
     expect(k.host.submitted).toBe(0);
     expect(k.logs).toContain("near the rate limit: no brief this time");
-    k.briefs.observe({ type: "rate_limit_event", rate_limit_info: { status: "allowed" } });
+    observe(k.briefs, { type: "rate_limit_event", rate_limit_info: { status: "allowed" } });
     k.host.free = false;
     k.work();
     k.fire();
@@ -145,7 +159,7 @@ describe("BriefKeeper", () => {
     const k = keeper();
     k.work();
     k.fire();
-    k.briefs.turnEnded({ type: "result", subtype: "error_during_execution" }, true);
+    ended(k.briefs, { type: "result", subtype: "error_during_execution" }, true);
     expect(k.posts).toEqual([]);
     expect(k.timers).toHaveLength(0);
     expect(k.briefs.turns).toBe(1);
@@ -158,14 +172,14 @@ describe("BriefKeeper", () => {
       subtype: "post_turn_summary",
       needs_action: "approve the plan",
     };
-    k.briefs.observe(summary);
-    k.briefs.observe(summary);
+    observe(k.briefs, summary);
+    observe(k.briefs, summary);
     expect(k.posts).toEqual([{ text: "approve the plan", kind: "flag" }]);
-    k.briefs.observe({ type: "system", subtype: "post_turn_summary", needs_action: "" });
-    k.briefs.observe(summary);
+    observe(k.briefs, { type: "system", subtype: "post_turn_summary", needs_action: "" });
+    observe(k.briefs, summary);
     expect(k.posts).toHaveLength(2);
     const off = keeper({ on: false });
-    off.briefs.observe(summary);
+    observe(off.briefs, summary);
     expect(off.posts).toEqual([]);
   });
 
@@ -173,7 +187,7 @@ describe("BriefKeeper", () => {
     const k = keeper();
     k.work();
     k.fire();
-    k.briefs.observe({ type: "system", subtype: "post_turn_summary", needs_action: "x" });
+    observe(k.briefs, { type: "system", subtype: "post_turn_summary", needs_action: "x" });
     expect(k.posts).toEqual([]);
   });
 
@@ -208,7 +222,7 @@ describe("BriefKeeper", () => {
     k.fire();
     k.briefs.detached();
     expect(k.briefs.pending).toBe(false);
-    k.briefs.turnEnded({ type: "result", subtype: "success", result: "late" }, false);
+    ended(k.briefs, { type: "result", subtype: "success", result: "late" }, false);
     expect(k.posts).toEqual([]);
   });
 });
@@ -245,9 +259,11 @@ describe("the signals", () => {
   });
 
   it("takes a recap's text only from a turn that went well", () => {
-    expect(recapTextOf(RECAP)).toBe("Porting the parser; next: tests.");
-    expect(recapTextOf({ ...RECAP, is_error: true })).toBe(undefined);
-    expect(recapTextOf({ type: "result", subtype: "success", result: "  " })).toBe(undefined);
+    expect(recapTextOf(turnEndOf(RECAP))).toBe("Porting the parser; next: tests.");
+    expect(recapTextOf(turnEndOf({ ...RECAP, is_error: true }))).toBe(undefined);
+    expect(recapTextOf(turnEndOf({ type: "result", subtype: "success", result: "  " }))).toBe(
+      undefined,
+    );
   });
 
   it("drops what it doesn't know from a state file", () => {
@@ -275,16 +291,20 @@ describe("BriefKeeper: digests (#409)", () => {
     const k = keeper({ on: false, digest: CAPS });
     k.work();
     // The note comes after the turn's result: the turn that just ended gets it.
-    k.briefs.observe({ type: "system", subtype: "post_turn_summary", recent_action: "Drew a map" });
+    observe(k.briefs, {
+      type: "system",
+      subtype: "post_turn_summary",
+      recent_action: "Drew a map",
+    });
     k.work();
-    k.briefs.observe({ type: "system", subtype: "task_summary", detail: "Added  a\nmonster" });
+    observe(k.briefs, { type: "system", subtype: "task_summary", detail: "Added  a\nmonster" });
     expect(k.briefs.digestLog.turns.map((turn) => turn.note)).toEqual([
       "Drew a map",
       "Added a monster",
     ]);
     k.briefs.requestDigest("demand");
     expect(k.host.submitted).toBe(1);
-    k.briefs.turnEnded({ ...RECAP, result: "A maze game." }, true);
+    ended(k.briefs, { ...RECAP, result: "A maze game." }, true);
     expect(k.posts).toEqual([
       {
         kind: "digest",
@@ -317,7 +337,7 @@ describe("BriefKeeper: digests (#409)", () => {
     expect(k.briefs.digestLog.turns).toHaveLength(3);
     expect(k.briefs.digestLog.dropped).toBe(2);
     k.briefs.requestDigest("scheduled");
-    k.briefs.turnEnded(RECAP, true);
+    ended(k.briefs, RECAP, true);
     const lines = k.posts.at(-1)?.text.split("\n") ?? [];
     expect(lines[0]).toMatch(/^5 turns since /);
     expect(lines[2]).toBe("… and 2 earlier turns, not covered");
@@ -332,7 +352,7 @@ describe("BriefKeeper: digests (#409)", () => {
     expect(k.host.submitted).toBe(0);
     k.host.idle = true;
     k.work();
-    k.briefs.observe({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning" } });
+    observe(k.briefs, { type: "rate_limit_event", rate_limit_info: { status: "allowed_warning" } });
     k.fire();
     expect(k.host.submitted).toBe(0);
     expect(k.posts.at(-1)?.text.split("\n")[1]).toBe("(No recap: near the rate limit.)");
@@ -342,7 +362,7 @@ describe("BriefKeeper: digests (#409)", () => {
     const k = keeper({ on: false, digest: CAPS });
     k.work();
     k.briefs.requestDigest("demand");
-    k.briefs.turnEnded({ type: "result", subtype: "error_during_execution", is_error: true }, true);
+    ended(k.briefs, { type: "result", subtype: "error_during_execution", is_error: true }, true);
     expect(k.posts.at(-1)?.text.split("\n")[1]).toBe("(No recap: the recap failed.)");
   });
 

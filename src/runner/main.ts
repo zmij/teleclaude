@@ -23,11 +23,9 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "../bridge/budget.js";
 import { runCustodian } from "../custodian/run.js";
 import { mcpCommand } from "../mcp/main.js";
 import { ctlRunner } from "../mcp/session.js";
-import type { BudgetFact, BudgetSource } from "../shared/budget.js";
 import {
   installLauncher,
   LAUNCHER_MARKER,
@@ -51,7 +49,6 @@ import { writeConfigEdit } from "../shared/config-edit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
-import { ensureRuntimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import { sandboxSocketPath } from "../shared/sandboxes.js";
 import type { SettingsReport } from "../shared/settings.js";
@@ -99,6 +96,7 @@ import {
 import { DraftBudget } from "./draft-budget.js";
 import { RunnerExtensions } from "./extensions.js";
 import { githubApp } from "./github-app.js";
+import { claudeAdapter } from "./harness/claude.js";
 import { type LaunchPlan, launchSettings, modelOf } from "./launch.js";
 import {
   cleanLeftover,
@@ -110,10 +108,10 @@ import {
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
 import { migrate, migrateDeps } from "./migrate.js";
 import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
+import { SessionOutput } from "./output.js";
 import { RunnerPartChannel } from "./part-channel.js";
 import { RUNNER_PARTS } from "./parts.js";
 import { pluginCli } from "./plugin-cli.js";
-import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
 import {
   codexEnv,
   codexModels,
@@ -255,107 +253,6 @@ function spawnClaude(request: SpawnRequest): ClaudeProcess {
       child.kill(signal);
     },
     pid: child.pid,
-  };
-}
-
-/**
- * The account's budget as the session's bridges read it (src/bridge/budget.ts),
- * sharing their cache: a usage-limit pause ends early on a reading that shows
- * usage available. None for a session without a subscription to read.
- */
-function budgetReader(
-  env: Readonly<Record<string, string | undefined>>,
-  everyMs: number,
-  log: (line: string) => void,
-): (() => Promise<BudgetFact | undefined>) | undefined {
-  const source = budgetSourceOf(env);
-  if (source === undefined) {
-    return undefined;
-  }
-  let poller: Promise<BudgetPoller> | undefined;
-  return async () => {
-    poller ??= ensureRuntimeDir().then(
-      (dir) =>
-        new BudgetPoller({ source, dir, account: budgetAccountOf(source, env), everyMs, log }),
-      (error: unknown) => {
-        poller = undefined;
-        throw error;
-      },
-    );
-    return (await poller).read();
-  };
-}
-
-/** What the Codex proxy's environment adds (proxy.ts codexEnv) that says "not a subscription". */
-const CODEX_ONLY_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "TELECLAUDE_PROVIDER"];
-
-/**
- * Fresh readings of an account's limits, for the runner's check of an API's refusal
- * (refusals.ts): a poller per source and account, sharing the bridges' cache and lock. The
- * source is the provider's at the refusal (a session can move between them): Codex's CLI, or
- * claude's `/usage` for the environment without the proxy's. None when that environment has no
- * subscription to read (an API key, a gateway, a custody plan).
- */
-function limitsReader(
-  env: () => Readonly<Record<string, string | undefined>>,
-  everyMs: number,
-  log: (line: string) => void,
-): (source: BudgetSource, maxAgeMs: number) => Promise<BudgetFact | undefined> {
-  const pollers = new Map<string, BudgetPoller>();
-  return async (source, maxAgeMs) => {
-    const base = env();
-    let sourceEnv: Record<string, string | undefined>;
-    if (source === "codex") {
-      sourceEnv = { ...base, TELECLAUDE_PROVIDER: "codex" };
-    } else {
-      sourceEnv = { ...base };
-      if (base.TELECLAUDE_PROVIDER === "codex") {
-        for (const key of CODEX_ONLY_ENV) {
-          delete sourceEnv[key];
-        }
-      }
-    }
-    if (budgetSourceOf(sourceEnv) !== source) {
-      return undefined;
-    }
-    const account = budgetAccountOf(source, sourceEnv);
-    const key = `${source}\n${account}`;
-    let poller = pollers.get(key);
-    if (poller === undefined) {
-      poller = new BudgetPoller({ source, dir: await ensureRuntimeDir(), account, everyMs, log });
-      pollers.set(key, poller);
-    }
-    return poller.read({ maxAgeMs });
-  };
-}
-
-/** claude's processes as the stall checks see them: finding and killing a Bash call's command. */
-function claudeProcesses() {
-  const table = systemProcessTable();
-  return {
-    find: async (claudePid: number, command: string) => {
-      const procs = await table.list();
-      const args = new Map<number, string>();
-      for (const proc of descendants(procs, claudePid)) {
-        const line = await table.args(proc.pid);
-        if (line !== undefined) {
-          args.set(proc.pid, line);
-        }
-      }
-      return matchTool(procs, args, claudePid, command).kind;
-    },
-    kill: (claudePid: number, command: string) =>
-      killTool(
-        {
-          table,
-          signal: (pid, signal) => {
-            process.kill(pid, signal);
-          },
-          sleep: (ms) => delay(ms),
-        },
-        claudePid,
-        command,
-      ),
   };
 }
 
@@ -1677,15 +1574,13 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   };
   // Stopped by the owner: kept stopped across the runner's restarts until started.
   const stopSwitch = new StopSwitch(spec.saved.stopped === true);
-  // claude's environment, which its bridges read the budget with. On a plan there is none to
-  // read: `/usage` would read the account-wide login's, so the pause trusts the turns' readings.
-  const readBudget = budgetReader(
-    { ...process.env, ...spec.env, ...(onPlans && plan !== undefined && { [PLAN_ENV]: plan }) },
-    (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
-    log,
-  );
-  // The same, read fresh for the provider an API refusal came from (refusals.ts).
-  const readLimits = limitsReader(
+  // The harness of the session: claude, for now.
+  const adapter = claudeAdapter;
+  // Its readings of the account's limits, in claude's environment (which its bridges read the
+  // budget with): the budget, which ends a usage-limit pause early, and a fresh reading for the
+  // provider an API refusal came from (refusals.ts). On a plan there is no budget to read:
+  // `/usage` would read the account-wide login's, so the pause trusts the turns' readings.
+  const limits = adapter.limits?.(
     () => ({
       ...process.env,
       ...spec.env,
@@ -1694,6 +1589,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log,
   );
+  const readBudget = limits?.budget;
+  const readLimits = limits?.limits;
   // Briefs of its work in its topic (#409): its own /recap, when it goes idle after work.
   const briefs = new BriefKeeper(
     {
@@ -1724,10 +1621,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       log,
       debug,
       persist: (value) => void state.update({ conversation: conversationField(value) }),
-      processes: claudeProcesses(),
+      ...(adapter.processes !== undefined && { processes: adapter.processes() }),
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...(readBudget !== undefined && { readBudget }),
-      readLimits,
+      ...(readLimits !== undefined && { readLimits }),
       restartProxy: () => restartProxyService(proxyDeps()),
       ...(onPlans &&
         spec.plans !== undefined &&
@@ -1826,7 +1723,12 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     link.setSession(storedSession);
   }
 
+  // The session's output: the brief keeper first, then the conversation that renders it.
+  const output = new SessionOutput(log)
+    .add("the brief keeper", (event) => briefs.observe(event))
+    .add("the conversation", (event) => talk.onEvent(event));
   const deps: SupervisorDeps = {
+    adapter,
     spawn: spawnClaude,
     readState: async (): Promise<RunnerState> => {
       await state.flushed();
@@ -1840,10 +1742,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     debug,
     hooks: {
       started: (write, info) => talk.attach(write, info),
-      output: (record) => {
-        briefs.observe(record);
-        talk.onOutput(record);
-      },
+      output: (event) => output.emit(event),
       session: (sessionId) => link.setSession(sessionId),
       exited: () => {
         briefs.detached();
@@ -1891,7 +1790,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     try {
       await supervise(
         {
-          claude: common.claude,
+          executable: common.claude,
           cwd: spec.cwd,
           ...(common.bot !== undefined && { bot: common.bot }),
           name: spec.name,

@@ -176,6 +176,41 @@ without an equivalent says so as a capability, and nothing is allowed silently i
 - **Harness commands and skills** (`/h_`, the plugin menu, briefs through `/recap`) are naturally
   harness-specific; considered separately.
 
+## The MCP server
+
+A proposal for step 3, to be settled in review.
+
+Today the plugin's mod defines 67 tools with `$.tool.register`. Most are a thin layer over a `ctl`
+verb, with one exception: the mod fills in what the model leaves out from state only it keeps.
+`lastChat` (the chat, thread and bot of the latest message delivered, and its sender when it was
+ephemeral) is where a reply goes by default. The rest of the mod's state is the helper agents'
+bots, drafts and metering. A server of its own can't read that state, so the split is in what
+the server needs and where it comes from:
+
+- **The server:** `teleclaude mcp`, a stdio MCP server in the runner's bundle (`src/mcp/`). It
+  implements only the stable core of MCP (`initialize`, `tools/list`, `tools/call`), written here,
+  with no SDK dependency. The harness starts it per session: Claude Code through the plugin's
+  `.mcp.json`, and under the runner through `--mcp-config`; Codex through the thread's
+  `mcp_servers`. It is named `teleclaude`. Whether the tools keep their names
+  (`mcp__teleclaude__send`) is checked first: the skill and users' permission rules name them,
+  and Claude Code may name a plugin's servers differently.
+- **The session it acts for:** the harness's session id, from the environment the harness gives the server (`CLAUDE_CODE_SESSION_ID`, if Claude Code passes it to MCP servers; to be checked). A harness that gives none gets it from the runner as
+  `TELECLAUDE_SESSION_ID`, with `TELECLAUDE_NAME` and the project as today. It calls the
+  switchboard as that session, through the same requests `ctl` makes; the switchboard's checks
+  are unchanged (only the attached session, only chats it may send to).
+- **Defaults move to the switchboard:** the switchboard delivers every event to the session, so it
+  knows the latest one. It keeps each session's latest chat (with the ephemeral sender) and fills
+  in a request that names no chat, the way the mod fills in `lastChat` now. One rule for every
+  harness, interactive or headless.
+- **The mod uses the tools, no longer defines them:** each tool moves from `$.tool.register` to the
+  server, in batches, starting with the ones that need no mod state (`history`, `info`, `contacts`,
+  `topics`, `polls`, ...), then `send`, `reply`, `react` once the switchboard keeps the latest
+  chat. A tool is never defined in both places at once. Tools tied to what only the mod does
+  (delegation's helper agents, drafts, metering) stay in the mod until the runner does that work
+  for headless sessions.
+- **Telegram input stays data:** what a tool returns from Telegram (history, votes, transcripts) is
+  marked as untrusted data, as the mod marks it now.
+
 ## Installation
 
 teleclaude is moving beyond being a Claude Code plugin: a runner driving Codex, or another

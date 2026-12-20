@@ -28,9 +28,7 @@
  */
 
 import { MAX_SANDBOX_DIGEST } from "../shared/protocol.js";
-
-/** Claude Code's command that writes a one-line recap of the session (2.1.341). */
-export const RECAP_COMMAND = "/recap";
+import type { HarnessEvent, TurnEnd } from "./harness/events.js";
 
 /**
  * How long the session stays idle after a turn before its brief is made: long enough that a
@@ -85,7 +83,7 @@ export interface BriefTimer {
 /** What the keeper needs of the runner. */
 export interface BriefHost {
   /**
-   * Writes {@link RECAP_COMMAND} to claude as a turn of the runner's own, when claude is free
+   * Asks the session for its recap (`HarnessSession.recap`) as a turn of the runner's own, when claude is free
    * for it now; false when it isn't (a turn runs, a message waits, it is stopping).
    */
   submit(): boolean;
@@ -106,64 +104,9 @@ function clip(text: string): string {
   return trimmed.length <= MAX_BRIEF_TEXT ? trimmed : `${trimmed.slice(0, MAX_BRIEF_TEXT - 1)}…`;
 }
 
-/** What a `post_turn_summary` says the session needs from a person, if anything. */
-export function needsActionOf(record: Record<string, unknown>): string | undefined {
-  if (record.type !== "system" || record.subtype !== "post_turn_summary") {
-    return undefined;
-  }
-  const needs = record.needs_action;
-  if (typeof needs === "string" && needs.trim() !== "") {
-    return needs.trim();
-  }
-  if (needs === true) {
-    const detail = record.status_detail;
-    return typeof detail === "string" && detail.trim() !== "" ? detail.trim() : "it waits for you";
-  }
-  return undefined;
-}
-
-/**
- * Whether a `rate_limit_event` says the session is near its limit or over it: Claude Code's
- * own warning (`allowed_warning`) or a refusal. Undefined when the record is no such reading.
- */
-export function nearLimitOf(record: Record<string, unknown>): boolean | undefined {
-  const info = record.rate_limit_info;
-  if (record.type !== "rate_limit_event" || typeof info !== "object" || info === null) {
-    return undefined;
-  }
-  const status = (info as Record<string, unknown>).status;
-  return status === "allowed_warning" || status === "rejected";
-}
-
-/** The text of a recap's `result`, when its turn went well. */
-export function recapTextOf(record: Record<string, unknown>): string | undefined {
-  if (record.type !== "result" || record.is_error === true || record.subtype !== "success") {
-    return undefined;
-  }
-  const text = record.result;
-  return typeof text === "string" && text.trim() !== "" ? text.trim() : undefined;
-}
-
-/** Claude Code's own note on a turn: its `post_turn_summary`, else a `task_summary`. */
-export function turnNoteOf(record: Record<string, unknown>): string | undefined {
-  if (record.type !== "system") {
-    return undefined;
-  }
-  const pick = (...values: unknown[]): string | undefined => {
-    for (const value of values) {
-      if (typeof value === "string" && value.trim() !== "") {
-        return value.trim().replace(/\s+/g, " ");
-      }
-    }
-    return undefined;
-  };
-  if (record.subtype === "post_turn_summary") {
-    return pick(record.recent_action, record.status_detail);
-  }
-  if (record.subtype === "task_summary") {
-    return pick(record.detail);
-  }
-  return undefined;
+/** The text of a recap's turn, when it went well. */
+export function recapTextOf(end: TurnEnd): string | undefined {
+  return end.outcome === "ok" ? end.text : undefined;
 }
 
 function countOf(value: unknown): number {
@@ -355,26 +298,25 @@ export class BriefKeeper {
     this.#arm();
   }
 
-  /** One record of claude's stdout: the signals (summaries, rate limits) and activity. */
-  observe(record: Record<string, unknown>): void {
-    const near = nearLimitOf(record);
-    if (near !== undefined) {
-      this.#nearLimit = near;
+  /** One event of the session's output: the signals (notes, limits) and activity. */
+  observe(event: HarnessEvent): void {
+    if (event.type === "limits") {
+      this.#nearLimit = event.near;
       return;
     }
-    if (record.type === "system" && record.subtype !== "init") {
+    if (event.type === "note") {
       // Claude Code's notes on a turn (summaries, task summaries, hooks): no activity of the
       // session's. Those of the runner's own turns (the recap, the connect) are not its work.
       if (this.#pending !== undefined || this.#afterOwn) {
         return;
       }
-      this.#noted(record);
-      if (record.subtype === "post_turn_summary") {
-        this.#flag(record);
+      this.#noted(event);
+      if (event.kind === "turn") {
+        this.#flag(event.needsAction);
       }
       return;
     }
-    if (record.type === "result" || record.type === "keep_alive") {
+    if (event.type === "turn-end" || event.type === "keep-alive") {
       return;
     }
     this.#afterOwn = false;
@@ -385,12 +327,12 @@ export class BriefKeeper {
    * A turn ended (its `result`). `own`: the runner's own turn (the connect), not the session's
    * work. The recap's own turn is known by the keeper, whatever `own` says.
    */
-  turnEnded(record: Record<string, unknown>, own: boolean): void {
+  turnEnded(end: TurnEnd, own: boolean): void {
     const pending = this.#pending;
     if (pending !== undefined) {
       this.#pending = undefined;
       this.#afterOwn = true;
-      const text = recapTextOf(record);
+      const text = recapTextOf(end);
       if (pending === "digest") {
         this.#postDigest(text, text === undefined ? "the recap failed" : undefined);
         return;
@@ -445,8 +387,8 @@ export class BriefKeeper {
    * Claude Code's note on a turn, for the digest. It may come before the turn's `result` (the
    * turn that runs gets it) or after (the turn that just ended gets it).
    */
-  #noted(record: Record<string, unknown>): void {
-    const note = turnNoteOf(record);
+  #noted(event: Extract<HarnessEvent, { type: "note" }>): void {
+    const note = event.summary;
     if (note === undefined || this.#caps === undefined) {
       return;
     }
@@ -454,20 +396,19 @@ export class BriefKeeper {
       note.length <= MAX_DIGEST_NOTE ? note : `${note.slice(0, MAX_DIGEST_NOTE - 1)}…`;
     const last = this.#log.turns.at(-1);
     if (last !== undefined && this.#activeAt <= this.#endedAt && last.at === this.#endedAt) {
-      if (last.note === undefined || record.subtype === "post_turn_summary") {
+      if (last.note === undefined || event.kind === "turn") {
         last.note = clipped;
         this.#save();
       }
       return;
     }
-    if (this.#note === undefined || record.subtype === "post_turn_summary") {
+    if (this.#note === undefined || event.kind === "turn") {
       this.#note = clipped;
     }
   }
 
-  /** A `post_turn_summary` that says the session waits for a person: flagged at once. */
-  #flag(record: Record<string, unknown>): void {
-    const needs = needsActionOf(record);
+  /** The harness's note on a turn that says the session waits for a person: flagged at once. */
+  #flag(needs: string | undefined): void {
     if (needs === undefined) {
       this.#flagged = undefined;
       return;

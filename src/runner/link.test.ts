@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { attachClaude, feed } from "../../test/fixtures/claude-session.js";
 import { type Reply, SwitchboardError } from "../shared/client.js";
 import type { RequestBody, SessionEvent } from "../shared/protocol.js";
 import type { ButtonPressEvent } from "./asks.js";
@@ -945,10 +946,10 @@ describe("SwitchboardLink with several bots (#287)", () => {
       },
       { progress: "none", drafts: false },
     );
-    conversation.attach((line) => stdin.push(line), { connecting: false });
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: false });
     link.setSession("s1");
     await vi.waitFor(() => expect(other[0]?.requests).toHaveLength(1));
-    conversation.onOutput({
+    feed(conversation, {
       type: "control_request",
       request_id: "r1",
       request: {

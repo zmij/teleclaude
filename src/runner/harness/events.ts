@@ -1,0 +1,249 @@
+/**
+ * The harness host's neutral vocabulary (docs/design/harness-adapters.md): what a harness
+ * session says, as events, and what the runner can ask of it. An adapter turns its harness's own
+ * protocol into these (`claude.ts`: Claude Code's stream-json); everything above the harness host
+ * (the conversation, the briefs, the sandbox runner) works on them only, whichever harness runs.
+ *
+ * Nothing here carries Telegram's specifics, and nothing is logged with what people or the model
+ * wrote.
+ */
+
+import type { BudgetFact, BudgetSource } from "../../shared/budget.js";
+import type { LimitWindow } from "../../shared/protocol.js";
+import type { ApiErrorInfo } from "../api-errors.js";
+import type { KillOutcome, ToolMatch } from "../processes.js";
+import type { SessionCommand } from "../session-commands.js";
+
+/**
+ * The account's usage, as the harness reports it: its windows, and whether a usage limit was
+ * hit, lifting at `resetsAt`.
+ */
+export interface LimitsReading {
+  windows: LimitWindow[];
+  limited: boolean;
+  /** ms since epoch. */
+  resetsAt?: number;
+}
+
+/** How long a tool call may take before it counts as stalled. */
+export type ToolPace = "quick" | "slow" | "agent";
+
+/** One tool call, as the runner shows and watches it. */
+export interface ToolCall {
+  /** The harness's id for the call, when it gives one: its result names it. */
+  id?: string;
+  /** The tool's name as the harness gives it. */
+  name: string;
+  /**
+   * One short, harmless line for the progress ("✏️ app.ts", "▶️ Run tests"): never the call's
+   * output, never a whole command line.
+   */
+  title: string;
+  /** `quick` (reads, edits), `slow` (commands, anything else), `agent` (it starts a subagent). */
+  pace: ToolPace;
+  /** It goes on in the background: it stops with the harness's process. */
+  background: boolean;
+  /** A shell command the runner can find among the harness's processes, and kill. */
+  command?: string;
+  /** The subagent that made the call, by the call that started it; absent on the main thread. */
+  agent?: string;
+}
+
+/** One question of a question request, with its options. */
+export interface Question {
+  question: string;
+  header?: string;
+  options: { label: string; description?: string }[];
+  multiSelect: boolean;
+}
+
+/** What the harness asks of a person, by its request id. */
+export type ControlRequest =
+  | {
+      kind: "permission";
+      id: string;
+      /** The tool, as the harness names it. */
+      tool: string;
+      /** The tool's name for people, when the harness gives one. */
+      displayName?: string;
+      /** What the call does, in the harness's or the model's words. */
+      description?: string;
+      /** The shell command the call would run, when it is one. */
+      command?: string;
+      input: Record<string, unknown>;
+      /** A path outside the session's folders the call would touch. */
+      blockedPath?: string;
+    }
+  | {
+      kind: "question";
+      id: string;
+      /** Undefined when the request is not in a form that can be shown. */
+      questions?: Question[];
+    }
+  /** Anything else: the runner does not handle it, and answers so. */
+  | { kind: "other"; id: string; what: string };
+
+/** The answer to a {@link ControlRequest}. */
+export type ControlAnswer =
+  | { kind: "allow" }
+  | { kind: "deny"; message: string }
+  /** A question's answers, by question. */
+  | { kind: "answers"; answers: Record<string, string> }
+  /** A request the runner does not handle. */
+  | { kind: "unhandled"; message: string };
+
+/** How a turn ended, as the harness reports it. */
+export interface TurnEnd {
+  /** `failed`: the harness marks the turn as an error. */
+  outcome: "ok" | "failed";
+  /** The harness's kind of failure, when it gives one other than its error mark. */
+  reason?: string;
+  /** The turn's final text (its answer, or its error's text), trimmed; absent when empty. */
+  text?: string;
+  /** The model answered (it wrote output), and the harness marks no error: not a local command. */
+  answered: boolean;
+}
+
+/** What a harness session says, in order. */
+export type HarnessEvent =
+  /** The session's id: the one to resume. It may change (a failed resume starts afresh). */
+  | { type: "session"; id: string }
+  /** The harness takes up a turn's work: its model, and its commands' names when it lists them. */
+  | { type: "init"; model?: string; commands?: string[] }
+  /** The model is writing: the text it adds, when this piece is text. */
+  | { type: "delta"; text?: string; agent?: string }
+  /** A finished message follows (its text and calls): what was drafted of it is done with. */
+  | { type: "message"; agent?: string }
+  /** A finished block of text. */
+  | { type: "text"; text: string; agent?: string }
+  /** A tool call. */
+  | { type: "tool"; call: ToolCall }
+  /** Tool calls' results came back (none, for any other input the harness took). */
+  | { type: "results"; ids: string[]; agent?: string }
+  /** A user message the runner wrote, taken in by the harness as it is. */
+  | { type: "taken"; text: string }
+  /** The model's API failed the turn's answer: its kind, and what the error says. */
+  | {
+      type: "api-error";
+      kind: string;
+      info: ApiErrorInfo;
+      /** It is the plan's usage limit, lifting at `resetsAt` when it says so. */
+      usageLimit?: { resetsAt?: number };
+    }
+  | { type: "turn-end"; end: TurnEnd }
+  /** The account's usage; `near` when the harness warns of the limit or refuses for it. */
+  | { type: "limits"; reading: LimitsReading; near: boolean }
+  | { type: "control"; request: ControlRequest }
+  /** The harness no longer waits for the answer (the turn was interrupted). */
+  | { type: "control-cancelled"; id: string }
+  /** The answer to {@link HarnessSession.listCommands}: its commands and models, or why not. */
+  | { type: "commands"; commands?: SessionCommand[]; models?: string[]; error?: string }
+  /** The answer to {@link HarnessSession.setModel}. */
+  | { type: "model-set"; ok: boolean; error?: string }
+  /**
+   * The harness's own notes: on a turn (`turn`: what it did, and what it needs from a person),
+   * on a task (`task`: what it did), or anything else it reports (`other`).
+   */
+  | { type: "note"; kind: "turn" | "task" | "other"; needsAction?: string; summary?: string }
+  /** The harness's keep-alive: the process is up, nothing more. */
+  | { type: "keep-alive" }
+  /** Anything else from the harness: it is alive. */
+  | { type: "activity"; agent?: string };
+
+/** What the runner can ask of a running harness session. */
+export interface HarnessSession {
+  /**
+   * A user message: a new turn when none runs; while one runs, the harness takes it into the
+   * turn where it can, or runs it next.
+   */
+  send(text: string): void;
+  /** Interrupts the running turn. */
+  interrupt(): void;
+  /** Answers one of its {@link ControlRequest}s. */
+  answer(id: string, answer: ControlAnswer): void;
+  /** Asks for its commands and models: a `commands` event answers the latest such request. */
+  listCommands(): void;
+  /** Switches the model in place: a `model-set` event answers. */
+  setModel(model: string): void;
+  /**
+   * Asks for a one-line recap of the session, as a turn of its own (the brief's); none: the
+   * harness has no such command.
+   */
+  recap?(): void;
+}
+
+/** A harness session over a started process: what it is asked, and what its output says. */
+export interface HarnessConnection extends HarnessSession {
+  /** One line of the process's output, as events (none for a line that says nothing). */
+  read(line: string): HarnessEvent[];
+}
+
+/** How one process of the harness is started: what its arguments are made of. */
+export interface HarnessLaunch {
+  /** The harness's executable. */
+  executable: string;
+  /** The session to go on with. */
+  resume?: string;
+  /** The id of a new session, chosen by the runner, when it doesn't resume one. */
+  fresh?: string;
+  /** Added to the harness's system prompt: the runner's instructions. */
+  instructions?: string;
+  /** The text as it is written, not only finished messages. */
+  streaming?: boolean;
+  /** Questions and permission requests come to the runner (control requests) to answer. */
+  promptsToRunner?: boolean;
+  /** The runner config's arguments, ahead of the runner's own last ones. */
+  configArgs?: readonly string[];
+  /** More arguments, after the runner's own: the ones after `--`. */
+  extraArgs?: readonly string[];
+}
+
+/** What an adapter's sessions need of the runner. */
+export interface HarnessDeps {
+  now(): number;
+  log(line: string): void;
+  debug(line: string): void;
+}
+
+/** A harness: how to talk to a started process of it. */
+export interface HarnessAdapter {
+  /** The harness: "claude", "codex", and whatever comes next. */
+  readonly id: string;
+  /** The command line of one process: the executable first. */
+  args(launch: HarnessLaunch): string[];
+  /**
+   * The user messages that attach a new process's session to the runner's bots (the plugin's
+   * connect command, for claude), written before anything else.
+   */
+  connect(bots: readonly (string | undefined)[]): string[];
+  /** A session over a started process, writing lines to its input. */
+  open(write: (line: string) => void, deps: HarnessDeps): HarnessConnection;
+  /** The harness's processes, for the stall checks; none: it can't say. */
+  processes?(): HarnessProcesses;
+  /**
+   * Readings of the account's limits from the harness's own source, in the session's
+   * environment (`env`); none: it has none to read.
+   */
+  limits?(
+    env: () => Readonly<Record<string, string | undefined>>,
+    everyMs: number,
+    log: (line: string) => void,
+  ): HarnessLimits;
+}
+
+/**
+ * The harness's processes, for the stall checks: whether a background command still runs, and
+ * killing a stalled one (with what it started). `pid`: the harness's own process.
+ */
+export interface HarnessProcesses {
+  find(pid: number, command: string): Promise<ToolMatch["kind"]>;
+  kill(pid: number, command: string): Promise<KillOutcome>;
+}
+
+/** Readings of the account's limits (see `ConversionDeps.readBudget` and `readLimits`). */
+export interface HarnessLimits {
+  /** The session's own account's budget; none without a subscription to read. */
+  budget?(): Promise<BudgetFact | undefined>;
+  /** A reading of `source`'s account at most `maxAgeMs` old. */
+  limits(source: BudgetSource, maxAgeMs: number): Promise<BudgetFact | undefined>;
+}
