@@ -5,7 +5,16 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -20,7 +29,8 @@ let served: string;
 let bin: string;
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(tmpdir(), "tc-install-"));
+  // Resolved: macOS's temporary folder is under a link (/var is /private/var).
+  root = await realpath(await mkdtemp(path.join(tmpdir(), "tc-install-")));
   home = path.join(root, "home");
   served = path.join(root, "served");
   bin = path.join(root, "bin");
