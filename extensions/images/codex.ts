@@ -1,7 +1,10 @@
 import type { CodexProcess } from "../../src/bridge/budget.js";
 import { errorBodyInfoOf } from "../../src/runner/api-errors.js";
-import type { Secret } from "../../src/shared/config.js";
-import { type CodexSignInState, readCodexSignIn } from "./codex-sign-in.js";
+import {
+  type CodexEndpoint,
+  type CodexImageAccess,
+  readCodexImageAccess,
+} from "./codex-sign-in.js";
 import {
   formatMime,
   type GeneratedImage,
@@ -17,9 +20,10 @@ import {
 /**
  * The Codex adapter (docs/design/model-tools.md#the-codex-adapter): Codex's own image endpoints,
  * called as Codex's built-in image tool calls them (`codex-rs/ext/image-generation`,
- * `codex-rs/codex-api/src/endpoint/images.rs`), with the Codex CLI's ChatGPT sign-in:
- * `POST https://chatgpt.com/backend-api/codex/images/generations` and `.../images/edits`, JSON
- * both, the token from `codex app-server` (./codex-sign-in.ts). No proxy in between.
+ * `codex-rs/codex-api/src/endpoint/images.rs`), with the Codex CLI's sign-in, for the sign-ins
+ * and providers Codex makes images with (./codex-sign-in.ts): `POST <base>/images/generations`
+ * and `<base>/images/edits`, JSON both, `<base>` the provider's
+ * (`https://chatgpt.com/backend-api/codex` unless the config moves it). No proxy in between.
  *
  * What the endpoint keeps, as checked (2026-12-20, `gpt-image-2`, codex-cli 0.179.0):
  *
@@ -38,19 +42,15 @@ export const CODEX_PROVIDER = "codex";
 /** The image model when the config names none: the one Codex's own tool uses. */
 export const CODEX_DEFAULT_MODEL = "gpt-image-2";
 
-/** The base of Codex's endpoints for a ChatGPT sign-in (`CHATGPT_CODEX_BASE_URL`). */
-export const CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex";
-
 /** The only size the endpoint keeps to: its own choice. */
 export const CODEX_SIZES = ["auto"] as const;
-
-/** Who the calls say they come from, as the runner names itself to `codex app-server`. */
-const ORIGINATOR = "teleclaude";
 
 /** What the adapter starts and calls: the system's, or fakes in tests. */
 export interface CodexImageDeps {
   /** Starts `codex app-server` (src/bridge/budget.ts's `spawnCodex`). */
   startCodex: () => CodexProcess;
+  /** The environment `codex app-server` runs with (it inherits the switchboard's). */
+  env: Readonly<Record<string, string | undefined>>;
   fetch: typeof fetch;
   now: () => number;
 }
@@ -66,13 +66,6 @@ export interface CodexImageOptions {
 const REFUSAL_CODES = new Set(["moderation_blocked", "content_policy_violation"]);
 
 const FIX_LOGIN = "codex login";
-const FIX_INSTALL = "install the Codex CLI, then codex login";
-
-/** The sign-in for one request's calls. */
-interface Target {
-  token: Secret;
-  accountId?: string;
-}
 
 export class CodexImageProvider implements ImageProvider {
   readonly name = CODEX_PROVIDER;
@@ -87,13 +80,14 @@ export class CodexImageProvider implements ImageProvider {
   }
 
   async health(): Promise<ProviderHealth> {
-    const signIn = await readCodexSignIn(
+    const access = await readCodexImageAccess(
       this.#deps.startCodex,
-      { token: false },
+      { token: false, env: this.#deps.env },
       new AbortController().signal,
     );
-    const problem = signInProblem(signIn);
-    return problem === undefined ? { ok: true } : { ok: false, ...problem };
+    return access.ok
+      ? { ok: true }
+      : { ok: false, why: access.why, ...(access.fix !== undefined && { fix: access.fix }) };
   }
 
   async models(): Promise<ImageModelInfo[]> {
@@ -148,7 +142,7 @@ export class CodexImageProvider implements ImageProvider {
 
   /** One call per image asked for, one after another; their images and usage together. */
   async #run(request: ImageRequest, route: string, signal: AbortSignal): Promise<ImageResult> {
-    const target = await this.#target(signal);
+    const endpoint = await this.#endpoint(signal);
     const body = JSON.stringify(requestBody(request));
     const images: GeneratedImage[] = [];
     let revisedPrompt: string | undefined;
@@ -157,7 +151,7 @@ export class CodexImageProvider implements ImageProvider {
       if (signal.aborted) {
         throw signal.reason;
       }
-      const response = await this.#post(target, route, body, signal);
+      const response = await this.#post(endpoint, route, body, signal);
       const result = await this.#result(response, request, signal);
       images.push(...result.images);
       revisedPrompt ??= result.revisedPrompt;
@@ -170,45 +164,48 @@ export class CodexImageProvider implements ImageProvider {
     };
   }
 
-  /** The CLI's sign-in with its token; `unavailable` when there is none to use. */
-  async #target(signal: AbortSignal): Promise<Target> {
-    let signIn: CodexSignInState;
+  /** Where to call and with what, as Codex would; `unavailable` when Codex makes no images. */
+  async #endpoint(signal: AbortSignal): Promise<CodexEndpoint> {
+    let access: CodexImageAccess;
     try {
-      signIn = await readCodexSignIn(this.#deps.startCodex, { token: true }, signal);
+      access = await readCodexImageAccess(
+        this.#deps.startCodex,
+        { token: true, env: this.#deps.env },
+        signal,
+      );
     } catch (error) {
       if (signal.aborted) {
         throw signal.reason;
       }
-      throw new ImageError("unavailable", "the Codex CLI didn't give its sign-in", {
+      throw new ImageError("unavailable", "the Codex CLI didn't say how to make images", {
         fix: FIX_LOGIN,
         detail: (error as Error).message,
       });
     }
-    const problem = signInProblem(signIn);
-    if (problem !== undefined) {
-      throw new ImageError("unavailable", problem.why, { fix: problem.fix });
-    }
-    if (signIn.state !== "signed-in" || signIn.token === undefined) {
-      throw new ImageError("unavailable", "the Codex CLI's ChatGPT sign-in has no token to use", {
-        fix: FIX_LOGIN,
+    if (!access.ok) {
+      throw new ImageError("unavailable", access.why, {
+        ...(access.fix !== undefined && { fix: access.fix }),
       });
     }
-    return {
-      token: signIn.token,
-      ...(signIn.accountId !== undefined && { accountId: signIn.accountId }),
-    };
+    return access.endpoint;
   }
 
-  async #post(target: Target, route: string, body: string, signal: AbortSignal): Promise<Response> {
+  async #post(
+    endpoint: CodexEndpoint,
+    route: string,
+    body: string,
+    signal: AbortSignal,
+  ): Promise<Response> {
     let response: Response;
     try {
-      response = await this.#deps.fetch(`${CODEX_BASE_URL}${route}`, {
+      response = await this.#deps.fetch(`${endpoint.baseUrl}${route}`, {
         method: "POST",
         headers: {
+          ...endpoint.headers,
           "content-type": "application/json",
-          originator: ORIGINATOR,
-          authorization: `Bearer ${target.token.reveal()}`,
-          ...(target.accountId !== undefined && { "chatgpt-account-id": target.accountId }),
+          ...(endpoint.token !== undefined && {
+            authorization: `Bearer ${endpoint.token.reveal()}`,
+          }),
         },
         body,
         signal,
@@ -245,23 +242,6 @@ export class CodexImageProvider implements ImageProvider {
       });
     }
     return parseImagesAnswer(body, request.format, signal, this.#deps.fetch);
-  }
-}
-
-/** Why the sign-in can't make images, and the fix; undefined when it can. */
-function signInProblem(signIn: CodexSignInState): { why: string; fix: string } | undefined {
-  switch (signIn.state) {
-    case "signed-in":
-      return undefined;
-    case "signed-out":
-      return { why: "the Codex CLI isn't signed in", fix: FIX_LOGIN };
-    case "other":
-      return {
-        why: `the Codex CLI is signed in with ${signIn.method}, not a ChatGPT account`,
-        fix: FIX_LOGIN,
-      };
-    case "not-installed":
-      return { why: "the Codex CLI isn't installed", fix: FIX_INSTALL };
   }
 }
 

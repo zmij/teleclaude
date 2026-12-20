@@ -126,43 +126,100 @@ its reset when known), `refused` (the provider's content policy; its message is 
 
 ### The Codex adapter
 
-The first adapter calls Codex's own image endpoints the way Codex's built-in image tool does, with
-the Codex CLI's ChatGPT sign-in, and no proxy (owner's decision: teleclaude moves from running
-Codex through the proxy to driving the Codex harness directly, with an interface and adapters per
-harness and model):
+The first adapter makes images the way Codex's built-in image tool does, with the Codex CLI's
+sign-in, and no proxy (owner's decision: teleclaude moves from running Codex through the proxy to
+driving the Codex harness directly, with an interface and adapters per harness and model).
 
-- **Where:** `https://chatgpt.com/backend-api/codex/images/generations` and `.../images/edits`,
-  Codex's provider base for a ChatGPT sign-in (`CHATGPT_CODEX_BASE_URL`,
-  `codex-rs/model-provider-info`) plus the paths of its images client
-  (`codex-rs/codex-api/src/endpoint/images.rs`).
+**How a Codex session makes pictures** (openai/codex `ad29dc1`, 2026-12-20). The model calls the
+built-in tool `image_gen.imagegen` (`codex-rs/ext/image-generation`), which posts to the model
+provider's `images/generations` or `images/edits` (`codex-rs/codex-api/src/endpoint/images.rs`).
+The tool is offered (`image_generation_available`, `codex-rs/core/src/tools/spec_plan.rs`) only
+when all of these hold:
+
+1. the `image_generation` feature is on (stable, on by default);
+2. the plan isn't ChatGPT Free;
+3. the provider reports the `image_generation` capability;
+4. the session's model takes image input;
+5. the provider uses OpenAI actor authorization (a custom provider with that header), or it
+   requires OpenAI auth and the sign-in uses Codex's backend (`AuthMode::uses_codex_backend`,
+   `codex-rs/protocol/src/auth.rs`: `chatgpt`, `chatgptAuthTokens`, `headers`, `agentIdentity`,
+   `personalAccessToken`; not `apikey` or the Bedrock sign-ins).
+
+So with an API key Codex makes no images: `to_api_provider` would give such a call the base
+`https://api.openai.com/v1` (`codex-rs/model-provider-info/src/lib.rs`), but the tool isn't
+offered. For the backend sign-ins the base is `https://chatgpt.com/backend-api/codex`
+(`CHATGPT_CODEX_BASE_URL`) unless the provider's `base_url` (`openai_base_url`) moves it.
+
+**How the adapter matches it.** For each request the switchboard starts `codex app-server` and asks
+the same gates with supported requests: `experimentalFeature/list` (1), `account/read`'s plan (2),
+`modelProvider/capabilities/read` (3), `modelProvider/list` for the default provider, its type and
+base URL (5), `configRequirements/read` for residency, and `getAuthStatus` for the sign-in's method
+and token. Gate 4 is about the session's chat model, which a direct call has none of. It refuses,
+as `unavailable` with the reason, what Codex makes no images with (an API key, the Free plan, the
+feature off, a provider without the capability), and also what Codex does but a client can't
+copy: a provider other than the OpenAI one (a custom gateway's headers aren't given to clients) and
+the host-owned sign-ins (`headers`, `agentIdentity`, `personalAccessToken`), whose credentials
+`getAuthStatus` never exports. That leaves the `chatgpt` and `chatgptAuthTokens` sign-ins on the
+OpenAI provider.
+
 - **Calls:** JSON both, as Codex's `ImageGenerationRequest` and `ImageEditRequest`
   (`codex-rs/codex-api/src/images.rs`): `model`, `prompt`, `size: auto`, and `quality`,
   `background`, `output_format` when asked; an edit adds `images`, the inputs as
-  `{ image_url: "data:<mime>;base64,..." }`. Headers: `Authorization: Bearer <token>`,
-  `chatgpt-account-id` (the token's `chatgpt_account_id` claim, as Codex's auth provider sends it)
-  and `originator: teleclaude` (what `codex app-server` sends for a client named so). Answered with
-  base64 images and `usage`.
+  `{ image_url: "data:<mime>;base64,..." }`. Answered with base64 images and `usage`.
+- **Headers,** as Codex sends them for these sign-ins: `Authorization: Bearer <token>`,
+  `chatgpt-account-id` and, for a FedRAMP account, `X-OpenAI-Fedramp: true` (from the token's
+  `chatgpt_account_id` and `chatgpt_account_is_fedramp` claims; `BearerAuthProvider`,
+  `codex-rs/model-provider`); `originator` and `user-agent` (app-server's, for a client named
+  `teleclaude`; `default_headers`, `codex-rs/login`); the OpenAI provider's `version` (Codex's
+  version, read from that user agent) and `OpenAI-Organization`, `OpenAI-Project` from
+  `OPENAI_ORGANIZATION`, `OPENAI_PROJECT` (`create_openai_provider`); and
+  `x-openai-internal-codex-residency` when the requirements enforce a residency. The FedRAMP claim
+  on an access token is read as on Codex's id token; no FedRAMP account was available to check it.
 - **What the endpoint keeps** (checked 2026-12-20, `gpt-image-2`, codex-cli 0.179.0): **one image
   a call** (`n: 2` gave one, on a generation through the proxy and on a direct edit; Codex's tool
   sends no `n`), so a request for several makes one call per image, one after another, their usage
   added up; **no size** (`1024x1024` and `1024x1536` both came back `1536x1024`; Codex's tool
   sends `auto`), so `models()` lists `auto` alone and another size is refused as `invalid`; the
   quality and format are echoed. The answer names the model `gpt-image-2-codex`.
-- **The sign-in:** the CLI's, given by `codex app-server` (`initialize`, then `getAuthStatus` with
-  `includeToken`), started by the switchboard for each request as the bridges start it for the
-  budget (`spawnCodex`, `src/bridge/budget.ts`). The CLI owns the sign-in: before it answers it
-  refreshes a token about to expire (`AuthManager::auth`, `codex-rs/login`), and teleclaude never
-  reads `~/.codex/auth.json` or refreshes a token itself. The token stays in a `Secret` in the
-  switchboard. The runner's Codex sessions run their own app-server in their runners' processes;
-  the switchboard can't share those, so it starts its own, which lives for one question. Image
-  calls count against the ChatGPT plan; a refusal for the plan's limit becomes `limited`.
-- **Health:** the same question without the token: installed, signed in, with a ChatGPT account.
+- **The sign-in:** the CLI's, given by `codex app-server`, started by the switchboard for each
+  request as the bridges start it for the budget (`spawnCodex`, `src/bridge/budget.ts`). The CLI
+  owns the sign-in: before it answers it refreshes a token about to expire (`AuthManager::auth`,
+  `codex-rs/login`), and teleclaude never reads `~/.codex/auth.json` or refreshes a token itself.
+  The token stays in a `Secret` in the switchboard. The runner's Codex sessions run their own
+  app-server in their runners' processes; the switchboard can't share those, so it starts its own,
+  which lives for one question. Image calls count against the ChatGPT plan; a refusal for the
+  plan's limit becomes `limited`.
+- **`getAuthStatus` is deprecated:** `/// DEPRECATED in favor of GetAccount`
+  (`codex-rs/app-server-protocol/src/protocol/common.rs`, since openai/codex#6336, `e84e399`,
+  2025-11-07). Its replacement `account/read` gives no token, and the v2 requests that carry tokens
+  carry them the other way, from the client into Codex (`account/login/start` with
+  `chatgptAuthTokens`, marked internal; `account/chatgptAuthTokens/refresh`, which Codex asks of a
+  client in external-auth mode). No supported request gives a client Codex's own credentials, so
+  the adapter keeps the deprecated one, for the token only; everything else comes from v2 requests.
+  If a CLI drops it, the provider is `unavailable` ("the Codex CLI didn't say how to make
+  images"). Whether to stay on it is the owner's decision.
+- **Health:** the same questions without the token.
 - **`max-count`:** the most images one request may ask for; unset, any number.
 
 **Is the Codex CLI required?** Only for the Codex provider. On a machine without it, or signed
 out, the provider is `unavailable`: the tool and the app method are still there (the config turned
 them on), and a call is refused with the reason and the fix (`codex login`). Nothing falls back to
 another provider.
+
+**Hangs.** Nothing in the provider has a timeout; only the caller's signal ends its work. The
+project's stall checks (`src/runner/stall.ts`, `runner.stall`: `model` 2m with no output while
+waiting on the model, `tool` 10m and `quick` 2m for a tool call with no result, `background` 30m)
+live in each runner: they age a turn's calls on the harness's neutral events and tell the owner in
+the session's topic, offering to stop the turn or kill the command; they never end anything
+themselves. The switchboard, where the provider runs, has no such checks (its only stall limits are
+on incoming HTTP bodies). They don't reach the provider's work as it stands: an image job isn't
+part of a runner's turn (`image_generate` returns at once with a job id), the app-server question
+and the image call give no progress between start and answer, and a Mini App's call has no runner
+at all. Not built yet; proposed, for the owner to decide: (a) a session's job is watched by its
+runner as a call until its `image-result` arrives, aged as a `tool` call with the runner's own
+thresholds and reported the same way, with the choice to cancel the job (the switchboard aborts its
+signal); (b) an app's job, and the health check, need a switchboard-side watch, which has no
+thresholds or owner report of its own today, so it needs a decision on both.
 
 **Why not the proxy's routes.** CLIProxyAPI 8.1.27 forwards `/v1/images/*` for `gpt-image-2` to the
 same endpoint, its body unchanged (`executeDirectOpenAIImage`,

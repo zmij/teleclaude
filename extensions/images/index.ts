@@ -46,6 +46,7 @@ export interface ImagesExtensionHandle {
 export function systemCodexDeps(): CodexImageDeps {
   return {
     startCodex: spawnCodex,
+    env: process.env,
     fetch: (input, init) => fetch(input, init),
     now: Date.now,
   };

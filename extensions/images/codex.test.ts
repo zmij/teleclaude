@@ -3,28 +3,31 @@ import { describe, expect, it } from "vitest";
 import type { CodexProcess } from "../../src/bridge/budget.js";
 import {
   addUsage,
-  CODEX_BASE_URL,
   CODEX_DEFAULT_MODEL,
   type CodexImageDeps,
   CodexImageProvider,
   errorOf,
   flattenUsage,
 } from "./codex.js";
-import { accountIdOf, readCodexSignIn, signInOf } from "./codex-sign-in.js";
+import { accessOf, authClaimsOf, readCodexImageAccess } from "./codex-sign-in.js";
 import { ImageError, type ImageRequest } from "./provider.js";
 
 const ACCOUNT = "acct-fake-0001";
-/** A fake access token: a JWT's shape, with the account claim Codex's tokens carry. */
-const TOKEN = [
-  Buffer.from('{"alg":"none"}').toString("base64url"),
-  Buffer.from(
-    JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: ACCOUNT } }),
-  ).toString("base64url"),
-  "fakesignaturefakesignature",
-].join(".");
+
+/** A fake access token: a JWT's shape, with the auth claims Codex's tokens carry. */
+function fakeToken(claims: Record<string, unknown>): string {
+  return [
+    Buffer.from('{"alg":"none"}').toString("base64url"),
+    Buffer.from(JSON.stringify({ "https://api.openai.com/auth": claims })).toString("base64url"),
+    "fakesignaturefakesignature",
+  ].join(".");
+}
+
+const TOKEN = fakeToken({ chatgpt_account_id: ACCOUNT });
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
 const NOW = 1_800_000_000_000;
+const USER_AGENT = "teleclaude/0.179.0 (Ubuntu 26.4.0; x86_64) xterm";
 
 interface Call {
   url: string;
@@ -33,12 +36,45 @@ interface Call {
 
 type Answer = Response | Error | ((call: Call) => Response | Promise<Response>);
 
-/** How the fake `codex app-server` answers `getAuthStatus`. */
-type AuthAnswer =
-  | { result: Record<string, unknown> }
-  | { error: { message: string } }
-  | { exit: NodeJS.ErrnoException | undefined }
-  | "silent";
+/** How the fake `codex app-server` answers one method: a result, an error, or nothing. */
+type MethodAnswer = { result: unknown } | { error: { message: string } } | "silent";
+
+/** The answers of a signed-in CLI on the OpenAI provider, as the real one gave (shapes). */
+const DEFAULT_ANSWERS: Record<string, MethodAnswer> = {
+  initialize: { result: { userAgent: USER_AGENT, codexHome: "/home/someone/.codex" } },
+  getAuthStatus: {
+    result: { authMethod: "chatgpt", authToken: TOKEN, requiresOpenaiAuth: true },
+  },
+  "account/read": {
+    result: { account: { type: "chatgpt", email: null, planType: "plus" }, userId: null },
+  },
+  "modelProvider/list": {
+    result: {
+      data: [
+        {
+          id: "openai",
+          name: "OpenAI",
+          canEdit: false,
+          baseUrl: null,
+          settings: { type: "openai" },
+        },
+      ],
+      defaultProviderId: "openai",
+      canChangeDefault: true,
+    },
+  },
+  "modelProvider/capabilities/read": { result: { imageGeneration: true, webSearch: true } },
+  "experimentalFeature/list": {
+    result: {
+      data: [{ name: "view_image", enabled: true }],
+      nextCursor: "page-2",
+    },
+  },
+  "experimentalFeature/list#page-2": {
+    result: { data: [{ name: "image_generation", enabled: true }], nextCursor: null },
+  },
+  "configRequirements/read": { result: { requirements: null } },
+};
 
 interface FakeCodex {
   start: () => CodexProcess;
@@ -47,27 +83,34 @@ interface FakeCodex {
   killed: number;
 }
 
-function fakeCodex(auth: AuthAnswer): FakeCodex {
+function fakeCodex(
+  overrides: Record<string, MethodAnswer> = {},
+  exit?: NodeJS.ErrnoException,
+): FakeCodex {
+  const answers = { ...DEFAULT_ANSWERS, ...overrides };
   const fake: FakeCodex = { start: () => undefined as never, sent: [], killed: 0 };
   fake.start = () => {
     const sent: Record<string, unknown>[] = [];
     fake.sent.push(sent);
     let onLine: ((line: string) => void) | undefined;
     let onExit: ((error?: Error) => void) | undefined;
-    const answer = (message: unknown) => queueMicrotask(() => onLine?.(JSON.stringify(message)));
     return {
       write: (line) => {
         const message = JSON.parse(line) as Record<string, unknown>;
         sent.push(message);
-        if (message.method === "initialize") {
-          if (typeof auth === "object" && "exit" in auth) {
-            queueMicrotask(() => onExit?.(auth.exit));
-            return;
-          }
-          answer({ id: 0, result: {} });
-        } else if (message.method === "getAuthStatus" && auth !== "silent") {
-          answer({ id: 1, ...auth });
+        if (message.id === undefined) {
+          return;
         }
+        if (exit !== undefined) {
+          queueMicrotask(() => onExit?.(exit));
+          return;
+        }
+        const cursor = (message.params as { cursor?: string } | undefined)?.cursor;
+        const answer = answers[`${message.method}${cursor === undefined ? "" : `#${cursor}`}`];
+        if (answer === undefined || answer === "silent") {
+          return;
+        }
+        queueMicrotask(() => onLine?.(JSON.stringify({ id: message.id, ...answer })));
       },
       onLine: (listener) => {
         onLine = listener;
@@ -83,16 +126,20 @@ function fakeCodex(auth: AuthAnswer): FakeCodex {
   return fake;
 }
 
-const SIGNED_IN: AuthAnswer = {
-  result: { authMethod: "chatgpt", authToken: TOKEN, requiresOpenaiAuth: true },
-};
-
-function fakeDeps(options: { auth?: AuthAnswer; answers?: Answer[] } = {}) {
+function fakeDeps(
+  options: {
+    app?: Record<string, MethodAnswer>;
+    exit?: NodeJS.ErrnoException;
+    answers?: Answer[];
+    env?: Record<string, string>;
+  } = {},
+) {
   const calls: Call[] = [];
   const answers = [...(options.answers ?? [])];
-  const codex = fakeCodex(options.auth ?? SIGNED_IN);
+  const codex = fakeCodex(options.app, options.exit);
   const deps: CodexImageDeps = {
     startCodex: codex.start,
+    env: options.env ?? {},
     fetch: async (input, init) => {
       const call = { url: String(input), init };
       calls.push(call);
@@ -168,36 +215,36 @@ async function refusal(promise: Promise<unknown>): Promise<ImageError> {
 }
 
 describe("the Codex image adapter", () => {
-  it("generates at Codex's endpoint with the CLI's sign-in and reads the base64 answer", async () => {
+  it("generates at Codex's endpoint with the CLI's sign-in and Codex's headers", async () => {
     const { deps, calls, codex } = fakeDeps({ answers: [json(ANSWER)] });
     const result = await new CodexImageProvider(deps).generate(REQUEST, signal());
-    // The sign-in comes from codex app-server: initialize, initialized, getAuthStatus.
-    expect(codex.sent).toEqual([
-      [
-        {
-          id: 0,
-          method: "initialize",
-          params: { clientInfo: { name: "teleclaude", version: "1" } },
-        },
-        { method: "initialized" },
-        {
-          id: 1,
-          method: "getAuthStatus",
-          params: { includeToken: true, refreshToken: false },
-        },
-      ],
+    const sent = codex.sent[0] ?? [];
+    expect(sent.slice(0, 3)).toEqual([
+      { id: 0, method: "initialize", params: { clientInfo: { name: "teleclaude", version: "1" } } },
+      { method: "initialized" },
+      { id: 1, method: "getAuthStatus", params: { includeToken: true, refreshToken: false } },
     ]);
+    expect(sent.map((message) => message.method).slice(3)).toEqual([
+      "account/read",
+      "modelProvider/list",
+      "modelProvider/capabilities/read",
+      "experimentalFeature/list",
+      "configRequirements/read",
+      "experimentalFeature/list",
+    ]);
+    expect(codex.sent).toHaveLength(1);
     expect(codex.killed).toBe(1);
     expect(calls).toHaveLength(1);
     const call = calls[0] as Call;
-    expect(call.url).toBe(`${CODEX_BASE_URL}/images/generations`);
     expect(call.url).toBe("https://chatgpt.com/backend-api/codex/images/generations");
     expect(call.init?.method).toBe("POST");
     expect(call.init?.headers).toEqual({
-      "content-type": "application/json",
       originator: "teleclaude",
-      authorization: `Bearer ${TOKEN}`,
+      "user-agent": USER_AGENT,
+      version: "0.179.0",
       "chatgpt-account-id": ACCOUNT,
+      "content-type": "application/json",
+      authorization: `Bearer ${TOKEN}`,
     });
     // As Codex's own tool sends it: no n, the size auto.
     expect(JSON.parse(String(call.init?.body))).toEqual({
@@ -210,6 +257,43 @@ describe("the Codex image adapter", () => {
     expect(result.images).toEqual([{ bytes: PNG, mime: "image/png" }]);
     expect(result.revisedPrompt).toBeUndefined();
     expect(result.usage).toEqual(USAGE);
+  });
+
+  it("calls the provider's base URL when Codex's config moves it, with its other headers", async () => {
+    const { deps, calls } = fakeDeps({
+      answers: [json(ANSWER)],
+      env: { OPENAI_ORGANIZATION: "org-fake", OPENAI_PROJECT: "proj-fake" },
+      app: {
+        getAuthStatus: {
+          result: {
+            authMethod: "chatgptAuthTokens",
+            authToken: fakeToken({ chatgpt_account_id: ACCOUNT, chatgpt_account_is_fedramp: true }),
+          },
+        },
+        "modelProvider/list": {
+          result: {
+            data: [
+              {
+                id: "openai",
+                baseUrl: "https://gateway.example/backend-api/codex/",
+                settings: { type: "openai" },
+              },
+            ],
+            defaultProviderId: "openai",
+          },
+        },
+        "configRequirements/read": { result: { requirements: { enforceResidency: "us" } } },
+      },
+    });
+    await new CodexImageProvider(deps).generate(REQUEST, signal());
+    expect(calls[0]?.url).toBe("https://gateway.example/backend-api/codex/images/generations");
+    expect(calls[0]?.init?.headers).toMatchObject({
+      "OpenAI-Organization": "org-fake",
+      "OpenAI-Project": "proj-fake",
+      "x-openai-internal-codex-residency": "us",
+      "X-OpenAI-Fedramp": "true",
+      "chatgpt-account-id": ACCOUNT,
+    });
   });
 
   it("makes several images with a call each, adding up their usage", async () => {
@@ -277,7 +361,7 @@ describe("the Codex image adapter", () => {
       },
       signal(),
     );
-    expect(calls[0]?.url).toBe(`${CODEX_BASE_URL}/images/edits`);
+    expect(calls[0]?.url).toBe("https://chatgpt.com/backend-api/codex/images/edits");
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
       model: "gpt-image-2",
       prompt: "A red circle",
@@ -292,40 +376,79 @@ describe("the Codex image adapter", () => {
     });
   });
 
-  it("refuses without a usable sign-in, naming the fix, and calls nothing", async () => {
-    for (const [auth, why, fix] of [
+  it("refuses what Codex itself makes no images with, naming why, and calls nothing", async () => {
+    const auth = (result: Record<string, unknown>): Record<string, MethodAnswer> => ({
+      getAuthStatus: { result },
+    });
+    for (const [app, why, fix] of [
+      [auth({ authMethod: null, authToken: null }), "the Codex CLI isn't signed in", "codex login"],
       [
-        { result: { authMethod: null, authToken: null, requiresOpenaiAuth: true } },
-        "the Codex CLI isn't signed in",
+        auth({ authMethod: "apikey", authToken: "sk-fake" }),
+        "Codex makes no images with its apikey sign-in, only with a ChatGPT one",
         "codex login",
       ],
       [
-        { result: { authMethod: "apikey", authToken: "sk-fake", requiresOpenaiAuth: true } },
-        "the Codex CLI is signed in with apikey, not a ChatGPT account",
-        "codex login",
+        auth({ authMethod: "personalAccessToken", authToken: null }),
+        "Codex makes images with its personalAccessToken sign-in, but codex app-server never gives that sign-in's credentials to a client",
+        undefined,
       ],
       [
-        { exit: Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }) },
-        "the Codex CLI isn't installed",
-        "install the Codex CLI, then codex login",
-      ],
-      [
-        // A sign-in whose refresh failed for good: the CLI gives no token.
-        { result: { authMethod: "chatgpt", authToken: null, requiresOpenaiAuth: true } },
+        auth({ authMethod: "chatgpt", authToken: null }),
         "the Codex CLI's ChatGPT sign-in has no token to use",
         "codex login",
       ],
       [
-        { error: { message: "unknown method" } },
-        "the Codex CLI didn't give its sign-in",
+        { "account/read": { result: { account: { type: "chatgpt", planType: "free" } } } },
+        "Codex makes no images on the ChatGPT Free plan",
+        undefined,
+      ],
+      [
+        {
+          "experimentalFeature/list": {
+            result: { data: [{ name: "image_generation", enabled: false }], nextCursor: null },
+          },
+        },
+        "Codex's image_generation feature is off",
+        "codex features enable image_generation",
+      ],
+      [
+        { "modelProvider/capabilities/read": { result: { imageGeneration: false } } },
+        "Codex's model provider doesn't offer image generation",
+        undefined,
+      ],
+      [
+        {
+          "modelProvider/list": {
+            result: {
+              data: [{ id: "corp", baseUrl: null, settings: { type: "customGateway" } }],
+              defaultProviderId: "corp",
+            },
+          },
+        },
+        "Codex's model provider is corp (customGateway); images are made only with the OpenAI provider, whose headers clients can see",
+        undefined,
+      ],
+      [
+        { getAuthStatus: { error: { message: "unknown method" } } },
+        "the Codex CLI didn't say how to make images",
         "codex login",
       ],
-    ] as [AuthAnswer, string, string][]) {
-      const { deps, calls } = fakeDeps({ auth });
+    ] as [Record<string, MethodAnswer>, string, string | undefined][]) {
+      const { deps, calls } = fakeDeps({ app });
       const error = await refusal(new CodexImageProvider(deps).generate(REQUEST, signal()));
-      expect(error).toMatchObject({ kind: "unavailable", message: why, fix });
+      expect(error).toMatchObject({ kind: "unavailable", message: why });
+      expect(error.fix).toBe(fix);
       expect(calls).toEqual([]);
     }
+    const missing = fakeDeps({
+      exit: Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }),
+    });
+    const error = await refusal(new CodexImageProvider(missing.deps).generate(REQUEST, signal()));
+    expect(error).toMatchObject({
+      kind: "unavailable",
+      message: "the Codex CLI isn't installed",
+      fix: "install the Codex CLI, then codex login",
+    });
   });
 
   it("fails when the endpoint can't be reached", async () => {
@@ -338,7 +461,7 @@ describe("the Codex image adapter", () => {
     expect(error.detail).toBe("ENOTFOUND");
   });
 
-  it("passes the caller's abort on as it is, from the call and from the sign-in", async () => {
+  it("passes the caller's abort on as it is, from the call and from app-server", async () => {
     const controller = new AbortController();
     const { deps } = fakeDeps({
       answers: [
@@ -353,7 +476,7 @@ describe("the Codex image adapter", () => {
     );
 
     const waiting = new AbortController();
-    const silent = fakeDeps({ auth: "silent" });
+    const silent = fakeDeps({ app: { getAuthStatus: "silent" } });
     const pending = new CodexImageProvider(silent.deps).generate(REQUEST, waiting.signal);
     await new Promise((resolve) => setTimeout(resolve, 0));
     waiting.abort(new Error("gone"));
@@ -404,14 +527,14 @@ describe("the Codex image adapter", () => {
     expect(error.kind).toBe("failed");
   });
 
-  it("reports the model, the one size, the max count, and the sign-in's health", async () => {
+  it("reports the model, the one size, the max count, and Codex's gates as health", async () => {
     expect(
       await new CodexImageProvider(fakeDeps().deps, { model: "gpt-image-2.5" }).models(),
     ).toEqual([{ model: "gpt-image-2.5", edits: true, sizes: ["auto"] }]);
     expect(await new CodexImageProvider(fakeDeps().deps, { maxCount: 4 }).models()).toEqual([
       { model: "gpt-image-2", edits: true, sizes: ["auto"], maxCount: 4 },
     ]);
-    const healthy = fakeDeps();
+    const healthy = fakeDeps({ app: { getAuthStatus: { result: { authMethod: "chatgpt" } } } });
     expect(await new CodexImageProvider(healthy.deps).health()).toEqual({ ok: true });
     // Health asks without the token.
     expect(healthy.codex.sent[0]?.[2]).toEqual({
@@ -421,18 +544,16 @@ describe("the Codex image adapter", () => {
     });
     expect(
       await new CodexImageProvider(
-        fakeDeps({ auth: { result: { authMethod: null, authToken: null } } }).deps,
+        fakeDeps({ app: { getAuthStatus: { result: { authMethod: null } } } }).deps,
       ).health(),
     ).toEqual({ ok: false, why: "the Codex CLI isn't signed in", fix: "codex login" });
     expect(
       await new CodexImageProvider(
-        fakeDeps({ auth: { exit: Object.assign(new Error("ENOENT"), { code: "ENOENT" }) } }).deps,
+        fakeDeps({
+          app: { "account/read": { result: { account: { type: "chatgpt", planType: "free" } } } },
+        }).deps,
       ).health(),
-    ).toEqual({
-      ok: false,
-      why: "the Codex CLI isn't installed",
-      fix: "install the Codex CLI, then codex login",
-    });
+    ).toEqual({ ok: false, why: "Codex makes no images on the ChatGPT Free plan" });
   });
 
   it("never shows the token in what it throws", async () => {
@@ -444,28 +565,38 @@ describe("the Codex image adapter", () => {
   });
 });
 
-describe("the Codex CLI's sign-in", () => {
-  it("keeps the token secret and reads the account from it", async () => {
-    const state = signInOf(SIGNED_IN.result);
-    expect(state).toMatchObject({ state: "signed-in", method: "chatgpt", accountId: ACCOUNT });
-    expect(`${inspect(state)} ${JSON.stringify(state)}`).not.toContain(TOKEN);
-    expect(signInOf({ authMethod: "chatgptAuthTokens", authToken: TOKEN })).toMatchObject({
-      state: "signed-in",
+describe("what Codex says about making images", () => {
+  it("keeps the token secret", () => {
+    const access = accessOf({
+      method: "chatgpt",
+      token: TOKEN,
+      wantToken: true,
+      account: { account: { type: "chatgpt", planType: "pro" } },
+      providers: {
+        data: [{ id: "openai", settings: { type: "openai" } }],
+        defaultProviderId: "openai",
+      },
+      capabilities: { imageGeneration: true },
+      featureEnabled: true,
+      requirements: null,
+      userAgent: USER_AGENT,
+      env: {},
     });
+    expect(access.ok).toBe(true);
+    expect(`${inspect(access)} ${JSON.stringify(access)}`).not.toContain(TOKEN);
   });
 
-  it("has no account for a token that isn't a JWT or names none", () => {
-    expect(accountIdOf("opaque-token")).toBeUndefined();
-    expect(accountIdOf("a.not-base64-json.c")).toBeUndefined();
-    const other = `x.${Buffer.from('{"sub":"u"}').toString("base64url")}.y`;
-    expect(accountIdOf(other)).toBeUndefined();
+  it("reads no claims from a token that isn't a JWT", () => {
+    expect(authClaimsOf("opaque-token")).toBeUndefined();
+    expect(authClaimsOf("a.not-base64-json.c")).toBeUndefined();
+    expect(authClaimsOf(`x.${Buffer.from('{"sub":"u"}').toString("base64url")}.y`)).toBeUndefined();
   });
 
   it("reports an app-server that ends before answering", async () => {
-    const codex = fakeCodex({ exit: new Error("crashed") });
-    await expect(readCodexSignIn(codex.start, { token: false }, signal())).rejects.toThrow(
-      "codex app-server ended: crashed",
-    );
+    const codex = fakeCodex({}, new Error("crashed"));
+    await expect(
+      readCodexImageAccess(codex.start, { token: false, env: {} }, signal()),
+    ).rejects.toThrow("crashed");
   });
 });
 

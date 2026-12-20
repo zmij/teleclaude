@@ -145,8 +145,8 @@ custody plans.
 ## Images
 
 A bot with the [images extension](images.md) on its Codex provider makes pictures at Codex's own
-image endpoints with the **Codex CLI**'s ChatGPT sign-in (`codex login`), as the budget reading
-does; it doesn't use the proxy. No session on Codex models is needed.
+image endpoints with the **Codex CLI**'s sign-in (`codex login`), where Codex's own image tool
+works; it doesn't use the proxy. No session on Codex models is needed.
 
 ## Switching models
 
