@@ -1528,6 +1528,7 @@ describe("switchboard with Telegram, store and sessions", () => {
           "timers",
           "jobs",
           "secretary",
+          "grants",
         ],
       },
     ]);
@@ -1852,9 +1853,10 @@ describe("switchboard with Telegram, store and sessions", () => {
     await runner.request({ type: "runner", sessionId: "a", name: "a", harness: true });
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
-    expect(ownerMenu().slice(-10)).toEqual([
+    expect(ownerMenu().slice(-11)).toEqual([
       "jobs",
       "secretary",
+      "grants",
       "reload_plugins",
       "reload_skills",
       "model",
@@ -2739,6 +2741,9 @@ describe("switchboard with Telegram, store and sessions", () => {
       await vi.waitFor(() =>
         expect(events.at(-1)).toMatchObject({ type: "poll-closed", reason: "min-answers" }),
       );
+      // Its work is for whom the session worked for when it made the poll (nobody delivered
+      // anything yet: its own terminal's), not for the voters (docs/design/model-tools.md).
+      expect(events.at(-1)).toMatchObject({ attribution: { kind: "unknown" } });
       expect(events.filter((event) => event.type === "poll-vote")).toEqual([
         expect.objectContaining({ options: ["sushi"], allowed: true, totalVoters: 1 }),
         expect.objectContaining({ options: ["pizza"], totalVoters: 2 }),

@@ -433,6 +433,8 @@ A reload picks up:
   sandbox session's roles change at once).
   Profiles added, removed or moved, or sandboxes turned on or off, need a restart.
 
+- **Grants** (`grants:`): apply at once.
+
 Everything else (the token, other changes to roles, commands, groups, watches, the switchboard's own settings and
 so on) is reported as needing a restart. A change that needs one stays reported by later reloads
 until the switchboard restarts.
@@ -536,6 +538,49 @@ telegram:
   `50`), and counts the turns it leaves out. `to` takes only `dm`. See
   [Sandboxes](sandboxes.md#digests).
 - `apps` is read and checked now and used by a later step of the design.
+
+## Grants for model tools
+
+Model tools (image generation first) spend the bot's paid model on someone's behalf, so each call
+asks you first, in your private chat, naming the person the call is for, the session or app, its
+role and the request: **Allow once**, **Allow always** for that person, **Deny**, or **Deny
+always** for that person. Only your press counts. Calls made for you are asked about like anyone's.
+The design is in [docs/design/model-tools.md](design/model-tools.md#permission-per-user-grants).
+
+`grants:` allows calls in advance, by capability, so they ask you nothing:
+
+```yaml
+telegram:
+  my_bot:
+    grants: # optional
+      images.generate: # generating and editing images
+        - { people: [creator] } # every creator of the bot
+        - { role: artist } # calls of work done as this role
+        - { sandbox: helpers } # calls of this sandbox profile's sessions
+        - { person: 123456789 } # one person, by Telegram user id
+```
+
+- Each entry has exactly one key. `people` takes access classes, as `instructions-from` names
+  them: `owner`, `creator`, `dm`, `group`, `stranger`. `role` matches the role the work came
+  through (a message's `as_role`, a session message's role), not every role the session holds.
+  `sandbox` matches the calling session's sandbox profile.
+- Checked when the config loads: an unknown capability, role or profile is an error. A
+  [reload](#reloading-the-config) applies a change at once.
+- **Whom a call is for** is the switchboard's own record of the session's current work, never the
+  session's word: the person whose message (or reaction, poll or Telegram terminal input) started
+  it, also down a chain of sessions. A session's own terminal acts as you. A timer's firing is for
+  the timer and the person its setter worked for; a watch's event is for the watch.
+- **The order:** a call for a peer bot is denied with no prompt; a stored "deny always" denies; a
+  stored "allow always" or a matching `grants:` entry allows; otherwise you are asked. A stored
+  denial wins over `grants:`.
+- **A prompt waits** for the extension's `permission-timeout` (a duration in its section, 5
+  minutes by default), then the call is denied this time: nothing is stored, and the next call asks
+  again. A switchboard restart forgets waiting prompts, and their calls are denied.
+- **Allow always and deny always** are kept in the bot's store for that person (or that timer or
+  watch) and capability, whatever the session or app, until you revoke them with
+  [`/grants`](command-reference.md#in-telegram-the-bots-own-commands) in your private chat. It
+  lists them with a button to revoke each, and the `grants:` entries apart: those change in the
+  config.
 
 ## Target sessions
 

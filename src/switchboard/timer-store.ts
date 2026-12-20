@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { WorkAttribution } from "../shared/session-trust.js";
 import type { TimerDo } from "../shared/timers.js";
 
 /**
@@ -62,6 +63,11 @@ export interface TimerSpec {
   do?: TimerDo;
   /** What a program kept with its timer (JSON). */
   data?: unknown;
+  /**
+   * Whom its setter (a session) worked for when it set it
+   * (docs/design/model-tools.md#whom-a-call-is-for): its fires' work is that.
+   */
+  for?: WorkAttribution;
 }
 
 export interface TimerRecord {

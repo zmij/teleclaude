@@ -327,6 +327,7 @@ Never the caller's word:
 - **Terminals:** a session's own interactive terminal (a person at the harness, not Telegram)
   acts as the owner, for now. A Telegram terminal (a runner session's terminal topic) knows who
   wrote: its work is attributed to that person (owner's decision).
+- **Reactions** start work attributed to the reacting user, as messages are to their sender.
 - **Peer bots:** a call on behalf of a peer bot is denied, with no prompt (owner's decision).
 
 ### The prompt

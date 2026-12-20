@@ -284,6 +284,10 @@ export const BOT_COMMANDS = {
     description: "Secretary mode's chats: /secretary, /secretary route|reply <chat> on|off",
     ownerOnly: true,
   },
+  grants: {
+    description: "Who may use model tools without asking: grants and denials, each to revoke",
+    ownerOnly: true,
+  },
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 } as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 

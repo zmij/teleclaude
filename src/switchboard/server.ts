@@ -160,7 +160,11 @@ import {
   roleFitKey,
   roleFitText,
 } from "../shared/session-filter.js";
-import { treatmentOf, type WorkAttribution } from "../shared/session-trust.js";
+import {
+  type PersonAttribution,
+  treatmentOf,
+  type WorkAttribution,
+} from "../shared/session-trust.js";
 import type { SettingsReport } from "../shared/settings.js";
 import {
   groupId,
@@ -314,7 +318,7 @@ import { setterRef, type Timers, timerView } from "./timers.js";
 import { Transfers } from "./transfers.js";
 import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
 import { messageKey, triggerOf, UsageTriggers } from "./usage-triggers.js";
-import { workStartOf } from "./work-attribution.js";
+import { workRoleOf, workStartOf } from "./work-attribution.js";
 
 /** The key of a session's settings under which the switchboard keeps its watches (#saveWatches). */
 const WATCHES_SETTING = "watches";
@@ -377,6 +381,16 @@ export interface ReplyOption {
   replyStrict?: boolean;
   /** A part of the replied message's text to quote (Telegram's partial quote). */
   quote?: string;
+}
+
+/** An attached session's call, as a per-user grant check needs it (grantCallerOf). */
+export interface GrantCaller {
+  sessionId: string;
+  name: string;
+  roles: string[];
+  attribution: WorkAttribution;
+  role?: string;
+  sandbox?: string;
 }
 
 /** The attribution line a post starts with, in italics (docs/design/fan-out.md). */
@@ -861,7 +875,12 @@ export interface SwitchboardServerOptions {
   transcribe?: (request: TranscribeRequest & { chatId: number }) => Promise<TranscribeResult>;
   /** Sends, closes and reports polls. */
   polls?: {
-    create(spec: PollSpec, chatId: number, replyTo?: number): Promise<PollState>;
+    create(
+      spec: PollSpec,
+      chatId: number,
+      replyTo?: number,
+      origin?: WorkAttribution,
+    ): Promise<PollState>;
     close(id: string): Promise<PollState>;
     results(id: string): PollState;
     list(openOnly: boolean): PollSummary[];
@@ -1804,9 +1823,13 @@ export class SwitchboardServer {
    * What each session works on now, by harness session id
    * (docs/design/multi-session.md#trust-between-sessions): whom its latest
    * work was started by, and the session it came from when it was a session
-   * message (replies to its posts go there).
+   * message (replies to its posts go there), and the role it works as, when
+   * it came through one (docs/design/model-tools.md#whom-a-call-is-for).
    */
-  readonly #work = new Map<string, { attribution: WorkAttribution; requester?: string }>();
+  readonly #work = new Map<
+    string,
+    { attribution: WorkAttribution; requester?: string; role?: string }
+  >();
   /** What started each session's metered work (usage-triggers.ts, docs/metering.md). */
   readonly #usageTriggers = new UsageTriggers();
   /**
@@ -5089,7 +5112,7 @@ export class SwitchboardServer {
     // An answer to the session's own message leaves where replies to its posts go.
     const requester =
       start.keepRequester === true ? this.#work.get(sessionId)?.requester : start.requester;
-    this.#setWork(sessionId, start.start, requester);
+    this.#setWork(sessionId, start.start, requester, workRoleOf(event));
   }
 
   /** Notes what an event delivered to a session starts of its metered work (see #usageTriggers). */
@@ -5113,9 +5136,18 @@ export class SwitchboardServer {
   }
 
   /** Records whom a session's current work is for (see #work). */
-  #setWork(sessionId: string, attribution: WorkAttribution, requester?: string): void {
+  #setWork(
+    sessionId: string,
+    attribution: WorkAttribution,
+    requester?: string,
+    role?: string,
+  ): void {
     this.#work.delete(sessionId);
-    this.#work.set(sessionId, { attribution, ...(requester !== undefined && { requester }) });
+    this.#work.set(sessionId, {
+      attribution,
+      ...(requester !== undefined && { requester }),
+      ...(role !== undefined && { role }),
+    });
     while (this.#work.size > MAX_WORK) {
       const oldest = this.#work.keys().next().value;
       if (oldest === undefined) {
@@ -7509,6 +7541,58 @@ export class SwitchboardServer {
   }
 
   /**
+   * A person's work as the switchboard attributes it now: their access to
+   * the bot (the owner, DM, group, both, or none: a stranger) and whether
+   * they are one of its creators. For an app's call (docs/design/model-tools.md#whom-a-call-is-for).
+   */
+  personWork(userId: number): PersonAttribution {
+    if (userId === this.#options.ownerChatId) {
+      return { kind: "person", id: userId, access: "owner" };
+    }
+    const given = this.#options.accessOf?.(userId);
+    const access =
+      given === "owner" || given === "dm" || given === "group" || given === "both"
+        ? given
+        : "stranger";
+    return {
+      kind: "person",
+      id: userId,
+      access,
+      ...(this.#options.sandboxes?.creators.has(userId) === true && { creator: true as const }),
+    };
+  }
+
+  /**
+   * What a per-user grant check needs of an attached session's call, by the
+   * session's identity (docs/design/model-tools.md#whom-a-call-is-for): whom
+   * its current work is for (unknown when nothing delivered started it: its
+   * own terminal), the role that work is for, its name and the roles it
+   * holds, and its sandbox profile. Undefined when no attached session has
+   * that identity.
+   */
+  grantCallerOf(identity: string): GrantCaller | undefined {
+    if (identity === "") {
+      return undefined;
+    }
+    for (const [sessionId, known] of this.#identities) {
+      if (known.id !== identity || !this.#attachments.canSend(sessionId)) {
+        continue;
+      }
+      const work = this.#work.get(sessionId);
+      const sandbox = this.#sandboxSessions.get(sessionId);
+      return {
+        sessionId,
+        name: known.name,
+        roles: this.#heldBy(sessionId),
+        attribution: work?.attribution ?? { kind: "unknown" },
+        ...(work?.role !== undefined && { role: work.role }),
+        ...(sandbox !== undefined && { sandbox: sandbox.profile }),
+      };
+    }
+    return undefined;
+  }
+
+  /**
    * The chat a sandbox session's requests waiting for the owner show in: its
    * creator's DM (the sandbox's terminal); none for any other session.
    */
@@ -9771,7 +9855,13 @@ export class SwitchboardServer {
               this.#respond(connection, id, "poll-failed", reply.error);
               return;
             }
-            const poll = await polls.create(request.poll, chatId, reply.replyTo);
+            // Whom the session works for now: the closed poll's work is theirs.
+            const poll = await polls.create(
+              request.poll,
+              chatId,
+              reply.replyTo,
+              this.#work.get(sessionId)?.attribution ?? { kind: "unknown" },
+            );
             this.#notePosted(sessionId, chatId, request.poll.threadId);
             this.#noteCreated(sessionId, [
               `poll:${poll.id}`,
@@ -11936,7 +12026,16 @@ export class SwitchboardServer {
           return;
         }
         try {
-          const set = timers.set(setter, action.spec, route ?? undefined, todo);
+          // Whom the session works for now: the timer's fires work for them
+          // (docs/design/model-tools.md#whom-a-call-is-for).
+          const set = timers.set(
+            setter,
+            action.spec,
+            route ?? undefined,
+            todo,
+            undefined,
+            this.#work.get(sessionId)?.attribution ?? { kind: "unknown" },
+          );
           const view = timerView(set.timer);
           answer({
             summary: `Timer set: ${describeTimer(view)}.${set.replaced === undefined ? "" : ` It replaced the timer of that name (${set.replaced.id}).`}`,
@@ -12165,6 +12264,7 @@ export class SwitchboardServer {
         },
       }),
       ...(spec.data !== undefined && { data: spec.data }),
+      ...(spec.for !== undefined && { attribution: spec.for }),
     };
   }
 

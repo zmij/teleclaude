@@ -51,16 +51,39 @@ export type PeopleAccess = (typeof PEOPLE_ACCESS)[number];
  * - `trigger`: a non-human trigger, by kind;
  * - `unknown`: nothing the switchboard delivered (the session's own terminal,
  *   or nothing yet since it attached).
+ *
+ * Work a timer or a watch started says which (docs/design/model-tools.md#whom-a-call-is-for):
+ * `timer`, the id of the timer that fired, the rest being whom its setter
+ * worked for when it set it; `watch`, on a trigger, the watch whose event it
+ * is (`github:owner/repo`, as metering names it). Per-user grants are keyed
+ * on them; trust between sessions goes by the rest alone.
  */
-export type WorkAttribution =
-  | {
-      kind: "person";
-      id: number;
-      access: "owner" | "dm" | "group" | "both" | "stranger";
-      creator?: true;
-    }
-  | { kind: "trigger"; trigger: TriggerKind }
-  | { kind: "unknown" };
+export type WorkAttribution = (
+  | PersonAttribution
+  | { kind: "trigger"; trigger: TriggerKind; watch?: string }
+  | { kind: "unknown" }
+) & { timer?: string };
+
+/** Work attributed to a person. */
+export interface PersonAttribution {
+  kind: "person";
+  id: number;
+  access: "owner" | "dm" | "group" | "both" | "stranger";
+  creator?: true;
+}
+
+/** The longest timer id or watch name an attribution carries. */
+const MAX_VIA = 200;
+
+/** A timer's id or a watch's name as an attribution carries it: short and printable, no spaces. */
+function viaOf(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= MAX_VIA &&
+    /^[\x21-\x7e]+$/.test(value)
+    ? value
+    : undefined;
+}
 
 /** One entry of a role's `instructions-from:`. */
 export interface InstructionsFromEntry {
@@ -92,10 +115,21 @@ export function parseWorkAttribution(value: unknown): WorkAttribution {
     return { kind: "unknown" };
   }
   const record = value as Record<string, unknown>;
+  const timer = viaOf(record.timer);
+  const parsed = parseKind(record);
+  return timer === undefined ? parsed : { ...parsed, timer };
+}
+
+function parseKind(record: Record<string, unknown>): WorkAttribution {
   if (record.kind === "trigger") {
     const trigger = record.trigger;
+    const watch = viaOf(record.watch);
     return (TRIGGER_KINDS as readonly unknown[]).includes(trigger)
-      ? { kind: "trigger", trigger: trigger as TriggerKind }
+      ? {
+          kind: "trigger",
+          trigger: trigger as TriggerKind,
+          ...(watch !== undefined && { watch }),
+        }
       : { kind: "unknown" };
   }
   if (record.kind === "person") {
@@ -124,9 +158,7 @@ export function parseWorkAttribution(value: unknown): WorkAttribution {
 }
 
 /** The access levels a person's attribution matches in `people:`. */
-export function peopleAccessOf(
-  attribution: Extract<WorkAttribution, { kind: "person" }>,
-): PeopleAccess[] {
+export function peopleAccessOf(attribution: PersonAttribution): PeopleAccess[] {
   if (attribution.access === "owner") {
     return ["owner"];
   }
