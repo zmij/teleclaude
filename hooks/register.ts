@@ -8891,6 +8891,21 @@ function heldBatchText(
   );
 }
 
+/**
+ * Keeps the latest chat where the session's MCP server reads it (`ctl latest-chat`,
+ * src/shared/latest-chat.ts): its tools fill in a call that names no chat from it.
+ */
+function keepLatestChat($: EngineInterface): void {
+  if (lastChat === undefined) {
+    return;
+  }
+  void ctl($, ["latest-chat"], undefined, JSON.stringify(lastChat)).then((result) => {
+    if (!result.ok) {
+      $.ui.toast(`teleclaude: keeping the latest chat failed: ${result.message ?? result.error}`);
+    }
+  });
+}
+
 /** Several held messages in one turn of this session (#225). */
 function toMainSessionBatch($: EngineInterface, messages: IncomingMessage[], note?: string): void {
   const last = messages[messages.length - 1];
@@ -8902,6 +8917,7 @@ function toMainSessionBatch($: EngineInterface, messages: IncomingMessage[], not
     chatId: last.chat.id,
     ...(last.chat.threadId !== undefined && { threadId: last.chat.threadId }),
   };
+  keepLatestChat($);
   $.ui.toast(`Telegram · ${last.bot} · ${messages.length} held messages`);
   const prompt = heldBatchText(messages, (message) => {
     const event = messageEventOf(message);
@@ -9280,6 +9296,7 @@ function submitQueuedBatch($: EngineInterface, held: HeldMessage[]): void {
     chatId: last.message.chat.id,
     ...(last.message.chat.threadId !== undefined && { threadId: last.message.chat.threadId }),
   };
+  keepLatestChat($);
   $.ui.toast(`Telegram · ${held.length} messages that came during the turn`);
   const prompt =
     `${held.length} Telegram messages that came while you were busy with the last turn, ` +
@@ -9315,6 +9332,7 @@ function submitToMainSession($: EngineInterface, message: IncomingMessage, note?
       ephemeral: { userId: message.from.id, id: message.ephemeral.id },
     }),
   };
+  keepLatestChat($);
   $.ui.toast(
     `Telegram · ${message.bot} · ${message.from.name ?? message.who}: ${(message.text || message.media?.description || "").slice(0, 80)}`,
   );

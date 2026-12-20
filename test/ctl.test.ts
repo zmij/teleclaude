@@ -5,6 +5,7 @@ import path from "node:path";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { identityDir, identityPath, writeIdentity } from "../src/shared/identity.js";
+import { latestChatPath, readLatestChat } from "../src/shared/latest-chat.js";
 import { MessageStore } from "../src/switchboard/store.js";
 
 /**
@@ -53,6 +54,19 @@ describe("ctl command line", () => {
 
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it("keeps a session's latest chat for its MCP server", async () => {
+    expect(run(["latest-chat"], "{}").out).toMatchObject({ ok: false });
+    expect(run(["latest-chat", "--session=s9"], '{"bot":"b"}').out).toMatchObject({ ok: false });
+    expect(
+      run(["latest-chat", "--session=s9"], '{"bot":"-dash_bot","chatId":-100,"threadId":4}').out,
+    ).toEqual({ ok: true });
+    expect(await readLatestChat(latestChatPath("s9", path.join(dir, "teleclaude")))).toEqual({
+      bot: "-dash_bot",
+      chatId: -100,
+      threadId: 4,
+    });
   });
 
   it("lists bots without a session", () => {

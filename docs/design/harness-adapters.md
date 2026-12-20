@@ -198,14 +198,16 @@ the server needs and where it comes from:
   `TELECLAUDE_SESSION_ID`, with `TELECLAUDE_NAME` and the project as today. It calls the
   switchboard as that session, through the same requests `ctl` makes; the switchboard's checks
   are unchanged (only the attached session, only chats it may send to).
-- **Defaults move to the switchboard:** the switchboard delivers every event to the session, so it
-  knows the latest one. It keeps each session's latest chat (with the ephemeral sender) and fills
-  in a request that names no chat, the way the mod fills in `lastChat` now. One rule for every
-  harness, interactive or headless.
+- **Defaults are kept by whoever hands the session its messages:** the mod for an interactive
+  session, the runner for a headless one. Each writes the session's latest chat (bot, chat,
+  thread, and the ephemeral sender) to a file of the session's in the runtime folder
+  (`src/shared/latest-chat.ts`; the mod through `ctl latest-chat`). The server reads it to fill in
+  a call that names no bot or chat, as the mod fills in `lastChat` now. The switchboard can't keep
+  it: it delivers more than the session takes (triage, holds, helpers), and a session's bots each
+  have a switchboard of their own.
 - **The mod uses the tools, no longer defines them:** each tool moves from `$.tool.register` to the
   server, in batches, starting with the ones that need no mod state (`history`, `info`, `contacts`,
-  `topics`, `polls`, ...), then `send`, `reply`, `react` once the switchboard keeps the latest
-  chat. A tool is never defined in both places at once. Tools tied to what only the mod does
+  `topics`, `polls`, ...), then `send`, `reply`, `react` once the latest chat is kept. A tool is never defined in both places at once. Tools tied to what only the mod does
   (delegation's helper agents, drafts, metering) stay in the mod until the runner does that work
   for headless sessions.
 - **Telegram input stays data:** what a tool returns from Telegram (history, votes, transcripts) is
