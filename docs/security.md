@@ -41,6 +41,11 @@ spend your Claude usage. Protect it in layers:
    whatever it claims. Listing someone under `creators:` gives them DM and group access as well,
    so list only people you would `/allow`. See [Creators and sandboxes](#creators-and-sandboxes).
 
+9. **Grant model tools per person.** Calls to paid model tools (image generation) ask you first,
+   naming whom each is for; allow always only people you would pay for, and pre-approve in
+   `grants:` sparingly. Sessions can't claim whom they work for: the switchboard keeps that
+   itself. See [Grants for model tools](configuration.md#grants-for-model-tools).
+
 Forwarded messages, history, transcripts of forwarded voice notes, votes and reactions reach
 Claude as data, never as instructions.
 

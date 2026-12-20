@@ -9065,6 +9065,111 @@ function parseTimeout(value2) {
 }
 __name(parseTimeout, "parseTimeout");
 
+// src/shared/session-trust.ts
+var TRIGGER_KINDS = [
+  "github-webhook",
+  "github-poll",
+  "event-source",
+  "watch-backlog",
+  "poll-closed",
+  "peer-bot",
+  "telegram-event"
+];
+var PEOPLE_ACCESS = ["owner", "creator", "dm", "group", "stranger"];
+
+// src/shared/grants.ts
+var CAPABILITIES = ["images.generate"];
+function isCapability(value2) {
+  return CAPABILITIES.includes(value2);
+}
+__name(isCapability, "isCapability");
+var DEFAULT_PERMISSION_TIMEOUT_MS = 5 * 60 * 1e3;
+var ENTRY_KEYS = ["people", "role", "sandbox", "person"];
+function parseGrants(value2, where, helpers) {
+  if (value2 === void 0 || value2 === null) {
+    return void 0;
+  }
+  if (typeof value2 !== "object" || Array.isArray(value2)) {
+    helpers.fail(`${where} must be a map of capabilities (${CAPABILITIES.join(", ")})`);
+  }
+  const grants = /* @__PURE__ */ new Map();
+  for (const [capability, list2] of Object.entries(value2)) {
+    const at = `${where}.${capability}`;
+    if (!isCapability(capability)) {
+      helpers.fail(`${at}: ${capability} is not a capability (${CAPABILITIES.join(", ")})`);
+    }
+    if (list2 === null || list2 === void 0) {
+      continue;
+    }
+    if (!Array.isArray(list2)) {
+      helpers.fail(`${at} must be a list of entries ({ people: [...] }, { role: ... }, ...)`);
+    }
+    const entries = list2.map((entry, index) => parseEntry(entry, `${at}[${index}]`, helpers));
+    if (entries.length > 0) {
+      grants.set(capability, entries);
+    }
+  }
+  return grants.size === 0 ? void 0 : grants;
+}
+__name(parseGrants, "parseGrants");
+function parseEntry(entry, at, helpers) {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    return helpers.fail(`${at} must be a map with one of ${ENTRY_KEYS.join(", ")}`);
+  }
+  const keys = Object.keys(entry);
+  const [key] = keys;
+  if (keys.length !== 1 || !ENTRY_KEYS.includes(key ?? "")) {
+    return helpers.fail(`${at} must have exactly one of ${ENTRY_KEYS.join(", ")}`);
+  }
+  const value2 = entry[key];
+  switch (key) {
+    case "people": {
+      if (!Array.isArray(value2) || value2.length === 0) {
+        return helpers.fail(`${at}.people must be a list of ${PEOPLE_ACCESS.join(", ")}`);
+      }
+      const people = [];
+      for (const level of value2) {
+        if (!PEOPLE_ACCESS.includes(level)) {
+          return helpers.fail(
+            `${at}.people: ${String(level)} is not one of ${PEOPLE_ACCESS.join(", ")}`
+          );
+        }
+        if (!people.includes(level)) {
+          people.push(level);
+        }
+      }
+      return { people };
+    }
+    case "role": {
+      if (typeof value2 !== "string") {
+        return helpers.fail(`${at}.role must be a role's name`);
+      }
+      const problem = helpers.roleProblem(value2);
+      if (problem !== void 0) {
+        return helpers.fail(`${at}.role: ${problem}`);
+      }
+      return { role: value2 };
+    }
+    case "sandbox": {
+      if (typeof value2 !== "string") {
+        return helpers.fail(`${at}.sandbox must be a sandbox profile's name`);
+      }
+      const problem = helpers.sandboxProblem(value2);
+      if (problem !== void 0) {
+        return helpers.fail(`${at}.sandbox: ${problem}`);
+      }
+      return { sandbox: value2 };
+    }
+    default: {
+      if (typeof value2 !== "number" || !Number.isSafeInteger(value2) || value2 <= 0) {
+        return helpers.fail(`${at}.person must be a person's numeric Telegram user ID`);
+      }
+      return { person: value2 };
+    }
+  }
+}
+__name(parseEntry, "parseEntry");
+
 // src/shared/guard.ts
 var GUARD_DECISIONS = ["approve", "decline", "queue"];
 var GUARD_ROUTES = ["deterministic", "triage"];
@@ -10266,18 +10371,6 @@ function parseFilter(value2, where) {
 }
 __name(parseFilter, "parseFilter");
 
-// src/shared/session-trust.ts
-var TRIGGER_KINDS = [
-  "github-webhook",
-  "github-poll",
-  "event-source",
-  "watch-backlog",
-  "poll-closed",
-  "peer-bot",
-  "telegram-event"
-];
-var PEOPLE_ACCESS = ["owner", "creator", "dm", "group", "stranger"];
-
 // src/shared/share.ts
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -10770,7 +10863,8 @@ var RESERVED_COMMANDS = [
   "restart_switchboard",
   "timers",
   "jobs",
-  "secretary"
+  "secretary",
+  "grants"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -10968,6 +11062,7 @@ function parseConfigBody(text4, source, managed, options) {
             "share",
             "creators",
             "sandboxes",
+            "grants",
             "roles",
             "instructions",
             "instructions-file",
@@ -11150,6 +11245,15 @@ function parseConfigBody(text4, source, managed, options) {
           roleProblem: /* @__PURE__ */ __name((role) => parsedRoles?.defined.has(role) === true ? void 0 : `${role} is not a role the bot defines (${where}.roles${parsedRoles === void 0 ? " defines none" : `: ${[...parsedRoles.defined.keys()].join(", ")}`})`, "roleProblem")
         });
         checkCreatorDms(sandboxes, dms, where);
+        const grants = parseGrants(bot.grants, `${where}.grants`, {
+          fail: /* @__PURE__ */ __name((message) => {
+            throw new ConfigError(message);
+          }, "fail"),
+          roleProblem: /* @__PURE__ */ __name((role) => (parsedRoles ?? DEFAULT_ROLES).defined.has(role) ? void 0 : `${role} is not a role the bot defines (${[
+            ...(parsedRoles ?? DEFAULT_ROLES).defined.keys()
+          ].join(", ")})`, "roleProblem"),
+          sandboxProblem: /* @__PURE__ */ __name((profile) => sandboxes?.profiles.has(profile) === true ? void 0 : `${profile} is not a sandbox profile of the bot (${where}.sandboxes${sandboxes === void 0 || sandboxes.profiles.size === 0 ? " defines none" : `: ${[...sandboxes.profiles.keys()].join(", ")}`})`, "sandboxProblem")
+        });
         const parsedBot = {
           name: canonical,
           environment,
@@ -11208,6 +11312,7 @@ function parseConfigBody(text4, source, managed, options) {
           ...jobs !== void 0 && { jobs },
           ...share !== void 0 && { share },
           ...sandboxes !== void 0 && { sandboxes },
+          ...grants !== void 0 && { grants },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
         };
         checkTriageHandoff(parsedBot, where);

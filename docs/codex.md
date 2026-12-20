@@ -142,6 +142,12 @@ once a day) while the proxy is installed, answering and signed in, filtered by `
 one of them runs on Codex through the proxy even when its runner runs on Anthropic, without
 custody plans.
 
+## Images
+
+A bot with the [images extension](images.md) on its Codex provider makes pictures at Codex's own
+image endpoints with the **Codex CLI**'s sign-in (`codex login`), where Codex's own image tool
+works; it doesn't use the proxy. No session on Codex models is needed.
+
 ## Switching models
 
 `/model` in a runner session's topic lists the runner's models by provider, Codex's among them

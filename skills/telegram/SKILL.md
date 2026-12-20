@@ -847,6 +847,11 @@ other people. They are not messages to the bot.
   app, command, runner, ...) or `user` (the person behind it)), when someone asks what the
   conversations cost, or what a person's or a timer's work cost. teleclaude measures this
   from Claude Code's own reports for every message you send; you never report it yourself.
+  `view: images` gives the image generation counts instead (by user, session, model or day).
+- `images_generate` (on a bot with the images extension): makes pictures from a prompt (or edits
+  given ones) into a folder you name. It returns at once with a job id; the result comes later as
+  an `image-result` message (`done`, `partial`, `denied`, `timed-out`, `failed`, `unavailable`).
+  The owner may be asked first. The extension's skill has the details.
 
 ## Who may reach you: `access`
 

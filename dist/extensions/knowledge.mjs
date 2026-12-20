@@ -7603,6 +7603,9 @@ var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var MAX_DIALOG_STATE = 16 * 1024;
 
+// src/shared/grants.ts
+var DEFAULT_PERMISSION_TIMEOUT_MS = 5 * 60 * 1e3;
+
 // src/shared/join-source.ts
 var JOIN_SOURCE_KINDS = [
   "added",
