@@ -7313,7 +7313,7 @@ lines.on("line", async (line) => {
       );
       expect(store.sessions.identity(b.identity)).toMatchObject({ name: "tcld-whq", named: true });
       await vi.waitFor(() =>
-        expect(b.events).toContainEqual({ type: "renamed", name: "tcld-whq" }),
+        expect(b.events).toContainEqual({ type: "renamed", name: "tcld-whq", by: "owner" }),
       );
       // Taken (whatever the case): refused, with the reason.
       await telegram.receive(rename(" TELECLAUDE", thread));

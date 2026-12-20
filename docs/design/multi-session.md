@@ -307,7 +307,8 @@ topic itself (the connection dot is dropped from the new title). A name given on
 the identity (`named_at`, schema 45): what the harness says on later attaches no longer replaces
 it. The session's own topic follows its name, with the connection dot after it; a name another
 attached session goes by is refused (a refused topic rename is put back), and a session the owner
-renamed is told (`renamed` event). Labels on the session's messages in General are not built: with
+renamed is told (`renamed` event, `by: owner`). So is a session that named itself (`by: session`), since its
+MCP server, not its harness, may have asked. Labels on the session's messages in General are not built: with
 two or more sessions attached each has its own topic, which already says who is talking.
 
 - **Keeping it:** the harness stores its id locally, per project and name, as the runner's state
