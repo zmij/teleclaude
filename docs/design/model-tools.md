@@ -1,8 +1,7 @@
 # Model tools: design
 
 Status: proposed, for [#500](https://github.com/zmij/teleclaude/issues/500). Image generation
-first. The decisions marked as the owner's are binding; everything else is a proposal, and the
-choices the owner has not made yet are listed under [Open questions](#open-questions). Builds on
+first. The decisions marked as the owner's are binding; everything else is a proposal. Builds on
 [extensions](extensions.md), [Mini Apps](apps-sdk.md), the
 [permission relay](../permission-relay.md), [trust between sessions](multi-session.md#trust-between-sessions)
 (whom a session's work is for), [metering](../metering.md) and the [Codex proxy](../codex.md).
@@ -164,8 +163,8 @@ telegram:
       images: # optional: image generation for sessions and Mini Apps; no section, no tools
         provider: codex # the local Codex proxy (docs/codex.md)
         model: gpt-image-2 # optional: the provider's image model; default the adapter's
-        permission-timeout: 10m # optional: how long a prompt waits for the owner; its default is an open question
-        max-keep: 30d # optional: the longest an app may keep a result (a duration or forever); default no ceiling
+        permission-timeout: 5m # optional: how long a prompt waits for the owner; default 5m
+        max-keep: 30d # optional (30d is an example): the longest an app may keep a result, a duration or forever; default no ceiling
     grants: # optional: grants given in advance, beside those the owner gives from prompts
       images.generate:
         - { people: [creator] } # every creator of the bot
@@ -176,8 +175,9 @@ telegram:
 
 - A provider that is configured but unhealthy is shown in `/teleclaude status` and `doctor`, and
   the bot runs on.
-- `permission-timeout` is the prompt's wait: a prompt that times out denies that call only, and
-  nothing is stored (owner's decision).
+- `permission-timeout` is the prompt's wait, 5 minutes by default (owner's decision). A timeout
+  is a soft deny: that call is denied, nothing is stored, and the session or app may ask again,
+  which prompts again.
 - `grants` are the core's, by capability, so the next model tool uses the same key. An entry
   matches a call by the person's access (`people`, as `instructions-from` names it: `owner`,
   `creator`, `dm`, `group`, `stranger`), the role the work is for (`role`), the sandbox profile of
@@ -212,8 +212,9 @@ returned:
 
 - **To** the session that made the call, held while it is away, as `upload-received` is, so a
   result is never lost to a detach.
-- **Carrying** the job id; the outcome, `done`, `denied` (by the owner, by a stored denial, by a
-  timed-out prompt, or for a peer bot), `failed` or `unavailable`, with the reason; on `done`, the
+- **Carrying** the job id; the outcome, `done`, `denied` (by the owner, by a stored denial, or
+  for a peer bot), `timed-out` (the prompt went unanswered: a soft deny, the session may ask
+  again), `failed` or `unavailable`, with the reason; on `done`, the
   files' paths in `dir` and the revised prompt, when there is one.
 - **Whom it is for:** it starts work attributed as the call was, so the session goes on working for
   the person (or the timer or watch) it made the picture for, as an answer to a session message
@@ -232,10 +233,10 @@ Jobs live in the switchboard's memory: a restart ends the jobs in flight, and th
 Calls are made by the switchboard, not by `ctl`: the switchboard holds the proxy's key, finds whom
 the work is for, asks the owner and meters the call.
 
-Requests from sessions of other OS users spend the owner's plan, so by the repository's rule
-(`AGENTS.md`) the request is in `OWNER_ONLY_REQUESTS`: trusted users pass, untrusted ones are
-refused before any prompt. Sandbox sessions get the tool (owner's decision); their calls are
-attributed and prompted like anyone's, and a `sandbox:` entry in `grants` pre-approves a profile.
+Any connected session may call it: sessions of other OS users and other hosts too, and sandbox
+sessions (owner's decision). Every call goes through the per-user grant the same way, whoever's
+session makes it; the only difference for another OS user or host is the mechanics above (files
+travel as contents, never as paths). A `sandbox:` entry in `grants` pre-approves a profile.
 
 ## The app method
 
@@ -286,10 +287,12 @@ how long it is kept, through the SDK; the switchboard enforces it.
   store and sweeps expired ones (the way uploads go after `keep-uploads`). A result can also be
   deleted early (`app.images.delete(id)`), and the session sees and deletes an app's results with
   `apps` (`action: files`).
-- **The app's end:** when the app is discarded or forgotten, its results go with its storage (a
-  week after discard).
+- **Only `keep` and `max-keep`** govern them (owner's decision): they are files in the app's
+  results folder, not the app's key/value storage, and no other limit of the app's (its
+  `storage-bytes`, its storage's lifetime after a discard) applies to them. While the app is
+  discarded they are not served, since its mount answers 410; they go when their `keep` runs out.
 
-The generic part (a served, swept folder per app, with a size accounted to the app) is the core's,
+The generic part (a served, swept folder per app) is the core's,
 so later model tools write their results there too.
 
 ## Permission: per-user grants
@@ -318,6 +321,12 @@ Never the caller's word:
   (its source and target, as metering names it: `github:owner/repo`) and the person who set it,
   where known. Today a timer's firing starts no work of its own; it would start work with this
   attribution, and a watch's event with its watch's instead of the bare trigger kind.
+- **Polls:** a poll belongs to the owner's sessions, with the poll's origin user: the person the
+  session that made the poll was working for, recorded with the poll. A closed poll's work is
+  attributed to that person (owner's decision), not to the bare `poll-closed` trigger.
+- **Terminals:** a session's own interactive terminal (a person at the harness, not Telegram)
+  acts as the owner, for now. A Telegram terminal (a runner session's terminal topic) knows who
+  wrote: its work is attributed to that person (owner's decision).
 - **Peer bots:** a call on behalf of a peer bot is denied, with no prompt (owner's decision).
 
 ### The prompt
@@ -341,8 +350,8 @@ relay places prompts), the owner's active topic for an app's.
 - Only the owner's press counts; buttons carry a nonce, so a stale button never decides a new
   request. Text never allows anything.
 - Once decided, the message shows the verdict, as the relay's do.
-- **A timeout** (`permission-timeout`) denies that call only and stores nothing; the message says
-  it timed out, and the next call asks again.
+- **A timeout** (`permission-timeout`, default 5 minutes) is a soft deny: that call is denied,
+  nothing is stored, the message says it timed out, and a new request prompts again.
 - Prompts live in memory; a switchboard restart forgets them and the waiting calls are refused as
   such.
 
@@ -364,6 +373,10 @@ relay places prompts), the owner's active topic for an app's.
 - **Checked** in the switchboard, through `sdk.permissions.check({ capability, attribution, ask })`,
   in this order: a peer bot is denied; a stored denial denies; a stored grant or a matching config
   entry allows; else the owner is asked. Allow once, Deny and a timeout leave no record.
+
+Grants are the only gate on these calls: no trust between sessions or OS users is applied on top,
+since there is no proper trust model yet
+([#258](https://github.com/zmij/teleclaude/issues/258)).
 
 ### `/grants`
 
@@ -463,21 +476,6 @@ outside the per-user grants and the metering. It stays for now (owner's decision
   quality, background), and whether its answer carries usage.
 - Whether the installed 0.179.0 matches the source commit read in every detail (the generated
   types agree on the `imageGeneration` item).
-
-## Open questions
-
-For the owner:
-
-1. **The prompt's timeout:** the default of `permission-timeout`.
-2. **Unknown work and other triggers:** calls whose work is for nobody known (the session's own
-   terminal, nothing delivered yet) or for a trigger other than a timer or a watch (a reaction or a
-   membership change with nobody named, a closed poll): prompted with no "always", denied, or
-   attributed some other way?
-3. **App results and the app's size:** do results count toward the app's `storage-bytes`?
-4. **The manifest's declaration:** only `"images": true`, or may it carry more (a style the page
-   can't change, a size)?
-5. **Shared users:** should untrusted users of a shared socket go through the per-user prompt
-   instead of being refused as owner-only?
 
 ## Steps
 
