@@ -6,6 +6,7 @@ import { statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { SwitchboardConnection } from "../shared/client.js";
 import { DEFAULT_FACTS } from "../shared/config.js";
+import { exitFlushed } from "../shared/exit.js";
 import { measureDirSize, measureDisk, measureLoad } from "../shared/measure-facts.js";
 import { encode } from "../shared/ndjson.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
@@ -167,9 +168,9 @@ async function main(): Promise<number> {
 }
 
 main().then(
-  (code) => process.exit(code),
+  (code) => exitFlushed(code),
   (error: unknown) => {
     emit({ type: "error", message: (error as Error).message });
-    process.exit(1);
+    return exitFlushed(1);
   },
 );
