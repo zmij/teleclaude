@@ -2060,6 +2060,7 @@ async function main(): Promise<number> {
           {
             tool,
             ...(parsed.mcp.meter !== undefined && { meter: parsed.mcp.meter }),
+            ...(parsed.mcp.by !== undefined && { by: parsed.mcp.by }),
             session: {
               id: session,
               project: project ?? process.cwd(),
