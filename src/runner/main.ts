@@ -21,11 +21,12 @@ import {
 import { homedir, hostname, userInfo } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { text as streamText } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { runCustodian } from "../custodian/run.js";
-import { mcpCommand } from "../mcp/main.js";
-import { ctlRunner } from "../mcp/session.js";
+import { mcpCall, mcpCommand, mcpList } from "../mcp/main.js";
+import { ctlRunner, type McpSession } from "../mcp/session.js";
 import {
   installLauncher,
   LAUNCHER_MARKER,
@@ -1930,18 +1931,38 @@ async function main(): Promise<number> {
       return setup(parsed.setup, await setupDeps());
     case "proxy":
       return proxy(parsed.action, parsed.dryRun, proxyDeps());
-    case "mcp":
+    case "mcp": {
+      // ctl is bundled next to the runner (dist/ctl.mjs).
+      const ctlScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "ctl.mjs");
+      const ctl = (session: McpSession) => ctlRunner(ctlScript, session);
+      const write = (line: string) => process.stdout.write(`${line}\n`);
+      if (parsed.mcp.action === "list") {
+        return mcpList(write);
+      }
+      if (parsed.mcp.action === "call") {
+        const { tool, session, project, name } = parsed.mcp;
+        return mcpCall(
+          {
+            tool,
+            session: {
+              id: session,
+              project: project ?? process.cwd(),
+              ...(name !== undefined && { name }),
+            },
+          },
+          { ctl, readInput: () => streamText(process.stdin), write },
+        );
+      }
       return mcpCommand({
         env: process.env,
         cwd: process.cwd(),
         version: readBuild().version,
-        // ctl is bundled next to the runner (dist/ctl.mjs).
-        ctl: (session) =>
-          ctlRunner(path.join(path.dirname(fileURLToPath(import.meta.url)), "ctl.mjs"), session),
+        ctl,
         input: process.stdin,
-        write: (line) => process.stdout.write(`${line}\n`),
+        write,
         err: (line) => process.stderr.write(`${line}\n`),
       });
+    }
     case "custodian":
       return custodianCommand(parsed.action, {
         // Asks only a custodian that runs: status and stop never start one.

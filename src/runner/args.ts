@@ -188,7 +188,7 @@ export type Parsed =
   | { kind: "setup"; setup: SetupArgs }
   | { kind: "proxy"; action: ProxyAction; dryRun: boolean }
   | { kind: "custodian"; action: CustodianAction }
-  | { kind: "mcp" }
+  | { kind: "mcp"; mcp: McpArgs }
   | { kind: "migrate"; migrate: MigrateArgs };
 
 export interface RunArgs {
@@ -556,7 +556,62 @@ export const MCP_USAGE = `Usage:
   teleclaude mcp
       teleclaude's MCP server over stdin and stdout, for the session the harness starts it
       in (CLAUDE_CODE_SESSION_ID, or TELECLAUDE_SESSION_ID from the runner). Not run by hand.
+  teleclaude mcp list
+      Its tools, as one JSON line: what the plugin registers in Claude Code.
+  teleclaude mcp call <tool> --session=<id> [--project=<dir>] [--name=<name>]
+      One call of a tool for a session, its arguments as JSON on stdin; prints one JSON line
+      ({"ok":true,"text":...,"isError"?:true}). The plugin passes its calls this way.
 `;
+
+/** \`mcp\`, \`mcp list\`, \`mcp call <tool> ...\`. */
+export type McpArgs =
+  | { action: "serve" }
+  | { action: "list" }
+  | { action: "call"; tool: string; session: string; project?: string; name?: string };
+
+function parseMcpArgs(rest: readonly string[]): Parsed {
+  if (rest.some((arg) => arg === "--help" || arg === "-h" || arg === "help")) {
+    return { kind: "help", usage: MCP_USAGE };
+  }
+  const error = (message: string): Parsed => ({ kind: "error", message, usage: MCP_USAGE });
+  const [action, ...more] = rest;
+  if (action === undefined) {
+    return { kind: "mcp", mcp: { action: "serve" } };
+  }
+  if (action === "list") {
+    return more.length === 0
+      ? { kind: "mcp", mcp: { action: "list" } }
+      : error("mcp list takes no arguments");
+  }
+  if (action !== "call") {
+    return error(`unknown mcp action "${action}"`);
+  }
+  let tool: string | undefined;
+  const values: Record<string, string> = {};
+  for (const arg of more) {
+    const match = /^--(session|project|name)=(.*)$/s.exec(arg);
+    if (match !== null) {
+      values[match[1] as string] = match[2] as string;
+    } else if (tool === undefined && !arg.startsWith("-")) {
+      tool = arg;
+    } else {
+      return error(`unexpected argument "${arg}"`);
+    }
+  }
+  if (tool === undefined || !values.session) {
+    return error("mcp call needs a tool and --session=<id>");
+  }
+  return {
+    kind: "mcp",
+    mcp: {
+      action: "call",
+      tool,
+      session: values.session,
+      ...(values.project !== undefined && values.project !== "" && { project: values.project }),
+      ...(values.name !== undefined && values.name !== "" && { name: values.name }),
+    },
+  };
+}
 
 export const PROXY_USAGE = `Usage:
   teleclaude proxy install [--dry-run]
@@ -686,12 +741,7 @@ export function parseArgs(argv: readonly string[]): Parsed {
     return parseCustodianArgs(rest);
   }
   if (command === "mcp") {
-    if (rest.some((arg) => arg === "--help" || arg === "-h" || arg === "help")) {
-      return { kind: "help", usage: MCP_USAGE };
-    }
-    return rest.length === 0
-      ? { kind: "mcp" }
-      : { kind: "error", message: "mcp takes no arguments", usage: MCP_USAGE };
+    return parseMcpArgs(rest);
   }
   if (command === "migrate") {
     return parseMigrateArgs(rest);
