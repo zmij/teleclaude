@@ -125,6 +125,10 @@ export interface GrantGateDeps {
   /** A person's name and username, where the bot knows them. */
   person?: (userId: number) => { name?: string; username?: string } | undefined;
   log: (line: string) => void;
+  /** Records a prompt sent to the owner in the bot's history, as the switchboard's message. */
+  recordSent?: (sent: { threadId?: number; messageIds: number[]; text: string }) => void;
+  /** Records a prompt's edit with its verdict in the bot's history. */
+  recordEdit?: (messageId: number, text: string) => void;
   /** Structured events: ids, capabilities, outcomes and timings; never a call's text. */
   events?: Logger;
   now?: () => number;
@@ -419,6 +423,14 @@ export class GrantGate {
         for: forText,
       };
     }
+    const asked = messageId;
+    this.#record(() =>
+      this.#deps.recordSent?.({
+        ...(call.threadId !== undefined && { threadId: call.threadId }),
+        messageIds: [asked],
+        text: question.text,
+      }),
+    );
     this.#events.info("grants.asked", "put a model tool's call to the owner", {
       request_id: id,
       capability: call.capability,
@@ -578,6 +590,7 @@ export class GrantGate {
         entities: shown.entities,
         reply_markup: { inline_keyboard: [] },
       });
+      this.#record(() => this.#deps.recordEdit?.(pending.messageId, shown.text));
     } catch (error) {
       this.#events.warn("grants.failed", "replacing a prompt with its verdict failed", {
         request_id: id,
@@ -588,6 +601,17 @@ export class GrantGate {
       } catch {
         // Logged above; a press on what is left is refused as no longer pending.
       }
+    }
+  }
+
+  /** Records in the bot's history; a failure is logged, the prompt goes on. */
+  #record(step: () => void): void {
+    try {
+      step();
+    } catch (error) {
+      this.#events.warn("grants.record_failed", "recording a prompt in the history failed", {
+        error: (error as Error).message,
+      });
     }
   }
 
