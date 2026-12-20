@@ -216,8 +216,12 @@ export interface HarnessAdapter {
    * connect command, for claude), written before anything else.
    */
   connect(bots: readonly (string | undefined)[]): string[];
-  /** A session over a started process, writing lines to its input. */
-  open(write: (line: string) => void, deps: HarnessDeps): HarnessConnection;
+  /**
+   * A session over a started process, writing lines to its input; `launch` is what the process
+   * was started with (a harness that takes its session's settings over its protocol, not its
+   * arguments, reads them there).
+   */
+  open(write: (line: string) => void, deps: HarnessDeps, launch: HarnessLaunch): HarnessConnection;
   /** The harness's processes, for the stall checks; none: it can't say. */
   processes?(): HarnessProcesses;
   /**
