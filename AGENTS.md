@@ -83,7 +83,8 @@ and report the real results.
   `CLAUDE_CODE_PLUGIN_DIRS`).
 - `skills/telegram/` — the skill shipped with the plugin: how a session uses the tools.
 - `scripts/` — the build, the release assembly, and `transcribe.py` and `github-app-token.mjs`
-  (shipped with releases).
+  (shipped with releases); `install.sh`, the installation script each release publishes
+  (`test/install-script.test.ts`).
 - `docs/` — human-facing guides, one per topic; the README is a short overview, and
   `docs/configuration.md` is the configuration reference.
 
