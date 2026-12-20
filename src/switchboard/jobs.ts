@@ -29,9 +29,11 @@
  * `timer.fired` (and `timer.failed` when delivering it threw).
  */
 
+import type { JobView } from "../shared/jobs.js";
 import { matches, nextDue, parseSchedule, type Schedule } from "../shared/schedule.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { RunOutcome } from "./code-commands.js";
+import type { JobRunRecord } from "./job-store.js";
 import type { TimerRecord, TimerStore } from "./timer-store.js";
 
 const MINUTE_MS = 60_000;
@@ -80,7 +82,13 @@ export interface JobClockDeps {
   /** The minute (its start) each job last ran for, kept across restarts. */
   runs: {
     lastRun: (name: string) => number | undefined;
-    started: (name: string, due: number) => void;
+    started: (name: string, due: number, at?: number) => void;
+    /** How a run ended (`error` when it failed), for `jobs`; none: not kept. */
+    finished?: (name: string, at: number, durationMs: number, error?: string) => void;
+    /** A turn skipped, and why, for `jobs`. */
+    skipped?: (name: string, at: number, reason: string) => void;
+    /** How the job's last run went, for `jobs`. */
+    record?: (name: string) => JobRunRecord | undefined;
   };
   /** Tells the owner a job failed: once, until a run of it goes well again. */
   tellOwner: (text: string) => void;
@@ -156,6 +164,48 @@ export class JobClock {
     this.#cancel?.();
   }
 
+  /**
+   * The jobs as `jobs` lists them (docs/jobs.md#listing-jobs): each one's
+   * schedule, next run, last run and its outcome, last skipped turn.
+   */
+  list(): JobView[] {
+    const now = this.#now();
+    const minute = Math.floor(now / MINUTE_MS) * MINUTE_MS;
+    const views: JobView[] = [];
+    for (const [name, job] of this.#deps.jobs) {
+      const record = this.#deps.runs.record?.(name);
+      const lastDue = record?.due ?? this.#deps.runs.lastRun(name);
+      // This minute counts while its run hasn't started yet.
+      const due = nextDue(job.schedule, minute);
+      const next = due === minute && lastDue === due ? nextDue(job.schedule, due + MINUTE_MS) : due;
+      const running = this.#running.has(name);
+      const view: JobView = {
+        name,
+        schedule: job.schedule.text,
+        timezone: job.schedule.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ...(job.chatId !== undefined && { chatId: job.chatId }),
+        ...(job.threadId !== undefined && { threadId: job.threadId }),
+        ...(next !== undefined && { next: iso(next) }),
+        ...(this.#failing.has(name) && { failing: true }),
+      };
+      if (lastDue !== undefined) {
+        view.last = {
+          scheduled: iso(lastDue),
+          ...(record?.startedAt !== undefined && { started: iso(record.startedAt) }),
+          ...(record?.finishedAt !== undefined && { finished: iso(record.finishedAt) }),
+          ...(record?.durationMs !== undefined && { durationMs: record.durationMs }),
+          outcome: running ? "running" : (record?.outcome ?? "unknown"),
+          ...(record?.error !== undefined && { error: record.error }),
+        };
+      }
+      if (record?.skippedAt !== undefined && record.skipReason !== undefined) {
+        view.skipped = { at: iso(record.skippedAt), reason: record.skipReason };
+      }
+      views.push(view);
+    }
+    return views;
+  }
+
   #logLoaded(): void {
     const minute = Math.floor(this.#now() / MINUTE_MS) * MINUTE_MS;
     const names = [...this.#deps.jobs.keys()];
@@ -226,6 +276,7 @@ export class JobClock {
         }
         const last = this.#deps.runs.lastRun(name);
         if (last !== undefined && last >= due) {
+          this.#deps.runs.skipped?.(name, this.#now(), "already_started");
           this.#deps.events.info(
             "job.skipped",
             `job ${name}: its run for this minute had started before; not again`,
@@ -325,6 +376,7 @@ export class JobClock {
   /** `late`: its minute is over, passed over by a wake that came late. */
   async #run(name: string, scheduled: number, late = false): Promise<void> {
     if (this.#running.has(name)) {
+      this.#deps.runs.skipped?.(name, this.#now(), "still_running");
       this.#deps.events.warn(
         "job.skipped",
         `job ${name}: its last run still goes; this turn is skipped`,
@@ -341,7 +393,7 @@ export class JobClock {
     });
     let problem: string | undefined;
     try {
-      this.#deps.runs.started(name, scheduled);
+      this.#deps.runs.started(name, scheduled, startedAt);
       const outcome = await this.#deps.run(name, scheduled);
       problem = outcome.ok ? outcome.error : outcome.refused;
     } catch (error) {
@@ -349,11 +401,20 @@ export class JobClock {
     } finally {
       this.#running.delete(name);
     }
+    const finishedAt = this.#now();
     const attributes = {
       job: name,
       scheduled: iso(scheduled),
-      duration_ms: this.#now() - startedAt,
+      duration_ms: finishedAt - startedAt,
     };
+    try {
+      this.#deps.runs.finished?.(name, finishedAt, finishedAt - startedAt, problem);
+    } catch (error) {
+      this.#deps.events.warn("job.record_failed", `job ${name}: keeping how it went failed`, {
+        job: name,
+        error: (error as Error).message,
+      });
+    }
     if (problem === undefined) {
       this.#failing.delete(name);
       this.#deps.events.info("job.finished", `job ${name} finished`, attributes);

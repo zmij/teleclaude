@@ -47,6 +47,7 @@ import {
 } from "../shared/config.js";
 import { writeConfigEdit } from "../shared/config-edit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
+import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
@@ -2008,6 +2009,14 @@ async function main(): Promise<number> {
         out: (line) => process.stdout.write(`${line}\n`),
         err: (line) => process.stderr.write(`${line}\n`),
       });
+    case "jobs":
+      try {
+        process.stdout.write(`${formatJobsReport(await askJobs(parsed.bot))}\n`);
+        return 0;
+      } catch (error) {
+        process.stderr.write(`teleclaude jobs: ${(error as Error).message}\n`);
+        return 1;
+      }
     case "service":
       return service(parsed.service, serviceDeps());
     case "setup":
@@ -2405,6 +2414,29 @@ async function callExtensionTool(
   try {
     const reply = await connection.request({ type: "extension-call", sessionId, tool, input });
     return reply.extensionAnswer ?? { text: "the bot gave no answer", error: true };
+  } finally {
+    connection.close();
+  }
+}
+
+/** Asks the bot's switchboard for its scheduled jobs; never starts one. */
+async function askJobs(bot: string | undefined): Promise<JobsReport> {
+  const target = await resolveTarget(undefined, bot);
+  let connection: SwitchboardConnection;
+  try {
+    connection = await connectToBot(target.bot);
+  } catch (error) {
+    if (error instanceof SwitchboardError) {
+      throw error;
+    }
+    throw new Error(`no switchboard is running for bot ${target.bot.name}`);
+  }
+  try {
+    const reply = await connection.request({ type: "jobs", sessionId: "ctl" });
+    if (reply.jobs === undefined) {
+      throw new Error("the switchboard gave no answer (an older version? restart it)");
+    }
+    return reply.jobs;
   } finally {
     connection.close();
   }

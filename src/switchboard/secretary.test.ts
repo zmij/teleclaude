@@ -687,7 +687,7 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 68 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 69 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

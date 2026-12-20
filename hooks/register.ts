@@ -1253,6 +1253,8 @@ interface CtlResult {
   /** Bots set aside because their own config section is invalid: name → why. */
   invalid?: Record<string, string>;
   info?: InfoResult;
+  /** `jobs`: the scheduled jobs, as text (ctl formats them). */
+  jobsText?: string;
   /** `ctl info` from an attached session: its own facts too, as lines. */
   sessionFacts?: { name: string; lines: string[] };
   // delegate-settings: the mode, and each helper's model and instructions
@@ -1485,6 +1487,8 @@ const FORWARD_TOOL_NAME = "mcp__teleclaude__forward";
 const TOOL_NAME = "mcp__teleclaude__send";
 const INFO_TOOL = "info";
 const INFO_TOOL_NAME = "mcp__teleclaude__info";
+const JOBS_TOOL = "jobs";
+const JOBS_TOOL_NAME = "mcp__teleclaude__jobs";
 const MAX_BRIDGE_RESTARTS = 5;
 const READY_TIMEOUT_MS = 20_000;
 /** Where a project keeps its Telegram commands and delegation instructions. */
@@ -2095,6 +2099,7 @@ const BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   UNSEND_TOOL_NAME,
   FORWARD_TOOL_NAME,
   INFO_TOOL_NAME,
+  JOBS_TOOL_NAME,
   DELEGATE_TOOL_NAME,
   REPLY_TOOL_NAME,
   HISTORY_TOOL_NAME,
@@ -2455,6 +2460,23 @@ export const register: Register = (on, options) => {
           },
         },
         isDeferred: false,
+      });
+      await $.tool.register({
+        name: JOBS_TOOL,
+        description:
+          "Read-only: a teleclaude bot's scheduled jobs (docs/jobs.md, the config's jobs:): each " +
+          "one's schedule and timezone, where it posts, its next run, how its last run went (when, " +
+          "ok or failed with the error, how long it took), its last skipped turn and why, and " +
+          "whether it is failing. The same as /jobs in the owner's private chat with the bot.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            bot: {
+              type: "string",
+              description: "Bot to ask; defaults to the latest one, else the default bot.",
+            },
+          },
+        },
       });
       await $.tool.register({
         name: "delegate",
@@ -5993,6 +6015,18 @@ export const register: Register = (on, options) => {
       ? { result: formatInfo(result.info) }
       : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: info failed" }));
+
+  on("tool.run", { tool: JOBS_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as { bot?: unknown };
+    const bot =
+      typeof input.bot === "string" && input.bot !== ""
+        ? input.bot
+        : (lastChat?.bot ?? (await defaultBot($)));
+    const result = await ctl($, ["jobs"], bot);
+    return result.ok && typeof result.jobsText === "string"
+      ? { result: result.jobsText }
+      : { deny: failure(result) };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: jobs failed" }));
 
   on("tool.run", { tool: DELEGATE_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as {

@@ -251,6 +251,9 @@ who has no access status.
   itself, with no session: `close_poll` (`poll_id`), `send` a prepared message (`text`,
   `chat_id`) or `unpin` (`message_id`); you hear of it only if it could not be done. Promise a
   later action only with a timer behind it.
+- **Scheduled jobs:** `jobs` lists the bot's scheduled jobs (the config's `jobs:`): each one's
+  schedule, next run, how its last run went (ok, or failed with the error, and how long it took)
+  and its last skipped turn; the same as the owner's `/jobs`. Read-only.
 - **Live drafts:** when the bot's `stream-drafts` is on and you work on a private-chat message,
   the text you write between tool calls (never your thinking or tool output) shows in that chat as
   a live draft until you answer with `send`, which replaces it. So write it as if the person reads

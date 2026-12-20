@@ -53,6 +53,7 @@ import {
 } from "./guard.js";
 import { type AttachIdentity, cleanSessionName, isUuid, MAX_IDENTITY_NAME } from "./identity.js";
 import type { InlineDiscoverEvent } from "./inline.js";
+import type { JobsReport } from "./jobs.js";
 import {
   type OneShotLinkOutcome,
   type OneShotLinkSpec,
@@ -1563,6 +1564,8 @@ type RequestKind =
    * list, reading access and profile changes are immediate.
    */
   | ({ id: number; type: "bots"; sessionId: string } & BotsAsk)
+  /** The bot's scheduled jobs (docs/jobs.md#listing-jobs); the owner's (OWNER_ONLY_REQUESTS). */
+  | { id: number; type: "jobs"; sessionId: string }
   /**
    * A claim on a fan-out or a multicast to a role whose response policy is
    * `one` (docs/design/fan-out.md, Response policies): the first holder to
@@ -3207,6 +3210,7 @@ export type Response =
       allWatch?: AllWatchReport;
       claim?: ClaimResult;
       runtimeSettings?: SettingsReport;
+      jobs?: JobsReport;
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
@@ -5027,6 +5031,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record) };
+    case "jobs":
+      return { id, type, sessionId };
     case "claim": {
       const target = record.target;
       if (typeof target !== "string" || !(FAN_OUT_ID.test(target) || MULTICAST_ID.test(target))) {

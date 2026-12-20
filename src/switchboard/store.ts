@@ -49,7 +49,7 @@ import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { handoffPath, writeHandoff } from "./handoff.js";
-import { JOB_RUNS_SCHEMA, JobStore } from "./job-store.js";
+import { JOB_RUN_OUTCOME_COLUMNS, JOB_RUNS_SCHEMA, JobStore } from "./job-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import {
   ONE_SHOT_LINKS_SCHEMA,
@@ -128,7 +128,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 68;
+const SCHEMA_VERSION = 69;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1030,6 +1030,15 @@ export class MessageStore {
       db.exec(BUSINESS_EDITS_STEP);
       for (const [table, column, statement] of BUSINESS_EDITS_COLUMNS) {
         const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
+    }
+    if (version < 69) {
+      // 68 → 69: how each job's last run went, for `jobs` (job-store.ts).
+      const columns = db.prepare("PRAGMA table_info(job_runs)").all() as { name: string }[];
+      for (const [column, statement] of JOB_RUN_OUTCOME_COLUMNS) {
         if (!columns.some((known) => known.name === column)) {
           db.exec(statement);
         }

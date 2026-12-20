@@ -60,6 +60,9 @@ export const USAGE = `Usage:
       override its config, next to what the config says; save writes them into
       the config (comments kept, a backup first) and clears them, after asking
       (--yes: without asking).
+  teleclaude jobs [--bot <name>]
+      The bot's scheduled jobs: each one's schedule, next run, and how its last
+      run went (the same as /jobs in Telegram).
   teleclaude setup [status|uninstall [<name>]]
       The guided setup: the bot, its owner, the plugin and a session for a project
       folder, run as a service; teleclaude setup --help tells more.
@@ -180,6 +183,7 @@ export type Parsed =
   | { kind: "github-token"; credential: CredentialArgs }
   | { kind: "github-app"; githubApp: GithubAppArgs }
   | { kind: "settings"; settings: SettingsArgs }
+  | { kind: "jobs"; bot?: string }
   | { kind: "service"; service: ServiceArgs }
   | { kind: "setup"; setup: SetupArgs }
   | { kind: "proxy"; action: ProxyAction; dryRun: boolean }
@@ -333,6 +337,33 @@ function parseGithubAppArgs(rest: readonly string[]): Parsed {
     return { kind: "error", message: "github-app status: --flow names the flow" };
   }
   return { kind: "github-app", githubApp: args };
+}
+
+/** `jobs [--bot <name>]`. */
+function parseJobsArgs(rest: readonly string[]): Parsed {
+  let bot: string | undefined;
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index] as string;
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== "--bot") {
+      return {
+        kind: "error",
+        message: arg.startsWith("-")
+          ? `jobs: unknown option "${arg}"`
+          : `jobs: unexpected "${arg}" (jobs takes only --bot)`,
+      };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === undefined || value === "") {
+      return { kind: "error", message: "jobs: --bot needs a value" };
+    }
+    bot = value;
+  }
+  return { kind: "jobs", ...(bot !== undefined && { bot }) };
 }
 
 /** `settings [save] [--bot <name>] [--yes]`. */
@@ -637,6 +668,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "settings") {
     return parseSettingsArgs(rest);
+  }
+  if (command === "jobs") {
+    return parseJobsArgs(rest);
   }
   if (command === "proxy") {
     return parseProxyArgs(rest);

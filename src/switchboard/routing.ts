@@ -276,6 +276,10 @@ export const BOT_COMMANDS = {
     description: "Every timer sessions set, with a button to cancel each",
     ownerOnly: true,
   },
+  jobs: {
+    description: "Every scheduled job: its schedule, next run and how the last one went",
+    ownerOnly: true,
+  },
   secretary: {
     description: "Secretary mode's chats: /secretary, /secretary route|reply <chat> on|off",
     ownerOnly: true,

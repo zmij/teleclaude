@@ -148,6 +148,13 @@ describe("parseArgs", () => {
     expect(parseArgs(["run", "--stop-timeout", "soon"])).toMatchObject({ kind: "error" });
   });
 
+  it("parses jobs, with --bot", () => {
+    expect(parseArgs(["jobs"])).toEqual({ kind: "jobs" });
+    expect(parseArgs(["jobs", "--bot=my_bot"])).toEqual({ kind: "jobs", bot: "my_bot" });
+    expect(parseArgs(["jobs", "--bot", "my_bot"])).toEqual({ kind: "jobs", bot: "my_bot" });
+    expect(parseArgs(["jobs", "now"])).toMatchObject({ kind: "error" });
+  });
+
   it("parses settings and settings save, with --bot and --yes", () => {
     expect(parseArgs(["settings"])).toEqual({ kind: "settings", settings: { action: "list" } });
     expect(parseArgs(["settings", "--bot=my_bot"])).toEqual({

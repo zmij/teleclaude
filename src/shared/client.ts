@@ -6,6 +6,7 @@ import type { ButtonPress } from "./buttons.js";
 import type { ChannelAnswer } from "./extension-channel.js";
 import type { GuardOutcome } from "./guard.js";
 import type { AttachIdentity } from "./identity.js";
+import type { JobsReport } from "./jobs.js";
 import { encode, NdjsonDecoder } from "./ndjson.js";
 import type { OneShotLinkOutcome } from "./one-shot-links.js";
 import type { PermissionOutcome } from "./permission.js";
@@ -138,6 +139,7 @@ export interface Reply {
   allWatch?: AllWatchReport;
   claim?: ClaimResult;
   runtimeSettings?: SettingsReport;
+  jobs?: JobsReport;
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
@@ -327,6 +329,7 @@ export class SwitchboardConnection {
         ...(message.runtimeSettings !== undefined && {
           runtimeSettings: message.runtimeSettings,
         }),
+        ...(message.jobs !== undefined && { jobs: message.jobs }),
         ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),

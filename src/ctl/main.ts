@@ -85,6 +85,7 @@
 //   node ctl.mjs reactions-subscribe|reactions-unsubscribe --session <id> [--bot <name>] [--chat <id>]
 //       [--message <id>]   (no --message: every message in the chat)
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
+//   node ctl.mjs jobs --session <id> [--bot <name>]   (the bot's scheduled jobs; the owner's)
 //   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
 //   node ctl.mjs resumable --session <id>   (bots whose latest attachment is this session's and
 //       dropped, read from their stores without starting a switchboard; attach them with --resume)
@@ -209,6 +210,7 @@ import {
   sessionName,
   writeIdentity,
 } from "../shared/identity.js";
+import { formatJobsReport } from "../shared/jobs.js";
 import { parseOneShotLinkSpec } from "../shared/one-shot-links.js";
 import { runtimeDir } from "../shared/paths.js";
 import { parsePermissionAction } from "../shared/permission.js";
@@ -1121,6 +1123,8 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(reply !== undefined && { reply }),
       };
     }
+    case "jobs":
+      return { type: "jobs", sessionId };
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
@@ -2115,6 +2119,7 @@ async function main(): Promise<number> {
       ...(body.type === "commands" && { commands: Object.keys(body.commands) }),
       ...(body.type === "status" && configWarnings(target)),
       ...(reply.usage !== undefined && { usageText: formatUsage(reply.usage) }),
+      ...(reply.jobs !== undefined && { jobsText: formatJobsReport(reply.jobs) }),
       // The facts as text, for the plugin to show as they are (it formats nothing itself).
       ...(reply.sessions !== undefined && { sessions: withFactsText(reply.sessions) }),
       ...(reply.status !== undefined && { status: statusWithFactsText(reply.status) }),

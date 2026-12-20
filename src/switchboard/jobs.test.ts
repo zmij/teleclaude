@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { formatJobsReport } from "../shared/jobs.js";
 import { parseSchedule } from "../shared/schedule.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import type { LogRecord } from "../shared/telemetry/otlp.js";
 import type { RunOutcome } from "./code-commands.js";
+import type { JobRunRecord } from "./job-store.js";
 import { CATCH_UP_MINUTES, JobClock } from "./jobs.js";
 
 const OK: RunOutcome = { ok: true, exitCode: 0, timedOut: false, calls: 1 };
@@ -369,5 +371,127 @@ describe("the job clock's wakes", () => {
     timer?.wake();
     await new Promise((resolve) => setImmediate(resolve));
     expect(runs).toEqual(["every 15:05", "every 15:09"]);
+  });
+});
+
+describe("the job clock's list", () => {
+  it("shows each job's schedule, next run and how its last run went", async () => {
+    let now = Date.parse("2026-12-17T16:06:30Z");
+    let wakeAt: { at: number; wake: () => void } | undefined;
+    const records = new Map<string, JobRunRecord>();
+    let release: ((outcome: RunOutcome) => void) | undefined;
+    const clock = new JobClock({
+      jobs: new Map([
+        ["cats", { schedule: parseSchedule("7 * * * *", "UTC"), chatId: -100, threadId: 4 }],
+        ["dogs", { schedule: parseSchedule("0 9 * * *", "UTC") }],
+      ]),
+      run: (name) =>
+        name === "cats"
+          ? new Promise<RunOutcome>((resolve) => {
+              release = resolve;
+            })
+          : Promise.resolve(OK),
+      runs: {
+        lastRun: (name) => records.get(name)?.due,
+        started: (name, due, at) =>
+          records.set(name, { due, ...(at !== undefined && { startedAt: at }) }),
+        finished: (name, at, durationMs, error) => {
+          const record = records.get(name);
+          if (record !== undefined) {
+            records.set(name, {
+              ...record,
+              finishedAt: at,
+              durationMs,
+              outcome: error === undefined ? "ok" : "failed",
+              ...(error !== undefined && { error }),
+            });
+          }
+        },
+        skipped: (name, at, reason) => {
+          const record = records.get(name);
+          if (record !== undefined) {
+            records.set(name, { ...record, skippedAt: at, skipReason: reason });
+          }
+        },
+        record: (name) => records.get(name),
+      },
+      tellOwner: () => {},
+      events: new Logger({ level: "debug", sinks: [] }, "jobs"),
+      now: () => now,
+      setTimer: (ms, wake) => {
+        wakeAt = { at: now + ms, wake };
+        return () => {
+          wakeAt = undefined;
+        };
+      },
+    });
+    clock.start();
+    expect(clock.list()).toEqual([
+      {
+        name: "cats",
+        schedule: "7 * * * *",
+        timezone: "UTC",
+        chatId: -100,
+        threadId: 4,
+        next: "2026-12-17T16:07:00.000Z",
+      },
+      { name: "dogs", schedule: "0 9 * * *", timezone: "UTC", next: "2026-12-18T09:00:00.000Z" },
+    ]);
+    // 16:07: cats starts, and still runs.
+    const due = wakeAt;
+    wakeAt = undefined;
+    if (due !== undefined) {
+      now = due.at;
+      due.wake();
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(clock.list()[0]?.last).toEqual({
+      scheduled: "2026-12-17T16:07:00.000Z",
+      started: "2026-12-17T16:07:00.000Z",
+      outcome: "running",
+    });
+    expect(clock.list()[0]?.next).toBe("2026-12-17T17:07:00.000Z");
+    now = Date.parse("2026-12-17T16:07:02.500Z");
+    release?.({ ok: true, exitCode: 1, timedOut: false, calls: 0, error: "exit code 1" });
+    await new Promise((resolve) => setImmediate(resolve));
+    const cats = clock.list()[0];
+    expect(cats?.last).toEqual({
+      scheduled: "2026-12-17T16:07:00.000Z",
+      started: "2026-12-17T16:07:00.000Z",
+      finished: "2026-12-17T16:07:02.500Z",
+      durationMs: 2500,
+      outcome: "failed",
+      error: "exit code 1",
+    });
+    expect(cats?.failing).toBe(true);
+    clock.stop();
+  });
+
+  it("formats the report for people", () => {
+    expect(formatJobsReport({ jobs: [] })).toMatch(/^No scheduled jobs/);
+    const text = formatJobsReport({
+      jobs: [
+        {
+          name: "cats",
+          schedule: "7 * * * *",
+          timezone: "UTC",
+          next: "2026-12-17T17:07:00.000Z",
+          last: {
+            scheduled: "2026-12-17T16:07:00.000Z",
+            started: "2026-12-17T16:07:00.000Z",
+            durationMs: 2500,
+            outcome: "failed",
+            error: "exit code 1",
+          },
+          skipped: { at: "2026-12-17T15:07:00.000Z", reason: "still_running" },
+          failing: true,
+        },
+      ],
+    });
+    expect(text).toContain("• cats: 7 * * * * (UTC)");
+    expect(text).toContain("next: 2026-12-17 17:07 UTC");
+    expect(text).toContain("last: 2026-12-17 16:07 UTC, failed: exit code 1, took 2.5 s");
+    expect(text).toContain("last skipped: 2026-12-17 15:07 UTC (its last run still went)");
+    expect(text).toContain("failing:");
   });
 });

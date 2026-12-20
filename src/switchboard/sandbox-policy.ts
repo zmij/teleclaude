@@ -178,6 +178,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   handoff: refuse(`handoff ${OWNER_ONLY}`),
   "all-watch": refuse(`all-watch ${OWNER_ONLY}`),
   "runtime-settings": refuse(`runtime-settings ${OWNER_ONLY}`),
+  jobs: refuse(`jobs ${OWNER_ONLY}`),
   usage: refuse(`usage ${OWNER_ONLY}`),
   // The file lands in the owner's folders, which a sandbox can't read.
   "one-shot-link": refuse("one-shot links are for the owner's own sessions, not sandboxes"),
