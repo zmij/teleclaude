@@ -375,6 +375,11 @@ export interface Client {
   };
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
+  /**
+   * Waits for every call still in flight (one the handler started without awaiting it), and
+   * returns the errors of those that failed. run() does this before it closes.
+   */
+  settled(): Promise<Error[]>;
   /** Stops listening to the switchboard, so the process can end. */
   close(): void;
 }
@@ -391,6 +396,8 @@ export function connect(
   >();
   let next = 1;
   let closed = false;
+  // Every call not answered yet, so run() can wait for those the handler didn't await.
+  const inFlight = new Set<Promise<unknown>>();
   return new Promise<Client>((resolveClient, rejectClient) => {
     let invocation: Invocation | undefined;
     lines.on("line", (line) => {
@@ -436,10 +443,14 @@ export function connect(
       return Promise.reject(new CallFailed("the client is closed"));
     }
     const id = next++;
-    return new Promise((resolve, reject) => {
+    const pending = new Promise<unknown>((resolve, reject) => {
       waiting.set(id, { resolve, reject });
       output.write(`${JSON.stringify({ id, call: name, args })}\n`);
     });
+    inFlight.add(pending);
+    const forget = () => inFlight.delete(pending);
+    pending.then(forget, forget);
+    return pending;
   }
 
   function makeClient(invocation: Invocation): Client {
@@ -515,6 +526,17 @@ export function connect(
         cancel: (timer) => call("timer", { op: "cancel", ...timer }) as Promise<TimerOutcome>,
       },
       call,
+      settled: async () => {
+        const errors: Error[] = [];
+        while (inFlight.size > 0) {
+          for (const outcome of await Promise.allSettled([...inFlight])) {
+            if (outcome.status === "rejected") {
+              errors.push(outcome.reason as Error);
+            }
+          }
+        }
+        return errors;
+      },
       close: () => {
         closed = true;
         lines.close();
@@ -604,7 +626,14 @@ export async function run(handler: Handler | Handlers): Promise<void> {
   } catch (error) {
     process.exitCode = 1;
     process.stderr.write(`${(error as Error).stack ?? String(error)}\n`);
-  } finally {
-    client.close();
   }
+  // A call the handler started without awaiting it (a `tc.log(...)`, say) finishes before the
+  // connection closes, instead of being cut off by it; one that failed fails the run.
+  for (const error of await client.settled()) {
+    process.exitCode = 1;
+    process.stderr.write(
+      `a call the handler did not await failed: ${error.stack ?? String(error)}\n`,
+    );
+  }
+  client.close();
 }
