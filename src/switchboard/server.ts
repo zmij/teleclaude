@@ -1887,6 +1887,12 @@ export class SwitchboardServer {
       models?: readonly ProviderModels[];
     }
   >();
+  /**
+   * Sessions whose runner is linking: their topic is being found or made. A topic sync
+   * makes none for them meanwhile, so a session that attaches while its runner links
+   * (a Codex session, which the runner attaches itself) takes the runner's topic, not a second.
+   */
+  readonly #runnersLinking = new Set<string>();
   /** What each runner's link was last told of its group's busy folders, as JSON. */
   readonly #toldBusy = new Map<ConnectionId, string>();
   /** What {@link SwitchboardServerOptions.onRunnerCommandsChange} last reported, as JSON. */
@@ -5020,6 +5026,10 @@ export class SwitchboardServer {
       for (const [identity, { name, session, label: waitingLabel }] of live) {
         const runner = this.#runners.get(session.sessionId);
         let threadId = topics.known(identity);
+        if (threadId === undefined && this.#runnersLinking.has(session.sessionId)) {
+          // Its runner is linking: the topic it finds or makes is this session's (synced again then).
+          continue;
+        }
         if (threadId === undefined && runner?.threadId !== undefined) {
           topics.adopt(identity, runner.threadId);
           threadId = runner.threadId;
@@ -8992,6 +9002,7 @@ export class SwitchboardServer {
         // A runner session's topic is its identity's own topic (#225), when it has an identity.
         const identity = this.#identities.get(sessionId) ?? this.#knownIdentity(sessionId);
         const topics = this.#options.sessionTopics;
+        this.#runnersLinking.add(sessionId);
         try {
           threadId =
             identity !== undefined && topics !== undefined
@@ -8999,6 +9010,8 @@ export class SwitchboardServer {
               : await this.#options.runnerTopic?.(request.name);
         } catch (error) {
           this.#log(`the topic for runner session ${sessionId}: ${(error as Error).message}`);
+        } finally {
+          this.#runnersLinking.delete(sessionId);
         }
         // Its topic shows the identity's name, which may differ from --name since a rename (#231).
         const wrapName = identity?.name ?? request.name;
@@ -9020,6 +9033,10 @@ export class SwitchboardServer {
         }
         if (threadId !== undefined) {
           this.#setTopicStatus(threadId, wrapName, "online");
+        }
+        if (this.#identities.has(sessionId)) {
+          // Attached (perhaps while its runner linked, when the sync passed it by): its topic now.
+          this.#syncTopics();
         }
         this.#log(
           `session ${sessionId} is a runner session${threadId === undefined ? "" : ` (topic ${threadId})`}`,

@@ -2622,6 +2622,89 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
     expect(topics.topics.size).toBe(2);
   });
 
+  // A runner's session attaches on its own (Claude Code: the plugin, after the runner's connect
+  // command; Codex: the runner, as it links): before its runner links, while, or after.
+  it.each([
+    "before its runner links",
+    "while its runner links",
+    "after its runner linked",
+  ] as const)(
+    "gives a runner's session attaching %s one topic, kept after a switchboard restart",
+    async (order) => {
+      await server.close();
+      let made: ((threadId: number) => void) | undefined;
+      const options = (runnerTopic: (name: string) => Promise<number | undefined>) => ({
+        messenger: owner,
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId: number) => chatId === OWNER_CHAT,
+        sessionTopics: topics,
+        runnerTopic,
+        renameRunnerTopic: async (threadId: number, name: string) => {
+          renames.push([threadId, name]);
+        },
+        topicStatusDelayMs: 10,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        sessions: store.sessions,
+      });
+      server = new SwitchboardServer(
+        options(
+          (name) =>
+            new Promise((resolve) => {
+              made = (threadId) => {
+                topics.names.set(threadId, name);
+                resolve(threadId);
+              };
+            }),
+        ),
+      );
+      await server.listen(socketPath);
+      // Another session is attached: the sessions get topics of their own.
+      await session("a");
+      await attach("a", "alpha");
+      await session("c");
+      const link = await SwitchboardConnection.connect(socketPath);
+      open.push(link);
+      let codex = "";
+      if (order === "before its runner links") {
+        codex = await attach("c", "codex-chat");
+        await vi.waitFor(() => expect(topics.known(codex)).toBeDefined());
+      }
+      const linked = link.request({ type: "runner", sessionId: "c", name: "codex-chat" });
+      if (order !== "before its runner links") {
+        await vi.waitFor(() => expect(made).toBeDefined());
+      }
+      if (order === "while its runner links") {
+        codex = await attach("c", "codex-chat");
+        // The topic sync runs meanwhile; it makes no topic of its own for the session.
+        await vi.waitFor(() => expect(topics.enables).toBe(1));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(topics.known(codex)).toBeUndefined();
+      }
+      made?.(500);
+      const thread = (await linked).runner?.threadId;
+      expect(thread).toBeDefined();
+      if (order === "after its runner linked") {
+        codex = await attach("c", "codex-chat");
+      }
+      await vi.waitFor(() => expect(topics.known(codex)).toBe(thread));
+      expect([...topics.names.values()].filter((name) => name === "codex-chat")).toHaveLength(1);
+
+      // The switchboard restarts: the runner links again before the session attaches again.
+      link.close();
+      await server.close();
+      server = new SwitchboardServer(options(async () => 501));
+      await server.listen(socketPath);
+      await session("c");
+      const again = await SwitchboardConnection.connect(socketPath);
+      open.push(again);
+      const relinked = await again.request({ type: "runner", sessionId: "c", name: "codex-chat" });
+      expect(relinked.runner?.threadId).toBe(thread);
+      await ctl({ type: "attach", sessionId: "c", ifUnattached: true, identity: { id: codex } });
+      expect(topics.known(codex)).toBe(thread);
+    },
+  );
+
   it("gives a second session with a taken name a free one (#231)", async () => {
     await session("a");
     await session("b");

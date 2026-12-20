@@ -6807,6 +6807,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           };
     },
     log,
+    // Its prompts and their verdicts are the switchboard's messages in the owner's history.
+    recordSent: (sent) => recordSent({ chatId: bot.ownerId, ...sent, by: "switchboard" }),
+    recordEdit: (messageId, text) => {
+      const own = store.ownMessage(bot.ownerId, { messageId });
+      if (own !== undefined) {
+        store.recordEdit(own, text, "switchboard");
+      }
+    },
     events: events.child("grants"),
   });
   /**
