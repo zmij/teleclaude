@@ -6,7 +6,7 @@ import {
   bareCommand,
   CodexConnection,
   codexAdapter,
-  codexModelCallReading,
+  codexPlanLimits,
   controlRequestOf,
   limitsOf,
   threadSandbox,
@@ -510,8 +510,8 @@ function fakeAppServer(read: Record<string, unknown>) {
   return { start, sent, envs, killed: () => killed };
 }
 
-describe("a Codex plan's limits after a model call", () => {
-  const PLAN = { name: "pics", provider: "codex", allow: ["images.generate"] };
+describe("a Codex plan's limits, as the custodian reads them", () => {
+  const PLAN = { name: "pics", kind: "codex-home", folder: "/custody/pics" };
 
   it("reads account/rateLimits/read in the plan's environment, and nothing else", async () => {
     const fake = fakeAppServer({
@@ -527,12 +527,7 @@ describe("a Codex plan's limits after a model call", () => {
         rateLimitsByLimitId: null,
       },
     });
-    const reading = await codexModelCallReading(
-      PLAN,
-      { CODEX_HOME: "/custody/pics" },
-      () => {},
-      fake.start,
-    );
+    const reading = await codexPlanLimits(PLAN, () => {}, fake.start);
     expect(reading).toEqual({
       windows: [
         { kind: "five_hour", percentUsed: 42, resetsAt: 1_800_000_000_000 },
@@ -540,7 +535,7 @@ describe("a Codex plan's limits after a model call", () => {
       ],
       limited: false,
     });
-    expect(fake.envs).toEqual([{ CODEX_HOME: "/custody/pics" }]);
+    expect(fake.envs.map((env) => env.CODEX_HOME)).toEqual(["/custody/pics"]);
     expect(fake.sent.map((each) => each.method)).toEqual([
       "initialize",
       "initialized",
@@ -550,9 +545,8 @@ describe("a Codex plan's limits after a model call", () => {
   });
 
   it("reads a reached limit, and nothing from an error or a snapshot without windows", async () => {
-    const limited = await codexModelCallReading(
+    const limited = await codexPlanLimits(
       PLAN,
-      {},
       () => {},
       fakeAppServer({
         result: {
@@ -566,25 +560,32 @@ describe("a Codex plan's limits after a model call", () => {
     expect(limited).toMatchObject({ limited: true, resetsAt: 1_800_000_000_000 });
     const lines: string[] = [];
     expect(
-      await codexModelCallReading(
+      await codexPlanLimits(
         PLAN,
-        {},
         (line) => lines.push(line),
         fakeAppServer({ error: { message: "not signed in" } }).start,
       ),
     ).toBeUndefined();
     expect(lines.join("\n")).toContain("plan pics");
     expect(
-      await codexModelCallReading(
+      await codexPlanLimits(
         PLAN,
-        {},
         () => {},
         fakeAppServer({ result: { rateLimits: { primary: null, secondary: null } } }).start,
       ),
     ).toBeUndefined();
   });
 
-  it("is the Codex adapter's reading after a model call", () => {
-    expect(codexAdapter.modelCallReading).toBeTypeOf("function");
+  it("reads no access-token plan's (its sessions report their own)", async () => {
+    const fake = fakeAppServer({ result: {} });
+    expect(
+      await codexPlanLimits({ ...PLAN, kind: "access-token" }, () => {}, fake.start),
+    ).toBeUndefined();
+    expect(fake.envs).toEqual([]);
+  });
+
+  it("is the Codex custody adapter's, not the harness adapter's", () => {
+    expect(codexAdapter.custody?.readLimits).toBeTypeOf("function");
+    expect(codexAdapter).not.toHaveProperty("modelCallReading");
   });
 });

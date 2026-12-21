@@ -10,13 +10,13 @@
  * switchboard ending it (`model-call-cancel`, its caller did) or the link closing ends it with no
  * answer: the switchboard has failed it already. A call has no timeout of its own.
  *
- * A model call reports no usage reading of its own: after it, the harness reads the plan's limits
- * when it can (`modelCallReading`), with no model request. The reading goes to the custodian, as
- * the sessions' do, and with the answer, for the switchboard to keep as the plan's fact
- * (docs/design/model-tools.md#plans-limits).
+ * A model call reports no usage reading of its own: after it, the runner asks the custodian to
+ * read the plan's limits (`read-limits`), which it does with no model request and keeps as the
+ * plan's newest reading; the reading goes with the answer, for the switchboard to keep as the
+ * plan's fact (docs/design/model-tools.md#plans-limits).
  */
 import type { Reply } from "../shared/client.js";
-import type { PlanInfo } from "../shared/custody.js";
+import type { PlanInfo, PlanLimits } from "../shared/custody.js";
 import { ImageError, type ImageInput, mimeExtension, sniffMime } from "../shared/images.js";
 import {
   type ModelCallError,
@@ -38,15 +38,16 @@ export const CANCELLED_REASON = "the bot's owner cancelled it";
 
 export interface ModelCallsDeps {
   /** The harness adapters, by name. */
-  adapters: Readonly<
-    Record<string, Pick<HarnessAdapter, "provider" | "modelCall" | "modelCallReading">>
-  >;
+  adapters: Readonly<Record<string, Pick<HarnessAdapter, "provider" | "modelCall">>>;
   /** The user's plans, as the custodian lists them (no secret). */
   plans(): Promise<PlanInfo[]>;
   /** The environment a plan's calls run in: this process's, with the plan's credentials. */
   planEnv(plan: PlanInfo): Promise<Readonly<Record<string, string | undefined>>>;
-  /** A plan's limits as read after a call on it: passed on to the custodian (`PlanReadings`). */
-  report?(plan: string, reading: ModelCallReading): void;
+  /**
+   * Has the custodian read a plan's limits after a call on it (`read-limits`): none when it
+   * can't; never rejects. Without it: calls answer with no reading.
+   */
+  readLimits?(plan: string): Promise<PlanLimits | undefined>;
   log(line: string): void;
 }
 
@@ -231,16 +232,16 @@ export class ModelCalls {
       env,
       signal,
     );
-    // Once the call is over (made or failed, not ended), its plan's limits are read while the
-    // pictures go up.
-    const readLimits = adapter.modelCallReading;
+    // Once the call is over (made or failed, not ended), the custodian reads its plan's limits
+    // while the pictures go up.
+    const readLimits = deps.readLimits;
     if (readLimits !== undefined) {
       read.reading = made
         .then(
           () => undefined,
           () => undefined,
         )
-        .then(() => (signal.aborted ? undefined : this.#read(readLimits, modelPlan, env)));
+        .then(() => (signal.aborted ? undefined : this.#read(readLimits, plan.name)));
     }
     const result = await made;
     if (result.images.length === 0) {
@@ -270,23 +271,25 @@ export class ModelCalls {
     };
   }
 
-  /** The plan's limits after a call, passed on to the custodian; none when the harness can't say. */
+  /** The plan's limits after a call, as the custodian read them; none when it can't say. */
   async #read(
-    read: NonNullable<HarnessAdapter["modelCallReading"]>,
-    plan: { name: string; provider: string; allow: readonly string[] },
-    env: Readonly<Record<string, string | undefined>>,
+    read: NonNullable<ModelCallsDeps["readLimits"]>,
+    plan: string,
   ): Promise<ModelCallReading | undefined> {
-    let reading: ModelCallReading | undefined;
+    let limits: PlanLimits | undefined;
     try {
-      reading = await read(plan, env, this.#deps.log);
+      limits = await read(plan);
     } catch (error) {
-      this.#deps.log(`reading plan ${plan.name}'s limits failed: ${(error as Error).message}`);
+      this.#deps.log(`reading plan ${plan}'s limits failed: ${(error as Error).message}`);
       return undefined;
     }
-    if (reading !== undefined) {
-      this.#deps.report?.(plan.name, reading);
-    }
-    return reading;
+    return limits === undefined
+      ? undefined
+      : {
+          windows: limits.windows,
+          limited: limits.limited,
+          ...(limits.resetsAt !== undefined && { resetsAt: limits.resetsAt }),
+        };
   }
 
   /** A failure as the switchboard gets it: the provider's error, its log-only detail logged here. */

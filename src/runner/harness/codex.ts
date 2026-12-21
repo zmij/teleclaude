@@ -14,7 +14,7 @@ import {
   readCodexRateLimits,
   spawnCodex,
 } from "../../bridge/budget.js";
-import { ACCESS_TOKEN } from "../../shared/custody.js";
+import { ACCESS_TOKEN, CODEX_HOME_KIND } from "../../shared/custody.js";
 import type { LimitWindow } from "../../shared/protocol.js";
 import type { ApiErrorInfo } from "../api-errors.js";
 import { codexLimits, codexProcesses } from "./codex-host.js";
@@ -28,7 +28,6 @@ import type {
   HarnessEvent,
   HarnessLaunch,
   LimitsReading,
-  ModelPlan,
   ToolCall,
 } from "./events.js";
 
@@ -170,27 +169,31 @@ export function limitsOf(snapshot: Json): { reading: LimitsReading; near: boolea
 }
 
 /**
- * A Codex plan's limits after a model call on it (docs/design/model-tools.md#plans-limits): a model
- * call goes to Codex's image endpoint, which reports no reading, so a `codex app-server` started
- * in the call's environment (`env`, the plan's sign-in) is asked `account/rateLimits/read`, as
- * the bridges' budget poll asks it: no model request, and never
+ * A Codex plan's limits, read by the custodian (docs/design/credential-custody.md#reading-a-plans-limits),
+ * as after a model call on it: Codex's image endpoint reports no reading, so a `codex app-server`
+ * started on the plan's sign-in (its folder as `CODEX_HOME`) is asked `account/rateLimits/read`,
+ * as the bridges' budget poll asks it: no model request, and never
  * `account/rateLimitResetCredit/consume`. Its `rateLimits` (Codex's default limit, the one a
  * session's `account/rateLimits/updated` carries) as a reading; none when it holds no window or
- * the read failed (logged).
+ * the read failed (logged). Only a {@link CODEX_HOME_KIND} plan, a sign-in in its folder, is
+ * read: an access-token plan's sessions report their own readings.
  */
-export async function codexModelCallReading(
-  plan: ModelPlan,
-  env: Readonly<Record<string, string | undefined>>,
+export async function codexPlanLimits(
+  plan: { name: string; kind: string; folder: string },
   log: (line: string) => void,
   start: (env: NodeJS.ProcessEnv) => CodexProcess = spawnCodex,
 ): Promise<LimitsReading | undefined> {
+  if (plan.kind !== CODEX_HOME_KIND) {
+    return undefined;
+  }
   let result: unknown;
   try {
-    result = await readCodexRateLimits(() => start({ ...env }), BUDGET_RUN_TIMEOUT_MS);
-  } catch (error) {
-    log(
-      `reading plan ${plan.name}'s limits after a model call failed: ${(error as Error).message}`,
+    result = await readCodexRateLimits(
+      () => start({ ...process.env, CODEX_HOME: plan.folder }),
+      BUDGET_RUN_TIMEOUT_MS,
     );
+  } catch (error) {
+    log(`reading plan ${plan.name}'s limits failed: ${(error as Error).message}`);
     return undefined;
   }
   const limits = record(record(result)?.rateLimits);
@@ -789,10 +792,11 @@ export const codexAdapter: HarnessAdapter = {
     provider: "codex",
     tokenEnv: { [ACCESS_TOKEN]: CODEX_ACCESS_TOKEN_ENV },
     overridingKeys: [],
+    // A sign-in plan's limits, read by the custodian from `codex app-server` (the image
+    // endpoint gives none).
+    readLimits: (plan, log) => codexPlanLimits(plan, log),
   },
   // Image generation, on a Codex custody plan that allows it (docs/design/model-tools.md).
   modelCapabilities: (plan, env) => codexModelCapabilities(plan, env),
   modelCall: (call, env, signal) => codexModelCall(call, env, signal),
-  // The plan's limits after a call, from `codex app-server`: the image endpoint gives none.
-  modelCallReading: (plan, env, log) => codexModelCallReading(plan, env, log),
 };

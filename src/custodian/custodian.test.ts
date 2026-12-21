@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { askOver, claudeCredentials } from "../runner/custody.js";
+import type { CustodyAdapter, LimitsReading } from "../runner/harness/events.js";
 import type { CustodianReply } from "../shared/custody.js";
 import { custodyPaths } from "../shared/custody.js";
 import {
@@ -352,6 +353,166 @@ describe("Custodian", () => {
   });
 });
 
+describe("Custodian reading plans' limits", () => {
+  const yaml = `plans:
+  images:
+    provider: codex
+    kind: codex-home
+    allow: [images.generate]
+  sfp:
+    provider: claude
+    kind: setup-token
+  codexy:
+    provider: codex
+    kind: proxy
+`;
+  const home = `${PATHS.dir}/images`;
+  const files = () =>
+    fakeFiles({
+      texts: { [PATHS.file]: yaml, [`${home}/auth.json`]: "{}" },
+      facts: {
+        [home]: { kind: "dir", mode: 0o700, uid: UID },
+        [`${home}/auth.json`]: { kind: "file", mode: 0o600, uid: UID },
+      },
+    });
+  const WINDOWS = [{ kind: "five_hour", percentUsed: 42, resetsAt: 1_800_000_000_000 }];
+
+  /** A Codex custody adapter whose reads the test ends one by one. */
+  function reader() {
+    const asked: { name: string; kind: string; folder: string }[] = [];
+    const started: PromiseWithResolvers<LimitsReading | undefined>[] = [];
+    const adapter: Pick<CustodyAdapter, "provider" | "readLimits"> = {
+      provider: "codex",
+      readLimits: (plan) => {
+        asked.push(plan);
+        const each = Promise.withResolvers<LimitsReading | undefined>();
+        started.push(each);
+        return each.promise;
+      },
+    };
+    return { adapter, asked, started };
+  }
+
+  function reading(
+    files: CustodyFiles,
+    readers: Pick<CustodyAdapter, "provider" | "readLimits">[],
+  ) {
+    let now = 1_700_000_000_000;
+    return new Custodian({
+      paths: PATHS,
+      files,
+      uid: UID,
+      version: "1.2.3",
+      log: () => {},
+      limitReaders: readers,
+      now: () => now++,
+    });
+  }
+
+  it("reads a plan's limits by its provider's adapter, keeps them, and answers with them", async () => {
+    const codex = reader();
+    const keeper = reading(files(), [{ provider: "claude" }, codex.adapter]);
+    const reply = keeper.handle({ id: 1, type: "read-limits", plan: "images" });
+    await vi.waitFor(() => expect(codex.started).toHaveLength(1));
+    codex.started[0]?.resolve({
+      windows: WINDOWS,
+      limited: true,
+      resetsAt: 1_800_000_000_000,
+    });
+    expect(await reply).toEqual({
+      id: 1,
+      ok: true,
+      type: "limits",
+      plan: "images",
+      limits: {
+        windows: WINDOWS,
+        limited: true,
+        resetsAt: 1_800_000_000_000,
+        at: 1_700_000_000_000,
+      },
+    });
+    expect(codex.asked).toEqual([{ name: "images", kind: "codex-home", folder: home }]);
+    // Kept as the plan's newest reading, for every runner of the user.
+    const plans = await keeper.handle({ id: 2, type: "plans" });
+    expect(plans.ok && plans.type === "plans" ? plans.plans[0] : undefined).toMatchObject({
+      name: "images",
+      reading: { limited: true, resetsAt: 1_800_000_000_000, at: 1_700_000_000_000 },
+    });
+  });
+
+  it("answers with no reading for a plan it can't read, and an error for no such plan", async () => {
+    const codex = reader();
+    const keeper = reading(files(), [codex.adapter]);
+    for (const plan of ["sfp", "codexy"]) {
+      expect(await keeper.handle({ id: 3, type: "read-limits", plan })).toEqual({
+        id: 3,
+        ok: true,
+        type: "limits",
+        plan,
+      });
+    }
+    // A plan with a problem (no sign-in yet) isn't read either.
+    const signedOut = reading(
+      fakeFiles({
+        texts: { [PATHS.file]: yaml },
+        facts: { [home]: { kind: "dir", mode: 0o700, uid: UID } },
+      }),
+      [codex.adapter],
+    );
+    expect(await signedOut.handle({ id: 4, type: "read-limits", plan: "images" })).toEqual({
+      id: 4,
+      ok: true,
+      type: "limits",
+      plan: "images",
+    });
+    expect(codex.asked).toEqual([]);
+    // A read that found nothing is no reading, and keeps none.
+    const empty = reader();
+    const nothing = reading(files(), [empty.adapter]);
+    const reply = nothing.handle({ id: 5, type: "read-limits", plan: "images" });
+    await vi.waitFor(() => expect(empty.started).toHaveLength(1));
+    empty.started[0]?.resolve(undefined);
+    expect(await reply).toEqual({ id: 5, ok: true, type: "limits", plan: "images" });
+    expect(await keeper.handle({ id: 6, type: "read-limits", plan: "nope" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("there is no plan nope"),
+    });
+    // Without readers (no harness reads limits) no plan's are read.
+    expect(
+      await reading(files(), []).handle({ id: 7, type: "read-limits", plan: "images" }),
+    ).toEqual({ id: 7, ok: true, type: "limits", plan: "images" });
+  });
+
+  it("debounces a plan's reads: requests during a read share one trailing read", async () => {
+    const codex = reader();
+    const keeper = reading(files(), [codex.adapter]);
+    const ask = (id: number) => keeper.handle({ id, type: "read-limits", plan: "images" });
+    const first = ask(1);
+    await vi.waitFor(() => expect(codex.started).toHaveLength(1));
+    const during = [ask(2), ask(3), ask(4)];
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(codex.started).toHaveLength(1);
+    codex.started[0]?.resolve({ windows: WINDOWS, limited: false });
+    expect(await first).toMatchObject({
+      id: 1,
+      limits: { windows: WINDOWS, limited: false, at: 1_700_000_000_000 },
+    });
+    // Exactly one more read, which answers all three.
+    await vi.waitFor(() => expect(codex.started).toHaveLength(2));
+    codex.started[1]?.resolve({ windows: [], limited: true });
+    const answers = await Promise.all(during);
+    expect(
+      answers.map((each) => (each.ok && each.type === "limits" ? each.limits : undefined)),
+    ).toEqual([
+      { windows: [], limited: true, at: 1_700_000_000_001 },
+      { windows: [], limited: true, at: 1_700_000_000_001 },
+      { windows: [], limited: true, at: 1_700_000_000_001 },
+    ]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(codex.started).toHaveLength(2);
+  });
+});
+
 describe("the custodian's socket", () => {
   let dir: string | undefined;
   afterEach(async () => {
@@ -469,6 +630,70 @@ describe("the custodian's socket", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       // The stop waited for the credentials in flight.
       expect(events).toEqual(["handled credentials", "stopped"]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("answers a request it doesn't know with an error, and a limits read holds no stop", async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "tc-custody-"));
+    const yaml = "plans:\n  images:\n    provider: codex\n    kind: codex-home\n";
+    const home = `${PATHS.dir}/images`;
+    const read = Promise.withResolvers<LimitsReading | undefined>();
+    const server = custodianServer();
+    const events: string[] = [];
+    serveCustodian(
+      server,
+      new Custodian({
+        paths: PATHS,
+        files: fakeFiles({
+          texts: { [PATHS.file]: yaml, [`${home}/auth.json`]: "{}" },
+          facts: {
+            [home]: { kind: "dir", mode: 0o700, uid: UID },
+            [`${home}/auth.json`]: { kind: "file", mode: 0o600, uid: UID },
+          },
+        }),
+        uid: UID,
+        version: "1.2.3",
+        log: () => {},
+        limitReaders: [{ provider: "codex", readLimits: () => read.promise }],
+      }),
+      { log: () => {}, onStop: () => events.push("stopped") },
+    );
+    const socket = path.join(dir, "c.sock");
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    try {
+      const client = connect(socket);
+      await new Promise((resolve) => client.once("connect", resolve));
+      client.setEncoding("utf8");
+      const lines: unknown[] = [];
+      client.on("data", (chunk: string) => {
+        for (const line of chunk.split("\n").filter((each) => each !== "")) {
+          lines.push(JSON.parse(line));
+        }
+      });
+      // A newer runner's request: answered, and the connection stays.
+      client.write(`${JSON.stringify({ id: 1, type: "read-the-future", plan: "images" })}\n`);
+      client.write(`${JSON.stringify({ id: 2, type: "read-limits", plan: "images" })}\n`);
+      client.write(`${JSON.stringify({ id: 3, type: "version" })}\n`);
+      await vi.waitFor(() => expect(lines).toHaveLength(2));
+      expect(lines).toEqual([
+        { id: 1, ok: false, error: "this custodian doesn't know the request read-the-future" },
+        { id: 3, ok: true, type: "version", version: "1.2.3" },
+      ]);
+      // The read still runs: a stop doesn't wait for it.
+      const stopper = connect(socket);
+      await new Promise((resolve) => stopper.once("connect", resolve));
+      expect(await askOver(stopper, { id: 4, type: "stop" })).toEqual({
+        id: 4,
+        ok: true,
+        type: "stop",
+      });
+      await vi.waitFor(() => expect(events).toEqual(["stopped"]));
+      read.resolve(undefined);
+      await vi.waitFor(() => expect(lines).toHaveLength(3));
+      expect(lines[2]).toEqual({ id: 2, ok: true, type: "limits", plan: "images" });
+      client.destroy();
     } finally {
       server.close();
     }

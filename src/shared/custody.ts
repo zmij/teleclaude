@@ -18,6 +18,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import { CAPABILITIES, type Capability, isCapability } from "./grants.js";
 import { encode } from "./ndjson.js";
+import type { LimitWindow } from "./protocol.js";
 
 /** A plan's name: a folder's name under `custody/`, so no dots, slashes or spaces. */
 export const PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -269,6 +270,12 @@ export type CustodianRequest =
   | { id: number; type: "login-cancel"; login: string }
   /** A plan's limits as a session's turn read them: kept, the newest wins, and listed. */
   | { id: number; type: "reading"; plan: string; reading: PlanReading }
+  /**
+   * Reads a plan's limits now, from its provider's own source (no model request), as after a
+   * model call on it: kept as its newest reading, and answered. Requests for a plan while one is
+   * read share reads (the custodian's `LimitReads`).
+   */
+  | { id: number; type: "read-limits"; plan: string }
   /** Stop the custodian, once no request is in flight. */
   | { id: number; type: "stop" };
 
@@ -282,6 +289,19 @@ export const LOGIN_CODE = /^[\x21-\x7e]{1,2000}$/;
 export interface PlanReading {
   limited: boolean;
   /** When a limit lifts, ms since the epoch. */
+  resetsAt?: number;
+  /** When it was read, ms since the epoch. */
+  at: number;
+}
+
+/**
+ * A plan's limits as the custodian read them (`read-limits`): their windows, used up or not, when
+ * the limit lifts, and when it read them.
+ */
+export interface PlanLimits {
+  windows: LimitWindow[];
+  limited: boolean;
+  /** When a limit lifts, ms since the epoch; only when limited. */
   resetsAt?: number;
   /** When it was read, ms since the epoch. */
   at: number;
@@ -341,6 +361,8 @@ export type CustodianReply =
   | { id: number; ok: true; type: "deleted"; plan: string }
   | { id: number; ok: true; type: "allowed"; plan: string; allow: Capability[] }
   | { id: number; ok: true; type: "reading" }
+  /** A plan's limits as read now; none when the custodian can't read that plan's (or failed). */
+  | { id: number; ok: true; type: "limits"; plan: string; limits?: PlanLimits }
   | { id: number; ok: true; type: "stop" }
   /** A login under way: where the owner signs in, and a Codex device code to enter there. */
   | { id: number; ok: true; type: "login"; login: string; url: string; code?: string }
@@ -379,6 +401,10 @@ export function parseCustodianRequest(value: unknown): CustodianRequest | undefi
         ? { id, type: "reading", plan: raw.plan, reading }
         : undefined;
     }
+    case "read-limits":
+      return typeof raw.plan === "string" && PLAN_NAME.test(raw.plan)
+        ? { id, type: "read-limits", plan: raw.plan }
+        : undefined;
     case "plans":
     case "version":
     case "stop":
@@ -534,6 +560,18 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
         : undefined;
     case "reading":
       return { id: raw.id, ok: true, type: "reading" };
+    case "limits": {
+      if (typeof raw.plan !== "string") {
+        return undefined;
+      }
+      if (raw.limits === undefined) {
+        return { id: raw.id, ok: true, type: "limits", plan: raw.plan };
+      }
+      const limits = planLimitsOf(raw.limits);
+      return limits === undefined
+        ? undefined
+        : { id: raw.id, ok: true, type: "limits", plan: raw.plan, limits };
+    }
     default:
       return undefined;
   }
@@ -559,6 +597,76 @@ export function planReadingOf(value: unknown): PlanReading | undefined {
     ...(typeof raw.resetsAt === "number" && { resetsAt: raw.resetsAt }),
     at: raw.at,
   };
+}
+
+/** At most this many windows in a reading (as the switchboard takes them in `model-call-result`). */
+const MAX_WINDOWS = 8;
+
+/** A plan's limits off the socket; undefined when they are not. */
+export function planLimitsOf(value: unknown): PlanLimits | undefined {
+  const reading = planReadingOf(value);
+  if (reading === undefined) {
+    return undefined;
+  }
+  const raw = (value as Record<string, unknown>).windows;
+  if (!Array.isArray(raw) || raw.length > MAX_WINDOWS) {
+    return undefined;
+  }
+  const windows: LimitWindow[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) {
+      return undefined;
+    }
+    const { kind, percentUsed, resetsAt } = item as Record<string, unknown>;
+    if (
+      typeof kind !== "string" ||
+      kind === "" ||
+      kind.length > 40 ||
+      typeof percentUsed !== "number" ||
+      !Number.isFinite(percentUsed) ||
+      percentUsed < 0 ||
+      (resetsAt !== undefined &&
+        (typeof resetsAt !== "number" || !Number.isSafeInteger(resetsAt) || resetsAt <= 0))
+    ) {
+      return undefined;
+    }
+    windows.push({ kind, percentUsed, ...(typeof resetsAt === "number" && { resetsAt }) });
+  }
+  return { windows, ...reading };
+}
+
+/** The types of request this custodian knows. */
+const REQUEST_TYPES = [
+  "credentials",
+  "plans",
+  "version",
+  "delete",
+  "allow",
+  "login-start",
+  "login-code",
+  "login-wait",
+  "login-cancel",
+  "reading",
+  "read-limits",
+  "stop",
+] as const satisfies readonly CustodianRequest["type"][];
+
+/**
+ * A request of a type this custodian doesn't know (a newer client's): its id and type, to answer
+ * it with an error, so the client learns it isn't served instead of losing the connection.
+ * Undefined for anything else (a known type with bad fields, or not a request at all).
+ */
+export function unknownRequestOf(value: unknown): { id: number; type: string } | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const { id, type } = value as Record<string, unknown>;
+  return typeof id === "number" &&
+    Number.isSafeInteger(id) &&
+    typeof type === "string" &&
+    !(REQUEST_TYPES as readonly string[]).includes(type)
+    ? { id, type: type.slice(0, 40) }
+    : undefined;
 }
 
 function isPlanInfo(value: unknown): value is PlanInfo {
