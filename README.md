@@ -114,7 +114,8 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
 - **Boosts** recorded and thanked. [Boosts](docs/boosts.md).
 - **Peer bots** talk to the session in groups, as data. [Peer bots](docs/peers.md).
 - **Secretary mode** records your own account's chats, and passes the ones you choose to a
-  secretary role that may answer as you. [Secretary mode](docs/secretary.md).
+  secretary role that may answer as you. [Secretary mode](docs/secretary.md); keeping to
+  [Telegram's terms](docs/secretary.md#telegrams-terms) is yours.
 
 ### Building on the bot
 
