@@ -48,6 +48,7 @@ import {
   type Secret,
 } from "../shared/config.js";
 import { writeConfigEdit } from "../shared/config-edit.js";
+import type { PlanInfo } from "../shared/custody.js";
 import { exitFlushed } from "../shared/exit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
@@ -118,6 +119,7 @@ import {
 } from "./leftovers.js";
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
 import { migrate, migrateDeps } from "./migrate.js";
+import { ModelCalls } from "./model-calls.js";
 import { ModelCapabilities } from "./model-capabilities.js";
 import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
 import { SessionOutput } from "./output.js";
@@ -590,6 +592,27 @@ async function runRunner(run: RunArgs): Promise<number> {
   });
   // The model tools its harness hosts serve on its user's plans (docs/design/model-tools.md):
   // only with custody, checked when it starts and when it spawns a session.
+  const modelPlans = (): Promise<PlanInfo[]> =>
+    custodian === undefined
+      ? Promise.resolve([])
+      : custodyPlans((request) => custodian.ask(request));
+  // Only Codex serves model tools, so far: a Codex plan's sign-in folder.
+  const modelPlanEnv = async (plan: PlanInfo): Promise<NodeJS.ProcessEnv> => {
+    if (custodian === undefined || plan.provider !== "codex") {
+      throw new Error(`no model tools are served on ${plan.provider} plans`);
+    }
+    return {
+      ...process.env,
+      ...(await codexCredentials(plan.name, (request) => custodian.ask(request))),
+    };
+  };
+  // The calls its switchboards give it: without custody it has no plan, so it makes none.
+  const modelCalls = new ModelCalls({
+    adapters: HARNESS_ADAPTERS,
+    plans: modelPlans,
+    planEnv: modelPlanEnv,
+    log,
+  });
   const modelTools =
     custodian === undefined
       ? undefined
@@ -597,17 +620,8 @@ async function runRunner(run: RunArgs): Promise<number> {
           {
             runner: randomBytes(12).toString("hex"),
             adapters: HARNESS_ADAPTERS,
-            plans: () => custodyPlans((request) => custodian.ask(request)),
-            // Only Codex serves model tools, so far: a Codex plan's sign-in folder.
-            planEnv: async (plan) => {
-              if (plan.provider !== "codex") {
-                throw new Error(`no model tools are served on ${plan.provider} plans`);
-              }
-              return {
-                ...process.env,
-                ...(await codexCredentials(plan.name, (request) => custodian.ask(request))),
-              };
-            },
+            plans: modelPlans,
+            planEnv: modelPlanEnv,
             log,
           },
           () => {
@@ -1082,6 +1096,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     onBusy: (folders) => busy.setOthers(folders),
     models: () => catalog.list(),
     ...(modelTools !== undefined && { modelFacts: () => modelTools.facts }),
+    modelCalls,
     onClaudeModels,
   };
   let codex: CodexSignIn | undefined;
@@ -1522,6 +1537,8 @@ interface SessionCommon {
   models(): ProviderModels[];
   /** The model tools it serves (docs/design/model-tools.md); none without custody. */
   modelFacts?: () => ModelFacts | undefined;
+  /** The model calls the runner makes for its switchboards. */
+  modelCalls: ModelCalls;
   /** A session on Anthropic listed Claude's models (its `initialize` answer). */
   onClaudeModels(models: string[]): void;
 }
@@ -1649,7 +1666,12 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       drafts: common.drafts,
       onMessage: (message) => void conversation?.onOwnerMessage(message),
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
-      onModelJob: (event, bot) => conversation?.onModelJob(event, bot),
+      onModelCall: (callLink, event) =>
+        common.modelCalls.start(callLink, event, {
+          news: (news, bot) => conversation?.onModelJob(news, bot),
+        }),
+      onModelCallCancel: (callLink, call) => common.modelCalls.ended(callLink, call),
+      onLinkClosed: (connection) => common.modelCalls.linkClosed(connection),
       onQueueAction: (action, chatId, messageId, bot) =>
         conversation?.onQueueAction(action, chatId, messageId, bot),
       onQueuedEdit: (message) => conversation?.onQueuedEdit(message),
@@ -1734,7 +1756,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       debug,
       persist: (value) => void state.update({ conversation: conversationField(value) }),
       ...(adapter.processes !== undefined && { processes: adapter.processes() }),
-      cancelJob: (job, bot) => link.cancelJob(job, bot),
+      cancelJob: (job) => Promise.resolve(common.modelCalls.cancel(job)),
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...(readBudget !== undefined && { readBudget }),
       ...(readLimits !== undefined && { readLimits }),

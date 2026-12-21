@@ -5280,9 +5280,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         hand_off: delivered.handOff !== undefined,
       });
     },
-    // Model jobs watched for hangs (docs/design/model-tools.md#hangs): a session's by its runner,
-    // the rest nowhere yet.
-    watchSessionJob: (identity, job) => server.watchModelJob(identity, job),
+    // Model calls, given to the linked runners (docs/design/model-tools.md#where-model-calls-run).
+    callModel: (request, signal) => server.callModel(request, signal),
+    modelServers: (capability) => server.modelServers(capability),
     // A request that carries a person's files is bound by the bot's upload limit.
     uploadMaxBytes: () => drops?.maxUploadBytes ?? DEFAULT_UPLOAD_MAX_BYTES,
     // Model tools' metering (docs/design/model-tools.md#metering).

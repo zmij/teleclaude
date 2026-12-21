@@ -11,10 +11,16 @@
  */
 
 import type { RunnerPeer } from "../shared/extension-channel.js";
+import type { Capability } from "../shared/grants.js";
 import type { ImageFailure, ImageOutcome } from "../shared/model-results.js";
 import type { Route, RouteDefinition } from "../shared/routes.js";
 import type { FormDefinition } from "../switchboard/form-engine.js";
 import type { PermissionAsk, PermissionVerdict } from "../switchboard/grants.js";
+import type {
+  ModelCallOutcome,
+  ModelCallRequest,
+  ModelServer,
+} from "../switchboard/model-dispatch.js";
 
 export {
   CHANNEL_ERRORS,
@@ -435,14 +441,16 @@ export interface ExtensionSdk<C = unknown> {
     imageResult: (to: Caller, result: ImageResultDelivery) => Promise<void>;
   };
   /**
-   * Model jobs in flight, watched for hangs by the stall checks (docs/design/model-tools.md#hangs):
-   * a session's job by that session's runner, with the runner's own `tool` threshold, in the
-   * session's topic. A notice never ends anything: its button (`cancel`) does, when the owner
-   * presses it. A job with no runner to watch it (an app's, an interactive session's) isn't
-   * watched: the handle does nothing. `end` when the job is over, however it ended.
+   * Model calls (docs/design/model-tools.md#where-model-calls-run): the switchboard makes none of
+   * its own. `call` gives one call (one picture) to a linked runner whose custody plan allows
+   * the capability, that suits it and whose limits are available, in turn among them; it never
+   * rejects (no runner is an `unavailable` failure). The runner making it watches it for hangs,
+   * and its owner's Cancel ends it as a failure. Aborting `signal` ends it too. `servers`: the
+   * runners that serve a capability now, ready or not, for status lines.
    */
-  readonly jobs: {
-    watch: (job: WatchedJob) => JobWatch;
+  readonly models: {
+    call: (request: ModelCallRequest, signal: AbortSignal) => Promise<ModelCallOutcome>;
+    servers: (capability: Capability) => ModelServer[];
   };
   /**
    * Metering of model tools (docs/design/model-tools.md#metering): each call counted in the
@@ -451,28 +459,6 @@ export interface ExtensionSdk<C = unknown> {
   readonly metering: {
     images: (call: MeteredImageCall) => void;
   };
-}
-
-/** A model job to watch for hangs (`sdk.jobs.watch`). */
-export interface WatchedJob {
-  /** Its id, unique among the extension's jobs. */
-  id: string;
-  /** What a notice calls it: one short line, never a person's words ("🎨 Image job img-…"). */
-  line: string;
-  /** A session's job: that session's runner watches it. None: nothing watches it. */
-  session?: Caller;
-  /** The notice's button and what a press does (ends the job); none: no button. */
-  cancel?: { text: string; run: () => void };
-}
-
-/**
- * A watched job: `end` when it is over (a second call does nothing). `pause` while it waits on
- * the owner (a grant prompt): its stall age doesn't grow until `resume` (owner's decision).
- */
-export interface JobWatch {
-  end: () => void;
-  pause: () => void;
-  resume: () => void;
 }
 
 /** What a session's image job came to, for `sdk.sessions.imageResult`. */
@@ -506,6 +492,11 @@ export interface MeteredImageCall {
   images: number;
   /** What the provider reported spending (`ImageResult.usage`). */
   spent?: Readonly<Record<string, number>>;
+  /**
+   * The runner that made it and the custody plan it ran on, as the call's outcome names them
+   * (`ModelCallOutcome.source`); none for a record of no call (a denial).
+   */
+  source?: { runner?: string; plan?: string };
 }
 
 /**
@@ -534,6 +525,11 @@ export type {
   PermissionReason,
   PermissionVerdict,
 } from "../switchboard/grants.js";
+export type {
+  ModelCallOutcome,
+  ModelCallRequest,
+  ModelServer,
+} from "../switchboard/model-dispatch.js";
 
 /** A call to check (`sdk.permissions.check`). */
 export interface PermissionCheck {

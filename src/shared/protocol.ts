@@ -56,7 +56,17 @@ import { type AttachIdentity, cleanSessionName, isUuid, MAX_IDENTITY_NAME } from
 import { IMAGE_USAGE_BYS, type ImageUsageReport } from "./image-usage.js";
 import type { InlineDiscoverEvent } from "./inline.js";
 import type { JobsReport } from "./jobs.js";
-import { type ModelFacts, parseModelFacts } from "./model-calls.js";
+import {
+  MODEL_CALL_ID,
+  type ModelCallError,
+  type ModelCallEvent,
+  type ModelCallPicture,
+  type ModelFacts,
+  parseModelCallError,
+  parseModelCallPictures,
+  parseModelCallUsage,
+  parseModelFacts,
+} from "./model-calls.js";
 import type { ImageResultEvent } from "./model-results.js";
 import {
   type OneShotLinkOutcome,
@@ -617,23 +627,13 @@ export type SessionEvent =
    */
   | { type: "draft-stopped"; draftId: number }
   /**
-   * A model job of the session (an `images_generate` call, docs/design/model-tools.md#hangs), to
-   * its runner only: `running` from the tool's return (again when the runner links while it
-   * runs, `runningMs` its age then), `ended` once its result is out. The runner ages it as a tool
-   * call with its own stall thresholds; `cancellable`: its notice offers Cancel
-   * (`model-job-cancel`). `waiting`: it waits on the owner (a grant prompt), and its age stands
-   * still at `runningMs` until a `running` without it (sent again when the wait ends).
+   * A model call for the runner's harness host to make (docs/design/model-tools.md#the-wire), to
+   * a runner's link only: it fetches the inputs, makes one picture, uploads it and answers
+   * `model-call-result` on the same link.
    */
-  | {
-      type: "model-job";
-      job: string;
-      state: "running";
-      line: string;
-      runningMs: number;
-      cancellable: boolean;
-      waiting?: boolean;
-    }
-  | { type: "model-job"; job: string; state: "ended" }
+  | ModelCallEvent
+  /** The switchboard ended a call it gave this runner: abort it, answer nothing. */
+  | { type: "model-call-cancel"; call: string }
   /**
    * Messages addressed to the bot that arrived too late to act on (Telegram
    * keeps updates while the bot is offline): stored, not delivered one by
@@ -1259,11 +1259,19 @@ type RequestKind =
    */
   | { id: number; type: "runner-redact"; sessionId: string; messageId: number }
   /**
-   * The owner pressed Cancel under the runner's notice of a stalled model job of its session
-   * (`model-job`, docs/design/model-tools.md#hangs): the switchboard ends the job (`cancelled`:
-   * whether it still ran). Only the session's runner, only its session's jobs.
+   * How a model call ended (docs/design/model-tools.md#the-wire): its pictures (uploads on this
+   * connection) or its error. Only from the link the call was given to.
    */
-  | { id: number; type: "model-job-cancel"; sessionId: string; job: string }
+  | {
+      id: number;
+      type: "model-call-result";
+      sessionId: string;
+      call: string;
+      images?: ModelCallPicture[];
+      revisedPrompt?: string;
+      usage?: Record<string, number>;
+      error?: ModelCallError;
+    }
   /**
    * The runner session's own commands and skills as `h_` commands
    * (src/runner/session-commands.ts), for the owner's chat's command menu
@@ -3344,8 +3352,6 @@ export type Response =
       runner?: RunnerResult;
       /** `runner-check`: whether the runner session has attached to the bot. */
       attached?: boolean;
-      /** `model-job-cancel`: whether the job still ran, and was ended. */
-      cancelled?: boolean;
       /** An auth-challenge's nonce. */
       challenge?: { nonce: string };
       /** Who an auth-prove showed the connection to be. */
@@ -3445,12 +3451,6 @@ const MAX_CHUNK_BASE64 = 700_000;
 /** Upload and transfer ids: random hex. */
 const TRANSFER_ID = /^[0-9a-f]{16,64}$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
-
-/** A runner's news of its session's model jobs (`model-job`). */
-export type ModelJobEvent = Extract<SessionEvent, { type: "model-job" }>;
-
-/** A model job's key: `<extension>:<the extension's job id>`. */
-export const MODEL_JOB_KEY = /^[a-z0-9-]{1,64}:[\w.-]{1,64}$/;
 
 /** What a runner request set up. */
 export interface RunnerResult {
@@ -3984,12 +3984,38 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       return { id, type, sessionId, commands: list };
     }
-    case "model-job-cancel": {
-      const { job } = record;
-      if (typeof job !== "string" || !MODEL_JOB_KEY.test(job)) {
-        throw new ProtocolError("job must be a model job's key, as its model-job event named it");
+    case "model-call-result": {
+      const { call, revisedPrompt } = record;
+      if (typeof call !== "string" || !MODEL_CALL_ID.test(call)) {
+        throw new ProtocolError("call must be a model call's id, as its model-call event named it");
       }
-      return { id, type, sessionId, job };
+      const images =
+        record.images === undefined ? undefined : parseModelCallPictures(record.images);
+      if (record.images !== undefined && images === undefined) {
+        throw new ProtocolError("images must be uploads with their image types");
+      }
+      const error = record.error === undefined ? undefined : parseModelCallError(record.error);
+      if (record.error !== undefined && error === undefined) {
+        throw new ProtocolError("error must be a kind and a message");
+      }
+      if ((images === undefined || images.length === 0) === (error === undefined)) {
+        throw new ProtocolError("a result carries pictures or an error");
+      }
+      if (revisedPrompt !== undefined && typeof revisedPrompt !== "string") {
+        throw new ProtocolError("revisedPrompt must be a string");
+      }
+      const usage = parseModelCallUsage(record.usage);
+      return {
+        id,
+        type,
+        sessionId,
+        call,
+        ...(images !== undefined && images.length > 0 && { images }),
+        ...(typeof revisedPrompt === "string" &&
+          revisedPrompt !== "" && { revisedPrompt: revisedPrompt.slice(0, 4000) }),
+        ...(usage !== undefined && { usage }),
+        ...(error !== undefined && { error }),
+      };
     }
     case "runner-check": {
       const { notify } = record;

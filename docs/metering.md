@@ -76,8 +76,9 @@ Each meter is also put down to the runner and the custody plan it was spent unde
   and the switchboard takes only a plan's name. A session on the harness's own login has none.
   Triage and helper agents run in the session's harness, so their tokens go to its plan too.
 
-Where there is none, nothing is recorded: no value is guessed. Image calls, which the
-switchboard still makes itself, have neither ([Images](images.md#metering)).
+Where there is none, nothing is recorded: no value is guessed. Image calls are recorded one per
+call, under the runner that made it (named the same way) and the plan it ran on
+([Images](images.md#metering)); a denial, made before any call, has neither.
 
 ## Where it goes
 

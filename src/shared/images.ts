@@ -26,6 +26,12 @@ export interface ImageInput {
   name?: string;
 }
 
+/**
+ * The image providers a bot's `extensions.images.provider` may name: the harness hosts whose
+ * adapters make image calls in the runners (src/runner/harness/codex-images.ts).
+ */
+export const IMAGE_PROVIDERS: readonly string[] = ["codex"];
+
 export const IMAGE_FORMATS = ["png", "jpeg", "webp"] as const;
 export type ImageFormat = (typeof IMAGE_FORMATS)[number];
 

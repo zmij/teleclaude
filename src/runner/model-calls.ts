@@ -1,0 +1,319 @@
+/**
+ * The model calls a runner makes for its switchboards (docs/design/model-tools.md#where-model-calls-run):
+ * a switchboard gives a call (`model-call`) on one of the runner's links; the runner checks the
+ * plan and capability it offers, fetches the call's inputs, has its harness's adapter make the
+ * call in the plan's environment (no session needed), uploads the pictures and answers
+ * (`model-call-result`) on the same link.
+ *
+ * The runner making a call watches it for hangs (the stall checks of the session whose link
+ * carried it); the owner's Cancel under its notice ends it, answered as a failure. The
+ * switchboard ending it (`model-call-cancel`, its caller did) or the link closing ends it with no
+ * answer: the switchboard has failed it already. A call has no timeout of its own.
+ */
+import type { Reply } from "../shared/client.js";
+import type { PlanInfo } from "../shared/custody.js";
+import { ImageError, type ImageInput, mimeExtension, sniffMime } from "../shared/images.js";
+import {
+  type ModelCallError,
+  type ModelCallEvent,
+  type ModelCallPicture,
+  parseModelCallEvent,
+} from "../shared/model-calls.js";
+import { type RequestBody, TRANSFER_CHUNK_BYTES } from "../shared/protocol.js";
+import type { ModelJobNews } from "./conversion.js";
+import type { HarnessAdapter } from "./harness/events.js";
+import type { LinkConnection, ModelCallLink } from "./link.js";
+
+/** Why a call the owner cancelled failed, for its caller. */
+export const CANCELLED_REASON = "the bot's owner cancelled it";
+
+export interface ModelCallsDeps {
+  /** The harness adapters, by name. */
+  adapters: Readonly<Record<string, Pick<HarnessAdapter, "provider" | "modelCall">>>;
+  /** The user's plans, as the custodian lists them (no secret). */
+  plans(): Promise<PlanInfo[]>;
+  /** The environment a plan's calls run in: this process's, with the plan's credentials. */
+  planEnv(plan: PlanInfo): Promise<Readonly<Record<string, string | undefined>>>;
+  log(line: string): void;
+}
+
+/** Who watches a call for hangs: the stall checks of the session whose link carried it. */
+export interface CallWatch {
+  news(news: ModelJobNews, bot?: string): void;
+}
+
+interface Running {
+  link: ModelCallLink;
+  abort: AbortController;
+  /** The owner cancelled it: answered as a failure. Else an abort goes unanswered. */
+  cancelled: boolean;
+}
+
+export class ModelCalls {
+  readonly #deps: ModelCallsDeps;
+  readonly #running = new Map<string, Running>();
+
+  constructor(deps: ModelCallsDeps) {
+    this.#deps = deps;
+  }
+
+  get size(): number {
+    return this.#running.size;
+  }
+
+  /** Makes a call a switchboard gave on `link`, in the background. */
+  start(link: ModelCallLink, event: ModelCallEvent, watch?: CallWatch): void {
+    const checked = parseModelCallEvent(event);
+    if (checked === undefined) {
+      this.#deps.log("a switchboard gave a model call that isn't one; ignored");
+      return;
+    }
+    if (this.#running.has(checked.call)) {
+      this.#deps.log(`model call ${checked.call} was given twice; ignored`);
+      return;
+    }
+    const running: Running = { link, abort: new AbortController(), cancelled: false };
+    this.#running.set(checked.call, running);
+    watch?.news(
+      {
+        job: checked.call,
+        state: "running",
+        line: `🎨 Image call ${checked.call}`,
+        runningMs: 0,
+        cancellable: true,
+      },
+      link.bot,
+    );
+    void this.#run(checked, running).finally(() => {
+      this.#running.delete(checked.call);
+      watch?.news({ job: checked.call, state: "ended" }, link.bot);
+    });
+  }
+
+  /** The owner's Cancel under a call's stall notice: whether it still ran. */
+  cancel(call: string): boolean {
+    const running = this.#running.get(call);
+    if (running === undefined) {
+      return false;
+    }
+    this.#deps.log(`model call ${call}: the owner cancelled it`);
+    running.cancelled = true;
+    running.abort.abort(new Error(CANCELLED_REASON));
+    return true;
+  }
+
+  /** The switchboard ended a call it gave on this link: no answer goes. */
+  ended(link: ModelCallLink, call: string): void {
+    const running = this.#running.get(call);
+    if (running !== undefined && running.link.connection === link.connection) {
+      this.#deps.log(`model call ${call}: its caller ended it`);
+      running.abort.abort(new Error("the switchboard ended the call"));
+    }
+  }
+
+  /** A link closed: the calls it gave are over, unanswered (the switchboard failed them). */
+  linkClosed(connection: LinkConnection): void {
+    for (const [call, running] of this.#running) {
+      if (running.link.connection === connection) {
+        this.#deps.log(`model call ${call}: its link closed`);
+        running.abort.abort(new Error("the link closed"));
+      }
+    }
+  }
+
+  async #run(event: ModelCallEvent, running: Running): Promise<void> {
+    const { link, abort } = running;
+    const signal = abort.signal;
+    let answer: Omit<Extract<RequestBody, { type: "model-call-result" }>, "sessionId">;
+    try {
+      const made = await this.#make(event, link, signal);
+      if (signal.aborted) {
+        throw signal.reason;
+      }
+      answer = { type: "model-call-result", call: event.call, ...made };
+    } catch (error) {
+      if (signal.aborted && !running.cancelled) {
+        return;
+      }
+      answer = {
+        type: "model-call-result",
+        call: event.call,
+        error: running.cancelled
+          ? { kind: "failed", message: CANCELLED_REASON }
+          : this.#errorOf(event.call, error),
+      };
+    }
+    try {
+      await link.connection.request({ ...answer, sessionId: link.sessionId });
+    } catch (error) {
+      this.#deps.log(`model call ${event.call}: answering failed: ${(error as Error).message}`);
+    }
+  }
+
+  /** The call itself: the checks, the inputs, the adapter, the pictures' uploads. */
+  async #make(
+    event: ModelCallEvent,
+    link: ModelCallLink,
+    signal: AbortSignal,
+  ): Promise<{
+    images: ModelCallPicture[];
+    revisedPrompt?: string;
+    usage?: Record<string, number>;
+  }> {
+    const deps = this.#deps;
+    const adapter = deps.adapters[event.harness];
+    if (adapter?.modelCall === undefined) {
+      throw new ImageError("unavailable", `this runner's ${event.harness} makes no model calls`);
+    }
+    // Only a plan and capability it offers: the plan as the custodian has it now.
+    const plan = (await deps.plans()).find((each) => each.name === event.plan);
+    if (plan === undefined) {
+      throw new ImageError("unavailable", `this runner's user has no plan ${event.plan}`);
+    }
+    if (plan.problem !== undefined) {
+      throw new ImageError("unavailable", `plan ${plan.name}: ${plan.problem}`);
+    }
+    if (!(plan.allow ?? []).includes(event.capability)) {
+      throw new ImageError("unavailable", `plan ${plan.name} doesn't allow ${event.capability}`);
+    }
+    if (plan.provider !== event.provider || adapter.provider !== plan.provider) {
+      throw new ImageError(
+        "unavailable",
+        `plan ${plan.name} is a ${plan.provider} plan, not ${event.provider} through ${event.harness}`,
+      );
+    }
+    const env = await deps.planEnv(plan);
+    const inputs: ImageInput[] = [];
+    for (const input of event.request.inputs ?? []) {
+      const bytes = await fetchBytes(link, input.transfer, signal);
+      const mime = sniffMime(bytes);
+      if (bytes.length !== input.size || mime === undefined) {
+        throw new ImageError("invalid", "an input picture came through damaged");
+      }
+      inputs.push({ bytes, mime, ...(input.name !== undefined && { name: input.name }) });
+    }
+    deps.log(
+      `model call ${event.call} (${event.capability}) on plan ${plan.name}${inputs.length === 0 ? "" : `, ${inputs.length} inputs`}`,
+    );
+    const { request } = event;
+    const result = await adapter.modelCall(
+      {
+        capability: event.capability,
+        plan: { name: plan.name, provider: plan.provider, allow: plan.allow ?? [] },
+        model: request.model,
+        prompt: request.prompt,
+        inputs,
+        ...(request.size !== undefined && { size: request.size }),
+        ...(request.quality !== undefined && { quality: request.quality }),
+        ...(request.background !== undefined && { background: request.background }),
+        ...(request.format !== undefined && { format: request.format }),
+      },
+      env,
+      signal,
+    );
+    if (result.images.length === 0) {
+      // The adapter makes one picture or fails: nothing made is its first failure.
+      const [failure] = result.failures ?? [];
+      throw failure === undefined
+        ? new ImageError("failed", "the model made no picture")
+        : new ImageError(failure.kind, failure.message, failure);
+    }
+    const images: ModelCallPicture[] = [];
+    for (const [n, image] of result.images.entries()) {
+      if (signal.aborted) {
+        throw signal.reason;
+      }
+      const upload = await uploadBytes(
+        link,
+        image.bytes,
+        `${event.call}-${n + 1}.${mimeExtension(image.mime)}`,
+      );
+      images.push({ upload, mime: image.mime });
+    }
+    deps.log(`model call ${event.call}: made ${images.length}`);
+    return {
+      images,
+      ...(result.revisedPrompt !== undefined && { revisedPrompt: result.revisedPrompt }),
+      ...(result.usage !== undefined && { usage: result.usage }),
+    };
+  }
+
+  /** A failure as the switchboard gets it: the provider's error, its log-only detail logged here. */
+  #errorOf(call: string, error: unknown): ModelCallError {
+    if (error instanceof ImageError) {
+      this.#deps.log(
+        `model call ${call}: ${error.kind}: ${error.message}${error.detail === undefined ? "" : ` (${error.detail})`}`,
+      );
+      return {
+        kind: error.kind,
+        message: error.message,
+        ...(error.fix !== undefined && { fix: error.fix }),
+        ...(error.retryAt !== undefined && { retryAt: error.retryAt }),
+        ...(error.limit !== undefined && { limit: error.limit }),
+        ...(error.providerMessage !== undefined && { providerMessage: error.providerMessage }),
+      };
+    }
+    this.#deps.log(`model call ${call} failed: ${(error as Error).message}`);
+    return { kind: "failed", message: "the runner's call failed; the runner's log has why" };
+  }
+}
+
+/** What the transfers need of a link. */
+interface Requests {
+  connection: { request(body: RequestBody): Promise<Reply> };
+  sessionId: string;
+}
+
+/** A call's input, fetched from the switchboard in chunks. */
+async function fetchBytes(
+  link: Requests,
+  transfer: string,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  const chunks: Buffer[] = [];
+  let offset = 0;
+  for (;;) {
+    if (signal.aborted) {
+      throw signal.reason;
+    }
+    const reply = await link.connection.request({
+      type: "fetch",
+      sessionId: link.sessionId,
+      transfer,
+      offset,
+    });
+    if (reply.chunk === undefined) {
+      throw new Error("the switchboard sent no contents");
+    }
+    const bytes = Buffer.from(reply.chunk.data, "base64");
+    chunks.push(bytes);
+    offset += bytes.length;
+    if (reply.chunk.eof) {
+      return new Uint8Array(Buffer.concat(chunks));
+    }
+    if (bytes.length === 0) {
+      throw new Error("the input stopped short");
+    }
+  }
+}
+
+/** A picture, uploaded to the switchboard in chunks: the upload's id. */
+async function uploadBytes(link: Requests, bytes: Uint8Array, name: string): Promise<string> {
+  let upload: string | undefined;
+  let offset = 0;
+  do {
+    const chunk = Buffer.from(bytes.subarray(offset, offset + TRANSFER_CHUNK_BYTES));
+    const reply = await link.connection.request({
+      type: "upload",
+      sessionId: link.sessionId,
+      data: chunk.toString("base64"),
+      ...(upload === undefined ? { name } : { upload }),
+    });
+    if (reply.transfer === undefined) {
+      throw new Error("the switchboard did not take the picture");
+    }
+    upload = reply.transfer.id;
+    offset += chunk.length;
+  } while (offset < bytes.length);
+  return upload;
+}

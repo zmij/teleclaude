@@ -105,7 +105,7 @@ export interface ImageCall {
   spent?: Readonly<Record<string, number>>;
   /**
    * The runner it ran in and the custody plan it ran on (docs/metering.md); absent: none.
-   * The switchboard's own calls have neither.
+   * A record of no call (a denial) has neither.
    */
   source?: MeterSource;
 }

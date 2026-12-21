@@ -12,7 +12,7 @@
 import { type BudgetFact, type BudgetSource, budgetText } from "../shared/budget.js";
 import { clockText, formatSpan } from "../shared/clock.js";
 import type { RunnerProgress } from "../shared/config.js";
-import type { ModelJobEvent, QueueAction, SessionEvent } from "../shared/protocol.js";
+import type { QueueAction, SessionEvent } from "../shared/protocol.js";
 import { type ApiErrorInfo, apiErrorHint, apiName, saidLine, transientWhat } from "./api-errors.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
 import { nextPlan, planButtons, planText } from "./custody.js";
@@ -151,8 +151,8 @@ export interface ConversionDeps {
    */
   processes?: HarnessProcesses;
   /**
-   * Ends a model job of the session in the switchboard of `bot` (none: the runner's own), for
-   * the owner's Cancel under its stall notice: whether it still ran.
+   * Ends a model call the runner makes (src/runner/model-calls.ts), for the owner's Cancel under
+   * its stall notice: whether it still ran.
    */
   cancelJob?(job: string, bot?: string): Promise<boolean>;
   /** The `claude plugin` CLI, for the owner's plugin commands (harness-commands.ts). */
@@ -1209,12 +1209,11 @@ export class Conversation {
   }
 
   /**
-   * A model job of the session (docs/design/model-tools.md#hangs), from the switchboard of `bot`
-   * (none: the runner's own): watched as a tool call from its tool's return until its result is
-   * out, between turns too. None: the link to that switchboard (re)opens, and it tells again of
-   * the jobs that still run.
+   * A model call this runner makes (docs/design/model-tools.md#hangs), given by the switchboard of
+   * `bot` (none: the runner's own): watched as a tool call from its start until its answer is
+   * out, between turns too. None: forget the calls of that switchboard.
    */
-  onModelJob(event: ModelJobEvent | undefined, bot?: string): void {
+  onModelJob(event: ModelJobNews | undefined, bot?: string): void {
     const tracker = this.#stall;
     if (tracker === undefined) {
       return;
@@ -3826,6 +3825,18 @@ export class Conversation {
 }
 
 type StallChoice = "kill" | "stop" | "cont" | "wait" | "cancel";
+
+/** A model call's news for the stall checks: it runs (Cancel when `cancellable`), or it ended. */
+export type ModelJobNews =
+  | {
+      job: string;
+      state: "running";
+      line: string;
+      runningMs: number;
+      cancellable: boolean;
+      waiting?: boolean;
+    }
+  | { job: string; state: "ended" };
 
 /** A stall notice out: the stall, its message, and whether the owner acted on it. */
 interface StallNotice {

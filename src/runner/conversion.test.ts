@@ -2919,7 +2919,6 @@ describe("Conversation stall checks", () => {
   it("watches a session's model job as a tool call, between turns too, until it ends", async () => {
     const { out, conversation, tick } = stalled();
     conversation.onModelJob({
-      type: "model-job",
       job: "images:img-1",
       state: "running",
       line: "🎨 Image job img-1",
@@ -2941,7 +2940,7 @@ describe("Conversation stall checks", () => {
     // Reported, never ended by the runner: told once.
     await tick(SETTINGS.tool * 3);
     expect(notices(out)).toHaveLength(1);
-    conversation.onModelJob({ type: "model-job", job: "images:img-1", state: "ended" });
+    conversation.onModelJob({ job: "images:img-1", state: "ended" });
     await tick(STALL_CHECK_MS);
     expect(out.edits.find((e) => e.id === notice?.id)).toMatchObject({
       text: expect.stringMatching(/^✓ 🎨 Image job img-1 finished after 4\d m/),
@@ -2953,7 +2952,6 @@ describe("Conversation stall checks", () => {
     const { out, conversation, tick } = stalled();
     const told = (runningMs: number, waiting: boolean) =>
       conversation.onModelJob({
-        type: "model-job",
         job: "images:img-3",
         state: "running",
         line: "🎨 Image job img-3",
@@ -2982,7 +2980,6 @@ describe("Conversation stall checks", () => {
     conversation.onModelJob(undefined, "other_bot");
     conversation.onModelJob(
       {
-        type: "model-job",
         job: "images:img-2",
         state: "running",
         line: "🎨 Image job img-2",
@@ -3005,7 +3002,6 @@ describe("Conversation stall checks", () => {
     const { out, cancels, conversation, tick } = stalled();
     conversation.onModelJob(
       {
-        type: "model-job",
         job: "images:img-1",
         state: "running",
         line: "🎨 Image job img-1",
@@ -3024,10 +3020,7 @@ describe("Conversation stall checks", () => {
       expect.stringMatching(/^✖ Cancelled 🎨 Image job img-1 after 10 m/),
     ]);
     // Its end comes after: the notice stays as it is.
-    conversation.onModelJob(
-      { type: "model-job", job: "images:img-1", state: "ended" },
-      "other_bot",
-    );
+    conversation.onModelJob({ job: "images:img-1", state: "ended" }, "other_bot");
     await tick(STALL_CHECK_MS);
     expect(out.edits.filter((e) => e.id === notice?.id)).toHaveLength(2);
   });

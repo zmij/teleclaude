@@ -8,6 +8,7 @@ import {
   CODEX_DEFAULT_MODEL,
   type CodexImageDeps,
   CodexImageProvider,
+  codexModelCall,
   codexModelCapabilities,
   errorOf,
   flattenUsage,
@@ -753,5 +754,52 @@ describe("codexModelCapabilities", () => {
       Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }),
     );
     expect(await codexModelCapabilities(PLAN, ENV, missing.start)).toEqual([]);
+  });
+});
+
+describe("codexModelCall", () => {
+  const PLAN = { name: "chatgpt", provider: "codex", allow: ["images.generate"] };
+  const ENV = { CODEX_HOME: "/custody/chatgpt" };
+  const CALL = {
+    capability: "images.generate",
+    plan: PLAN,
+    model: CODEX_DEFAULT_MODEL,
+    prompt: "a cat in a hat",
+    inputs: [],
+  };
+
+  it("makes one picture in the plan's environment", async () => {
+    const codex = fakeCodex();
+    const envs: NodeJS.ProcessEnv[] = [];
+    const posted: string[] = [];
+    const result = await codexModelCall(CALL, ENV, new AbortController().signal, {
+      start: (env) => {
+        envs.push(env);
+        return codex.start();
+      },
+      fetch: async (input) => {
+        posted.push(String(input));
+        return json(ANSWER);
+      },
+    });
+    expect(result.images).toEqual([{ bytes: PNG, mime: "image/png" }]);
+    expect(result.usage).toEqual(USAGE);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatch(/\/images\/generations$/);
+    expect(envs).toEqual([ENV]);
+  });
+
+  it("refuses a capability or a plan it doesn't serve, before starting Codex", async () => {
+    const codex = fakeCodex();
+    const signal = new AbortController().signal;
+    await expect(
+      codexModelCall({ ...CALL, capability: "audio.speak" }, ENV, signal, { start: codex.start }),
+    ).rejects.toMatchObject({ kind: "unavailable" });
+    await expect(
+      codexModelCall({ ...CALL, plan: { ...PLAN, allow: [] } }, ENV, signal, {
+        start: codex.start,
+      }),
+    ).rejects.toBeInstanceOf(ImageError);
+    expect(codex.sent).toEqual([]);
   });
 });

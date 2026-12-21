@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { appendFile, mkdir, mkdtemp, open, rm, stat } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { TRANSFER_CHUNK_BYTES } from "../shared/protocol.js";
@@ -107,6 +107,28 @@ export class Transfers {
     const transfer = this.#add(id, connection, file, false);
     transfer.size = size;
     return id;
+  }
+
+  /**
+   * Holds bytes for a connection to fetch (a model call's input, for the runner making it): a
+   * download, as {@link downloaded}; returns its id.
+   */
+  async offer(connection: number, bytes: Uint8Array, name: string): Promise<string> {
+    const extension = path.extname(name).slice(0, 16);
+    const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
+    const file = path.join(await this.dir(), `${randomBytes(16).toString("hex")}${safe}`);
+    await writeFile(file, bytes, { mode: 0o600, flag: "wx" });
+    return await this.downloaded(connection, file);
+  }
+
+  /** Takes a finished upload of a connection (a model call's picture): its bytes; it goes. */
+  async take(connection: number, id: string): Promise<Uint8Array> {
+    const file = this.uploaded(connection, id);
+    try {
+      return new Uint8Array(await readFile(file));
+    } finally {
+      this.#drop(id);
+    }
   }
 
   /** A chunk of a download from an offset (base64), and whether it ends the file. */

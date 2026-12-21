@@ -11,7 +11,7 @@
 import type { LimitWindow } from "../../shared/protocol.js";
 import type { ApiErrorInfo } from "../api-errors.js";
 import { codexLimits, codexProcesses } from "./codex-host.js";
-import { codexModelCapabilities } from "./codex-images.js";
+import { codexModelCall, codexModelCapabilities } from "./codex-images.js";
 import type {
   ControlAnswer,
   ControlRequest,
@@ -744,4 +744,5 @@ export const codexAdapter: HarnessAdapter = {
   limits: codexLimits,
   // Image generation, on a Codex custody plan that allows it (docs/design/model-tools.md).
   modelCapabilities: (plan, env) => codexModelCapabilities(plan, env),
+  modelCall: (call, env, signal) => codexModelCall(call, env, signal),
 };

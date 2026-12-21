@@ -289,10 +289,10 @@ while a turn runs the runner looks at:
   counts as that call's stall.
 - **A background command** (Bash with `run_in_background`), between turns too: after
   `background` (default 30 m) the runner checks whether it still runs.
-- **A model job** of the session (an `images_generate` call, which returns at once and runs on in
-  the switchboard), between turns too: aged as a tool call, after `tool`, until the switchboard says
-  its result is out; its notice offers **✖ Cancel**, which asks the switchboard to end it
-  ([model tools: hangs](model-tools.md#hangs)).
+- **A model call** the runner makes for a switchboard (a picture for any session or app of the
+  bot), between turns too: aged as a tool call, after `tool`, until its answer is out; its notice,
+  in the topic of the session whose link carried the call, offers **✖ Cancel**, which ends the
+  call as failed ([model tools: hangs](model-tools.md#hangs)).
 
 Time spent waiting on the owner (a question, a permission) doesn't count. A stall is told once,
 in a silent message with the owner's buttons, and the progress line's head shows it
