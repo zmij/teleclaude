@@ -18,12 +18,14 @@ import {
   MetricsRegistry,
 } from "../shared/telemetry/metrics.js";
 import type { Attributes, Scope } from "../shared/telemetry/otlp.js";
-import { Tracer } from "../shared/telemetry/traces.js";
+import { type Span, Tracer } from "../shared/telemetry/traces.js";
 import {
   UNKNOWN_TRIGGER,
   type UsageTrigger,
   type UsageTriggerKind,
 } from "../shared/usage-trigger.js";
+import { type ModelCallTokens, modelCallTokens } from "./model-call-tokens.js";
+import type { ModelCallOutcome } from "./model-dispatch.js";
 
 /** How a Bot API call ended, for metrics. */
 export type ApiOutcome =
@@ -142,6 +144,57 @@ export function triggerSpanAttributes(
       ...(trigger.threadId !== undefined && { "teleclaude.trigger.thread_id": trigger.threadId }),
     }),
   };
+}
+
+/**
+ * The GenAI conventions' operation for a model call (docs/design/model-tools.md#metering): they
+ * name none for image generation, so `generate_content` ("multimodal content generation"), with
+ * `gen_ai.output.type` `image` on its span.
+ */
+export const MODEL_CALL_OPERATION = "generate_content";
+
+/**
+ * A bot's model provider as the GenAI conventions name providers: Codex's calls go to OpenAI;
+ * one they don't list as it is.
+ */
+export function genAiProvider(provider: string): string {
+  return provider === "codex" ? "openai" : provider;
+}
+
+/** What a model call's span knows before it is made. */
+export interface ModelCallSpanRequest {
+  capability: string;
+  provider: string;
+  /** The config's model; none: the runner's first. */
+  model?: string;
+}
+
+/** One model call's tokens, as the GenAI token counters count them. */
+export interface MeteredModelCall {
+  /** Its capability (`images.generate`), as `teleclaude.route`. */
+  route: string;
+  provider: string;
+  model: string;
+  caller: { kind: "session" | "app"; name: string };
+  trigger: UsageTrigger;
+  tokens: ModelCallTokens;
+}
+
+/**
+ * A model call's tokens as span attributes: the totals and the parts by modality the provider
+ * reported (`gen_ai.usage.{text,image}.*`), each only when it is not zero.
+ */
+export function modelCallTokenAttributes(tokens: ModelCallTokens): Record<string, number> {
+  const all: [string, number][] = [
+    ["gen_ai.usage.input_tokens", tokens.input],
+    ["gen_ai.usage.output_tokens", tokens.output],
+    ["gen_ai.usage.cache_read.input_tokens", tokens.cacheRead],
+    ["gen_ai.usage.text.input_tokens", tokens.inputText],
+    ["gen_ai.usage.image.input_tokens", tokens.inputImage],
+    ["gen_ai.usage.text.output_tokens", tokens.outputText],
+    ["gen_ai.usage.image.output_tokens", tokens.outputImage],
+  ];
+  return Object.fromEntries(all.filter(([, count]) => count > 0));
 }
 
 export class SwitchboardTelemetry {
@@ -564,7 +617,8 @@ export class SwitchboardTelemetry {
    * (strictly positive measurements only, as the conventions ask), and the
    * request itself, with what started its work; that goes on the request's
    * span too (the span current when it is recorded). The modality is
-   * `unknown`: usage reports don't split it.
+   * `text`: a turn is text unless it says otherwise (`unknown` is kept for what
+   * isn't known, such as audio or video).
    */
   metered(
     meter: Meter,
@@ -583,7 +637,7 @@ export class SwitchboardTelemetry {
       const attributes = {
         "gen_ai.operation.name": "chat",
         "gen_ai.provider.name": "anthropic",
-        "gen_ai.token.modality": "unknown",
+        "gen_ai.token.modality": "text",
         "gen_ai.response.model": model.model,
         "teleclaude.session": session,
         "teleclaude.route": meter.route,
@@ -655,6 +709,78 @@ export class SwitchboardTelemetry {
     this.#permissionDuration.record(seconds, { outcome });
   }
 
+  /**
+   * A model call's tokens on the GenAI usage counters, one measurement per modality as the
+   * conventions ask (`gen_ai.token.modality`: `image` for the provider's image parts, `text` for
+   * the rest, cache reads included: tokens are text unless the provider says otherwise), strictly
+   * positive ones only, with what started it.
+   */
+  meteredModelCall(call: MeteredModelCall): void {
+    const { tokens } = call;
+    const base = {
+      "gen_ai.operation.name": MODEL_CALL_OPERATION,
+      "gen_ai.provider.name": genAiProvider(call.provider),
+      "gen_ai.response.model": call.model,
+      "teleclaude.route": call.route,
+      "teleclaude.caller": call.caller.kind,
+      [call.caller.kind === "session" ? "teleclaude.session" : "teleclaude.app"]: call.caller.name,
+      ...triggerMetricAttributes(call.trigger, this.#includeUserIds),
+    };
+    const counts: [Counter, string, number][] = [
+      [this.#tokens.input, "text", tokens.inputText],
+      [this.#tokens.input, "image", tokens.inputImage],
+      [this.#tokens.input, "text", tokens.input - tokens.inputText - tokens.inputImage],
+      [this.#tokens.output, "text", tokens.outputText],
+      [this.#tokens.output, "image", tokens.outputImage],
+      [this.#tokens.output, "text", tokens.output - tokens.outputText - tokens.outputImage],
+      [this.#tokens.cacheRead, "text", tokens.cacheRead],
+    ];
+    for (const [counter, modality, count] of counts) {
+      if (count > 0) {
+        counter.add(count, { ...base, "gen_ai.token.modality": modality });
+      }
+    }
+  }
+
+  /**
+   * Runs a model call in a span of its own (`generate_content <model>`, client), from its
+   * dispatch to its result, the child of the request or update that asked for it: the GenAI
+   * attributes, the runner and plan that made it, how it ended, and its tokens. A failure is
+   * an error with its kind (`error.type`), never the prompt, a picture or the provider's words.
+   */
+  async modelCall(
+    request: ModelCallSpanRequest,
+    call: () => Promise<ModelCallOutcome>,
+  ): Promise<ModelCallOutcome> {
+    const span = this.tracer.start(
+      request.model === undefined
+        ? MODEL_CALL_OPERATION
+        : `${MODEL_CALL_OPERATION} ${request.model}`,
+      {
+        kind: "client",
+        attributes: {
+          "gen_ai.operation.name": MODEL_CALL_OPERATION,
+          "gen_ai.provider.name": genAiProvider(request.provider),
+          "gen_ai.output.type": request.capability === "images.generate" ? "image" : undefined,
+          "gen_ai.request.model": request.model,
+          "teleclaude.capability": request.capability,
+          "teleclaude.provider": request.provider,
+        },
+      },
+    );
+    try {
+      const outcome = await this.tracer.run(span, call);
+      endModelCallSpan(span, outcome);
+      return outcome;
+    } catch (error) {
+      span.setAttribute("error.type", "exception");
+      span.fail((error as Error).message ?? String(error));
+      throw error;
+    } finally {
+      span.end();
+    }
+  }
+
   imageCall(
     call: { provider: string; model: string; caller: "session" | "app"; outcome: string },
     images: number,
@@ -715,5 +841,26 @@ export class SwitchboardTelemetry {
   close(): void {
     this.stopWriting();
     this.#loopDelay.disable();
+  }
+}
+
+/** A model call's span, told how the call ended. */
+function endModelCallSpan(span: Span, outcome: ModelCallOutcome): void {
+  const source = outcome.source;
+  span.setAttributes({
+    "gen_ai.response.model": outcome.model,
+    "teleclaude.runner": source?.runner ?? outcome.runner,
+    "teleclaude.plan": outcome.plan,
+    "teleclaude.outcome": outcome.ok ? "done" : outcome.failure.kind,
+  });
+  if (!outcome.ok) {
+    span.setAttribute("error.type", outcome.failure.kind);
+    span.fail(outcome.failure.kind);
+    return;
+  }
+  span.setAttribute("teleclaude.images", outcome.images.length);
+  const tokens = modelCallTokens(outcome.usage);
+  if (tokens !== undefined) {
+    span.setAttributes(modelCallTokenAttributes(tokens));
   }
 }

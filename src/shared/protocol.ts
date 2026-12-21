@@ -2762,7 +2762,19 @@ export const USAGE_BYS: readonly UsageBy[] = [
   "plan",
 ];
 
-export interface UsageTotals {
+/**
+ * Tokens by modality, where a provider split them (a model call's; image tokens are priced apart
+ * from text): the text and image parts of the input (cached ones included) and of the output.
+ * Each is left out when zero; what a total holds beyond its parts is of no known modality.
+ */
+export interface UsageModalities {
+  textInput?: number;
+  imageInput?: number;
+  textOutput?: number;
+  imageOutput?: number;
+}
+
+export interface UsageTotals extends UsageModalities {
   input: number;
   output: number;
   cacheRead: number;

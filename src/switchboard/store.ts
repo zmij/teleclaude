@@ -114,7 +114,13 @@ function replyId(message: TgMessage): number | null {
 }
 
 import type { InlineKeyboard } from "./telegram.js";
-import { USAGE_SCHEMA, USAGE_SOURCE_STEP, USAGE_TRIGGERS_STEP, UsageStore } from "./usage-store.js";
+import {
+  USAGE_MODALITY_COLUMNS,
+  USAGE_SCHEMA,
+  USAGE_SOURCE_STEP,
+  USAGE_TRIGGERS_STEP,
+  UsageStore,
+} from "./usage-store.js";
 import { WELCOME_SCHEMA, WelcomeStore } from "./welcome-store.js";
 import { upgradeWidgets, WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
 
@@ -137,7 +143,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 75;
+const SCHEMA_VERSION = 76;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1128,6 +1134,16 @@ export class MessageStore {
         name: string;
       }[];
       for (const [column, statement] of BUSINESS_NOTE_COLUMNS) {
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
+    }
+    if (version < 76) {
+      // 75 → 76: the token roll-up's modality split, for model calls whose provider reports
+      // it (usage-store.ts); earlier rows keep none.
+      const columns = db.prepare("PRAGMA table_info(usage_daily)").all() as { name: string }[];
+      for (const [column, statement] of USAGE_MODALITY_COLUMNS) {
         if (!columns.some((known) => known.name === column)) {
           db.exec(statement);
         }

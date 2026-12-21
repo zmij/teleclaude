@@ -184,6 +184,7 @@ import {
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
+import { modelCallTokens } from "./model-call-tokens.js";
 import { noticeSilent } from "./notices.js";
 import type { LinkPlace } from "./one-shot-links.js";
 import { OwnerRequests } from "./owner-requests.js";
@@ -5461,7 +5462,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       });
     },
     // Model calls, given to the linked runners (docs/design/model-tools.md#where-model-calls-run).
-    callModel: (request, signal) => server.callModel(request, signal),
+    // Each in a span of its own (docs/observability.md#traces), with its tokens.
+    callModel: (request, signal) =>
+      telemetry.modelCall(request, () => server.callModel(request, signal)),
     modelServers: (capability) => server.modelServers(capability),
     // A request that carries a person's files is bound by the bot's upload limit.
     uploadMaxBytes: () => drops?.maxUploadBytes ?? DEFAULT_UPLOAD_MAX_BYTES,
@@ -5477,6 +5480,23 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         },
         call.outcome === "done" ? call.images : 0,
       );
+      // Its tokens, as the provider reported them, with a session's in the token roll-up and
+      // the GenAI counters: under its capability as the route, split by modality.
+      const tokens = modelCallTokens(call.spent);
+      if (tokens !== undefined) {
+        const usage = {
+          route: "images.generate",
+          model: call.model,
+          caller: call.caller,
+          trigger: call.trigger,
+          tokens,
+        } as const;
+        store.usage.addModelCall({
+          ...usage,
+          ...(call.source !== undefined && { source: call.source }),
+        });
+        telemetry.meteredModelCall({ ...usage, provider: call.provider });
+      }
     },
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,

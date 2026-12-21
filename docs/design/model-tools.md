@@ -827,10 +827,25 @@ Every call is counted, with what started it, as tokens are ([Metering](../meteri
   denial): the number of calls, of
   images, their sizes, edits apart from new images, denials, refusals and failures, and whatever
   the provider reported spending (`usage`). Kept for `usage-retention`.
+- **Tokens:** the provider's `usage` of each call (Codex's `gpt-image-*`: input and output tokens,
+  each split into text and image tokens) is read into the bot's token roll-up too
+  ([Metering](../metering.md#model-calls)): under the route `images.generate`, the model, the
+  caller (a session by name, an app as `app:<id>`), the trigger, the runner and the plan, with
+  the split by modality (schema 76). The image roll-up keeps its `spent` as before; the token
+  roll-up reads the same numbers, once. A call with no usage (failed, or an older runner) adds no
+  tokens.
 - **Read** with `/usage` and the `usage` tool: an `images` view (`/usage 7d images`, grouped by
   `user`, `session`, `model`, `day`, `runner`, `plan` as the token views are).
 - **OpenTelemetry:** `teleclaude.images.calls` and `teleclaude.images.generated`, and the prompt
-  waits as `teleclaude.permission.*` with the capability as an attribute. Logs carry ids, sizes,
+  waits as `teleclaude.permission.*` with the capability as an attribute. Each call's tokens go
+  on the GenAI token counters, one point per `gen_ai.token.modality` (`image` for the
+  provider's image parts, `text` for the rest), with `gen_ai.operation.name` `generate_content` (the conventions have no image
+  operation) and the provider as they name it (`openai`). Each call is a client span
+  (`generate_content [<model>]`) from its dispatch to its result, the child of the request that
+  asked for it, with its runner, plan, outcome and tokens (totals and
+  `gen_ai.usage.{text,image}.*`); a failure is an error with its kind
+  ([Observability](../observability.md#traces)). The runner has no tracer: the span is the
+  switchboard's. Logs carry ids, sizes,
   counts and timings, never prompts or images.
 - **The plan's limits:** <a id="plans-limits"></a>a model call brings no usage reading, as a
   session's turn does (`rate_limit_event`, `account/rateLimits/updated`): Codex's image endpoint

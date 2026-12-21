@@ -26,7 +26,13 @@ export function usageLine(totals: UsageTotals): string {
   const input = totals.input + totals.cacheRead + totals.cacheWrite;
   const cached = input === 0 ? 0 : Math.round((totals.cacheRead / input) * 100);
   const messages = `${totals.messages} message${totals.messages === 1 ? "" : "s"}`;
-  return `${shortCount(totals.output)} out · ${shortCount(input)} in (${cached}% cached) · ${messages}`;
+  const line = `${shortCount(totals.output)} out · ${shortCount(input)} in (${cached}% cached) · ${messages}`;
+  const imageOutput = totals.imageOutput ?? 0;
+  const imageInput = totals.imageInput ?? 0;
+  // Image tokens are priced apart from text: their share, where a provider split them.
+  return imageOutput + imageInput === 0
+    ? line
+    : `${line} · image tokens: ${shortCount(imageOutput)} out, ${shortCount(imageInput)} in`;
 }
 
 const RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" } as const;

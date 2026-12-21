@@ -23,7 +23,7 @@ import {
 } from "../src/shared/config.js";
 import type { GuardConfig, GuardRules } from "../src/shared/guard.js";
 import { parseInlineConfig } from "../src/shared/inline.js";
-import type { MySettings, SessionEvent } from "../src/shared/protocol.js";
+import type { MySettings, SessionEvent, UsageReport } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
 import { parseSchedule } from "../src/shared/schedule.js";
 import type { TagWatch } from "../src/shared/tags.js";
@@ -31,6 +31,7 @@ import { logFilePath, otlpFileSink, RotatingFile } from "../src/shared/telemetry
 import { Logger } from "../src/shared/telemetry/logger.js";
 import { type SpanRecord, Tracer } from "../src/shared/telemetry/traces.js";
 import type { TopicWatch } from "../src/shared/topic-watch.js";
+import { formatUsage } from "../src/shared/usage.js";
 import type { WelcomeConfig, WelcomeRules } from "../src/shared/welcome.js";
 import {
   MAX_MENU_COMMANDS,
@@ -9433,6 +9434,221 @@ lines.on("line", async (line) => {
       expect(value("teleclaude.meters", { "teleclaude.trigger": "unknown" })).toBe(1);
       const points = telemetry.snapshot().find((metric) => metric.name === output)?.points ?? [];
       expect(points.some((point) => "teleclaude.trigger.user" in point.attributes)).toBe(false);
+    });
+
+    it("meters a model call's tokens by modality: the roll-up, the GenAI counters and its span", async () => {
+      await switchboard.stop();
+      spans = [];
+      telemetry = new SwitchboardTelemetry({
+        tracer: new Tracer({ enabled: true, sink: (span) => spans.push(span) }),
+      });
+      let sdk: ExtensionSdk | undefined;
+      switchboard = await startSwitchboard({
+        bot: { ...bot, extensions: [{ name: "pics", value: {}, where: "test" }] },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        telemetry,
+        onIdle: () => {},
+        log: () => {},
+        extensionDataDir: path.join(dir, "ext-pics"),
+        loadExtension: async (name) =>
+          name === "pics"
+            ? {
+                name: "pics",
+                activate: (given) => {
+                  sdk = given;
+                },
+              }
+            : undefined,
+      });
+      await vi.waitFor(() => expect(sdk).toBeDefined());
+      const ext = sdk as ExtensionSdk;
+      // A runner that makes images on the plan `pics`.
+      const runner = await SwitchboardConnection.connect(socketPath);
+      connections.push(runner);
+      const events: SessionEvent[] = [];
+      runner.onEvent((event) => events.push(event));
+      await runner.request({
+        type: "runner",
+        sessionId: "r",
+        name: "pics",
+        modelFacts: {
+          runner: "0123456789abcdef",
+          harnesses: ["codex"],
+          capabilities: [
+            {
+              capability: "images.generate",
+              provider: "codex",
+              harness: "codex",
+              plan: "pics",
+              models: [{ model: "gpt-image-2", edits: true, sizes: ["auto"] }],
+              ready: { ok: true },
+            },
+          ],
+        },
+      });
+      const given = async () => {
+        await vi.waitFor(() =>
+          expect(events.some((each) => each.type === "model-call")).toBe(true),
+        );
+        const event = events.find((each) => each.type === "model-call");
+        events.length = 0;
+        if (event?.type !== "model-call") {
+          throw new Error("no call");
+        }
+        return event.call;
+      };
+      const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+      const picture = async () => {
+        const upload = await runner.request({
+          type: "upload",
+          sessionId: "r",
+          name: "picture.png",
+          data: Buffer.from(PNG).toString("base64"),
+        });
+        return [{ upload: upload.transfer?.id ?? "", mime: "image/png" }];
+      };
+      const ask = { capability: "images.generate" as const, provider: "codex", prompt: "a cat" };
+      const usage = {
+        input_tokens: 50,
+        output_tokens: 1300,
+        total_tokens: 1350,
+        "input_tokens_details.text_tokens": 40,
+        "input_tokens_details.image_tokens": 10,
+        "output_tokens_details.text_tokens": 100,
+        "output_tokens_details.image_tokens": 1200,
+      };
+      const caller = { kind: "session" as const, name: "artist" };
+      const meter = (outcome: Awaited<ReturnType<ExtensionSdk["models"]["call"]>>) =>
+        ext.metering.images({
+          provider: "codex",
+          model: outcome.model ?? "gpt-image-2",
+          caller,
+          outcome: outcome.ok ? "done" : "failed",
+          edit: false,
+          images: outcome.ok ? outcome.images.length : 0,
+          ...(outcome.ok && outcome.usage !== undefined && { spent: outcome.usage }),
+          ...(outcome.source !== undefined && { source: outcome.source }),
+        });
+
+      // A made picture, with the provider's usage.
+      const made = ext.models.call(ask, new AbortController().signal);
+      await runner.request({
+        type: "model-call-result",
+        sessionId: "r",
+        call: await given(),
+        images: await picture(),
+        usage,
+      });
+      const done = await made;
+      expect(done).toMatchObject({ ok: true, usage });
+      meter(done);
+      // A failed call: an error span, no tokens.
+      const failing = ext.models.call(ask, new AbortController().signal);
+      await runner.request({
+        type: "model-call-result",
+        sessionId: "r",
+        call: await given(),
+        error: { kind: "refused", message: "the provider refused the prompt a cat" },
+      });
+      meter(await failing);
+      // An older runner's result, with no usage: counted as an image, no tokens.
+      const old = ext.models.call(ask, new AbortController().signal);
+      await runner.request({
+        type: "model-call-result",
+        sessionId: "r",
+        call: await given(),
+        images: await picture(),
+      });
+      meter(await old);
+
+      // The token roll-up: under the capability's route, the caller, the runner and the plan.
+      // The runner as the token meters name it (this link's session: it registered no identity).
+      const runnerId = "r";
+      const byRoute = store.usage.report("today", "route");
+      expect(byRoute.rows).toEqual([
+        {
+          key: "images.generate",
+          input: 50,
+          output: 1300,
+          cacheRead: 0,
+          cacheWrite: 0,
+          messages: 0,
+          textInput: 40,
+          imageInput: 10,
+          textOutput: 100,
+          imageOutput: 1200,
+        },
+      ]);
+      expect(store.usage.report("today", "model").rows.map((row) => row.key)).toEqual([
+        "gpt-image-2",
+      ]);
+      expect(store.usage.report("today", "session").rows.map((row) => row.key)).toEqual(["artist"]);
+      expect(store.usage.report("today", "plan").rows.map((row) => row.key)).toEqual(["pics"]);
+      expect(store.usage.report("today", "runner").rows.map((row) => row.key)).toEqual([runnerId]);
+      const reply = await request({ type: "usage", sessionId: "ctl", range: "today", by: "route" });
+      expect(formatUsage(reply.usage as UsageReport).split("\n")[1]).toBe(
+        "• images.generate: 1.3k out · 50 in (0% cached) · 0 messages · image tokens: 1.2k out, 10 in",
+      );
+      // The image roll-up stays as it was: one record per call.
+      expect(store.imageUsage.report("today", "model").rows).toEqual([
+        expect.objectContaining({ key: "gpt-image-2", calls: 3, images: 2, failures: 1 }),
+      ]);
+
+      // The GenAI counters: one point per modality.
+      const image = {
+        "gen_ai.operation.name": "generate_content",
+        "gen_ai.provider.name": "openai",
+        "gen_ai.response.model": "gpt-image-2",
+        "teleclaude.route": "images.generate",
+        "teleclaude.session": "artist",
+        "teleclaude.trigger": "unknown",
+      };
+      const tokens = (name: string, modality: string) =>
+        value(`gen_ai.client.inference.usage.${name}`, {
+          ...image,
+          "gen_ai.token.modality": modality,
+        });
+      expect(tokens("input_tokens", "text")).toBe(40);
+      expect(tokens("input_tokens", "image")).toBe(10);
+      expect(tokens("input_tokens", "unknown")).toBeUndefined();
+      expect(tokens("output_tokens", "text")).toBe(100);
+      expect(tokens("output_tokens", "image")).toBe(1200);
+      expect(tokens("output_tokens", "unknown")).toBeUndefined();
+
+      // A span per call, a client span with its tokens; the failure an error with its kind.
+      const calls = spans.filter((span) => span.name === "generate_content");
+      expect(calls).toHaveLength(3);
+      expect(calls[0]).toMatchObject({
+        kind: "client",
+        attributes: {
+          "gen_ai.operation.name": "generate_content",
+          "gen_ai.provider.name": "openai",
+          "gen_ai.output.type": "image",
+          "gen_ai.response.model": "gpt-image-2",
+          "teleclaude.runner": runnerId,
+          "teleclaude.plan": "pics",
+          "teleclaude.outcome": "done",
+          "teleclaude.images": 1,
+          "gen_ai.usage.input_tokens": 50,
+          "gen_ai.usage.output_tokens": 1300,
+          "gen_ai.usage.text.input_tokens": 40,
+          "gen_ai.usage.image.input_tokens": 10,
+          "gen_ai.usage.text.output_tokens": 100,
+          "gen_ai.usage.image.output_tokens": 1200,
+        },
+      });
+      expect(calls[0]?.error).toBeUndefined();
+      expect(calls[1]).toMatchObject({
+        error: "refused",
+        attributes: { "error.type": "refused", "teleclaude.outcome": "refused" },
+      });
+      expect(calls[1]?.attributes["gen_ai.usage.output_tokens"]).toBeUndefined();
+      expect(calls[2]?.attributes["gen_ai.usage.output_tokens"]).toBeUndefined();
+      expect(calls[2]?.attributes["teleclaude.outcome"]).toBe("done");
+      expect(JSON.stringify(calls)).not.toMatch(/a cat/);
     });
   });
 
