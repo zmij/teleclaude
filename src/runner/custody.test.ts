@@ -3,6 +3,7 @@ import type { CustodianReply, CustodianRequest } from "../shared/custody.js";
 import { parseArgs } from "./args.js";
 import {
   answerCustodyQuery,
+  CLAUDE_CUSTODY,
   CODEX_HOME_ENV,
   CustodianClient,
   type CustodyChoice,
@@ -13,13 +14,18 @@ import {
   custodyPlans,
   keyWarning,
   nextPlan,
+  nextPlans,
   OAUTH_TOKEN_ENV,
+  PlanReadings,
   planButtons,
+  planCredentials,
   planProblem,
   plansFor,
   planText,
+  sendReading,
   withBotPlans,
 } from "./custody.js";
+import { codexAdapter } from "./harness/codex.js";
 
 const CHOICE: CustodyChoice = {
   plans: ["sfp", "work"],
@@ -57,6 +63,8 @@ describe("plansFor", () => {
     expect(withBotPlans(CHOICE, undefined)).toBe(CHOICE);
     // A runner without custody: the bot's list alone.
     expect(plansFor(withBotPlans(undefined, ["max"]), "main")).toEqual(["max"]);
+    // The runner's custody.on-limit stays with the bot's list.
+    expect(withBotPlans({ ...CHOICE, onLimit: "switch" }, ["max"])?.onLimit).toBe("switch");
   });
 
   it("runs a session on the first of its plans", () => {
@@ -111,7 +119,15 @@ describe("switching among a session's plans", () => {
     };
     expect(await planProblem("sfp", ask)).toBeUndefined();
     expect(await planProblem("loose", ask)).toBe("mode 644");
-    expect(await planProblem("gpt", ask)).toBe("it is a codex plan");
+    expect(await planProblem("gpt", ask)).toBe(
+      "it is a codex proxy plan, not one of claude's (setup-token)",
+    );
+    expect(await planProblem("gpt", ask, codexAdapter.custody)).toBe(
+      "it is a codex proxy plan, not one of codex's (access-token)",
+    );
+    expect(await planProblem("sfp", ask, codexAdapter.custody)).toBe(
+      "it is a claude setup-token plan, not one of codex's (access-token)",
+    );
     expect(await planProblem("none", ask)).toBe("custody.yaml has no such plan");
     expect(asked.every((request) => request.type === "plans")).toBe(true);
     expect(
@@ -121,6 +137,49 @@ describe("switching among a session's plans", () => {
         error: "custody.yaml: not valid YAML",
       })),
     ).toBe("custody.yaml: not valid YAML");
+  });
+});
+
+describe("planCredentials", () => {
+  const reply =
+    (provider: "claude" | "codex", kind: string) =>
+    async (request: CustodianRequest): Promise<CustodianReply> => ({
+      id: request.id,
+      ok: true,
+      type: "credentials",
+      plan: "work",
+      provider,
+      kind,
+      token: "fake-token",
+    });
+  const codexCustody = () => {
+    const custody = codexAdapter.custody;
+    if (custody === undefined) {
+      throw new Error("the Codex adapter has no custody");
+    }
+    return custody;
+  };
+
+  it("puts a Codex access token in CODEX_ACCESS_TOKEN for a session in Codex", async () => {
+    const env = await planCredentials(
+      "work",
+      reply("codex", "access-token"),
+      codexCustody(),
+      "codex",
+    );
+    expect(Object.keys(env)).toEqual(["CODEX_ACCESS_TOKEN"]);
+    expect(env.CODEX_ACCESS_TOKEN?.reveal()).toBe("fake-token");
+  });
+
+  it("refuses a plan of another provider or kind than the harness takes", async () => {
+    await expect(
+      planCredentials("work", reply("claude", "setup-token"), codexCustody(), "codex"),
+    ).rejects.toThrow(
+      "plan work is a claude setup-token plan; a session in codex runs on codex plans (access-token)",
+    );
+    await expect(
+      planCredentials("work", reply("codex", "access-token"), CLAUDE_CUSTODY, "claude"),
+    ).rejects.toThrow(/a session in claude runs on claude plans \(setup-token\)/);
   });
 });
 
@@ -135,6 +194,7 @@ describe("claudeCredentials", () => {
         type: "credentials",
         plan: "sfp",
         provider: "claude",
+        kind: "setup-token",
         token: "fake-token",
       };
     });
@@ -159,6 +219,7 @@ describe("claudeCredentials", () => {
         type: "credentials",
         plan: "other",
         provider: "claude",
+        kind: "setup-token",
         token: "fake-token",
       })),
     ).rejects.toThrow(/something else/);
@@ -181,7 +242,9 @@ describe("codexCredentials", () => {
     });
     await expect(
       claudeCredentials("images", async (request) => codexReply(request.id)),
-    ).rejects.toThrow("plan images is a codex plan, not a Claude one");
+    ).rejects.toThrow(
+      "plan images is a Codex sign-in (codex-home), for model calls: a session in claude doesn't run on it",
+    );
     await expect(
       codexCredentials("sfp", async (request) => ({
         id: request.id,
@@ -189,9 +252,10 @@ describe("codexCredentials", () => {
         type: "credentials",
         plan: "sfp",
         provider: "claude",
+        kind: "setup-token",
         token: "fake-token",
       })),
-    ).rejects.toThrow("plan sfp is a claude plan, not a Codex one");
+    ).rejects.toThrow("plan sfp is a claude setup-token plan, not a Codex sign-in (codex-home)");
   });
 
   it("lists the plans with the model tools they allow", async () => {
@@ -514,5 +578,79 @@ describe("teleclaude custodian", () => {
     const stop = deps(down);
     expect(await custodian("stop", stop.deps)).toBe(0);
     expect(stop.out).toEqual(["the custodian isn't running"]);
+  });
+});
+
+describe("plan readings", () => {
+  it("passes over used-up plans when picking the next", () => {
+    const out = (plan: string) => plan === "b";
+    expect(nextPlans(["a", "b", "c", "d"], "c", out)).toEqual(["d", "a"]);
+    expect(nextPlans(["a", "b"], "a", out)).toEqual([]);
+  });
+
+  it("keeps the newest reading of a plan, sends the sessions' own, and says until when it is out", () => {
+    const sent: string[] = [];
+    const readings = new PlanReadings((plan, reading) => sent.push(`${plan}@${reading.at}`));
+    readings.report("sfp", { limited: true, resetsAt: 5000, at: 100 });
+    expect(readings.out("sfp", 200)).toEqual({ limited: true, resetsAt: 5000, at: 100 });
+    // The reset passed: not out any more.
+    expect(readings.out("sfp", 6000)).toBeUndefined();
+    // An older one doesn't win, and isn't sent.
+    readings.report("sfp", { limited: false, at: 50 });
+    expect(readings.out("sfp", 200)).toBeDefined();
+    expect(sent).toEqual(["sfp@100"]);
+    // The custodian's newer reading, from another runner, does.
+    readings.merge([
+      {
+        name: "sfp",
+        provider: "claude",
+        kind: "setup-token",
+        reading: { limited: false, at: 300 },
+      },
+    ]);
+    expect(readings.out("sfp", 400)).toBeUndefined();
+    // Limited with no reset named: out until a newer reading says otherwise.
+    readings.report("max2", { limited: true, at: 10 });
+    expect(readings.out("max2", 1e12)).toBeDefined();
+  });
+
+  it("refuses a switch to a plan a reading says is used up, and takes the custodian's readings", async () => {
+    const readings = new PlanReadings();
+    const ask = async (request: CustodianRequest): Promise<CustodianReply> => ({
+      id: request.id,
+      ok: true,
+      type: "plans",
+      warnings: [],
+      plans: [
+        {
+          name: "max2",
+          provider: "claude",
+          kind: "setup-token",
+          reading: { limited: true, resetsAt: Date.UTC(2026, 11, 21, 18, 30), at: 1 },
+        },
+      ],
+    });
+    expect(
+      await planProblem("max2", ask, undefined, { plans: readings, now: Date.UTC(2026, 11, 21) }),
+    ).toBe("its usage limit was reached until 2026-12-21 18:30 UTC");
+    expect(readings.out("max2", Date.UTC(2026, 11, 21))).toBeDefined();
+  });
+
+  it("sends a reading to the custodian", async () => {
+    const asked: CustodianRequest[] = [];
+    await sendReading("sfp", { limited: true, at: 1 }, async (request) => {
+      asked.push(request);
+      return { id: request.id, ok: true, type: "reading" };
+    });
+    expect(asked).toMatchObject([
+      { type: "reading", plan: "sfp", reading: { limited: true, at: 1 } },
+    ]);
+    await expect(
+      sendReading("sfp", { limited: true, at: 1 }, async (request) => ({
+        id: request.id,
+        ok: false,
+        error: "no",
+      })),
+    ).rejects.toThrow("no");
   });
 });

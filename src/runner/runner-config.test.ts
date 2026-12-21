@@ -606,4 +606,19 @@ describe("harness.name", () => {
       );
     }
   });
+
+  it("takes custody.on-limit: offer or switch", () => {
+    expect(parse("custody: { plans: [a], on-limit: switch }").custody?.onLimit).toBe("switch");
+    expect(parse("custody: { plans: [a] }").custody?.onLimit).toBeUndefined();
+    expect(() => parse("custody: { on-limit: wait }")).toThrow(
+      'custody.on-limit takes offer, switch, not "wait"',
+    );
+  });
+
+  it("takes custody with Codex: its sessions run on Codex plans", () => {
+    expect(parse("harness: { name: codex }\ncustody: { plans: [work] }").custody).toEqual({
+      plans: ["work"],
+      sessions: new Map(),
+    });
+  });
 });

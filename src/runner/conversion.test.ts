@@ -3235,6 +3235,7 @@ describe("Conversation on custody plans: switching", () => {
     on: string,
     problems: Record<string, string> = {},
     readBudget?: () => Promise<BudgetFact | undefined>,
+    extra: Partial<PlanControl> = {},
   ) => {
     const out = new FakeOut();
     const clock = new Clock();
@@ -3260,6 +3261,7 @@ describe("Conversation on custody plans: switching", () => {
         plans.ranOut.push(`${from}->${to}`);
         return plans.followers;
       },
+      ...extra,
     };
     const conversation = new Conversation(
       {
@@ -3329,6 +3331,90 @@ describe("Conversation on custody plans: switching", () => {
     // The old plan's reset no longer does anything.
     clock.advance(2 * 3_600_000);
     expect(stdin.filter((line) => line === userLine(LIMIT_CONTINUE_PROMPT))).toHaveLength(0);
+  });
+
+  it("offers no plan a reading says is used up", async () => {
+    const { out, clock, conversation } = onPlans(["sfp", "max2", "pro"], "sfp", {}, undefined, {
+      out: (plan) => plan === "max2",
+    });
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 3_600_000);
+    await conversation.settled();
+    expect(out.sent[0]?.buttons).toEqual(pauseButtons(1, "pro"));
+  });
+
+  it("passes the turns' readings of its plan on", async () => {
+    const reported: string[] = [];
+    const { clock, conversation } = onPlans(["sfp", "max2"], "sfp", {}, undefined, {
+      report: (plan, reading) => reported.push(`${plan}:${reading.limited}`),
+    });
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 3_600_000);
+    await conversation.settled();
+    expect(reported).toEqual(["sfp:true"]);
+  });
+
+  it("on-limit switch: goes on on the next plan by itself when one runs out", async () => {
+    const { out, clock, stdin, plans, conversation, restart } = onPlans(
+      ["sfp", "max2", "pro"],
+      "sfp",
+      { max2: "there is no custody/max2" },
+      undefined,
+      { onLimit: "switch" },
+    );
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 3_600_000);
+    await flush(conversation);
+    expect(conversation.paused).toBe(false);
+    expect(plans.chosen).toBe("pro");
+    expect(plans.ranOut).toEqual(["sfp->pro"]);
+    expect(plans.relaunches).toBe(1);
+    const notice = out.sent[0];
+    expect(out.edits.at(-1)).toEqual({
+      id: notice?.id,
+      text: "🔀 Going on on plan pro.",
+      removeButtons: true,
+    });
+    expect(out.sent.at(-1)?.text).toBe("🔀 Plan sfp ran out: switching to pro.");
+    restart("pro");
+    await conversation.settled();
+    expect(stdin.at(-1)).toBe(userLine(PLAN_CONTINUE_PROMPT));
+  });
+
+  it("on-limit switch: pauses as before when no other plan can be used", async () => {
+    const { out, clock, plans, conversation } = onPlans(
+      ["sfp", "max2"],
+      "sfp",
+      { max2: "there is no custody/max2" },
+      undefined,
+      { onLimit: "switch" },
+    );
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 3_600_000);
+    await flush(conversation);
+    expect(conversation.paused).toBe(true);
+    expect(plans.chosen).toBe("sfp");
+    expect(out.sent[0]?.text).toMatch(/^⏸ Paused until .*\(usage limit on plan sfp\)/);
+  });
+
+  it("on-limit switch: switches before a turn on a plan known to be used up", async () => {
+    const { out, stdin, plans, conversation, restart } = onPlans(
+      ["sfp", "max2"],
+      "sfp",
+      {},
+      undefined,
+      { onLimit: "switch", out: (plan) => plan === "sfp" },
+    );
+    await conversation.onOwnerMessage(owner("work"));
+    await flush(conversation);
+    // Nothing went to claude on the used-up plan.
+    expect(stdin).toHaveLength(0);
+    expect(plans.chosen).toBe("max2");
+    expect(plans.relaunches).toBe(1);
+    expect(out.sent.at(-1)?.text).toBe("🔀 Plan sfp is used up: switching to max2.");
+    restart("max2");
+    await conversation.settled();
+    expect(stdin.at(-1)).toBe(userLine("work"));
   });
 
   it("never lifts a plan's pause on the budget reading (the account-wide login's)", async () => {

@@ -1100,13 +1100,13 @@ commands:
 
 Opt-in: runner sessions run on **plans**, accounts of yours whose credentials a **custodian**
 holds, instead of the account-wide login in `~/.claude` ([design](design/credential-custody.md)).
-Without it, sessions start on their own login as always. So far a plan is a Claude
-`setup-token` (made with `claude setup-token`, valid a year); the owner switches a session among
-its plans from Telegram ([below](#switching-plans)). A plan may also allow model tools, so its
-account makes the bot's pictures ([below](#model-tools-on-a-plan)); a Codex plan serves only that,
-so far. The owner manages the bot's plans from Telegram with **`/plans`**
-([below](#the-plans-dialogue)), logging in to new plans there too; Codex plans for sessions come
-later.
+Without it, sessions start on their own login as always. A plan is a Claude `setup-token` (made
+with `claude setup-token`, valid a year) for sessions in Claude Code, or a Codex access token for
+sessions in Codex's own harness ([below](#codex-plans)); the owner switches a session among its
+plans from Telegram ([below](#switching-plans)). A plan may also allow model tools, so its
+account makes the bot's pictures ([below](#model-tools-on-a-plan)); a Codex sign-in (kind
+`codex-home`) serves only that. The owner manages the bot's plans from Telegram with **`/plans`**
+([below](#the-plans-dialogue)), logging in to new plans there too.
 
 The plans are in `~/.config/teleclaude/custody.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name;
 each plan's secret is in its own folder, `custody/<plan>/`:
@@ -1118,6 +1118,9 @@ plans:
     kind: setup-token # a claude plan's token is in custody/sfp/setup-token
     created: 2026-12-16 # optional: when the token was made
     allow: [images.generate] # optional: the model tools this plan's account may be spent on; none without it
+  work:
+    provider: codex
+    kind: access-token # a Codex access token, in custody/work/access-token
 ```
 
 ```sh
@@ -1165,6 +1168,7 @@ custody:
   sessions: # a session's own list, by its name (the runner's session, or a spawn's)
     research: [work]
     mail: [] # none: this one runs on the account-wide login (claude.ai connectors need it)
+  on-limit: offer # when a plan runs out: offer a switch (the default), or switch by itself
 ```
 
 A session takes its own list under `custody.sessions`, else the list of the session it was spawned
@@ -1209,6 +1213,23 @@ version before its first request; a custodian of another version (after a plugin
 stopped and the runner's own started in its place. The old one answers the stop once no
 request of any runner is in flight, and refuses new ones meanwhile. Each runner does this once,
 so two runners of different versions don't take turns restarting it.
+
+### Codex plans
+
+A runner whose sessions run in Codex's own harness (`harness.name: codex`) takes Codex plans: a
+Codex **access token** (kind `access-token`), which Codex takes in `CODEX_ACCESS_TOKEN` in place of
+the sign-in in `~/.codex` ([Codex access tokens](https://developers.openai.com/codex/enterprise/access-tokens);
+OpenAI makes them for ChatGPT Business and Enterprise workspaces, in the workspace's settings, and
+they expire). The token goes in `custody/<plan>/access-token`, one line, with the same modes as a
+`setup-token`; the runner asks the custodian for it at every start of `codex app-server` and sets
+it in that process's environment only. The runner config's `custody:` is the same as for claude.
+
+Each session takes the plans of its harness's provider alone: Claude plans in Claude Code, Codex
+plans in Codex. A plan of the other provider, or of a kind its harness doesn't take, isn't
+started on: the runner logs why and tries again after the back-off, and `/plans` refuses it. The
+`proxy` kind of a Codex plan (a CLIProxyAPI sign-in, for claude on Codex models) is read but not
+served yet, and a `codex-home` one is for model tools only ([below](#model-tools-on-a-plan)). On a Codex plan the runner doesn't read the account's limits through Codex's own
+sign-in (it is not the plan's): the session's own turns report them.
 
 ### Model tools on a plan
 
@@ -1317,3 +1338,16 @@ list.
   session of the same runner on that plan whose list has the new plan too; each goes on where it
   left off on the new plan. Only your press counts. Sessions in other runners aren't switched yet.
 - The session tells you "🔀 On plan _name_ now." once it runs there.
+- **`custody.on-limit: switch`** (in the runner config) does without your press: a session whose
+  plan runs out goes on on the next plan of its list that the custodian can serve and that no
+  reading says is used up, and tells you "🔀 Plan _sfp_ ran out: switching to _max2_."; the
+  runner's other sessions on that plan follow, as on a press. A turn about to start on a plan
+  already known to be used up switches first, so nothing is sent on it. With no such plan the
+  session pauses as with `offer`. `offer`, the default, is the pause and its button above.
+
+**Plans' limits:** each turn's reading of its plan's limits (claude's `rate_limit_event`) goes to
+the custodian, which keeps the newest per plan, so every runner of yours knows a plan is used up
+once one of its sessions ran into the limit, until the reset it names. A plan such a reading
+says is used up isn't offered, nor switched to by `/plans` or `on-limit: switch` (you're told
+until when). The custodian keeps readings in memory, from its sessions' turns only: it doesn't
+poll plans no session uses yet.

@@ -9,6 +9,7 @@
  */
 
 import { apiErrorInfoOf } from "../api-errors.js";
+import { CLAUDE_CUSTODY } from "../custody.js";
 import { claudeModelsOf } from "../models.js";
 import {
   COMMANDS_REQUEST,
@@ -746,4 +747,5 @@ export const claudeAdapter: HarnessAdapter = {
   open: (write, deps) => new ClaudeConnection(write, deps),
   processes: claudeProcesses,
   limits: claudeLimits,
+  custody: CLAUDE_CUSTODY,
 };

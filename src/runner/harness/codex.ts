@@ -8,6 +8,7 @@
  * passes as `activity`. Nothing is logged with what people or the model wrote.
  */
 
+import { ACCESS_TOKEN } from "../../shared/custody.js";
 import type { LimitWindow } from "../../shared/protocol.js";
 import type { ApiErrorInfo } from "../api-errors.js";
 import { codexLimits, codexProcesses } from "./codex-host.js";
@@ -718,6 +719,12 @@ function textInput(text: string): Json {
   return { type: "text", text, text_elements: [] };
 }
 
+/**
+ * The variable Codex takes a Codex access token from: the session runs on it, not on the
+ * sign-in in `$CODEX_HOME/auth.json` (developers.openai.com/codex/enterprise/access-tokens).
+ */
+export const CODEX_ACCESS_TOKEN_ENV = "CODEX_ACCESS_TOKEN";
+
 /** `codex app-server`, as the runner starts it: its executable, then the config's arguments. */
 export function codexArgs(launch: HarnessLaunch): string[] {
   return [
@@ -742,6 +749,12 @@ export const codexAdapter: HarnessAdapter = {
   provider: "codex",
   processes: codexProcesses,
   limits: codexLimits,
+  // A Codex plan's access token. Which variables Codex takes over it isn't known: none named.
+  custody: {
+    provider: "codex",
+    tokenEnv: { [ACCESS_TOKEN]: CODEX_ACCESS_TOKEN_ENV },
+    overridingKeys: [],
+  },
   // Image generation, on a Codex custody plan that allows it (docs/design/model-tools.md).
   modelCapabilities: (plan, env) => codexModelCapabilities(plan, env),
   modelCall: (call, env, signal) => codexModelCall(call, env, signal),

@@ -86,22 +86,29 @@ import { BusyFolders } from "./busy.js";
 import { CodexSignIn } from "./codex-signin.js";
 import { saveModel } from "./config-model.js";
 import { listConversations, resumeProblem } from "./conversations.js";
-import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
+import {
+  Conversation,
+  type ConversationState,
+  conversationStateOf,
+  type LimitsReading,
+} from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
 import {
   answerCustodyQuery,
   askCustodian,
   CustodianClient,
-  claudeCredentials,
   codexCredentials,
   currentPlan,
   custodian as custodianCommand,
   custodianRunning,
   custodyPlans,
   keyWarning,
-  OVERRIDING_KEYS,
+  type OnLimit,
+  PlanReadings,
+  planCredentials,
   planProblem,
   plansFor,
+  sendReading,
   withBotPlans,
 } from "./custody.js";
 import type { DeliveryBot } from "./delivery.js";
@@ -526,20 +533,48 @@ async function runRunner(run: RunArgs): Promise<number> {
   // (a plan made in /plans) turns it on then, for the sessions spawned from then on.
   let custodian: CustodianClient | undefined =
     effective.custody === undefined && botList === undefined ? undefined : custodianClient;
-  // Credential custody (docs/design/credential-custody.md): Claude plans only, so far.
-  /** The runner's choice with the bot's list; its Codex plans (model tools only) left out. */
+  // The plans' readings of limits: the sessions' own, passed on to the custodian for the user's
+  // other runners, and theirs, from its list of plans.
+  const planReadings = new PlanReadings((plan, reading) => {
+    if (custodian === undefined) {
+      return;
+    }
+    void sendReading(plan, reading, (request) => custodianClient.ask(request)).catch(
+      (error: unknown) => {
+        log(`passing plan ${plan}'s reading to the custodian failed: ${(error as Error).message}`);
+      },
+    );
+  });
+  // Credential custody (docs/design/credential-custody.md): the plans of the harness's provider,
+  // through its custody adapter. claude on Codex models (the proxy) runs on none.
+  const custodyAdapter = HARNESS_ADAPTERS[effective.harness].custody;
+  if (effective.custody !== undefined && custodyAdapter === undefined) {
+    process.stderr.write(
+      `teleclaude: a session in ${effective.harness} can't run on custody plans (leave custody: out)\n`,
+    );
+    return 2;
+  }
+  /** The runner's choice with the bot's list; plans its sessions can't run on left out. */
   const choiceWith = async (list: string[] | undefined) => {
     if (list === undefined) {
       return effective.custody;
     }
-    let claude: Set<string> | undefined;
+    let usable: Set<string> | undefined;
     try {
       const plans = await custodyPlans((request) => custodianClient.ask(request));
-      claude = new Set(plans.filter((plan) => plan.provider === "claude").map((plan) => plan.name));
+      usable = new Set(
+        plans
+          .filter(
+            (plan) =>
+              plan.provider === custodyAdapter?.provider &&
+              custodyAdapter.tokenEnv[plan.kind] !== undefined,
+          )
+          .map((plan) => plan.name),
+      );
     } catch (error) {
       log(`the custodian couldn't list its plans: ${(error as Error).message}`);
     }
-    return withBotPlans(effective.custody, list, claude);
+    return withBotPlans(effective.custody, list, usable);
   };
   let custody = await choiceWith(botList);
   if (botList !== undefined) {
@@ -667,6 +702,23 @@ async function runRunner(run: RunArgs): Promise<number> {
         }
       },
     );
+  /** A session's way to its plans' credentials and problems, through its harness's custody adapter. */
+  const custodyCalls = () => ({
+    ...(custodyAdapter !== undefined && {
+      credentials: (plan: string) =>
+        planCredentials(
+          plan,
+          (request) => custodianClient.ask(request),
+          custodyAdapter,
+          effective.harness,
+        ),
+    }),
+    planProblem: (plan: string) =>
+      planProblem(plan, (request) => custodianClient.ask(request), custodyAdapter, {
+        plans: planReadings,
+        now: Date.now(),
+      }),
+  });
   let modelTools = custodian === undefined ? undefined : makeModelTools();
   /**
    * The bot's plan list now (the owner may have changed it in /plans): the choice with it, kept as
@@ -681,10 +733,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     }
     if (custodian === undefined) {
       custodian = custodianClient;
-      common.credentials = (plan: string) =>
-        claudeCredentials(plan, (request) => custodianClient.ask(request));
-      common.planProblem = (plan: string) =>
-        planProblem(plan, (request) => custodianClient.ask(request));
+      Object.assign(common, custodyCalls(), { planReadings });
       modelTools = makeModelTools();
       log("the bot has a plan list now: its sessions spawned from now on run on its plans");
     }
@@ -1116,9 +1165,9 @@ async function runRunner(run: RunArgs): Promise<number> {
     onSpawn: takeSpawn,
     endedSpawns,
     ...(custodian !== undefined && {
-      credentials: (plan: string) =>
-        claudeCredentials(plan, (request) => custodianClient.ask(request)),
-      planProblem: (plan: string) => planProblem(plan, (request) => custodianClient.ask(request)),
+      ...custodyCalls(),
+      planReadings,
+      ...(custody?.onLimit !== undefined && { onLimit: custody.onLimit }),
     }),
     // A plan ran out and the owner switched one session off it: the others on it follow.
     ranOut: (origin, from, to) =>
@@ -1669,6 +1718,10 @@ interface SessionCommon {
   credentials?: (plan: string) => Promise<Readonly<Record<string, Secret>>>;
   /** Why a custody plan can't be switched to now, from the custodian. */
   planProblem?: (plan: string) => Promise<string | undefined>;
+  /** The readings of the plans' limits, shared by the runner's sessions and the custodian. */
+  planReadings?: PlanReadings;
+  /** What a session does when its plan runs out (`custody.on-limit`). */
+  onLimit?: OnLimit;
   /** The session `origin` switched off plan `from`, which ran out: the names of those that follow. */
   ranOut(origin: string, from: string, to: string): string[];
   /** A spawn's lifetime when it names none (`spawn.default`), told to the switchboard. */
@@ -1942,6 +1995,14 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
               common.planProblem?.(next) ?? Promise.resolve("the custodian isn't in use"),
             relaunch: () => relaunch.request(),
             ranOut: (from: string, to: string) => common.ranOut(spec.name, from, to),
+            ...(common.onLimit !== undefined && { onLimit: common.onLimit }),
+            out: (each: string) => common.planReadings?.out(each, Date.now()) !== undefined,
+            report: (each: string, reading: LimitsReading) =>
+              common.planReadings?.report(each, {
+                limited: reading.limited,
+                ...(reading.resetsAt !== undefined && { resetsAt: reading.resetsAt }),
+                at: Date.now(),
+              }),
           },
         }),
       // The owner's /model, /restart_session, /clear, and stopping and starting it.
@@ -2085,13 +2146,16 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     log(`on custody plan ${plan}`);
   }
   // A key in the runner's environment would win over the plan's token: told once per condition.
+  const overriding = adapter.custody?.overridingKeys ?? [];
   const warning = keyWarning(
     credentials === undefined ? undefined : plan,
     { ...process.env, ...spec.env },
     spec.saved.custodyWarning,
+    overriding,
+    adapter.id,
   );
   if (warning.text !== undefined) {
-    log(`${OVERRIDING_KEYS.join(" or ")} overrides custody plan ${plan}: telling the owner`);
+    log(`${overriding.join(" or ")} overrides custody plan ${plan}: telling the owner`);
     // The link sends once it is linked; kept as told only once it went out.
     void link.send(warning.text, {}).then((sent) => {
       if (sent !== undefined) {

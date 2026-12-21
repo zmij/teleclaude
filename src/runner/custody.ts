@@ -10,12 +10,16 @@
 import { connect, type Socket } from "node:net";
 import { Secret } from "../shared/config.js";
 import {
+  CODEX_HOME_KIND,
   type CustodianReply,
   type CustodianRequest,
   custodianPaths,
   custodyLine,
   type PlanInfo,
+  type PlanReading,
   parseCustodianReply,
+  readingOut,
+  SETUP_TOKEN,
 } from "../shared/custody.js";
 import { connectOrStart } from "../shared/launcher.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
@@ -23,6 +27,7 @@ import { ensureRuntimeDir } from "../shared/paths.js";
 import { canUseScope } from "../shared/scope.js";
 import type { CustodyQuery } from "../shared/spawn-query.js";
 import { switchboardEnv } from "../shared/switchboard-env.js";
+import type { CustodyAdapter } from "./harness/events.js";
 
 /** The custodian's systemd scope: a runner's service restarting doesn't take it along. */
 export const CUSTODIAN_SCOPE = "teleclaude-custodian.scope";
@@ -43,6 +48,12 @@ export interface CustodyChoice {
   /** `custody.sessions`: a session's own list, by its name; an empty one runs without custody. */
   sessions: Map<string, string[]>;
   /**
+   * `custody.on-limit`: what a session does when its plan runs out. `offer` (the default): it
+   * pauses, offering the owner a switch; `switch`: it goes on on the next plan of its list that
+   * isn't used up, by itself.
+   */
+  onLimit?: OnLimit;
+  /**
    * The bot's list (`custody.plans` in the bot's config), when it has one: `plans` is then the
    * bot's, and a session's own or inherited list keeps only the plans in it.
    */
@@ -51,21 +62,31 @@ export interface CustodyChoice {
 
 /**
  * The runner's choice with the bot's list in place of the runner config's `custody.plans`
- * (docs/configuration.md#the-bots-plans); unchanged when the bot has none. `claude` names the
- * plans sessions can run on (Claude plans, as the custodian lists them): the bot's list may hold
- * Codex plans too, for model tools; undefined when the custodian couldn't say.
+ * (docs/configuration.md#the-bots-plans); unchanged when the bot has none. `sessions` names the
+ * plans sessions can run on (those the harness's custody adapter takes, as the custodian lists
+ * them): the bot's list may hold others too, for model tools; undefined when the custodian
+ * couldn't say.
  */
 export function withBotPlans(
   choice: CustodyChoice | undefined,
   bot: readonly string[] | undefined,
-  claude?: ReadonlySet<string>,
+  sessions?: ReadonlySet<string>,
 ): CustodyChoice | undefined {
   if (bot === undefined) {
     return choice;
   }
-  const usable = bot.filter((plan) => claude === undefined || claude.has(plan));
-  return { plans: usable, sessions: new Map(choice?.sessions ?? []), bot: usable };
+  const usable = bot.filter((plan) => sessions === undefined || sessions.has(plan));
+  return {
+    plans: usable,
+    sessions: new Map(choice?.sessions ?? []),
+    bot: usable,
+    ...(choice?.onLimit !== undefined && { onLimit: choice.onLimit }),
+  };
 }
+
+/** What a session does when its plan runs out (`custody.on-limit`). */
+export const ON_LIMIT = ["offer", "switch"] as const;
+export type OnLimit = (typeof ON_LIMIT)[number];
 
 /**
  * A session's plans: its own in the config, else the ones it inherits (from the session it was
@@ -101,17 +122,96 @@ export function currentPlan(
 
 /**
  * The plan a usage-limit pause offers to switch to: the next in the session's list after the one
- * that ran out, going round to the start; none when the list has no other.
+ * that ran out, going round to the start, passing over those `out` says are used up; none when
+ * the list has no other.
  */
-export function nextPlan(plans: readonly string[], current: string): string | undefined {
+export function nextPlan(
+  plans: readonly string[],
+  current: string,
+  out: (plan: string) => boolean = () => false,
+): string | undefined {
+  return nextPlans(plans, current, out)[0];
+}
+
+/** The plans after `current` in the session's list, going round, without the used-up ones. */
+export function nextPlans(
+  plans: readonly string[],
+  current: string,
+  out: (plan: string) => boolean = () => false,
+): string[] {
   const at = plans.indexOf(current);
+  const next: string[] = [];
   for (let step = 1; step < plans.length; step++) {
     const plan = plans[(at + step) % plans.length];
-    if (plan !== undefined && plan !== current) {
-      return plan;
+    if (plan !== undefined && plan !== current && !next.includes(plan) && !out(plan)) {
+      next.push(plan);
     }
   }
-  return undefined;
+  return next;
+}
+
+/**
+ * The runner's readings of its plans' limits: its sessions' own (each turn's), passed on to the
+ * custodian, which keeps them for every runner of the user, and the custodian's, taken from its
+ * list of plans. The newest reading of a plan wins.
+ */
+export class PlanReadings {
+  readonly #readings = new Map<string, PlanReading>();
+  readonly #send: ((plan: string, reading: PlanReading) => void) | undefined;
+
+  constructor(send?: (plan: string, reading: PlanReading) => void) {
+    this.#send = send;
+  }
+
+  #keep(plan: string, reading: PlanReading): boolean {
+    const kept = this.#readings.get(plan);
+    if (kept !== undefined && kept.at > reading.at) {
+      return false;
+    }
+    this.#readings.set(plan, reading);
+    return true;
+  }
+
+  /** A session's turn read its plan's limits. */
+  report(plan: string, reading: PlanReading): void {
+    if (this.#keep(plan, reading)) {
+      this.#send?.(plan, reading);
+    }
+  }
+
+  /** The custodian's readings, from its list of plans. */
+  merge(plans: readonly PlanInfo[]): void {
+    for (const info of plans) {
+      if (info.reading !== undefined) {
+        this.#keep(info.name, info.reading);
+      }
+    }
+  }
+
+  /** The reading that says a plan is used up at `now`; undefined when none does. */
+  out(plan: string, now: number): PlanReading | undefined {
+    const reading = this.#readings.get(plan);
+    return readingOut(reading, now) ? reading : undefined;
+  }
+}
+
+/** Passes a session's reading of its plan's limits to the custodian, for the user's other runners. */
+export async function sendReading(
+  plan: string,
+  reading: PlanReading,
+  ask: CustodianAsk,
+): Promise<void> {
+  const reply = await ask({ id: nextId++, type: "reading", plan, reading });
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+}
+
+/** Why a used-up plan can't be used: until when. */
+export function usedUpText(reading: PlanReading): string {
+  return reading.resetsAt === undefined
+    ? "its usage limit was reached"
+    : `its usage limit was reached until ${new Date(reading.resetsAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 /** What `/plans` shows: the plan the session is on, the one it switches to, and its list. */
@@ -140,7 +240,12 @@ export function planButtons(
  * Why a plan can't be switched to now, as the custodian sees it (no file, a loose mode, ...);
  * undefined when it can. Never a secret: the `plans` answer holds none.
  */
-export async function planProblem(plan: string, ask: CustodianAsk): Promise<string | undefined> {
+export async function planProblem(
+  plan: string,
+  ask: CustodianAsk,
+  adapter: CustodyAdapter = CLAUDE_CUSTODY,
+  readings?: { plans: PlanReadings; now: number },
+): Promise<string | undefined> {
   const reply = await ask({ id: nextId++, type: "plans" });
   if (!reply.ok) {
     return reply.error;
@@ -148,14 +253,19 @@ export async function planProblem(plan: string, ask: CustodianAsk): Promise<stri
   if (reply.type !== "plans") {
     return "the custodian answered with something else";
   }
+  readings?.plans.merge(reply.plans);
   const info = reply.plans.find((entry) => entry.name === plan);
   if (info === undefined) {
     return "custody.yaml has no such plan";
   }
-  if (info.provider !== "claude") {
-    return `it is a ${info.provider} plan`;
+  if (info.provider !== adapter.provider || adapter.tokenEnv[info.kind] === undefined) {
+    return `it is a ${info.provider} ${info.kind} plan, not one of ${adapter.provider}'s (${Object.keys(adapter.tokenEnv).join(", ")})`;
   }
-  return info.problem;
+  if (info.problem !== undefined) {
+    return info.problem;
+  }
+  const out = readings?.plans.out(plan, readings.now);
+  return out === undefined ? undefined : usedUpText(out);
 }
 
 /**
@@ -181,8 +291,10 @@ export function keyWarning(
   plan: string | undefined,
   env: Readonly<Record<string, string | undefined>>,
   warned: unknown,
+  overriding: readonly string[] = OVERRIDING_KEYS,
+  harness = "claude",
 ): KeyWarning {
-  const keys = plan === undefined ? [] : OVERRIDING_KEYS.filter((name) => (env[name] ?? "") !== "");
+  const keys = plan === undefined ? [] : overriding.filter((name) => (env[name] ?? "") !== "");
   if (plan === undefined || keys.length === 0) {
     return {};
   }
@@ -196,7 +308,7 @@ export function keyWarning(
     text:
       `⚠ Setup: this session runs on the custody plan ${plan}, but ${names} ` +
       `${keys.length === 1 ? "is" : "are"} set in the runner's environment (its service or the ` +
-      `shell that started it), and claude takes ${keys.length === 1 ? "it" : "them"} over the ` +
+      `shell that started it), and ${harness} takes ${keys.length === 1 ? "it" : "them"} over the ` +
       `plan's token: the session doesn't run on ${plan}. Remove ${keys.length === 1 ? "it" : "them"} ` +
       "from the runner's environment to use the plan.",
   };
@@ -405,12 +517,15 @@ export class CustodianClient {
 }
 
 /**
- * A Claude plan's credentials for claude's environment, as secrets: the custodian's reply
- * names no other plan or provider. Rejects with the custodian's reason.
+ * A plan's credentials for a harness's environment, as secrets, through its custody adapter:
+ * the plan must be of the adapter's provider, and of a kind it takes. Rejects with the
+ * custodian's reason, or why the harness can't run on the plan.
  */
-export async function claudeCredentials(
+export async function planCredentials(
   plan: string,
   ask: CustodianAsk,
+  adapter: CustodyAdapter,
+  harness: string,
 ): Promise<Record<string, Secret>> {
   const reply = await ask({ id: nextId++, type: "credentials", plan });
   if (!reply.ok) {
@@ -419,10 +534,34 @@ export async function claudeCredentials(
   if (reply.type !== "credentials" || reply.plan !== plan) {
     throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
   }
-  if (reply.provider !== "claude") {
-    throw new Error(`plan ${plan} is a ${reply.provider} plan, not a Claude one`);
+  if (!("token" in reply)) {
+    throw new Error(
+      `plan ${plan} is a Codex sign-in (${CODEX_HOME_KIND}), for model calls: a session in ${harness} doesn't run on it`,
+    );
   }
-  return { [OAUTH_TOKEN_ENV]: new Secret(reply.token) };
+  const env = reply.provider === adapter.provider ? adapter.tokenEnv[reply.kind] : undefined;
+  if (env === undefined) {
+    const kinds = Object.keys(adapter.tokenEnv).join(", ");
+    throw new Error(
+      `plan ${plan} is a ${reply.provider} ${reply.kind} plan; a session in ${harness} runs on ${adapter.provider} plans (${kinds})`,
+    );
+  }
+  return { [env]: new Secret(reply.token) };
+}
+
+/** Claude's custody adapter: a `setup-token`, which claude takes over its stored login. */
+export const CLAUDE_CUSTODY: CustodyAdapter = {
+  provider: "claude",
+  tokenEnv: { [SETUP_TOKEN]: OAUTH_TOKEN_ENV },
+  overridingKeys: OVERRIDING_KEYS,
+};
+
+/** A Claude plan's credentials for claude's environment (see {@link planCredentials}). */
+export function claudeCredentials(
+  plan: string,
+  ask: CustodianAsk,
+): Promise<Record<string, Secret>> {
+  return planCredentials(plan, ask, CLAUDE_CUSTODY, "claude");
 }
 
 /** The environment variable Codex finds its sign-in (and its other files) under. */
@@ -444,8 +583,10 @@ export async function codexCredentials(
   if (reply.type !== "credentials" || reply.plan !== plan) {
     throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
   }
-  if (reply.provider !== "codex") {
-    throw new Error(`plan ${plan} is a ${reply.provider} plan, not a Codex one`);
+  if (!("codexHome" in reply)) {
+    throw new Error(
+      `plan ${plan} is a ${reply.provider} ${reply.kind} plan, not a Codex sign-in (${CODEX_HOME_KIND})`,
+    );
   }
   return { [CODEX_HOME_ENV]: reply.codexHome };
 }

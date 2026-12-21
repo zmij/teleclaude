@@ -6,9 +6,10 @@
  *
  * - `~/.config/teleclaude/custody.yaml` (or under `$XDG_CONFIG_HOME`): the plans, by name,
  *   with their provider, kind and when they were made. No secret is in it.
- * - `~/.config/teleclaude/custody/<plan>/`: a plan's secret, `setup-token` for a Claude plan; for
- *   a Codex plan of kind `codex-home`, a Codex CLI sign-in (`auth.json`): the folder is the
- *   `CODEX_HOME` the runner's model calls run with (docs/design/model-tools.md#the-opt-in-on-the-plan).
+ * - `~/.config/teleclaude/custody/<plan>/`: a plan's secret, `setup-token` for a Claude plan,
+ *   `access-token` for a Codex plan of that kind; for a Codex plan of kind `codex-home`, a Codex
+ *   CLI sign-in (`auth.json`): the folder is the `CODEX_HOME` the runner's model calls run with
+ *   (docs/design/model-tools.md#the-opt-in-on-the-plan).
  *
  * A plan may also say which model tools its account may be spent on (`allow:`, by the grants'
  * capability names); none without it.
@@ -22,8 +23,8 @@ import { encode } from "./ndjson.js";
 export const PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
- * The providers a plan may name. A `codex` plan is served only as a {@link CODEX_HOME_KIND}, and
- * only for model calls: sessions on Codex run on the harness's own login.
+ * The providers a plan may name. A `codex` plan is served as an {@link ACCESS_TOKEN} for sessions
+ * in Codex's harness, or as a {@link CODEX_HOME_KIND} for model calls.
  */
 export const PLAN_PROVIDERS = ["claude", "codex"] as const;
 export type PlanProvider = (typeof PLAN_PROVIDERS)[number];
@@ -40,6 +41,34 @@ export const CODEX_HOME_KIND = "codex-home";
 
 /** The sign-in file in a {@link CODEX_HOME_KIND} plan's folder. */
 export const CODEX_AUTH_FILE = "auth.json";
+
+/** A Codex plan's kind: a Codex access token, made in the ChatGPT workspace's settings. */
+export const ACCESS_TOKEN = "access-token";
+
+/** A kind of plan the custodian serves. */
+export interface ServedKind {
+  provider: PlanProvider;
+  kind: string;
+  /** The file in the plan's folder that holds the secret. */
+  file: string;
+  /**
+   * What the custodian gives: the file's token (one line), or the plan's folder (a sign-in the
+   * harness started there reads and refreshes itself).
+   */
+  gives: "token" | "folder";
+}
+
+/** The kinds of plan the custodian serves. A kind not here is read, but not served. */
+export const SERVED_KINDS: readonly ServedKind[] = [
+  { provider: "claude", kind: SETUP_TOKEN, file: SETUP_TOKEN, gives: "token" },
+  { provider: "codex", kind: ACCESS_TOKEN, file: ACCESS_TOKEN, gives: "token" },
+  { provider: "codex", kind: CODEX_HOME_KIND, file: CODEX_AUTH_FILE, gives: "folder" },
+];
+
+/** How the custodian serves a plan's kind; undefined when it doesn't. */
+export function servedKind(plan: Pick<CustodyPlan, "provider" | "kind">): ServedKind | undefined {
+  return SERVED_KINDS.find((each) => each.provider === plan.provider && each.kind === plan.kind);
+}
 
 /** One plan as `custody.yaml` lists it (its secret is in its own folder). */
 export interface CustodyPlan {
@@ -88,6 +117,11 @@ export function codexAuthFile(paths: CustodyPaths, plan: string): string {
 /** The file that holds a Claude plan's `setup-token`. */
 export function setupTokenFile(paths: CustodyPaths, plan: string): string {
   return path.join(planDir(paths, plan), SETUP_TOKEN);
+}
+
+/** The file that holds a served plan's secret. */
+export function secretFile(paths: CustodyPaths, plan: string, file: string): string {
+  return path.join(planDir(paths, plan), file);
 }
 
 /** The custodian's runtime files, in the user's runtime folder (see paths.ts). */
@@ -233,6 +267,8 @@ export type CustodianRequest =
   | { id: number; type: "login-wait"; login: string }
   /** Cancels a login: its process killed, its half-made plan folder removed. */
   | { id: number; type: "login-cancel"; login: string }
+  /** A plan's limits as a session's turn read them: kept, the newest wins, and listed. */
+  | { id: number; type: "reading"; plan: string; reading: PlanReading }
   /** Stop the custodian, once no request is in flight. */
   | { id: number; type: "stop" };
 
@@ -241,6 +277,23 @@ export const LOGIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A provider's one-time code as the owner sends it: one word of printable characters. */
 export const LOGIN_CODE = /^[\x21-\x7e]{1,2000}$/;
+
+/** A plan's limits as a turn read them: used up or not, and when the limit lifts. */
+export interface PlanReading {
+  limited: boolean;
+  /** When a limit lifts, ms since the epoch. */
+  resetsAt?: number;
+  /** When it was read, ms since the epoch. */
+  at: number;
+}
+
+/** Whether a reading says its plan is used up at `now`: limited, and not reset since. */
+export function readingOut(reading: PlanReading | undefined, now: number): boolean {
+  if (reading?.limited !== true) {
+    return false;
+  }
+  return reading.resetsAt === undefined || reading.resetsAt > now;
+}
 
 /** A plan as the custodian lists it: never its secret. */
 export interface PlanInfo {
@@ -252,15 +305,29 @@ export interface PlanInfo {
   problem?: string;
   /** The model tools its account may be spent on; absent: none. */
   allow?: Capability[];
+  /** Its newest reading of limits, from any runner's session on it; none yet. */
+  reading?: PlanReading;
 }
 
+/** A plan's credentials, as the custodian gives them: its provider and kind say what `token` is. */
+export interface PlanCredentials {
+  id: number;
+  ok: true;
+  type: "credentials";
+  plan: string;
+  provider: PlanProvider;
+  kind: string;
+  token: string;
+}
+
+/** What the custodian answers. `token` is only ever in the answer to `credentials`. */
 /**
  * What the custodian answers. `token` is only ever in the answer to `credentials`. A Codex plan's
  * credentials are where its sign-in is (`codexHome`, a folder only its user can enter), never the
  * sign-in itself.
  */
 export type CustodianReply =
-  | { id: number; ok: true; type: "credentials"; plan: string; provider: "claude"; token: string }
+  | PlanCredentials
   | {
       id: number;
       ok: true;
@@ -273,6 +340,7 @@ export type CustodianReply =
   | { id: number; ok: true; type: "version"; version: string }
   | { id: number; ok: true; type: "deleted"; plan: string }
   | { id: number; ok: true; type: "allowed"; plan: string; allow: Capability[] }
+  | { id: number; ok: true; type: "reading" }
   | { id: number; ok: true; type: "stop" }
   /** A login under way: where the owner signs in, and a Codex device code to enter there. */
   | { id: number; ok: true; type: "login"; login: string; url: string; code?: string }
@@ -305,6 +373,12 @@ export function parseCustodianRequest(value: unknown): CustodianRequest | undefi
       return typeof raw.plan === "string" && PLAN_NAME.test(raw.plan)
         ? { id, type: "credentials", plan: raw.plan }
         : undefined;
+    case "reading": {
+      const reading = planReadingOf(raw.reading);
+      return typeof raw.plan === "string" && PLAN_NAME.test(raw.plan) && reading !== undefined
+        ? { id, type: "reading", plan: raw.plan, reading }
+        : undefined;
+    }
     case "plans":
     case "version":
     case "stop":
@@ -368,7 +442,8 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
   }
   switch (raw.type) {
     case "credentials":
-      if (raw.provider === "codex") {
+      // A Codex sign-in's folder; any other plan's answer is its token.
+      if (raw.provider === "codex" && raw.codexHome !== undefined) {
         return typeof raw.plan === "string" &&
           typeof raw.codexHome === "string" &&
           path.isAbsolute(raw.codexHome)
@@ -383,7 +458,7 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
           : undefined;
       }
       return typeof raw.plan === "string" &&
-        raw.provider === "claude" &&
+        (PLAN_PROVIDERS as readonly string[]).includes(raw.provider as string) &&
         typeof raw.token === "string" &&
         raw.token !== ""
         ? {
@@ -391,7 +466,9 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
             ok: true,
             type: "credentials",
             plan: raw.plan,
-            provider: "claude",
+            provider: raw.provider as PlanProvider,
+            // A custodian before Codex plans named no kind: its plans were all setup-tokens.
+            kind: typeof raw.kind === "string" ? raw.kind : SETUP_TOKEN,
             token: raw.token,
           }
         : undefined;
@@ -455,9 +532,33 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
             provider: raw.provider as PlanProvider,
           }
         : undefined;
+    case "reading":
+      return { id: raw.id, ok: true, type: "reading" };
     default:
       return undefined;
   }
+}
+
+/** A reading off the socket; undefined when it is not one. */
+export function planReadingOf(value: unknown): PlanReading | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  if (
+    typeof raw.limited !== "boolean" ||
+    typeof raw.at !== "number" ||
+    !Number.isFinite(raw.at) ||
+    (raw.resetsAt !== undefined &&
+      (typeof raw.resetsAt !== "number" || !Number.isFinite(raw.resetsAt)))
+  ) {
+    return undefined;
+  }
+  return {
+    limited: raw.limited,
+    ...(typeof raw.resetsAt === "number" && { resetsAt: raw.resetsAt }),
+    at: raw.at,
+  };
 }
 
 function isPlanInfo(value: unknown): value is PlanInfo {
@@ -471,7 +572,8 @@ function isPlanInfo(value: unknown): value is PlanInfo {
     typeof raw.kind === "string" &&
     (raw.created === undefined || typeof raw.created === "string") &&
     (raw.problem === undefined || typeof raw.problem === "string") &&
-    (raw.allow === undefined || (Array.isArray(raw.allow) && raw.allow.every(isCapability)))
+    (raw.allow === undefined || (Array.isArray(raw.allow) && raw.allow.every(isCapability))) &&
+    (raw.reading === undefined || planReadingOf(raw.reading) !== undefined)
   );
 }
 

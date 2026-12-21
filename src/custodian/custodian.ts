@@ -14,21 +14,22 @@ import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 import { Document, parseDocument } from "yaml";
 import {
-  CODEX_HOME_KIND,
   type CustodianReply,
   type CustodianRequest,
   type Custody,
   CustodyError,
   type CustodyPaths,
   type CustodyPlan,
-  codexAuthFile,
   custodyLine,
   type PlanInfo,
   type PlanProvider,
+  type PlanReading,
   parseCustodianRequest,
   parseCustody,
   planDir,
-  setupTokenFile,
+  SERVED_KINDS,
+  secretFile,
+  servedKind,
 } from "../shared/custody.js";
 import type { Capability } from "../shared/grants.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
@@ -71,6 +72,14 @@ export interface CustodianDeps {
 
 /** A token is one word: no spaces or line breaks inside. */
 const TOKEN = /^\S+$/;
+
+/** Why a plan's kind isn't served: the kinds of its provider that are. */
+function unservedText(plan: CustodyPlan): string {
+  const kinds = SERVED_KINDS.filter((each) => each.provider === plan.provider).map(
+    (each) => each.kind,
+  );
+  return `a ${plan.provider} plan of kind ${plan.kind} isn't served (only ${kinds.join(", ")})`;
+}
 
 export class Custodian {
   readonly #deps: CustodianDeps;
@@ -133,6 +142,9 @@ export class Custodian {
         case "login-wait":
         case "login-cancel":
           return await this.#login(request);
+        case "reading":
+          this.#keepReading(request.plan, request.reading);
+          return { id: request.id, ok: true, type: "reading" };
         case "stop":
           return { id: request.id, ok: true, type: "stop" };
       }
@@ -153,14 +165,15 @@ export class Custodian {
         error: `there is no plan ${name} in ${this.#deps.paths.file}${known.length === 0 ? "" : ` (its plans: ${known.join(", ")})`}`,
       };
     }
-    if (!served(plan)) {
-      return { id, ok: false, error: `plan ${name} is a ${plan.provider} plan: not served yet` };
+    const served = servedKind(plan);
+    if (served === undefined) {
+      return { id, ok: false, error: `plan ${name}: ${unservedText(plan)}` };
     }
     const problem = await this.#problem(plan);
     if (problem !== undefined) {
       return { id, ok: false, error: `plan ${name}: ${problem}` };
     }
-    if (plan.provider === "codex") {
+    if (served.gives === "folder") {
       // Where its sign-in is, never the sign-in: the CLI started there reads and refreshes it.
       this.#deps.log(`gave plan ${name}'s sign-in folder`);
       return {
@@ -172,22 +185,40 @@ export class Custodian {
         codexHome: planDir(this.#deps.paths, name),
       };
     }
-    const file = setupTokenFile(this.#deps.paths, name);
+    const file = secretFile(this.#deps.paths, name, served.file);
     const token = (await this.#deps.files.read(file))?.trim();
     if (token === undefined || token === "" || !TOKEN.test(token)) {
       return { id, ok: false, error: `plan ${name}: ${file} holds no token (one line, no spaces)` };
     }
     this.#deps.log(`gave plan ${name}'s credentials`);
-    return { id, ok: true, type: "credentials", plan: name, provider: "claude", token };
+    return {
+      id,
+      ok: true,
+      type: "credentials",
+      plan: name,
+      provider: plan.provider,
+      kind: plan.kind,
+      token,
+    };
+  }
+
+  /** A plan's readings of limits, from the runners' sessions: the newest of each. */
+  readonly #readings = new Map<string, PlanReading>();
+
+  #keepReading(plan: string, reading: PlanReading): void {
+    const kept = this.#readings.get(plan);
+    if (kept === undefined || reading.at >= kept.at) {
+      this.#readings.set(plan, reading);
+    }
   }
 
   async #plans(id: number): Promise<CustodianReply> {
     const custody = await this.#custody();
     const plans: PlanInfo[] = [];
     for (const plan of custody.plans.values()) {
-      const problem = served(plan)
-        ? await this.#problem(plan)
-        : `not served yet (Claude plans, and Codex plans of kind ${CODEX_HOME_KIND})`;
+      const problem =
+        servedKind(plan) === undefined ? unservedText(plan) : await this.#problem(plan);
+      const reading = this.#readings.get(plan.name);
       plans.push({
         name: plan.name,
         provider: plan.provider,
@@ -195,6 +226,7 @@ export class Custodian {
         ...(plan.created !== undefined && { created: plan.created }),
         ...(problem !== undefined && { problem }),
         ...(plan.allow.length > 0 && { allow: plan.allow }),
+        ...(reading !== undefined && { reading }),
       });
     }
     return { id, ok: true, type: "plans", plans, warnings: custody.warnings };
@@ -376,10 +408,11 @@ export class Custodian {
     if (dirLoose !== undefined) {
       return `${dir} ${dirLoose} (chmod 700 ${dir})`;
     }
-    const file =
-      plan.provider === "codex"
-        ? codexAuthFile(paths, plan.name)
-        : setupTokenFile(paths, plan.name);
+    const served = servedKind(plan);
+    if (served === undefined) {
+      return unservedText(plan);
+    }
+    const file = secretFile(paths, plan.name, served.file);
     const fileFacts = await files.facts(file);
     if (fileFacts === undefined) {
       return `there is no ${file}`;
@@ -404,11 +437,6 @@ export class Custodian {
     }
     return undefined;
   }
-}
-
-/** Whether the custodian gives a plan's credentials: a Claude plan's token, a Codex sign-in's folder. */
-function served(plan: CustodyPlan): boolean {
-  return plan.provider === "claude" || plan.kind === CODEX_HOME_KIND;
 }
 
 /**

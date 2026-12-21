@@ -404,10 +404,11 @@ teleclaude's MCP server for its tools; the tools still served only by the plugin
 a usage-limit refusal is checked against Codex's own reading of the account's limits.
 Its thread runs in Codex's `workspace-write` sandbox: it writes in its project without asking,
 and asks you for anything outside it. A `sandbox_mode` in `harness.args`
-(`-c sandbox_mode=read-only`) chooses another one instead.
+(`-c sandbox_mode=read-only`) chooses another one instead. With `custody:` its sessions run on
+Codex plans (a Codex access token; [custody](configuration.md#codex-plans)).
 `harness.args` then go to
 `codex app-server`. The keys only claude takes (`add-dirs`, `claude`, `harness.plugins`,
-`harness.settings`, `harness.tools`, `model`, `custody`, `commands`) are refused with it, rather
+`harness.settings`, `harness.tools`, `model`, `commands`) are refused with it, rather
 than left out unseen; so is `--codex`, which runs claude on Codex models through the proxy instead.
 
 The session attaches to every bot under `teleclaude.bots`, each with its roles. One of them is the

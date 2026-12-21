@@ -27,7 +27,11 @@ const YAML = `plans:
   codexy:
     provider: codex
     kind: proxy
+  work:
+    provider: codex
+    kind: access-token       # custody/work/access-token
 `;
+const CODEX_TOKEN = "codex-access-token-FAKE-FOR-TESTS";
 
 /** Custody files in memory: every path the user's own, closed to others, unless a test says. */
 function fakeFiles(
@@ -39,6 +43,7 @@ function fakeFiles(
   const texts: Record<string, string | undefined> = {
     [PATHS.file]: YAML,
     [`${PATHS.dir}/sfp/setup-token`]: `${TOKEN}\n`,
+    [`${PATHS.dir}/work/access-token`]: `${CODEX_TOKEN}\n`,
     ...overrides.texts,
   };
   const facts: Record<string, PathFacts | undefined> = {
@@ -46,6 +51,8 @@ function fakeFiles(
     [PATHS.dir]: { kind: "dir", mode: 0o700, uid: UID },
     [`${PATHS.dir}/sfp`]: { kind: "dir", mode: 0o700, uid: UID },
     [`${PATHS.dir}/sfp/setup-token`]: { kind: "file", mode: 0o600, uid: UID },
+    [`${PATHS.dir}/work`]: { kind: "dir", mode: 0o700, uid: UID },
+    [`${PATHS.dir}/work/access-token`]: { kind: "file", mode: 0o600, uid: UID },
     ...overrides.facts,
   };
   return {
@@ -80,6 +87,23 @@ function custodian(files: CustodyFiles, logs: string[] = []): Custodian {
 }
 
 describe("Custodian", () => {
+  it("keeps the newest reading of each plan's limits and lists it", async () => {
+    const keeper = custodian(fakeFiles());
+    for (const [id, at, limited] of [
+      [1, 200, true],
+      [2, 100, false],
+    ] as const) {
+      expect(
+        await keeper.handle({ id, type: "reading", plan: "sfp", reading: { limited, at } }),
+      ).toEqual({ id, ok: true, type: "reading" });
+    }
+    const reply = await keeper.handle({ id: 3, type: "plans" });
+    expect(reply.ok && reply.type === "plans" ? reply.plans[0] : undefined).toMatchObject({
+      name: "sfp",
+      reading: { limited: true, at: 200 },
+    });
+  });
+
   it("gives a Claude plan's token, read from its own file, and logs only the plan's name", async () => {
     const logs: string[] = [];
     const reply = await custodian(fakeFiles(), logs).handle({
@@ -93,9 +117,24 @@ describe("Custodian", () => {
       type: "credentials",
       plan: "sfp",
       provider: "claude",
+      kind: "setup-token",
       token: TOKEN,
     });
     expect(logs).toEqual(["gave plan sfp's credentials"]);
+  });
+
+  it("gives a Codex access-token plan's token, read from its own file", async () => {
+    expect(
+      await custodian(fakeFiles()).handle({ id: 8, type: "credentials", plan: "work" }),
+    ).toEqual({
+      id: 8,
+      ok: true,
+      type: "credentials",
+      plan: "work",
+      provider: "codex",
+      kind: "access-token",
+      token: CODEX_TOKEN,
+    });
   });
 
   it("refuses a plan it doesn't have, a Codex plan, and a missing custody.yaml", async () => {
@@ -103,12 +142,12 @@ describe("Custodian", () => {
     expect(await custodian(files).handle({ id: 1, type: "credentials", plan: "nope" })).toEqual({
       id: 1,
       ok: false,
-      error: `there is no plan nope in ${PATHS.file} (its plans: sfp, codexy)`,
+      error: `there is no plan nope in ${PATHS.file} (its plans: sfp, codexy, work)`,
     });
     expect(await custodian(files).handle({ id: 2, type: "credentials", plan: "codexy" })).toEqual({
       id: 2,
       ok: false,
-      error: "plan codexy is a codex plan: not served yet",
+      error: "plan codexy: a codex plan of kind proxy isn't served (only access-token, codex-home)",
     });
     const none = fakeFiles({
       texts: { [PATHS.file]: undefined },
@@ -182,8 +221,9 @@ describe("Custodian", () => {
           name: "codexy",
           provider: "codex",
           kind: "proxy",
-          problem: "not served yet (Claude plans, and Codex plans of kind codex-home)",
+          problem: "a codex plan of kind proxy isn't served (only access-token, codex-home)",
         },
+        { name: "work", provider: "codex", kind: "access-token" },
         {
           name: "spare",
           provider: "claude",
@@ -194,6 +234,7 @@ describe("Custodian", () => {
       warnings: [],
     });
     expect(JSON.stringify(reply)).not.toContain(TOKEN);
+    expect(JSON.stringify(reply)).not.toContain(CODEX_TOKEN);
   });
 
   it("gives a codex-home plan's sign-in folder, never the sign-in, once its files are closed", async () => {
