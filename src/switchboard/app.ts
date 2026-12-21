@@ -399,6 +399,15 @@ export const MAX_MENU_COMMANDS = 100;
  * the `h_` commands go first, last ones first (in the order Claude Code
  * lists them).
  */
+/**
+ * The owner's commands that are in no {@link BOT_COMMANDS} entry, because they aren't
+ * routed as the switchboard's own: `/plans` opens the plans dialogue in the owner's
+ * private chat, and in a session's topic stays the runner's.
+ */
+export const OWNER_MENU_COMMANDS: readonly MenuCommand[] = [
+  { command: "plans", description: "The bot's plans: usage, log in, capabilities" },
+];
+
 export function runnerMenu(base: readonly MenuCommand[], runner: RunnerMenu): MenuCommand[] {
   const taken = new Set(base.map(({ command }) => command));
   const extra: MenuCommand[] = [];
@@ -454,7 +463,13 @@ async function publishMenus(
       ...(inGroups && { ephemeral: true }),
     }));
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
-  const ownerBase = [...configured(false, true), ...toMenu(entries, false)];
+  // Commands the switchboard answers for the owner without routing them as its own
+  // (in a session's topic they stay the runner's), listed in the owner's menu alone.
+  const ownerBase = [
+    ...configured(false, true),
+    ...toMenu(entries, false),
+    ...OWNER_MENU_COMMANDS.filter(({ command }) => !commands.has(command)),
+  ];
   const harness = runnerMenu(ownerBase, {
     ...runner,
     sandboxes: bot.sandboxes !== undefined && !bot.setupMode,
