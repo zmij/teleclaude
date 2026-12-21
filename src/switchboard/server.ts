@@ -2374,9 +2374,15 @@ export class SwitchboardServer {
     for (const attached of this.#attachments.attachedAll()) {
       this.#recordEnd(attached.sessionId, "dropped");
     }
+    // Each connection's close handling runs before close() returns: once it
+    // does, the switchboard's main closes the store, and nothing may use it after.
+    const closed = [...this.#connections.values()].map(
+      (socket) => new Promise<void>((resolve) => socket.once("close", () => resolve())),
+    );
     for (const socket of this.#connections.values()) {
       socket.destroy();
     }
+    await Promise.all(closed);
     clearTimeout(this.#shareWanted?.timer);
     this.#shareWanted = undefined;
     const shared = this.#shared;
@@ -6757,6 +6763,10 @@ export class SwitchboardServer {
 
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands(): void {
+    if (this.#closing) {
+      this.#checkFrontWhileClosing();
+      return;
+    }
     this.#markRolesHeld();
     const standIn = this.#attachments.reviewStandIn();
     if (standIn.length > 0) {
@@ -6800,6 +6810,22 @@ export class SwitchboardServer {
     // one connection at a time, so the later ones still need theirs.
     if (!this.#closing) {
       this.#leftIdentities.clear();
+    }
+  }
+
+  /**
+   * {@link #checkCommands} while the switchboard stops: every attachment ends
+   * with it, which changes nothing for the owner or the app. The front desk's
+   * move is logged and the sessions still connected are told, as ever; no
+   * notices, roles, menus or hand-overs follow from the switchboard's own stop.
+   */
+  #checkFrontWhileClosing(): void {
+    const front = this.#attachments.attached;
+    const attached = front?.sessionId;
+    if (attached !== this.#reportedAttached) {
+      const previous = this.#reportedAttached;
+      this.#reportedAttached = attached;
+      this.#frontDeskMoved(previous, front);
     }
   }
 
@@ -14790,6 +14816,10 @@ export class SwitchboardServer {
             ...(effect.text.startsWith("Front desk is now ") && { text: effect.text }),
             ...(effect.why !== undefined && { why: effect.why }),
           };
+        }
+        if (this.#closing) {
+          // The owner hears nothing of the sessions the switchboard's own stop ends.
+          continue;
         }
         await this.#notice(effect.notice, this.#options.ownerChatId, effect.text);
       }
