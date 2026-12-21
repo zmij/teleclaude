@@ -503,8 +503,12 @@ async function runRunner(run: RunArgs): Promise<number> {
   // One way to the custodian for all the runner's sessions: its version checked first. It also
   // answers the /plans dialogue for this user, custody or not (it starts nothing until asked).
   const custodianClient = new CustodianClient({
-    ask: (request, start) =>
-      askCustodian(request, { script: fileURLToPath(import.meta.url), start }),
+    ask: (request, start, wait) =>
+      askCustodian(request, {
+        script: fileURLToPath(import.meta.url),
+        start,
+        ...(wait === true && { wait }),
+      }),
     running: custodianRunning,
     version: readBuild().version,
     sleep: (ms) => delay(ms),
@@ -1126,6 +1130,7 @@ async function runRunner(run: RunArgs): Promise<number> {
           custody: async (query) => {
             const answer = await answerCustodyQuery(query, {
               ask: (request) => custodianClient.ask(request),
+              wait: (request) => custodianClient.wait(request),
               hasCustody: async () => existsSync(custodyPaths(homedir()).file),
             });
             if (query.what !== "custody-plans") {

@@ -222,8 +222,25 @@ export type CustodianRequest =
   | { id: number; type: "delete"; plan: string }
   /** Turns one model tool on or off in a plan's `allow:` (`/plans`). */
   | { id: number; type: "allow"; plan: string; capability: Capability; on: boolean }
+  /**
+   * Starts a login to a new plan (`/plans`): `login` is the caller's id for it. Answered once the
+   * provider's flow gave its URL (and a Codex device code); the plan is made when it completes.
+   */
+  | { id: number; type: "login-start"; login: string; provider: PlanProvider; plan: string }
+  /** The code the owner got from the provider's page, for a Claude login waiting for it. */
+  | { id: number; type: "login-code"; login: string; code: string }
+  /** Waits for a login to end: answered with the plan made, or why it failed. */
+  | { id: number; type: "login-wait"; login: string }
+  /** Cancels a login: its process killed, its half-made plan folder removed. */
+  | { id: number; type: "login-cancel"; login: string }
   /** Stop the custodian, once no request is in flight. */
   | { id: number; type: "stop" };
+
+/** A login's id, as the caller names it. */
+export const LOGIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** A provider's one-time code as the owner sends it: one word of printable characters. */
+export const LOGIN_CODE = /^[\x21-\x7e]{1,2000}$/;
 
 /** A plan as the custodian lists it: never its secret. */
 export interface PlanInfo {
@@ -257,6 +274,20 @@ export type CustodianReply =
   | { id: number; ok: true; type: "deleted"; plan: string }
   | { id: number; ok: true; type: "allowed"; plan: string; allow: Capability[] }
   | { id: number; ok: true; type: "stop" }
+  /** A login under way: where the owner signs in, and a Codex device code to enter there. */
+  | { id: number; ok: true; type: "login"; login: string; url: string; code?: string }
+  /** A login's code was typed in; `login-wait` tells how it ends. */
+  | { id: number; ok: true; type: "login-code"; login: string }
+  /** A login ended with its plan made (written into `custody.yaml`). */
+  | {
+      id: number;
+      ok: true;
+      type: "login-done";
+      login: string;
+      plan: string;
+      provider: PlanProvider;
+    }
+  | { id: number; ok: true; type: "login-cancelled"; login: string }
   | { id: number; ok: false; error: string };
 
 /** Checks a request read off the socket; undefined when it is not one. */
@@ -288,6 +319,32 @@ export function parseCustodianRequest(value: unknown): CustodianRequest | undefi
         isCapability(raw.capability) &&
         typeof raw.on === "boolean"
         ? { id, type: "allow", plan: raw.plan, capability: raw.capability, on: raw.on }
+        : undefined;
+    case "login-start":
+      return typeof raw.login === "string" &&
+        LOGIN_ID.test(raw.login) &&
+        (PLAN_PROVIDERS as readonly unknown[]).includes(raw.provider) &&
+        typeof raw.plan === "string" &&
+        PLAN_NAME.test(raw.plan)
+        ? {
+            id,
+            type: "login-start",
+            login: raw.login,
+            provider: raw.provider as PlanProvider,
+            plan: raw.plan,
+          }
+        : undefined;
+    case "login-code":
+      return typeof raw.login === "string" &&
+        LOGIN_ID.test(raw.login) &&
+        typeof raw.code === "string" &&
+        LOGIN_CODE.test(raw.code)
+        ? { id, type: "login-code", login: raw.login, code: raw.code }
+        : undefined;
+    case "login-wait":
+    case "login-cancel":
+      return typeof raw.login === "string" && LOGIN_ID.test(raw.login)
+        ? { id, type: raw.type, login: raw.login }
         : undefined;
     default:
       return undefined;
@@ -366,6 +423,38 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
         : undefined;
     case "stop":
       return { id: raw.id, ok: true, type: "stop" };
+    case "login":
+      return typeof raw.login === "string" &&
+        typeof raw.url === "string" &&
+        /^https:\/\/\S+$/.test(raw.url) &&
+        (raw.code === undefined || typeof raw.code === "string")
+        ? {
+            id: raw.id,
+            ok: true,
+            type: "login",
+            login: raw.login,
+            url: raw.url,
+            ...(typeof raw.code === "string" && { code: raw.code }),
+          }
+        : undefined;
+    case "login-code":
+    case "login-cancelled":
+      return typeof raw.login === "string"
+        ? { id: raw.id, ok: true, type: raw.type, login: raw.login }
+        : undefined;
+    case "login-done":
+      return typeof raw.login === "string" &&
+        typeof raw.plan === "string" &&
+        (PLAN_PROVIDERS as readonly unknown[]).includes(raw.provider)
+        ? {
+            id: raw.id,
+            ok: true,
+            type: "login-done",
+            login: raw.login,
+            plan: raw.plan,
+            provider: raw.provider as PlanProvider,
+          }
+        : undefined;
     default:
       return undefined;
   }

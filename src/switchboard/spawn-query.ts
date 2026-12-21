@@ -13,22 +13,27 @@
  */
 import { randomUUID } from "node:crypto";
 import type { ChoiceItem, ChoicePage, Resolved } from "../runner-sdk/index.js";
+import type { PlanProvider } from "../shared/custody.js";
 import type { Capability } from "../shared/grants.js";
 import {
   type ProviderModels,
   SPAWN_CLEAN_PROTOCOL,
   SPAWN_CONTROL_PROTOCOL,
   SPAWN_CUSTODY_PROTOCOL,
+  SPAWN_LOGIN_PROTOCOL,
   SPAWN_QUERY_PROTOCOL,
   SPAWN_RESUME_PROTOCOL,
   type SpawnLifetime,
 } from "../shared/spawn.js";
 import {
+  type CustodyLoginPrompt,
   type CustodyPlansAnswer,
   type CustodyQuery,
   type LeftoverEntry,
   parseChoicePage,
   parseCustodyAllow,
+  parseCustodyLoginDone,
+  parseCustodyLoginPrompt,
   parseCustodyPlans,
   parseLeftovers,
   parseResolved,
@@ -191,23 +196,29 @@ export class SpawnQueries {
     return (this.#deps.now ?? Date.now)();
   }
 
-  /** Asks a runner; resolves its raw answer, rejects with why there is none. */
+  /**
+   * Asks a runner; resolves its raw answer, rejects with why there is none. Without `waitMs`
+   * it waits as long as the runner takes (a login), or until its link closes.
+   */
   async #ask(
     link: QueryLink,
     query: SpawnQuery | { control: SpawnControl },
-    waitMs: number,
+    waitMs: number | undefined,
   ): Promise<unknown> {
     if ((link.spawnProtocol ?? 1) < SPAWN_QUERY_PROTOCOL) {
       throw new Error(`${link.name}'s runner is older and answers no spawn queries`);
     }
     const request = `q${randomUUID().replaceAll("-", "").slice(0, 20)}`;
     const got = await new Promise<{ answer?: unknown; error?: string }>((resolve) => {
-      const timer = setTimeout(() => {
-        if (this.#pending.delete(request)) {
-          resolve({ error: `${link.name}'s runner did not answer` });
-        }
-      }, waitMs);
-      timer.unref?.();
+      const timer =
+        waitMs === undefined
+          ? undefined
+          : setTimeout(() => {
+              if (this.#pending.delete(request)) {
+                resolve({ error: `${link.name}'s runner did not answer` });
+              }
+            }, waitMs);
+      timer?.unref?.();
       this.#pending.set(request, {
         connection: link.connection,
         settle: (answer) => {
@@ -216,12 +227,12 @@ export class SpawnQueries {
           resolve(answer);
         },
       });
-      const deadline = this.#now() + waitMs;
+      const deadline = waitMs === undefined ? undefined : this.#now() + waitMs;
       this.#deps.write(
         link.connection,
         "control" in query
-          ? { type: "spawn-control", request, control: query.control, deadline }
-          : { type: "spawn-query", request, query, deadline },
+          ? { type: "spawn-control", request, control: query.control, deadline: deadline ?? 0 }
+          : { type: "spawn-query", request, query, ...(deadline !== undefined && { deadline }) },
       );
     });
     if (got.error !== undefined) {
@@ -314,7 +325,43 @@ export class SpawnQueries {
     if ((link.spawnProtocol ?? 1) < SPAWN_CUSTODY_PROTOCOL) {
       throw new Error(`${link.name}'s runner is too old to manage plans: update it`);
     }
-    return this.#ask(link, query, this.#queryMs);
+    if (
+      query.what.startsWith("custody-login") &&
+      (link.spawnProtocol ?? 1) < SPAWN_LOGIN_PROTOCOL
+    ) {
+      throw new Error(`${link.name}'s runner is too old to log in to plans: update it`);
+    }
+    // A login's start and its end take as long as the provider's flow and the owner do.
+    const long = query.what === "custody-login-start" || query.what === "custody-login-wait";
+    return this.#ask(link, query, long ? undefined : this.#queryMs);
+  }
+
+  /** Starts a login to a new plan in a runner's user's custodian: where the owner signs in. */
+  async custodyLoginStart(
+    link: QueryLink,
+    login: { login: string; provider: PlanProvider; plan: string },
+  ): Promise<CustodyLoginPrompt> {
+    return parseCustodyLoginPrompt(
+      await this.custody(link, { what: "custody-login-start", ...login }),
+    );
+  }
+
+  /** The code the owner got from Claude's page, for the login waiting for it. */
+  async custodyLoginCode(link: QueryLink, login: string, code: string): Promise<void> {
+    await this.custody(link, { what: "custody-login-code", login, code });
+  }
+
+  /** How a login ends: the plan it made. */
+  async custodyLoginWait(
+    link: QueryLink,
+    login: string,
+  ): Promise<{ plan: string; provider: PlanProvider }> {
+    return parseCustodyLoginDone(await this.custody(link, { what: "custody-login-wait", login }));
+  }
+
+  /** Cancels a login. */
+  async custodyLoginCancel(link: QueryLink, login: string): Promise<void> {
+    await this.custody(link, { what: "custody-login-cancel", login });
   }
 
   /** The plans of a runner's user's custodian, without a secret. */

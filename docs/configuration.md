@@ -1103,7 +1103,8 @@ Without it, sessions start on their own login as always. So far a plan is a Clau
 its plans from Telegram ([below](#switching-plans)). A plan may also allow model tools, so its
 account makes the bot's pictures ([below](#model-tools-on-a-plan)); a Codex plan serves only that,
 so far. The owner manages the bot's plans from Telegram with **`/plans`**
-([below](#the-plans-dialogue)); adding plans from Telegram and Codex plans for sessions come later.
+([below](#the-plans-dialogue)), logging in to new plans there too; Codex plans for sessions come
+later.
 
 The plans are in `~/.config/teleclaude/custody.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name;
 each plan's secret is in its own folder, `custody/<plan>/`:
@@ -1259,9 +1260,31 @@ once; other runners do when they start or spawn a session. From the details:
   and its folder (the credential with it), and the plan is taken off those bots' lists (unless
   another custodian the bot reaches still has a plan of that name).
 
+**➕ Log in to a new plan** has a custodian run the provider's own login (choose the custodian
+when several are reached, then the provider, then the plan's name):
+
+- **Claude:** the custodian runs `claude setup-token` under a pseudo-terminal (`script`), with a
+  throwaway config folder, and the dialogue gives you its sign-in address. Sign in, then press
+  ✍️ Send the code and send the code Anthropic's page shows: the switchboard deletes your message
+  from the chat at once, stores none of it, and passes it to the custodian, which types it in.
+  A code Claude doesn't accept ends the login: start a new one for a new code.
+  The token goes into `custody/<plan>/setup-token` (mode 600) and the plan into `custody.yaml`;
+  the throwaway folder is removed.
+- **Codex (ChatGPT):** the custodian runs `codex login --device-auth` with the new plan's folder as
+  `CODEX_HOME`, and the dialogue shows the address and the one-time code to enter there. Once you
+  signed in, the plan is a `codex-home` one (for model tools, [above](#model-tools-on-a-plan)).
+
+Only the address, the Codex code and your Claude code pass through the switchboard; the
+credentials stay with the custodian, and no login output is logged. The login waits as long as the
+provider's flow does (a device code's expiry is the provider's); ✖ Cancel ends it, killing the
+process and removing the half-made plan's folder, and so does a new `/plans`. A plan made is put
+on this bot's list (a bot without a list gets one, which its runners then use instead of their
+runner config's `custody.plans`). `claude` and `codex` must be on the custodian's `PATH` (the
+runner's that started it).
+
 The runners need this version for the dialogue to reach their custodians ("too old to manage plans"
-otherwise). Logging in to a new plan from the dialogue, attaching a plan a custodian already has to
-the bot, and a detailed view of a plan's usage come later.
+or "too old to log in to plans" otherwise). Attaching a plan a custodian already has to the bot,
+and a detailed view of a plan's usage, come later.
 
 ### Switching plans
 

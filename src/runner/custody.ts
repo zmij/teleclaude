@@ -205,14 +205,23 @@ export function keyWarning(
 /** A connection that sends one request and gets its reply. */
 export type CustodianAsk = (request: CustodianRequest) => Promise<CustodianReply>;
 
-/** Asks over a connected socket: one request, one reply, then it closes. */
-export function askOver(socket: Socket, request: CustodianRequest): Promise<CustodianReply> {
+/**
+ * Asks over a connected socket: one request, one reply, then it closes. With `wait` there is no
+ * deadline (a login's start and end take what the provider's flow does).
+ */
+export function askOver(
+  socket: Socket,
+  request: CustodianRequest,
+  wait = false,
+): Promise<CustodianReply> {
   return new Promise((resolve, reject) => {
     const decoder = new NdjsonDecoder(64 * 1024);
-    const timer = setTimeout(() => {
-      socket.destroy();
-      reject(new Error("the custodian did not answer in time"));
-    }, REQUEST_TIMEOUT_MS);
+    const timer = wait
+      ? undefined
+      : setTimeout(() => {
+          socket.destroy();
+          reject(new Error("the custodian did not answer in time"));
+        }, REQUEST_TIMEOUT_MS);
     let settled = false;
     const done = (error: Error | undefined, reply?: CustodianReply): void => {
       if (settled) {
@@ -270,7 +279,7 @@ function connectSocket(file: string): Promise<Socket> {
  */
 export async function askCustodian(
   request: CustodianRequest,
-  options: { script: string; start: boolean },
+  options: { script: string; start: boolean; wait?: boolean },
 ): Promise<CustodianReply> {
   const runtime = await ensureRuntimeDir();
   const paths = custodianPaths(runtime);
@@ -284,7 +293,7 @@ export async function askCustodian(
         ...(canUseScope() && { scopeUnit: CUSTODIAN_SCOPE }),
       })
     : await connectSocket(paths.socket);
-  return askOver(socket, request);
+  return askOver(socket, request, options.wait === true);
 }
 
 /** Whether a custodian answers on its socket now (never starting one). */
@@ -304,8 +313,11 @@ let nextId = 1;
 const GONE_TIMEOUT_MS = 5_000;
 
 export interface CustodianClientDeps {
-  /** Asks the custodian; with `start`, starting one when none runs. */
-  ask(request: CustodianRequest, start: boolean): Promise<CustodianReply>;
+  /**
+   * Asks the custodian; with `start`, starting one when none runs; with `wait`, without a
+   * deadline.
+   */
+  ask(request: CustodianRequest, start: boolean, wait?: boolean): Promise<CustodianReply>;
   /** Whether a custodian answers on the socket now. */
   running(): Promise<boolean>;
   /** The plugin version this runner runs from. */
@@ -340,6 +352,18 @@ export class CustodianClient {
     });
     this.#queue = next.catch(() => undefined);
     return next;
+  }
+
+  /**
+   * Asks without a deadline and outside the one-at-a-time queue (a login's start or end, which
+   * take as long as the provider's flow), after the version check.
+   */
+  async wait(request: CustodianRequest): Promise<CustodianReply> {
+    if (!this.#checked) {
+      // Through the queue, so the check runs once.
+      await this.ask({ id: nextId++, type: "version" });
+    }
+    return this.#deps.ask(request, true, true);
   }
 
   async #check(): Promise<void> {
@@ -446,8 +470,17 @@ export async function custodyPlans(ask: CustodianAsk): Promise<PlanInfo[]> {
  */
 export async function answerCustodyQuery(
   query: CustodyQuery,
-  deps: { ask: CustodianAsk; hasCustody(): Promise<boolean> },
+  deps: {
+    ask: CustodianAsk;
+    /** Asks without a deadline: a login's start and its end take what the provider's flow does. */
+    wait: CustodianAsk;
+    hasCustody(): Promise<boolean>;
+  },
 ): Promise<unknown> {
+  const login = await answerLoginQuery(query, deps);
+  if (login !== undefined) {
+    return login;
+  }
   if (query.what === "custody-plans") {
     if (!(await deps.hasCustody())) {
       return { plans: [], warnings: [] };
@@ -468,6 +501,9 @@ export async function answerCustodyQuery(
     }
     return { ok: true };
   }
+  if (query.what !== "custody-allow") {
+    throw new Error(`unknown custody query ${query.what}`);
+  }
   const reply = await deps.ask({
     id: nextId++,
     type: "allow",
@@ -482,6 +518,50 @@ export async function answerCustodyQuery(
     throw new Error("the custodian answered with something else");
   }
   return { allow: reply.allow };
+}
+
+/** A login query's answer (protocol 8), or undefined when the query is no login's. */
+async function answerLoginQuery(
+  query: CustodyQuery,
+  deps: { ask: CustodianAsk; wait: CustodianAsk },
+): Promise<unknown> {
+  const reply = await (() => {
+    switch (query.what) {
+      case "custody-login-start":
+        return deps.wait({
+          id: nextId++,
+          type: "login-start",
+          login: query.login,
+          provider: query.provider,
+          plan: query.plan,
+        });
+      case "custody-login-code":
+        return deps.ask({ id: nextId++, type: "login-code", login: query.login, code: query.code });
+      case "custody-login-wait":
+        return deps.wait({ id: nextId++, type: "login-wait", login: query.login });
+      case "custody-login-cancel":
+        return deps.ask({ id: nextId++, type: "login-cancel", login: query.login });
+      default:
+        return undefined;
+    }
+  })();
+  if (reply === undefined) {
+    return undefined;
+  }
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+  switch (reply.type) {
+    case "login":
+      return { url: reply.url, ...(reply.code !== undefined && { code: reply.code }) };
+    case "login-done":
+      return { plan: reply.plan, provider: reply.provider };
+    case "login-code":
+    case "login-cancelled":
+      return { ok: true };
+    default:
+      throw new Error("the custodian answered with something else");
+  }
 }
 
 export const CUSTODIAN_ACTIONS = ["status", "stop", "run"] as const;
