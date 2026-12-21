@@ -275,13 +275,16 @@ describe("/plans", () => {
         },
       ],
       list: ["max", "pro", "chatgpt", "gone"],
-      facts: [reading("max")],
+      // A Codex plan's reading comes from the model calls made on it.
+      facts: [reading("max"), reading("chatgpt")],
     });
     await plans.open();
     const text = plans.text();
     expect(text).toContain("🟢 <b>max</b> · claude setup-token\n      5h 42% (resets in 2h 10m)");
     expect(text).toContain("🟢 <b>pro</b> · claude setup-token\n      <i>no reading yet</i>");
-    expect(text).toContain("<b>chatgpt</b> · codex codex-home · 🧰 images.generate");
+    expect(text).toContain(
+      "<b>chatgpt</b> · codex codex-home · 🧰 images.generate\n      5h 42% (resets in 2h 10m)",
+    );
     expect(text).toContain("❔ <b>gone</b> · <i>no custodian reached has it</i>");
     // Only the bot's plans: another of the custodian's isn't listed (attaching is for later).
     expect(text).not.toContain("other");

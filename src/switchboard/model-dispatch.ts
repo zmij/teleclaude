@@ -4,7 +4,8 @@
  * plan allows the capability, that suit the call and whose plan's limits are available, and takes
  * them in turn (owner's decisions); gives the call to the chosen runner's link as a `model-call`
  * event, its inputs held as transfers on that link; and takes back the pictures the runner
- * uploads with its `model-call-result`, only from that link.
+ * uploads with its `model-call-result`, only from that link. The plan's limits the runner read after
+ * the call, when the result carries them, are that plan's newest reading (`planReading`).
  *
  * A call has no timeout: it ends with its result, when its caller ends it (`model-call-cancel`
  * goes to the runner), or when the runner's link closes (it fails alone: it is not given to
@@ -26,6 +27,7 @@ import type {
   ModelCallPicture,
   ModelCallSpec,
 } from "../shared/model-calls.js";
+import type { ModelCallReading } from "../shared/protocol.js";
 import type { Servable } from "./model-facts.js";
 
 /** A runner's link: its connection and the session it registered. */
@@ -106,6 +108,11 @@ export interface ModelDispatchDeps {
   take(link: RunnerLink, upload: string): Promise<Uint8Array>;
   /** The runner of a link as the token meters name it (none: unknown). */
   meterRunner?(link: RunnerLink): string | undefined;
+  /**
+   * The limits of the plan a call ran on, as the runner read them after it: kept as the plan's
+   * fact, by the link's user and host.
+   */
+  planReading?(link: RunnerLink, plan: string, reading: ModelCallReading): void;
   now(): number;
   log(line: string): void;
 }
@@ -281,6 +288,7 @@ export class ModelDispatch {
       revisedPrompt?: string;
       usage?: Record<string, number>;
       error?: ModelCallError;
+      reading?: ModelCallReading;
     },
   ): Promise<string | undefined> {
     const pending = this.#pending.get(result.call);
@@ -291,6 +299,10 @@ export class ModelDispatch {
       return "that call was given to another runner";
     }
     this.#pending.delete(result.call);
+    if (result.reading !== undefined) {
+      // The plan the call was given on, not one the runner names.
+      this.#deps.planReading?.(link, pending.plan, result.reading);
+    }
     const who = {
       model: pending.model,
       runner: pending.runner,

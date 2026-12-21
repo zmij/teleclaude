@@ -286,6 +286,11 @@ yet: a real access token through `codex app-server`, and which variables Codex t
   custodian. A session reports the plan it uses; its budget comes from that plan's facts.
 - **Turns first:** usage and limits a turn brings (`rate_limit_event`) are recorded as the plan's
   facts; the runner passes them to the custodian, and the newest reading wins.
+- **Model calls too:** a model call on a plan (an image, [model tools](model-tools.md#plans-limits))
+  brings no reading, so its harness reads the plan's limits after it when it can (Codex:
+  `account/rateLimits/read`, no model request); the reading goes to the custodian and, with the
+  call's result, to the switchboard as the plan's fact, as a turn's. A plan used only for model
+  tools has readings this way.
 - **Polls for the rest:** a plan no turn has read within the interval is polled, on one
   configurable interval for all plans, whether or not a session of this user is on it: the account
   may be in use elsewhere.
@@ -369,10 +374,12 @@ yet: a real access token through `codex app-server`, and which variables Codex t
    the token roll-up keeps it ([Metering](../metering.md#the-runner-and-the-plan)). Built from the
    readings: a runner's usage report (`limits`) names the plan the session's `claude` was started
    on, and the switchboard keeps the newest reading per custodian and plan in its store
-   (`plan_facts`), for [the `/plans` dialogue](#the-plans-dialogue). The polls for plans no turn
-   reads are not built.
-   Also built, in the custodian: each turn's reading of its plan's limits goes there (the
-   `reading` request), the newest per plan is kept in memory and listed with the plans, and the
+   (`plan_facts`), for [the `/plans` dialogue](#the-plans-dialogue). A model call's reading of
+   its plan, taken after the call ([model tools](model-tools.md#plans-limits)), comes with its
+   `model-call-result` and is kept the same way, for the plan the switchboard gave the call on.
+   The polls for plans no turn reads are not built.
+   Also built, in the custodian: each turn's reading of its plan's limits, and each model
+   call's, goes there (the `reading` request), the newest per plan is kept in memory and listed with the plans, and the
    runners use them: a used-up plan isn't offered or switched to until its reset, and the runner
    config's `custody.on-limit: switch` switches a session off a plan that runs out by itself
    (`offer`, the default, is the owner's press), and before a turn on a plan known to be used

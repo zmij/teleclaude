@@ -4,7 +4,8 @@ import type { LimitWindow } from "../shared/protocol.js";
 /**
  * Schema 73: plan facts (docs/design/credential-custody.md#usage-and-limits), the newest usage
  * reading of each custody plan, by its custodian (`user@host`) and name: the windows a session's
- * turn reported on it (`rate_limit_event`), whether it was out of usage, and when it was read.
+ * turn reported on it (`rate_limit_event`) or a runner read after a model call on it, whether it
+ * was out of usage, and when it was read.
  * The newest reading wins. No secret is in it.
  */
 export const PLAN_FACTS_SCHEMA = `

@@ -1104,6 +1104,30 @@ export interface LimitWindow {
   resetsAt?: number;
 }
 
+/** A plan's limits after a model call, as `model-call-result` carries them. */
+export interface ModelCallReading {
+  windows: LimitWindow[];
+  limited: boolean;
+  /** When the limit lifts, ms since epoch; only when limited. */
+  resetsAt?: number;
+}
+
+/** A model call's reading off the wire. */
+function parseModelCallReading(value: unknown): ModelCallReading {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ProtocolError("reading must be an object");
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.limited !== "boolean") {
+    throw new ProtocolError("reading.limited must be a boolean");
+  }
+  return {
+    windows: parseLimitWindows(record.windows),
+    limited: record.limited,
+    ...(record.resetsAt !== undefined && { resetsAt: parseResetsAt(record.resetsAt) }),
+  };
+}
+
 /** At most this many windows in a `limits` report. */
 const MAX_LIMIT_WINDOWS = 8;
 
@@ -1300,6 +1324,12 @@ type RequestKind =
       revisedPrompt?: string;
       usage?: Record<string, number>;
       error?: ModelCallError;
+      /**
+       * The plan's limits as the runner's harness read them after the call (a model call reports
+       * no reading of its own), for the switchboard to keep as the plan's fact; none when the
+       * harness can't read them. An older switchboard drops it.
+       */
+      reading?: ModelCallReading;
     }
   /**
    * The runner session's own commands and skills as `h_` commands
@@ -4060,6 +4090,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError("revisedPrompt must be a string");
       }
       const usage = parseModelCallUsage(record.usage);
+      const reading =
+        record.reading === undefined ? undefined : parseModelCallReading(record.reading);
       return {
         id,
         type,
@@ -4070,6 +4102,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
           revisedPrompt !== "" && { revisedPrompt: revisedPrompt.slice(0, 4000) }),
         ...(usage !== undefined && { usage }),
         ...(error !== undefined && { error }),
+        ...(reading !== undefined && { reading }),
       };
     }
     case "runner-check": {

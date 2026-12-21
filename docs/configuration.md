@@ -1267,9 +1267,11 @@ must be on the runner's `PATH`. `teleclaude custodian status` lists what each pl
 
 **`/plans`**, sent by the owner in their private chat with the bot (not in a session's topic, where
 it is the runner's, [below](#switching-plans)), opens a dialogue with the bot's plans: one line
-each, with its provider and kind, the model tools it allows, and for a Claude plan its usage: the
-5-hour and weekly windows, with their resets, from the newest reading a session on that plan
-reported, and how long ago. A plan no session has reported on yet says so ("no reading yet"). The
+each, with its provider and kind, the model tools it allows, and its usage: the 5-hour and
+weekly windows, with their resets, from the newest reading of that plan, and how long ago. A
+reading comes from a session's turn on the plan, or after a model call made on it (an image on a
+Codex plan: its runner asks the Codex CLI for the plan's limits, with no model request). A plan
+with no reading yet says so ("no reading yet"). The
 plans come from every custodian the bot's linked runners reach (those of the owner and of trusted
 users); a runner is linked while it runs, whether or not a session of it runs, so a runner with no
 session of its own (`session: false`,
@@ -1345,9 +1347,9 @@ list.
   already known to be used up switches first, so nothing is sent on it. With no such plan the
   session pauses as with `offer`. `offer`, the default, is the pause and its button above.
 
-**Plans' limits:** each turn's reading of its plan's limits (claude's `rate_limit_event`) goes to
-the custodian, which keeps the newest per plan, so every runner of yours knows a plan is used up
+**Plans' limits:** each turn's reading of its plan's limits (claude's `rate_limit_event`), and
+each model call's (read after the call), goes to the custodian, which keeps the newest per plan, so every runner of yours knows a plan is used up
 once one of its sessions ran into the limit, until the reset it names. A plan such a reading
 says is used up isn't offered, nor switched to by `/plans` or `on-limit: switch` (you're told
-until when). The custodian keeps readings in memory, from its sessions' turns only: it doesn't
-poll plans no session uses yet.
+until when). The custodian keeps readings in memory, from its sessions' turns and model calls
+only: it doesn't poll plans nothing uses yet.

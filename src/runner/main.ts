@@ -696,6 +696,13 @@ async function runRunner(run: RunArgs): Promise<number> {
     adapters: HARNESS_ADAPTERS,
     plans: modelPlans,
     planEnv: modelPlanEnv,
+    // A call's reading of its plan, as a session's: for the user's other runners.
+    report: (plan, reading) =>
+      planReadings.report(plan, {
+        limited: reading.limited,
+        ...(reading.resetsAt !== undefined && { resetsAt: reading.resetsAt }),
+        at: Date.now(),
+      }),
     log,
   });
   const makeModelTools = (): ModelCapabilities =>

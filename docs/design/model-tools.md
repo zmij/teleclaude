@@ -262,7 +262,8 @@ runner → switchboard  fetch {transfer, offset}                                
 runner → switchboard  upload {...}                                              (each picture, in chunks)
 runner → switchboard  {type: "model-call-result", sessionId, call,
                        images?: [{upload, mime}], revisedPrompt?, usage?,
-                       error?: {kind, message, fix?, retryAt?, limit?, providerMessage?}}
+                       error?: {kind, message, fix?, retryAt?, limit?, providerMessage?},
+                       reading?: {windows, limited, resetsAt?}}
 switchboard → runner  event {type: "model-call-cancel", call}
 ```
 
@@ -275,7 +276,8 @@ switchboard → runner  event {type: "model-call-cancel", call}
   transfer for another OS user's or host's session), or into the app's results folder.
 - **The result** carries the call's pictures or its error, the error's log-only `detail` left in
   the runner's log. `usage` is the provider's report, for the metering. A provider's message is
-  data, as now.
+  data, as now. `reading` is the plan's limits as the runner read them after the call
+  ([below](#plans-limits)); an older switchboard drops it, and an older runner sends none.
 - **Only for the call's runner:** the switchboard takes `model-call-result` and the call's
   transfers only from the link it gave the call to, and refuses a result for a call it doesn't
   know. The runner checks what it gets as it checks any input (a model name, a size, a plan it
@@ -830,6 +832,23 @@ Every call is counted, with what started it, as tokens are ([Metering](../meteri
 - **OpenTelemetry:** `teleclaude.images.calls` and `teleclaude.images.generated`, and the prompt
   waits as `teleclaude.permission.*` with the capability as an attribute. Logs carry ids, sizes,
   counts and timings, never prompts or images.
+- **The plan's limits:** <a id="plans-limits"></a>a model call brings no usage reading, as a
+  session's turn does (`rate_limit_event`, `account/rateLimits/updated`): Codex's image endpoint
+  answers with `usage` only. So after each call that was made (a picture or the provider's
+  failure; not one refused before it was made, nor one ended or cancelled), the harness reads the
+  plan's limits from its own source, if it has one, with no model request
+  (`modelCallReading` in the harness adapter). Codex's: a `codex app-server` started in the
+  call's environment (the plan's sign-in) is asked `account/rateLimits/read`, as the bridges'
+  budget poll asks it, and its `rateLimits` (Codex's default limit, the one a session's
+  `account/rateLimits/updated` carries) become the reading's windows, limited when
+  `rateLimitReachedType` is set or a window is full. The read runs while the pictures go up. The
+  runner passes the reading to the custodian, as a session's, so every runner of the user knows
+  it ([credential custody](credential-custody.md#usage-and-limits)), and sends it with
+  `model-call-result`; the switchboard keeps it as the fact of the plan it gave the call on (not
+  one the runner names), by the runner's user and host, for `/plans`. A plan used only for model
+  tools has readings this way. A harness with no source (none but Codex makes calls yet), or a
+  read that fails (logged), reports nothing. Image-specific limits (`rateLimitsByLimitId`, such as
+  Codex's `image_gen`) are not read: a call over one fails `limited` with its reset, as before.
 - **The cap hook:** before each call, after the permission check, the switchboard asks a cap check
   with the capability, whom the call is for, the caller and the request (owner's decision). It is
   only the place such a check goes: none is designed or registered, nothing is limited. A future
