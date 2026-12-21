@@ -492,6 +492,11 @@ export interface MeteredImageCall {
   images: number;
   /** What the provider reported spending (`ImageResult.usage`). */
   spent?: Readonly<Record<string, number>>;
+  /**
+   * The runner that made it and the custody plan it ran on, as the call's outcome names them
+   * (`ModelCallOutcome.source`); none for a record of no call (a denial).
+   */
+  source?: { runner?: string; plan?: string };
 }
 
 /**

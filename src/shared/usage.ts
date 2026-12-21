@@ -31,12 +31,19 @@ export function usageLine(totals: UsageTotals): string {
 
 const RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" } as const;
 
-/** How a row is named: its label, else its key; a user row with nobody behind it says so. */
-function rowName(report: UsageReport, row: UsageRow): string {
+/** What an empty key means, for the groupings whose key may be empty. */
+const EMPTY_KEY: Readonly<Record<string, string>> = {
+  user: "no person (timers, watches, …)",
+  runner: "no runner (not run by one, or before runners were recorded)",
+  plan: "no plan (the harness's own login, or before plans were recorded)",
+};
+
+/** How a row is named: its label, else its key; an empty key says what it means. */
+export function usageRowName(by: string, row: { key: string; label?: string }): string {
   if (row.label !== undefined) {
     return row.label;
   }
-  return report.by === "user" && row.key === "" ? "no person (timers, watches, …)" : row.key;
+  return row.key === "" ? (EMPTY_KEY[by] ?? row.key) : row.key;
 }
 
 /** A usage report as plain text, for /usage and the usage tool. */
@@ -46,6 +53,8 @@ export function formatUsage(report: UsageReport): string {
   if (report.rows.length === 0) {
     return `${head}: nothing metered.`;
   }
-  const rows = report.rows.map((row: UsageRow) => `• ${rowName(report, row)}: ${usageLine(row)}`);
+  const rows = report.rows.map(
+    (row: UsageRow) => `• ${usageRowName(report.by, row)}: ${usageLine(row)}`,
+  );
   return [head, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }

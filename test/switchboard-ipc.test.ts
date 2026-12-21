@@ -2411,6 +2411,8 @@ describe("switchboard IPC: session identities (#225)", () => {
       model: "gpt-image-2",
       runner: "0123456789abcdef",
       plan: "home",
+      // The runner as the token meters name it: its session, here with no identity.
+      source: { runner: "one", plan: "home" },
     });
     // The next goes to the other plan, in turn.
     const next = server.callModel(request, new AbortController().signal);

@@ -36,6 +36,7 @@ const made = (extra: Partial<Extract<ModelCallOutcome, { ok: true }>> = {}): Mod
   model: "gpt-image-2",
   runner: "r1",
   plan: "work",
+  source: { runner: "laptop", plan: "work" },
   ...extra,
 });
 
@@ -123,17 +124,20 @@ describe("image jobs", () => {
       })),
     );
     expect("result" in end && end.result.images).toHaveLength(3);
-    // One record per job: its pictures and what the calls spent, added up.
-    expect(metered).toEqual([
-      expect.objectContaining({
-        provider: "codex",
-        model: "gpt-image-2",
-        outcome: "done",
-        edit: false,
-        images: 3,
-        spent: { input_tokens: 30 },
-      }),
-    ]);
+    // One record per call, each under the runner and plan that made it.
+    expect(metered).toEqual(
+      Array.from({ length: 3 }, () =>
+        expect.objectContaining({
+          provider: "codex",
+          model: "gpt-image-2",
+          outcome: "done",
+          edit: false,
+          images: 1,
+          spent: { input_tokens: 10 },
+          source: { runner: "laptop", plan: "work" },
+        }),
+      ),
+    );
   });
 
   it("runs a job's calls in parallel", async () => {
@@ -188,7 +192,15 @@ describe("image jobs", () => {
         { kind: "limited", message: "the plan's limit is reached", retryAt: 1_800_000_000_000 },
       ],
     });
-    expect(metered[0]).toMatchObject({ outcome: "done", images: 1 });
+    expect(metered).toEqual([
+      expect.objectContaining({
+        outcome: "done",
+        images: 1,
+        source: { runner: "laptop", plan: "work" },
+      }),
+      expect.objectContaining({ outcome: "failed", images: 0 }),
+    ]);
+    expect(metered[1]).not.toHaveProperty("source");
   });
 
   it("ends denied or timed out without a call", async () => {
@@ -201,7 +213,8 @@ describe("image jobs", () => {
       },
     });
     expect(await denied.run()).toMatchObject({ outcome: "denied", reason: "the owner denied it" });
-    expect(denied.metered[0]).toMatchObject({ outcome: "denied", images: 0 });
+    expect(denied.metered).toEqual([expect.objectContaining({ outcome: "denied", images: 0 })]);
+    expect(denied.metered[0]).not.toHaveProperty("source");
     expect(denied.calls).toEqual([]);
     const late = jobs({
       verdict: { outcome: "timed-out", reason: "timeout", text: "no answer in 5m", for: "Ann" },
@@ -249,6 +262,7 @@ describe("image jobs", () => {
         },
         runner: "r1",
         plan: "work",
+        source: { runner: "laptop", plan: "work" },
       }),
     });
     expect(await refused.run()).toMatchObject({

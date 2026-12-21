@@ -863,6 +863,12 @@ export class ExtensionHost {
               edit: call.edit,
               images: call.images,
               ...(call.spent !== undefined && { spent: call.spent }),
+              ...(call.source !== undefined && {
+                source: {
+                  ...(typeof call.source.runner === "string" && { runner: call.source.runner }),
+                  ...(typeof call.source.plan === "string" && { plan: call.source.plan }),
+                },
+              }),
             });
           } catch (error) {
             log.warn("metering-failed", "an image call was not counted", {

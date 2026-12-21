@@ -338,6 +338,8 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
      account-wide login's), and a plan's pause never ends early on it; the session's own
      `rate_limit_event` readings still go to the switchboard and can end the pause.
 4. **Plan facts** in the switchboard, from the sessions' readings; sessions report their plan.
+   Begun: every meter names the plan its session's harness was started on (`TELECLAUDE_PLAN`), so
+   the token roll-up keeps it ([Metering](../metering.md#the-runner-and-the-plan)).
 5. **Adding Claude plans** through Telegram.
 6. **Codex proxies per plan** under the custodian, their settings in `custody.yaml` (today's
    `proxy.json` goes), the conversion of an existing sign-in, the device login.

@@ -31,6 +31,7 @@ import {
   parseTopicWatch,
   type TriageHandoff,
 } from "./config.js";
+import { PLAN_NAME } from "./custody.js";
 import {
   CALL_ID,
   CHANNEL_NAME,
@@ -2646,6 +2647,11 @@ export interface Meter {
   models: MeterModel[];
   /** Side work the plugin metered on its own (usage-trigger.ts), to attribute it right. */
   work?: MeterWork;
+  /**
+   * The custody plan the session's harness ran on (docs/design/credential-custody.md): the
+   * name its runner launched it with (`TELECLAUDE_PLAN`). None: the harness's own login.
+   */
+  plan?: string;
 }
 
 /** At most this many models in one meter. */
@@ -2657,8 +2663,19 @@ export const MAX_METER_TOKENS = 1e12;
 export type UsageRange = "today" | "7d" | "30d";
 export const USAGE_RANGES: readonly UsageRange[] = ["today", "7d", "30d"];
 
-/** How a usage report groups its rows (`trigger`: by trigger kind; `user`: by the person behind it). */
-export type UsageBy = "model" | "session" | "route" | "day" | "trigger" | "user";
+/**
+ * How a usage report groups its rows (`trigger`: by trigger kind; `user`: by the person behind
+ * it; `runner` and `plan`: by the runner and the custody plan the tokens were spent under).
+ */
+export type UsageBy =
+  | "model"
+  | "session"
+  | "route"
+  | "day"
+  | "trigger"
+  | "user"
+  | "runner"
+  | "plan";
 export const USAGE_BYS: readonly UsageBy[] = [
   "model",
   "session",
@@ -2666,6 +2683,8 @@ export const USAGE_BYS: readonly UsageBy[] = [
   "day",
   "trigger",
   "user",
+  "runner",
+  "plan",
 ];
 
 export interface UsageTotals {
@@ -2679,11 +2698,12 @@ export interface UsageTotals {
 
 export interface UsageRow extends UsageTotals {
   /**
-   * The model, session label, route, day (YYYY-MM-DD), trigger kind or user
-   * (a Telegram id; empty: no person behind it) the row is for.
+   * The model, session label, route, day (YYYY-MM-DD), trigger kind, user
+   * (a Telegram id; empty: no person behind it), runner (its id; empty: none
+   * recorded) or plan (its name; empty: none recorded) the row is for.
    */
   key: string;
-  /** How the row is shown, when not its key (a person's name). */
+  /** How the row is shown, when not its key (a person's or a runner's name). */
   label?: string;
 }
 
@@ -3746,14 +3766,18 @@ export function parseMeter(value: unknown): Meter {
   if (!Array.isArray(models) || models.length === 0 || models.length > MAX_METER_MODELS) {
     throw new ProtocolError(`meter.models must list 1 to ${MAX_METER_MODELS} models`);
   }
-  const { work } = value as { work?: unknown };
+  const { work, plan } = value as { work?: unknown; plan?: unknown };
   if (work !== undefined && !(METER_WORKS as readonly unknown[]).includes(work)) {
     throw new ProtocolError(`meter.work must be one of ${METER_WORKS.join(", ")}`);
+  }
+  if (plan !== undefined && (typeof plan !== "string" || !PLAN_NAME.test(plan))) {
+    throw new ProtocolError("meter.plan must be a plan's name");
   }
   return {
     route: route as MeterRoute,
     models: models.map((entry, index) => parseMeterModel(entry, index)),
     ...(work !== undefined && { work: work as MeterWork }),
+    ...(plan !== undefined && { plan: plan as string }),
   };
 }
 

@@ -3,7 +3,8 @@
 Status: proposed, for [#500](https://github.com/zmij/teleclaude/issues/500). Image generation
 first; the grants, the extension, the app method and the metering are built, and the calls run in
 the runners ([Where model calls run](#where-model-calls-run), built on the owner's
-[Decisions](#decisions)): the switchboard makes none of its own. The decisions marked as the owner's are binding; everything else is a proposal. Builds on
+[Decisions](#decisions)): the switchboard makes none of its own. The decisions marked as the
+owner's are binding; everything else is a proposal. Builds on
 [extensions](extensions.md), [Mini Apps](apps-sdk.md), the
 [permission relay](../permission-relay.md), [trust between sessions](multi-session.md#trust-between-sessions)
 (whom a session's work is for), [metering](../metering.md) and the [Codex proxy](../codex.md).
@@ -815,11 +816,15 @@ private chat, built on the switchboard's own owner forms (`src/switchboard/form-
 Every call is counted, with what started it, as tokens are ([Metering](../metering.md)):
 
 - **A daily roll-up** in the bot's store (a migration step): per UTC day, provider, model, caller
-  (a session by name, or an app by id), the person and trigger behind it, the chat it came from:
-  the number of calls, of images, their sizes, edits apart from new images, denials, refusals and
-  failures, and whatever the provider reported spending (`usage`). Kept for `usage-retention`.
+  (a session by name, or an app by id), the person and trigger behind it, the chat it came from,
+  and the runner and custody plan the call ran under (schema 72,
+  [Metering](../metering.md#the-runner-and-the-plan); one record per call, under the runner that
+  [made it](#where-model-calls-run), named as the token meters name it, and its plan; none for a
+  denial): the number of calls, of
+  images, their sizes, edits apart from new images, denials, refusals and failures, and whatever
+  the provider reported spending (`usage`). Kept for `usage-retention`.
 - **Read** with `/usage` and the `usage` tool: an `images` view (`/usage 7d images`, grouped by
-  `user`, `session`, `model`, `day` as the token views are).
+  `user`, `session`, `model`, `day`, `runner`, `plan` as the token views are).
 - **OpenTelemetry:** `teleclaude.images.calls` and `teleclaude.images.generated`, and the prompt
   waits as `teleclaude.permission.*` with the capability as an attribute. Logs carry ids, sizes,
   counts and timings, never prompts or images.
@@ -949,5 +954,5 @@ The owner's answers about [Where model calls run](#where-model-calls-run), bindi
    the grant has passed and no capable runner is found. A refusal comes from a denial or the
    prompt's timeout.
 8. **Metering:** each metering record names the runner and the plan (a change of its own, to the
-   metering of every kind); image calls fill them in once it is there.
+   metering of every kind); image calls fill them in, one record per call.
 9. **The capability check** runs in the background and is not watched: no stall check, no Stop.

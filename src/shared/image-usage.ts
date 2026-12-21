@@ -1,15 +1,22 @@
 import type { UsageRange } from "./protocol.js";
-import { shortCount } from "./usage.js";
+import { shortCount, usageRowName } from "./usage.js";
 
 /**
  * The images view of `/usage` and the `usage` tool (docs/design/model-tools.md#metering): the
  * bot's image calls over a range, grouped by the person behind them, the caller (a session or an
- * app), the model or the day.
+ * app), the model, the day, or the runner and the custody plan the call ran under.
  */
 
 /** How an images report groups its rows. */
-export type ImageUsageBy = "user" | "session" | "model" | "day";
-export const IMAGE_USAGE_BYS: readonly ImageUsageBy[] = ["user", "session", "model", "day"];
+export type ImageUsageBy = "user" | "session" | "model" | "day" | "runner" | "plan";
+export const IMAGE_USAGE_BYS: readonly ImageUsageBy[] = [
+  "user",
+  "session",
+  "model",
+  "day",
+  "runner",
+  "plan",
+];
 
 export interface ImageUsageTotals {
   calls: number;
@@ -25,9 +32,12 @@ export interface ImageUsageTotals {
 }
 
 export interface ImageUsageRow extends ImageUsageTotals {
-  /** The person (a Telegram id; empty: nobody), the caller (`session <name>`, `app <id>`), the model or the day. */
+  /**
+   * The person (a Telegram id; empty: nobody), the caller (`session <name>`, `app <id>`), the
+   * model, the day, the runner (its id; empty: none recorded) or the plan (empty: none recorded).
+   */
   key: string;
-  /** How the row is shown, when not its key (a person's name). */
+  /** How the row is shown, when not its key (a person's or a runner's name). */
   label?: string;
 }
 
@@ -75,11 +85,8 @@ export function formatImageUsage(report: ImageUsageReport): string {
   if (report.rows.length === 0) {
     return `${head}: no image calls.`;
   }
-  const rows = report.rows.map((row) => {
-    const name =
-      row.label ??
-      (report.by === "user" && row.key === "" ? "no person (timers, watches, …)" : row.key);
-    return `• ${name}: ${imageUsageLine(row)}`;
-  });
+  const rows = report.rows.map(
+    (row) => `• ${usageRowName(report.by, row)}: ${imageUsageLine(row)}`,
+  );
   return [head, ...rows, `Total: ${imageUsageLine(report.total)}`].join("\n");
 }

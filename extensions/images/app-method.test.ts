@@ -47,6 +47,7 @@ function setup(
       model: "gpt-image-2",
       runner: "r1",
       plan: "work",
+      source: { runner: "laptop", plan: "work" },
     }));
   const sdk = {
     config: {
@@ -215,6 +216,7 @@ describe("the images app method", () => {
               model: "gpt-image-2",
               runner: "r1",
               plan: "work",
+              source: { runner: "laptop", plan: "work" },
             }
           : { ok: false, failure: { kind: "failed", message: "one picture failed" } },
     });

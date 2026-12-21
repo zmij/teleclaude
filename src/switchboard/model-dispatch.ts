@@ -50,7 +50,20 @@ export interface ModelCallRequest {
   format?: ModelCallSpec["format"];
 }
 
-/** How one call ended. `runner` and `plan` name who made it, when one was given it. */
+/**
+ * Where a call ran, for its metering: the runner as the token meters name it
+ * (docs/metering.md#the-runner-and-the-plan: the identity of the runner's session, or of the link
+ * that speaks for it; absent when the switchboard can't tell) and the custody plan.
+ */
+export interface ModelCallSource {
+  runner?: string;
+  plan: string;
+}
+
+/**
+ * How one call ended. `runner` (the runner's id in its facts, for the log), `plan` and `source`
+ * name who made it, when one was given it.
+ */
 export type ModelCallOutcome =
   | {
       ok: true;
@@ -60,8 +73,16 @@ export type ModelCallOutcome =
       model: string;
       runner: string;
       plan: string;
+      source: ModelCallSource;
     }
-  | { ok: false; failure: ImageCallFailure; model?: string; runner?: string; plan?: string };
+  | {
+      ok: false;
+      failure: ImageCallFailure;
+      model?: string;
+      runner?: string;
+      plan?: string;
+      source?: ModelCallSource;
+    };
 
 /** What a status line shows of a runner that serves a capability. */
 export interface ModelServer {
@@ -83,6 +104,8 @@ export interface ModelDispatchDeps {
   offer(link: RunnerLink, bytes: Uint8Array, name: string): Promise<string>;
   /** Takes a finished upload of a link (and lets it go). */
   take(link: RunnerLink, upload: string): Promise<Uint8Array>;
+  /** The runner of a link as the token meters name it (none: unknown). */
+  meterRunner?(link: RunnerLink): string | undefined;
   now(): number;
   log(line: string): void;
 }
@@ -92,6 +115,7 @@ interface Pending {
   runner: string;
   plan: string;
   model: string;
+  source: ModelCallSource;
   /** Who made it, as a plan's limits are kept: the user and the plan. */
   limitKey: string;
   settle: (outcome: ModelCallOutcome) => void;
@@ -168,7 +192,12 @@ export class ModelDispatch {
     this.#turns.set(request.capability, turn + 1);
     const chosen = candidates[turn % candidates.length] as Servable<RunnerLink>;
     const model = (modelFor(chosen, request.model) as { model: string }).model;
-    const who = { model, runner: chosen.name, plan: chosen.capability.plan };
+    const meterRunner = this.#deps.meterRunner?.(chosen.link);
+    const source: ModelCallSource = {
+      ...(meterRunner !== undefined && { runner: meterRunner }),
+      plan: chosen.capability.plan,
+    };
+    const who = { model, runner: chosen.runner, plan: chosen.capability.plan, source };
     const call = `mc-${randomBytes(12).toString("hex")}`;
     let inputs: ModelCallInput[] = [];
     try {
@@ -209,6 +238,7 @@ export class ModelDispatch {
         runner: chosen.runner,
         plan: chosen.capability.plan,
         model,
+        source,
         limitKey: limitKey(chosen),
         settle: (outcome) => {
           signal.removeEventListener("abort", onAbort);
@@ -261,7 +291,12 @@ export class ModelDispatch {
       return "that call was given to another runner";
     }
     this.#pending.delete(result.call);
-    const who = { model: pending.model, runner: pending.runner, plan: pending.plan };
+    const who = {
+      model: pending.model,
+      runner: pending.runner,
+      plan: pending.plan,
+      source: pending.source,
+    };
     if (result.error !== undefined) {
       const error = result.error;
       if (error.kind === "limited" && error.retryAt !== undefined) {
@@ -318,6 +353,7 @@ export class ModelDispatch {
           model: pending.model,
           runner: pending.runner,
           plan: pending.plan,
+          source: pending.source,
         });
       }
     }

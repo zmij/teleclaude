@@ -47,6 +47,7 @@ describe("the images session tool", () => {
             model: "gpt-image-2",
             runner: "r1",
             plan: "work",
+            source: { runner: "laptop", plan: "work" },
           };
         },
         servers: () => [],

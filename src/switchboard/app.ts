@@ -258,7 +258,7 @@ import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
-import { labelUsers, userNamer } from "./usage-store.js";
+import { labelRunners, labelUsers, userNamer } from "./usage-store.js";
 import {
   defaultRequestText,
   parseUsersShared,
@@ -7452,15 +7452,21 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     draft: (request: DraftRequest) => showDraft(request),
     ...(bot.streamDrafts === true && { streamDrafts: true }),
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
-    meter: (sessionId, attachedLabel, meter, message, trigger) => {
+    meter: (sessionId, attachedLabel, meter, message, trigger, source) => {
       const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);
-      store.usage.add(meter, { id: sessionId, label }, message, Date.now(), trigger);
+      store.usage.add(meter, { id: sessionId, label }, message, Date.now(), trigger, source);
       telemetry.metered(meter, label, message, trigger);
     },
     usage: (range, by) =>
-      labelUsers(store.usage.report(range, by), userNamer(store.grants(), bot.ownerId)),
+      labelRunners(
+        labelUsers(store.usage.report(range, by), userNamer(store.grants(), bot.ownerId)),
+        (runner) => store.sessions.identity(runner)?.name,
+      ),
     imageUsage: (range, by) =>
-      labelImageUsers(store.imageUsage.report(range, by), userNamer(store.grants(), bot.ownerId)),
+      labelRunners(
+        labelImageUsers(store.imageUsage.report(range, by), userNamer(store.grants(), bot.ownerId)),
+        (runner) => store.sessions.identity(runner)?.name,
+      ),
     parts: { bot: bot.name, head: () => extensions.partsHead() },
     observe: (event) => observe?.(event),
     extensions: {

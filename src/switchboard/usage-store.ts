@@ -68,6 +68,56 @@ export const USAGE_TRIGGERS_STEP = `
   ALTER TABLE usage_daily_attributed RENAME TO usage_daily;
 `;
 
+/**
+ * Daily token roll-ups (schema 72): as {@link USAGE_TRIGGERS_STEP} made them, with the runner
+ * and the custody plan the tokens were spent under (docs/metering.md#where-it-goes): `runner`
+ * is the runner's id as the switchboard knows it from its link or claim, `plan` the plan's
+ * name; empty: none (a session no runner runs, the harness's own login). Rows from before it
+ * keep both empty: nothing is guessed.
+ */
+export const USAGE_SOURCE_STEP = `
+  CREATE TABLE usage_daily_sourced (
+    day           TEXT    NOT NULL,     -- UTC, YYYY-MM-DD
+    session_id    TEXT    NOT NULL,
+    session_label TEXT    NOT NULL,
+    model         TEXT    NOT NULL,
+    route         TEXT    NOT NULL,     -- agent, triage, delegate
+    trigger_kind  TEXT    NOT NULL DEFAULT 'unknown',
+    trigger_id    TEXT    NOT NULL DEFAULT '',
+    user_id       INTEGER NOT NULL DEFAULT 0,
+    chat_id       INTEGER NOT NULL DEFAULT 0,
+    thread_id     INTEGER NOT NULL DEFAULT 0,
+    runner        TEXT    NOT NULL DEFAULT '',
+    plan          TEXT    NOT NULL DEFAULT '',
+    input         INTEGER NOT NULL DEFAULT 0,
+    output        INTEGER NOT NULL DEFAULT 0,
+    cache_read    INTEGER NOT NULL DEFAULT 0,
+    cache_write   INTEGER NOT NULL DEFAULT 0,
+    messages      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, session_id, model, route, trigger_kind, trigger_id, user_id, chat_id,
+                 thread_id, runner, plan)
+  );
+  INSERT INTO usage_daily_sourced (day, session_id, session_label, model, route, trigger_kind,
+                                   trigger_id, user_id, chat_id, thread_id,
+                                   input, output, cache_read, cache_write, messages)
+    SELECT day, session_id, session_label, model, route, trigger_kind,
+           trigger_id, user_id, chat_id, thread_id,
+           input, output, cache_read, cache_write, messages
+      FROM usage_daily;
+  DROP TABLE usage_daily;
+  ALTER TABLE usage_daily_sourced RENAME TO usage_daily;
+`;
+
+/**
+ * The runner and the custody plan a metered unit was spent under (docs/metering.md): the
+ * runner's id as the switchboard knows it from its link or claim, and the plan's name. Absent:
+ * none (no runner, the harness's own login), never guessed.
+ */
+export interface MeterSource {
+  runner?: string;
+  plan?: string;
+}
+
 /** The UTC day (YYYY-MM-DD) of a time in ms. */
 export function utcDay(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
@@ -102,6 +152,8 @@ const COLUMN: Record<UsageBy, string> = {
   day: "day",
   trigger: "trigger_kind",
   user: "CASE WHEN user_id = 0 THEN '' ELSE CAST(user_id AS TEXT) END",
+  runner: "runner",
+  plan: "plan",
 };
 
 /**
@@ -122,6 +174,26 @@ export function userNamer(
     }
   }
   return (userId) => (userId === ownerId ? `owner (${userId})` : named.get(userId));
+}
+
+/**
+ * A runner report's rows named: a runner's id with the name of the session identity it is
+ * (`main (01a2…)`), where the switchboard knows one; others (a sandbox's claim) as they are.
+ */
+export function labelRunners<R extends { by: string; rows: { key: string; label?: string }[] }>(
+  report: R,
+  nameOf: (runner: string) => string | undefined,
+): R {
+  if (report.by !== "runner") {
+    return report;
+  }
+  return {
+    ...report,
+    rows: report.rows.map((row) => {
+      const name = row.key === "" ? undefined : nameOf(row.key);
+      return name === undefined ? row : { ...row, label: `${name} (${row.key})` };
+    }),
+  };
 }
 
 /** A user report's rows named: each person's id with their name where known. */
@@ -151,10 +223,10 @@ export class UsageStore {
     this.#add = db.prepare(`
       INSERT INTO usage_daily (day, session_id, session_label, model, route,
                                trigger_kind, trigger_id, user_id, chat_id, thread_id,
-                               input, output, cache_read, cache_write, messages)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               runner, plan, input, output, cache_read, cache_write, messages)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (day, session_id, model, route, trigger_kind, trigger_id, user_id, chat_id,
-                   thread_id) DO UPDATE SET
+                   thread_id, runner, plan) DO UPDATE SET
         session_label = excluded.session_label,
         input = input + excluded.input,
         output = output + excluded.output,
@@ -165,9 +237,9 @@ export class UsageStore {
   }
 
   /**
-   * Adds a meter to its day's roll-up, under what started its work. `message`:
-   * the meter came with a message (a send, edit, poll, ...), counted once,
-   * under its main model.
+   * Adds a meter to its day's roll-up, under what started its work and the runner and plan it
+   * was spent under. `message`: the meter came with a message (a send, edit, poll, ...),
+   * counted once, under its main model.
    */
   add(
     meter: Meter,
@@ -175,6 +247,7 @@ export class UsageStore {
     message: boolean,
     now = Date.now(),
     trigger: UsageTrigger = UNKNOWN_TRIGGER,
+    source: MeterSource = {},
   ): void {
     const day = utcDay(now);
     let unmarked = message ? mainModel(meter) : undefined;
@@ -195,6 +268,8 @@ export class UsageStore {
         trigger.user ?? 0,
         trigger.chatId ?? 0,
         trigger.threadId ?? 0,
+        source.runner ?? "",
+        source.plan ?? "",
         model.input,
         model.output,
         model.cacheRead,
@@ -204,7 +279,7 @@ export class UsageStore {
     }
   }
 
-  /** The roll-up over a range, grouped by model, session, route or day. */
+  /** The roll-up over a range, grouped by one of its columns ({@link UsageBy}). */
   report(range: UsageRange, by: UsageBy, now = Date.now()): UsageReport {
     const from = rangeStart(range, now);
     const to = utcDay(now);

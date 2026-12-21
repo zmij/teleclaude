@@ -17,7 +17,8 @@ import type { ImagesConfig } from "./config.js";
 
 /**
  * One image job, whoever asks it (a session's tool, an app's page): the per-user grant check,
- * the cap hook, the calls and the metering, in that order (docs/design/model-tools.md). The
+ * the cap hook, the calls and the metering (one record per call, under its runner and plan), in
+ * that order (docs/design/model-tools.md). The
  * switchboard makes no model call of its own: each picture is one call, given to a linked runner
  * whose custody plan allows it (`sdk.models.call`), so a job's calls run in parallel across the
  * runners that can make them. A job has no timeout: only the owner's prompt waits for a time
@@ -171,6 +172,7 @@ export class ImageJobs {
       model: string,
       verdict: PermissionVerdict | undefined,
       result?: ImageResult,
+      source?: ModelCallOutcome["source"],
     ): void =>
       sdk.metering.images({
         provider: config.provider,
@@ -182,6 +184,7 @@ export class ImageJobs {
         edit,
         images: result?.images.length ?? 0,
         ...(result?.usage !== undefined && { spent: result.usage }),
+        ...(source !== undefined && { source }),
       });
     const configured = config.model ?? "";
     // The grant prompt always comes first: a job is unavailable only after it (owner's decision).
@@ -277,13 +280,30 @@ export class ImageJobs {
       revisedPrompt ??= outcome.revisedPrompt;
       usage = addUsage(usage, outcome.usage);
     }
+    // One record per call, each under the runner and plan that made it.
     for (const outcome of outcomes) {
       logCall(sdk, id, outcome);
+      if (outcome.ok) {
+        meter(
+          "done",
+          outcome.model,
+          verdict,
+          { images: outcome.images, ...(outcome.usage !== undefined && { usage: outcome.usage }) },
+          outcome.source,
+        );
+      } else {
+        meter(
+          outcome.failure.kind === "refused" ? "refused" : "failed",
+          outcome.model ?? configured,
+          verdict,
+          undefined,
+          outcome.source,
+        );
+      }
     }
     const used = model ?? configured;
     const [first] = failures;
     if (images.length === 0 && first !== undefined) {
-      meter(first.kind === "refused" ? "refused" : "failed", used, verdict);
       return {
         outcome: first.kind === "unavailable" ? "unavailable" : "failed",
         reason: reasonOf(first),
@@ -296,7 +316,6 @@ export class ImageJobs {
       ...(revisedPrompt !== undefined && { revisedPrompt }),
       ...(usage !== undefined && { usage }),
     };
-    meter("done", used, verdict, result);
     return {
       outcome: failures.length > 0 ? "partial" : "done",
       result,

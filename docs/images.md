@@ -183,9 +183,13 @@ The runners' checks of what they can serve run in the background and aren't watc
 ## Metering
 
 Every call is counted per bot by day, provider, model, caller (a session by name, or an app by
-id), the person and trigger behind it, the chat and the size asked: the calls, the images made,
-edits, denials, refusals and failures, and what the provider reported spending. `/usage images`
-(with a range and a grouping: `user`, `session`, `model`, `day`; `/usage 7d images model`) and the
+id), the person and trigger behind it, the chat, the size asked, and the runner and custody plan
+it ran under ([Metering](metering.md#the-runner-and-the-plan)): the calls, the images made, edits,
+denials, refusals and failures, and what the provider reported spending. Each picture's call is
+one record, under the runner that made it (named as the token meters name it, so
+`/usage … runner` lines both up) and the plan it ran on; a denial, made before any call, has
+neither. `/usage images` (with a range and a
+grouping: `user`, `session`, `model`, `day`, `runner`, `plan`; `/usage 7d images model`) and the
 `usage` tool's `view: images` read it. OpenTelemetry has `teleclaude.images.calls` and
 `teleclaude.images.generated` ([Observability](observability.md)). No prompt and no picture is
 kept or logged.
