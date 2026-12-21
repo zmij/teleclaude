@@ -1006,13 +1006,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   /**
    * The text of a stored voice or video note: the stored transcript when there
    * is one (a failed attempt is retried only when asked), else a new run,
-   * with "recording…" shown in the chat meanwhile. Failed runs are stored too.
+   * with "recording…" shown in the chat meanwhile (unless `quiet`: a
+   * backfill's, in the background). Failed runs are stored too.
    */
   const transcribeNote = async (
     chatId: number,
     messageId: number,
     retry: boolean,
     threadId: number | undefined = store.threadOf(chatId, messageId),
+    quiet = false,
   ): Promise<TranscribeResult> => {
     if (messageId === 0) {
       // Ephemeral messages all have message id 0: there is no telling them apart.
@@ -1038,11 +1040,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         `transcribing it failed before (${media.transcript.error}); ask again with retry to try once more`,
       );
     }
-    recording.start(
-      chatId,
-      threadId,
-      media.kind === "video_note" ? "record_video_note" : "record_voice",
-    );
+    if (!quiet) {
+      recording.start(
+        chatId,
+        threadId,
+        media.kind === "video_note" ? "record_video_note" : "record_voice",
+      );
+    }
     const started = performance.now();
     try {
       const text = await telemetry.tracer.withSpan(
@@ -1060,7 +1064,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       }
       throw error;
     } finally {
-      recording.stop(chatId, threadId);
+      if (!quiet) {
+        recording.stop(chatId, threadId);
+      }
     }
   };
 
@@ -5455,6 +5461,20 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     sessionHistory: (query) => store.sessionMessages.stored(query),
     // Secretary mode's record: only what `secretary:` had recorded.
     secretaryHistory: (query) => store.business.stored(query),
+    transcription: () => transcription.state(),
+    // Only a note `sdk.history.messages` gives: the owner's, or from someone with access.
+    transcribe: async (chatId, messageId) => {
+      const sender = store.senderOf(chatId, messageId);
+      if (
+        sender === undefined ||
+        (sender !== bot.ownerId && store.accessOf(sender, bot.ownerId) === "none")
+      ) {
+        throw new TranscribeError(
+          `message ${messageId} in chat ${chatId} is not a stored message from someone with access`,
+        );
+      }
+      return (await transcribeNote(chatId, messageId, false, undefined, true)).text;
+    },
   });
   /**
    * The hand-over of what was queued while no session was attached: it runs

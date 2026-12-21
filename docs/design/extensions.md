@@ -206,6 +206,16 @@ cursor, since or until a time. These are the messages `observe` reports as `busi
 what the bot sent as the owner, each with its latest text, its kind, and whether it was edited or
 deleted. A bot's chat is marked as one. Without `secretary:`, nothing is recorded and nothing is read.
 
+A voice or video note in `history.messages` carries its length and, once it has one, its stored
+transcript (or that transcribing it failed); one without a caption is read back only with
+`notes: true` (its text is empty). `history.transcribe(chat, message)` gives such a note's
+transcript through the bot's [transcription](../transcription.md), as a session's `transcribe`
+does: the stored one, else the note is downloaded and transcribed once, and the transcript is
+stored for later reads, with the transcriber's own checks and limits; it rejects with why it
+could not be, and it takes only a stored message from the owner or someone with access.
+`history.transcription()` says whether transcription is `ready` (or `not-configured`, or why not).
+A transcript is the sender's words: the same untrusted data.
+
 An extension that reports progress edits its own message: `telegram.edit(chat, message, text)`,
 with its buttons (none removes them).
 

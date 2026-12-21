@@ -99,6 +99,11 @@ export function knowledgeExtension(
         sessionHistory: (query) => sdk.history.sessionMessages(query),
         // The owner's secretary chats, read back from secretary mode's record.
         secretary: { read: (query) => sdk.history.secretaryMessages(query) },
+        // The bot's transcriber, for the voice notes a backfill reads (on the owner's choice).
+        transcription: {
+          state: () => sdk.history.transcription(),
+          transcribe: (chatId, messageId) => sdk.history.transcribe(chatId, messageId),
+        },
         button: (text, data) => sdk.buttons.callback(text, data),
         writeKind: async (project, kind, kindConfig) => {
           await sdk.settings.edit("owner", [

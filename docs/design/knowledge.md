@@ -285,7 +285,11 @@ extensions:
      restart. It reads the owner's secretary chats too, for the project that collects them
      (`history.secretaryMessages`, secretary mode's record). It reads them through a small seam
      (`SecretarySource` in `extensions/knowledge/backfill.ts`), so another source of the same
-     chats, such as the owner's own account, can be added later.
+     chats, such as the owner's own account, can be added later. On the owner's choice in the
+     plan, the chats' voice notes with no transcript yet are transcribed first
+     (`history.transcribe`, the bot's own transcriber, transcribed once and stored); stored
+     transcripts are read either way. The secretary record keeps no file of a voice note, so
+     those are read by their kind only.
 2. **Dogfooding** on teleclaude's own bot: its sessions work on several things at once, in
    different repositories and words. Record the misses (related concerns not found) and the noise
    (unrelated ones found), and refine the kinds, the text's granularity and the reference rules.

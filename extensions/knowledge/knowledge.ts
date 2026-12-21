@@ -20,7 +20,7 @@ import type {
   ToolResult,
 } from "../../src/extension-sdk/index.js";
 import { type ExcludeSubject, excludedBy } from "../../src/shared/exclude.js";
-import { Backfill, type SecretarySource } from "./backfill.js";
+import { Backfill, type NoteTranscription, type SecretarySource } from "./backfill.js";
 import {
   DEFAULT_PROJECT,
   formatLifetime,
@@ -81,6 +81,8 @@ export interface KnowledgeDeps {
   sessionHistory?: (query: StoredSessionMessagesQuery) => StoredSessionMessageView[];
   /** Where the owner's secretary chats are read back from (the backfill of `secretary`). */
   secretary?: SecretarySource;
+  /** Transcribes stored voice notes (the backfill, on the owner's choice). */
+  transcription?: NoteTranscription;
   button: (text: string, data: string) => ExtensionButton;
   /** Writes an adopted kind into the bot's config (rejects when it can't). */
   writeKind: (project: string, kind: string, config: KindConfig) => Promise<void>;
@@ -237,6 +239,7 @@ export class Knowledge {
       history: deps.history,
       ...(deps.sessionHistory !== undefined && { sessionHistory: deps.sessionHistory }),
       ...(deps.secretary !== undefined && { secretary: deps.secretary }),
+      ...(deps.transcription !== undefined && { transcription: deps.transcription }),
       storage: deps.storage,
       owner: deps.owner,
       send: deps.send,

@@ -20,6 +20,7 @@ import {
   BACKFILL_RESUME_MS,
   BACKFILL_RETRY_MS,
   mergeSpans,
+  type NoteTranscription,
 } from "./backfill.js";
 import { type KnowledgeConfig, parseKnowledgeSection } from "./config.js";
 import { Registry } from "./core/registry.js";
@@ -80,6 +81,8 @@ function fakeHistory(stored: StoredMessage[]) {
           (query.until === undefined || m.at <= query.until) &&
           (query.chats === undefined || query.chats.includes(m.chatId)) &&
           (query.excludeChats === undefined || !query.excludeChats.includes(m.chatId)) &&
+          // A note without a caption only when asked for (`notes`).
+          (query.notes === true || m.text.trim() !== "") &&
           (query.after === undefined ||
             after(key(m), [
               query.after.chatId,
@@ -243,6 +246,7 @@ function harness(
   section: unknown = SECTION,
   sessionMessages?: StoredSessionMessageView[],
   secretaryMessages?: StoredSecretaryMessage[],
+  transcription?: NoteTranscription,
 ): Harness {
   const registry = shared?.registry ?? new Registry(new DatabaseSync(":memory:"));
   const config: KnowledgeConfig = parseKnowledgeSection(section, { where: "x" });
@@ -287,6 +291,7 @@ function harness(
       sessionHistory: fakeSessionHistory(sessionMessages),
     }),
     ...(secretaryMessages !== undefined && { secretary: fakeSecretary(secretaryMessages) }),
+    ...(transcription !== undefined && { transcription }),
     button: (text, data) => ({ text, data }),
     writeKind: async () => {},
     now: () => h.clock.now,
@@ -907,6 +912,190 @@ describe("/concerns backfill", () => {
       await h.fire();
       await h.command("personal");
       expect(h.sent.at(-1)?.text).toMatch(/1 message\(s\) in 1 conversation\(s\)/);
+    });
+  });
+
+  describe("voice notes", () => {
+    /** A voice note without a caption (or with one), as the store has it. */
+    const voice = (
+      chatId: number,
+      threadId: number | undefined,
+      at: number,
+      extra: Partial<StoredMessage> = {},
+    ): StoredMessage =>
+      stored(chatId, threadId, at, "", {
+        kind: "voice",
+        note: { kind: "voice", duration: 12 },
+        ...extra,
+      });
+
+    /** The bot's transcriber as `sdk.history` has it: stores what it transcribes, as the store does. */
+    function fakeTranscription(
+      messages: StoredMessage[],
+      state = "ready",
+      failing: readonly number[] = [],
+    ) {
+      const calls: number[] = [];
+      const transcription: NoteTranscription = {
+        state: async () => state,
+        transcribe: async (chatId, messageId) => {
+          calls.push(messageId);
+          if (failing.includes(messageId)) {
+            throw new Error("the note is 25 MB; Telegram lets bots download at most 20 MB");
+          }
+          const text = `words of note ${messageId}`;
+          const message = messages.find((m) => m.chatId === chatId && m.messageId === messageId);
+          if (message?.note !== undefined) {
+            message.note = { ...message.note, transcript: text };
+          }
+          return text;
+        },
+      };
+      return { calls, transcription };
+    }
+
+    /** The toggle's button in the last plan sent, if any. */
+    const toggleOf = (h: Harness) => {
+      const button = h.sent.at(-1)?.options?.buttons?.[1]?.[0];
+      return button !== undefined && "data" in button ? button : undefined;
+    };
+
+    it("shows how many have no transcript, with a toggle that is off", async () => {
+      const messages = [
+        stored(CHAT, 5, NOW - 5 * DAY, "hello"),
+        voice(CHAT, 5, NOW - 5 * DAY + 1),
+        voice(CHAT, 5, NOW - 5 * DAY + 2),
+        // Transcribed before: read as its transcript, nothing to fetch.
+        voice(CHAT, 5, NOW - 5 * DAY + 3, {
+          note: { kind: "voice", duration: 3, transcript: "already said" },
+        }),
+      ];
+      const fake = fakeTranscription(messages);
+      const h = harness(messages, undefined, SECTION, undefined, undefined, fake.transcription);
+      await h.command("");
+      const plan = h.sent.at(-1)?.text ?? "";
+      expect(plan).toMatch(/2 message\(s\) in 1 conversation\(s\)/);
+      expect(plan).toMatch(
+        /2 voice note\(s\) in the chats have no transcript yet: transcribing them is off/,
+      );
+      expect(toggleOf(h)?.text).toBe("Transcribe voice notes: off");
+
+      // Off: nothing is fetched; the stored transcript is read, marked as one.
+      await h.press(startData(h));
+      await h.fire();
+      expect(fake.calls).toEqual([]);
+      expect(batchOf(h, 0).map((m) => m.text)).toEqual([
+        "hello",
+        "[voice message 0:03, transcribed] already said",
+      ]);
+      expect(batchOf(h, 0)[1]?.from).toMatch(/Ann, in a voice note: the transcript of their words/);
+    });
+
+    it("says so instead of the toggle when transcription isn't set up", async () => {
+      const messages = [stored(CHAT, 5, NOW - 5 * DAY, "hello"), voice(CHAT, 5, NOW - 5 * DAY + 1)];
+      const fake = fakeTranscription(messages, "not-configured");
+      const h = harness(messages, undefined, SECTION, undefined, undefined, fake.transcription);
+      await h.command("");
+      expect(h.sent.at(-1)?.text).toMatch(
+        /1 voice note\(s\) in the chats have no transcript yet, and are read only by any caption: transcription isn't set up for this bot/,
+      );
+      expect(toggleOf(h)).toBeUndefined();
+      expect(await h.press("bt:whatever")).toEqual({ toast: "Expired." });
+    });
+
+    it("transcribes them before extraction when turned on, and counts what can't be", async () => {
+      const messages = [
+        stored(CHAT, 5, NOW - 5 * DAY, "hello"),
+        voice(CHAT, 5, NOW - 5 * DAY + 1),
+        voice(CHAT, 5, NOW - 5 * DAY + 2),
+        voice(CHAT, 5, NOW - 5 * DAY + 3, { text: "with a caption" }),
+      ];
+      const [, first, tooLarge, captioned] = messages as [
+        StoredMessage,
+        StoredMessage,
+        StoredMessage,
+        StoredMessage,
+      ];
+      const fake = fakeTranscription(messages, "ready", [tooLarge.messageId, captioned.messageId]);
+      const h = harness(messages, undefined, SECTION, undefined, undefined, fake.transcription);
+      await h.command("");
+      expect(h.sent.at(-1)?.text).toMatch(/3 voice note\(s\) in the chats have no transcript yet/);
+      const toggle = toggleOf(h);
+      expect(await h.press(toggle?.data ?? "")).toEqual({
+        toast: "Voice notes will be transcribed.",
+      });
+      expect(h.edits.at(-1)?.text).toMatch(/transcribing them is on/);
+      expect(h.edits.at(-1)?.options?.buttons?.[1]?.[0]?.text).toBe("Transcribe voice notes: on");
+      expect(fake.calls).toEqual([]);
+
+      await h.press(startData(h));
+      expect(h.owner[0]?.text).toMatch(/0 of 3 voice note\(s\) transcribed/);
+      await h.fire();
+      expect(fake.calls).toEqual([first.messageId, tooLarge.messageId, captioned.messageId]);
+      // The transcript reaches the extractor, marked; the failed ones as they were.
+      expect(batchOf(h, 0).map((m) => m.text)).toEqual([
+        "hello",
+        `[voice message 0:12, transcribed] words of note ${first.messageId}`,
+        "with a caption",
+      ]);
+      expect(h.edits.at(-1)?.text).toMatch(
+        /done: .*3 message\(s\) read in 1 model call\(s\), 1 of 3 voice note\(s\) transcribed, 2 could not be \(read as they were\)/,
+      );
+    });
+
+    it("keeps the choice when it resumes after a restart", async () => {
+      const messages = [
+        ...conversation(CHAT, 5, 40, 10),
+        voice(CHAT, 6, NOW - 9 * DAY),
+        stored(CHAT, 6, NOW - 9 * DAY + 1, "after the note"),
+      ];
+      const fake = fakeTranscription(messages);
+      const h = harness(messages, undefined, SECTION, undefined, undefined, fake.transcription);
+      await h.command("");
+      await h.press(toggleOf(h)?.data ?? "");
+      await h.press(startData(h));
+      expect(h.asks).toHaveLength(1);
+      h.knowledge.stop();
+      const again = fakeTranscription(messages);
+      const next = harness(
+        messages,
+        { storage: h.storage, registry: h.registry },
+        SECTION,
+        undefined,
+        undefined,
+        again.transcription,
+      );
+      next.knowledge.backfill.resume();
+      await settle();
+      expect(next.edits.at(-1)?.text).toMatch(
+        /resumed after a restart.*voice note\(s\) transcribed/,
+      );
+      await next.fire();
+      await next.fire();
+      await next.fire();
+      expect(again.calls).toHaveLength(1);
+      expect(batchOf(next, 1).map((m) => m.text)).toEqual([
+        expect.stringMatching(/^\[voice message 0:12, transcribed\] words of note/),
+        "after the note",
+      ]);
+      expect(next.edits.at(-1)?.text).toMatch(/1 of 1 voice note\(s\) transcribed/);
+    });
+
+    it("never fetches an excluded message's note", async () => {
+      const section = { ...SECTION, exclude: { chats: [-3003] } };
+      const messages = [
+        stored(CHAT, 5, NOW - 5 * DAY, "hello"),
+        voice(CHAT, 5, NOW - 5 * DAY + 1),
+        voice(-3003, undefined, NOW - 5 * DAY),
+      ];
+      const fake = fakeTranscription(messages);
+      const h = harness(messages, undefined, section, undefined, undefined, fake.transcription);
+      await h.command("");
+      expect(h.sent.at(-1)?.text).toMatch(/1 voice note\(s\) in the chats have no transcript yet/);
+      await h.press(toggleOf(h)?.data ?? "");
+      await h.press(startData(h));
+      await h.fire();
+      expect(fake.calls).toEqual([messages[1]?.messageId]);
     });
   });
 });
