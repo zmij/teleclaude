@@ -16,7 +16,9 @@ import {
   custodianPaths,
   custodyLine,
   type PlanInfo,
+  type PlanReading,
   parseCustodianReply,
+  readingOut,
   SETUP_TOKEN,
 } from "../shared/custody.js";
 import { connectOrStart } from "../shared/launcher.js";
@@ -46,6 +48,12 @@ export interface CustodyChoice {
   /** `custody.sessions`: a session's own list, by its name; an empty one runs without custody. */
   sessions: Map<string, string[]>;
   /**
+   * `custody.on-limit`: what a session does when its plan runs out. `offer` (the default): it
+   * pauses, offering the owner a switch; `switch`: it goes on on the next plan of its list that
+   * isn't used up, by itself.
+   */
+  onLimit?: OnLimit;
+  /**
    * The bot's list (`custody.plans` in the bot's config), when it has one: `plans` is then the
    * bot's, and a session's own or inherited list keeps only the plans in it.
    */
@@ -70,6 +78,10 @@ export function withBotPlans(
   const usable = bot.filter((plan) => sessions === undefined || sessions.has(plan));
   return { plans: usable, sessions: new Map(choice?.sessions ?? []), bot: usable };
 }
+
+/** What a session does when its plan runs out (`custody.on-limit`). */
+export const ON_LIMIT = ["offer", "switch"] as const;
+export type OnLimit = (typeof ON_LIMIT)[number];
 
 /**
  * A session's plans: its own in the config, else the ones it inherits (from the session it was
@@ -105,17 +117,96 @@ export function currentPlan(
 
 /**
  * The plan a usage-limit pause offers to switch to: the next in the session's list after the one
- * that ran out, going round to the start; none when the list has no other.
+ * that ran out, going round to the start, passing over those `out` says are used up; none when
+ * the list has no other.
  */
-export function nextPlan(plans: readonly string[], current: string): string | undefined {
+export function nextPlan(
+  plans: readonly string[],
+  current: string,
+  out: (plan: string) => boolean = () => false,
+): string | undefined {
+  return nextPlans(plans, current, out)[0];
+}
+
+/** The plans after `current` in the session's list, going round, without the used-up ones. */
+export function nextPlans(
+  plans: readonly string[],
+  current: string,
+  out: (plan: string) => boolean = () => false,
+): string[] {
   const at = plans.indexOf(current);
+  const next: string[] = [];
   for (let step = 1; step < plans.length; step++) {
     const plan = plans[(at + step) % plans.length];
-    if (plan !== undefined && plan !== current) {
-      return plan;
+    if (plan !== undefined && plan !== current && !next.includes(plan) && !out(plan)) {
+      next.push(plan);
     }
   }
-  return undefined;
+  return next;
+}
+
+/**
+ * The runner's readings of its plans' limits: its sessions' own (each turn's), passed on to the
+ * custodian, which keeps them for every runner of the user, and the custodian's, taken from its
+ * list of plans. The newest reading of a plan wins.
+ */
+export class PlanReadings {
+  readonly #readings = new Map<string, PlanReading>();
+  readonly #send: ((plan: string, reading: PlanReading) => void) | undefined;
+
+  constructor(send?: (plan: string, reading: PlanReading) => void) {
+    this.#send = send;
+  }
+
+  #keep(plan: string, reading: PlanReading): boolean {
+    const kept = this.#readings.get(plan);
+    if (kept !== undefined && kept.at > reading.at) {
+      return false;
+    }
+    this.#readings.set(plan, reading);
+    return true;
+  }
+
+  /** A session's turn read its plan's limits. */
+  report(plan: string, reading: PlanReading): void {
+    if (this.#keep(plan, reading)) {
+      this.#send?.(plan, reading);
+    }
+  }
+
+  /** The custodian's readings, from its list of plans. */
+  merge(plans: readonly PlanInfo[]): void {
+    for (const info of plans) {
+      if (info.reading !== undefined) {
+        this.#keep(info.name, info.reading);
+      }
+    }
+  }
+
+  /** The reading that says a plan is used up at `now`; undefined when none does. */
+  out(plan: string, now: number): PlanReading | undefined {
+    const reading = this.#readings.get(plan);
+    return readingOut(reading, now) ? reading : undefined;
+  }
+}
+
+/** Passes a session's reading of its plan's limits to the custodian, for the user's other runners. */
+export async function sendReading(
+  plan: string,
+  reading: PlanReading,
+  ask: CustodianAsk,
+): Promise<void> {
+  const reply = await ask({ id: nextId++, type: "reading", plan, reading });
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+}
+
+/** Why a used-up plan can't be used: until when. */
+export function usedUpText(reading: PlanReading): string {
+  return reading.resetsAt === undefined
+    ? "its usage limit was reached"
+    : `its usage limit was reached until ${new Date(reading.resetsAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 /** What `/plans` shows: the plan the session is on, the one it switches to, and its list. */
@@ -148,6 +239,7 @@ export async function planProblem(
   plan: string,
   ask: CustodianAsk,
   adapter: CustodyAdapter = CLAUDE_CUSTODY,
+  readings?: { plans: PlanReadings; now: number },
 ): Promise<string | undefined> {
   const reply = await ask({ id: nextId++, type: "plans" });
   if (!reply.ok) {
@@ -156,6 +248,7 @@ export async function planProblem(
   if (reply.type !== "plans") {
     return "the custodian answered with something else";
   }
+  readings?.plans.merge(reply.plans);
   const info = reply.plans.find((entry) => entry.name === plan);
   if (info === undefined) {
     return "custody.yaml has no such plan";
@@ -163,7 +256,11 @@ export async function planProblem(
   if (info.provider !== adapter.provider || adapter.tokenEnv[info.kind] === undefined) {
     return `it is a ${info.provider} ${info.kind} plan, not one of ${adapter.provider}'s (${Object.keys(adapter.tokenEnv).join(", ")})`;
   }
-  return info.problem;
+  if (info.problem !== undefined) {
+    return info.problem;
+  }
+  const out = readings?.plans.out(plan, readings.now);
+  return out === undefined ? undefined : usedUpText(out);
 }
 
 /**

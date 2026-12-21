@@ -371,6 +371,12 @@ yet: a real access token through `codex app-server`, and which variables Codex t
    on, and the switchboard keeps the newest reading per custodian and plan in its store
    (`plan_facts`), for [the `/plans` dialogue](#the-plans-dialogue). The polls for plans no turn
    reads are not built.
+   Also built, in the custodian: each turn's reading of its plan's limits goes there (the
+   `reading` request), the newest per plan is kept in memory and listed with the plans, and the
+   runners use them: a used-up plan isn't offered or switched to until its reset, and the runner
+   config's `custody.on-limit: switch` switches a session off a plan that runs out by itself
+   (`offer`, the default, is the owner's press), and before a turn on a plan known to be used
+   up. Left: the polls.
 5. **Adding Claude plans** through Telegram. Built in [the `/plans` dialogue](#the-plans-dialogue)
    (spawn protocol 8, `custody-login-*` queries; the custodian's `login-start`, `login-code`,
    `login-wait`, `login-cancel`): `claude setup-token` under `script` in a throwaway

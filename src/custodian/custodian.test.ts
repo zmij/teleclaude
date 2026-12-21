@@ -87,6 +87,23 @@ function custodian(files: CustodyFiles, logs: string[] = []): Custodian {
 }
 
 describe("Custodian", () => {
+  it("keeps the newest reading of each plan's limits and lists it", async () => {
+    const keeper = custodian(fakeFiles());
+    for (const [id, at, limited] of [
+      [1, 200, true],
+      [2, 100, false],
+    ] as const) {
+      expect(
+        await keeper.handle({ id, type: "reading", plan: "sfp", reading: { limited, at } }),
+      ).toEqual({ id, ok: true, type: "reading" });
+    }
+    const reply = await keeper.handle({ id: 3, type: "plans" });
+    expect(reply.ok && reply.type === "plans" ? reply.plans[0] : undefined).toMatchObject({
+      name: "sfp",
+      reading: { limited: true, at: 200 },
+    });
+  });
+
   it("gives a Claude plan's token, read from its own file, and logs only the plan's name", async () => {
     const logs: string[] = [];
     const reply = await custodian(fakeFiles(), logs).handle({

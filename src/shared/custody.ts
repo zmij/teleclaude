@@ -267,6 +267,8 @@ export type CustodianRequest =
   | { id: number; type: "login-wait"; login: string }
   /** Cancels a login: its process killed, its half-made plan folder removed. */
   | { id: number; type: "login-cancel"; login: string }
+  /** A plan's limits as a session's turn read them: kept, the newest wins, and listed. */
+  | { id: number; type: "reading"; plan: string; reading: PlanReading }
   /** Stop the custodian, once no request is in flight. */
   | { id: number; type: "stop" };
 
@@ -275,6 +277,23 @@ export const LOGIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A provider's one-time code as the owner sends it: one word of printable characters. */
 export const LOGIN_CODE = /^[\x21-\x7e]{1,2000}$/;
+
+/** A plan's limits as a turn read them: used up or not, and when the limit lifts. */
+export interface PlanReading {
+  limited: boolean;
+  /** When a limit lifts, ms since the epoch. */
+  resetsAt?: number;
+  /** When it was read, ms since the epoch. */
+  at: number;
+}
+
+/** Whether a reading says its plan is used up at `now`: limited, and not reset since. */
+export function readingOut(reading: PlanReading | undefined, now: number): boolean {
+  if (reading?.limited !== true) {
+    return false;
+  }
+  return reading.resetsAt === undefined || reading.resetsAt > now;
+}
 
 /** A plan as the custodian lists it: never its secret. */
 export interface PlanInfo {
@@ -286,6 +305,8 @@ export interface PlanInfo {
   problem?: string;
   /** The model tools its account may be spent on; absent: none. */
   allow?: Capability[];
+  /** Its newest reading of limits, from any runner's session on it; none yet. */
+  reading?: PlanReading;
 }
 
 /** A plan's credentials, as the custodian gives them: its provider and kind say what `token` is. */
@@ -319,6 +340,7 @@ export type CustodianReply =
   | { id: number; ok: true; type: "version"; version: string }
   | { id: number; ok: true; type: "deleted"; plan: string }
   | { id: number; ok: true; type: "allowed"; plan: string; allow: Capability[] }
+  | { id: number; ok: true; type: "reading" }
   | { id: number; ok: true; type: "stop" }
   /** A login under way: where the owner signs in, and a Codex device code to enter there. */
   | { id: number; ok: true; type: "login"; login: string; url: string; code?: string }
@@ -351,6 +373,12 @@ export function parseCustodianRequest(value: unknown): CustodianRequest | undefi
       return typeof raw.plan === "string" && PLAN_NAME.test(raw.plan)
         ? { id, type: "credentials", plan: raw.plan }
         : undefined;
+    case "reading": {
+      const reading = planReadingOf(raw.reading);
+      return typeof raw.plan === "string" && PLAN_NAME.test(raw.plan) && reading !== undefined
+        ? { id, type: "reading", plan: raw.plan, reading }
+        : undefined;
+    }
     case "plans":
     case "version":
     case "stop":
@@ -504,9 +532,33 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
             provider: raw.provider as PlanProvider,
           }
         : undefined;
+    case "reading":
+      return { id: raw.id, ok: true, type: "reading" };
     default:
       return undefined;
   }
+}
+
+/** A reading off the socket; undefined when it is not one. */
+export function planReadingOf(value: unknown): PlanReading | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  if (
+    typeof raw.limited !== "boolean" ||
+    typeof raw.at !== "number" ||
+    !Number.isFinite(raw.at) ||
+    (raw.resetsAt !== undefined &&
+      (typeof raw.resetsAt !== "number" || !Number.isFinite(raw.resetsAt)))
+  ) {
+    return undefined;
+  }
+  return {
+    limited: raw.limited,
+    ...(typeof raw.resetsAt === "number" && { resetsAt: raw.resetsAt }),
+    at: raw.at,
+  };
 }
 
 function isPlanInfo(value: unknown): value is PlanInfo {
@@ -520,7 +572,8 @@ function isPlanInfo(value: unknown): value is PlanInfo {
     typeof raw.kind === "string" &&
     (raw.created === undefined || typeof raw.created === "string") &&
     (raw.problem === undefined || typeof raw.problem === "string") &&
-    (raw.allow === undefined || (Array.isArray(raw.allow) && raw.allow.every(isCapability)))
+    (raw.allow === undefined || (Array.isArray(raw.allow) && raw.allow.every(isCapability))) &&
+    (raw.reading === undefined || planReadingOf(raw.reading) !== undefined)
   );
 }
 

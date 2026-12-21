@@ -14,12 +14,15 @@ import {
   custodyPlans,
   keyWarning,
   nextPlan,
+  nextPlans,
   OAUTH_TOKEN_ENV,
+  PlanReadings,
   planButtons,
   planCredentials,
   planProblem,
   plansFor,
   planText,
+  sendReading,
   withBotPlans,
 } from "./custody.js";
 import { codexAdapter } from "./harness/codex.js";
@@ -573,5 +576,79 @@ describe("teleclaude custodian", () => {
     const stop = deps(down);
     expect(await custodian("stop", stop.deps)).toBe(0);
     expect(stop.out).toEqual(["the custodian isn't running"]);
+  });
+});
+
+describe("plan readings", () => {
+  it("passes over used-up plans when picking the next", () => {
+    const out = (plan: string) => plan === "b";
+    expect(nextPlans(["a", "b", "c", "d"], "c", out)).toEqual(["d", "a"]);
+    expect(nextPlans(["a", "b"], "a", out)).toEqual([]);
+  });
+
+  it("keeps the newest reading of a plan, sends the sessions' own, and says until when it is out", () => {
+    const sent: string[] = [];
+    const readings = new PlanReadings((plan, reading) => sent.push(`${plan}@${reading.at}`));
+    readings.report("sfp", { limited: true, resetsAt: 5000, at: 100 });
+    expect(readings.out("sfp", 200)).toEqual({ limited: true, resetsAt: 5000, at: 100 });
+    // The reset passed: not out any more.
+    expect(readings.out("sfp", 6000)).toBeUndefined();
+    // An older one doesn't win, and isn't sent.
+    readings.report("sfp", { limited: false, at: 50 });
+    expect(readings.out("sfp", 200)).toBeDefined();
+    expect(sent).toEqual(["sfp@100"]);
+    // The custodian's newer reading, from another runner, does.
+    readings.merge([
+      {
+        name: "sfp",
+        provider: "claude",
+        kind: "setup-token",
+        reading: { limited: false, at: 300 },
+      },
+    ]);
+    expect(readings.out("sfp", 400)).toBeUndefined();
+    // Limited with no reset named: out until a newer reading says otherwise.
+    readings.report("max2", { limited: true, at: 10 });
+    expect(readings.out("max2", 1e12)).toBeDefined();
+  });
+
+  it("refuses a switch to a plan a reading says is used up, and takes the custodian's readings", async () => {
+    const readings = new PlanReadings();
+    const ask = async (request: CustodianRequest): Promise<CustodianReply> => ({
+      id: request.id,
+      ok: true,
+      type: "plans",
+      warnings: [],
+      plans: [
+        {
+          name: "max2",
+          provider: "claude",
+          kind: "setup-token",
+          reading: { limited: true, resetsAt: Date.UTC(2026, 11, 21, 18, 30), at: 1 },
+        },
+      ],
+    });
+    expect(
+      await planProblem("max2", ask, undefined, { plans: readings, now: Date.UTC(2026, 11, 21) }),
+    ).toBe("its usage limit was reached until 2026-12-21 18:30 UTC");
+    expect(readings.out("max2", Date.UTC(2026, 11, 21))).toBeDefined();
+  });
+
+  it("sends a reading to the custodian", async () => {
+    const asked: CustodianRequest[] = [];
+    await sendReading("sfp", { limited: true, at: 1 }, async (request) => {
+      asked.push(request);
+      return { id: request.id, ok: true, type: "reading" };
+    });
+    expect(asked).toMatchObject([
+      { type: "reading", plan: "sfp", reading: { limited: true, at: 1 } },
+    ]);
+    await expect(
+      sendReading("sfp", { limited: true, at: 1 }, async (request) => ({
+        id: request.id,
+        ok: false,
+        error: "no",
+      })),
+    ).rejects.toThrow("no");
   });
 });
