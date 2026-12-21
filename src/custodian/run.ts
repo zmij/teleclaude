@@ -5,6 +5,7 @@
  */
 import { chmod, lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
+import { HARNESS_ADAPTERS } from "../runner/harness/adapters.js";
 import { replaceFile } from "../shared/config-edit.js";
 import { custodianPaths, custodyPaths } from "../shared/custody.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
@@ -83,6 +84,10 @@ export async function runCustodian(): Promise<number> {
       version,
       log,
       login: processLoginHost,
+      // A plan's limits are read by its harness's custody adapter (Codex's: `codex app-server`).
+      limitReaders: Object.values(HARNESS_ADAPTERS).flatMap((adapter) =>
+        adapter.custody === undefined ? [] : [adapter.custody],
+      ),
     });
     const server = custodianServer();
     let stop: () => void = () => {};

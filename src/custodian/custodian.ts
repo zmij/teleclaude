@@ -13,6 +13,7 @@
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 import { Document, parseDocument } from "yaml";
+import type { CustodyAdapter } from "../runner/harness/events.js";
 import {
   type CustodianReply,
   type CustodianRequest,
@@ -22,6 +23,7 @@ import {
   type CustodyPlan,
   custodyLine,
   type PlanInfo,
+  type PlanLimits,
   type PlanProvider,
   type PlanReading,
   parseCustodianRequest,
@@ -30,9 +32,11 @@ import {
   SERVED_KINDS,
   secretFile,
   servedKind,
+  unknownRequestOf,
 } from "../shared/custody.js";
 import type { Capability } from "../shared/grants.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
+import { LimitReads } from "./limit-reads.js";
 import { type LoginHost, Logins } from "./login.js";
 
 /** What the custodian needs to know of a path, without following a symbolic link. */
@@ -68,6 +72,13 @@ export interface CustodianDeps {
   login?: LoginHost;
   /** Today's date (`YYYY-MM-DD`), for a new plan's `created:`. */
   today?: () => string;
+  /**
+   * The harnesses' custody adapters, for reading plans' limits (`read-limits`): a plan's is read
+   * by the one of its provider that reads limits; none reads them: no plan's are read.
+   */
+  limitReaders?: readonly Pick<CustodyAdapter, "provider" | "readLimits">[];
+  /** Now, ms since the epoch: when a reading was made. */
+  now?: () => number;
 }
 
 /** A token is one word: no spaces or line breaks inside. */
@@ -145,6 +156,18 @@ export class Custodian {
         case "reading":
           this.#keepReading(request.plan, request.reading);
           return { id: request.id, ok: true, type: "reading" };
+        case "read-limits": {
+          const limits = await this.#limitReads.read(request.plan, () =>
+            this.#readLimits(request.plan),
+          );
+          return {
+            id: request.id,
+            ok: true,
+            type: "limits",
+            plan: request.plan,
+            ...(limits !== undefined && { limits }),
+          };
+        }
         case "stop":
           return { id: request.id, ok: true, type: "stop" };
       }
@@ -210,6 +233,49 @@ export class Custodian {
     if (kept === undefined || reading.at >= kept.at) {
       this.#readings.set(plan, reading);
     }
+  }
+
+  /** The reads of plans' limits, debounced per plan. */
+  readonly #limitReads = new LimitReads<PlanLimits | undefined>();
+
+  /**
+   * Reads a plan's limits now, by its provider's custody adapter, and keeps them as its newest
+   * reading; none for a plan it can't read (no such plan, a kind not served or with a problem, a
+   * provider whose adapter reads none) or a read that failed. Errors are about plans and files.
+   */
+  async #readLimits(name: string): Promise<PlanLimits | undefined> {
+    const plan = (await this.#custody()).plans.get(name);
+    if (plan === undefined) {
+      throw new CustodyError(`there is no plan ${name} in ${this.#deps.paths.file}`);
+    }
+    const reader = this.#deps.limitReaders?.find(
+      (each) => each.provider === plan.provider && each.readLimits !== undefined,
+    );
+    if (reader?.readLimits === undefined || servedKind(plan) === undefined) {
+      return undefined;
+    }
+    if ((await this.#problem(plan)) !== undefined) {
+      return undefined;
+    }
+    const reading = await reader.readLimits(
+      { name, kind: plan.kind, folder: planDir(this.#deps.paths, name) },
+      this.#deps.log,
+    );
+    if (reading === undefined) {
+      return undefined;
+    }
+    const limits: PlanLimits = {
+      windows: reading.windows,
+      limited: reading.limited,
+      ...(reading.resetsAt !== undefined && { resetsAt: reading.resetsAt }),
+      at: (this.#deps.now ?? Date.now)(),
+    };
+    this.#keepReading(name, {
+      limited: limits.limited,
+      ...(limits.resetsAt !== undefined && { resetsAt: limits.resetsAt }),
+      at: limits.at,
+    });
+    return limits;
   }
 
   async #plans(id: number): Promise<CustodianReply> {
@@ -442,11 +508,14 @@ export class Custodian {
 /**
  * Serves a custodian on a listening server: one reply per request line, in order. A `stop`
  * is answered, then `onStop` runs once no other request (of any connection) is in flight;
- * requests after it are refused. A connection that sends what is not a request is closed.
+ * requests after it are refused. A request of a type it doesn't know (a newer client's) is
+ * answered with an error; a connection that sends anything else that is not a request is closed.
  *
  * A login's start and wait last as long as the provider's flow: they don't hold a stop back
  * (it cancels the logins under way instead), and a login whose start or wait loses its
- * connection before the answer is cancelled, since nobody waits for it any more.
+ * connection before the answer is cancelled, since nobody waits for it any more. A read of a
+ * plan's limits lasts as long as the provider's read: it holds neither a stop nor the
+ * connection's next request.
  */
 export function serveCustodian(
   server: Server,
@@ -478,6 +547,22 @@ export function serveCustodian(
       }
       for (const value of values) {
         const request = parseCustodianRequest(value);
+        const unknown = request === undefined ? unknownRequestOf(value) : undefined;
+        if (unknown !== undefined) {
+          // A newer client's request: it learns this custodian doesn't serve it.
+          queue = queue.then(() => {
+            if (!socket.destroyed) {
+              socket.write(
+                custodyLine({
+                  id: unknown.id,
+                  ok: false,
+                  error: `this custodian doesn't know the request ${unknown.type}`,
+                }),
+              );
+            }
+          });
+          continue;
+        }
         if (request === undefined) {
           options.log("a client sent what is not a request; closing its connection");
           socket.destroy();
@@ -516,6 +601,16 @@ export function serveCustodian(
             void custodian.handle(request).then((reply) => {
               answered = true;
               socket.off("close", gone);
+              if (!socket.destroyed) {
+                socket.write(custodyLine(reply));
+              }
+            });
+            return;
+          }
+          if (request.type === "read-limits") {
+            // As long as the provider's read takes: neither the connection's next request nor a
+            // stop waits for it.
+            void custodian.handle(request).then((reply) => {
               if (!socket.destroyed) {
                 socket.write(custodyLine(reply));
               }
