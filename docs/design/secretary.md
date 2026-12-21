@@ -89,6 +89,18 @@ text, and when it was written and replaced), `business_messages.routed` (the mes
 role, so its edits may follow it) and `business_connections.refused_at` (when its user was last
 refused).
 
+Schema 75 adds a voice or video note's file to `business_messages` (`file_id`, `file_unique_id`,
+`file_size`, `mime`, `duration`), and its stored transcript or the error of a failed attempt
+(`transcript`, `transcript_status`, `transcribed_at`), as `media` keeps them for the bot's own
+chats. Nothing is transcribed when a note arrives: an extension asks for it
+(`history.transcribeSecretary`, [extensions](extensions.md)), and the bot's transcriber runs once,
+with its own checks and limits, and the outcome is stored. An edit with another file drops the
+transcript. Notes recorded before schema 75 keep no file and can't be transcribed.
+
+`secretary.exclude` (by chat, sender type and message kind, `src/shared/exclude.ts`) keeps
+messages out of the record altogether: an excluded message is dropped before it is stored, so it
+is neither routed nor observed. It applies from when it is set and deletes nothing.
+
 Retention is `secretary.retention`, else the bot's. Deleted messages are marked, and their text
 stays until retention removes the row, with its earlier versions.
 

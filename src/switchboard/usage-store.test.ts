@@ -6,7 +6,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Meter } from "../shared/protocol.js";
 import { formatUsage, shortCount, usageLine } from "../shared/usage.js";
 import { MessageStore } from "./store.js";
-import { labelUsers, mainModel, rangeStart, userNamer, utcDay } from "./usage-store.js";
+import {
+  labelRunners,
+  labelUsers,
+  mainModel,
+  rangeStart,
+  userNamer,
+  utcDay,
+} from "./usage-store.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 11, 10, 12);
@@ -119,7 +126,7 @@ describe("usage roll-up", () => {
     store.usage.add(agent(opus(1, 2)), main, true, NOW);
     expect(store.usage.report("today", "model", NOW).total.messages).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 71 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
     check.close();
   });
 
@@ -190,7 +197,90 @@ describe("usage roll-up", () => {
     ]);
     expect(store.usage.report("today", "model", NOW).total.messages).toBe(3);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 71 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
+    check.close();
+  });
+
+  it("records the runner and the plan, and groups and names by them", () => {
+    store.usage.add(agent(opus(1, 100)), main, true, NOW, undefined, {
+      runner: "runner-id",
+      plan: "max1",
+    });
+    store.usage.add(agent(opus(1, 50)), main, true, NOW, undefined, {
+      runner: "runner-id",
+      plan: "max2",
+    });
+    store.usage.add(agent(opus(1, 5)), other, true, NOW);
+    const byRunner = store.usage.report("today", "runner", NOW);
+    expect(byRunner.rows.map((row) => [row.key, row.output, row.messages])).toEqual([
+      ["runner-id", 150, 2],
+      ["", 5, 1],
+    ]);
+    const named = labelRunners(byRunner, (id) => (id === "runner-id" ? "main" : undefined));
+    expect(formatUsage(named).split("\n").slice(1, 3)).toEqual([
+      "• main (runner-id): 150 out · 2 in (0% cached) · 2 messages",
+      "• no runner (not run by one, or before runners were recorded): 5 out · 1 in (0% cached) · 1 message",
+    ]);
+    expect(
+      store.usage.report("today", "plan", NOW).rows.map((row) => [row.key, row.output]),
+    ).toEqual([
+      ["max1", 100],
+      ["max2", 50],
+      ["", 5],
+    ]);
+  });
+
+  it("upgrades a schema 71 roll-up, its rows with no runner and no plan", () => {
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec(`
+      DROP TABLE usage_daily;
+      CREATE TABLE usage_daily (
+        day TEXT NOT NULL, session_id TEXT NOT NULL, session_label TEXT NOT NULL,
+        model TEXT NOT NULL, route TEXT NOT NULL,
+        trigger_kind TEXT NOT NULL DEFAULT 'unknown', trigger_id TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL DEFAULT 0, chat_id INTEGER NOT NULL DEFAULT 0,
+        thread_id INTEGER NOT NULL DEFAULT 0,
+        input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
+        cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,
+        messages INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, session_id, model, route, trigger_kind, trigger_id, user_id, chat_id,
+                     thread_id)
+      );
+      INSERT INTO usage_daily VALUES ('2026-12-10', 'session-main', 'teleclaude',
+        'claude-opus-5-5', 'agent', 'owner', '', 1, 1, 0, 1, 40, 0, 0, 2);
+      PRAGMA user_version = 71;
+    `);
+    db.close();
+    store = MessageStore.open(file);
+    store.usage.add(
+      agent(opus(1, 2)),
+      main,
+      true,
+      NOW,
+      { kind: "owner", user: 1, chatId: 1 },
+      {
+        runner: "runner-id",
+        plan: "max1",
+      },
+    );
+    expect(
+      store.usage.report("today", "runner", NOW).rows.map((row) => [row.key, row.output]),
+    ).toEqual([
+      ["", 40],
+      ["runner-id", 2],
+    ]);
+    expect(
+      store.usage.report("today", "plan", NOW).rows.map((row) => [row.key, row.output]),
+    ).toEqual([
+      ["", 40],
+      ["max1", 2],
+    ]);
+    expect(store.usage.report("today", "trigger", NOW).rows).toEqual([
+      expect.objectContaining({ key: "owner", output: 42, messages: 3 }),
+    ]);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
     check.close();
   });
 });

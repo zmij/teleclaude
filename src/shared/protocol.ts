@@ -31,6 +31,7 @@ import {
   parseTopicWatch,
   type TriageHandoff,
 } from "./config.js";
+import { PLAN_NAME } from "./custody.js";
 import {
   CALL_ID,
   CHANNEL_NAME,
@@ -55,6 +56,17 @@ import { type AttachIdentity, cleanSessionName, isUuid, MAX_IDENTITY_NAME } from
 import { IMAGE_USAGE_BYS, type ImageUsageReport } from "./image-usage.js";
 import type { InlineDiscoverEvent } from "./inline.js";
 import type { JobsReport } from "./jobs.js";
+import {
+  MODEL_CALL_ID,
+  type ModelCallError,
+  type ModelCallEvent,
+  type ModelCallPicture,
+  type ModelFacts,
+  parseModelCallError,
+  parseModelCallPictures,
+  parseModelCallUsage,
+  parseModelFacts,
+} from "./model-calls.js";
 import type { ImageResultEvent } from "./model-results.js";
 import {
   type OneShotLinkOutcome,
@@ -615,23 +627,13 @@ export type SessionEvent =
    */
   | { type: "draft-stopped"; draftId: number }
   /**
-   * A model job of the session (an `images_generate` call, docs/design/model-tools.md#hangs), to
-   * its runner only: `running` from the tool's return (again when the runner links while it
-   * runs, `runningMs` its age then), `ended` once its result is out. The runner ages it as a tool
-   * call with its own stall thresholds; `cancellable`: its notice offers Cancel
-   * (`model-job-cancel`). `waiting`: it waits on the owner (a grant prompt), and its age stands
-   * still at `runningMs` until a `running` without it (sent again when the wait ends).
+   * A model call for the runner's harness host to make (docs/design/model-tools.md#the-wire), to
+   * a runner's link only: it fetches the inputs, makes one picture, uploads it and answers
+   * `model-call-result` on the same link.
    */
-  | {
-      type: "model-job";
-      job: string;
-      state: "running";
-      line: string;
-      runningMs: number;
-      cancellable: boolean;
-      waiting?: boolean;
-    }
-  | { type: "model-job"; job: string; state: "ended" }
+  | ModelCallEvent
+  /** The switchboard ended a call it gave this runner: abort it, answer nothing. */
+  | { type: "model-call-cancel"; call: string }
   /**
    * Messages addressed to the bot that arrived too late to act on (Telegram
    * keeps updates while the bot is offline): stored, not delivered one by
@@ -1130,6 +1132,14 @@ function parseLimitWindows(value: unknown): LimitWindow[] {
   });
 }
 
+/** A custody plan's name off the wire. */
+function planName(value: unknown): string {
+  if (typeof value !== "string" || !PLAN_NAME.test(value)) {
+    throw new ProtocolError("plan must be a plan's name");
+  }
+  return value;
+}
+
 function parseResetsAt(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
     throw new ProtocolError("resetsAt must be a time in ms since epoch");
@@ -1211,6 +1221,11 @@ type RequestKind =
       /** The models it offers for spawns, by provider (discovered, filtered). */
       models?: ProviderModels[];
       /**
+       * The model tools its harness hosts can serve, on which plans
+       * (docs/design/model-tools.md#capabilities-as-facts); absent: none, or not checked yet.
+       */
+      modelFacts?: ModelFacts;
+      /**
        * The spawns it discarded since it started (their ids): the switchboard
        * drops its records of whom they were for.
        */
@@ -1218,6 +1233,11 @@ type RequestKind =
     }
   /** A runner's models for spawns changed: only from a runner's link. */
   | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
+  /**
+   * A runner's model tools changed (it checked them when it started, or spawned a session):
+   * the whole of them, only from a runner's link.
+   */
+  | { id: number; type: "model-capabilities"; sessionId: string; facts: ModelFacts }
   /**
    * A runner's busy folders changed (a spawn started or ended, a session
    * exited): only from a runner's link.
@@ -1247,11 +1267,19 @@ type RequestKind =
    */
   | { id: number; type: "runner-redact"; sessionId: string; messageId: number }
   /**
-   * The owner pressed Cancel under the runner's notice of a stalled model job of its session
-   * (`model-job`, docs/design/model-tools.md#hangs): the switchboard ends the job (`cancelled`:
-   * whether it still ran). Only the session's runner, only its session's jobs.
+   * How a model call ended (docs/design/model-tools.md#the-wire): its pictures (uploads on this
+   * connection) or its error. Only from the link the call was given to.
    */
-  | { id: number; type: "model-job-cancel"; sessionId: string; job: string }
+  | {
+      id: number;
+      type: "model-call-result";
+      sessionId: string;
+      call: string;
+      images?: ModelCallPicture[];
+      revisedPrompt?: string;
+      usage?: Record<string, number>;
+      error?: ModelCallError;
+    }
   /**
    * The runner session's own commands and skills as `h_` commands
    * (src/runner/session-commands.ts), for the owner's chat's command menu
@@ -1273,7 +1301,17 @@ type RequestKind =
       windows: LimitWindow[];
       limited: boolean;
       resetsAt?: number;
+      /**
+       * The custody plan the reading came from (the plan its harness was launched on), so the
+       * switchboard keeps it as that plan's fact (docs/design/credential-custody.md#usage-and-limits).
+       */
+      plan?: string;
     }
+  /**
+   * The bot's own plan list (`custody.plans` in its config): the plans its runners' sessions run
+   * on. Any client may ask: it holds plan names only.
+   */
+  | { id: number; type: "bot-plans"; sessionId: string }
   /**
    * A message to another of the bot's sessions (#225, step 11), named by its
    * identity or, when only one session goes by it, its name. A session that
@@ -2627,6 +2665,11 @@ export interface Meter {
   models: MeterModel[];
   /** Side work the plugin metered on its own (usage-trigger.ts), to attribute it right. */
   work?: MeterWork;
+  /**
+   * The custody plan the session's harness ran on (docs/design/credential-custody.md): the
+   * name its runner launched it with (`TELECLAUDE_PLAN`). None: the harness's own login.
+   */
+  plan?: string;
 }
 
 /** At most this many models in one meter. */
@@ -2638,8 +2681,19 @@ export const MAX_METER_TOKENS = 1e12;
 export type UsageRange = "today" | "7d" | "30d";
 export const USAGE_RANGES: readonly UsageRange[] = ["today", "7d", "30d"];
 
-/** How a usage report groups its rows (`trigger`: by trigger kind; `user`: by the person behind it). */
-export type UsageBy = "model" | "session" | "route" | "day" | "trigger" | "user";
+/**
+ * How a usage report groups its rows (`trigger`: by trigger kind; `user`: by the person behind
+ * it; `runner` and `plan`: by the runner and the custody plan the tokens were spent under).
+ */
+export type UsageBy =
+  | "model"
+  | "session"
+  | "route"
+  | "day"
+  | "trigger"
+  | "user"
+  | "runner"
+  | "plan";
 export const USAGE_BYS: readonly UsageBy[] = [
   "model",
   "session",
@@ -2647,6 +2701,8 @@ export const USAGE_BYS: readonly UsageBy[] = [
   "day",
   "trigger",
   "user",
+  "runner",
+  "plan",
 ];
 
 export interface UsageTotals {
@@ -2660,11 +2716,12 @@ export interface UsageTotals {
 
 export interface UsageRow extends UsageTotals {
   /**
-   * The model, session label, route, day (YYYY-MM-DD), trigger kind or user
-   * (a Telegram id; empty: no person behind it) the row is for.
+   * The model, session label, route, day (YYYY-MM-DD), trigger kind, user
+   * (a Telegram id; empty: no person behind it), runner (its id; empty: none
+   * recorded) or plan (its name; empty: none recorded) the row is for.
    */
   key: string;
-  /** How the row is shown, when not its key (a person's name). */
+  /** How the row is shown, when not its key (a person's or a runner's name). */
   label?: string;
 }
 
@@ -3290,6 +3347,8 @@ export type Response =
       claim?: ClaimResult;
       runtimeSettings?: SettingsReport;
       jobs?: JobsReport;
+      /** `bot-plans`: the bot's plan list; `plans` absent when its config has none. */
+      botPlans?: { plans?: string[] };
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
@@ -3313,8 +3372,6 @@ export type Response =
       runner?: RunnerResult;
       /** `runner-check`: whether the runner session has attached to the bot. */
       attached?: boolean;
-      /** `model-job-cancel`: whether the job still ran, and was ended. */
-      cancelled?: boolean;
       /** An auth-challenge's nonce. */
       challenge?: { nonce: string };
       /** Who an auth-prove showed the connection to be. */
@@ -3414,12 +3471,6 @@ const MAX_CHUNK_BASE64 = 700_000;
 /** Upload and transfer ids: random hex. */
 const TRANSFER_ID = /^[0-9a-f]{16,64}$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
-
-/** A runner's news of its session's model jobs (`model-job`). */
-export type ModelJobEvent = Extract<SessionEvent, { type: "model-job" }>;
-
-/** A model job's key: `<extension>:<the extension's job id>`. */
-export const MODEL_JOB_KEY = /^[a-z0-9-]{1,64}:[\w.-]{1,64}$/;
 
 /** What a runner request set up. */
 export interface RunnerResult {
@@ -3735,14 +3786,18 @@ export function parseMeter(value: unknown): Meter {
   if (!Array.isArray(models) || models.length === 0 || models.length > MAX_METER_MODELS) {
     throw new ProtocolError(`meter.models must list 1 to ${MAX_METER_MODELS} models`);
   }
-  const { work } = value as { work?: unknown };
+  const { work, plan } = value as { work?: unknown; plan?: unknown };
   if (work !== undefined && !(METER_WORKS as readonly unknown[]).includes(work)) {
     throw new ProtocolError(`meter.work must be one of ${METER_WORKS.join(", ")}`);
+  }
+  if (plan !== undefined && (typeof plan !== "string" || !PLAN_NAME.test(plan))) {
+    throw new ProtocolError("meter.plan must be a plan's name");
   }
   return {
     route: route as MeterRoute,
     models: models.map((entry, index) => parseMeterModel(entry, index)),
     ...(work !== undefined && { work: work as MeterWork }),
+    ...(plan !== undefined && { plan: plan as string }),
   };
 }
 
@@ -3865,6 +3920,11 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       let parts: RunnerExtensionInfo[] | undefined;
       let report: BusyReport | undefined;
       let offered: ProviderModels[] | undefined;
+      const modelFacts =
+        record.modelFacts === undefined ? undefined : parseModelFacts(record.modelFacts);
+      if (record.modelFacts !== undefined && modelFacts === undefined) {
+        throw new ProtocolError("modelFacts must be a runner's model facts");
+      }
       try {
         parts = extensions === undefined ? undefined : parseRunnerExtensions(extensions);
         report = busy === undefined ? undefined : parseBusyReport(busy);
@@ -3883,8 +3943,16 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(parts !== undefined && { extensions: parts }),
         ...(report !== undefined && { busy: report }),
         ...(offered !== undefined && { models: offered }),
+        ...(modelFacts !== undefined && { modelFacts }),
         ...(ended !== undefined && ended.length > 0 && { endedSpawns: ended }),
       };
+    }
+    case "model-capabilities": {
+      const facts = parseModelFacts(record.facts);
+      if (facts === undefined) {
+        throw new ProtocolError("facts must be a runner's model facts");
+      }
+      return { id, type, sessionId, facts };
     }
     case "spawn-models": {
       try {
@@ -3936,12 +4004,38 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       return { id, type, sessionId, commands: list };
     }
-    case "model-job-cancel": {
-      const { job } = record;
-      if (typeof job !== "string" || !MODEL_JOB_KEY.test(job)) {
-        throw new ProtocolError("job must be a model job's key, as its model-job event named it");
+    case "model-call-result": {
+      const { call, revisedPrompt } = record;
+      if (typeof call !== "string" || !MODEL_CALL_ID.test(call)) {
+        throw new ProtocolError("call must be a model call's id, as its model-call event named it");
       }
-      return { id, type, sessionId, job };
+      const images =
+        record.images === undefined ? undefined : parseModelCallPictures(record.images);
+      if (record.images !== undefined && images === undefined) {
+        throw new ProtocolError("images must be uploads with their image types");
+      }
+      const error = record.error === undefined ? undefined : parseModelCallError(record.error);
+      if (record.error !== undefined && error === undefined) {
+        throw new ProtocolError("error must be a kind and a message");
+      }
+      if ((images === undefined || images.length === 0) === (error === undefined)) {
+        throw new ProtocolError("a result carries pictures or an error");
+      }
+      if (revisedPrompt !== undefined && typeof revisedPrompt !== "string") {
+        throw new ProtocolError("revisedPrompt must be a string");
+      }
+      const usage = parseModelCallUsage(record.usage);
+      return {
+        id,
+        type,
+        sessionId,
+        call,
+        ...(images !== undefined && images.length > 0 && { images }),
+        ...(typeof revisedPrompt === "string" &&
+          revisedPrompt !== "" && { revisedPrompt: revisedPrompt.slice(0, 4000) }),
+        ...(usage !== undefined && { usage }),
+        ...(error !== undefined && { error }),
+      };
     }
     case "runner-check": {
       const { notify } = record;
@@ -3969,8 +4063,11 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         windows: parseLimitWindows(record.windows),
         limited,
         ...(resetsAt !== undefined && { resetsAt: parseResetsAt(resetsAt) }),
+        ...(record.plan !== undefined && { plan: planName(record.plan) }),
       };
     }
+    case "bot-plans":
+      return { id, type, sessionId };
     case "session-send": {
       const { text, hold } = record;
       const replyTo = record.replyTo;

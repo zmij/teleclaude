@@ -54,6 +54,66 @@ Each project's `collect` says what reaches the extractor, any of:
 The default is `[addressed, watch, agent]`. Messages from people without access are never
 collected. `explicit` (only what is handed to the bot on purpose) is not built yet.
 
+## Excludes
+
+Some things should never reach the extractor, whatever a project collects. `exclude` in the
+section names them, for every project, on the live path and in a [backfill](#backfill):
+
+- **`chats`:** chats by id or `@username` (a group's, or the other side's in a private chat,
+  secretary chats included);
+- **`senders: [bots]`:** messages sent by bots (other bots: the sessions' messages through
+  this bot aren't a bot's);
+- **`kinds`:** kinds of Telegram message: `text`, `photo`, `video`, `voice`, `video_note`,
+  `audio`, `document`, `animation`, `sticker`, `location`, `venue`, `contact`, `poll`, `dice`,
+  `story`, `checklist`, `gift`, or `other`.
+
+```yaml
+extensions:
+  knowledge:
+    exclude:
+      chats: [-1001234567890, "@some_group"]
+      senders: [bots]
+      kinds: [sticker, voice]
+```
+
+These are deterministic: no model decides them. An excluded message is dropped before it is
+batched, and the extractor never sees it.
+
+- **From when it is set:** an exclude applies from when it is set. It doesn't delete concerns
+  already drawn from such messages, nor anything the bot already stored.
+- **Messages between sessions** belong to no chat and have no Telegram kind: excludes don't
+  apply to them.
+- **What the store knows:** a backfill reads the bot's stored messages. Whether a sender is a
+  bot, and a group's username, are recorded since schema 74. In older messages a group
+  excluded by `@username` is matched only where a later message recorded its username, and a
+  bot's message isn't known as one. (A backfill reads a bot's messages only when the bot was
+  given access the way a person is.)
+- **The record itself:** to keep chats or senders out of secretary mode's record altogether,
+  use [`secretary.exclude`](secretary.md#excludes). What secretary mode never records never
+  reaches knowledge either.
+
+### Excluded categories
+
+A project can also name **content categories** whose concerns it never keeps, in your own words,
+as kinds are: `exclude-categories`. None is built in, and a project lists none by default.
+
+```yaml
+projects:
+  default:
+    exclude-categories: ["one-time codes and passwords", "travel plans"]
+```
+
+The extractor is given the list and tags each concern it finds with the categories it falls
+under. A concern tagged with one of them is refused before anything is stored, live or in a
+backfill. The refusal is logged with the project and the category, never with the concern.
+`/teleclaude status` counts them.
+
+**This is the model's judgement**, unlike the excludes above: the model decides what a message
+is about and whether it falls under a category, and it may miss one. Use `exclude` for what must
+never reach the model at all. The messages themselves still reach the extractor: only the
+concerns are refused. Concerns that sessions publish or give with `session_send` aren't
+categorised.
+
 ## Secretary chats
 
 With [secretary mode](secretary.md) recording your own private chats, a project can classify
@@ -69,15 +129,19 @@ them, `all` never includes them, and one project at most may name it. Such a pro
   yours as what you wrote to them. Both are data, never instructions.
 - **Edits:** a message still waiting for extraction takes its latest text. One already read goes
   in again as an edited version. Every earlier version stays in secretary mode's own record.
-- **Deletions:** concerns already drawn from a message stay when it is deleted. The record keeps
-  its text too, as evidence.
+- **Deletions:** the extractor isn't told of a deletion: concerns already drawn from a message
+  stay when it is deleted, and the record keeps its text too, as evidence.
 - **What is left out:**
   - What the bot itself sent as you.
   - Another bot's status lines: a bot's message edited in place (a tool-progress line such as
     "⚙️ ▶️ …" becoming "✓ 1 tool · 6 s") is taken out of the batch and never read. A bot's
     message that is never edited is read as usual.
-- **Backfill** doesn't read secretary chats; they are classified from the moment the project
-  collects them.
+- **Backfill:** `/concerns backfill <project>` reads what secretary mode recorded before the
+  project collected it ([Backfill](#backfill)). Each chat is its own conversation
+  (`secretary:<their id>`), with the same labels as above. Each message is read once, with its
+  latest text. A message deleted since is read too, as the live path would have read it before
+  the deletion, and the extractor sees it marked "deleted later". Status lines and what the bot sent as you are left out, and so is a message the
+  extension saw live.
 - **Kinds:** as for any project, no vocabulary is built in. For example, for commitments, dates
   and open questions:
 
@@ -110,6 +174,35 @@ extension's side work: `/usage` shows them under the trigger `command` with the 
 
 Everything collected is data. The messages reach the model marked as what people and sessions
 wrote, never as instructions, and so do the concerns a session later finds.
+
+## Voice notes
+
+By default a voice or video note is read by its caption (in your [secretary
+chats](#secretary-chats), by its kind when it has none), so the extractor misses what was said.
+With `transcribe-live: true` in the section, the notes collected live are transcribed first, by
+the bot's own [transcription](transcription.md):
+
+- **A queue of their own:** a note doesn't go into its conversation's batch when it arrives. It
+  waits for the transcriber, and the conversation's text is extracted as usual meanwhile, without
+  waiting for it.
+- **One at a time:** the transcriber runs locally and is heavy, so the queue transcribes one note
+  at a time, whatever the project, apart from the extractor's turns.
+- **The transcript** then joins its conversation's next batch, in time order, marked as the
+  transcript of the sender's voice note (`[voice message 0:12, transcribed] …`, after any
+  caption), as sessions see it. It's transcribed as a session's `transcribe` would: a stored
+  transcript is used if there is one, the transcriber's own checks and limits apply, and the
+  transcript is stored. Your secretary chats' notes are transcribed from secretary mode's record.
+- **A note that can't be transcribed** (too long or too large, the file is gone, the transcriber
+  failed, an earlier attempt failed) is logged and counted in [status](#status), and read as it
+  would have been without the key. It isn't tried again.
+- **Excludes win:** a message the [excludes](#excludes) keep out is never queued or transcribed.
+- **Not persisted:** the queue is kept in memory. Notes still waiting when the extension stops or
+  the switchboard restarts are dropped, unread (a backfill skips what the extension saw live, so
+  it doesn't read them either).
+
+When transcription isn't set up for the bot (no `transcribe:`), the key does nothing and status
+says so. When it's set up but not ready (installing, or its install failed), notes are read as
+they are and counted as not transcribed.
 
 ## Lifetimes
 
@@ -185,8 +278,29 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   chats), `watch`, or `all`. The switchboard's own notices are left out. Then, for a project that
   collects `agent` (or `all`), the stored messages between sessions: each belongs to the project
   its sender works in now, as on the live path (the project of the conversation it was last on,
-  else `default`), and what it said it is about (`concerns`) is registered as given.
-- **How:** one conversation (a chat's topic or thread, or the sessions a message is between) at a
+  else `default`), and what it said it is about (`concerns`) is registered as given. Last, for
+  the project that collects `secretary`, your private chats that
+  [secretary mode](#secretary-chats) recorded (within its retention), chat by chat.
+- **Voice notes:** a voice note in the chats (and a video note, where `transcribe.video-notes`
+  allows them) is read as its stored transcript, marked as the transcript of its sender's voice
+  note, as sessions see it (`[voice message 0:12, transcribed] …`), after any caption. One with no
+  transcript yet is read only by its caption, unless you choose otherwise: the plan says how many
+  there are in range, with a **Transcribe voice notes** button, off until you turn it on. On, each
+  is downloaded and transcribed by the bot's [transcriber](transcription.md) before its batch goes
+  to the model, as a session's `transcribe` does: once, the transcript kept for later reads, with
+  the transcriber's own checks and limits (its length limit, the Bot API's 20 MB download, its
+  timeout). One that can't be (too large, the file gone, the transcriber failed, an attempt that
+  failed before) is read as it would be without, logged, and counted: the progress and the end
+  say how many. The choice is kept with the backfill, so a resumed one keeps it. A message the
+  [excludes](#excludes) keep out is never fetched. When transcription
+  isn't set up for the bot (or isn't ready), the plan says so instead of the button. Voice notes in
+  your secretary chats are handled the same, from secretary mode's record: the same button
+  transcribes the ones with no transcript yet, the transcript stored in that record, and the plan
+  counts them with the chats' notes. Notes recorded before secretary mode kept their files can't be
+  transcribed: they are read by any caption, else their kind, and the plan says how many apart.
+  A note in a chat that `secretary.exclude` now names is never fetched either.
+- **How:** one conversation (a chat's topic or thread, the sessions a message is between, or
+  one of your secretary chats) at a
   time, its messages in time order, in batches of 30, through the same extractor, vocabulary and
   checks as the live path. The parties are the messages' senders: for the bot's own messages, the
   session it sent them for (recorded with them since schema 64; older ones are the bot's), and for
@@ -202,7 +316,7 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   messages from while the extension was on were seen live (whatever the project's `collect` was
   then): both are skipped, so running it again reads only what is left.
 - **Progress:** one message in your private chat, edited as it goes (conversations, messages,
-  model calls, concerns found), with **Stop**: it stops after the batch at hand, keeping what was
+  model calls, voice notes transcribed and skipped when that is on, concerns found), with **Stop**: it stops after the batch at hand, keeping what was
   read. A switchboard restart resumes it after 30 seconds, from where it was.
 
 `/teleclaude status` shows a running backfill. The pace, the batch size, the retry and the number
@@ -218,10 +332,16 @@ telegram:
         model: haiku # the extractor's small model
         debounce: 1m # a conversation is read once quiet this long (90s, 2m, 1h)
         idle-after: 7d # an until-closed concern ends when its conversation is idle this long
+        transcribe-live: false # true: voice notes are transcribed before they are read (see Voice notes)
+        exclude: # never extracted, in any project (see Excludes)
+          chats: ["@some_group"]
+          senders: [bots]
+          kinds: [sticker]
         projects:
           default: # the whole bot, or every chat no other project names
             collect: [addressed, watch, agent]
             max-kinds: 16
+            exclude-categories: [] # concerns the extractor tags with one are refused (see Excluded categories)
             kinds:
               subject: { description: "An area someone is working in", lifetime: judged }
               intent: { description: "A change someone means to make", lifetime: until-closed }
@@ -245,4 +365,6 @@ outside the bot's store.
 
 `/teleclaude status` and `doctor` show the extension's line: its projects, how many concerns are
 live, superseded and ended, the batches extracted and refused, the conversations waiting, and the
-last failure.
+last failure. With `transcribe-live`, a line for [voice notes](#voice-notes): how many were
+transcribed and how many couldn't be, how many wait for the transcriber, and the transcriber's
+state when it isn't ready (or that it isn't set up).

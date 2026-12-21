@@ -8,6 +8,8 @@ import type {
   SendOptions,
   StoredMessage,
   StoredMessagesQuery,
+  StoredSecretaryMessage,
+  StoredSecretaryMessagesQuery,
   StoredSessionMessagesQuery,
   StoredSessionMessageView,
 } from "../../src/extension-sdk/index.js";
@@ -18,6 +20,7 @@ import {
   BACKFILL_RESUME_MS,
   BACKFILL_RETRY_MS,
   mergeSpans,
+  type NoteTranscription,
 } from "./backfill.js";
 import { type KnowledgeConfig, parseKnowledgeSection } from "./config.js";
 import { Registry } from "./core/registry.js";
@@ -78,6 +81,8 @@ function fakeHistory(stored: StoredMessage[]) {
           (query.until === undefined || m.at <= query.until) &&
           (query.chats === undefined || query.chats.includes(m.chatId)) &&
           (query.excludeChats === undefined || !query.excludeChats.includes(m.chatId)) &&
+          // A note without a caption only when asked for (`notes`).
+          (query.notes === true || m.text.trim() !== "") &&
           (query.after === undefined ||
             after(key(m), [
               query.after.chatId,
@@ -112,6 +117,55 @@ function fakeSessionHistory(stored: StoredSessionMessageView[]) {
       )
       .sort((a, b) => (after(key(a), key(b)) ? 1 : -1))
       .slice(0, query.limit);
+  };
+}
+
+/** Secretary mode's record as `sdk.history.secretaryMessages` reads it. */
+function fakeSecretary(stored: StoredSecretaryMessage[]) {
+  return {
+    read: (query: StoredSecretaryMessagesQuery): StoredSecretaryMessage[] => {
+      const key = (m: StoredSecretaryMessage): [number, number, number] => [
+        m.chatId,
+        m.at,
+        m.cursor.seq,
+      ];
+      const after = (a: [number, number, number], b: [number, number, number]): boolean =>
+        a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2];
+      return stored
+        .filter(
+          (m) =>
+            (query.since === undefined || m.at >= query.since) &&
+            (query.until === undefined || m.at <= query.until) &&
+            (query.after === undefined ||
+              after(key(m), [query.after.chatId, query.after.at, query.after.seq])),
+        )
+        .sort((a, b) => (after(key(a), key(b)) ? 1 : -1))
+        .slice(0, query.limit);
+    },
+  };
+}
+
+let secretarySeq = 0;
+/** A recorded message of the owner's chat with `chatId`: theirs, or the owner's (`outgoing`). */
+function secretaryMessage(
+  chatId: number,
+  at: number,
+  text: string,
+  extra: Partial<StoredSecretaryMessage> = {},
+): StoredSecretaryMessage {
+  secretarySeq += 1;
+  const outgoing = extra.outgoing ?? false;
+  return {
+    cursor: { chatId, at, seq: secretarySeq },
+    chatId,
+    chatName: "Ann",
+    messageId: secretarySeq,
+    at,
+    outgoing,
+    from: outgoing ? { id: OWNER, name: "Owner" } : { id: chatId, name: "Ann" },
+    kind: "text",
+    text,
+    ...extra,
   };
 }
 
@@ -191,6 +245,8 @@ function harness(
   shared?: { storage: ExtensionStorage; registry: Registry },
   section: unknown = SECTION,
   sessionMessages?: StoredSessionMessageView[],
+  secretaryMessages?: StoredSecretaryMessage[],
+  transcription?: NoteTranscription,
 ): Harness {
   const registry = shared?.registry ?? new Registry(new DatabaseSync(":memory:"));
   const config: KnowledgeConfig = parseKnowledgeSection(section, { where: "x" });
@@ -234,6 +290,8 @@ function harness(
     ...(sessionMessages !== undefined && {
       sessionHistory: fakeSessionHistory(sessionMessages),
     }),
+    ...(secretaryMessages !== undefined && { secretary: fakeSecretary(secretaryMessages) }),
+    ...(transcription !== undefined && { transcription }),
     button: (text, data) => ({ text, data }),
     writeKind: async () => {},
     now: () => h.clock.now,
@@ -644,5 +702,534 @@ describe("/concerns backfill", () => {
     expect(h.knowledge.waiting).toBe(0);
     h.knowledge.observe({ type: "sent", chatId: OWNER, messageIds: [2], at: NOW, text: "other" });
     expect(h.knowledge.waiting).toBe(1);
+  });
+
+  describe("secretary chats", () => {
+    const PERSONAL = {
+      projects: {
+        default: { collect: ["addressed"], kinds: SECTION.projects.default.kinds },
+        personal: {
+          collect: ["secretary"],
+          kinds: { commitment: { description: "Something promised", lifetime: "judged" } },
+        },
+      },
+    };
+    const ANN = 501;
+    const HELPER = 502;
+    const helperBot = {
+      chatName: "Helper",
+      chatBot: true,
+      from: { id: HELPER, name: "Helper", bot: true },
+    };
+
+    it("reads each recorded chat as a conversation of its own, as the live path does", async () => {
+      const record = [
+        secretaryMessage(ANN, NOW - 6 * DAY, "can you send the report by Friday?"),
+        secretaryMessage(ANN, NOW - 6 * DAY + 1000, "yes, Friday it is", { outgoing: true }),
+        secretaryMessage(ANN, NOW - 6 * DAY + 2000, "thanks (fixed)", {
+          edited: true,
+          deleted: true,
+        }),
+        secretaryMessage(HELPER, NOW - 5 * DAY, "hi", {
+          outgoing: true,
+          chatName: "Helper",
+          chatBot: true,
+        }),
+        secretaryMessage(HELPER, NOW - 5 * DAY + 1000, "Your order shipped", helperBot),
+        // A status line: a bot's message edited in place, never read.
+        secretaryMessage(HELPER, NOW - 5 * DAY + 2000, "✓ 1 tool · 6 s", {
+          ...helperBot,
+          edited: true,
+        }),
+      ];
+      const h = harness(
+        [stored(CHAT, 5, NOW - 5 * DAY, "a chat message")],
+        undefined,
+        PERSONAL,
+        undefined,
+        record,
+      );
+      expect(await h.command("personal")).toBeUndefined();
+      const plan = h.sent.at(-1)?.text ?? "";
+      expect(plan).toMatch(/Backfill project personal/);
+      expect(plan).toMatch(/5 message\(s\) in 2 conversation\(s\), about 2 call\(s\)/);
+      expect(plan).toMatch(/Your private chats that secretary mode recorded are read too/);
+      h.answers.push({
+        data: { add: [{ kind: "commitment", text: "Report due Friday", from: ["m1", "m2"] }] },
+      });
+      await h.press(startData(h));
+      // The other side's words as theirs, the owner's as what they wrote; the latest text.
+      expect(batchOf(h, 0)).toEqual([
+        {
+          ref: "m1",
+          from: "Ann, writing to the owner in their private chat",
+          text: "can you send the report by Friday?",
+        },
+        {
+          ref: "m2",
+          from: "the owner (Owner), writing to Ann in their private chat",
+          text: "yes, Friday it is",
+        },
+        {
+          ref: "m3",
+          // Deleted since: still read, marked so.
+          from: "Ann, writing to the owner in their private chat (deleted later)",
+          text: "thanks (fixed)",
+        },
+      ]);
+      expect(h.registry.live("personal", {})[0]).toMatchObject({
+        conversation: `secretary:${ANN}`,
+        firstSeen: NOW - 6 * DAY,
+        parties: [
+          { kind: "person", id: String(ANN), name: "Ann" },
+          { kind: "person", id: String(OWNER), name: "Owner" },
+        ],
+      });
+      await h.fire();
+      expect(batchOf(h, 1)).toEqual([
+        {
+          ref: "m1",
+          from: "the owner (Owner), writing to the bot Helper in their private chat",
+          text: "hi",
+        },
+        {
+          ref: "m2",
+          from: "Helper (a bot), writing to the owner in their private chat",
+          text: "Your order shipped",
+        },
+      ]);
+      await h.fire();
+      expect(h.asks).toHaveLength(2);
+      expect(h.edits.at(-1)?.text).toMatch(/done: 2 of 2 conversation\(s\), 5 message\(s\)/);
+      // Read once: nothing left.
+      expect(await h.command("personal")).toMatch(/Nothing to backfill/);
+    });
+
+    it("skips what the extension saw live, and reads none for a project without secretary", async () => {
+      const record = [secretaryMessage(ANN, NOW - 2 * DAY, "see you at 5")];
+      const h = harness([], undefined, PERSONAL, undefined, record);
+      h.knowledge.observe({
+        type: "business-message",
+        chatId: ANN,
+        messageId: 9,
+        at: NOW - 3 * DAY,
+        outgoing: false,
+        from: { id: ANN, name: "Ann" },
+        text: "live",
+      });
+      h.knowledge.stop();
+      const later = harness(
+        [],
+        { storage: h.storage, registry: h.registry },
+        PERSONAL,
+        undefined,
+        record,
+      );
+      expect(await later.command("personal")).toMatch(/Nothing to backfill/);
+      const without = harness([], undefined, SECTION, undefined, record);
+      expect(await without.command("default")).toMatch(/Nothing to backfill/);
+    });
+  });
+
+  describe("excludes", () => {
+    const EXCLUDING = {
+      ...SECTION,
+      exclude: { chats: ["@quiet_chat", -3003], senders: ["bots"], kinds: ["sticker"] },
+      projects: {
+        ...SECTION.projects,
+        personal: {
+          collect: ["secretary"],
+          kinds: { commitment: { description: "Something promised", lifetime: "judged" } },
+        },
+      },
+    };
+    const live = (over: Record<string, unknown>) => ({
+      type: "message" as const,
+      chatId: CHAT,
+      messageId: 1,
+      at: NOW,
+      chatType: "supergroup",
+      from: { id: 7, name: "Ann" },
+      text: "hello",
+      via: "addressed" as const,
+      kind: "text",
+      ...over,
+    });
+
+    it("keeps excluded messages from the live path", () => {
+      const h = harness([], undefined, EXCLUDING);
+      h.knowledge.observe(live({ chatUsername: "Quiet_Chat" }));
+      h.knowledge.observe(live({ chatId: -3003 }));
+      h.knowledge.observe(live({ from: { id: 8, name: "Helper", bot: true } }));
+      h.knowledge.observe(live({ kind: "sticker" }));
+      h.knowledge.observe({
+        type: "business-message",
+        chatId: 501,
+        messageId: 1,
+        at: NOW,
+        outgoing: false,
+        from: { id: 501, name: "Helper", bot: true },
+        text: "beep",
+      });
+      expect(h.knowledge.waiting).toBe(0);
+      // The bot's own messages in a chat excluded by its username, known from the chat's messages.
+      h.knowledge.observe(live({ chatId: -4004, chatUsername: "quiet_chat" }));
+      h.knowledge.observe({ type: "sent", chatId: -4004, messageIds: [2], at: NOW, text: "hi" });
+      expect(h.knowledge.waiting).toBe(0);
+      h.knowledge.observe(live({}));
+      expect(h.knowledge.waiting).toBe(1);
+    });
+
+    it("keeps excluded messages from the backfill, the secretary chats' too", async () => {
+      const h = harness(
+        [
+          stored(CHAT, 5, NOW - 5 * DAY, "kept"),
+          stored(CHAT, 5, NOW - 5 * DAY + 1, "a bot's", { from: { id: 8, bot: true } }),
+          stored(CHAT, 5, NOW - 5 * DAY + 2, "(sticker)", { kind: "sticker" }),
+          stored(-4004, undefined, NOW - 5 * DAY, "quiet", { chatUsername: "quiet_chat" }),
+          stored(-3003, undefined, NOW - 5 * DAY, "quiet too"),
+          stored(CHAT, 5, NOW - 5 * DAY + 3, "a session's", {
+            via: "own",
+            from: { id: 0, name: "the bot", bot: true },
+          }),
+        ],
+        undefined,
+        EXCLUDING,
+        undefined,
+        [
+          secretaryMessage(501, NOW - 4 * DAY, "promised"),
+          secretaryMessage(502, NOW - 4 * DAY, "beep", {
+            chatBot: true,
+            from: { id: 502, bot: true },
+          }),
+          secretaryMessage(503, NOW - 4 * DAY, "(sticker)", { kind: "sticker" }),
+        ],
+      );
+      await h.command("default");
+      expect(h.sent.at(-1)?.text).toMatch(/2 message\(s\) in 1 conversation\(s\)/);
+      await h.press(startData(h));
+      expect(batchOf(h, 0).map((m) => m.text)).toEqual(["kept", "a session's"]);
+      await h.fire();
+      await h.command("personal");
+      expect(h.sent.at(-1)?.text).toMatch(/1 message\(s\) in 1 conversation\(s\)/);
+    });
+  });
+
+  describe("voice notes", () => {
+    /** A voice note without a caption (or with one), as the store has it. */
+    const voice = (
+      chatId: number,
+      threadId: number | undefined,
+      at: number,
+      extra: Partial<StoredMessage> = {},
+    ): StoredMessage =>
+      stored(chatId, threadId, at, "", {
+        kind: "voice",
+        note: { kind: "voice", duration: 12 },
+        ...extra,
+      });
+
+    /** The bot's transcriber as `sdk.history` has it: stores what it transcribes, as the store does. */
+    function fakeTranscription(
+      messages: StoredMessage[],
+      state = "ready",
+      failing: readonly number[] = [],
+      record: StoredSecretaryMessage[] = [],
+    ) {
+      const calls: number[] = [];
+      const secretaryCalls: number[] = [];
+      const transcription: NoteTranscription = {
+        transcribeSecretary: async (chatId, messageId) => {
+          secretaryCalls.push(messageId);
+          if (failing.includes(messageId)) {
+            throw new Error("the note is 900 s long; notes over 600 s are not transcribed");
+          }
+          const text = `secretary words ${messageId}`;
+          const message = record.find((m) => m.chatId === chatId && m.messageId === messageId);
+          if (message?.note !== undefined) {
+            message.note = { ...message.note, transcript: text };
+          }
+          return text;
+        },
+        state: async () => state,
+        transcribe: async (chatId, messageId) => {
+          calls.push(messageId);
+          if (failing.includes(messageId)) {
+            throw new Error("the note is 25 MB; Telegram lets bots download at most 20 MB");
+          }
+          const text = `words of note ${messageId}`;
+          const message = messages.find((m) => m.chatId === chatId && m.messageId === messageId);
+          if (message?.note !== undefined) {
+            message.note = { ...message.note, transcript: text };
+          }
+          return text;
+        },
+      };
+      return { calls, secretaryCalls, transcription };
+    }
+
+    /** The toggle's button in the last plan sent, if any. */
+    const toggleOf = (h: Harness) => {
+      const button = h.sent.at(-1)?.options?.buttons?.[1]?.[0];
+      return button !== undefined && "data" in button ? button : undefined;
+    };
+
+    it("shows how many have no transcript, with a toggle that is off", async () => {
+      const messages = [
+        stored(CHAT, 5, NOW - 5 * DAY, "hello"),
+        voice(CHAT, 5, NOW - 5 * DAY + 1),
+        voice(CHAT, 5, NOW - 5 * DAY + 2),
+        // Transcribed before: read as its transcript, nothing to fetch.
+        voice(CHAT, 5, NOW - 5 * DAY + 3, {
+          note: { kind: "voice", duration: 3, transcript: "already said" },
+        }),
+      ];
+      const fake = fakeTranscription(messages);
+      const h = harness(messages, undefined, SECTION, undefined, undefined, fake.transcription);
+      await h.command("");
+      const plan = h.sent.at(-1)?.text ?? "";
+      expect(plan).toMatch(/2 message\(s\) in 1 conversation\(s\)/);
+      expect(plan).toMatch(
+        /2 voice note\(s\) in the chats have no transcript yet: transcribing them is off/,
+      );
+      expect(toggleOf(h)?.text).toBe("Transcribe voice notes: off");
+
+      // Off: nothing is fetched; the stored transcript is read, marked as one.
+      await h.press(startData(h));
+      await h.fire();
+      expect(fake.calls).toEqual([]);
+      expect(batchOf(h, 0).map((m) => m.text)).toEqual([
+        "hello",
+        "[voice message 0:03, transcribed] already said",
+      ]);
+      expect(batchOf(h, 0)[1]?.from).toMatch(/Ann, in a voice note: the transcript of their words/);
+    });
+
+    it("says so instead of the toggle when transcription isn't set up", async () => {
+      const messages = [stored(CHAT, 5, NOW - 5 * DAY, "hello"), voice(CHAT, 5, NOW - 5 * DAY + 1)];
+      const fake = fakeTranscription(messages, "not-configured");
+      const h = harness(messages, undefined, SECTION, undefined, undefined, fake.transcription);
+      await h.command("");
+      expect(h.sent.at(-1)?.text).toMatch(
+        /1 voice note\(s\) in the chats have no transcript yet, and are read only by any caption: transcription isn't set up for this bot/,
+      );
+      expect(toggleOf(h)).toBeUndefined();
+      expect(await h.press("bt:whatever")).toEqual({ toast: "Expired." });
+    });
+
+    it("transcribes them before extraction when turned on, and counts what can't be", async () => {
+      const messages = [
+        stored(CHAT, 5, NOW - 5 * DAY, "hello"),
+        voice(CHAT, 5, NOW - 5 * DAY + 1),
+        voice(CHAT, 5, NOW - 5 * DAY + 2),
+        voice(CHAT, 5, NOW - 5 * DAY + 3, { text: "with a caption" }),
+      ];
+      const [, first, tooLarge, captioned] = messages as [
+        StoredMessage,
+        StoredMessage,
+        StoredMessage,
+        StoredMessage,
+      ];
+      const fake = fakeTranscription(messages, "ready", [tooLarge.messageId, captioned.messageId]);
+      const h = harness(messages, undefined, SECTION, undefined, undefined, fake.transcription);
+      await h.command("");
+      expect(h.sent.at(-1)?.text).toMatch(/3 voice note\(s\) in the chats have no transcript yet/);
+      const toggle = toggleOf(h);
+      expect(await h.press(toggle?.data ?? "")).toEqual({
+        toast: "Voice notes will be transcribed.",
+      });
+      expect(h.edits.at(-1)?.text).toMatch(/transcribing them is on/);
+      expect(h.edits.at(-1)?.options?.buttons?.[1]?.[0]?.text).toBe("Transcribe voice notes: on");
+      expect(fake.calls).toEqual([]);
+
+      await h.press(startData(h));
+      expect(h.owner[0]?.text).toMatch(/0 of 3 voice note\(s\) transcribed/);
+      await h.fire();
+      expect(fake.calls).toEqual([first.messageId, tooLarge.messageId, captioned.messageId]);
+      // The transcript reaches the extractor, marked; the failed ones as they were.
+      expect(batchOf(h, 0).map((m) => m.text)).toEqual([
+        "hello",
+        `[voice message 0:12, transcribed] words of note ${first.messageId}`,
+        "with a caption",
+      ]);
+      expect(h.edits.at(-1)?.text).toMatch(
+        /done: .*3 message\(s\) read in 1 model call\(s\), 1 of 3 voice note\(s\) transcribed, 2 could not be \(read as they were\)/,
+      );
+    });
+
+    it("keeps the choice when it resumes after a restart", async () => {
+      const messages = [
+        ...conversation(CHAT, 5, 40, 10),
+        voice(CHAT, 6, NOW - 9 * DAY),
+        stored(CHAT, 6, NOW - 9 * DAY + 1, "after the note"),
+      ];
+      const fake = fakeTranscription(messages);
+      const h = harness(messages, undefined, SECTION, undefined, undefined, fake.transcription);
+      await h.command("");
+      await h.press(toggleOf(h)?.data ?? "");
+      await h.press(startData(h));
+      expect(h.asks).toHaveLength(1);
+      h.knowledge.stop();
+      const again = fakeTranscription(messages);
+      const next = harness(
+        messages,
+        { storage: h.storage, registry: h.registry },
+        SECTION,
+        undefined,
+        undefined,
+        again.transcription,
+      );
+      next.knowledge.backfill.resume();
+      await settle();
+      expect(next.edits.at(-1)?.text).toMatch(
+        /resumed after a restart.*voice note\(s\) transcribed/,
+      );
+      await next.fire();
+      await next.fire();
+      await next.fire();
+      expect(again.calls).toHaveLength(1);
+      expect(batchOf(next, 1).map((m) => m.text)).toEqual([
+        expect.stringMatching(/^\[voice message 0:12, transcribed\] words of note/),
+        "after the note",
+      ]);
+      expect(next.edits.at(-1)?.text).toMatch(/1 of 1 voice note\(s\) transcribed/);
+    });
+
+    it("never fetches an excluded message's note", async () => {
+      const section = { ...SECTION, exclude: { chats: [-3003] } };
+      const messages = [
+        stored(CHAT, 5, NOW - 5 * DAY, "hello"),
+        voice(CHAT, 5, NOW - 5 * DAY + 1),
+        voice(-3003, undefined, NOW - 5 * DAY),
+      ];
+      const fake = fakeTranscription(messages);
+      const h = harness(messages, undefined, section, undefined, undefined, fake.transcription);
+      await h.command("");
+      expect(h.sent.at(-1)?.text).toMatch(/1 voice note\(s\) in the chats have no transcript yet/);
+      await h.press(toggleOf(h)?.data ?? "");
+      await h.press(startData(h));
+      await h.fire();
+      expect(fake.calls).toEqual([messages[1]?.messageId]);
+    });
+
+    describe("in the secretary chats", () => {
+      const ANN = 501;
+      const OTHER = 502;
+      const secretaryOnly = (extra: object = {}) => ({
+        projects: {
+          default: {
+            collect: ["secretary"],
+            kinds: { commitment: { description: "Something promised", lifetime: "judged" } },
+          },
+        },
+        ...extra,
+      });
+      /** A recorded voice note: its file kept unless `noFile`. */
+      const secretaryVoice = (
+        chatId: number,
+        at: number,
+        note: Partial<NonNullable<StoredSecretaryMessage["note"]>> = {},
+      ): StoredSecretaryMessage =>
+        secretaryMessage(chatId, at, "(voice)", {
+          kind: "voice",
+          note: { kind: "voice", duration: 12, ...note },
+        });
+
+      it("counts the notes recorded before files were kept apart, and leaves them all alone when off", async () => {
+        const record = [
+          secretaryMessage(ANN, NOW - 4 * DAY, "can we meet?"),
+          secretaryVoice(ANN, NOW - 4 * DAY + 1),
+          secretaryVoice(ANN, NOW - 4 * DAY + 2, { duration: 3, transcript: "already said" }),
+          secretaryVoice(ANN, NOW - 4 * DAY + 3, { noFile: true }),
+        ];
+        const fake = fakeTranscription([], "ready", [], record);
+        const h = harness([], undefined, secretaryOnly(), undefined, record, fake.transcription);
+        await h.command("");
+        const plan = h.sent.at(-1)?.text ?? "";
+        expect(plan).toMatch(/4 message\(s\) in 1 conversation\(s\)/);
+        expect(plan).toMatch(
+          /1 voice note\(s\) in your secretary chats have no transcript yet: transcribing them is off/,
+        );
+        expect(plan).toMatch(
+          /1 voice note\(s\) in your secretary chats were recorded before secretary mode kept their files/,
+        );
+        expect(toggleOf(h)?.text).toBe("Transcribe voice notes: off");
+
+        await h.press(startData(h));
+        await h.fire();
+        expect(fake.secretaryCalls).toEqual([]);
+        // The stored transcript is read, marked as one; the rest by their kind.
+        expect(batchOf(h, 0).map((m) => m.text)).toEqual([
+          "can we meet?",
+          "(voice)",
+          "[voice message 0:03, transcribed] already said",
+          "(voice)",
+        ]);
+        expect(batchOf(h, 0)[2]?.from).toBe(
+          "Ann, writing to the owner in their private chat, in a voice note: the transcript of their words",
+        );
+      });
+
+      it("transcribes the ones with a file when on, never an excluded or file-less one", async () => {
+        const record = [
+          secretaryVoice(ANN, NOW - 4 * DAY),
+          secretaryVoice(ANN, NOW - 4 * DAY + 1, { duration: 900 }),
+          secretaryVoice(ANN, NOW - 4 * DAY + 2, { noFile: true }),
+          secretaryVoice(OTHER, NOW - 4 * DAY),
+        ];
+        const [first, tooLong] = record as [StoredSecretaryMessage, StoredSecretaryMessage];
+        const fake = fakeTranscription([], "ready", [tooLong.messageId], record);
+        const h = harness(
+          [],
+          undefined,
+          secretaryOnly({ exclude: { chats: [OTHER] } }),
+          undefined,
+          record,
+          fake.transcription,
+        );
+        await h.command("");
+        expect(h.sent.at(-1)?.text).toMatch(
+          /2 voice note\(s\) in your secretary chats have no transcript yet/,
+        );
+        await h.press(toggleOf(h)?.data ?? "");
+        await h.press(startData(h));
+        await h.fire();
+        expect(fake.secretaryCalls).toEqual([first.messageId, tooLong.messageId]);
+        expect(fake.calls).toEqual([]);
+        expect(batchOf(h, 0).map((m) => m.text)).toEqual([
+          `[voice message 0:12, transcribed] secretary words ${first.messageId}`,
+          "(voice)",
+          "(voice)",
+        ]);
+        expect(h.edits.at(-1)?.text).toMatch(
+          /1 of 2 voice note\(s\) transcribed, 1 could not be \(read as they were\)/,
+        );
+      });
+
+      it("names the chats' and the secretary chats' notes in one line", async () => {
+        const record = [secretaryVoice(ANN, NOW - 4 * DAY)];
+        const messages = [
+          stored(CHAT, 5, NOW - 5 * DAY, "hello"),
+          stored(CHAT, 5, NOW - 5 * DAY + 1, "", {
+            kind: "voice",
+            note: { kind: "voice", duration: 12 },
+          }),
+        ];
+        const fake = fakeTranscription(messages, "ready", [], record);
+        const both = {
+          projects: {
+            default: {
+              collect: ["addressed", "watch", "secretary"],
+              kinds: SECTION.projects.default.kinds,
+            },
+          },
+        };
+        const h = harness(messages, undefined, both, undefined, record, fake.transcription);
+        await h.command("");
+        expect(h.sent.at(-1)?.text).toMatch(
+          /1 voice note\(s\) in the chats and 1 in your secretary chats have no transcript yet: transcribing them is off/,
+        );
+      });
+    });
   });
 });

@@ -145,6 +145,8 @@ export interface Reply {
   claim?: ClaimResult;
   runtimeSettings?: SettingsReport;
   jobs?: JobsReport;
+  /** `bot-plans`: the bot's plan list; `plans` absent when its config has none. */
+  botPlans?: { plans?: string[] };
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
@@ -164,7 +166,6 @@ export interface Reply {
   sandboxHealth?: SandboxHealth[];
   runner?: RunnerResult;
   attached?: boolean;
-  cancelled?: boolean;
   challenge?: { nonce: string };
   principal?: SharedPrincipal;
   transfer?: { id: string; size: number };
@@ -337,6 +338,7 @@ export class SwitchboardConnection {
           runtimeSettings: message.runtimeSettings,
         }),
         ...(message.jobs !== undefined && { jobs: message.jobs }),
+        ...(message.botPlans !== undefined && { botPlans: message.botPlans }),
         ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),
@@ -353,7 +355,6 @@ export class SwitchboardConnection {
         ...(message.sandboxHealth !== undefined && { sandboxHealth: message.sandboxHealth }),
         ...(message.runner !== undefined && { runner: message.runner }),
         ...(message.attached !== undefined && { attached: message.attached }),
-        ...(message.cancelled !== undefined && { cancelled: message.cancelled }),
         ...(message.challenge !== undefined && { challenge: message.challenge }),
         ...(message.principal !== undefined && { principal: message.principal }),
         ...(message.transfer !== undefined && { transfer: message.transfer }),

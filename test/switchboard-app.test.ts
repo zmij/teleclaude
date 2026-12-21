@@ -780,6 +780,48 @@ describe("switchboard with Telegram, store and sessions", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  describe("stopping with sessions attached", () => {
+    it("is done with the store, and sends no notice, once stop returns", async () => {
+      await switchboard.stop();
+      const lines: string[] = [];
+      switchboard = await startSwitchboard({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: (line) => lines.push(line),
+      });
+      await attachedSession("a");
+      await attachedSession("b");
+      // Let the attach notices and the Status topic settle.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const sentBefore = telegram.sent.length;
+      const callsBefore = telegram.apiCalls.length;
+      const linesBefore = lines.length;
+      await switchboard.stop();
+      // The switchboard's main closes the store as soon as stop returns.
+      store.close();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      store = MessageStore.open(path.join(dir, "bot.sqlite"));
+      expect(
+        lines.slice(linesBefore).filter((line) => /failed|not open|finalized/.test(line)),
+      ).toEqual([]);
+      expect(telegram.sent.slice(sentBefore)).toEqual([]);
+      expect(telegram.apiCalls.slice(callsBefore)).toEqual([]);
+      switchboard = await startSwitchboard({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    });
+  });
+
   describe("a group's migration to a supergroup (#438)", () => {
     const OLD = -4242;
     const NEW = -1004242;
@@ -1115,7 +1157,10 @@ describe("switchboard with Telegram, store and sessions", () => {
       timedOut: false,
     });
 
-    async function restartWith(transcribe: Partial<TranscribeConfig> = {}) {
+    async function restartWith(
+      transcribe: Partial<TranscribeConfig> = {},
+      more: Partial<Parameters<typeof startSwitchboard>[0]> = {},
+    ) {
       await switchboard.stop();
       switchboard = await startSwitchboard({
         bot: {
@@ -1145,6 +1190,7 @@ describe("switchboard with Telegram, store and sessions", () => {
         },
         onIdle: () => {},
         log: () => {},
+        ...more,
       });
       await switchboard.transcription.start();
     }
@@ -1315,6 +1361,179 @@ describe("switchboard with Telegram, store and sessions", () => {
       expect(text.transcript).toMatchObject({ kind: "video_note", stored: false });
       expect(runs[0]?.input).toMatch(/\.mp4$/);
       expect(telegram.actions).toContainEqual({ chatId: OWNER, action: "record_video_note" });
+    });
+
+    it("transcribes a stored note for an extension, quietly, never a stranger's", async () => {
+      let sdk: ExtensionSdk | undefined;
+      await restartWith(
+        {},
+        {
+          bot: {
+            ...bot,
+            transcribe: {
+              kind: "command",
+              command: ["fake-whisper", "{input}"],
+              videoNotes: false,
+              maxDurationMs: 10 * 60 * 1000,
+              timeoutMs: 60_000,
+            } as TranscribeConfig,
+            extensions: [{ name: "hearer", value: {}, where: "test" }],
+          },
+          extensionDataDir: path.join(dir, "ext-hearer"),
+          loadExtension: async (name) =>
+            name === "hearer"
+              ? {
+                  name: "hearer",
+                  activate: (given) => {
+                    sdk = given;
+                  },
+                }
+              : undefined,
+        },
+      );
+      const note = voice(OWNER, 12);
+      const stranger = voice(STRANGER, 7);
+      await telegram.receive(note);
+      await telegram.receive(stranger);
+      const history = sdk?.history as ExtensionSdk["history"];
+      // The owner's own (not the bot's notices).
+      const owners = (notes?: boolean) =>
+        history
+          .messages({ chats: [OWNER], ...(notes !== undefined && { notes }), limit: 10 })
+          .filter((message) => message.via !== "own");
+      expect(await history.transcription()).toBe("ready");
+      // A note without a caption is read back only when asked for.
+      expect(owners()).toEqual([]);
+      expect(owners(true)).toEqual([
+        expect.objectContaining({ text: "", kind: "voice", note: { kind: "voice", duration: 12 } }),
+      ]);
+      expect(await history.transcribe(OWNER, note.message_id)).toBe("hello from the voice note");
+      expect(telegram.actions).not.toContainEqual({ chatId: OWNER, action: "record_voice" });
+      expect(owners(true)[0]?.note).toEqual({
+        kind: "voice",
+        duration: 12,
+        transcript: "hello from the voice note",
+      });
+      await expect(history.transcribe(STRANGER, stranger.message_id)).rejects.toThrow(
+        /not a stored message from someone with access/,
+      );
+      expect(runs).toHaveLength(1);
+    });
+
+    it("transcribes a secretary chat's recorded note for an extension, once, never an excluded one", async () => {
+      let sdk: ExtensionSdk | undefined;
+      const FRIEND = 77;
+      const HIDDEN = 78;
+      await restartWith(
+        {},
+        {
+          bot: {
+            ...bot,
+            transcribe: {
+              kind: "command",
+              command: ["fake-whisper", "{input}"],
+              videoNotes: false,
+              maxDurationMs: 10 * 60 * 1000,
+              timeoutMs: 60_000,
+            } as TranscribeConfig,
+            secretary: {
+              role: "secretary",
+              chats: [],
+              deletions: "record",
+              refusal: "No.",
+              exclude: { chatIds: [HIDDEN], usernames: [], senders: [], kinds: [] },
+            },
+            extensions: [{ name: "hearer", value: {}, where: "test" }],
+          },
+          extensionDataDir: path.join(dir, "ext-hearer"),
+          loadExtension: async (name) =>
+            name === "hearer"
+              ? {
+                  name: "hearer",
+                  activate: (given) => {
+                    sdk = given;
+                  },
+                }
+              : undefined,
+        },
+      );
+      await telegram.businessUpdate({
+        kind: "connection",
+        connection: {
+          id: "conn",
+          user: { id: OWNER, name: "Owner" },
+          date: 1_700_000_000_000,
+          enabled: true,
+          rights: ["can_reply"],
+        },
+      });
+      const note = (chatId: number, messageId: number, duration: number) => ({
+        connectionId: "conn",
+        chat: { id: chatId, type: "private" },
+        messageId,
+        date: 1_700_000_100_000,
+        from: { id: chatId, bot: false },
+        kind: "voice",
+        note: {
+          kind: "voice" as const,
+          fileId: `biz-${messageId}`,
+          fileUniqueId: `u-biz-${messageId}`,
+          duration,
+        },
+      });
+      await telegram.businessUpdate({
+        kind: "message",
+        edited: false,
+        message: note(FRIEND, 1, 12),
+      });
+      await telegram.businessUpdate({
+        kind: "message",
+        edited: false,
+        message: note(FRIEND, 2, 900),
+      });
+      // Recorded before `secretary.exclude` named the chat (as if written then).
+      store.business.record(
+        {
+          connectionId: "conn",
+          chatId: HIDDEN,
+          messageId: 3,
+          outgoing: false,
+          byBot: false,
+          from: { id: HIDDEN },
+          kind: "voice",
+          date: 1_700_000_100_000,
+          note: { kind: "voice", fileId: "biz-3", fileUniqueId: "u-biz-3", duration: 5 },
+        },
+        Date.now(),
+      );
+      const history = sdk?.history as ExtensionSdk["history"];
+      expect(history.secretaryMessages({ limit: 10 }).map((m) => [m.chatId, m.note])).toEqual([
+        [FRIEND, { kind: "voice", duration: 12 }],
+        [FRIEND, { kind: "voice", duration: 900 }],
+        [HIDDEN, { kind: "voice", duration: 5 }],
+      ]);
+      expect(await history.transcribeSecretary(FRIEND, 1)).toBe("hello from the voice note");
+      // Stored: asked again, the transcriber doesn't run.
+      expect(await history.transcribeSecretary(FRIEND, 1)).toBe("hello from the voice note");
+      expect(runs).toHaveLength(1);
+      expect(telegram.downloads.at(-1)?.fileId).toBe("biz-1");
+      expect(history.secretaryMessages({ limit: 1 })[0]?.note).toEqual({
+        kind: "voice",
+        duration: 12,
+        transcript: "hello from the voice note",
+      });
+      // The transcriber's own limits; the bot's own chats' notes are another path.
+      await expect(history.transcribeSecretary(FRIEND, 2)).rejects.toThrow(
+        /over 600 s are not transcribed/,
+      );
+      await expect(history.transcribeSecretary(HIDDEN, 3)).rejects.toThrow(
+        /excluded from secretary mode's record/,
+      );
+      await expect(history.transcribeSecretary(FRIEND, 9)).rejects.toThrow(
+        /not a recorded voice or video note with its file/,
+      );
+      expect(runs).toHaveLength(1);
+      expect(telegram.actions).toEqual([]);
     });
 
     it("says when transcription is not set up", async () => {
@@ -6619,6 +6838,70 @@ lines.on("line", async (line) => {
       expect(messages(later)).toEqual([]);
     });
 
+    describe("stopping", () => {
+      let lines: string[];
+
+      /** Restarts with topic watches, keeping its log lines. */
+      async function startLogged(): Promise<void> {
+        lines = [];
+        switchboard = await startSwitchboard({
+          bot: { ...bot, watch: { topics: [watched] } },
+          telegram,
+          store,
+          socketPath,
+          idleTimeoutMs: 60_000,
+          onIdle: () => {},
+          log: (line) => lines.push(line),
+        });
+      }
+
+      /**
+       * Attaches a session and stops the switchboard before the hand-over
+       * the attach set off has run, then closes the store, as the
+       * switchboard's main does, and lets the hand-over's timer fire.
+       */
+      async function attachThenStop(): Promise<SessionEvent[]> {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          const events = await attachedSession("a");
+          await switchboard.stop();
+          store.close();
+          vi.runOnlyPendingTimers();
+          await Promise.resolve();
+          return events;
+        } finally {
+          vi.useRealTimers();
+          await settle();
+          store = MessageStore.open(path.join(dir, "bot.sqlite"));
+        }
+      }
+
+      const handOverFailures = () => lines.filter((line) => /handing queued/.test(line));
+
+      it("hands nothing over once it stops, with nothing queued", async () => {
+        await switchboard.stop();
+        await startLogged();
+        await attachThenStop();
+        expect(handOverFailures()).toEqual([]);
+        await startLogged();
+      });
+
+      it("keeps queued topic messages when it stops, and hands them over after", async () => {
+        await switchboard.stop();
+        await startLogged();
+        await telegram.receive(inTopic(FRIEND, "while you were away"));
+        await settle();
+        const before = await attachThenStop();
+        expect(handOverFailures()).toEqual([]);
+        expect(messages(before)).toEqual([]);
+        await startLogged();
+        const events = await attachedSession("b");
+        await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+        expect(messages(events)[0]).toMatchObject({ text: "while you were away" });
+        expect(handOverFailures()).toEqual([]);
+      });
+    });
+
     it("delivers an addressed message once, noting the topic, and lets a tag win", async () => {
       await restartWithTopics([watched], [{ tag: "bug", route: "delegate", from: "all" }]);
       const events = await attachedSession("a");
@@ -7607,6 +7890,71 @@ lines.on("line", async (line) => {
       }
     });
 
+    it("takes a form's typed answer in the topic its prompt went to", async () => {
+      await restartWith();
+      const bridge = await SwitchboardConnection.connect(socketPath);
+      connections.push(bridge);
+      await bridge.request({ type: "register", sessionId: "a", label: "a" });
+      await bridge.request({ type: "attach", sessionId: "a", identity: { name: "a" } });
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      await link.request({ type: "runner", sessionId: "a", name: "a" });
+      type Keyboard = { inline_keyboard?: { text: string; callback_data?: string }[][] };
+      // The form's newest message (sent, or sent again after a prompt), as last edited.
+      const lastForm = (): { message_id: number; reply_markup?: Keyboard } | undefined => {
+        const edits = telegram.apiCalls
+          .filter((call) => call.method === "editMessageText")
+          .map((call) => call.params as { message_id: number; reply_markup?: Keyboard });
+        const ids = [...telegram.keyboards.keys(), ...edits.map((edit) => edit.message_id)];
+        if (ids.length === 0) {
+          return undefined;
+        }
+        const id = Math.max(...ids);
+        const edit = edits.filter((entry) => entry.message_id === id).at(-1);
+        return edit ?? { message_id: id, reply_markup: telegram.keyboards.get(id) as Keyboard };
+      };
+      const formButtons = () => (lastForm()?.reply_markup?.inline_keyboard ?? []).flat();
+      let presses = 0;
+      const press = async (text: string): Promise<void> => {
+        const data = formButtons().find((button) => button.text === text)?.callback_data;
+        expect(data, `no button ${text}`).toBeDefined();
+        await telegram.press({
+          id: `cb-${presses++}`,
+          from: { id: OWNER, first_name: "owner" },
+          message: { message_id: Number(lastForm()?.message_id), chat: { id: OWNER } },
+          data: data ?? "",
+        });
+      };
+      // Sent outside any topic: the form and its prompt land in one (General).
+      await telegram.receive({
+        ...dm(OWNER, "/spawn"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      await vi.waitFor(() => expect(formButtons().map((b) => b.text)).toContain("🏷 Name"));
+      await press("🏷 Name");
+      await vi.waitFor(() => expect(formButtons().map((b) => b.text)).toContain("✍️ Another…"));
+      await press("✍️ Another…");
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(1),
+      );
+      const prompt = telegram.sent.filter((sent) => sent.forceReply !== undefined).at(-1);
+      expect(prompt?.threadId).toBeDefined();
+      await telegram.receive({
+        ...dm(OWNER, "typed-name"),
+        message_thread_id: prompt?.threadId,
+        is_topic_message: true,
+      });
+      await vi.waitFor(() =>
+        expect(
+          telegram.apiCalls.some(
+            (call) =>
+              (call.method === "sendMessage" || call.method === "editMessageText") &&
+              String(call.params.text).includes("typed-name"),
+          ) || telegram.sent.some((sent) => sent.text.includes("typed-name")),
+        ).toBe(true),
+      );
+    });
+
     it("manages a runner's sessions in /sessions; /spawn with a verb points there", async () => {
       await restartWith();
       const bridge = await SwitchboardConnection.connect(socketPath);
@@ -7703,6 +8051,129 @@ lines.on("line", async (line) => {
         ),
       );
       expect(formButtons().map((button) => button.text)).toEqual(["🟢 a", "↻ Refresh", "✖️ Cancel"]);
+    });
+
+    it("logs in to a plan from /plans: the owner's code is deleted from the chat and never stored", async () => {
+      await restartWith();
+      const bridge = await SwitchboardConnection.connect(socketPath);
+      connections.push(bridge);
+      await bridge.request({ type: "register", sessionId: "a", label: "a" });
+      await bridge.request({ type: "attach", sessionId: "a", identity: { name: "a" } });
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      const queries: unknown[] = [];
+      link.onEvent((event) => {
+        if (event.type !== "spawn-query") {
+          return;
+        }
+        queries.push(event.query);
+        const answer = (value: unknown) =>
+          void link.request({
+            type: "spawn-query-answer",
+            sessionId: "a",
+            request: event.request,
+            answer: value,
+          });
+        switch (event.query.what) {
+          case "custody-plans":
+            answer({ plans: [], warnings: [] });
+            break;
+          case "custody-login-start":
+            answer({ url: "https://claude.ai/oauth/authorize?x=1" });
+            break;
+          case "custody-login-code":
+            answer({ ok: true });
+            break;
+          default:
+            // custody-login-wait: the login goes on.
+            break;
+        }
+      });
+      await link.request({ type: "runner", sessionId: "a", name: "a", spawnProtocol: 8 });
+      type Keyboard = { inline_keyboard?: { text: string; callback_data?: string }[][] };
+      // The form's newest message (sent, or sent again after a prompt), as last edited.
+      const lastForm = (): { message_id: number; reply_markup?: Keyboard } | undefined => {
+        const edits = telegram.apiCalls
+          .filter((call) => call.method === "editMessageText")
+          .map((call) => call.params as { message_id: number; reply_markup?: Keyboard });
+        const ids = [...telegram.keyboards.keys(), ...edits.map((edit) => edit.message_id)];
+        if (ids.length === 0) {
+          return undefined;
+        }
+        const id = Math.max(...ids);
+        const edit = edits.filter((entry) => entry.message_id === id).at(-1);
+        return edit ?? { message_id: id, reply_markup: telegram.keyboards.get(id) as Keyboard };
+      };
+      const formButtons = () => (lastForm()?.reply_markup?.inline_keyboard ?? []).flat();
+      let presses = 0;
+      // An answer in the topic the prompt went to.
+      const inPrompt = () => {
+        const thread = telegram.sent
+          .filter((sent) => sent.forceReply !== undefined)
+          .at(-1)?.threadId;
+        return thread === undefined ? {} : { message_thread_id: thread, is_topic_message: true };
+      };
+      const press = async (text: string): Promise<void> => {
+        const data = formButtons().find((button) => button.text === text)?.callback_data;
+        expect(data, `no button ${text}`).toBeDefined();
+        await telegram.press({
+          id: `cb-${presses++}`,
+          from: { id: OWNER, first_name: "owner" },
+          message: { message_id: Number(lastForm()?.message_id), chat: { id: OWNER } },
+          data: data ?? "",
+        });
+      };
+      await telegram.receive({
+        ...dm(OWNER, "/plans"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("➕ Log in to a new plan"),
+      );
+      await press("➕ Log in to a new plan");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("Claude"),
+      );
+      await press("Claude");
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(1),
+      );
+      await telegram.receive({ ...dm(OWNER, "work"), ...inPrompt() });
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✍️ Send the code"),
+      );
+      expect(queries).toContainEqual({
+        what: "custody-login-start",
+        login: expect.any(String),
+        provider: "claude",
+        plan: "work",
+      });
+      await press("✍️ Send the code");
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(2),
+      );
+      const secret = { ...dm(OWNER, "abc#def-123"), ...inPrompt() };
+      await telegram.receive(secret);
+      await vi.waitFor(() =>
+        expect(queries).toContainEqual({
+          what: "custody-login-code",
+          login: expect.any(String),
+          code: "abc#def-123",
+        }),
+      );
+      expect(telegram.apiCalls).toContainEqual(
+        expect.objectContaining({
+          method: "deleteMessage",
+          params: { chat_id: OWNER, message_id: secret.message_id },
+        }),
+      );
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        range: { kind: "last", count: 50 },
+      });
+      expect(JSON.stringify(history)).not.toContain("abc#def-123");
+      expect(JSON.stringify(history)).toContain("work");
     });
 
     it("removes ended spawns' folders on /spawn clean, asking first for a dirty one", async () => {
@@ -8793,6 +9264,48 @@ lines.on("line", async (line) => {
       const reply = await request({ type: "usage", sessionId: "ctl", range: "7d", by: "route" });
       expect(reply.usage?.rows).toEqual([
         expect.objectContaining({ key: "agent", output: 600, messages: 2 }),
+      ]);
+    });
+
+    it("records the runner and the plan behind each meter, and nothing it doesn't know", async () => {
+      await restartWithTelemetry(false);
+      await attachedSession("a");
+      await attachedSession("b");
+      await attachedSession("c");
+      // One runner process runs a (its own session) and b (a spawn); c runs under no runner.
+      const busy = (seq: number) => ({ instance: "proc-1", runner: "a", seq, folders: [] });
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      await link.request({ type: "runner", sessionId: "a", name: "a", busy: busy(1) });
+      const spawnLink = await SwitchboardConnection.connect(socketPath);
+      connections.push(spawnLink);
+      await spawnLink.request({ type: "runner", sessionId: "b", name: "b", busy: busy(2) });
+      const meter = (output: number, plan?: string) => ({
+        route: "agent" as const,
+        models: [{ model: "claude-opus-5-5", input: 1, output, cacheRead: 0, cacheWrite: 0 }],
+        ...(plan !== undefined && { plan }),
+      });
+      await request({ type: "meter", sessionId: "a", meter: meter(100, "max1") });
+      await request({ type: "meter", sessionId: "b", meter: meter(50, "max2") });
+      await request({ type: "meter", sessionId: "c", meter: meter(5) });
+
+      const runnerId = store.sessions.identitiesNamed("a")[0]?.id as string;
+      expect(runnerId).toBeDefined();
+      const byRunner = await request({
+        type: "usage",
+        sessionId: "ctl",
+        range: "today",
+        by: "runner",
+      });
+      expect(byRunner.usage?.rows.map((row) => [row.key, row.label, row.output])).toEqual([
+        [runnerId, `a (${runnerId})`, 150],
+        ["", undefined, 5],
+      ]);
+      const byPlan = await request({ type: "usage", sessionId: "ctl", range: "today", by: "plan" });
+      expect(byPlan.usage?.rows.map((row) => [row.key, row.output])).toEqual([
+        ["max1", 100],
+        ["max2", 50],
+        ["", 5],
       ]);
     });
 
@@ -10799,6 +11312,12 @@ lines.on("line", async (line) => {
     await telegram.receive(addressed);
     await telegram.receive(inGroup(OWNER, "nice weather", false));
     await telegram.receive(inGroup(STRANGER, "@test_bot let me in"));
+    // A voice note with no caption is observed too, with its note: its words are its transcript's.
+    const { text: _text, entities: _entities, ...plain } = inGroup(OWNER, "", false);
+    await telegram.receive({
+      ...plain,
+      voice: { file_id: "v1", file_unique_id: "u1", duration: 12 },
+    });
     const messages = seen.filter((event) => (event as { type: string }).type === "message");
     expect(messages).toEqual([
       expect.objectContaining({
@@ -10809,6 +11328,12 @@ lines.on("line", async (line) => {
         via: "addressed",
       }),
       expect.objectContaining({ text: "nice weather", via: "other" }),
+      expect.objectContaining({
+        kind: "voice",
+        text: "",
+        note: { kind: "voice", duration: 12 },
+        via: "other",
+      }),
     ]);
   });
 

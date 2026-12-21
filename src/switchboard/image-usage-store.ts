@@ -7,7 +7,7 @@ import type {
 } from "../shared/image-usage.js";
 import type { UsageRange } from "../shared/protocol.js";
 import type { UsageTrigger } from "../shared/usage-trigger.js";
-import { rangeStart, utcDay } from "./usage-store.js";
+import { type MeterSource, rangeStart, utcDay } from "./usage-store.js";
 
 /**
  * Schema 71: the daily roll-up of image generation (docs/design/model-tools.md#metering), per
@@ -42,6 +42,49 @@ export const IMAGE_USAGE_SCHEMA = `
   );
 `;
 
+/**
+ * Schema 72: the image roll-up as {@link IMAGE_USAGE_SCHEMA} made it, with the runner and the
+ * custody plan the call ran under (docs/metering.md#where-it-goes); empty: none. The switchboard
+ * makes image calls itself today, with no runner and no plan, so both stay empty until the calls
+ * move into runners (docs/design/model-tools.md#where-model-calls-run). Rows from before it keep
+ * both empty.
+ */
+export const IMAGE_USAGE_SOURCE_STEP = `
+  CREATE TABLE image_usage_daily_sourced (
+    day          TEXT    NOT NULL,     -- UTC, YYYY-MM-DD
+    provider     TEXT    NOT NULL,
+    model        TEXT    NOT NULL,
+    caller_kind  TEXT    NOT NULL,     -- session | app
+    caller       TEXT    NOT NULL,     -- the session's name, or the app's id
+    trigger_kind TEXT    NOT NULL DEFAULT 'unknown',
+    trigger_id   TEXT    NOT NULL DEFAULT '',
+    user_id      INTEGER NOT NULL DEFAULT 0,
+    chat_id      INTEGER NOT NULL DEFAULT 0,
+    thread_id    INTEGER NOT NULL DEFAULT 0,
+    size         TEXT    NOT NULL DEFAULT '',
+    runner       TEXT    NOT NULL DEFAULT '',
+    plan         TEXT    NOT NULL DEFAULT '',
+    calls        INTEGER NOT NULL DEFAULT 0,
+    images       INTEGER NOT NULL DEFAULT 0,
+    edits        INTEGER NOT NULL DEFAULT 0,
+    denials      INTEGER NOT NULL DEFAULT 0,
+    refusals     INTEGER NOT NULL DEFAULT 0,
+    failures     INTEGER NOT NULL DEFAULT 0,
+    spent        TEXT    NOT NULL DEFAULT '{}',
+    PRIMARY KEY (day, provider, model, caller_kind, caller, trigger_kind, trigger_id, user_id,
+                 chat_id, thread_id, size, runner, plan)
+  );
+  INSERT INTO image_usage_daily_sourced (day, provider, model, caller_kind, caller, trigger_kind,
+                                         trigger_id, user_id, chat_id, thread_id, size, calls,
+                                         images, edits, denials, refusals, failures, spent)
+    SELECT day, provider, model, caller_kind, caller, trigger_kind,
+           trigger_id, user_id, chat_id, thread_id, size, calls,
+           images, edits, denials, refusals, failures, spent
+      FROM image_usage_daily;
+  DROP TABLE image_usage_daily;
+  ALTER TABLE image_usage_daily_sourced RENAME TO image_usage_daily;
+`;
+
 /** How an image call ended, as the roll-up counts it. */
 export type ImageCallOutcome = "done" | "denied" | "refused" | "failed";
 
@@ -60,6 +103,11 @@ export interface ImageCall {
   images: number;
   /** What the provider reported spending, by name. */
   spent?: Readonly<Record<string, number>>;
+  /**
+   * The runner it ran in and the custody plan it ran on (docs/metering.md); absent: none.
+   * A record of no call (a denial) has neither.
+   */
+  source?: MeterSource;
 }
 
 /** The largest number a spent entry adds (nonsense above it is dropped). */
@@ -103,6 +151,8 @@ const COLUMN: Record<ImageUsageBy, string> = {
   session: "caller_kind || ' ' || caller",
   model: "model",
   day: "day",
+  runner: "runner",
+  plan: "plan",
 };
 
 const emptyTotals = (): ImageUsageTotals => ({
@@ -136,10 +186,12 @@ export class ImageUsageStore {
       call.trigger.chatId ?? 0,
       call.trigger.threadId ?? 0,
       call.size ?? "",
+      call.source?.runner ?? "",
+      call.source?.plan ?? "",
     ] as const;
     const where = `day = ? AND provider = ? AND model = ? AND caller_kind = ? AND caller = ?
       AND trigger_kind = ? AND trigger_id = ? AND user_id = ? AND chat_id = ? AND thread_id = ?
-      AND size = ?`;
+      AND size = ? AND runner = ? AND plan = ?`;
     const done = call.outcome === "done";
     this.#db.exec("BEGIN");
     try {
@@ -151,11 +203,12 @@ export class ImageUsageStore {
       this.#db
         .prepare(`
           INSERT INTO image_usage_daily (day, provider, model, caller_kind, caller, trigger_kind,
-                                         trigger_id, user_id, chat_id, thread_id, size, calls,
-                                         images, edits, denials, refusals, failures, spent)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+                                         trigger_id, user_id, chat_id, thread_id, size,
+                                         runner, plan, calls, images, edits, denials, refusals,
+                                         failures, spent)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (day, provider, model, caller_kind, caller, trigger_kind, trigger_id,
-                       user_id, chat_id, thread_id, size) DO UPDATE SET
+                       user_id, chat_id, thread_id, size, runner, plan) DO UPDATE SET
             calls = calls + 1,
             images = images + excluded.images,
             edits = edits + excluded.edits,
@@ -180,7 +233,7 @@ export class ImageUsageStore {
     }
   }
 
-  /** The roll-up over a range, grouped by person, caller, model or day. */
+  /** The roll-up over a range, grouped by person, caller, model, day, runner or plan. */
   report(range: UsageRange, by: ImageUsageBy, now = Date.now()): ImageUsageReport {
     const from = rangeStart(range, now);
     const to = utcDay(now);

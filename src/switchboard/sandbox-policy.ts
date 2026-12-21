@@ -171,6 +171,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   access: refuse(`access ${OWNER_ONLY}`),
   bots: refuse(`bots ${OWNER_ONLY}`),
   logs: refuse(`logs ${OWNER_ONLY}`),
+  "bot-plans": refuse(`bot-plans ${OWNER_ONLY}`),
   // The owner's personal chats (secretary mode): the switchboard checks the role.
   secretary: allow,
   "guard-decide": refuse(`guard-decide ${OWNER_ONLY}`),
@@ -195,6 +196,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   spawn: refuse("a sandbox session spawns nothing"),
   "spawn-answer": refuse("a sandbox link hosts no spawns"),
   "spawn-models": refuse("a sandbox link hosts no spawns"),
+  "model-capabilities": refuse("a sandbox link makes no model calls"),
   "busy-folders": refuse("a sandbox link hosts no spawns"),
   "sandbox-runner": allow,
   runner: refuse("a sandbox's runner takes no terminal in the owner's chat"),
@@ -202,7 +204,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "runner-check": refuse("a sandbox link takes no runner topic"),
   "runner-redact": refuse("a sandbox link takes no runner topic"),
   "runner-commands": refuse("a sandbox link takes no runner topic"),
-  "model-job-cancel": refuse("a sandbox link takes no runner topic"),
+  "model-call-result": refuse("a sandbox link makes no model calls"),
   // The channel between extension parts and the spawn form's queries are runners' (#364).
   "part-call": refuse("a sandbox link carries no extension channel"),
   "part-call-answer": refuse("a sandbox link carries no extension channel"),

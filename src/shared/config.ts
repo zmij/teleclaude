@@ -41,6 +41,8 @@ import {
   MAX_CODE_STORAGE_BYTES,
   parseTimeout,
 } from "./code-commands.js";
+import { PLAN_NAME } from "./custody.js";
+import { type ExcludeFilter, parseExclude } from "./exclude.js";
 import { type GrantsConfig, parseGrants } from "./grants.js";
 import {
   DEFAULT_GUARD_MAX_PER_MINUTE,
@@ -518,6 +520,12 @@ export interface BotConfig {
    * by capability, the calls a model tool may make with no prompt to the owner.
    */
   grants?: GrantsConfig;
+  /**
+   * The bot's custody plans (`custody: { plans }`, docs/configuration.md#the-bots-plans): the
+   * plans its runners' sessions may run on, by name, in order; each runner finds them in its own
+   * user's custodian. Absent: each runner's own `custody.plans`, as before.
+   */
+  custody?: BotCustody;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -1057,6 +1065,40 @@ export const RESERVED_COMMANDS = [
   "grants",
 ] as const;
 
+/** A bot's own custody plans (`custody:`). */
+export interface BotCustody {
+  /** The plans its runners' sessions may run on, in order; each named once. */
+  plans: string[];
+}
+
+/** `custody: { plans: [...] }` in a bot's section; undefined when absent. */
+export function parseBotCustody(value: unknown, where: string): BotCustody | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a mapping (plans: [...])`);
+  }
+  const entry = value as Record<string, unknown>;
+  rejectUnknownKeys(entry, ["plans"], where);
+  const plans = entry.plans ?? [];
+  if (!Array.isArray(plans)) {
+    throw new ConfigError(`${where}.plans must be a list of plan names`);
+  }
+  const names: string[] = [];
+  for (const plan of plans) {
+    if (typeof plan !== "string" || !PLAN_NAME.test(plan)) {
+      throw new ConfigError(
+        `${where}.plans: ${JSON.stringify(plan)} is not a plan name (letters, digits, _ and -, at most 64)`,
+      );
+    }
+    if (!names.includes(plan)) {
+      names.push(plan);
+    }
+  }
+  return { plans: names };
+}
+
 /** A command the switchboard answers itself (its `BOT_COMMANDS` has exactly these). */
 export type ReservedCommand = (typeof RESERVED_COMMANDS)[number];
 
@@ -1496,6 +1538,7 @@ function parseConfigBody(
             "creators",
             "sandboxes",
             "grants",
+            "custody",
             "roles",
             "instructions",
             "instructions-file",
@@ -1779,6 +1822,7 @@ function parseConfigBody(
                     : `: ${[...sandboxes.profiles.keys()].join(", ")}`
                 })`,
         });
+        const custody = parseBotCustody(bot.custody, `${where}.custody`);
         const parsedBot: BotConfig = {
           name: canonical,
           environment,
@@ -1850,6 +1894,7 @@ function parseConfigBody(
           ...(share !== undefined && { share }),
           ...(sandboxes !== undefined && { sandboxes }),
           ...(grants !== undefined && { grants }),
+          ...(custody !== undefined && { custody }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
         };
         checkTriageHandoff(parsedBot, where);
@@ -3287,11 +3332,12 @@ function parseAlerts(value: unknown, where: string): AlertsConfig {
  * two independent switches. `route` (the role gets its messages as they come)
  * defaults to true, as a listed chat always was; `reply` (the role may answer
  * there as the owner) to false. The owner changes them at runtime too
- * (`/secretary`, kept in the store over these).
+ * (`/secretary`, kept in the store over these). `exclude` (by chat, sender
+ * type and message kind, src/shared/exclude.ts): never recorded.
  */
 export function parseSecretary(value: unknown, where: string): SecretaryConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["role", "chats", "retention", "deletions", "refusal"], where);
+  rejectUnknownKeys(map, ["role", "chats", "retention", "deletions", "refusal", "exclude"], where);
   const deletions = map.deletions ?? "record";
   if (deletions !== "record" && deletions !== "notify") {
     throw new ConfigError(`${where}.deletions must be record or notify`);
@@ -3338,7 +3384,20 @@ export function parseSecretary(value: unknown, where: string): SecretaryConfig {
   });
   const retentionMs =
     map.retention === undefined ? undefined : parseDuration(map.retention, `${where}.retention`);
-  return { role, chats, deletions, refusal, ...(retentionMs !== undefined && { retentionMs }) };
+  let exclude: ExcludeFilter | undefined;
+  try {
+    exclude = parseExclude(map.exclude, `${where}.exclude`);
+  } catch (error) {
+    throw new ConfigError((error as Error).message);
+  }
+  return {
+    role,
+    chats,
+    deletions,
+    refusal,
+    ...(retentionMs !== undefined && { retentionMs }),
+    ...(exclude !== undefined && { exclude }),
+  };
 }
 
 /** A bot's `peers:`: `rate-per-minute` and `max-chain`, positive whole numbers. */

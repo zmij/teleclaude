@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { formatImageUsage } from "../shared/image-usage.js";
 import { AppFiles } from "./app-files.js";
-import { labelImageUsers } from "./image-usage-store.js";
+import { IMAGE_USAGE_SCHEMA, labelImageUsers } from "./image-usage-store.js";
 import { MessageStore } from "./store.js";
 
 const PNG_1X2 = Buffer.from(
@@ -112,6 +112,73 @@ describe("the image usage roll-up and the apps' result files", () => {
     store.close();
   });
 
+  it("records the runner and the plan of an image call, and groups by them", () => {
+    const store = MessageStore.open(file);
+    const call = {
+      provider: "codex",
+      model: "gpt-image-2",
+      caller: { kind: "session" as const, name: "artist" },
+      trigger: { kind: "unknown" as const },
+      outcome: "done" as const,
+      edit: false,
+      images: 1,
+    };
+    // The switchboard's own call: no runner, no plan.
+    store.imageUsage.add(call, NOW);
+    store.imageUsage.add({ ...call, source: { runner: "runner-id", plan: "max1" } }, NOW);
+    store.imageUsage.add({ ...call, source: { runner: "runner-id", plan: "max1" } }, NOW);
+    expect(
+      store.imageUsage.report("today", "runner", NOW).rows.map((row) => [row.key, row.calls]),
+    ).toEqual([
+      ["runner-id", 2],
+      ["", 1],
+    ]);
+    const byPlan = store.imageUsage.report("today", "plan", NOW);
+    expect(formatImageUsage(byPlan).split("\n").slice(1, 3)).toEqual([
+      "• max1: 2 calls · 2 images",
+      "• no plan (the harness's own login, or before plans were recorded): 1 call · 1 image",
+    ]);
+    store.close();
+  });
+
+  it("upgrades a schema 71 image roll-up, its rows with no runner and no plan", () => {
+    const store = MessageStore.open(file);
+    store.imageUsage.add(
+      {
+        provider: "codex",
+        model: "gpt-image-2",
+        caller: { kind: "session", name: "a" },
+        trigger: { kind: "unknown" },
+        outcome: "done",
+        edit: false,
+        images: 3,
+      },
+      NOW,
+    );
+    store.close();
+    // Back to schema 71's table, holding that row.
+    const db = new DatabaseSync(file);
+    db.exec(`ALTER TABLE image_usage_daily RENAME TO later;
+      ${IMAGE_USAGE_SCHEMA}
+      INSERT INTO image_usage_daily (day, provider, model, caller_kind, caller, trigger_kind,
+                                     trigger_id, user_id, chat_id, thread_id, size, calls,
+                                     images, edits, denials, refusals, failures, spent)
+        SELECT day, provider, model, caller_kind, caller, trigger_kind, trigger_id, user_id,
+               chat_id, thread_id, size, calls, images, edits, denials, refusals, failures, spent
+          FROM later;
+      DROP TABLE later;
+      PRAGMA user_version = 71`);
+    db.close();
+    const upgraded = MessageStore.open(file);
+    expect(upgraded.imageUsage.report("today", "runner", NOW).rows).toEqual([
+      expect.objectContaining({ key: "", calls: 1, images: 3 }),
+    ]);
+    upgraded.close();
+    const check = new DatabaseSync(file);
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
+    check.close();
+  });
+
   it("upgrades a schema 70 store with the image roll-up and the app files", () => {
     MessageStore.open(file).close();
     const db = new DatabaseSync(file);
@@ -136,7 +203,7 @@ describe("the image usage roll-up and the apps' result files", () => {
     expect(store.appFiles.apps()).toEqual([]);
     store.close();
     const check = new DatabaseSync(file);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 71 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
     check.close();
   });
 });

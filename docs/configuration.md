@@ -831,10 +831,16 @@ telegram:
         model: haiku # optional: the extractor's small model; default haiku
         debounce: 1m # optional: a conversation is extracted once quiet this long (90s, 2m, 1h); default 1m
         idle-after: 7d # optional: an until-closed concern ends when its conversation is idle this long; default 7d
+        transcribe-live: false # optional: true transcribes the voice and video notes collected live, one at a time, before they are read (needs transcribe:; does nothing without it); see docs/knowledge.md#voice-notes; default false
+        exclude: # optional: never extracted, in any project, live or by a backfill; applies from when it is set
+          chats: [-1001234567890, "@some_group"] # chat ids or @usernames
+          senders: [bots] # messages sent by bots
+          kinds: [sticker] # kinds of Telegram message: text, photo, video, voice, video_note, audio, document, animation, sticker, location, venue, contact, poll, dice, story, checklist, gift, other
         projects: # optional: default is one project, default, for the whole bot
           default: # every chat no other project names; takes no chats
             collect: [addressed, watch, agent] # optional: any of all, addressed, watch, agent, secretary (the owner's secretary-mode chats: never part of all, one project at most); default [addressed, watch, agent]
             max-kinds: 16 # optional: the vocabulary's cap (1-64); nothing is proposed past it; default 16
+            exclude-categories: ["one-time codes and passwords"] # optional: content categories, in your words, whose concerns are refused (the model's judgement); none built in; default none
             kinds: # the vocabulary: none built in; adopted proposals are written here
               decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d
           family:
@@ -851,26 +857,29 @@ telegram:
   my_bot:
     extensions:
       images: # optional: image generation for sessions and Mini Apps; no section, no tools
-        provider: codex # required: Codex's image endpoints, with the Codex CLI's sign-in, where Codex's own image tool works (images.md); the only provider so far
-        model: gpt-image-2 # optional: the provider's image model; default gpt-image-2
+        provider: codex # required: Codex's image endpoints, made by runners on Codex custody plans that allow them (images.md); the only provider so far
+        model: gpt-image-2 # optional: the provider's image model; default the first the runners offer (gpt-image-2)
         max-count: 4 # optional (4 is an example): the most pictures one call may ask for, a whole number from 1; default no limit
         permission-timeout: 5m # optional: how long a permission prompt waits for you (90s, 2m, 1h); default 5m
         default-keep: 7d # optional (7d is an example): how long a Mini App's result is kept when its call gives no keep, a duration or forever; default forever
         max-keep: 30d # optional: the longest a Mini App may ask to keep a result, a duration (7d, 1m for months) or forever; a longer keep is refused; default no ceiling
 ```
 
-A session's image calls are watched for hangs by its runner, with the runner's `stall:` thresholds
-([Sessions](#sessions); [Images: when a call hangs](images.md#when-a-call-hangs)), and an app's
-request body is bound by `apps.links.upload-max-size`.
+The switchboard makes no model calls: each picture is made by a linked runner whose user's custody
+plan allows it ([Model tools on a plan](#model-tools-on-a-plan);
+[Images: where the calls run](images.md#where-the-calls-run)). That runner watches the call for
+hangs with its `stall:` thresholds ([Sessions](#sessions);
+[Images: when a call hangs](images.md#when-a-call-hangs)), and an app's request body is bound by
+`apps.links.upload-max-size`.
 
-A provider that is configured but can't be called now (for Codex: the CLI not installed or signed
-out, or a sign-in, plan or provider Codex's own image tool doesn't work with; see
-[Images](images.md#the-codex-provider)) is shown in `/teleclaude status` and `/teleclaude doctor` with the fix;
-the bot runs on. A call asking for more pictures than `max-count` is refused as invalid; the Codex
-provider makes one picture per request, so a call for several makes several requests. A mistake in
-the section turns only this extension off, shown there too. The section may sit in a
-[settings file](#settings-files): the Codex provider has no credentials of its own (it uses the
-Codex CLI's sign-in).
+`/teleclaude status` and `/teleclaude doctor` show the runners that make the pictures, or, when none
+can, why (for Codex: no runner linked whose plan allows it, the CLI not installed or the plan's
+sign-in signed out, or a sign-in, plan or provider Codex's own image tool doesn't work with; see
+[Images](images.md#the-codex-provider)) with the fix; the bot runs on. A call asking for more
+pictures than `max-count` is refused as invalid; each picture is one call, so a call for several
+makes several, in parallel. A mistake in the section turns only this extension off, shown there
+too. The section may sit in a [settings file](#settings-files): it holds no credentials (they are
+the custody plans').
 
 ## Inline mode
 
@@ -910,6 +919,9 @@ telegram:
         - 123456789 # routed, no answers
         - { chat: "@a_friend", reply: true } # route: messages go to the role as they come (the rest are only recorded); default true
         - { chat: 987654321, route: false, reply: true } # reply: the role may answer there as the owner; default false
+      exclude: # optional: never recorded, routed or observed; same keys as the knowledge extension's exclude (chats, senders, kinds); applies from when it is set
+        chats: ["@a_bot"]
+        senders: [bots]
     tags: # optional: hashtags the bot watches, also in group messages that don't address it; see docs/tags.md
       bug: # the tag, with or without #, any case
         route: agent # optional: agent (the main session), delegate or triage (cheaper helpers); without it, only kept
@@ -1091,8 +1103,10 @@ holds, instead of the account-wide login in `~/.claude` ([design](design/credent
 Without it, sessions start on their own login as always. A plan is a Claude `setup-token` (made
 with `claude setup-token`, valid a year) for sessions in Claude Code, or a Codex access token for
 sessions in Codex's own harness ([below](#codex-plans)); the owner switches a session among its
-plans from Telegram ([below](#switching-plans)). Plan usage in Telegram and adding plans from
-Telegram come later.
+plans from Telegram ([below](#switching-plans)). A plan may also allow model tools, so its
+account makes the bot's pictures ([below](#model-tools-on-a-plan)); a Codex sign-in (kind
+`codex-home`) serves only that. The owner manages the bot's plans from Telegram with **`/plans`**
+([below](#the-plans-dialogue)), logging in to new plans there too.
 
 The plans are in `~/.config/teleclaude/custody.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name;
 each plan's secret is in its own folder, `custody/<plan>/`:
@@ -1103,6 +1117,7 @@ plans:
     provider: claude # claude or codex
     kind: setup-token # a claude plan's token is in custody/sfp/setup-token
     created: 2026-12-16 # optional: when the token was made
+    allow: [images.generate] # optional: the model tools this plan's account may be spent on; none without it
   work:
     provider: codex
     kind: access-token # a Codex access token, in custody/work/access-token
@@ -1121,7 +1136,28 @@ by another user: `custody.yaml` and `custody/` must be yours and writable by you
 `chmod` to run. Keys the file doesn't know are ignored with a warning. Edits count at once: the
 custodian reads the files when asked, and keeps no token in memory between requests.
 
-**A runner's plans** are in its [runner config](running-as-a-service.md#the-runner-config):
+**The bot's plans** are a list in the bot's config (its settings file, where the bot has one):
+the plans its runners' sessions may use, in order, from the custodians of the users those runners
+run as:
+
+```yaml
+bots:
+  mybot:
+    custody:
+      plans: [sfp, work] # the plans this bot's runner sessions may use, in order
+```
+
+A runner asks its bot for the list when it starts and when it spawns a session; a session already
+running keeps the list it started with until its runner restarts. The `/plans` dialogue edits this
+list (it writes the key into the settings file when the bot has one and the key is not in the
+config yet). Choosing the bot's list rather than the runner's as the one that counts is a decision
+taken in building the dialogue, not a settled one, and may change.
+
+**A runner's plans** are in its [runner config](running-as-a-service.md#the-runner-config). With a
+bot list, `custody.plans` there is not used and a session's own list under `custody.sessions`
+chooses among the bot's plans (a plan not on the bot's list is left out); without one, the runner's
+`custody.plans` is the list, as before, so a setup made before bot lists keeps working until the
+bot gets one:
 
 ```yaml
 custody:
@@ -1134,7 +1170,7 @@ custody:
 A session takes its own list under `custody.sessions`, else the list of the session it was spawned
 from (the topic `/spawn` was sent in), else `custody.plans`; a spawn keeps the list it was given
 when the runner restarts. An empty list runs the session without custody. Without a `custody:` key
-the runner never asks the custodian. A session on Codex models (`model.provider: codex`,
+and without a bot list the runner never asks the custodian. A session on Codex models (`model.provider: codex`,
 `--codex`) can't have Claude plans: the runner refuses a config that gives it any.
 
 At each start of `claude` (the first, and every restart and `--resume`) the runner asks the
@@ -1149,8 +1185,9 @@ plan's name in `TELECLAUDE_PLAN` (no secret).
 A session on a plan has no account budget fact: the budget poll (`claude -p /usage`) can't read a
 `setup-token`'s usage, and its cached reading would be the account-wide login's, so the session's
 bridge doesn't poll (nor for any session started with `CLAUDE_CODE_OAUTH_TOKEN`). The usage its own
-turns report (`rate_limit_event`) still reaches the switchboard, as for every runner session; plan usage
-from the custodian comes later. For the same reason a usage-limit pause on a plan doesn't end early
+turns report (`rate_limit_event`) still reaches the switchboard, as for every runner session, with
+the plan's name: the switchboard keeps the newest reading of each plan (by custodian) for the
+[`/plans` dialogue](#the-plans-dialogue). For the same reason a usage-limit pause on a plan doesn't end early
 on the budget reading, only on a reading of the session's own, at the reset, on Resume now, or on a
 switch.
 
@@ -1187,8 +1224,89 @@ Each session takes the plans of its harness's provider alone: Claude plans in Cl
 plans in Codex. A plan of the other provider, or of a kind its harness doesn't take, isn't
 started on: the runner logs why and tries again after the back-off, and `/plans` refuses it. The
 `proxy` kind of a Codex plan (a CLIProxyAPI sign-in, for claude on Codex models) is read but not
-served yet. On a Codex plan the runner doesn't read the account's limits through Codex's own
+served yet, and a `codex-home` one is for model tools only ([below](#model-tools-on-a-plan)). On a Codex plan the runner doesn't read the account's limits through Codex's own
 sign-in (it is not the plan's): the session's own turns report them.
+
+### Model tools on a plan
+
+A plan's `allow:` lists the [model tools](images.md) its account may be spent on, by their grants'
+names (`images.generate`); without it, none. The bot's `extensions.images` says whether it has
+image tools at all; the plan says whether this account pays for them. The pictures are made in
+runners, never in the switchboard: a runner whose config has a `custody:` key checks, when it starts
+and when it spawns a session, which of its user's plans allow a model tool and whether its harness
+can serve it there, and reports that to its bots. A runner without `custody:` makes no model calls
+(its sessions can still ask for pictures; another runner makes them).
+
+So far only Codex serves a model tool, image generation, and only on a Codex plan of kind
+`codex-home`: a Codex CLI sign-in of its own, in the plan's folder, which the runner gives
+`codex app-server` as its `CODEX_HOME` for the calls. The CLI refreshes it, and nothing else uses
+it, so your own `codex` login (`~/.codex`) stays apart:
+
+```yaml
+plans:
+  chatgpt:
+    provider: codex
+    kind: codex-home # a Codex CLI sign-in in custody/chatgpt/auth.json
+    allow: [images.generate]
+```
+
+```sh
+mkdir -p -m 700 ~/.config/teleclaude/custody/chatgpt
+CODEX_HOME=~/.config/teleclaude/custody/chatgpt codex login  # a ChatGPT account (not Free)
+```
+
+The custodian checks the folder (yours, mode 700) and `auth.json` in it (yours, mode 600, not a
+link) as it does a token, and gives a runner the folder's path, never the sign-in. The Codex CLI
+must be on the runner's `PATH`. `teleclaude custodian status` lists what each plan allows.
+
+### The `/plans` dialogue
+
+**`/plans`**, sent by the owner in their private chat with the bot (not in a session's topic, where
+it is the runner's, [below](#switching-plans)), opens a dialogue with the bot's plans: one line
+each, with its provider and kind, the model tools it allows, and for a Claude plan its usage: the
+5-hour and weekly windows, with their resets, from the newest reading a session on that plan
+reported, and how long ago. A plan no session has reported on yet says so ("no reading yet"). The
+plans come from every custodian the bot's linked runners reach (those of the owner and of trusted
+users); with more than one, each plan is labelled with its custodian (`user@host`). A plan on the
+list that no custodian reached has is shown as such. ↻ Refresh asks again.
+
+Tapping a plan opens its details: its state, every usage window, and its model tools, each an
+on/off toggle (✅/⬜) that writes the plan's `allow:` in `custody.yaml` through the custodian,
+keeping the file's comments. The runner that carried the change checks its model tools again at
+once; other runners do when they start or spawn a session. From the details:
+
+- **🔌 Detach** removes the plan from this bot's list only, after you confirm; the plan stays in
+  `custody.yaml` for other bots and for later.
+- **🗑 Delete** first lists every bot whose config lists the plan (other bots of the same OS user
+  lose it too), and on your confirmation the custodian removes the plan's entry from `custody.yaml`
+  and its folder (the credential with it), and the plan is taken off those bots' lists (unless
+  another custodian the bot reaches still has a plan of that name).
+
+**➕ Log in to a new plan** has a custodian run the provider's own login (choose the custodian
+when several are reached, then the provider, then the plan's name):
+
+- **Claude:** the custodian runs `claude setup-token` under a pseudo-terminal (`script`), with a
+  throwaway config folder, and the dialogue gives you its sign-in address. Sign in, then press
+  ✍️ Send the code and send the code Anthropic's page shows: the switchboard deletes your message
+  from the chat at once, stores none of it, and passes it to the custodian, which types it in.
+  A code Claude doesn't accept ends the login: start a new one for a new code.
+  The token goes into `custody/<plan>/setup-token` (mode 600) and the plan into `custody.yaml`;
+  the throwaway folder is removed.
+- **Codex (ChatGPT):** the custodian runs `codex login --device-auth` with the new plan's folder as
+  `CODEX_HOME`, and the dialogue shows the address and the one-time code to enter there. Once you
+  signed in, the plan is a `codex-home` one (for model tools, [above](#model-tools-on-a-plan)).
+
+Only the address, the Codex code and your Claude code pass through the switchboard; the
+credentials stay with the custodian, and no login output is logged. The login waits as long as the
+provider's flow does (a device code's expiry is the provider's); ✖ Cancel ends it, killing the
+process and removing the half-made plan's folder, and so does a new `/plans`. A plan made is put
+on this bot's list (a bot without a list gets one, which its runners then use instead of their
+runner config's `custody.plans`). `claude` and `codex` must be on the custodian's `PATH` (the
+runner's that started it).
+
+The runners need this version for the dialogue to reach their custodians ("too old to manage plans"
+or "too old to log in to plans" otherwise). Attaching a plan a custodian already has to the bot,
+and a detailed view of a plan's usage, come later.
 
 ### Switching plans
 
@@ -1203,6 +1321,8 @@ list.
 - **`/plans`** in the session's topic (or your private chat with the bot) shows the plan it is on
   and its list, with a button per other plan; **`/plans <name>`** switches to one. They are the
   runner's commands, only in sessions on plans: in others `/plans` goes to the session as before.
+  In your private chat outside a session's topic, a bare `/plans` opens [the bot's dialogue](#the-plans-dialogue)
+  instead; `/plans <name>` still goes to the runner.
   `/plan` is Claude Code's own (plan mode) and always goes to the session.
 - **When a plan runs out**, the "⏸ Paused … (usage limit on plan sfp)" notice has a
   🔀 Switch to _next_ button beside Resume now and Cancel: the next plan of the session's list after

@@ -40,6 +40,28 @@ telegram:
 `;
 
 describe("parseConfig", () => {
+  describe("the bot's plans (custody:)", () => {
+    const withCustody = (custody: string) =>
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    custody:\n${custody}`;
+
+    it("takes plan names in order, each once; none without the key", () => {
+      expect(
+        parseConfig(withCustody("      plans: [max, pro, max]\n")).bots.get("a")?.custody,
+      ).toEqual({ plans: ["max", "pro"] });
+      expect(parseConfig(withCustody("      plans: []\n")).bots.get("a")?.custody).toEqual({
+        plans: [],
+      });
+      expect(parseConfig(twoBots).bots.get("alpha_bot")?.custody).toBeUndefined();
+    });
+
+    it("refuses what is not a plan name", () => {
+      expect(() => parseConfig(withCustody("      plans: [../x]\n"))).toThrow("is not a plan name");
+      expect(() => parseConfig(withCustody("      plans: max\n"))).toThrow(
+        "must be a list of plan names",
+      );
+    });
+  });
+
   describe("commands answering inline", () => {
     let dir: string;
     beforeEach(async () => {
@@ -1076,6 +1098,14 @@ ${text}`).bots.get("a");
     expect(() => bot("    secretary:\n      role: Bad Role")).toThrow(/role name/);
     expect(() => bot(`${roles}    secretary:\n      deletions: route`)).toThrow(/record or notify/);
     expect(() => bot(`${roles}    secretary:\n      refusal: ""`)).toThrow(/non-empty text/);
+    expect(
+      bot(
+        `${roles}    secretary:\n      exclude:\n        chats: [123, "@a_bot"]\n        senders: [bots]\n        kinds: [sticker]`,
+      )?.secretary?.exclude,
+    ).toEqual({ chatIds: [123], usernames: ["a_bot"], senders: ["bots"], kinds: ["sticker"] });
+    expect(() => bot(`${roles}    secretary:\n      exclude:\n        kinds: [selfie]`)).toThrow(
+      /secretary.exclude.kinds: selfie is not a message kind/,
+    );
   });
 
   it("keeps one status message per bot by default; status-message turns it off or tunes it", () => {

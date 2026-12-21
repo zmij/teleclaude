@@ -14,9 +14,10 @@ import type {
 } from "../runner-sdk/index.js";
 import type { ProviderModels, SpawnLifetime } from "../shared/spawn.js";
 import { MAX_FOLDER_SPEC } from "../shared/spawn.js";
-import type { LeftoverEntry, SpawnEntry } from "../shared/spawn-query.js";
+import type { CustodyQuery, LeftoverEntry, SpawnEntry } from "../shared/spawn-query.js";
 import {
   clip,
+  isCustodyQuery,
   MAX_CHOICE_LABEL,
   MAX_CHOICE_TEXT,
   MAX_FOLDER_KINDS,
@@ -42,6 +43,8 @@ export interface SpawnQueryDeps {
   spawns?(): { sessions: SpawnEntry[] };
   /** The folders its ended spawns left, with how each stands (`/spawn clean`; leftovers.ts). */
   leftovers?(): Promise<{ folders: LeftoverEntry[] }>;
+  /** Answers for the user's custodian (the `/plans` dialogue; custody.ts). */
+  custody?(query: CustodyQuery): Promise<unknown>;
   log(line: string): void;
 }
 
@@ -165,6 +168,12 @@ export async function answerSpawnQuery(deps: SpawnQueryDeps, value: unknown): Pr
       throw new Error("this runner lists no sessions");
     }
     return deps.spawns();
+  }
+  if (isCustodyQuery(query)) {
+    if (deps.custody === undefined) {
+      throw new Error("this runner can't reach its user's custodian");
+    }
+    return deps.custody(query);
   }
   if (query.what === "leftovers") {
     if (deps.leftovers === undefined) {

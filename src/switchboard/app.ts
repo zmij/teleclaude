@@ -7,6 +7,7 @@ import type {
   AppInfo as ExtensionAppInfo,
   ExtensionButton,
   ObservedEvent,
+  ObservedNote,
   PermissionCheck,
   PermissionVerdict,
 } from "../extension-sdk/index.js";
@@ -40,6 +41,7 @@ import {
   type StrangersConfig,
   strangerRules,
 } from "../shared/config.js";
+import { excludedBy, messageKind } from "../shared/exclude.js";
 import {
   FormatError,
   type Formatted,
@@ -188,6 +190,7 @@ import { OwnerRequests } from "./owner-requests.js";
 import { OwnerTopic } from "./owner-topic.js";
 import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
+import { plansForm } from "./plans-form.js";
 import { PollManager } from "./polls.js";
 import { type ChatReactionList, QueueMarks } from "./queue-marks.js";
 import { deliverRestartNotes, type RestartNotice, type RestartRequester } from "./restart-notes.js";
@@ -258,7 +261,7 @@ import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
-import { labelUsers, userNamer } from "./usage-store.js";
+import { labelRunners, labelUsers, userNamer } from "./usage-store.js";
 import {
   defaultRequestText,
   parseUsersShared,
@@ -895,6 +898,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       observe({
         type: "sent",
         chatId: sent.chatId,
+        kind: sent.media?.kind ?? "text",
         ...(sent.threadId !== undefined && { threadId: sent.threadId }),
         messageIds: sent.messageIds,
         ...(sent.replyTo !== undefined && { replyTo: sent.replyTo }),
@@ -1003,13 +1007,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   /**
    * The text of a stored voice or video note: the stored transcript when there
    * is one (a failed attempt is retried only when asked), else a new run,
-   * with "recording…" shown in the chat meanwhile. Failed runs are stored too.
+   * with "recording…" shown in the chat meanwhile (unless `quiet`: a
+   * backfill's, in the background). Failed runs are stored too.
    */
   const transcribeNote = async (
     chatId: number,
     messageId: number,
     retry: boolean,
     threadId: number | undefined = store.threadOf(chatId, messageId),
+    quiet = false,
   ): Promise<TranscribeResult> => {
     if (messageId === 0) {
       // Ephemeral messages all have message id 0: there is no telling them apart.
@@ -1035,11 +1041,36 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         `transcribing it failed before (${media.transcript.error}); ask again with retry to try once more`,
       );
     }
-    recording.start(
-      chatId,
-      threadId,
-      media.kind === "video_note" ? "record_video_note" : "record_voice",
-    );
+    if (!quiet) {
+      recording.start(
+        chatId,
+        threadId,
+        media.kind === "video_note" ? "record_video_note" : "record_voice",
+      );
+    }
+    try {
+      const text = await runTranscriber(chatId, messageId, media, (outcome) =>
+        store.saveTranscript(chatId, messageId, outcome),
+      );
+      return result(text, false);
+    } finally {
+      if (!quiet) {
+        recording.stop(chatId, threadId);
+      }
+    }
+  };
+
+  /**
+   * Runs the transcriber on a note (its own checks and limits first) and
+   * stores the outcome through `save`: the text, or the error of a run that
+   * failed (a refusal before any run is not stored).
+   */
+  const runTranscriber = async (
+    chatId: number,
+    messageId: number,
+    media: MediaInfo,
+    save: (outcome: { ok: true; text: string } | { ok: false; error: string }) => void,
+  ): Promise<string> => {
     const started = performance.now();
     try {
       const text = await telemetry.tracer.withSpan(
@@ -1048,17 +1079,55 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         () => transcriber.transcribe(media),
       );
       telemetry.transcription("ok", (performance.now() - started) / 1000);
-      store.saveTranscript(chatId, messageId, { ok: true, text });
-      return result(text, false);
+      save({ ok: true, text });
+      return text;
     } catch (error) {
       if (error instanceof TranscribeError && error.ran) {
         telemetry.transcription("failed", (performance.now() - started) / 1000);
-        store.saveTranscript(chatId, messageId, { ok: false, error: error.message });
+        save({ ok: false, error: error.message });
       }
       throw error;
-    } finally {
-      recording.stop(chatId, threadId);
     }
+  };
+
+  /**
+   * The text of a voice or video note in the owner's secretary chats, as
+   * secretary mode recorded it (docs/secretary.md): the stored transcript,
+   * else one run of the transcriber, stored (a failed attempt is not tried
+   * again). Never one the record keeps no file for, one the bot sent as the
+   * owner, or one `secretary.exclude` now excludes. Nothing shows in the chat.
+   */
+  const transcribeSecretaryNote = async (chatId: number, messageId: number): Promise<string> => {
+    const note = store.business.note(chatId, messageId);
+    if (note === undefined || (note.ownerId !== undefined && note.ownerId !== bot.ownerId)) {
+      throw new TranscribeError(
+        `message ${messageId} in secretary chat ${chatId} is not a recorded voice or video note with its file`,
+      );
+    }
+    const config = liveSecretary;
+    if (
+      config === undefined ||
+      excludedBy(config.exclude, {
+        chatId,
+        chatUsername: note.chatUsername,
+        fromBot: note.fromBot,
+        kind: note.media.kind,
+      }) !== undefined
+    ) {
+      throw new TranscribeError(
+        `message ${messageId} in secretary chat ${chatId} is excluded from secretary mode's record`,
+      );
+    }
+    const transcript = note.media.transcript;
+    if (transcript?.ok === true) {
+      return transcript.text;
+    }
+    if (transcript?.ok === false) {
+      throw new TranscribeError(`transcribing it failed before (${transcript.error})`);
+    }
+    return runTranscriber(chatId, messageId, note.media, (outcome) =>
+      store.business.saveTranscript(chatId, messageId, outcome),
+    );
   };
 
   /**
@@ -2343,6 +2412,40 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
     const lines = factLines(known.facts, now());
     return `${reply}\n\nThis session (${known.name}):\n${lines.map((line) => `  ${line}`).join("\n")}`;
+  };
+
+  /**
+   * The owner's bare `/plans` in their private chat, outside a session's topic: the plans
+   * dialogue (docs/design/credential-custody.md#the-plans-dialogue). In a session's topic, and
+   * with a plan's name (`/plans <name>`), it stays the runner's: the session's plan and a
+   * switch. False when the message is no such command.
+   */
+  const plansCommand = async (message: TgMessage): Promise<boolean> => {
+    if (
+      message.chat.type !== "private" ||
+      message.chat.id !== bot.ownerId ||
+      message.from?.id !== bot.ownerId
+    ) {
+      return false;
+    }
+    const command = /^\/plans(?:@([A-Za-z0-9_]+))?\s*$/.exec(message.text ?? "");
+    if (
+      command === null ||
+      (command[1] !== undefined &&
+        command[1].toLowerCase() !== (identity.username ?? "").toLowerCase())
+    ) {
+      return false;
+    }
+    const threadId = threadOf(message);
+    if (threadId !== undefined && sessionTopics.identityOf(threadId) !== undefined) {
+      // A session's topic: its runner's /plans (the session's plan and a switch).
+      return false;
+    }
+    // Not awaited: the runners may take seconds to answer.
+    void plansForms
+      .open({ chatId: message.chat.id, threadId, input: {} })
+      .catch((error: unknown) => log(`/plans failed: ${(error as Error).message}`));
+    return true;
   };
 
   /**
@@ -3800,6 +3903,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     if (fresh && (await sandboxBriefCommand(received))) {
       return;
     }
+    // The owner's /plans outside a session's topic: the plans dialogue (in one, the runner's).
+    if (fresh && (await plansCommand(received))) {
+      return;
+    }
     const message = await moveTagged(withMovedReply(received));
     if (
       message.forward_origin !== undefined &&
@@ -3977,8 +4084,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       message.chat.type !== "channel" &&
       !isEphemeral(message)
     ) {
-      const text = messageText(message);
-      if (text !== undefined && text.trim() !== "") {
+      const text = messageText(message) ?? "";
+      // A voice or video note is observed with no caption too: its words are its transcript's.
+      const noteFile = message.voice ?? message.video_note;
+      const note: ObservedNote | undefined =
+        noteFile === undefined
+          ? undefined
+          : {
+              kind: message.voice !== undefined ? "voice" : "video_note",
+              ...(noteFile.duration !== undefined && { duration: noteFile.duration }),
+            };
+      if (text.trim() !== "" || note !== undefined) {
         const from = message.from;
         const fromName = from === undefined ? undefined : senderName(from);
         const repliedTo = replyTarget(message);
@@ -3986,6 +4102,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           type: "message",
           chatId: message.chat.id,
           chatType: message.chat.type,
+          ...(message.chat.username !== undefined && { chatUsername: message.chat.username }),
+          kind: messageKind(message as unknown as Record<string, unknown>),
           ...(threadId !== undefined && { threadId }),
           messageId: message.message_id,
           ...(repliedTo !== undefined &&
@@ -3997,6 +4115,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             ...(from?.is_bot === true && { bot: true }),
           },
           text,
+          ...(note !== undefined && { note }),
           via: forTag
             ? "watch"
             : decision.action === "forward" || decision.action === "collect"
@@ -4987,23 +5106,30 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   // The config's grants as the switchboard runs them (read per check).
   let liveGrants = bot.grants;
   // Reloading the config (config-reload.ts): extensions' sections and the sandboxes go live.
+  /** The bot's config as its files say now (a reload's, and the plan list's). */
+  const loadOwnBot =
+    deps.reloadBotConfig ??
+    (async () => {
+      const config = await loadConfig(deps.configFile ?? defaultConfigPath());
+      const invalid = invalidBotError(config, bot.name);
+      if (invalid !== undefined) {
+        throw invalid;
+      }
+      const found = config.bots.get(bot.name);
+      if (found === undefined) {
+        throw new ConfigError(`the config has no bot ${bot.name} any more`);
+      }
+      return found;
+    });
   const reloader = new ConfigReloader({
     current: bot,
-    load:
-      deps.reloadBotConfig ??
-      (async () => {
-        const config = await loadConfig(deps.configFile ?? defaultConfigPath());
-        const invalid = invalidBotError(config, bot.name);
-        if (invalid !== undefined) {
-          throw invalid;
-        }
-        const found = config.bots.get(bot.name);
-        if (found === undefined) {
-          throw new ConfigError(`the config has no bot ${bot.name} any more`);
-        }
-        return found;
-      }),
+    load: loadOwnBot,
     parts: [
+      {
+        // The bot's plan list: read from the files whenever asked (readBotPlans), so live.
+        keys: ["custody"],
+        apply: async () => ({ applied: ["custody"], restart: [] }),
+      },
       {
         // Read per check: live.
         keys: ["grants"],
@@ -5112,6 +5238,45 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           log: (line) => events.info("settings.edited", line, {}),
         })
       : undefined;
+  /**
+   * The bot's plan list (`custody.plans`), as its files say now: an edit from /plans (this bot's,
+   * or another bot's Delete) counts at once. The running config's when the files don't load.
+   */
+  const readBotPlans = async (): Promise<string[] | undefined> => {
+    try {
+      return (await loadOwnBot()).custody?.plans;
+    } catch (error) {
+      log(`reading the bot's plan list: ${(error as Error).message}; the running config's`);
+      return reloader.current.custody?.plans;
+    }
+  };
+  /** Writes a bot's plan list into its section, or its settings file when it has one. */
+  const editBotPlans = async (
+    section: string | undefined,
+    target: Pick<BotConfig, "name" | "configName" | "managedBy">,
+    plans: string[],
+  ): Promise<void> => {
+    if (target.managedBy !== undefined || section === undefined) {
+      throw new Error(`${target.name} has no section of its own in the config to write`);
+    }
+    const editor =
+      target.name === bot.name && settingsEditor !== undefined
+        ? settingsEditor
+        : new SettingsEditor({
+            configFile: deps.configFile ?? defaultConfigPath(),
+            section: [section, target.configName],
+            bot: target.name,
+            log: (line) => events.info("settings.edited", line, {}),
+          });
+    await editor.edit([{ path: ["custody", "plans"], value: plans, preferSettings: true }]);
+  };
+  /** The bots whose config lists a plan by this name (this one among them). */
+  const botsListingPlan = async (plan: string): Promise<BotConfig[]> => {
+    const config = await loadConfig(deps.configFile ?? defaultConfigPath());
+    return [...config.bots.values()].filter(
+      (entry) => entry.custody?.plans.includes(plan) === true,
+    );
+  };
   const extensions = new ExtensionHost({
     bot: {
       name: bot.name,
@@ -5280,9 +5445,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         hand_off: delivered.handOff !== undefined,
       });
     },
-    // Model jobs watched for hangs (docs/design/model-tools.md#hangs): a session's by its runner,
-    // the rest nowhere yet.
-    watchSessionJob: (identity, job) => server.watchModelJob(identity, job),
+    // Model calls, given to the linked runners (docs/design/model-tools.md#where-model-calls-run).
+    callModel: (request, signal) => server.callModel(request, signal),
+    modelServers: (capability) => server.modelServers(capability),
     // A request that carries a person's files is bound by the bot's upload limit.
     uploadMaxBytes: () => drops?.maxUploadBytes ?? DEFAULT_UPLOAD_MAX_BYTES,
     // Model tools' metering (docs/design/model-tools.md#metering).
@@ -5364,7 +5529,35 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     history: (query) => store.storedMessages(query),
     sessionHistory: (query) => store.sessionMessages.stored(query),
+    // Secretary mode's record: only what `secretary:` had recorded.
+    secretaryHistory: (query) => store.business.stored(query),
+    transcription: () => transcription.state(),
+    // Only a note `sdk.history.messages` gives: the owner's, or from someone with access.
+    transcribe: async (chatId, messageId) => {
+      const sender = store.senderOf(chatId, messageId);
+      if (
+        sender === undefined ||
+        (sender !== bot.ownerId && store.accessOf(sender, bot.ownerId) === "none")
+      ) {
+        throw new TranscribeError(
+          `message ${messageId} in chat ${chatId} is not a stored message from someone with access`,
+        );
+      }
+      return (await transcribeNote(chatId, messageId, false, undefined, true)).text;
+    },
+    // Only a note of secretary mode's record of the owner's chats.
+    transcribeSecretary: (chatId, messageId) => transcribeSecretaryNote(chatId, messageId),
   });
+  /**
+   * The hand-over of what was queued while no session was attached: it runs
+   * just after an attach, never once the switchboard stops (its store closes
+   * right after), and a stop waits for one already running.
+   */
+  const queueFlush: {
+    stopping: boolean;
+    timer: NodeJS.Timeout | undefined;
+    running: Set<Promise<void>>;
+  } = { stopping: false, timer: undefined, running: new Set() };
   // Watched forum topics (watch: topics:, topic_watch): what came while no
   // session was attached waits for the next one.
   const topicQueue = new TopicQueue({
@@ -5922,6 +6115,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       );
     },
     removeButtons: (chatId, messageId) => telegram.removeButtons(chatId, messageId),
+    sendsTo: (chatId, threadId) => dmThreads.resolve(chatId, threadId),
     prompt: (chatId, threadId, text, placeholder) =>
       formSend(chatId, threadId, { html: escapeHtml(text) }, { placeholder }),
     delete: async (chatId, messageId) => {
@@ -6010,6 +6204,44 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     formPort,
   );
   forms.add(grantsForms);
+  // /plans: the bot's custody plans (docs/design/credential-custody.md#the-plans-dialogue).
+  const plansForms = new FormEngine(
+    plansForm({
+      // The server is made later on: read when the dialogue asks.
+      runners: () => server.spawnFormRunners(undefined).runners,
+      get queries() {
+        return server.spawnQueries;
+      },
+      botPlans: readBotPlans,
+      setBotPlans: async (plans) => {
+        await editBotPlans(configSection, bot, plans);
+      },
+      botsListing: async (plan) => (await botsListingPlan(plan)).map((entry) => entry.name),
+      detachEverywhere: async (plan) => {
+        const detached: string[] = [];
+        const failed: string[] = [];
+        for (const entry of await botsListingPlan(plan)) {
+          const section = ENVIRONMENT_SECTIONS.find(([, env]) => env === entry.environment)?.[0];
+          try {
+            await editBotPlans(
+              section,
+              entry,
+              (entry.custody?.plans ?? []).filter((name) => name !== plan),
+            );
+            detached.push(entry.name);
+          } catch (error) {
+            failed.push(`${entry.name}: ${(error as Error).message}`);
+          }
+        }
+        return { detached, failed };
+      },
+      facts: (custodian, plan) => store.planFacts.get(custodian, plan),
+      forgetFacts: (custodian, plan) => store.planFacts.forget(custodian, plan),
+      now,
+    }),
+    formPort,
+  );
+  forms.add(plansForms);
   /**
    * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,
@@ -6472,6 +6704,18 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       if (from.id !== bot.ownerId) {
         dialogs.close(open.id, "refused");
         return false;
+      }
+      if (command?.name !== "cancel" && form.awaitingSecret()) {
+        // A secret (a login's one-time code): out of the chat at once, never stored or routed.
+        void telegram
+          .callApi("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id })
+          .catch((error: unknown) =>
+            log(`deleting a secret answer failed: ${(error as Error).message}`),
+          );
+        telemetry.routed("dialog");
+        dialogs.taken(open.id, message.message_id);
+        void form.answer(message.text ?? "");
+        return true;
       }
       store.record(
         message,
@@ -7452,15 +7696,21 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     draft: (request: DraftRequest) => showDraft(request),
     ...(bot.streamDrafts === true && { streamDrafts: true }),
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
-    meter: (sessionId, attachedLabel, meter, message, trigger) => {
+    meter: (sessionId, attachedLabel, meter, message, trigger, source) => {
       const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);
-      store.usage.add(meter, { id: sessionId, label }, message, Date.now(), trigger);
+      store.usage.add(meter, { id: sessionId, label }, message, Date.now(), trigger, source);
       telemetry.metered(meter, label, message, trigger);
     },
     usage: (range, by) =>
-      labelUsers(store.usage.report(range, by), userNamer(store.grants(), bot.ownerId)),
+      labelRunners(
+        labelUsers(store.usage.report(range, by), userNamer(store.grants(), bot.ownerId)),
+        (runner) => store.sessions.identity(runner)?.name,
+      ),
     imageUsage: (range, by) =>
-      labelImageUsers(store.imageUsage.report(range, by), userNamer(store.grants(), bot.ownerId)),
+      labelRunners(
+        labelImageUsers(store.imageUsage.report(range, by), userNamer(store.grants(), bot.ownerId)),
+        (runner) => store.sessions.identity(runner)?.name,
+      ),
     parts: { bot: bot.name, head: () => extensions.partsHead() },
     observe: (event) => observe?.(event),
     extensions: {
@@ -7558,6 +7808,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
     jobs: () => ({ jobs: jobClock.list() }),
+    // Credential custody: the bot's plan list for its runners, and the plans' usage readings.
+    botPlans: readBotPlans,
+    planFact: (fact) => store.planFacts.record(fact),
     runtimeSettings: {
       report: () => runtimeSettings.report(),
       save: (expect) => runtimeSettings.save(expect),
@@ -7799,20 +8052,29 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     onAttachedChange: (label, sessionId) => {
       widgets.setDriver(label === undefined ? undefined : `session ${label}`);
       void updateGeneralIntro();
-      if (sessionId !== undefined) {
+      if (sessionId !== undefined && !queueFlush.stopping) {
         // Watch events queued while none was attached, once the attach is answered.
-        setTimeout(() => {
-          router.flushQueue().catch((error: unknown) => {
+        clearTimeout(queueFlush.timer);
+        queueFlush.timer = setTimeout(() => {
+          queueFlush.timer = undefined;
+          if (queueFlush.stopping) {
+            return;
+          }
+          const watched = router.flushQueue().catch((error: unknown) => {
             events.warn("watch.flush_failed", "handing queued watch events over failed", {
               error: (error as Error).message,
             });
           });
-          topicQueue.flush().catch((error: unknown) => {
+          const topics = topicQueue.flush().catch((error: unknown) => {
             events.warn("topic_watch.flush_failed", "handing queued topic messages over failed", {
               error: (error as Error).message,
             });
           });
-        }, 0).unref();
+          const running = Promise.all([watched, topics]).then(() => undefined);
+          queueFlush.running.add(running);
+          void running.finally(() => queueFlush.running.delete(running));
+        }, 0);
+        queueFlush.timer.unref();
       }
     },
     onCommandsChange: (project) => {
@@ -8013,6 +8275,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     server,
     transcription,
     async stop() {
+      queueFlush.stopping = true;
+      clearTimeout(queueFlush.timer);
+      queueFlush.timer = undefined;
       clearInterval(pruneTimer);
       jobClock.stop();
       clearInterval(alertTimer);
@@ -8049,6 +8314,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await menus;
       await telegram.stopPolling();
       await server.close();
+      // A hand-over under way ends while the store is still open; what it has
+      // not handed over stays queued for the next switchboard.
+      await Promise.all(queueFlush.running);
     },
   };
 }

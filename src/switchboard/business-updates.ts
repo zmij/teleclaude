@@ -4,6 +4,8 @@
  * Everything in them is untrusted: names, usernames and texts are people's.
  */
 
+import { messageKind } from "../shared/exclude.js";
+
 export interface BusinessConnectionUpdate {
   id: string;
   user: { id: number; name?: string; username?: string };
@@ -31,6 +33,20 @@ export interface BusinessMessageUpdate {
   kind: string;
   /** It was forwarded: someone else's words (its edits are recorded, never passed on). */
   forwarded?: boolean;
+  /** A voice or video note's file, kept to transcribe it later (docs/transcription.md). */
+  note?: BusinessNoteFile;
+}
+
+/** A business voice or video note's file, as Telegram describes it. */
+export interface BusinessNoteFile {
+  kind: "voice" | "video_note";
+  fileId: string;
+  fileUniqueId: string;
+  /** Bytes. */
+  size?: number;
+  mime?: string;
+  /** Seconds. */
+  duration?: number;
 }
 
 export type BusinessUpdate =
@@ -44,27 +60,6 @@ export const BUSINESS_UPDATE_TYPES = [
   "business_message",
   "edited_business_message",
   "deleted_business_messages",
-] as const;
-
-/** Content fields of a message, in the order a message's kind is named by. */
-const KINDS = [
-  "text",
-  "photo",
-  "video",
-  "voice",
-  "video_note",
-  "audio",
-  "document",
-  "animation",
-  "sticker",
-  "location",
-  "venue",
-  "contact",
-  "poll",
-  "dice",
-  "story",
-  "checklist",
-  "gift",
 ] as const;
 
 function isId(value: unknown): value is number {
@@ -84,6 +79,28 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+/** A voice or video note's file in a message; undefined when it has none, or it can't be read. */
+function noteFileOf(r: Record<string, unknown>, kind: string): BusinessNoteFile | undefined {
+  if (kind !== "voice" && kind !== "video_note") {
+    return undefined;
+  }
+  const file = record(r[kind]);
+  const fileId = str(file?.file_id);
+  const fileUniqueId = str(file?.file_unique_id);
+  if (file === undefined || fileId === undefined || fileUniqueId === undefined) {
+    return undefined;
+  }
+  const mime = str(file.mime_type);
+  return {
+    kind,
+    fileId,
+    fileUniqueId,
+    ...(isId(file.file_size) && file.file_size >= 0 && { size: file.file_size }),
+    ...(mime !== undefined && { mime }),
+    ...(isId(file.duration) && file.duration >= 0 && { duration: file.duration }),
+  };
 }
 
 /** A business_connection object; undefined when it can't be read. */
@@ -144,7 +161,8 @@ export function parseBusinessMessage(raw: unknown): BusinessMessageUpdate | unde
   const chatUsername = str(chat.username);
   const sender = record(r.sender_business_bot);
   const text = str(r.text) ?? str(r.caption);
-  const kind = KINDS.find((key) => r[key] !== undefined) ?? "other";
+  const kind = messageKind(r);
+  const note = noteFileOf(r, kind);
   return {
     connectionId,
     chat: {
@@ -169,6 +187,7 @@ export function parseBusinessMessage(raw: unknown): BusinessMessageUpdate | unde
     ...(text !== undefined && { text }),
     kind,
     ...(r.forward_origin !== undefined && { forwarded: true }),
+    ...(note !== undefined && { note }),
   };
 }
 

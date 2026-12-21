@@ -31,7 +31,6 @@ import {
   type FormHandle,
   type HelperAnswer,
   type HelperAsk,
-  type JobWatch,
   type ObservedEvent,
   type PermissionCheck,
   type PermissionVerdict,
@@ -47,6 +46,8 @@ import {
   type SourceWatch,
   type StoredMessage,
   type StoredMessagesQuery,
+  type StoredSecretaryMessage,
+  type StoredSecretaryMessagesQuery,
   type StoredSessionMessagesQuery,
   type StoredSessionMessageView,
   type TakenDocument,
@@ -63,16 +64,19 @@ import {
   MAX_CHANNEL_TIMEOUT_MS,
   type RunnerPeer,
 } from "../shared/extension-channel.js";
+import type { Capability } from "../shared/grants.js";
 import { cleanFailure, type ImageResultEvent, madeImages } from "../shared/model-results.js";
 import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { SourceItemEvent } from "../shared/watch.js";
+import type { StoredBusinessQuery, StoredBusinessRow } from "./business-store.js";
 import { type CapCheck, checkCaps } from "./caps.js";
 import { sameValue } from "./config-reload.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
 import { routeProblem } from "./http-routes.js";
 import type { ImageCall } from "./image-usage-store.js";
+import type { ModelCallOutcome, ModelCallRequest, ModelServer } from "./model-dispatch.js";
 import type { HeadSide } from "./runner-channel.js";
 import type { SessionMessageCursor, StoredSessionMessage } from "./session-message-store.js";
 import {
@@ -318,6 +322,21 @@ export interface ExtensionHostDeps {
     after?: SessionMessageCursor | undefined;
     limit: number;
   }) => StoredSessionMessage[];
+  /** Reads secretary mode's record (`sdk.history.secretaryMessages`; default: none). */
+  secretaryHistory?: (query: StoredBusinessQuery) => StoredBusinessRow[];
+  /** The transcription state (`sdk.history.transcription`; default: not-configured). */
+  transcription?: () => Promise<string>;
+  /**
+   * A stored voice note's transcript, transcribed once (`sdk.history.transcribe`;
+   * default: refused). Only a message `sdk.history.messages` gives: the caller checks.
+   */
+  transcribe?: (chatId: number, messageId: number) => Promise<string>;
+  /**
+   * A secretary chat's voice note's transcript, transcribed once
+   * (`sdk.history.transcribeSecretary`; default: refused). The caller checks
+   * it is a note of the owner's record that keeps its file.
+   */
+  transcribeSecretary?: (chatId: number, messageId: number) => Promise<string>;
   /** The bot's Mini Apps, once they are there (none without `apps:`). */
   apps?: () => HostApps | undefined;
   /** The bundled extensions' manifests (default: none). */
@@ -342,15 +361,10 @@ export interface ExtensionHostDeps {
     event: ImageResultEvent,
     images: readonly { bytes: Uint8Array; name: string }[],
   ) => Promise<void>;
-  /**
-   * Watches a session's model job through that session's runner (`sdk.jobs.watch`): its runner,
-   * when it has one, is told the job runs until `end`, and may cancel it (`cancel`). None:
-   * sessions' jobs are not watched.
-   */
-  watchSessionJob?: (
-    identity: string,
-    job: { key: string; line: string; cancel?: () => void },
-  ) => JobWatch;
+  /** Gives a model call to a capable runner (`sdk.models.call`; none: no runner makes any). */
+  callModel?: (request: ModelCallRequest, signal: AbortSignal) => Promise<ModelCallOutcome>;
+  /** The runners that serve a capability now (`sdk.models.servers`). */
+  modelServers?: (capability: Capability) => ModelServer[];
   /** The bot's upload limit (`sdk.apps.uploadMaxBytes`; default: the one-shot links' default). */
   uploadMaxBytes?: () => number;
   /** Counts an image call in the bot's roll-up (`sdk.metering.images`; none: not counted). */
@@ -845,38 +859,14 @@ export class ExtensionHost {
           );
         },
       },
-      jobs: {
-        watch: (job) => {
-          if (job.session !== undefined) {
-            const watch = deps.watchSessionJob?.(job.session.identity, {
-              key: `${name}:${job.id}`,
-              line: job.line,
-              ...(job.cancel !== undefined && { cancel: job.cancel.run }),
-            });
-            let ended = false;
-            return {
-              end: () => {
-                if (!ended) {
-                  ended = true;
-                  watch?.end();
-                }
-              },
-              pause: () => {
-                if (!ended) {
-                  watch?.pause();
-                }
-              },
-              resume: () => {
-                if (!ended) {
-                  watch?.resume();
-                }
-              },
-            };
-          }
-          // No runner to watch it (an app's job): nothing watches it yet; model calls are
-          // moving into the runners' harness hosts (docs/design/model-tools.md#hangs).
-          return { end: () => {}, pause: () => {}, resume: () => {} };
-        },
+      models: {
+        call: (request, signal) =>
+          deps.callModel?.(request, signal) ??
+          Promise.resolve({
+            ok: false,
+            failure: { kind: "unavailable", message: "no runner makes model calls here" },
+          }),
+        servers: (capability) => deps.modelServers?.(capability) ?? [],
       },
       metering: {
         images: (call) => {
@@ -891,6 +881,12 @@ export class ExtensionHost {
               edit: call.edit,
               images: call.images,
               ...(call.spent !== undefined && { spent: call.spent }),
+              ...(call.source !== undefined && {
+                source: {
+                  ...(typeof call.source.runner === "string" && { runner: call.source.runner }),
+                  ...(typeof call.source.plan === "string" && { plan: call.source.plan }),
+                },
+              }),
             });
           } catch (error) {
             log.warn("metering-failed", "an image call was not counted", {
@@ -1027,6 +1023,20 @@ export class ExtensionHost {
       history: {
         messages: (query) => readHistory(deps, query),
         sessionMessages: (query) => readSessionHistory(deps, query),
+        secretaryMessages: (query) => readSecretaryHistory(deps, query),
+        transcription: async () => (await deps.transcription?.()) ?? "not-configured",
+        transcribe: async (chatId, messageId) => {
+          if (deps.transcribe === undefined) {
+            throw new Error("this switchboard does not transcribe");
+          }
+          return deps.transcribe(chatId, messageId);
+        },
+        transcribeSecretary: async (chatId, messageId) => {
+          if (deps.transcribeSecretary === undefined) {
+            throw new Error("this switchboard does not transcribe secretary chats' notes");
+          }
+          return deps.transcribeSecretary(chatId, messageId);
+        },
       },
       permissions: {
         check: async (request) => {
@@ -1812,6 +1822,7 @@ export function readHistory(
     chats: query.chats,
     excludeChats: query.excludeChats,
     after: query.after,
+    notes: query.notes,
     limit: query.limit,
   });
   const access = new Map<number, boolean>();
@@ -1841,6 +1852,7 @@ export function readHistory(
         : {
             id: row.senderId as number,
             ...(row.senderName !== undefined && { name: row.senderName }),
+            ...(row.senderBot === true && { bot: true }),
           },
       text: row.text,
       via: own
@@ -1856,6 +1868,16 @@ export function readHistory(
         }),
       ...(row.forwarded === true && { forwarded: true }),
       ...(own && row.session !== undefined && { session: row.session }),
+      ...(row.chatUsername !== undefined && { chatUsername: row.chatUsername }),
+      ...(row.kind !== undefined && { kind: row.kind }),
+      ...(row.note !== undefined && {
+        note: {
+          kind: row.note.kind,
+          ...(row.note.duration !== undefined && { duration: row.note.duration }),
+          ...(row.note.transcript?.ok === true && { transcript: row.note.transcript.text }),
+          ...(row.note.transcript?.ok === false && { failed: true }),
+        },
+      }),
     });
   }
   return messages;
@@ -1886,6 +1908,48 @@ export function readSessionHistory(
       ...(message.replyTo !== undefined && { replyTo: message.replyTo }),
       text: message.text,
       ...(message.concerns !== undefined && { concerns: message.concerns }),
+    }));
+}
+
+/** `sdk.history.secretaryMessages`: secretary mode's record, as extensions see it. */
+export function readSecretaryHistory(
+  deps: Pick<ExtensionHostDeps, "secretaryHistory">,
+  query: StoredSecretaryMessagesQuery,
+): StoredSecretaryMessage[] {
+  if (deps.secretaryHistory === undefined) {
+    return [];
+  }
+  return deps
+    .secretaryHistory({
+      since: query.since,
+      until: query.until,
+      after: query.after,
+      limit: query.limit,
+    })
+    .map((row) => ({
+      cursor: { chatId: row.chatId, at: row.at, seq: row.seq },
+      chatId: row.chatId,
+      ...(row.chatName !== undefined && { chatName: row.chatName }),
+      ...(row.chatUsername !== undefined && { chatUsername: row.chatUsername }),
+      ...(row.chatBot === true && { chatBot: true }),
+      messageId: row.messageId,
+      at: row.at,
+      outgoing: row.outgoing,
+      from: row.from,
+      kind: row.kind,
+      // As `observe` has it: media without a caption is named by its kind.
+      text: row.text ?? `(${row.kind})`,
+      ...(row.edited === true && { edited: true }),
+      ...(row.deleted === true && { deleted: true }),
+      ...(row.note !== undefined && {
+        note: {
+          kind: row.note.kind,
+          ...(row.note.duration !== undefined && { duration: row.note.duration }),
+          ...(row.note.transcript?.ok === true && { transcript: row.note.transcript.text }),
+          ...(row.note.transcript?.ok === false && { failed: true }),
+          ...(!row.note.file && { noFile: true }),
+        },
+      }),
     }));
 }
 

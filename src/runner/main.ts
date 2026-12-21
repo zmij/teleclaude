@@ -48,11 +48,13 @@ import {
   type Secret,
 } from "../shared/config.js";
 import { writeConfigEdit } from "../shared/config-edit.js";
+import { custodyPaths, type PlanInfo } from "../shared/custody.js";
 import { exitFlushed } from "../shared/exit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
+import type { ModelFacts } from "../shared/model-calls.js";
 import { runtimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import { sandboxSocketPath } from "../shared/sandboxes.js";
@@ -87,15 +89,19 @@ import { listConversations, resumeProblem } from "./conversations.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
 import {
+  answerCustodyQuery,
   askCustodian,
   CustodianClient,
+  codexCredentials,
   currentPlan,
   custodian as custodianCommand,
   custodianRunning,
+  custodyPlans,
   keyWarning,
   planCredentials,
   planProblem,
   plansFor,
+  withBotPlans,
 } from "./custody.js";
 import type { DeliveryBot } from "./delivery.js";
 import { DraftBudget } from "./draft-budget.js";
@@ -114,6 +120,8 @@ import {
 } from "./leftovers.js";
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
 import { migrate, migrateDeps } from "./migrate.js";
+import { ModelCalls } from "./model-calls.js";
+import { ModelCapabilities } from "./model-capabilities.js";
 import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
 import { SessionOutput } from "./output.js";
 import { RunnerPartChannel } from "./part-channel.js";
@@ -491,32 +499,69 @@ async function runRunner(run: RunArgs): Promise<number> {
     );
     return 2;
   }
-  // One way to the custodian for all the runner's sessions: its version checked first.
+  // One way to the custodian for all the runner's sessions: its version checked first. It also
+  // answers the /plans dialogue for this user, custody or not (it starts nothing until asked).
+  const custodianClient = new CustodianClient({
+    ask: (request, start, wait) =>
+      askCustodian(request, {
+        script: fileURLToPath(import.meta.url),
+        start,
+        ...(wait === true && { wait }),
+      }),
+    running: custodianRunning,
+    version: readBuild().version,
+    sleep: (ms) => delay(ms),
+    log,
+  });
+  // The bot's own plan list (custody.plans in its config) takes the place of the runner
+  // config's: asked of the bot's switchboard now, and again at each spawn.
+  const asked = await askBotPlans(cwd, bot);
+  if (!asked.ok) {
+    log(`the bot's plan list: ${asked.error}; going on with the runner config's custody`);
+  }
+  const botList = asked.ok ? asked.plans : undefined;
   const custodian =
-    effective.custody === undefined
-      ? undefined
-      : new CustodianClient({
-          ask: (request, start) =>
-            askCustodian(request, { script: fileURLToPath(import.meta.url), start }),
-          running: custodianRunning,
-          version: readBuild().version,
-          sleep: (ms) => delay(ms),
-          log,
-        });
+    effective.custody === undefined && botList === undefined ? undefined : custodianClient;
   // Credential custody (docs/design/credential-custody.md): the plans of the harness's provider,
   // through its custody adapter. claude on Codex models (the proxy) runs on none.
-  const custody = effective.custody;
   const custodyAdapter = HARNESS_ADAPTERS[effective.harness].custody;
-  if (custody !== undefined && custodyAdapter === undefined) {
+  if (effective.custody !== undefined && custodyAdapter === undefined) {
     process.stderr.write(
       `teleclaude: a session in ${effective.harness} can't run on custody plans (leave custody: out)\n`,
     );
     return 2;
   }
+  /** The runner's choice with the bot's list; plans its sessions can't run on left out. */
+  const choiceWith = async (list: string[] | undefined) => {
+    if (list === undefined) {
+      return effective.custody;
+    }
+    let usable: Set<string> | undefined;
+    try {
+      const plans = await custodyPlans((request) => custodianClient.ask(request));
+      usable = new Set(
+        plans
+          .filter(
+            (plan) =>
+              plan.provider === custodyAdapter?.provider &&
+              custodyAdapter.tokenEnv[plan.kind] !== undefined,
+          )
+          .map((plan) => plan.name),
+      );
+    } catch (error) {
+      log(`the custodian couldn't list its plans: ${(error as Error).message}`);
+    }
+    return withBotPlans(effective.custody, list, usable);
+  };
+  let custody = await choiceWith(botList);
+  if (botList !== undefined) {
+    log(`the bot's plans: ${custody?.plans.join(", ") || "none its sessions can run on"}`);
+  }
   if (
     effective.provider === "codex" &&
-    custody !== undefined &&
-    (custody.plans.length > 0 || [...custody.sessions.values()].some((list) => list.length > 0))
+    effective.custody !== undefined &&
+    (effective.custody.plans.length > 0 ||
+      [...effective.custody.sessions.values()].some((list) => list.length > 0))
   ) {
     process.stderr.write(
       "teleclaude: custody plans are Claude plans; a session on Codex models runs without them (leave custody: out)\n",
@@ -591,6 +636,46 @@ async function runRunner(run: RunArgs): Promise<number> {
       }
     },
   });
+  // The model tools its harness hosts serve on its user's plans (docs/design/model-tools.md):
+  // only with custody, checked when it starts and when it spawns a session.
+  const modelPlans = (): Promise<PlanInfo[]> =>
+    custodian === undefined
+      ? Promise.resolve([])
+      : custodyPlans((request) => custodian.ask(request));
+  // Only Codex serves model tools, so far: a Codex plan's sign-in folder.
+  const modelPlanEnv = async (plan: PlanInfo): Promise<NodeJS.ProcessEnv> => {
+    if (custodian === undefined || plan.provider !== "codex") {
+      throw new Error(`no model tools are served on ${plan.provider} plans`);
+    }
+    return {
+      ...process.env,
+      ...(await codexCredentials(plan.name, (request) => custodian.ask(request))),
+    };
+  };
+  // The calls its switchboards give it: without custody it has no plan, so it makes none.
+  const modelCalls = new ModelCalls({
+    adapters: HARNESS_ADAPTERS,
+    plans: modelPlans,
+    planEnv: modelPlanEnv,
+    log,
+  });
+  const modelTools =
+    custodian === undefined
+      ? undefined
+      : new ModelCapabilities(
+          {
+            runner: randomBytes(12).toString("hex"),
+            adapters: HARNESS_ADAPTERS,
+            plans: modelPlans,
+            planEnv: modelPlanEnv,
+            log,
+          },
+          () => {
+            for (const session of sessions.values()) {
+              session.link.reportModelFacts();
+            }
+          },
+        );
   /** A session on Anthropic listed Claude's models: the catalog asks again when they changed. */
   const onClaudeModels = (models: string[]): void => {
     if (anthropicModels.report(models)) {
@@ -862,6 +947,14 @@ async function runRunner(run: RunArgs): Promise<number> {
             throw new Error(problem);
           }
         }
+        // The bot's list as it is now (the owner may have changed it in /plans); kept as it was
+        // when the switchboard can't say. A runner that started without custody stays so.
+        if (custodian !== undefined) {
+          const now = await askBotPlans(cwd, bot);
+          if (now.ok) {
+            custody = await choiceWith(now.plans);
+          }
+        }
         // Its plans: its own in the config, else the ones of the session it was asked from.
         const plans =
           provider === "codex"
@@ -877,6 +970,8 @@ async function runRunner(run: RunArgs): Promise<number> {
         records.push(record);
         await keepRecords();
         await startSpawn(record, prepared.message, spec.resume);
+        // A spawn checks the model tools again (owner's decision), in the background.
+        void modelTools?.check("spawn");
         log(
           `the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}${record.label === undefined ? "" : ` (${record.label})`}`,
         );
@@ -1055,6 +1150,19 @@ async function runRunner(run: RunArgs): Promise<number> {
             listConversations(folder, page, { inUse: conversationInUse }),
           spawns: () => listSpawns(spawnControl),
           leftovers: () => listLeftovers(leftoverDeps),
+          // The /plans dialogue: this user's custodian, custody or not.
+          custody: async (query) => {
+            const answer = await answerCustodyQuery(query, {
+              ask: (request) => custodianClient.ask(request),
+              wait: (request) => custodianClient.wait(request),
+              hasCustody: async () => existsSync(custodyPaths(homedir()).file),
+            });
+            if (query.what !== "custody-plans") {
+              // A plan gone or its allow: changed: the model tools this runner serves, again.
+              void modelTools?.check("custody");
+            }
+            return answer;
+          },
           log,
         },
         event.query,
@@ -1063,10 +1171,13 @@ async function runRunner(run: RunArgs): Promise<number> {
     busy: () => busy.report(),
     onBusy: (folders) => busy.setOthers(folders),
     models: () => catalog.list(),
+    ...(modelTools !== undefined && { modelFacts: () => modelTools.facts }),
+    modelCalls,
     onClaudeModels,
   };
   let codex: CodexSignIn | undefined;
-  const ownPlans = plansFor(custody, name);
+  // A runner on Codex models runs its own session without plans (the bot's list is Claude's).
+  const ownPlans = effective.provider === "codex" ? undefined : plansFor(custody, name);
   await markBusy(name, cwd);
   const ownEnv =
     codexEnvironment === undefined && capabilitiesEnv === undefined
@@ -1118,6 +1229,8 @@ async function runRunner(run: RunArgs): Promise<number> {
   if (configFile !== undefined) {
     log(`runner config: ${configFile}`);
   }
+  // The model tools, checked once it starts (owner's decision), in the background.
+  void modelTools?.check("start");
   if (codexEnvironment !== undefined) {
     log(
       `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`,
@@ -1499,6 +1612,10 @@ interface SessionCommon {
   onBusy(folders: OtherBusyFolder[]): void;
   /** The models it offers for spawns, by provider. */
   models(): ProviderModels[];
+  /** The model tools it serves (docs/design/model-tools.md); none without custody. */
+  modelFacts?: () => ModelFacts | undefined;
+  /** The model calls the runner makes for its switchboards. */
+  modelCalls: ModelCalls;
   /** A session on Anthropic listed Claude's models (its `initialize` answer). */
   onClaudeModels(models: string[]): void;
 }
@@ -1626,7 +1743,12 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       drafts: common.drafts,
       onMessage: (message) => void conversation?.onOwnerMessage(message),
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
-      onModelJob: (event, bot) => conversation?.onModelJob(event, bot),
+      onModelCall: (callLink, event) =>
+        common.modelCalls.start(callLink, event, {
+          news: (news, bot) => conversation?.onModelJob(news, bot),
+        }),
+      onModelCallCancel: (callLink, call) => common.modelCalls.ended(callLink, call),
+      onLinkClosed: (connection) => common.modelCalls.linkClosed(connection),
       onQueueAction: (action, chatId, messageId, bot) =>
         conversation?.onQueueAction(action, chatId, messageId, bot),
       onQueuedEdit: (message) => conversation?.onQueuedEdit(message),
@@ -1648,12 +1770,15 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onBusy: common.onBusy,
       endedSpawns: common.endedSpawns,
       models: common.models,
+      ...(common.modelFacts !== undefined && { modelFacts: common.modelFacts }),
     },
   );
   // The custody plan it runs on: the owner's choice (kept in its state) while in its list.
   const credentials = common.credentials;
   const onPlans = spec.plans !== undefined && spec.plans.length > 0 && credentials !== undefined;
   let plan = currentPlan(spec.plans, spec.saved.plan);
+  /** The plan its running claude was launched on (a switch takes effect at the next launch). */
+  let launchedPlan: string | undefined;
   // Every session can start again at once (a switch of plans, another model, a restart).
   const relaunch = new Relaunch();
   const launch: LaunchPlan = {
@@ -1710,7 +1835,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       debug,
       persist: (value) => void state.update({ conversation: conversationField(value) }),
       ...(adapter.processes !== undefined && { processes: adapter.processes() }),
-      cancelJob: (job, bot) => link.cancelJob(job, bot),
+      cancelJob: (job) => Promise.resolve(common.modelCalls.cancel(job)),
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...(readBudget !== undefined && { readBudget }),
       ...(readLimits !== undefined && { readLimits }),
@@ -1780,7 +1905,11 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       draftSlots: common.draftBudget,
       ...(common.stall !== undefined && { stall: common.stall }),
       onWaiting: (waiting) => link.setWaiting(waiting),
-      onLimits: (reading) => link.reportLimits(reading),
+      // A reading on a plan is that plan's fact: the plan its claude was launched on.
+      onLimits: (reading) =>
+        link.reportLimits(
+          onPlans && launchedPlan !== undefined ? { ...reading, plan: launchedPlan } : reading,
+        ),
       onMenu: (menu) => link.reportMenu(menu),
       // Claude's models, from a session on Anthropic only: one on Codex lists Claude's too.
       onModels: (models) => {
@@ -1921,6 +2050,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
               ...(onPlans && {
                 credentials: async () => {
                   const launchPlan = plan ?? "";
+                  launchedPlan = launchPlan;
                   return { plan: launchPlan, secretEnv: await credentials(launchPlan) };
                 },
               }),
@@ -2461,6 +2591,32 @@ async function callExtensionTool(
     return reply.extensionAnswer ?? { text: "the bot gave no answer", error: true };
   } finally {
     connection.close();
+  }
+}
+
+/**
+ * The bot's own plan list (`custody.plans` in its config), asked of its switchboard (started if
+ * need be, as the runner's link would): `plans` absent when the bot has none. Not `ok` when the
+ * switchboard can't be asked, or is older and doesn't know the question.
+ */
+async function askBotPlans(
+  cwd: string,
+  bot: string | undefined,
+): Promise<{ ok: true; plans?: string[] } | { ok: false; error: string }> {
+  let connection: SwitchboardConnection | undefined;
+  try {
+    connection = await connectOrStartSwitchboard(await resolveTarget(cwd, bot));
+    const reply = await connection.request({ type: "bot-plans", sessionId: "runner" });
+    if (reply.botPlans === undefined) {
+      return { ok: false, error: "the switchboard gave no answer (an older version?)" };
+    }
+    return reply.botPlans.plans === undefined
+      ? { ok: true }
+      : { ok: true, plans: reply.botPlans.plans };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  } finally {
+    connection?.close();
   }
 }
 

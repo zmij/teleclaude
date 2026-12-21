@@ -5,9 +5,9 @@ import type {
   ExtensionSdk,
 } from "../../src/extension-sdk/index.js";
 import { formatDuration, parseDuration } from "../../src/shared/config.js";
+import { type ImageInput, sniffMime } from "../../src/shared/images.js";
 import type { ImagesConfig } from "./config.js";
 import { type ImageJobEnd, type ImageJobs, newJobId } from "./jobs.js";
-import { type ImageInput, sniffMime } from "./provider.js";
 
 /**
  * The app method (docs/design/model-tools.md#the-app-method): `app.images.generate(...)` in the

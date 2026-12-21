@@ -350,7 +350,7 @@ capabilities: [codex, xcode] # what this instance has at hand, reported with its
 commands: # the Claude Code commands and skills your menu offers as /h_ entries; none without it
   menu: [compact, code-review] # in this order; a session's own list under sessions: <name>: [...]
 custody: # opt-in: run the sessions on plans the custodian holds (credential custody, below)
-  plans: [sfp] # they start on the first, /plans switches; a session's own list under sessions: <name>: [...]
+  plans: [sfp] # they start on the first, /plans switches; a session's own list under sessions: <name>: [...]; the bot's list, where it has one, replaces this
 spawn: # sessions this runner starts on request (below)
   root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
   default: persistent # or transient: a spawn's lifetime when the request names none

@@ -1,14 +1,13 @@
-import { spawnCodex } from "../../src/bridge/budget.js";
 import {
   defineExtension,
   type ExtensionDefinition,
   type ExtensionStatus,
+  type ModelServer,
 } from "../../src/extension-sdk/index.js";
+import { IMAGE_PROVIDERS } from "../../src/shared/images.js";
 import { registerAppMethod } from "./app-method.js";
-import { CODEX_PROVIDER, type CodexImageDeps, CodexImageProvider } from "./codex.js";
 import { type ImagesConfig, parseImagesSection } from "./config.js";
-import { ImageJobs } from "./jobs.js";
-import type { ImageProvider, ProviderHealth } from "./provider.js";
+import { IMAGES_CAPABILITY, ImageJobs } from "./jobs.js";
 import { registerSessionTool } from "./session-tool.js";
 
 /**
@@ -17,122 +16,40 @@ import { registerSessionTool } from "./session-tool.js";
  * none of it, so it has no image tools.
  *
  * It registers the session tool `images_generate` (session-tool.ts) and the app method's page
- * `<mount>_tc/images/generate` (app-method.ts); each call goes through the per-user grants, the
- * cap hook, the provider and the metering (jobs.ts).
+ * `<mount>_tc/images/generate` (app-method.ts); each job goes through the per-user grants, the
+ * cap hook, the calls and the metering (jobs.ts). The switchboard makes no model call of its own:
+ * the calls are given to the linked runners whose custody plans allow them
+ * (docs/design/model-tools.md#where-model-calls-run).
  */
 
-/** What a provider's adapter is made with, from the config. */
-export interface ProviderOptions {
-  /** The image model; undefined: the adapter's default. */
-  model?: string;
-  /** The most images one call may ask for; undefined: any number. */
-  maxCount?: number;
-}
-
-/** Makes a provider's adapter. */
-export type ProviderFactory = (options: ProviderOptions) => ImageProvider;
-
-/** What tests replace. */
-export interface ImagesExtensionOptions {
-  /** The adapters by name (default: Codex's, with this OS user's Codex CLI). */
-  providers?: Readonly<Record<string, ProviderFactory>>;
-}
-
-/** The running extension, for tests and the later steps. */
+/** The running extension, for tests. */
 export interface ImagesExtensionHandle {
-  provider?: ImageProvider;
   config?: ImagesConfig;
-  /** The provider's health as last checked. */
-  health?: ProviderHealth;
   /** The jobs in flight. */
   jobs?: ImageJobs;
 }
 
-/** The system as the Codex adapter sees it: this OS user's `codex app-server`, HTTPS. */
-export function systemCodexDeps(): CodexImageDeps {
-  return {
-    startCodex: spawnCodex,
-    env: process.env,
-    fetch: (input, init) => fetch(input, init),
-    now: Date.now,
-  };
-}
-
-export const DEFAULT_PROVIDERS: Readonly<Record<string, ProviderFactory>> = {
-  [CODEX_PROVIDER]: (options) => new CodexImageProvider(systemCodexDeps(), options),
-};
-
 export function imagesExtension(
-  options: ImagesExtensionOptions = {},
   handle: ImagesExtensionHandle = {},
 ): ExtensionDefinition<ImagesConfig> {
-  const providers = options.providers ?? DEFAULT_PROVIDERS;
   let jobs: ImageJobs | undefined;
   return defineExtension<ImagesConfig>({
     name: "images",
     description: "Image generation by a configured model, for sessions and Mini Apps.",
-    parseConfig: (section, place) => parseImagesSection(section, place, Object.keys(providers)),
+    parseConfig: (section, place) => parseImagesSection(section, place, IMAGE_PROVIDERS),
     activate: (sdk) => {
-      let checking: Promise<void> | undefined;
-      const use = (config: ImagesConfig): void => {
-        const factory = providers[config.provider];
-        if (factory === undefined) {
-          // parseConfig took only these names.
-          throw new Error(`no image provider ${config.provider}`);
-        }
-        handle.config = config;
-        handle.provider = factory({
-          ...(config.model !== undefined && { model: config.model }),
-          ...(config.maxCount !== undefined && { maxCount: config.maxCount }),
-        });
-        delete handle.health;
-        checking = undefined;
-      };
-      /** Checks the provider's health in the background; status shows the last answer. */
-      const check = (): void => {
-        const provider = handle.provider;
-        if (provider === undefined || checking !== undefined) {
-          return;
-        }
-        const running: Promise<void> = provider
-          .health()
-          .then((health) => {
-            if (handle.provider === provider) {
-              handle.health = health;
-            }
-          })
-          .catch((error: unknown) => {
-            if (handle.provider === provider) {
-              handle.health = { ok: false, why: (error as Error).message };
-            }
-            sdk.log.warn("health-check-failed", "the image provider's health check failed", {
-              provider: provider.name,
-              error: (error as Error).message,
-            });
-          })
-          .finally(() => {
-            if (checking === running) {
-              checking = undefined;
-            }
-          });
-        checking = running;
-      };
-      use(sdk.config);
-      check();
-      jobs = new ImageJobs({ sdk, provider: () => handle.provider });
+      handle.config = sdk.config;
+      jobs = new ImageJobs({ sdk });
       handle.jobs = jobs;
       registerSessionTool(sdk, jobs);
       registerAppMethod(sdk, jobs);
       sdk.onConfigChanged((next) => {
-        use(next);
-        check();
+        handle.config = next;
         return undefined;
       });
-      sdk.status(() => {
-        // Each ask also starts a fresh check, for the next one.
-        check();
-        return statusOf(handle);
-      });
+      sdk.status(() =>
+        statusOf(handle.config ?? sdk.config, sdk.models.servers(IMAGES_CAPABILITY)),
+      );
     },
     // Jobs live in memory: a stopping switchboard tells their callers they failed.
     deactivate: async () => {
@@ -141,21 +58,32 @@ export function imagesExtension(
   });
 }
 
-/** The status line: the provider and model, and whether it can be called. */
-export function statusOf(handle: ImagesExtensionHandle): ExtensionStatus {
-  const config = handle.config;
-  const what = `${config?.provider ?? "?"}${config?.model === undefined ? "" : `, ${config.model}`}`;
-  const health = handle.health;
-  if (health === undefined) {
-    return { ok: true, lines: [`provider ${what}: not checked yet`] };
+/**
+ * The status line: the provider and model, and the runners that make the calls now (by their
+ * last check: when they started or spawned).
+ */
+export function statusOf(config: ImagesConfig, servers: readonly ModelServer[]): ExtensionStatus {
+  const what = `${config.provider}${config.model === undefined ? "" : `, ${config.model}`}`;
+  const suits = servers.filter(
+    (server) =>
+      server.provider === config.provider &&
+      (config.model === undefined || server.models.includes(config.model)),
+  );
+  const ready = suits.filter((server) => server.ready.ok);
+  if (ready.length > 0) {
+    const where = ready.map((server) => `${server.runner} (plan ${server.plan})`).join(", ");
+    return { ok: true, lines: [`provider ${what}: made by ${where}`] };
   }
-  if (health.ok) {
-    return { ok: true, lines: [`provider ${what}: ready`] };
-  }
-  const fix = health.fix === undefined ? "" : ` (fix: ${health.fix})`;
+  const why = suits.flatMap((server) =>
+    server.ready.ok
+      ? []
+      : [
+          `${server.runner} (plan ${server.plan}): ${server.ready.why}${server.ready.fix === undefined ? "" : ` (fix: ${server.ready.fix})`}`,
+        ],
+  );
   return {
     ok: false,
-    problem: `provider ${what}: ${health.why}${fix}`,
+    problem: `provider ${what}: no runner makes images now${why.length === 0 ? " (none linked whose custody plan allows images.generate)" : `; ${why.join("; ")}`}`,
   };
 }
 

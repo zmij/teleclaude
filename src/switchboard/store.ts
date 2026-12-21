@@ -41,6 +41,7 @@ import { BOT_SETTINGS_SCHEMA, BotSettingsStore, BudgetAlertStore } from "./bot-s
 import {
   BUSINESS_EDITS_COLUMNS,
   BUSINESS_EDITS_STEP,
+  BUSINESS_NOTE_COLUMNS,
   BUSINESS_SCHEMA,
   BusinessStore,
 } from "./business-store.js";
@@ -51,7 +52,11 @@ import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GRANTS_SCHEMA, GrantStore } from "./grant-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { handoffPath, writeHandoff } from "./handoff.js";
-import { IMAGE_USAGE_SCHEMA, ImageUsageStore } from "./image-usage-store.js";
+import {
+  IMAGE_USAGE_SCHEMA,
+  IMAGE_USAGE_SOURCE_STEP,
+  ImageUsageStore,
+} from "./image-usage-store.js";
 import { JOB_RUN_OUTCOME_COLUMNS, JOB_RUNS_SCHEMA, JobStore } from "./job-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import {
@@ -59,6 +64,7 @@ import {
   ONE_SHOT_LINKS_SENT_STEP,
   OneShotLinkStore,
 } from "./one-shot-links.js";
+import { PLAN_FACTS_SCHEMA, PlanFactStore } from "./plan-facts.js";
 import { POLL_ORIGIN_STEP, POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { PRIVATE_CHATS_BACKFILL, PRIVATE_CHATS_SCHEMA, PrivateChatStore } from "./private-chats.js";
 import { RESTART_NOTES_SCHEMA, RestartNoteStore } from "./restart-notes.js";
@@ -108,7 +114,7 @@ function replyId(message: TgMessage): number | null {
 }
 
 import type { InlineKeyboard } from "./telegram.js";
-import { USAGE_SCHEMA, USAGE_TRIGGERS_STEP, UsageStore } from "./usage-store.js";
+import { USAGE_SCHEMA, USAGE_SOURCE_STEP, USAGE_TRIGGERS_STEP, UsageStore } from "./usage-store.js";
 import { WELCOME_SCHEMA, WelcomeStore } from "./welcome-store.js";
 import { upgradeWidgets, WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
 
@@ -131,7 +137,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 71;
+const SCHEMA_VERSION = 75;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -178,6 +184,12 @@ const LEGACY_GITHUB_USERS_SCHEMA = `
     outcome    TEXT    NOT NULL
   );
 `;
+
+/** Schema 74's added columns: what the excludes look at (src/shared/exclude.ts). */
+const MESSAGE_EXCLUDE_COLUMNS = [
+  ["sender_bot", "ALTER TABLE messages ADD COLUMN sender_bot INTEGER"],
+  ["chat_username", "ALTER TABLE messages ADD COLUMN chat_username TEXT"],
+] as const;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -533,7 +545,16 @@ export interface StoredMessagesQuery {
   excludeChats?: readonly number[] | undefined;
   /** After this message: its chat, thread (0 for none), time and seq. */
   after?: { chatId: number; threadId: number; at: number; seq: number } | undefined;
+  /** Voice and video notes without a caption too (their text is empty). */
+  notes?: boolean | undefined;
   limit: number;
+}
+
+/** A voice or video note's part of a stored message: its length and stored transcript. */
+export interface StoredNote {
+  kind: "voice" | "video_note";
+  duration?: number;
+  transcript?: { ok: true; text: string } | { ok: false; error: string };
 }
 
 /** A stored message as {@link MessageStore.storedMessages} gives it. */
@@ -557,6 +578,14 @@ export interface StoredRow {
   sentBy?: string;
   /** For the bot's own sent for a session: that session (schema 64 on). */
   session?: { identity: string; name?: string };
+  /** The sender is a bot (schema 74 on; earlier rows don't say). */
+  senderBot?: boolean;
+  /** The chat's username, where known. */
+  chatUsername?: string;
+  /** The message's kind: its media's, else text. */
+  kind?: string;
+  /** A voice or video note's length and stored transcript. */
+  note?: StoredNote;
 }
 
 /** Which messages keep changes: a history query, optionally narrowed to one ephemeral message. */
@@ -824,6 +853,8 @@ export class MessageStore {
   readonly timers: TimerStore;
   /** Per-user grants and denials (docs/design/model-tools.md#grants-and-denials). */
   readonly permissionGrants: GrantStore;
+  /** Custody plans' newest usage readings (plan-facts.ts). */
+  readonly planFacts: PlanFactStore;
   /** Single-use links: uploads and secrets (one-shot-links.ts). */
   readonly oneShotLinks: OneShotLinkStore;
   readonly stickerStash: StickerStashStore;
@@ -873,6 +904,7 @@ export class MessageStore {
     this.jobs = new JobStore(db);
     this.timers = new TimerStore(db);
     this.permissionGrants = new GrantStore(db);
+    this.planFacts = new PlanFactStore(db);
     this.oneShotLinks = new OneShotLinkStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
@@ -888,8 +920,8 @@ export class MessageStore {
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
                             thread_id, forward_from, reply_to, reply_to_option,
-                            ephemeral_id, receiver_id, tags)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ephemeral_id, receiver_id, tags, sender_bot, chat_username)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#insertMedia = db.prepare(
       `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
@@ -1070,6 +1102,37 @@ export class MessageStore {
       db.exec(IMAGE_USAGE_SCHEMA);
       db.exec(APP_FILES_SCHEMA);
     }
+    if (version < 72) {
+      // 71 → 72: the runner and the custody plan behind each roll-up row (docs/metering.md);
+      // earlier rows keep both empty.
+      db.exec(`BEGIN; ${USAGE_SOURCE_STEP} ${IMAGE_USAGE_SOURCE_STEP} COMMIT;`);
+    }
+    if (version < 73) {
+      // 72 → 73: custody plans' newest usage readings, the plan facts (plan-facts.ts).
+      db.exec(PLAN_FACTS_SCHEMA);
+    }
+    if (version < 74) {
+      // 73 → 74: whether a message's sender is a bot, and its chat's username, for the
+      // knowledge extension's excludes (src/shared/exclude.ts); earlier rows know neither.
+      const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+      for (const [column, statement] of MESSAGE_EXCLUDE_COLUMNS) {
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
+    }
+    if (version < 75) {
+      // 74 → 75: secretary mode's voice and video notes keep their file and transcript
+      // (business-store.ts), to transcribe them later; notes recorded before keep none.
+      const columns = db.prepare("PRAGMA table_info(business_messages)").all() as {
+        name: string;
+      }[];
+      for (const [column, statement] of BUSINESS_NOTE_COLUMNS) {
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);
   }
@@ -1107,6 +1170,9 @@ export class MessageStore {
       isEphemeral(message) ? (message.ephemeral_message_id ?? null) : null,
       isEphemeral(message) ? (message.receiver_user?.id ?? null) : null,
       tagsColumn(tags),
+      // Schema 74: what the excludes look at (src/shared/exclude.ts).
+      from === undefined ? null : from.is_bot === true ? 1 : 0,
+      chat.username ?? null,
     );
     const row = Number(result.lastInsertRowid);
     this.#noteTopic(message, receivedAt);
@@ -1424,6 +1490,9 @@ export class MessageStore {
         null,
         ephemeral ? messageId : null,
         sent.ephemeralTo ?? null,
+        null,
+        null,
+        null,
       );
       this.#db
         .prepare(
@@ -2297,16 +2366,19 @@ export class MessageStore {
    * Stored messages for an extension reading the bot's history
    * (`sdk.history.messages`): conversation by conversation (a chat, then its
    * thread, none first), each in time order, after a cursor. Only messages
-   * people and the bot wrote with text: not ephemeral, deleted, refused or
-   * channel posts, nor the switchboard's status and intro messages. Strangers
-   * are left to the caller (it knows who has access).
+   * people and the bot wrote with text (and, with `notes`, voice and video
+   * notes without one): not ephemeral, deleted, refused or channel posts, nor
+   * the switchboard's status and intro messages. Strangers are left to the
+   * caller (it knows who has access).
    */
   storedMessages(query: StoredMessagesQuery): StoredRow[] {
     const where = [
       "m.ephemeral_id IS NULL",
       "m.deleted_at IS NULL",
       "m.chat_type <> 'channel'",
-      "m.text IS NOT NULL AND trim(m.text) <> ''",
+      query.notes === true
+        ? "((m.text IS NOT NULL AND trim(m.text) <> '') OR md.kind IN ('voice', 'video_note'))"
+        : "m.text IS NOT NULL AND trim(m.text) <> ''",
       "m.action <> 'refuse'",
       "NOT (m.action = 'ignore' AND m.reason = 'not-allowed')",
       "(m.action <> 'sent' OR m.sent_by IS NULL OR m.sent_by NOT IN ('status', 'intro'))",
@@ -2339,8 +2411,16 @@ export class MessageStore {
       .prepare(
         `SELECT m.id, m.chat_id, m.chat_type, m.thread_id, m.message_id, m.sent_at, m.sender_id,
                 m.sender_name, m.text, m.action, m.forward_from, m.reply_to, m.sent_by,
-                m.sent_by_identity, m.sent_by_name
-         FROM messages m WHERE ${where.join(" AND ")}
+                m.sent_by_identity, m.sent_by_name, m.sender_bot,
+                coalesce(md.kind, 'text') AS kind, md.duration, md.transcript,
+                md.transcript_status,
+                coalesce(m.chat_username,
+                  (SELECT u.chat_username FROM messages u
+                     WHERE u.chat_id = m.chat_id AND u.chat_username IS NOT NULL LIMIT 1),
+                  (SELECT u.sender_username FROM messages u
+                     WHERE u.chat_id = m.chat_id AND u.sender_id = m.chat_id
+                       AND u.sender_username IS NOT NULL LIMIT 1)) AS chat_username
+         FROM messages m LEFT JOIN media md ON md.message_row = m.id WHERE ${where.join(" AND ")}
          ORDER BY m.chat_id, coalesce(m.thread_id, 0), m.sent_at, m.id LIMIT ?`,
       )
       .all(...params, Math.max(1, Math.min(query.limit, 1000))) as {
@@ -2352,13 +2432,19 @@ export class MessageStore {
       sent_at: number;
       sender_id: number | null;
       sender_name: string | null;
-      text: string;
+      text: string | null;
       action: string;
       forward_from: string | null;
       reply_to: number | null;
       sent_by: string | null;
       sent_by_identity: string | null;
       sent_by_name: string | null;
+      sender_bot: number | null;
+      kind: string;
+      duration: number | null;
+      transcript: string | null;
+      transcript_status: string | null;
+      chat_username: string | null;
     }[];
     return rows.map((row) => ({
       seq: row.id,
@@ -2369,7 +2455,7 @@ export class MessageStore {
       at: row.sent_at,
       ...(row.sender_id !== null && { senderId: row.sender_id }),
       ...(row.sender_name !== null && { senderName: row.sender_name }),
-      text: row.text,
+      text: row.text ?? "",
       action: row.action,
       ...(row.forward_from !== null && { forwarded: true }),
       ...(row.reply_to !== null && { replyTo: row.reply_to }),
@@ -2380,7 +2466,33 @@ export class MessageStore {
           ...(row.sent_by_name !== null && { name: row.sent_by_name }),
         },
       }),
+      ...(row.sender_bot === 1 && { senderBot: true }),
+      ...(row.chat_username !== null && { chatUsername: row.chat_username }),
+      kind: row.kind,
+      ...((row.kind === "voice" || row.kind === "video_note") && {
+        note: {
+          kind: row.kind,
+          ...(row.duration !== null && { duration: row.duration }),
+          ...(row.transcript_status === "ok" && {
+            transcript: { ok: true, text: row.transcript ?? "" },
+          }),
+          ...(row.transcript_status === "failed" && {
+            transcript: { ok: false, error: row.transcript ?? "unknown error" },
+          }),
+        },
+      }),
     }));
+  }
+
+  /** Who sent a stored message (none for the bot's own, or when the store doesn't have it). */
+  senderOf(chatId: number, messageId: number): number | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT sender_id FROM messages WHERE chat_id = ? AND message_id = ? AND action <> 'sent'
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, messageId) as { sender_id: number | null } | undefined;
+    return row?.sender_id ?? undefined;
   }
 
   /**

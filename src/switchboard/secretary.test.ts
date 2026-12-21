@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { StoredSecretaryCursor } from "../extension-sdk/index.js";
 import type { BusinessMessageEvent, SecretaryConfig } from "../shared/secretary.js";
 import { businessUpdateOf, parseBusinessConnection } from "./business-updates.js";
+import { readSecretaryHistory } from "./extensions.js";
 import { Secretary, SecretaryError, secretaryCommand } from "./secretary.js";
 import { MessageStore } from "./store.js";
 
@@ -155,7 +157,15 @@ describe("Secretary", () => {
         if (method === "getBusinessConnection") {
           return connectionRaw({ id: params.business_connection_id });
         }
-        return { message_id: sentId++, date: 1_700_000_200 };
+        return {
+          message_id: sentId++,
+          date: 1_700_000_200,
+          chat: {
+            id: params.chat_id,
+            type: "private",
+            ...(params.chat_id === FRIEND && { username: "friend" }),
+          },
+        };
       },
       tellOwner: async (text, kind) => {
         told.push({ text, kind });
@@ -265,6 +275,230 @@ describe("Secretary", () => {
       { text: "hi there", outgoing: false, chatId: FRIEND, edited: true },
       { text: "mine", outgoing: true, chatId: FRIEND },
     ]);
+  });
+
+  it("reads the record back for extensions, chat by chat, without the bot's own sends", async () => {
+    config = { ...BASE, chats: [] };
+    await connect();
+    await secretary.onUpdate(message({ message_id: 1, text: "hi" }));
+    await secretary.onUpdate(message({ message_id: 1, text: "hi there" }, true));
+    await secretary.onUpdate(
+      message({
+        message_id: 2,
+        from: { id: OWNER, is_bot: false, first_name: "Owner" },
+        text: "mine",
+      }),
+    );
+    await secretary.onUpdate(
+      message({
+        message_id: 3,
+        chat: { id: HELPER_BOT, type: "private", first_name: "Helper" },
+        from: { id: HELPER_BOT, is_bot: true, first_name: "Helper" },
+        text: "beep",
+      }),
+    );
+    config = { ...BASE, chats: [{ id: FRIEND, route: false, reply: true }] };
+    await secretary.reply(FRIEND, "sent as the owner");
+    expect(store.business.messages("conn-1", FRIEND, 10)).toHaveLength(3);
+    const rows = readSecretaryHistory(
+      { secretaryHistory: (query) => store.business.stored(query) },
+      { limit: 10 },
+    );
+    expect(rows.map((row) => [row.chatId, row.text, row.outgoing, row.edited ?? false])).toEqual([
+      [FRIEND, "hi there", false, true],
+      [FRIEND, "mine", true, false],
+      [HELPER_BOT, "beep", false, false],
+    ]);
+    expect(rows[2]).toMatchObject({ chatBot: true, from: { id: HELPER_BOT, bot: true } });
+    // Paged after a cursor, and bounded in time.
+    const after = readSecretaryHistory(
+      { secretaryHistory: (query) => store.business.stored(query) },
+      { limit: 10, after: rows[0]?.cursor as StoredSecretaryCursor },
+    );
+    expect(after.map((row) => row.text)).toEqual(["mine", "beep"]);
+    expect(
+      readSecretaryHistory(
+        { secretaryHistory: (query) => store.business.stored(query) },
+        { limit: 10, until: 1 },
+      ),
+    ).toEqual([]);
+  });
+
+  /** A voice note from the friend, as Telegram sends it. */
+  const voice = (messageId: number, file = `file-${messageId}`, edited = false) => {
+    const update = businessUpdateOf({
+      update_id: 1,
+      [edited ? "edited_business_message" : "business_message"]: {
+        ...messageRaw({ message_id: messageId }),
+        text: undefined,
+        voice: {
+          file_id: file,
+          file_unique_id: `u-${file}`,
+          duration: 12,
+          file_size: 9000,
+          mime_type: "audio/ogg",
+        },
+      },
+    });
+    if (update === undefined || update === "invalid") {
+      throw new Error("test voice did not parse");
+    }
+    return update;
+  };
+
+  it("keeps a voice note's file and stored transcript, for transcribing it later", async () => {
+    config = { ...BASE, chats: [] };
+    await connect();
+    const update = voice(5);
+    expect(update.kind === "message" && update.message.note).toEqual({
+      kind: "voice",
+      fileId: "file-5",
+      fileUniqueId: "u-file-5",
+      size: 9000,
+      mime: "audio/ogg",
+      duration: 12,
+    });
+    await secretary.onUpdate(update);
+    await secretary.onUpdate(message({ message_id: 6, text: "words" }));
+    expect(store.business.note(FRIEND, 5)).toEqual({
+      chatId: FRIEND,
+      messageId: 5,
+      chatUsername: "friend",
+      outgoing: false,
+      fromBot: false,
+      ownerId: OWNER,
+      media: {
+        kind: "voice",
+        fileId: "file-5",
+        fileUniqueId: "u-file-5",
+        mime: "audio/ogg",
+        size: 9000,
+        duration: 12,
+      },
+    });
+    expect(store.business.note(FRIEND, 6)).toBeUndefined();
+    expect(store.business.saveTranscript(FRIEND, 5, { ok: true, text: "spoken" })).toBe(true);
+    expect(store.business.saveTranscript(FRIEND, 6, { ok: true, text: "no" })).toBe(false);
+    // An edit with the same file keeps the transcript; another file drops it.
+    await secretary.onUpdate(voice(5, "file-5", true));
+    expect(store.business.note(FRIEND, 5)?.media.transcript).toEqual({ ok: true, text: "spoken" });
+    const read = () =>
+      readSecretaryHistory(
+        { secretaryHistory: (query) => store.business.stored(query) },
+        {
+          limit: 10,
+        },
+      ).map((row) => [row.text, row.note]);
+    expect(read()).toEqual([
+      ["(voice)", { kind: "voice", duration: 12, transcript: "spoken" }],
+      ["words", undefined],
+    ]);
+    await secretary.onUpdate(voice(5, "file-5b", true));
+    expect(store.business.note(FRIEND, 5)?.media).toMatchObject({ fileId: "file-5b" });
+    expect(store.business.note(FRIEND, 5)?.media.transcript).toBeUndefined();
+    store.business.saveTranscript(FRIEND, 5, { ok: false, error: "the transcriber failed" });
+    expect(read()[0]).toEqual(["(voice)", { kind: "voice", duration: 12, failed: true }]);
+  });
+
+  it("upgrades a schema 74 store: notes recorded before keep no file", async () => {
+    config = { ...BASE, chats: [] };
+    await connect();
+    await secretary.onUpdate(voice(1));
+    store.close();
+    const file = path.join(dir, "bot.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec(
+      `${[
+        "file_id",
+        "file_unique_id",
+        "file_size",
+        "mime",
+        "duration",
+        "transcript",
+        "transcript_status",
+        "transcribed_at",
+      ]
+        .map((column) => `ALTER TABLE business_messages DROP COLUMN ${column};`)
+        .join(" ")} PRAGMA user_version = 74;`,
+    );
+    db.close();
+    store = MessageStore.open(file);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
+    check.close();
+    store.business.record(
+      {
+        connectionId: "conn-1",
+        chatId: FRIEND,
+        messageId: 2,
+        outgoing: false,
+        byBot: false,
+        from: { id: FRIEND },
+        kind: "voice",
+        date: 1_700_000_200_000,
+        note: { kind: "voice", fileId: "file-2", fileUniqueId: "u-file-2", duration: 4 },
+      },
+      clock,
+    );
+    expect(store.business.note(FRIEND, 1)).toBeUndefined();
+    expect(store.business.note(FRIEND, 2)?.media.fileId).toBe("file-2");
+    expect(
+      readSecretaryHistory(
+        { secretaryHistory: (query) => store.business.stored(query) },
+        { limit: 10 },
+      ).map((row) => row.note),
+    ).toEqual([
+      { kind: "voice", noFile: true },
+      { kind: "voice", duration: 4 },
+    ]);
+  });
+
+  it("never records, observes or routes what secretary.exclude names", async () => {
+    const OTHER = 78;
+    config = {
+      ...BASE,
+      chats: [
+        { id: FRIEND, route: true, reply: true },
+        { id: OTHER, route: true, reply: true },
+      ],
+      exclude: { chatIds: [], usernames: ["friend"], senders: ["bots"], kinds: ["sticker"] },
+    };
+    await connect();
+    // By the chat's username.
+    await secretary.onUpdate(message({ text: "excluded chat" }));
+    await secretary.onUpdate(message({ text: "excluded chat, edited" }, true));
+    // By the sender: a bot.
+    await secretary.onUpdate(
+      message({
+        chat: { id: HELPER_BOT, type: "private", first_name: "Helper" },
+        from: { id: HELPER_BOT, is_bot: true, first_name: "Helper" },
+        text: "beep",
+      }),
+    );
+    // By the kind.
+    const sticker = businessUpdateOf({
+      update_id: 1,
+      business_message: {
+        ...messageRaw({ chat: { id: OTHER, type: "private" }, from: { id: OTHER } }),
+        text: undefined,
+        sticker: { file_id: "s" },
+      },
+    });
+    if (sticker === undefined || sticker === "invalid") {
+      throw new Error("test sticker did not parse");
+    }
+    await secretary.onUpdate(sticker);
+    // The bot's own reply into an excluded chat is sent, and not recorded either.
+    await secretary.reply(FRIEND, "on my way");
+    expect(store.business.chats("conn-1")).toEqual([]);
+    expect(observed).toEqual([]);
+    expect(delivered).toEqual([]);
+    // Anything else is recorded as before.
+    await secretary.onUpdate(
+      message({ chat: { id: OTHER, type: "private" }, from: { id: OTHER }, text: "kept" }),
+    );
+    expect(store.business.messages("conn-1", OTHER, 10).map((m) => m.text)).toEqual(["kept"]);
+    expect(delivered).toHaveLength(1);
   });
 
   it("drops the chat with the bot itself and a connection not the owner's", async () => {
@@ -687,7 +921,7 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 71 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

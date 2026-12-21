@@ -11,10 +11,16 @@
  */
 
 import type { RunnerPeer } from "../shared/extension-channel.js";
+import type { Capability } from "../shared/grants.js";
 import type { ImageFailure, ImageOutcome } from "../shared/model-results.js";
 import type { Route, RouteDefinition } from "../shared/routes.js";
 import type { FormDefinition } from "../switchboard/form-engine.js";
 import type { PermissionAsk, PermissionVerdict } from "../switchboard/grants.js";
+import type {
+  ModelCallOutcome,
+  ModelCallRequest,
+  ModelServer,
+} from "../switchboard/model-dispatch.js";
 
 export {
   CHANNEL_ERRORS,
@@ -392,6 +398,40 @@ export interface ExtensionSdk<C = unknown> {
      * from after `after`: pass the last one's `cursor` for the next page.
      */
     sessionMessages: (query: StoredSessionMessagesQuery) => StoredSessionMessageView[];
+    /**
+     * Secretary mode's record (docs/secretary.md): the messages of the owner's
+     * own private chats, chat by chat, each in time order, from after `after`:
+     * pass the last one's `cursor` for the next page. The same messages
+     * `observe` reports as `business-message` (never what the bot sent as the
+     * owner), each with its latest text. None without `secretary:`. Untrusted
+     * data; an extension keeps any of it only on the owner's explicit config.
+     */
+    secretaryMessages: (query: StoredSecretaryMessagesQuery) => StoredSecretaryMessage[];
+    /**
+     * Transcription (docs/transcription.md) as it stands: `ready`,
+     * `not-configured` (no `transcribe:` for the bot), `not-installed`,
+     * `installing`, or `failed: <why>`.
+     */
+    transcription: () => Promise<string>;
+    /**
+     * The transcript of a stored voice note (or video note, where the config
+     * allows them) that `messages` gives: the stored one, else the note is
+     * downloaded and transcribed once by the bot's transcriber, as a session's
+     * `transcribe` does, and the transcript stored. Rejects with why it could
+     * not be (not set up, too long or too large, the file is gone, the
+     * transcriber failed, an attempt failed before). The text is the sender's
+     * words: untrusted data.
+     */
+    transcribe: (chatId: number, messageId: number) => Promise<string>;
+    /**
+     * The same for a voice note (or video note, where the config allows them)
+     * of the owner's secretary chats that `secretaryMessages` gives with a
+     * `note` (not `noFile`): the stored transcript, else transcribed once and
+     * stored in secretary mode's record. Rejects as `transcribe` does, and for
+     * a note the record keeps no file for or `secretary.exclude` now excludes.
+     * The text is the sender's words: untrusted data.
+     */
+    transcribeSecretary: (chatId: number, messageId: number) => Promise<string>;
   };
   readonly helpers: {
     /**
@@ -435,14 +475,16 @@ export interface ExtensionSdk<C = unknown> {
     imageResult: (to: Caller, result: ImageResultDelivery) => Promise<void>;
   };
   /**
-   * Model jobs in flight, watched for hangs by the stall checks (docs/design/model-tools.md#hangs):
-   * a session's job by that session's runner, with the runner's own `tool` threshold, in the
-   * session's topic. A notice never ends anything: its button (`cancel`) does, when the owner
-   * presses it. A job with no runner to watch it (an app's, an interactive session's) isn't
-   * watched: the handle does nothing. `end` when the job is over, however it ended.
+   * Model calls (docs/design/model-tools.md#where-model-calls-run): the switchboard makes none of
+   * its own. `call` gives one call (one picture) to a linked runner whose custody plan allows
+   * the capability, that suits it and whose limits are available, in turn among them; it never
+   * rejects (no runner is an `unavailable` failure). The runner making it watches it for hangs,
+   * and its owner's Cancel ends it as a failure. Aborting `signal` ends it too. `servers`: the
+   * runners that serve a capability now, ready or not, for status lines.
    */
-  readonly jobs: {
-    watch: (job: WatchedJob) => JobWatch;
+  readonly models: {
+    call: (request: ModelCallRequest, signal: AbortSignal) => Promise<ModelCallOutcome>;
+    servers: (capability: Capability) => ModelServer[];
   };
   /**
    * Metering of model tools (docs/design/model-tools.md#metering): each call counted in the
@@ -451,28 +493,6 @@ export interface ExtensionSdk<C = unknown> {
   readonly metering: {
     images: (call: MeteredImageCall) => void;
   };
-}
-
-/** A model job to watch for hangs (`sdk.jobs.watch`). */
-export interface WatchedJob {
-  /** Its id, unique among the extension's jobs. */
-  id: string;
-  /** What a notice calls it: one short line, never a person's words ("🎨 Image job img-…"). */
-  line: string;
-  /** A session's job: that session's runner watches it. None: nothing watches it. */
-  session?: Caller;
-  /** The notice's button and what a press does (ends the job); none: no button. */
-  cancel?: { text: string; run: () => void };
-}
-
-/**
- * A watched job: `end` when it is over (a second call does nothing). `pause` while it waits on
- * the owner (a grant prompt): its stall age doesn't grow until `resume` (owner's decision).
- */
-export interface JobWatch {
-  end: () => void;
-  pause: () => void;
-  resume: () => void;
 }
 
 /** What a session's image job came to, for `sdk.sessions.imageResult`. */
@@ -506,6 +526,11 @@ export interface MeteredImageCall {
   images: number;
   /** What the provider reported spending (`ImageResult.usage`). */
   spent?: Readonly<Record<string, number>>;
+  /**
+   * The runner that made it and the custody plan it ran on, as the call's outcome names them
+   * (`ModelCallOutcome.source`); none for a record of no call (a denial).
+   */
+  source?: { runner?: string; plan?: string };
 }
 
 /**
@@ -534,6 +559,11 @@ export type {
   PermissionReason,
   PermissionVerdict,
 } from "../switchboard/grants.js";
+export type {
+  ModelCallOutcome,
+  ModelCallRequest,
+  ModelServer,
+} from "../switchboard/model-dispatch.js";
 
 /** A call to check (`sdk.permissions.check`). */
 export interface PermissionCheck {
@@ -667,6 +697,13 @@ export interface ObservedSession {
   name?: string;
 }
 
+/** A voice or video note an observed message carries. */
+export interface ObservedNote {
+  kind: "voice" | "video_note";
+  /** Its length in seconds. */
+  duration?: number;
+}
+
 /** What {@link ExtensionSdk.observe} reports. */
 export type ObservedEvent =
   | {
@@ -679,13 +716,22 @@ export type ObservedEvent =
       type: "message";
       chatId: number;
       chatType: string;
+      /** The chat's username, if it has one (untrusted). */
+      chatUsername?: string;
+      /** Its kind (text, photo, voice, sticker, ...: src/shared/exclude.ts). */
+      kind?: string;
       threadId?: number;
       messageId: number;
       replyTo?: number;
       at: number;
       from: { id: number; name?: string; bot?: boolean };
-      /** The text, or a caption, or a short description of media (untrusted). */
+      /**
+       * The text, or a caption, or a short description of media (untrusted).
+       * Empty for a voice or video note with no caption (`note`).
+       */
       text: string;
+      /** A voice or video note (its words are not in `text`: transcribe it to read them). */
+      note?: ObservedNote;
       via: "addressed" | "watch" | "other";
       /** It was forwarded: someone else's words. */
       forwarded?: boolean;
@@ -694,6 +740,8 @@ export type ObservedEvent =
       /** The bot's own message: a session's (`session`) or the switchboard's. */
       type: "sent";
       chatId: number;
+      /** Its kind (text, photo, voice, sticker, ...: src/shared/exclude.ts). */
+      kind?: string;
       threadId?: number;
       messageIds: number[];
       replyTo?: number;
@@ -737,6 +785,10 @@ export type ObservedEvent =
       /** The other side of the owner's chat (their user id). */
       chatId: number;
       chatName?: string;
+      /** The other side's username, if any (untrusted). */
+      chatUsername?: string;
+      /** Its kind (text, photo, voice, sticker, ...: src/shared/exclude.ts). */
+      kind?: string;
       /**
        * The other side is a bot: known from its first message there on (the owner's
        * own first message to a bot, before the bot answers, can't tell yet).
@@ -750,6 +802,8 @@ export type ObservedEvent =
       from: { id: number; name?: string; bot?: boolean };
       /** The text, or a caption, or a short description of media (untrusted). */
       text: string;
+      /** A voice or video note (its words are not in `text`: transcribe it to read them). */
+      note?: ObservedNote;
       edited?: boolean;
     }
   | {
@@ -780,6 +834,8 @@ export interface StoredMessagesQuery {
   /** Not these chats. */
   excludeChats?: readonly number[];
   after?: StoredCursor;
+  /** Voice and video notes without a caption too (their `text` is empty). */
+  notes?: boolean;
   /** At most this many (up to 1000). */
   limit: number;
 }
@@ -792,7 +848,10 @@ export interface StoredMessage {
   messageId: number;
   replyTo?: number;
   at: number;
-  /** The sender: a person, or for the bot's own messages the bot (id 0). */
+  /**
+   * The sender: a person, or for the bot's own messages the bot (id 0). `bot`:
+   * the sender is a bot (recorded from schema 74 on).
+   */
   from: { id: number; name?: string; bot?: boolean };
   /** The text or caption (untrusted). */
   text: string;
@@ -805,8 +864,30 @@ export interface StoredMessage {
   switchboard?: boolean;
   /** One of the bot's own, sent for a session: that session (recorded from schema 64 on). */
   session?: ObservedSession;
+  /** The chat's username, where the store knows it. */
+  chatUsername?: string;
+  /** Its kind: its media's (photo, voice, sticker, ...), else text. */
+  kind?: string;
   /** It was forwarded: someone else's words. */
   forwarded?: boolean;
+  /** A voice or video note: its length, and its transcript if one is stored. */
+  note?: StoredNote;
+}
+
+/** A stored message's voice or video note. */
+export interface StoredNote {
+  kind: "voice" | "video_note";
+  /** Its length in seconds. */
+  duration?: number;
+  /** The stored transcript (untrusted: the sender's words). */
+  transcript?: string;
+  /** Transcribing it was tried and failed (`transcribe` refuses it). */
+  failed?: boolean;
+  /**
+   * Secretary chats only: the record keeps no file for it (recorded before it
+   * kept them), so it can't be transcribed.
+   */
+  noFile?: boolean;
 }
 
 /** Where a read of the stored session messages is: after this message. */
@@ -848,6 +929,52 @@ export interface StoredSessionMessageView {
   text: string;
   /** What the sender said it is about, as it wrote it (unchecked: check it). */
   concerns?: unknown[];
+}
+
+/** Where a read of secretary mode's record is (`sdk.history.secretaryMessages`): after this message. */
+export interface StoredSecretaryCursor {
+  chatId: number;
+  at: number;
+  /** The store's own order. */
+  seq: number;
+}
+
+export interface StoredSecretaryMessagesQuery {
+  /** Sent at or after (ms since epoch). */
+  since?: number;
+  /** Sent at or before. */
+  until?: number;
+  after?: StoredSecretaryCursor;
+  /** At most this many (up to 1000). */
+  limit: number;
+}
+
+/** A message of the owner's own private chats, as `sdk.history.secretaryMessages` reads it back. */
+export interface StoredSecretaryMessage {
+  cursor: StoredSecretaryCursor;
+  /** The other side of the owner's chat (their user id), as the `business-message` event has it. */
+  chatId: number;
+  chatName?: string;
+  /** The other side's username, if any. */
+  chatUsername?: string;
+  /** The other side is a bot (a bot wrote there). */
+  chatBot?: boolean;
+  messageId: number;
+  /** When it was sent. */
+  at: number;
+  /** Written by the owner (or for them by another bot), not by the other side. */
+  outgoing: boolean;
+  from: { id: number; name?: string; bot?: boolean };
+  /** What Telegram's message carried: text, photo, voice, sticker, ... */
+  kind: string;
+  /** Its latest text, or caption, or a short description of media (untrusted). */
+  text: string;
+  /** It was edited: `text` is its latest version. */
+  edited?: boolean;
+  /** It was deleted in Telegram (the record keeps it). */
+  deleted?: boolean;
+  /** A voice or video note: its length, its stored transcript, whether its file is kept. */
+  note?: StoredNote;
 }
 
 /** A helper's answer: a text and/or JSON data (untrusted: check it). */

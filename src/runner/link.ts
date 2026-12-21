@@ -14,9 +14,9 @@
  */
 import { type Reply, SwitchboardError } from "../shared/client.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
+import type { ModelCallEvent, ModelFacts } from "../shared/model-calls.js";
 import {
   MAX_WRAP_COMMANDS,
-  type ModelJobEvent,
   type QueueAction,
   type QueuedMessageRef,
   type RequestBody,
@@ -56,6 +56,14 @@ export interface LinkConnection {
   onEvent(listener: (event: SessionEvent) => void): void;
   onClose(listener: () => void): void;
   close(): void;
+}
+
+/** The link a model call came by: its answer and its transfers go back on it. */
+export interface ModelCallLink {
+  connection: LinkConnection;
+  sessionId: string;
+  /** The bot whose switchboard it is; none: the runner's own. */
+  bot?: string;
 }
 
 /** Another bot's terminal (#287): the owner's private chat of a bot the session is attached to. */
@@ -106,6 +114,9 @@ export const ATTACH_GRACE_MS = 60_000;
  * latest messages are still edited or pressed, and the runner runs for weeks.
  */
 export const KEPT_COPIES = 1_000;
+
+/** A usage reading, with the custody plan the harness that read it was launched on. */
+export type PlanReading = LimitsReading & { plan?: string };
 
 /** Answers the spawn form's query: the answer, or rejects with why there is none. */
 export type SpawnQueryHandler = (event: SpawnQueryEvent) => Promise<unknown>;
@@ -166,7 +177,9 @@ export class SwitchboardLink implements TelegramOut {
   readonly #name: string;
   readonly #onMessage: (message: OwnerMessage) => void;
   readonly #onDraftStopped: ((draftId: number) => void) | undefined;
-  readonly #onModelJob: ((event: ModelJobEvent | undefined, bot?: string) => void) | undefined;
+  readonly #onModelCall: ((link: ModelCallLink, event: ModelCallEvent) => void) | undefined;
+  readonly #onModelCallCancel: ((link: ModelCallLink, call: string) => void) | undefined;
+  readonly #onLinkClosed: ((connection: LinkConnection) => void) | undefined;
   readonly #onPress: ((event: ButtonPressEvent) => void) | undefined;
   readonly #onQueuedEdit: ((message: OwnerMessage) => void) | undefined;
   readonly #onQueueAction:
@@ -180,13 +193,14 @@ export class SwitchboardLink implements TelegramOut {
   readonly #busy: (() => BusyReport) | undefined;
   readonly #onBusy: ((folders: OtherBusyFolder[]) => void) | undefined;
   readonly #models: (() => ProviderModels[]) | undefined;
+  readonly #modelFacts: (() => ModelFacts | undefined) | undefined;
   readonly #onPartCall: ((event: PartCallEvent) => Promise<ChannelAnswer>) | undefined;
   readonly #onPartEvent: ((event: PartEventEvent) => void) | undefined;
   readonly #onSpawnQuery: SpawnQueryHandler | undefined;
   readonly #onSpawnControl: SpawnControlHandler | undefined;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
-  #limits: LimitsReading | undefined;
+  #limits: PlanReading | undefined;
   /** The session's `h_` commands for the menu, sent again after a reconnect. */
   #menu: readonly MenuEntry[] | undefined;
   #sessionId: string | undefined;
@@ -208,10 +222,14 @@ export class SwitchboardLink implements TelegramOut {
       /** The owner pressed Stop under one of the runner's drafts. */
       onDraftStopped?: (draftId: number) => void;
       /**
-       * A model job of the session runs or ended in the switchboard of `bot` (none: the own
-       * bot's); undefined as the link to it (re)opens: it tells again of what still runs.
+       * A switchboard gives the runner a model call to make (docs/design/model-tools.md#the-wire),
+       * on the link it came by.
        */
-      onModelJob?: (event: ModelJobEvent | undefined, bot?: string) => void;
+      onModelCall?: (link: ModelCallLink, event: ModelCallEvent) => void;
+      /** The switchboard ended a call it gave on that link (its caller did): no answer goes. */
+      onModelCallCancel?: (link: ModelCallLink, call: string) => void;
+      /** A link to a switchboard closed: the calls it gave are over, unanswered. */
+      onLinkClosed?: (connection: LinkConnection) => void;
       /** The owner pressed a button under one of the runner's messages. */
       onPress?: (event: ButtonPressEvent) => void;
       /** A press on a waiting message's Send now or Cancel (#214); `bot`: another bot's chat. */
@@ -241,6 +259,8 @@ export class SwitchboardLink implements TelegramOut {
       onBusy?: (folders: OtherBusyFolder[]) => void;
       /** The models the runner offers for spawns now, told in `runner` (and with reportModels). */
       models?: () => ProviderModels[];
+      /** The model tools the runner serves now, told in `runner` (and with reportModelFacts). */
+      modelFacts?: () => ModelFacts | undefined;
       /** The ids of the spawns the runner discarded when it started, told in `runner`. */
       endedSpawns?: readonly string[];
       /** A switchboard part calls one of the runner's extension parts. */
@@ -258,7 +278,9 @@ export class SwitchboardLink implements TelegramOut {
     this.#name = options.name;
     this.#onMessage = options.onMessage;
     this.#onDraftStopped = options.onDraftStopped;
-    this.#onModelJob = options.onModelJob;
+    this.#onModelCall = options.onModelCall;
+    this.#onModelCallCancel = options.onModelCallCancel;
+    this.#onLinkClosed = options.onLinkClosed;
     this.#onPress = options.onPress;
     this.#onQueueAction = options.onQueueAction;
     this.#onQueuedEdit = options.onQueuedEdit;
@@ -270,6 +292,7 @@ export class SwitchboardLink implements TelegramOut {
     this.#busy = options.busy;
     this.#onBusy = options.onBusy;
     this.#models = options.models;
+    this.#modelFacts = options.modelFacts;
     this.#endedSpawns = options.endedSpawns ?? [];
     this.#onPartCall = options.onPartCall;
     this.#onPartEvent = options.onPartEvent;
@@ -444,6 +467,22 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
+  /** The runner's model tools changed: told to the switchboards linked (else at the next `runner`). */
+  reportModelFacts(): void {
+    const facts = this.#modelFacts?.();
+    if (facts === undefined) {
+      return;
+    }
+    for (const t of this.#terminals) {
+      const hosted = t.hosted;
+      hosted?.connection
+        .request({ type: "model-capabilities", sessionId: hosted.sessionId, facts })
+        .catch((error: unknown) =>
+          this.#deps.debug(`reporting the model tools failed: ${(error as Error).message}`),
+        );
+    }
+  }
+
   /** The runner's busy folders changed: told to the switchboards linked (else at the next `runner`). */
   reportBusy(): void {
     const busy = this.#busy?.();
@@ -544,8 +583,10 @@ export class SwitchboardLink implements TelegramOut {
       this.#onMessage({ ...event, ...bot });
     } else if (event.type === "draft-stopped") {
       this.#onDraftStopped?.(event.draftId);
-    } else if (event.type === "model-job") {
-      this.#onModelJob?.(event, t.bot);
+    } else if (event.type === "model-call") {
+      this.#onModelCall?.({ connection, sessionId, ...bot }, event);
+    } else if (event.type === "model-call-cancel") {
+      this.#onModelCallCancel?.({ connection, sessionId, ...bot }, event.call);
     } else if (event.type === "message-edit" && event.queued === true) {
       this.#onQueuedEdit?.({ type: "message", ...event.message, ...bot });
     } else if (event.type === "queue-action") {
@@ -585,10 +626,14 @@ export class SwitchboardLink implements TelegramOut {
       try {
         const opened = await t.connect();
         connection = opened;
-        const closed = new Promise<void>((resolve) => opened.onClose(resolve));
+        const closed = new Promise<void>((resolve) =>
+          opened.onClose(() => {
+            this.#onLinkClosed?.(opened);
+            resolve();
+          }),
+        );
         opened.onEvent((event) => this.#onEvent(t, opened, sessionId, event));
-        // What it said of the session's model jobs before is stale: it tells again once linked.
-        this.#onModelJob?.(undefined, t.bot);
+        const modelFacts = this.#modelFacts?.();
         const reply = await opened.request({
           type: "runner",
           sessionId,
@@ -599,6 +644,7 @@ export class SwitchboardLink implements TelegramOut {
           ...(this.#extensions !== undefined && { extensions: this.#extensions() }),
           ...(this.#busy !== undefined && { busy: this.#busy() }),
           ...(this.#models !== undefined && { models: this.#models() }),
+          ...(modelFacts !== undefined && { modelFacts }),
           ...(this.#endedSpawns.length > 0 && { endedSpawns: [...this.#endedSpawns] }),
         });
         const place = reply.runner ?? { chatId: 0 };
@@ -891,24 +937,6 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
-  /**
-   * Ends a model job of the session in the switchboard of `bot` (none: the own bot's), for the
-   * owner's Cancel: whether it still ran. Rejects when the link is down or the request failed.
-   */
-  async cancelJob(job: string, bot?: string): Promise<boolean> {
-    const t = this.#terminalOf(bot);
-    const hosted = t === undefined ? undefined : await this.#ready(t);
-    if (hosted === undefined) {
-      throw new Error(`not linked to ${bot ?? "the bot"}`);
-    }
-    const reply = await hosted.connection.request({
-      type: "model-job-cancel",
-      sessionId: hosted.sessionId,
-      job,
-    });
-    return reply.cancelled === true;
-  }
-
   /** Edits one of the runner's messages (by the lead's id) on every terminal that has it. */
   async edit(
     messageId: number,
@@ -976,7 +1004,7 @@ export class SwitchboardLink implements TelegramOut {
    * The session's usage reading (#225, step 6), for the switchboards to pick the
    * front desk by. Sent again after a reconnect.
    */
-  reportLimits(reading: LimitsReading): void {
+  reportLimits(reading: PlanReading): void {
     this.#limits = reading;
     for (const t of this.#terminals) {
       if (t.hosted !== undefined) {
@@ -1019,7 +1047,7 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
-  async #sendLimits(hosted: Hosted, reading: LimitsReading): Promise<void> {
+  async #sendLimits(hosted: Hosted, reading: PlanReading): Promise<void> {
     try {
       await hosted.connection.request({
         type: "limits",
@@ -1027,6 +1055,7 @@ export class SwitchboardLink implements TelegramOut {
         windows: reading.windows,
         limited: reading.limited,
         ...(reading.resetsAt !== undefined && { resetsAt: reading.resetsAt }),
+        ...(reading.plan !== undefined && { plan: reading.plan }),
       });
     } catch (error) {
       // Not attached (yet): the next reading goes again.

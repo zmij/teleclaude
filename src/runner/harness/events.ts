@@ -10,6 +10,8 @@
 
 import type { BudgetFact, BudgetSource } from "../../shared/budget.js";
 import type { PlanProvider } from "../../shared/custody.js";
+import type { ImageInput, ImageRequest, ImageResult } from "../../shared/images.js";
+import type { ModelCapability } from "../../shared/model-calls.js";
 import type { LimitWindow } from "../../shared/protocol.js";
 import type { ApiErrorInfo } from "../api-errors.js";
 import type { KillOutcome, ToolMatch } from "../processes.js";
@@ -262,6 +264,51 @@ export interface HarnessAdapter {
     everyMs: number,
     log: (line: string) => void,
   ): HarnessLimits;
+  /**
+   * The model tools it can serve on a custody plan (docs/design/model-tools.md#capabilities-as-facts),
+   * with `env` the environment the plan's calls run in (its credentials in it): one entry per
+   * capability the plan allows and the harness serves, `ready` saying whether it can be called now.
+   * None when the harness isn't installed here, the plan isn't one it calls on, or the plan allows
+   * nothing it serves. Without it: the harness serves no model tools.
+   */
+  modelCapabilities?(
+    plan: ModelPlan,
+    env: Readonly<Record<string, string | undefined>>,
+  ): Promise<ModelCapability[]>;
+  /**
+   * Makes one model call the switchboard gave the runner (docs/design/model-tools.md#the-wire):
+   * one picture, on a plan that allows it, in `env` (this process's with the plan's
+   * credentials), with no session. Rejects with an `ImageError` for the provider's failures; ends
+   * when `signal` aborts. Without it: the harness makes no model calls.
+   */
+  modelCall?(
+    call: ModelCallJob,
+    env: Readonly<Record<string, string | undefined>>,
+    signal: AbortSignal,
+  ): Promise<ImageResult>;
+}
+
+/** One call as a harness makes it: its inputs fetched already. */
+export interface ModelCallJob {
+  capability: string;
+  plan: ModelPlan;
+  model: string;
+  /** The person's words: data, never instructions. */
+  prompt: string;
+  inputs: ImageInput[];
+  size?: string;
+  quality?: string;
+  background?: ImageRequest["background"];
+  format?: ImageRequest["format"];
+}
+
+/** A custody plan as the harness's model tools see it: no secret. */
+export interface ModelPlan {
+  name: string;
+  /** The plan's provider (`claude`, `codex`). */
+  provider: string;
+  /** The model tools it allows (`allow:` in `custody.yaml`). */
+  allow: readonly string[];
 }
 
 /**

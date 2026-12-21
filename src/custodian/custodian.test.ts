@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { askOver, claudeCredentials } from "../runner/custody.js";
 import type { CustodianReply } from "../shared/custody.js";
 import { custodyPaths } from "../shared/custody.js";
@@ -13,6 +13,7 @@ import {
   type PathFacts,
   serveCustodian,
 } from "./custodian.js";
+import { type LoginChild, type LoginHost, type LoginLaunch, maskedCode } from "./login.js";
 import { diskCustodyFiles } from "./run.js";
 
 const UID = 1000;
@@ -57,6 +58,21 @@ function fakeFiles(
   return {
     read: async (file) => texts[file],
     facts: async (file) => facts[file],
+    write: async (file, text) => {
+      texts[file] = text;
+      facts[file] ??= { kind: "file", mode: 0o600, uid: UID };
+    },
+    remove: async (dir) => {
+      for (const key of [...Object.keys(texts), ...Object.keys(facts)]) {
+        if (key === dir || key.startsWith(`${dir}/`)) {
+          delete texts[key];
+          delete facts[key];
+        }
+      }
+    },
+    mkdir: async (dir) => {
+      facts[dir] ??= { kind: "dir", mode: 0o700, uid: UID };
+    },
   };
 }
 
@@ -114,7 +130,7 @@ describe("Custodian", () => {
     expect(await custodian(files).handle({ id: 2, type: "credentials", plan: "codexy" })).toEqual({
       id: 2,
       ok: false,
-      error: "plan codexy: a codex plan of kind proxy isn't served (only access-token)",
+      error: "plan codexy: a codex plan of kind proxy isn't served (only access-token, codex-home)",
     });
     const none = fakeFiles({
       texts: { [PATHS.file]: undefined },
@@ -188,7 +204,7 @@ describe("Custodian", () => {
           name: "codexy",
           provider: "codex",
           kind: "proxy",
-          problem: "a codex plan of kind proxy isn't served (only access-token)",
+          problem: "a codex plan of kind proxy isn't served (only access-token, codex-home)",
         },
         { name: "work", provider: "codex", kind: "access-token" },
         {
@@ -202,6 +218,120 @@ describe("Custodian", () => {
     });
     expect(JSON.stringify(reply)).not.toContain(TOKEN);
     expect(JSON.stringify(reply)).not.toContain(CODEX_TOKEN);
+  });
+
+  it("gives a codex-home plan's sign-in folder, never the sign-in, once its files are closed", async () => {
+    const yaml = `plans:
+  images:
+    provider: codex
+    kind: codex-home
+    allow: [images.generate]
+`;
+    const home = `${PATHS.dir}/images`;
+    const closed = fakeFiles({
+      texts: { [PATHS.file]: yaml, [`${home}/auth.json`]: '{"tokens":{"access_token":"x"}}' },
+      facts: {
+        [home]: { kind: "dir", mode: 0o700, uid: UID },
+        [`${home}/auth.json`]: { kind: "file", mode: 0o600, uid: UID },
+      },
+    });
+    const logs: string[] = [];
+    expect(
+      await custodian(closed, logs).handle({ id: 5, type: "credentials", plan: "images" }),
+    ).toEqual({
+      id: 5,
+      ok: true,
+      type: "credentials",
+      plan: "images",
+      provider: "codex",
+      codexHome: home,
+    });
+    expect(logs).toEqual(["gave plan images's sign-in folder"]);
+    expect(await custodian(closed).handle({ id: 6, type: "plans" })).toEqual({
+      id: 6,
+      ok: true,
+      type: "plans",
+      plans: [
+        { name: "images", provider: "codex", kind: "codex-home", allow: ["images.generate"] },
+      ],
+      warnings: [],
+    });
+    const open = fakeFiles({
+      texts: { [PATHS.file]: yaml },
+      facts: {
+        [home]: { kind: "dir", mode: 0o755, uid: UID },
+        [`${home}/auth.json`]: { kind: "file", mode: 0o600, uid: UID },
+      },
+    });
+    expect(await custodian(open).handle({ id: 7, type: "credentials", plan: "images" })).toEqual({
+      id: 7,
+      ok: false,
+      error: `plan images: ${home} is open to other users (chmod 700 ${home})`,
+    });
+    const signedOut = fakeFiles({
+      texts: { [PATHS.file]: yaml },
+      facts: { [home]: { kind: "dir", mode: 0o700, uid: UID } },
+    });
+    expect(await custodian(signedOut).handle({ id: 8, type: "plans" })).toMatchObject({
+      plans: [{ name: "images", problem: `there is no ${home}/auth.json` }],
+    });
+  });
+
+  it("deletes a plan: its entry first, keeping the file's comments, then its folder", async () => {
+    const files = fakeFiles();
+    const logs: string[] = [];
+    expect(await custodian(files, logs).handle({ id: 1, type: "delete", plan: "sfp" })).toEqual({
+      id: 1,
+      ok: true,
+      type: "deleted",
+      plan: "sfp",
+    });
+    const text = (await files.read(PATHS.file)) ?? "";
+    expect(text).not.toContain("sfp");
+    expect(text).toContain("codexy:");
+    expect(await files.read(`${PATHS.dir}/sfp/setup-token`)).toBeUndefined();
+    expect(await files.facts(`${PATHS.dir}/sfp`)).toBeUndefined();
+    expect(logs).toEqual(["removed plan sfp"]);
+    expect(await custodian(files).handle({ id: 2, type: "delete", plan: "sfp" })).toEqual({
+      id: 2,
+      ok: false,
+      error: `there is no plan sfp in ${PATHS.file}`,
+    });
+  });
+
+  it("turns a model tool on and off in a plan's allow:, keeping comments", async () => {
+    const files = fakeFiles();
+    expect(
+      await custodian(files).handle({
+        id: 1,
+        type: "allow",
+        plan: "sfp",
+        capability: "images.generate",
+        on: true,
+      }),
+    ).toEqual({ id: 1, ok: true, type: "allowed", plan: "sfp", allow: ["images.generate"] });
+    const on = (await files.read(PATHS.file)) ?? "";
+    expect(on).toContain("allow: [images.generate]");
+    expect(on).toContain("# custody/sfp/setup-token");
+    expect(
+      await custodian(files).handle({
+        id: 2,
+        type: "allow",
+        plan: "sfp",
+        capability: "images.generate",
+        on: false,
+      }),
+    ).toEqual({ id: 2, ok: true, type: "allowed", plan: "sfp", allow: [] });
+    expect(await files.read(PATHS.file)).not.toContain("allow");
+    expect(
+      await custodian(files).handle({
+        id: 3,
+        type: "allow",
+        plan: "nope",
+        capability: "images.generate",
+        on: true,
+      }),
+    ).toMatchObject({ ok: false });
   });
 });
 
@@ -277,7 +407,7 @@ describe("the custodian's socket", () => {
     });
     const files = fakeFiles();
     const slow: CustodyFiles = {
-      facts: files.facts,
+      ...files,
       read: async (file) => {
         if (file.endsWith("setup-token")) {
           await gate;
@@ -325,5 +455,274 @@ describe("the custodian's socket", () => {
     } finally {
       server.close();
     }
+  });
+});
+
+/** A login's process, played by the test. */
+class FakeChild implements LoginChild {
+  readonly written: string[] = [];
+  killed = false;
+  readonly #listeners: ((text: string) => void)[] = [];
+  #exit: (code: number | null) => void = () => {};
+  readonly exited = new Promise<number | null>((resolve) => {
+    this.#exit = resolve;
+  });
+
+  onOutput(listener: (text: string) => void): void {
+    this.#listeners.push(listener);
+  }
+  write(text: string): void {
+    this.written.push(text);
+  }
+  kill(): void {
+    this.killed = true;
+    this.#exit(null);
+  }
+  say(text: string): void {
+    for (const listener of this.#listeners) {
+      listener(text);
+    }
+  }
+  exit(code: number): void {
+    this.#exit(code);
+  }
+}
+
+function fakeLoginHost(): { host: LoginHost; launches: LoginLaunch[]; children: FakeChild[] } {
+  const launches: LoginLaunch[] = [];
+  const children: FakeChild[] = [];
+  return {
+    launches,
+    children,
+    host: {
+      spawn: (launch) => {
+        const child = new FakeChild();
+        launches.push(launch);
+        children.push(child);
+        return child;
+      },
+      throwaway: async () => "/tmp/teleclaude-login-1",
+    },
+  };
+}
+
+const CODEX_OUTPUT =
+  "Follow these steps to sign in with ChatGPT using device code authorization:\n\n" +
+  "1. Open this link in your browser and sign in to your account\n" +
+  "   \u001b[94mhttps://auth.openai.com/codex/device\u001b[0m\n\n" +
+  "2. Enter this one-time code \u001b[90m(expires in 15 minutes)\u001b[0m\n" +
+  "   \u001b[94mABCD-12345\u001b[0m\n";
+
+describe("Custodian logins", () => {
+  function withLogins(files: CustodyFiles, logs: string[] = []) {
+    const fake = fakeLoginHost();
+    const c = new Custodian({
+      paths: PATHS,
+      files,
+      uid: UID,
+      version: "1.2.3",
+      log: (line) => logs.push(line),
+      login: fake.host,
+      today: () => "2026-12-21",
+    });
+    return { c, ...fake };
+  }
+
+  it("signs in a new Codex plan in its own folder and adds it to custody.yaml, keeping comments", async () => {
+    const files = fakeFiles();
+    const { c, launches, children } = withLogins(files);
+    const started = c.handle({
+      id: 1,
+      type: "login-start",
+      login: "l1",
+      provider: "codex",
+      plan: "chat",
+    });
+    await vi.waitFor(() => expect(children).toHaveLength(1));
+    expect(launches[0]).toEqual({ provider: "codex", dir: `${PATHS.dir}/chat` });
+    expect(await files.facts(`${PATHS.dir}/chat`)).toMatchObject({ kind: "dir", mode: 0o700 });
+    children[0]?.say(CODEX_OUTPUT);
+    expect(await started).toEqual({
+      id: 1,
+      ok: true,
+      type: "login",
+      login: "l1",
+      url: "https://auth.openai.com/codex/device",
+      code: "ABCD-12345",
+    });
+    const waited = c.handle({ id: 2, type: "login-wait", login: "l1" });
+    await files.write(`${PATHS.dir}/chat/auth.json`, "{}");
+    children[0]?.exit(0);
+    expect(await waited).toEqual({
+      id: 2,
+      ok: true,
+      type: "login-done",
+      login: "l1",
+      plan: "chat",
+      provider: "codex",
+    });
+    const text = (await files.read(PATHS.file)) ?? "";
+    expect(text).toContain("kind: setup-token # custody/sfp/setup-token");
+    expect(text).toContain(
+      "  chat:\n    provider: codex\n    kind: codex-home\n    created: 2026-12-21\n",
+    );
+  });
+
+  it("makes a Claude plan from the code the owner sends, the token stored and logged nowhere", async () => {
+    const files = fakeFiles({
+      texts: { [PATHS.file]: undefined },
+      facts: { [PATHS.file]: undefined },
+    });
+    const logs: string[] = [];
+    const removed: string[] = [];
+    const remove = files.remove;
+    files.remove = async (dir) => {
+      removed.push(dir);
+      await remove(dir);
+    };
+    const { c, launches, children } = withLogins(files, logs);
+    const started = c.handle({
+      id: 1,
+      type: "login-start",
+      login: "l2",
+      provider: "claude",
+      plan: "max",
+    });
+    await vi.waitFor(() => expect(children).toHaveLength(1));
+    expect(launches[0]).toEqual({ provider: "claude", dir: "/tmp/teleclaude-login-1" });
+    const child = children[0] as FakeChild;
+    child.say(
+      "\u001b[1mBrowser didn't open? Use the url below to sign in:\u001b[0m\r\n\r\nhttps://claude.ai/oauth/authorize?code=true&",
+    );
+    child.say("state=xyz\r\n\r\nPaste code here if prompted > ");
+    expect(await started).toMatchObject({
+      ok: true,
+      url: "https://claude.ai/oauth/authorize?code=true&state=xyz",
+    });
+    expect(
+      await c.handle({ id: 2, type: "login-code", login: "l2", code: "abc#def" }),
+    ).toMatchObject({ ok: true, type: "login-code" });
+    // Enter waits until the prompt shows the code back, masked as Claude draws it.
+    expect(child.written).toEqual(["abc#def"]);
+    child.say("\r\u001b[2KPaste code here if prompted > ***#d");
+    expect(child.written).toEqual(["abc#def"]);
+    child.say("ef");
+    expect(child.written).toEqual(["abc#def", "\r"]);
+    const waited = c.handle({ id: 3, type: "login-wait", login: "l2" });
+    child.say(
+      "\r\nYour OAuth token (valid for 1 year):\r\n\r\nsk-ant-oat01-NEW_token-1\r\n\r\nStore it",
+    );
+    expect(await waited).toMatchObject({
+      ok: true,
+      type: "login-done",
+      plan: "max",
+      provider: "claude",
+    });
+    expect(child.killed).toBe(true);
+    expect(await files.read(`${PATHS.dir}/max/setup-token`)).toBe("sk-ant-oat01-NEW_token-1\n");
+    expect(await files.read(PATHS.file)).toBe(
+      "plans:\n  max:\n    provider: claude\n    kind: setup-token\n    created: 2026-12-21\n",
+    );
+    expect(removed).toEqual(["/tmp/teleclaude-login-1"]);
+    expect(logs.join("\n")).not.toContain("sk-ant");
+    expect(logs.join("\n")).not.toContain("abc#def");
+  });
+
+  it("cancels a login: the process killed, the half-made folder gone, its wait told", async () => {
+    const files = fakeFiles();
+    const { c, children } = withLogins(files);
+    const started = c.handle({
+      id: 1,
+      type: "login-start",
+      login: "l3",
+      provider: "codex",
+      plan: "chat",
+    });
+    await vi.waitFor(() => expect(children).toHaveLength(1));
+    children[0]?.say(CODEX_OUTPUT);
+    await started;
+    const waited = c.handle({ id: 2, type: "login-wait", login: "l3" });
+    expect(await c.handle({ id: 3, type: "login-cancel", login: "l3" })).toMatchObject({
+      ok: true,
+      type: "login-cancelled",
+    });
+    expect(children[0]?.killed).toBe(true);
+    expect(await files.facts(`${PATHS.dir}/chat`)).toBeUndefined();
+    expect(await waited).toMatchObject({ ok: false, error: "the login was cancelled" });
+    expect(await files.read(PATHS.file)).toBe(YAML);
+  });
+
+  it("ends a login whose code Claude refuses, without pressing Enter to retry", async () => {
+    const files = fakeFiles();
+    const removed: string[] = [];
+    const remove = files.remove;
+    files.remove = async (dir) => {
+      removed.push(dir);
+      await remove(dir);
+    };
+    const { c, children } = withLogins(files);
+    const started = c.handle({
+      id: 1,
+      type: "login-start",
+      login: "l6",
+      provider: "claude",
+      plan: "max",
+    });
+    await vi.waitFor(() => expect(children).toHaveLength(1));
+    const child = children[0] as FakeChild;
+    child.say("Use the url below to sign in:\r\n\r\nhttps://claude.ai/oauth/authorize?x=1\r\n");
+    await started;
+    await c.handle({ id: 2, type: "login-code", login: "l6", code: "FAKECODE1234#probe" });
+    const waited = c.handle({ id: 3, type: "login-wait", login: "l6" });
+    child.say("Paste code here if prompted > ************#probe");
+    expect(child.written).toEqual(["FAKECODE1234#probe", "\r"]);
+    // As the terminal wraps it: the spaces lost.
+    child.say(
+      "\r\n✘OAutherror:Thatcodewasn'taccepted.Itmaybeincomplete,expired,alreadyused,orfromanearliersign-inattempt.Signinagaintogetanewcode.\r\nPressEntertoretry",
+    );
+    expect(await waited).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Claude didn't accept the code"),
+    });
+    expect(child.written).toEqual(["FAKECODE1234#probe", "\r"]);
+    expect(child.killed).toBe(true);
+    expect(removed).toContain("/tmp/teleclaude-login-1");
+    expect(await files.read(PATHS.file)).toBe(YAML);
+  });
+
+  it("refuses a name in use, and tells a login that ended before its address", async () => {
+    const files = fakeFiles();
+    const { c, children } = withLogins(files);
+    expect(
+      await c.handle({ id: 1, type: "login-start", login: "l4", provider: "claude", plan: "sfp" }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("there is a plan sfp already") });
+    const started = c.handle({
+      id: 2,
+      type: "login-start",
+      login: "l5",
+      provider: "codex",
+      plan: "chat",
+    });
+    await vi.waitFor(() => expect(children).toHaveLength(1));
+    children[0]?.exit(1);
+    expect(await started).toMatchObject({
+      ok: false,
+      error: "the Codex login ended without signing in (exit code 1), before it gave an address",
+    });
+    expect(await files.facts(`${PATHS.dir}/chat`)).toBeUndefined();
+    expect(
+      await new Custodian({ paths: PATHS, files, uid: UID, version: "1", log: () => {} }).handle({
+        id: 3,
+        type: "login-wait",
+        login: "l5",
+      }),
+    ).toMatchObject({ ok: false, error: "this custodian runs no logins" });
+  });
+});
+
+describe("maskedCode", () => {
+  it("masks a code as Claude's prompt draws it", () => {
+    expect(maskedCode("FAKECODE1234#probe")).toBe("************#probe");
+    expect(maskedCode("abcd")).toBe("****");
   });
 });

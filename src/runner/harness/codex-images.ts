@@ -1,10 +1,4 @@
-import type { CodexProcess } from "../../src/bridge/budget.js";
-import { errorBodyInfoOf } from "../../src/runner/api-errors.js";
-import {
-  type CodexEndpoint,
-  type CodexImageAccess,
-  readCodexImageAccess,
-} from "./codex-sign-in.js";
+import { type CodexProcess, spawnCodex } from "../../bridge/budget.js";
 import {
   callFailureOf,
   formatMime,
@@ -16,13 +10,25 @@ import {
   type ImageResult,
   type ProviderHealth,
   sniffMime,
-} from "./provider.js";
+} from "../../shared/images.js";
+import {
+  IMAGES_CAPABILITY,
+  type ModelCapability,
+  type ModelReady,
+} from "../../shared/model-calls.js";
+import { errorBodyInfoOf } from "../api-errors.js";
+import {
+  type CodexEndpoint,
+  type CodexImageAccess,
+  readCodexImageAccess,
+} from "./codex-image-access.js";
+import type { ModelCallJob } from "./events.js";
 
 /**
  * The Codex adapter (docs/design/model-tools.md#the-codex-adapter): Codex's own image endpoints,
  * called as Codex's built-in image tool calls them (`codex-rs/ext/image-generation`,
  * `codex-rs/codex-api/src/endpoint/images.rs`), with the Codex CLI's sign-in, for the sign-ins
- * and providers Codex makes images with (./codex-sign-in.ts): `POST <base>/images/generations`
+ * and providers Codex makes images with (./codex-image-access.ts): `POST <base>/images/generations`
  * and `<base>/images/edits`, JSON both, `<base>` the provider's
  * (`https://chatgpt.com/backend-api/codex` unless the config moves it). No proxy in between.
  *
@@ -409,6 +415,95 @@ export function flattenUsage(value: unknown): Record<string, number> | undefined
   };
   walk(value, "", 0);
   return Object.keys(usage).length === 0 ? undefined : usage;
+}
+
+/**
+ * The model tools Codex serves on a custody plan (docs/design/model-tools.md#capabilities-as-facts):
+ * image generation, on a Codex plan that allows it. The check is Codex's own gates, asked of a
+ * `codex app-server` started in the plan's environment (`env`, its `CODEX_HOME` the plan's
+ * sign-in) without the token. None when the Codex CLI isn't installed here. It has no timeout and
+ * nothing watches it (owner's decision): the runner doesn't wait on it.
+ */
+export async function codexModelCapabilities(
+  plan: { name: string; provider: string; allow: readonly string[] },
+  env: Readonly<Record<string, string | undefined>>,
+  start: (env: NodeJS.ProcessEnv) => CodexProcess = spawnCodex,
+): Promise<ModelCapability[]> {
+  if (plan.provider !== CODEX_PROVIDER || !plan.allow.includes(IMAGES_CAPABILITY)) {
+    return [];
+  }
+  let ready: ModelReady;
+  try {
+    const access = await readCodexImageAccess(
+      () => start({ ...env }),
+      { token: false, env },
+      new AbortController().signal,
+    );
+    if (!access.ok && access.missing === true) {
+      return [];
+    }
+    ready = access.ok
+      ? { ok: true }
+      : { ok: false, why: access.why, ...(access.fix !== undefined && { fix: access.fix }) };
+  } catch (error) {
+    ready = {
+      ok: false,
+      why: `the Codex CLI didn't say how to make images (${(error as Error).message.slice(0, 200)})`,
+      fix: FIX_LOGIN,
+    };
+  }
+  return [
+    {
+      capability: IMAGES_CAPABILITY,
+      provider: CODEX_PROVIDER,
+      harness: "codex",
+      plan: plan.name,
+      models: [{ model: CODEX_DEFAULT_MODEL, edits: true, sizes: [...CODEX_SIZES] }],
+      ready,
+    },
+  ];
+}
+
+/**
+ * One image call the switchboard gave the runner (docs/design/model-tools.md#the-wire): one
+ * picture, made by the adapter in the plan's environment (`env`, its `CODEX_HOME` the plan's
+ * sign-in), an edit when it has inputs. Rejects with an {@link ImageError}.
+ */
+export async function codexModelCall(
+  call: ModelCallJob,
+  env: Readonly<Record<string, string | undefined>>,
+  signal: AbortSignal,
+  deps: { start?: (env: NodeJS.ProcessEnv) => CodexProcess; fetch?: typeof fetch } = {},
+): Promise<ImageResult> {
+  if (call.capability !== IMAGES_CAPABILITY) {
+    throw new ImageError("unavailable", `Codex serves no ${call.capability}`);
+  }
+  if (call.plan.provider !== CODEX_PROVIDER || !call.plan.allow.includes(IMAGES_CAPABILITY)) {
+    throw new ImageError("unavailable", `plan ${call.plan.name} doesn't allow images.generate`);
+  }
+  const start = deps.start ?? spawnCodex;
+  const provider = new CodexImageProvider(
+    {
+      startCodex: () => start({ ...env }),
+      env,
+      fetch: deps.fetch ?? ((input, init) => fetch(input, init)),
+      now: Date.now,
+    },
+    { model: call.model },
+  );
+  const request: ImageRequest = {
+    model: call.model,
+    prompt: call.prompt,
+    ...(call.inputs.length > 0 && { inputs: call.inputs }),
+    ...(call.size !== undefined && { size: call.size }),
+    count: 1,
+    ...(call.quality !== undefined && { quality: call.quality }),
+    ...(call.background !== undefined && { background: call.background }),
+    ...(call.format !== undefined && { format: call.format }),
+  };
+  return call.inputs.length > 0
+    ? await provider.edit(request, signal)
+    : await provider.generate(request, signal);
 }
 
 /** The typed error for an answer that isn't 2xx. */

@@ -7,6 +7,7 @@ import type {
   HelperAsk,
   SendOptions,
 } from "../../src/extension-sdk/index.js";
+import type { NoteTranscription } from "./backfill.js";
 import { type KnowledgeConfig, parseKnowledgeSection } from "./config.js";
 import { Registry } from "./core/registry.js";
 import { Knowledge, type KnowledgeDeps } from "./knowledge.js";
@@ -52,9 +53,14 @@ interface Harness {
   clock: { now: number };
   fire: () => Promise<void>;
   config: { current: KnowledgeConfig };
+  warnings: Record<string, unknown>[];
 }
 
-function harness(section: unknown = SECTION, writeFails = false): Harness {
+function harness(
+  section: unknown = SECTION,
+  writeFails = false,
+  transcription?: NoteTranscription,
+): Harness {
   const registry = new Registry(new DatabaseSync(":memory:"));
   const config = { current: parseKnowledgeSection(section, { where: "extensions.knowledge" }) };
   const h: Omit<Harness, "knowledge" | "fire"> = {
@@ -68,6 +74,7 @@ function harness(section: unknown = SECTION, writeFails = false): Harness {
     storage: memoryStorage(),
     clock: { now: 1_000_000 },
     config,
+    warnings: [],
   };
   const deps: KnowledgeDeps = {
     registry,
@@ -92,6 +99,7 @@ function harness(section: unknown = SECTION, writeFails = false): Harness {
     },
     edit: async () => {},
     history: () => [],
+    ...(transcription !== undefined && { transcription }),
     button: (text, data) => ({ text, data }),
     writeKind: async (project, kind) => {
       if (writeFails) {
@@ -105,7 +113,11 @@ function harness(section: unknown = SECTION, writeFails = false): Harness {
       h.timers.push(timer);
       return { cancel: () => (timer.cancelled = true) };
     },
-    log: { debug: () => {}, info: () => {}, warn: () => {} },
+    log: {
+      debug: () => {},
+      info: () => {},
+      warn: (event, _text, fields) => h.warnings.push({ event, ...(fields ?? {}) }),
+    },
   };
   const knowledge = new Knowledge(deps);
   const fire = async () => {
@@ -182,6 +194,7 @@ describe("config", () => {
       parse({ projects: { default: { kinds: { a: { description: "a", lifetime: "soon" } } } } }),
     ).toThrow(/lifetime/);
     expect(parse({ colour: "red" })).toThrow(/not a key/);
+    expect(parse({ "transcribe-live": "yes" })).toThrow(/transcribe-live must be true or false/);
   });
 });
 
@@ -703,5 +716,333 @@ describe("secretary chats", () => {
       caller("s", { owner: true }),
     );
     expect(found.text).toMatch(/the owner's private chat with the bot Bob \(secretary mode\)/);
+  });
+});
+
+describe("excluded categories", () => {
+  const CATEGORIES = {
+    projects: {
+      default: {
+        "exclude-categories": ["One-time codes  and passwords", "travel plans"],
+        kinds: {
+          subject: { description: "An area someone works in" },
+          decision: { description: "A design choice made", lifetime: "until-superseded" },
+        },
+      },
+    },
+  };
+
+  it("are none unless a project lists them, in its own words", () => {
+    expect(
+      parseKnowledgeSection(true, { where: "x" }).projects.get("default")?.excludeCategories,
+    ).toEqual([]);
+    expect(
+      parseKnowledgeSection(CATEGORIES, { where: "x" }).projects.get("default")?.excludeCategories,
+    ).toEqual(["One-time codes and passwords", "travel plans"]);
+    expect(() =>
+      parseKnowledgeSection(
+        { projects: { default: { "exclude-categories": [""] } } },
+        { where: "x" },
+      ),
+    ).toThrow(/x.projects.default.exclude-categories must be a list of texts/);
+  });
+
+  it("are given to the extractor, and a concern it tags with one is refused", async () => {
+    const h = harness(CATEGORIES);
+    message(h, 1, "The code is 123456; we decided on webhooks");
+    h.answers.push({
+      data: {
+        add: [
+          { kind: "subject", text: "A login code", categories: ["one-time codes and passwords"] },
+          { kind: "decision", text: "Move watches to webhooks", categories: [] },
+          { kind: "subject", text: "Webhooks", categories: ["not one of ours"] },
+        ],
+      },
+    });
+    await h.fire();
+    const data = h.asks[0]?.data as { excludedCategories?: string[] };
+    expect(data.excludedCategories).toEqual(["One-time codes and passwords", "travel plans"]);
+    expect(h.asks[0]?.task).toMatch(/excluded categories/);
+    expect(
+      h.registry
+        .live("default")
+        .map((record) => record.concern.text)
+        .sort(),
+    ).toEqual(["Move watches to webhooks", "Webhooks"]);
+    expect(h.knowledge.status().lines?.join("\n") ?? "").toMatch(
+      /1 concern\(s\) in excluded categories/,
+    );
+  });
+
+  it("aren't mentioned to the extractor when a project lists none", async () => {
+    const h = harness();
+    message(h, 1, "hello");
+    await h.fire();
+    expect(h.asks[0]?.data).not.toHaveProperty("excludedCategories");
+  });
+});
+
+describe("live voice notes", () => {
+  const LIVE = { ...SECTION, "transcribe-live": true };
+  const SECRETARY_LIVE = {
+    "transcribe-live": true,
+    projects: {
+      default: { kinds: { decision: { description: "A design choice made" } } },
+      personal: {
+        collect: ["secretary"],
+        kinds: { commitment: { description: "Something promised, with its date" } },
+      },
+    },
+  };
+
+  /** A fake transcriber: each call waits until the test answers it. */
+  function fakeTranscriber(state = "ready") {
+    const calls: { secretary: boolean; chatId: number; messageId: number }[] = [];
+    const answers: { resolve: (text: string) => void; reject: (error: Error) => void }[] = [];
+    const call = (secretary: boolean) => (chatId: number, messageId: number) => {
+      calls.push({ secretary, chatId, messageId });
+      return new Promise<string>((resolve, reject) => answers.push({ resolve, reject }));
+    };
+    const transcription: NoteTranscription = {
+      state: async () => state,
+      transcribe: call(false),
+      transcribeSecretary: call(true),
+    };
+    return { transcription, calls, answers };
+  }
+
+  function voice(h: Harness, messageId: number, caption = "", duration = 12) {
+    h.knowledge.observe({
+      type: "message",
+      chatId: CHAT,
+      chatType: "supergroup",
+      kind: "voice",
+      threadId: 5,
+      messageId,
+      at: h.clock.now,
+      from: { id: 7, name: "Ann" },
+      text: caption,
+      note: { kind: "voice", duration },
+      via: "addressed",
+    });
+  }
+
+  function secretaryVoice(h: Harness, messageId: number) {
+    h.knowledge.observe({
+      type: "business-message",
+      chatId: 555,
+      chatName: "Bob",
+      kind: "voice",
+      messageId,
+      at: h.clock.now,
+      outgoing: false,
+      from: { id: 555, name: "Bob" },
+      text: "(voice)",
+      note: { kind: "voice", duration: 65 },
+    });
+  }
+
+  /** Lets the queue's promises settle. */
+  const settle = async () => {
+    for (let i = 0; i < 10; i += 1) {
+      await Promise.resolve();
+    }
+  };
+
+  const texts = (ask: HelperAsk | undefined) =>
+    (ask?.data as { messages: { ref: string; from: string; text: string }[] } | undefined)
+      ?.messages ?? [];
+
+  const LINE = (transcribed: number, failed: number, waiting: number) =>
+    `voice notes: ${transcribed} transcribed live, ${failed} could not be (read as they were); ${waiting} waiting for the transcriber`;
+  const NOT_SET_UP =
+    "voice notes: transcribe-live is on, but transcription isn't set up for the bot: they are read as they are";
+
+  it("go to their own queue: text goes on, the transcript follows marked as one", async () => {
+    const fake = fakeTranscriber();
+    const h = harness(LIVE, false, fake.transcription);
+    await settle();
+    message(h, 1, "Shall we move watches to webhooks?");
+    voice(h, 2);
+    message(h, 3, "And keep polling as a fallback");
+    await settle();
+    expect(fake.calls).toEqual([{ secretary: false, chatId: CHAT, messageId: 2 }]);
+    // The text burst is extracted without waiting for the transcriber.
+    await h.fire();
+    expect(h.asks).toHaveLength(1);
+    expect(texts(h.asks[0]).map((m) => m.text)).toEqual([
+      "Shall we move watches to webhooks?",
+      "And keep polling as a fallback",
+    ]);
+    expect(h.knowledge.status().lines).toContain(LINE(0, 0, 1));
+    fake.answers[0]?.resolve("let's do it on Monday");
+    await settle();
+    await h.fire();
+    expect(h.asks).toHaveLength(2);
+    expect(texts(h.asks[1])).toEqual([
+      {
+        ref: "m1",
+        from: "Ann, in a voice note: the transcript of their words",
+        text: "[voice message 0:12, transcribed] let's do it on Monday",
+      },
+    ]);
+    expect(h.knowledge.status().lines).toContain(LINE(1, 0, 0));
+  });
+
+  it("are transcribed one at a time, in order", async () => {
+    const fake = fakeTranscriber();
+    const h = harness(LIVE, false, fake.transcription);
+    voice(h, 1, "first");
+    voice(h, 2);
+    voice(h, 3);
+    await settle();
+    expect(fake.calls.map((c) => c.messageId)).toEqual([1]);
+    expect(h.knowledge.status().lines).toContain(LINE(0, 0, 3));
+    fake.answers[0]?.resolve("one");
+    await settle();
+    expect(fake.calls.map((c) => c.messageId)).toEqual([1, 2]);
+    fake.answers[1]?.resolve("two");
+    await settle();
+    expect(fake.calls.map((c) => c.messageId)).toEqual([1, 2, 3]);
+    fake.answers[2]?.resolve("three");
+    await settle();
+    await h.fire();
+    expect(texts(h.asks[0]).map((m) => m.text)).toEqual([
+      "first\n[voice message 0:12, transcribed] one",
+      "[voice message 0:12, transcribed] two",
+      "[voice message 0:12, transcribed] three",
+    ]);
+  });
+
+  it("of the secretary chats go through transcribeSecretary", async () => {
+    const fake = fakeTranscriber();
+    const h = harness(SECRETARY_LIVE, false, fake.transcription);
+    secretaryVoice(h, 10);
+    await settle();
+    expect(fake.calls).toEqual([{ secretary: true, chatId: 555, messageId: 10 }]);
+    fake.answers[0]?.resolve("see you at six");
+    await settle();
+    await h.fire();
+    expect(texts(h.asks[0])).toEqual([
+      {
+        ref: "m1",
+        from: "Bob, writing to the owner in their private chat, in a voice note: the transcript of their words",
+        text: "[voice message 1:05, transcribed] see you at six",
+      },
+    ]);
+  });
+
+  it("that can't be transcribed are logged, counted and read as before", async () => {
+    const fake = fakeTranscriber();
+    const h = harness(SECRETARY_LIVE, false, fake.transcription);
+    secretaryVoice(h, 10);
+    await settle();
+    fake.answers[0]?.reject(
+      new Error("the note is 900 s long; notes over 600 s are not transcribed"),
+    );
+    await settle();
+    await h.fire();
+    expect(texts(h.asks[0])).toEqual([
+      { ref: "m1", from: "Bob, writing to the owner in their private chat", text: "(voice)" },
+    ]);
+    expect(h.warnings).toContainEqual(
+      expect.objectContaining({
+        event: "knowledge.transcribe_failed",
+        chatId: 555,
+        messageId: 10,
+        secretary: true,
+        error: expect.stringMatching(/over 600 s/),
+      }),
+    );
+    expect(h.knowledge.status().lines).toContain(LINE(0, 1, 0));
+
+    // In the bot's chats: by the caption, and a note with none is left out, as before.
+    const chats = fakeTranscriber();
+    const c = harness(LIVE, false, chats.transcription);
+    voice(c, 1, "about the release");
+    voice(c, 2);
+    await settle();
+    chats.answers[0]?.reject(new Error("the file is gone"));
+    await settle();
+    chats.answers[1]?.reject(new Error("the transcriber failed"));
+    await settle();
+    await c.fire();
+    expect(texts(c.asks[0])).toEqual([{ ref: "m1", from: "Ann", text: "about the release" }]);
+    expect(c.knowledge.status().lines).toContain(LINE(0, 2, 0));
+  });
+
+  it("are left alone without transcribe-live: read by their caption, nothing queued", async () => {
+    const fake = fakeTranscriber();
+    const h = harness(SECTION, false, fake.transcription);
+    voice(h, 1, "about the release");
+    voice(h, 2);
+    await settle();
+    await h.fire();
+    expect(fake.calls).toEqual([]);
+    expect(texts(h.asks[0]).map((m) => m.text)).toEqual(["about the release"]);
+    expect(h.knowledge.status().lines?.join("\n")).not.toMatch(/voice notes/);
+  });
+
+  it("are never queued when excluded", async () => {
+    const fake = fakeTranscriber();
+    const h = harness({ ...LIVE, exclude: { kinds: ["voice"] } }, false, fake.transcription);
+    voice(h, 1, "about the release");
+    await settle();
+    await h.fire();
+    expect(fake.calls).toEqual([]);
+    expect(h.asks).toHaveLength(0);
+    expect(h.knowledge.status().lines).toContain(LINE(0, 0, 0));
+  });
+
+  it("are read as they are when transcription isn't set up, and status says so", async () => {
+    const fake = fakeTranscriber("not-configured");
+    const h = harness(LIVE, false, fake.transcription);
+    await settle();
+    voice(h, 1, "about the release");
+    await settle();
+    await h.fire();
+    expect(fake.calls).toEqual([]);
+    expect(texts(h.asks[0]).map((m) => m.text)).toEqual(["about the release"]);
+    expect(h.knowledge.status().lines).toContain(NOT_SET_UP);
+    expect(harness(LIVE).knowledge.status().lines).toContain(NOT_SET_UP);
+  });
+
+  it("keep their transcript when the caption is edited after", async () => {
+    const fake = fakeTranscriber();
+    const h = harness(SECRETARY_LIVE, false, fake.transcription);
+    secretaryVoice(h, 10);
+    await settle();
+    fake.answers[0]?.resolve("see you at six");
+    await settle();
+    h.knowledge.observe({
+      type: "business-message",
+      chatId: 555,
+      chatName: "Bob",
+      kind: "voice",
+      messageId: 10,
+      at: h.clock.now,
+      outgoing: false,
+      from: { id: 555, name: "Bob" },
+      text: "at the cafe",
+      note: { kind: "voice", duration: 65 },
+      edited: true,
+    });
+    await h.fire();
+    expect(texts(h.asks[0]).map((m) => m.text)).toEqual([
+      "at the cafe\n[voice message 1:05, transcribed] see you at six",
+    ]);
+  });
+
+  it("are dropped from the queue on stop", async () => {
+    const fake = fakeTranscriber();
+    const h = harness(LIVE, false, fake.transcription);
+    voice(h, 1);
+    voice(h, 2);
+    await settle();
+    h.knowledge.stop();
+    fake.answers[0]?.resolve("late");
+    await settle();
+    expect(fake.calls.map((c) => c.messageId)).toEqual([1]);
+    expect(h.knowledge.waiting).toBe(0);
   });
 });

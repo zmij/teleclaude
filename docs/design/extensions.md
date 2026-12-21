@@ -170,7 +170,9 @@ extension) registers an observer, `observe.on(handler)`, and is told of:
 
 - each message the bot keeps from a person with access or an allowed peer bot (never a
   stranger's), with its chat, topic, sender, text and whether it was for the bot (`addressed`), a
-  watch took it (`watch`) or neither (`other`);
+  watch took it (`watch`) or neither (`other`); a voice or video note comes with its `note` (kind
+  and length), with no caption too (its text is then empty: its words are its transcript's, which
+  `history.transcribe` gives);
 - the bot's own messages, with the session that sent them;
 - which session the switchboard handed a message to;
 - the messages between sessions, with their sender and recipients (or the roles), and the
@@ -192,13 +194,33 @@ reads conversation by conversation (a chat, then its topic or thread), each in t
 at a time after a cursor, optionally since or until a time and within or outside a list of chats.
 Each message says whether it was for the bot, a watch took it, neither, or it is the bot's own
 (and then whether it is the switchboard's notice rather than a session's message, or else which
-session it was sent for). The store doesn't keep whether a sender is a bot, so a peer bot's
-messages are left out unless it was given access as a person is.
+session it was sent for), its kind (its media's, else text), and the chat's username where the
+store knows it. Whether a sender is a bot is recorded from schema 74 on. A peer bot's messages
+are left out unless it was given access as a person is.
 `history.sessionMessages(query)` reads the stored messages between sessions the same way:
 conversation by conversation (the sessions a message is between: its sender and the roles it went
 to, else its sender and recipients), each in time order, after a cursor, since or until a time;
 each with its sender, recipients, roles, the multicast it answers and its `concerns`. It is the
 same untrusted data as `observe`'s.
+`history.secretaryMessages(query)` reads [secretary mode's](../secretary.md) record the same way:
+chat by chat (the other side of each of the owner's private chats), each in time order, after a
+cursor, since or until a time. These are the messages `observe` reports as `business-message`, never
+what the bot sent as the owner, each with its latest text, its kind, and whether it was edited or
+deleted. A bot's chat is marked as one. Without `secretary:`, nothing is recorded and nothing is read.
+
+A voice or video note in `history.messages` carries its length and, once it has one, its stored
+transcript (or that transcribing it failed); one without a caption is read back only with
+`notes: true` (its text is empty). `history.transcribe(chat, message)` gives such a note's
+transcript through the bot's [transcription](../transcription.md), as a session's `transcribe`
+does: the stored one, else the note is downloaded and transcribed once, and the transcript is
+stored for later reads, with the transcriber's own checks and limits; it rejects with why it
+could not be, and it takes only a stored message from the owner or someone with access.
+`history.transcription()` says whether transcription is `ready` (or `not-configured`, or why not).
+A voice or video note in `history.secretaryMessages` carries the same `note` (its text stays its
+caption, else its kind), marked `noFile` when the record keeps no file for it (it was recorded
+before schema 75); `history.transcribeSecretary(chat, message)` transcribes one that has a file the
+same way, the transcript stored in secretary mode's record. It refuses a note `secretary.exclude`
+now names. A transcript is the sender's words: the same untrusted data.
 
 An extension that reports progress edits its own message: `telegram.edit(chat, message, text)`,
 with its buttons (none removes them).

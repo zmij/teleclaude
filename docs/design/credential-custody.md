@@ -1,7 +1,10 @@
 # LLM provider credential custody: design
 
 Status: steps 2 and 3 built (the custodian, `custody.yaml`, the runner's launch on a plan,
-switching; see [Steps](#steps)); the rest is a sketch; sixth pass. The owner's brief and answers are under
+switching; see [Steps](#steps)), step 4 begun with [the `/plans` dialogue](#the-plans-dialogue)
+(the bot's plan list, plan facts, detach, delete, a plan's model tools), step 5 built (logins to
+new Claude and Codex plans from the dialogue); the rest is a sketch;
+sixth pass. The owner's brief and answers are under
 [Decided](#decided), deferred work under [Follow-ups](#follow-ups); what this sketch chooses on
 its own is under [Assumptions for review](#assumptions-for-review), and what is still open under
 [Open questions](#open-questions). Builds on [the runner](headless-runner.md),
@@ -272,7 +275,9 @@ A **Codex access token** follows the Claude pattern: a long-lived token made by 
 ChatGPT workspace's settings, for Business and Enterprise workspaces), held by the custodian, given
 to the harness at each launch in its environment, with no refresh and the user's own `~/.codex`
 sign-in untouched. A ChatGPT sign-in (Plus, Pro) needs a refresher; for claude on Codex models it is
-the plan's proxy (step 6), and a ChatGPT sign-in for Codex's own harness is a later kind. Not checked
+the plan's proxy (step 6). A `codex-home` plan (a Codex CLI sign-in the CLI refreshes itself) is
+served as its folder, for model calls only ([model tools](model-tools.md)); a ChatGPT sign-in for
+Codex's own sessions is a later kind. Not checked
 yet: a real access token through `codex app-server`, and which variables Codex takes over it.
 
 ## Usage and limits
@@ -360,10 +365,72 @@ yet: a real access token through `codex app-server`, and which variables Codex t
      account-wide login's), and a plan's pause never ends early on it; the session's own
      `rate_limit_event` readings still go to the switchboard and can end the pause.
 4. **Plan facts** in the switchboard, from the sessions' readings; sessions report their plan.
-5. **Adding Claude plans** through Telegram.
+   Begun: every meter names the plan its session's harness was started on (`TELECLAUDE_PLAN`), so
+   the token roll-up keeps it ([Metering](../metering.md#the-runner-and-the-plan)). Built from the
+   readings: a runner's usage report (`limits`) names the plan the session's `claude` was started
+   on, and the switchboard keeps the newest reading per custodian and plan in its store
+   (`plan_facts`), for [the `/plans` dialogue](#the-plans-dialogue). The polls for plans no turn
+   reads are not built.
+5. **Adding Claude plans** through Telegram. Built in [the `/plans` dialogue](#the-plans-dialogue)
+   (spawn protocol 8, `custody-login-*` queries; the custodian's `login-start`, `login-code`,
+   `login-wait`, `login-cancel`): `claude setup-token` under `script` in a throwaway
+   `CLAUDE_CONFIG_DIR` (in a 4000-column terminal, so the address and the token aren't wrapped),
+   the owner's code as a secret form answer (deleted at once, never stored), the code typed, then
+   Enter once the prompt shows the code back as it draws it (a `*` per character before `#`, the
+   rest plain; no timed pause). A code Claude refuses ("OAuth error", "Press Enter to retry") ends
+   the login as failed, without a retry: the owner starts a new one. Also the Codex device login (`codex login --device-auth`, `CODEX_HOME` the
+   plan's folder), which makes a `codex-home` plan. A login has no deadline; it ends with the plan,
+   the process's failure, ✖ Cancel, a new `/plans`, the custodian stopping, or the connection
+   waiting for it closing (its runner gone).
 6. **Codex proxies per plan** under the custodian, their settings in `custody.yaml` (today's
    `proxy.json` goes), the conversion of an existing sign-in, the device login.
 7. Then the [follow-ups](#follow-ups).
+
+## The `/plans` dialogue
+
+The owner's brief: plan management as a dialogue, not typed commands. `/plans` (the owner, in the
+private chat, outside a session's topic) opens a form with a brief table of the bot's plans: name,
+provider, kind, the model tools allowed, and for Claude plans the usage of the 5-hour and weekly
+windows with their resets, from the plan's facts; a plan with no reading says so, never a guess.
+Tapping a plan opens its details: every window, its model tools as on/off toggles (written into
+the plan's `allow:` through the custodian), 🔌 Detach and 🗑 Delete.
+
+- **The bot's plan list** (`custody: { plans: [...] }` in the bot's config, its settings file where
+  it has one) is the list a runner's sessions on that bot may use; it replaces the runner config's
+  `custody.plans` for that bot, and `custody.sessions` choose among it. A runner asks its
+  switchboard for the list (`bot-plans`) when it starts and at each spawn; a bot without a list
+  leaves the runner's `custody.plans` as it was, so existing setups keep working. **This is the
+  coordinator's decision in building the dialogue, not the owner's yet**, and may change: the
+  alternatives were per-runner lists edited remotely, or both lists intersected.
+- **Reaching custodians:** the design has each custodian connect to the switchboards as a client;
+  that connection isn't built. The dialogue reaches custodians through the runners linked to the
+  bot instead (spawn protocol 7, `custody-*` queries over the existing spawn-query exchange): one
+  runner per `user@host`, the owner's own or a trusted user's. A user whose runner isn't linked is
+  not reached; a custodian is started on demand by the runner, as for a launch.
+- **Detach** takes the plan off this bot's list. **Delete** lists the bots whose configs name the
+  plan, then the custodian removes the entry from `custody.yaml` (keeping comments) and the plan's
+  folder, and the plan is taken off those bots' lists (unless another reached custodian still has
+  a plan of that name: lists name plans, not custodians).
+- **A plan's model tools:** a toggle writes `allow:` through the custodian; the runner that carried
+  it re-checks its model tools at once, the others at their next start or spawn.
+
+## Model tools on a plan
+
+The owner's decision ([model tools](model-tools.md#the-opt-in-on-the-plan)): a plan says which
+model tools its account may be spent on, `allow: [images.generate]` in `custody.yaml`, and runners
+make those calls only on plans that allow them; a runner whose config has no `custody:` makes
+none. A runner checks its user's plans (all of them, not only its sessions' lists) when it starts
+and when it spawns a session, and reports what its harnesses can serve on them.
+
+Codex plans weren't served, and their proxies (step 6) aren't built, so a Codex plan serves model
+calls as a kind of its own, `codex-home`: a Codex CLI sign-in in the plan's folder
+(`custody/<plan>/auth.json`, made with `CODEX_HOME=<folder> codex login`). The custodian checks it
+as it checks a token (the folder mode 700, the file 600, both the user's, no link) and answers a
+`credentials` request for it with the folder's path (`codexHome`), never the sign-in. The runner
+starts `codex app-server` with that folder as `CODEX_HOME` for the check and each call; the CLI
+reads and refreshes the sign-in there, and nothing else uses the folder, so the plan has one
+refresher and the user's own `~/.codex` is untouched. Sessions on Codex don't run on such a plan:
+they keep the harness's own login.
 
 ## Decided
 
@@ -415,19 +482,25 @@ The owner's answers:
   switches the sessions of the runner whose notice the owner pressed). A small way: the custodian
   records "plan X ran out, the owner chose Y" with a time, and each runner asks for it at its own
   sessions' next pause on X (or polls while one is paused).
+- **Attach** in the `/plans` dialogue: add a plan a custodian already has to the bot's list. Left
+  for the trust discussion: which users' custodians may offer plans to which bots.
+- **Usage details** in the `/plans` dialogue (TBD; probably an app showing the metrics).
+- Plan lists naming custodians, for plans of the same name on several custodians.
+- Telling every linked runner at once when a plan's `allow:` changes (today the one that carried
+  it re-checks; the others at their next start or spawn).
 - `/plans` in the chat's command menu: the menu is the switchboard's, one list for every runner
   session, and `/plans` means something only in sessions on plans.
 - Logins through the switchboard (callback, paste page).
-- Codex sign-in through Telegram.
+- Codex sign-in through Telegram for a proxy plan (step 6); the `codex-home` device login is built.
 - API-key plans.
 - Logins started by sessions.
 - Moving and sharing plans between custodians.
 - macOS: a real `setup-token` turn (the environment token wrote nothing to the Keychain with a
   fake token); pinning the proxy's version there.
 - Sessions without a runner.
-- Model tools on a plan (proposed, [model tools](model-tools.md#the-opt-in-on-the-plan)): a plan
-  says which model tools its account may be spent on (`allow: [images.generate]`), and runners
-  offer those calls only on plans that allow them.
+- Model tools on a plan's proxy: once a Codex plan has its proxy (step 6), its model calls can go
+  through it, as the `codex-home` plans' go through their own sign-in now
+  ([below](#model-tools-on-a-plan)).
 
 ## Assumptions for review
 

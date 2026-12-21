@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BusinessMessageRecord } from "../shared/secretary.js";
+import type { BusinessNoteFile } from "./business-updates.js";
+import type { MediaInfo } from "./media.js";
 
 /**
  * The store of secretary mode (docs/design/secretary.md): the business
@@ -78,6 +80,34 @@ export const BUSINESS_EDITS_COLUMNS = [
   ],
 ] as const;
 
+/**
+ * Schema 75: a voice or video note's file (to download and transcribe it
+ * later, as `media` keeps one for the bot's own chats), and its stored
+ * transcript or the error of a failed attempt. Notes recorded before have none.
+ */
+export const BUSINESS_NOTE_COLUMNS = [
+  ["file_id", "ALTER TABLE business_messages ADD COLUMN file_id TEXT"],
+  ["file_unique_id", "ALTER TABLE business_messages ADD COLUMN file_unique_id TEXT"],
+  ["file_size", "ALTER TABLE business_messages ADD COLUMN file_size INTEGER"],
+  ["mime", "ALTER TABLE business_messages ADD COLUMN mime TEXT"],
+  ["duration", "ALTER TABLE business_messages ADD COLUMN duration INTEGER"],
+  ["transcript", "ALTER TABLE business_messages ADD COLUMN transcript TEXT"],
+  ["transcript_status", "ALTER TABLE business_messages ADD COLUMN transcript_status TEXT"],
+  ["transcribed_at", "ALTER TABLE business_messages ADD COLUMN transcribed_at INTEGER"],
+] as const;
+
+/** A recorded voice or video note: its file and stored transcript, to transcribe it. */
+export interface BusinessNote {
+  chatId: number;
+  messageId: number;
+  chatUsername?: string;
+  outgoing: boolean;
+  fromBot: boolean;
+  /** The owner of the connection it was recorded through, if the connection is known. */
+  ownerId?: number;
+  media: MediaInfo;
+}
+
 export interface StoredConnection {
   id: string;
   userId: number;
@@ -103,6 +133,8 @@ export interface BusinessMessageRow {
   kind: string;
   text?: string | undefined;
   date: number;
+  /** A voice or video note's file. */
+  note?: BusinessNoteFile | undefined;
 }
 
 interface MessageRowShape {
@@ -131,6 +163,53 @@ export interface BusinessChatRow {
   person: boolean;
   messages: number;
   last: number;
+}
+
+/** A query of {@link BusinessStore.stored}. */
+export interface StoredBusinessQuery {
+  since?: number | undefined;
+  until?: number | undefined;
+  /** After this message: its chat, send time and row. */
+  after?: { chatId: number; at: number; seq: number } | undefined;
+  limit: number;
+}
+
+/** A recorded message as {@link BusinessStore.stored} gives it. */
+export interface StoredBusinessRow {
+  /** The store's own row id. */
+  seq: number;
+  chatId: number;
+  chatName?: string;
+  chatUsername?: string;
+  /** A bot wrote in the chat. */
+  chatBot?: boolean;
+  messageId: number;
+  at: number;
+  outgoing: boolean;
+  from: { id: number; name?: string; bot?: boolean };
+  kind: string;
+  text?: string;
+  edited?: boolean;
+  deleted?: boolean;
+  /** A voice or video note: its length, whether its file is kept, its stored transcript. */
+  note?: {
+    kind: "voice" | "video_note";
+    duration?: number;
+    /** The record keeps its file (recorded since schema 75), so it can be transcribed. */
+    file: boolean;
+    transcript?: { ok: true; text: string } | { ok: false; error: string };
+  };
+}
+
+function transcriptOf(
+  status: string | null,
+  text: string | null,
+): { ok: true; text: string } | { ok: false; error: string } | undefined {
+  return status === "ok"
+    ? { ok: true, text: text ?? "" }
+    : status === "failed"
+      ? { ok: false, error: text ?? "unknown error" }
+      : undefined;
 }
 
 export class BusinessStore {
@@ -240,6 +319,27 @@ export class BusinessStore {
           row.chatId,
           row.messageId,
         );
+      if (row.note !== undefined) {
+        // An edit's note file: the same file keeps its transcript, another one drops it.
+        this.#db
+          .prepare(
+            `UPDATE business_messages SET
+               transcript = CASE WHEN file_unique_id IS ? THEN transcript ELSE NULL END,
+               transcript_status = CASE WHEN file_unique_id IS ? THEN transcript_status ELSE NULL END,
+               transcribed_at = CASE WHEN file_unique_id IS ? THEN transcribed_at ELSE NULL END,
+               file_id = ?, file_unique_id = ?, file_size = ?, mime = ?, duration = ?
+             WHERE connection_id = ? AND chat_id = ? AND message_id = ?`,
+          )
+          .run(
+            row.note.fileUniqueId,
+            row.note.fileUniqueId,
+            row.note.fileUniqueId,
+            ...noteValues(row.note),
+            row.connectionId,
+            row.chatId,
+            row.messageId,
+          );
+      }
       return {
         byBot: before.by_bot === 1,
         routed: before.routed === 1,
@@ -249,8 +349,9 @@ export class BusinessStore {
     this.#db
       .prepare(
         `INSERT INTO business_messages (connection_id, chat_id, message_id, chat_name, chat_username, outgoing,
-           by_bot, from_id, from_name, from_username, from_bot, kind, text, date, edited_at, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           by_bot, from_id, from_name, from_username, from_bot, kind, text, date, edited_at, received_at,
+           file_id, file_unique_id, file_size, mime, duration)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.connectionId,
@@ -269,8 +370,93 @@ export class BusinessStore {
         row.date,
         editedAt ?? null,
         receivedAt,
+        ...(row.note === undefined ? [null, null, null, null, null] : noteValues(row.note)),
       );
     return undefined;
+  }
+
+  /**
+   * A recorded voice or video note of the owner's chats (not one the bot sent
+   * as the owner) with its file, to transcribe it; undefined when the record
+   * has none such, or keeps no file for it (recorded before schema 75).
+   */
+  note(chatId: number, messageId: number): BusinessNote | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT m.chat_id, m.message_id, m.outgoing, m.from_bot, m.kind, m.file_id, m.file_unique_id,
+                m.file_size, m.mime, m.duration, m.transcript, m.transcript_status,
+                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
+                  WHERE u.chat_id = m.chat_id)) AS chat_username,
+                c.user_id AS owner_id
+         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
+         WHERE m.chat_id = ? AND m.message_id = ? AND m.by_bot = 0 AND m.file_id IS NOT NULL
+           AND m.kind IN ('voice', 'video_note')
+         ORDER BY m.received_at DESC LIMIT 1`,
+      )
+      .get(chatId, messageId) as
+      | {
+          chat_id: number;
+          message_id: number;
+          outgoing: number;
+          from_bot: number;
+          kind: "voice" | "video_note";
+          file_id: string;
+          file_unique_id: string | null;
+          file_size: number | null;
+          mime: string | null;
+          duration: number | null;
+          transcript: string | null;
+          transcript_status: string | null;
+          chat_username: string | null;
+          owner_id: number | null;
+        }
+      | undefined;
+    if (row === undefined) {
+      return undefined;
+    }
+    const transcript = transcriptOf(row.transcript_status, row.transcript);
+    return {
+      chatId: row.chat_id,
+      messageId: row.message_id,
+      ...(row.chat_username !== null && { chatUsername: row.chat_username }),
+      outgoing: row.outgoing === 1,
+      fromBot: row.from_bot === 1,
+      ...(row.owner_id !== null && { ownerId: row.owner_id }),
+      media: {
+        kind: row.kind,
+        fileId: row.file_id,
+        fileUniqueId: row.file_unique_id ?? "",
+        ...(row.mime !== null && { mime: row.mime }),
+        ...(row.file_size !== null && { size: row.file_size }),
+        ...(row.duration !== null && { duration: row.duration }),
+        ...(transcript !== undefined && { transcript }),
+      },
+    };
+  }
+
+  /**
+   * Stores a recorded note's transcript (or the error of a failed attempt);
+   * returns whether there was such a note to store it on.
+   */
+  saveTranscript(
+    chatId: number,
+    messageId: number,
+    result: { ok: true; text: string } | { ok: false; error: string },
+    at = Date.now(),
+  ): boolean {
+    const changed = this.#db
+      .prepare(
+        `UPDATE business_messages SET transcript = ?, transcript_status = ?, transcribed_at = ?
+         WHERE chat_id = ? AND message_id = ? AND file_id IS NOT NULL`,
+      )
+      .run(
+        result.ok ? result.text : result.error,
+        result.ok ? "ok" : "failed",
+        at,
+        chatId,
+        messageId,
+      );
+    return Number(changed.changes) > 0;
   }
 
   /** Marks messages deleted (Telegram's deleted_business_messages); the text stays until retention. */
@@ -407,6 +593,97 @@ export class BusinessStore {
     });
   }
 
+  /**
+   * The record read back for an extension (`sdk.history.secretaryMessages`):
+   * chat by chat (across the owner's connections), each in time order, after
+   * a cursor. Never what the bot sent as the owner (it was never observed).
+   * Each message with its latest text; a sender the record doesn't name is the
+   * owner on their side, the other person on theirs.
+   */
+  stored(query: StoredBusinessQuery): StoredBusinessRow[] {
+    const where = ["m.by_bot = 0"];
+    const params: number[] = [];
+    if (query.since !== undefined) {
+      where.push("m.date >= ?");
+      params.push(query.since);
+    }
+    if (query.until !== undefined) {
+      where.push("m.date <= ?");
+      params.push(query.until);
+    }
+    if (query.after !== undefined) {
+      where.push("(m.chat_id, m.date, m.rowid) > (?, ?, ?)");
+      params.push(query.after.chatId, query.after.at, query.after.seq);
+    }
+    const rows = this.#db
+      .prepare(
+        `SELECT m.rowid AS seq, m.chat_id, m.message_id, m.chat_name, m.outgoing, m.from_id,
+                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
+                  WHERE u.chat_id = m.chat_id)) AS chat_username,
+                m.from_name, m.from_bot, m.kind, m.text, m.date, m.edited_at, m.deleted_at,
+                m.duration, m.file_id IS NOT NULL AS has_file, m.transcript, m.transcript_status,
+                c.user_id AS owner_id,
+                EXISTS (SELECT 1 FROM business_messages b WHERE b.chat_id = m.chat_id
+                          AND b.outgoing = 0 AND b.from_bot = 1) AS chat_bot
+         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
+         WHERE ${where.join(" AND ")}
+         ORDER BY m.chat_id, m.date, m.rowid LIMIT ?`,
+      )
+      .all(...params, Math.max(1, Math.min(query.limit, 1000))) as unknown as {
+      seq: number;
+      chat_id: number;
+      message_id: number;
+      chat_name: string | null;
+      chat_username: string | null;
+      outgoing: number;
+      from_id: number | null;
+      from_name: string | null;
+      from_bot: number;
+      kind: string;
+      text: string | null;
+      date: number;
+      edited_at: number | null;
+      deleted_at: number | null;
+      duration: number | null;
+      has_file: number;
+      transcript: string | null;
+      transcript_status: string | null;
+      owner_id: number | null;
+      chat_bot: number;
+    }[];
+    return rows.map((row) => {
+      const outgoing = row.outgoing === 1;
+      const transcript = transcriptOf(row.transcript_status, row.transcript);
+      return {
+        seq: row.seq,
+        chatId: row.chat_id,
+        ...(row.chat_name !== null && { chatName: row.chat_name }),
+        ...(row.chat_username !== null && { chatUsername: row.chat_username }),
+        ...(row.chat_bot === 1 && { chatBot: true }),
+        messageId: row.message_id,
+        at: row.date,
+        outgoing,
+        from: {
+          id: row.from_id ?? (outgoing ? (row.owner_id ?? 0) : row.chat_id),
+          ...(row.from_name !== null && { name: row.from_name }),
+          ...(row.from_bot === 1 && { bot: true }),
+        },
+        kind: row.kind,
+        ...(row.text !== null && { text: row.text }),
+        ...(row.edited_at !== null && { edited: true }),
+        ...(row.deleted_at !== null && { deleted: true }),
+        ...((row.kind === "voice" || row.kind === "video_note") && {
+          note: {
+            kind: row.kind,
+            ...(row.duration !== null && { duration: row.duration }),
+            file: row.has_file === 1,
+            ...(transcript !== undefined && { transcript }),
+          },
+        }),
+      };
+    });
+  }
+
   /** Deletes messages received before `before`; returns how many. */
   pruneBefore(before: number): number {
     const pruned = Number(
@@ -455,6 +732,19 @@ function connectionOf(row: ConnectionRowShape): StoredConnection {
     date: row.date,
     updatedAt: row.updated_at,
   };
+}
+
+/** A note file's columns: file_id, file_unique_id, file_size, mime, duration. */
+function noteValues(
+  note: BusinessNoteFile,
+): [string, string, number | null, string | null, number | null] {
+  return [
+    note.fileId,
+    note.fileUniqueId,
+    note.size ?? null,
+    note.mime ?? null,
+    note.duration ?? null,
+  ];
 }
 
 function recordOf(row: MessageRowShape): BusinessMessageRecord {

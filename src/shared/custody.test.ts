@@ -41,10 +41,34 @@ describe("parseCustody", () => {
       FILE,
     );
     expect([...custody.plans.values()]).toEqual([
-      { name: "sfp", provider: "claude", kind: "setup-token", created: "2026-12-16" },
-      { name: "later", provider: "codex", kind: "proxy" },
+      { name: "sfp", provider: "claude", kind: "setup-token", created: "2026-12-16", allow: [] },
+      { name: "later", provider: "codex", kind: "proxy", allow: [] },
     ]);
     expect(custody.warnings).toEqual([]);
+  });
+
+  it("reads the model tools a plan allows, each once, and refuses one it doesn't know", () => {
+    const custody = parseCustody(
+      `plans:
+  images:
+    provider: codex
+    kind: codex-home
+    allow: [images.generate, images.generate]
+`,
+      FILE,
+    );
+    expect(custody.plans.get("images")).toEqual({
+      name: "images",
+      provider: "codex",
+      kind: "codex-home",
+      allow: ["images.generate"],
+    });
+    expect(() =>
+      parseCustody("plans:\n  a: { provider: codex, kind: codex-home, allow: [video] }", FILE),
+    ).toThrow(/plans\.a\.allow: "video" is not a model tool \(images\.generate\)/);
+    expect(() =>
+      parseCustody("plans:\n  a: { provider: codex, kind: codex-home, allow: images }", FILE),
+    ).toThrow(/plans\.a\.allow must be a list of model tools/);
   });
 
   it("takes an empty file, and ignores keys it doesn't know with a warning", () => {
@@ -122,6 +146,26 @@ describe("the protocol", () => {
         type: "credentials",
         plan: "sfp",
         provider: "claude",
+      }),
+    ).toBeUndefined();
+    expect(
+      parseCustodianReply({
+        id: 2,
+        ok: true,
+        type: "credentials",
+        plan: "images",
+        provider: "codex",
+        codexHome: "/home/u/.config/teleclaude/custody/images",
+      }),
+    ).toMatchObject({ provider: "codex", codexHome: "/home/u/.config/teleclaude/custody/images" });
+    expect(
+      parseCustodianReply({
+        id: 2,
+        ok: true,
+        type: "credentials",
+        plan: "images",
+        provider: "codex",
+        codexHome: "relative/folder",
       }),
     ).toBeUndefined();
     expect(parseCustodianReply({ id: 1, ok: false, error: "no" })).toEqual({

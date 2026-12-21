@@ -1,29 +1,24 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExtensionDefinition } from "../../src/extension-sdk/index.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ExtensionDefinition, ModelServer } from "../../src/extension-sdk/index.js";
 import { parseExtensionSections } from "../../src/shared/config.js";
 import { Logger } from "../../src/shared/telemetry/logger.js";
 import { EventRouter } from "../../src/switchboard/event-router.js";
 import { ExtensionHost } from "../../src/switchboard/extensions.js";
 import { MessageStore } from "../../src/switchboard/store.js";
-import { type ImagesExtensionHandle, imagesExtension, type ProviderOptions } from "./index.js";
-import type { ImageProvider, ProviderHealth } from "./provider.js";
+import { imagesExtension, statusOf } from "./index.js";
 
-function fakeProvider(health: () => Promise<ProviderHealth>): ImageProvider {
-  return {
-    name: "codex",
-    health,
-    models: async () => [],
-    generate: async () => {
-      throw new Error("not in this step");
-    },
-    edit: async () => {
-      throw new Error("not in this step");
-    },
-  };
-}
+const server = (extra: Partial<ModelServer> = {}): ModelServer => ({
+  runner: "laptop",
+  plan: "work",
+  harness: "codex",
+  provider: "codex",
+  models: ["gpt-image-2"],
+  ready: { ok: true },
+  ...extra,
+});
 
 describe("the images extension", () => {
   let dir: string;
@@ -39,7 +34,7 @@ describe("the images extension", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  function host(sections: Record<string, unknown>, definition: ExtensionDefinition) {
+  function host(sections: Record<string, unknown>, servers: () => ModelServer[] = () => []) {
     const events = new Logger({ level: "warn", sinks: [] });
     const router = new EventRouter({
       store: store.watch,
@@ -50,92 +45,72 @@ describe("the images extension", () => {
     return new ExtensionHost({
       bot: { name: "alpha_bot", ownerId: 1001, fileKey: "alpha_bot" },
       sections: parseExtensionSections(sections, "telegram.alpha_bot.extensions"),
-      load: async (name) => (name === "images" ? definition : undefined),
+      load: async (name) =>
+        name === "images" ? (imagesExtension() as unknown as ExtensionDefinition) : undefined,
       events,
       dataDir: dir,
       router,
       telegram: { send: async () => [1] },
+      modelServers: () => servers(),
     });
   }
 
   it("is off without its section: no tools", async () => {
-    const made: (string | undefined)[] = [];
-    const definition = imagesExtension({
-      providers: {
-        codex: (options) => {
-          made.push(options.model);
-          return fakeProvider(async () => ({ ok: true }));
-        },
-      },
-    }) as unknown as ExtensionDefinition;
-    const extensions = host({}, definition);
+    const extensions = host({});
     await extensions.start();
     expect(extensions.describe()).toEqual([]);
     expect(extensions.tools()).toEqual([]);
-    expect(made).toEqual([]);
     await extensions.stop();
   });
 
-  it("with its section makes the configured provider and shows its health", async () => {
-    const made: ProviderOptions[] = [];
-    let health: ProviderHealth = {
-      ok: false,
-      why: "the Codex CLI isn't installed",
-      fix: "install the Codex CLI, then codex login",
-    };
-    const handle: ImagesExtensionHandle = {};
-    const definition = imagesExtension(
-      {
-        providers: {
-          codex: (options) => {
-            made.push(options);
-            return fakeProvider(async () => health);
-          },
+  it("with its section shows the runners that make the calls, by their facts", async () => {
+    let servers: ModelServer[] = [
+      server({
+        ready: {
+          ok: false,
+          why: "the Codex CLI isn't signed in",
+          fix: "codex login",
         },
-      },
-      handle,
-    ) as unknown as ExtensionDefinition;
+      }),
+    ];
     const extensions = host(
-      { images: { provider: "codex", model: "gpt-image-2.5", "max-count": 3 } },
-      definition,
+      { images: { provider: "codex", model: "gpt-image-2", "max-count": 3 } },
+      () => servers,
     );
     await extensions.start();
-    expect(made).toEqual([{ model: "gpt-image-2.5", maxCount: 3 }]);
     expect(extensions.tools().map((tool) => tool.name)).toEqual(["images_generate"]);
-    await vi.waitFor(() => expect(handle.health).toBeDefined());
-    expect(extensions.describe()).toEqual([
-      "extension images: on, failing: provider codex, gpt-image-2.5: the Codex CLI isn't installed (fix: install the Codex CLI, then codex login)",
-    ]);
-    expect(extensions.health()).toEqual([
-      {
-        extension: "images",
-        ok: false,
-        message:
-          "provider codex, gpt-image-2.5: the Codex CLI isn't installed (fix: install the Codex CLI, then codex login)",
-      },
-    ]);
-    health = { ok: true };
-    // Each status ask starts a fresh check (unless one is running) for the next one.
-    await vi.waitFor(() => {
-      extensions.describe();
-      expect(handle.health).toEqual({ ok: true });
-    });
+    const problem =
+      "provider codex, gpt-image-2: no runner makes images now; laptop (plan work): the Codex CLI isn't signed in (fix: codex login)";
+    expect(extensions.describe()).toEqual([`extension images: on, failing: ${problem}`]);
+    expect(extensions.health()).toEqual([{ extension: "images", ok: false, message: problem }]);
+    servers = [server()];
     expect(extensions.describe()).toEqual([
       "extension images: on",
-      "  provider codex, gpt-image-2.5: ready",
+      "  provider codex, gpt-image-2: made by laptop (plan work)",
     ]);
     await extensions.stop();
   });
 
   it("is off, saying why, with a section it can't use", async () => {
-    const definition = imagesExtension({
-      providers: { codex: () => fakeProvider(async () => ({ ok: true })) },
-    }) as unknown as ExtensionDefinition;
-    const extensions = host({ images: { provider: "elsewhere" } }, definition);
+    const extensions = host({ images: { provider: "elsewhere" } });
     await extensions.start();
     expect(extensions.describe()).toEqual([
       "extension images: off (telegram.alpha_bot.extensions.images.provider must be one of codex)",
     ]);
     await extensions.stop();
+  });
+
+  it("says when no linked runner's plan allows images, and skips runners of another model", () => {
+    const config = { provider: "codex", model: "gpt-image-3", permissionTimeoutMs: 1 };
+    expect(statusOf(config, [])).toEqual({
+      ok: false,
+      problem:
+        "provider codex, gpt-image-3: no runner makes images now (none linked whose custody plan allows images.generate)",
+    });
+    expect(statusOf(config, [server()]).ok).toBe(false);
+    expect(statusOf(config, [server({ models: ["gpt-image-3"] })])).toEqual({
+      ok: true,
+      lines: ["provider codex, gpt-image-3: made by laptop (plan work)"],
+    });
   });
 });

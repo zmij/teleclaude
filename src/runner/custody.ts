@@ -10,6 +10,7 @@
 import { connect, type Socket } from "node:net";
 import { Secret } from "../shared/config.js";
 import {
+  CODEX_HOME_KIND,
   type CustodianReply,
   type CustodianRequest,
   custodianPaths,
@@ -22,6 +23,7 @@ import { connectOrStart } from "../shared/launcher.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
 import { canUseScope } from "../shared/scope.js";
+import type { CustodyQuery } from "../shared/spawn-query.js";
 import { switchboardEnv } from "../shared/switchboard-env.js";
 import type { CustodyAdapter } from "./harness/events.js";
 
@@ -43,6 +45,30 @@ export interface CustodyChoice {
   plans: string[];
   /** `custody.sessions`: a session's own list, by its name; an empty one runs without custody. */
   sessions: Map<string, string[]>;
+  /**
+   * The bot's list (`custody.plans` in the bot's config), when it has one: `plans` is then the
+   * bot's, and a session's own or inherited list keeps only the plans in it.
+   */
+  bot?: string[];
+}
+
+/**
+ * The runner's choice with the bot's list in place of the runner config's `custody.plans`
+ * (docs/configuration.md#the-bots-plans); unchanged when the bot has none. `sessions` names the
+ * plans sessions can run on (those the harness's custody adapter takes, as the custodian lists
+ * them): the bot's list may hold others too, for model tools; undefined when the custodian
+ * couldn't say.
+ */
+export function withBotPlans(
+  choice: CustodyChoice | undefined,
+  bot: readonly string[] | undefined,
+  sessions?: ReadonlySet<string>,
+): CustodyChoice | undefined {
+  if (bot === undefined) {
+    return choice;
+  }
+  const usable = bot.filter((plan) => sessions === undefined || sessions.has(plan));
+  return { plans: usable, sessions: new Map(choice?.sessions ?? []), bot: usable };
 }
 
 /**
@@ -58,7 +84,9 @@ export function plansFor(
     // No custody in the config (any more): as before custody, whatever a spawn's record says.
     return undefined;
   }
-  return [...(choice.sessions.get(name) ?? inherited ?? choice.plans)];
+  const list = [...(choice.sessions.get(name) ?? inherited ?? choice.plans)];
+  const bot = choice.bot;
+  return bot === undefined ? list : list.filter((plan) => bot.includes(plan));
 }
 
 /**
@@ -187,14 +215,23 @@ export function keyWarning(
 /** A connection that sends one request and gets its reply. */
 export type CustodianAsk = (request: CustodianRequest) => Promise<CustodianReply>;
 
-/** Asks over a connected socket: one request, one reply, then it closes. */
-export function askOver(socket: Socket, request: CustodianRequest): Promise<CustodianReply> {
+/**
+ * Asks over a connected socket: one request, one reply, then it closes. With `wait` there is no
+ * deadline (a login's start and end take what the provider's flow does).
+ */
+export function askOver(
+  socket: Socket,
+  request: CustodianRequest,
+  wait = false,
+): Promise<CustodianReply> {
   return new Promise((resolve, reject) => {
     const decoder = new NdjsonDecoder(64 * 1024);
-    const timer = setTimeout(() => {
-      socket.destroy();
-      reject(new Error("the custodian did not answer in time"));
-    }, REQUEST_TIMEOUT_MS);
+    const timer = wait
+      ? undefined
+      : setTimeout(() => {
+          socket.destroy();
+          reject(new Error("the custodian did not answer in time"));
+        }, REQUEST_TIMEOUT_MS);
     let settled = false;
     const done = (error: Error | undefined, reply?: CustodianReply): void => {
       if (settled) {
@@ -252,7 +289,7 @@ function connectSocket(file: string): Promise<Socket> {
  */
 export async function askCustodian(
   request: CustodianRequest,
-  options: { script: string; start: boolean },
+  options: { script: string; start: boolean; wait?: boolean },
 ): Promise<CustodianReply> {
   const runtime = await ensureRuntimeDir();
   const paths = custodianPaths(runtime);
@@ -266,7 +303,7 @@ export async function askCustodian(
         ...(canUseScope() && { scopeUnit: CUSTODIAN_SCOPE }),
       })
     : await connectSocket(paths.socket);
-  return askOver(socket, request);
+  return askOver(socket, request, options.wait === true);
 }
 
 /** Whether a custodian answers on its socket now (never starting one). */
@@ -286,8 +323,11 @@ let nextId = 1;
 const GONE_TIMEOUT_MS = 5_000;
 
 export interface CustodianClientDeps {
-  /** Asks the custodian; with `start`, starting one when none runs. */
-  ask(request: CustodianRequest, start: boolean): Promise<CustodianReply>;
+  /**
+   * Asks the custodian; with `start`, starting one when none runs; with `wait`, without a
+   * deadline.
+   */
+  ask(request: CustodianRequest, start: boolean, wait?: boolean): Promise<CustodianReply>;
   /** Whether a custodian answers on the socket now. */
   running(): Promise<boolean>;
   /** The plugin version this runner runs from. */
@@ -322,6 +362,18 @@ export class CustodianClient {
     });
     this.#queue = next.catch(() => undefined);
     return next;
+  }
+
+  /**
+   * Asks without a deadline and outside the one-at-a-time queue (a login's start or end, which
+   * take as long as the provider's flow), after the version check.
+   */
+  async wait(request: CustodianRequest): Promise<CustodianReply> {
+    if (!this.#checked) {
+      // Through the queue, so the check runs once.
+      await this.ask({ id: nextId++, type: "version" });
+    }
+    return this.#deps.ask(request, true, true);
   }
 
   async #check(): Promise<void> {
@@ -380,6 +432,11 @@ export async function planCredentials(
   if (reply.type !== "credentials" || reply.plan !== plan) {
     throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
   }
+  if (!("token" in reply)) {
+    throw new Error(
+      `plan ${plan} is a Codex sign-in (${CODEX_HOME_KIND}), for model calls: a session in ${harness} doesn't run on it`,
+    );
+  }
   const env = reply.provider === adapter.provider ? adapter.tokenEnv[reply.kind] : undefined;
   if (env === undefined) {
     const kinds = Object.keys(adapter.tokenEnv).join(", ");
@@ -403,6 +460,147 @@ export function claudeCredentials(
   ask: CustodianAsk,
 ): Promise<Record<string, Secret>> {
   return planCredentials(plan, ask, CLAUDE_CUSTODY, "claude");
+}
+
+/** The environment variable Codex finds its sign-in (and its other files) under. */
+export const CODEX_HOME_ENV = "CODEX_HOME";
+
+/**
+ * A Codex plan's sign-in for a model call (docs/design/model-tools.md#the-opt-in-on-the-plan): the
+ * folder `codex app-server` runs with as its `CODEX_HOME`. No secret: the CLI reads the sign-in
+ * there itself. Rejects with the custodian's reason.
+ */
+export async function codexCredentials(
+  plan: string,
+  ask: CustodianAsk,
+): Promise<Record<string, string>> {
+  const reply = await ask({ id: nextId++, type: "credentials", plan });
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+  if (reply.type !== "credentials" || reply.plan !== plan) {
+    throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
+  }
+  if (!("codexHome" in reply)) {
+    throw new Error(
+      `plan ${plan} is a ${reply.provider} ${reply.kind} plan, not a Codex sign-in (${CODEX_HOME_KIND})`,
+    );
+  }
+  return { [CODEX_HOME_ENV]: reply.codexHome };
+}
+
+/** The user's plans as the custodian lists them (no secret): for the model tools they allow. */
+export async function custodyPlans(ask: CustodianAsk): Promise<PlanInfo[]> {
+  const reply = await ask({ id: nextId++, type: "plans" });
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+  if (reply.type !== "plans") {
+    throw new Error("the custodian answered with something else than its plans");
+  }
+  return reply.plans;
+}
+
+/**
+ * Answers the `/plans` dialogue's query for this user's custodian (protocol 7). `hasCustody`
+ * says whether the user keeps a `custody.yaml` at all: without one there are no plans, and no
+ * custodian is started just to say so. Rejects with the custodian's reason; never a secret (no
+ * answer here carries one).
+ */
+export async function answerCustodyQuery(
+  query: CustodyQuery,
+  deps: {
+    ask: CustodianAsk;
+    /** Asks without a deadline: a login's start and its end take what the provider's flow does. */
+    wait: CustodianAsk;
+    hasCustody(): Promise<boolean>;
+  },
+): Promise<unknown> {
+  const login = await answerLoginQuery(query, deps);
+  if (login !== undefined) {
+    return login;
+  }
+  if (query.what === "custody-plans") {
+    if (!(await deps.hasCustody())) {
+      return { plans: [], warnings: [] };
+    }
+    const reply = await deps.ask({ id: nextId++, type: "plans" });
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    if (reply.type !== "plans") {
+      throw new Error("the custodian answered with something else than its plans");
+    }
+    return { plans: reply.plans, warnings: reply.warnings };
+  }
+  if (query.what === "custody-delete") {
+    const reply = await deps.ask({ id: nextId++, type: "delete", plan: query.plan });
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    return { ok: true };
+  }
+  if (query.what !== "custody-allow") {
+    throw new Error(`unknown custody query ${query.what}`);
+  }
+  const reply = await deps.ask({
+    id: nextId++,
+    type: "allow",
+    plan: query.plan,
+    capability: query.capability,
+    on: query.on,
+  });
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+  if (reply.type !== "allowed") {
+    throw new Error("the custodian answered with something else");
+  }
+  return { allow: reply.allow };
+}
+
+/** A login query's answer (protocol 8), or undefined when the query is no login's. */
+async function answerLoginQuery(
+  query: CustodyQuery,
+  deps: { ask: CustodianAsk; wait: CustodianAsk },
+): Promise<unknown> {
+  const reply = await (() => {
+    switch (query.what) {
+      case "custody-login-start":
+        return deps.wait({
+          id: nextId++,
+          type: "login-start",
+          login: query.login,
+          provider: query.provider,
+          plan: query.plan,
+        });
+      case "custody-login-code":
+        return deps.ask({ id: nextId++, type: "login-code", login: query.login, code: query.code });
+      case "custody-login-wait":
+        return deps.wait({ id: nextId++, type: "login-wait", login: query.login });
+      case "custody-login-cancel":
+        return deps.ask({ id: nextId++, type: "login-cancel", login: query.login });
+      default:
+        return undefined;
+    }
+  })();
+  if (reply === undefined) {
+    return undefined;
+  }
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+  switch (reply.type) {
+    case "login":
+      return { url: reply.url, ...(reply.code !== undefined && { code: reply.code }) };
+    case "login-done":
+      return { plan: reply.plan, provider: reply.provider };
+    case "login-code":
+    case "login-cancelled":
+      return { ok: true };
+    default:
+      throw new Error("the custodian answered with something else");
+  }
 }
 
 export const CUSTODIAN_ACTIONS = ["status", "stop", "run"] as const;
@@ -462,6 +660,7 @@ export async function custodian(action: CustodianAction, deps: CustodianDeps): P
 /** One plan in `teleclaude custodian status`: never its secret. */
 export function planLine(plan: PlanInfo): string {
   const created = plan.created === undefined ? "" : `, made ${plan.created}`;
+  const allow = plan.allow === undefined ? "" : `, allows ${plan.allow.join(", ")}`;
   const state = plan.problem === undefined ? "ready" : plan.problem;
-  return `  ${plan.name}: ${plan.provider} ${plan.kind}${created}: ${state}`;
+  return `  ${plan.name}: ${plan.provider} ${plan.kind}${created}${allow}: ${state}`;
 }

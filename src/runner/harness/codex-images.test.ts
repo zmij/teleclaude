@@ -1,16 +1,18 @@
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
-import type { CodexProcess } from "../../src/bridge/budget.js";
+import type { CodexProcess } from "../../bridge/budget.js";
+import { ImageError, type ImageRequest } from "../../shared/images.js";
+import { accessOf, authClaimsOf, readCodexImageAccess } from "./codex-image-access.js";
 import {
   addUsage,
   CODEX_DEFAULT_MODEL,
   type CodexImageDeps,
   CodexImageProvider,
+  codexModelCall,
+  codexModelCapabilities,
   errorOf,
   flattenUsage,
-} from "./codex.js";
-import { accessOf, authClaimsOf, readCodexImageAccess } from "./codex-sign-in.js";
-import { ImageError, type ImageRequest } from "./provider.js";
+} from "./codex-images.js";
 
 const ACCOUNT = "acct-fake-0001";
 
@@ -699,5 +701,105 @@ describe("flattenUsage and addUsage", () => {
     expect(addUsage(undefined, { a: 1 })).toEqual({ a: 1 });
     expect(addUsage({ a: 1, b: 2 }, { a: 3, c: 4 })).toEqual({ a: 4, b: 2, c: 4 });
     expect(addUsage({ a: 1 }, undefined)).toEqual({ a: 1 });
+  });
+});
+
+describe("codexModelCapabilities", () => {
+  const PLAN = { name: "chatgpt", provider: "codex", allow: ["images.generate"] };
+  const ENV = { CODEX_HOME: "/custody/chatgpt" };
+
+  it("serves images on a Codex plan that allows them, ready by Codex's gates, asked without the token", async () => {
+    const codex = fakeCodex();
+    const envs: NodeJS.ProcessEnv[] = [];
+    const found = await codexModelCapabilities(PLAN, ENV, (env) => {
+      envs.push(env);
+      return codex.start();
+    });
+    expect(found).toEqual([
+      {
+        capability: "images.generate",
+        provider: "codex",
+        harness: "codex",
+        plan: "chatgpt",
+        models: [{ model: CODEX_DEFAULT_MODEL, edits: true, sizes: ["auto"] }],
+        ready: { ok: true },
+      },
+    ]);
+    expect(envs).toEqual([ENV]);
+    expect(codex.sent[0]).toContainEqual(
+      expect.objectContaining({
+        method: "getAuthStatus",
+        params: expect.objectContaining({ includeToken: false }),
+      }),
+    );
+    expect(codex.killed).toBe(1);
+  });
+
+  it("says why it isn't ready; nothing when the plan allows no images, isn't Codex's, or the CLI is missing", async () => {
+    const free = fakeCodex({
+      "account/read": { result: { account: { type: "chatgpt", planType: "free" } } },
+    });
+    expect((await codexModelCapabilities(PLAN, ENV, free.start))[0]?.ready).toEqual({
+      ok: false,
+      why: "Codex makes no images on the ChatGPT Free plan",
+    });
+    const unused = fakeCodex();
+    expect(await codexModelCapabilities({ ...PLAN, allow: [] }, ENV, unused.start)).toEqual([]);
+    expect(
+      await codexModelCapabilities({ ...PLAN, provider: "claude" }, ENV, unused.start),
+    ).toEqual([]);
+    expect(unused.sent).toEqual([]);
+    const missing = fakeCodex(
+      {},
+      Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }),
+    );
+    expect(await codexModelCapabilities(PLAN, ENV, missing.start)).toEqual([]);
+  });
+});
+
+describe("codexModelCall", () => {
+  const PLAN = { name: "chatgpt", provider: "codex", allow: ["images.generate"] };
+  const ENV = { CODEX_HOME: "/custody/chatgpt" };
+  const CALL = {
+    capability: "images.generate",
+    plan: PLAN,
+    model: CODEX_DEFAULT_MODEL,
+    prompt: "a cat in a hat",
+    inputs: [],
+  };
+
+  it("makes one picture in the plan's environment", async () => {
+    const codex = fakeCodex();
+    const envs: NodeJS.ProcessEnv[] = [];
+    const posted: string[] = [];
+    const result = await codexModelCall(CALL, ENV, new AbortController().signal, {
+      start: (env) => {
+        envs.push(env);
+        return codex.start();
+      },
+      fetch: async (input) => {
+        posted.push(String(input));
+        return json(ANSWER);
+      },
+    });
+    expect(result.images).toEqual([{ bytes: PNG, mime: "image/png" }]);
+    expect(result.usage).toEqual(USAGE);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatch(/\/images\/generations$/);
+    expect(envs).toEqual([ENV]);
+  });
+
+  it("refuses a capability or a plan it doesn't serve, before starting Codex", async () => {
+    const codex = fakeCodex();
+    const signal = new AbortController().signal;
+    await expect(
+      codexModelCall({ ...CALL, capability: "audio.speak" }, ENV, signal, { start: codex.start }),
+    ).rejects.toMatchObject({ kind: "unavailable" });
+    await expect(
+      codexModelCall({ ...CALL, plan: { ...PLAN, allow: [] } }, ENV, signal, {
+        start: codex.start,
+      }),
+    ).rejects.toBeInstanceOf(ImageError);
+    expect(codex.sent).toEqual([]);
   });
 });

@@ -37,10 +37,12 @@ import type {
 } from "../shared/code-commands.js";
 import type { CommandConfig, HandoffUnavailable, Secret } from "../shared/config.js";
 import type { Formatted } from "../shared/format.js";
+import type { Capability } from "../shared/grants.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { cleanSessionName, MAX_IDENTITY_NAME } from "../shared/identity.js";
 import type { ImageUsageBy, ImageUsageReport } from "../shared/image-usage.js";
 import type { JobsReport } from "../shared/jobs.js";
+import type { ModelFacts } from "../shared/model-calls.js";
 import { type ImageResultEvent, madeImages } from "../shared/model-results.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import type {
@@ -283,6 +285,13 @@ import { ago } from "./health.js";
 import type { TimerFire, TimerFireSkipped } from "./jobs.js";
 import { clockText, readingOf, untilText } from "./limits.js";
 import {
+  type ModelCallOutcome,
+  type ModelCallRequest,
+  ModelDispatch,
+  type ModelServer,
+} from "./model-dispatch.js";
+import { type LinkedFacts, type Servable, servable } from "./model-facts.js";
+import {
   Multicasts,
   multicastLine,
   namedRole,
@@ -291,6 +300,7 @@ import {
 } from "./multicast.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
+import type { PlanFact } from "./plan-facts.js";
 import { type RefusalOutcome, sendRefusal } from "./refusal.js";
 import { writeResultFiles } from "./result-files.js";
 import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
@@ -330,6 +340,7 @@ import {
 import { setterRef, type Timers, timerView } from "./timers.js";
 import { Transfers } from "./transfers.js";
 import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
+import type { MeterSource } from "./usage-store.js";
 import { messageKey, triggerOf, UsageTriggers } from "./usage-triggers.js";
 import { workRoleOf, workStartOf } from "./work-attribution.js";
 
@@ -638,7 +649,8 @@ export interface SwitchboardServerOptions {
   /**
    * A request carried a meter (what its session spent since its previous
    * metered request): `label` is the session's when it is the attached one,
-   * `message` whether the request makes a message (not a turn's end).
+   * `message` whether the request makes a message (not a turn's end), `source`
+   * the runner and the custody plan it was spent under (docs/metering.md).
    */
   meter?: (
     sessionId: string,
@@ -646,6 +658,7 @@ export interface SwitchboardServerOptions {
     meter: Meter,
     message: boolean,
     trigger: UsageTrigger,
+    source: MeterSource,
   ) => void;
   /** The bot's token roll-up for `usage` requests. */
   usage?: (range: UsageRange, by: UsageBy) => UsageReport;
@@ -771,6 +784,10 @@ export interface SwitchboardServerOptions {
    */
   /** The bot's scheduled jobs (docs/jobs.md#listing-jobs); none: no clock. */
   jobs?: () => JobsReport;
+  /** The bot's own plan list (`custody.plans`); undefined: its config has none. */
+  botPlans?: () => Promise<string[] | undefined>;
+  /** Keeps a session's usage reading as its plan's fact (docs/design/credential-custody.md#usage-and-limits). */
+  planFact?: (fact: PlanFact) => void;
   runtimeSettings?: {
     report(): Promise<SettingsReport>;
     save(expect: string): Promise<SettingsReport>;
@@ -1652,17 +1669,6 @@ interface MulticastCollection {
   at: number;
 }
 
-/** A session's model job in flight (docs/design/model-tools.md#hangs). */
-interface ModelJobRecord {
-  identity: string;
-  line: string;
-  /** When it started, moved on by the time it waited on the owner: its age is `now - since`. */
-  since: number;
-  /** It waits on the owner (a grant prompt) since then: its age stands still. */
-  pausedAt?: number;
-  cancel?: () => void;
-}
-
 export class SwitchboardServer {
   readonly #attachments: Attachments;
   readonly #connections = new Map<ConnectionId, Socket>();
@@ -1896,13 +1902,16 @@ export class SwitchboardServer {
       busy?: BusyReport;
       /** The models it offers for spawns, by provider: for the spawn form (step 2). */
       models?: readonly ProviderModels[];
+      /** The model tools its harness hosts serve (docs/design/model-tools.md), and since when. */
+      modelFacts?: ModelFacts;
+      modelFactsAt?: number;
     }
   >();
   /**
-   * Sessions' model jobs in flight, by key (docs/design/model-tools.md#hangs): whose, what the
-   * runner's notice calls it, since when, and how a Cancel ends it.
+   * Model calls given to the linked runners (docs/design/model-tools.md#picking-runners): the
+   * switchboard makes none of its own.
    */
-  readonly #modelJobs = new Map<string, ModelJobRecord>();
+  readonly #modelCalls: ModelDispatch;
   /**
    * Sessions whose runner is linking: their topic is being found or made. A topic sync
    * makes none for them meanwhile, so a session that attaches while its runner links
@@ -2113,6 +2122,21 @@ export class SwitchboardServer {
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
+    this.#modelCalls = new ModelDispatch({
+      servable: () => this.servableModels(),
+      send: (link, event) => {
+        const runner = this.#runners.get(link.sessionId);
+        if (runner?.connection === link.connection) {
+          this.#write(link.connection, { type: "event", event });
+        }
+      },
+      offer: (link, bytes, name) => this.#transfers.offer(link.connection, bytes, name),
+      take: (link, upload) => this.#transfers.take(link.connection, upload),
+      // As the token meters name the runner, so `/usage ... runner` lines both views up.
+      meterRunner: (link) => this.#meterRunner(link.sessionId).runner,
+      now: Date.now,
+      log: (line) => this.#log(line),
+    });
     this.#handOffs = new HandOffs(() => this.#handOffFolder());
     this.#handOffSweep = setInterval(() => this.#sweepHandOffs(), HAND_OFF_SWEEP_MS);
     this.#handOffSweep.unref();
@@ -2350,9 +2374,15 @@ export class SwitchboardServer {
     for (const attached of this.#attachments.attachedAll()) {
       this.#recordEnd(attached.sessionId, "dropped");
     }
+    // Each connection's close handling runs before close() returns: once it
+    // does, the switchboard's main closes the store, and nothing may use it after.
+    const closed = [...this.#connections.values()].map(
+      (socket) => new Promise<void>((resolve) => socket.once("close", () => resolve())),
+    );
     for (const socket of this.#connections.values()) {
       socket.destroy();
     }
+    await Promise.all(closed);
     clearTimeout(this.#shareWanted?.timer);
     this.#shareWanted = undefined;
     const shared = this.#shared;
@@ -6733,6 +6763,10 @@ export class SwitchboardServer {
 
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands(): void {
+    if (this.#closing) {
+      this.#checkFrontWhileClosing();
+      return;
+    }
     this.#markRolesHeld();
     const standIn = this.#attachments.reviewStandIn();
     if (standIn.length > 0) {
@@ -6779,6 +6813,22 @@ export class SwitchboardServer {
     }
   }
 
+  /**
+   * {@link #checkCommands} while the switchboard stops: every attachment ends
+   * with it, which changes nothing for the owner or the app. The front desk's
+   * move is logged and the sessions still connected are told, as ever; no
+   * notices, roles, menus or hand-overs follow from the switchboard's own stop.
+   */
+  #checkFrontWhileClosing(): void {
+    const front = this.#attachments.attached;
+    const attached = front?.sessionId;
+    if (attached !== this.#reportedAttached) {
+      const previous = this.#reportedAttached;
+      this.#reportedAttached = attached;
+      this.#frontDeskMoved(previous, front);
+    }
+  }
+
   /** Number of registered sessions. */
   get sessions(): number {
     return this.#attachments.size;
@@ -6813,6 +6863,8 @@ export class SwitchboardServer {
       this.#connections.delete(connection);
       this.#principals.delete(connection);
       this.#transfers.closed(connection);
+      // The calls given to a runner on it fail alone: none is given to another (owner's decision).
+      this.#modelCalls.linkClosed(connection);
       const sessionId = this.#attachments.registration(connection)?.sessionId;
       if (
         sessionId !== undefined &&
@@ -7675,84 +7727,47 @@ export class SwitchboardServer {
   }
 
   /**
-   * A session's model job runs (docs/design/model-tools.md#hangs): the session's runner, if it
-   * has one linked (now or later, while the job runs), watches it with its own stall thresholds
-   * and may cancel it. The returned function says it is over.
+   * Makes one model call on a capable runner (docs/design/model-tools.md#picking-runners): the
+   * switchboard makes none of its own. Never rejects.
    */
-  watchModelJob(
-    identity: string,
-    job: { key: string; line: string; cancel?: () => void },
-  ): { end: () => void; pause: () => void; resume: () => void } {
-    const record: ModelJobRecord = {
-      identity,
-      line: job.line,
-      since: Date.now(),
-      ...(job.cancel !== undefined && { cancel: job.cancel }),
-    };
-    this.#modelJobs.set(job.key, record);
-    const tell = (): void => {
-      const runner = this.#runnerOf(identity);
-      if (runner !== undefined) {
-        this.#tellModelJob(runner, job.key, record);
-      }
-    };
-    tell();
-    const live = (): boolean => this.#modelJobs.get(job.key) === record;
-    return {
-      end: () => {
-        if (!live()) {
-          return;
-        }
-        this.#modelJobs.delete(job.key);
-        const linked = this.#runnerOf(identity);
-        if (linked !== undefined) {
-          this.#write(linked, {
-            type: "event",
-            event: { type: "model-job", job: job.key, state: "ended" },
-          });
-        }
-      },
-      // While it waits on the owner (the grant prompt), its age stands still.
-      pause: () => {
-        if (live() && record.pausedAt === undefined) {
-          record.pausedAt = Date.now();
-          tell();
-        }
-      },
-      resume: () => {
-        const pausedAt = record.pausedAt;
-        if (live() && pausedAt !== undefined) {
-          delete record.pausedAt;
-          record.since += Math.max(0, Date.now() - pausedAt);
-          tell();
-        }
-      },
-    };
+  callModel(request: ModelCallRequest, signal: AbortSignal): Promise<ModelCallOutcome> {
+    return this.#modelCalls.call(request, signal);
   }
 
-  /** The runner's connection of the session with this identity, when one is linked. */
-  #runnerOf(identity: string): ConnectionId | undefined {
+  /** The runners that serve a capability now, ready or not, for status lines. */
+  modelServers(capability: Capability): ModelServer[] {
+    return this.#modelCalls.servers(capability);
+  }
+
+  /**
+   * What the linked runners' harness hosts can serve now, by their facts
+   * (docs/design/model-tools.md#capabilities-as-facts): each runner once, with a link to send a
+   * call on, and each capability its user's runners found through a harness it can run.
+   */
+  servableModels(): Servable<{ connection: ConnectionId; sessionId: string }>[] {
+    const links: LinkedFacts<{ connection: ConnectionId; sessionId: string }>[] = [];
     for (const [sessionId, runner] of this.#runners) {
-      if (this.#knownIdentity(sessionId)?.id === identity) {
-        return runner.connection;
+      if (runner.modelFacts === undefined) {
+        continue;
       }
+      links.push({
+        link: { connection: runner.connection, sessionId },
+        name: runner.name,
+        user: this.#userKey(runner.connection),
+        facts: runner.modelFacts,
+        at: runner.modelFactsAt ?? 0,
+      });
     }
-    return undefined;
+    return servable(links);
   }
 
-  #tellModelJob(connection: ConnectionId, key: string, job: ModelJobRecord): void {
-    this.#write(connection, {
-      type: "event",
-      event: {
-        type: "model-job",
-        job: key,
-        state: "running",
-        line: job.line,
-        runningMs: Math.max(0, (job.pausedAt ?? Date.now()) - job.since),
-        cancellable: job.cancel !== undefined,
-        ...(job.pausedAt !== undefined && { waiting: true }),
-      },
-    });
+  /** The OS user (and host) a connection proved to be, as one key: plans are per user and host. */
+  #userKey(connection: ConnectionId): string {
+    const principal = this.#principals.get(connection) ?? { kind: "local" };
+    if (principal.kind === "shared") {
+      return `${principal.user}@${principal.host ?? ""}`;
+    }
+    return principal.kind;
   }
 
   /** The images of a result for another user's session, in a hand-off: its id. */
@@ -8731,6 +8746,10 @@ export class SwitchboardServer {
         request.meter,
         request.type !== "meter",
         this.#usageTriggers.of(sessionId, request.meter.work),
+        {
+          ...this.#meterRunner(sessionId),
+          ...(request.meter.plan !== undefined && { plan: request.meter.plan }),
+        },
       );
     }
     if (this.#options.setupMode !== undefined && !SETUP_MODE_REQUESTS.has(request.type)) {
@@ -9122,6 +9141,10 @@ export class SwitchboardServer {
           ...(request.extensions !== undefined && { extensions: request.extensions }),
           ...(request.busy !== undefined && { busy: request.busy }),
           ...(request.models !== undefined && { models: request.models }),
+          ...(request.modelFacts !== undefined && {
+            modelFacts: request.modelFacts,
+            modelFactsAt: Date.now(),
+          }),
         });
         this.#checkRunnerCommands();
         if (request.endedSpawns !== undefined) {
@@ -9149,35 +9172,20 @@ export class SwitchboardServer {
           },
         });
         this.#shareBusy();
-        // Its session's model jobs still running: it watches them from here.
-        for (const [key, job] of this.#modelJobs) {
-          if (identity?.id === job.identity) {
-            this.#tellModelJob(connection, key, job);
-          }
-        }
         return;
       }
-      case "model-job-cancel": {
+      case "model-call-result": {
         const runner = this.#runners.get(sessionId);
         if (runner === undefined || runner.connection !== connection) {
-          this.#respond(
-            connection,
-            id,
-            "not-attached",
-            "only the session's runner cancels its jobs",
-          );
+          this.#respond(connection, id, "not-attached", "only a runner answers model calls");
           return;
         }
-        const job = this.#modelJobs.get(request.job);
-        const identity = this.#knownIdentity(sessionId);
-        if (job === undefined || identity?.id !== job.identity || job.cancel === undefined) {
-          // Over already (or not this session's): nothing to end.
-          this.#write(connection, { type: "response", id, ok: true, cancelled: false });
+        const refused = await this.#modelCalls.result({ connection, sessionId }, request);
+        if (refused !== undefined) {
+          this.#respond(connection, id, "bad-request", refused);
           return;
         }
-        this.#log(`session ${sessionId}: the owner cancelled its model job ${request.job}`);
-        job.cancel();
-        this.#write(connection, { type: "response", id, ok: true, cancelled: true });
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "spawn-models": {
@@ -9187,6 +9195,18 @@ export class SwitchboardServer {
           return;
         }
         runner.models = request.models;
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "model-capabilities": {
+        // Any linked runner's, whoever's: a plan's user opted it in (owner's decision).
+        const runner = this.#runners.get(sessionId);
+        if (runner === undefined || runner.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's runner reports these");
+          return;
+        }
+        runner.modelFacts = request.facts;
+        runner.modelFactsAt = Date.now();
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
@@ -9299,6 +9319,19 @@ export class SwitchboardServer {
           readingOf(request.windows, request.limited, request.resetsAt),
         );
         this.#write(connection, { type: "response", id, ok: true });
+        if (request.plan !== undefined && this.#runners.get(sessionId)?.connection === connection) {
+          // A runner session's reading on a custody plan: that plan's fact, by its custodian
+          // (the runner's user and host), the newest winning.
+          const { user, host } = this.#peerFacts(connection);
+          this.#options.planFact?.({
+            custodian: `${user}@${host}`,
+            plan: request.plan,
+            windows: request.windows,
+            limited: request.limited,
+            ...(request.resetsAt !== undefined && { resetsAt: request.resetsAt }),
+            readAt: Date.now(),
+          });
+        }
         this.#takeBudget(
           sessionId,
           budgetFromLimits(request.windows, request.limited, request.resetsAt, Date.now()),
@@ -10865,6 +10898,24 @@ export class SwitchboardServer {
         });
         return;
       }
+      case "bot-plans": {
+        // Any client: plan names only. A runner asks when it starts and when it spawns.
+        let plans: string[] | undefined;
+        try {
+          plans = await this.#options.botPlans?.();
+        } catch (error) {
+          // Never "no list" when it couldn't be read: the runner keeps what it has.
+          this.#respond(connection, id, "bad-request", (error as Error).message);
+          return;
+        }
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          botPlans: plans === undefined ? {} : { plans },
+        });
+        return;
+      }
       case "runtime-settings": {
         // The owner's OS user (or a trusted one, #gate): a session or a terminal
         // (teleclaude settings), attached or not; the save is what they confirmed.
@@ -11699,6 +11750,37 @@ export class SwitchboardServer {
       };
     }
     return { user: this.#ownUser() ?? "", host: this.#ownHost(), owner: true };
+  }
+
+  /**
+   * The runner a session's meter is put down to (docs/metering.md#where-it-goes), as the
+   * switchboard knows it: a sandbox session's by its runner's claim (`sandbox:<profile>`, with
+   * `:<creator>` for a claim of one creator's sessions); a runner session's by its runner's link,
+   * as the channel names the runner (the identity of the runner's own session, else of the link
+   * that speaks for it). None: no runner claims or links the session now.
+   */
+  #meterRunner(sessionId: string): { runner?: string } {
+    const sandbox = this.#sandboxSessions.get(sessionId);
+    if (sandbox !== undefined) {
+      for (const claim of this.#sandboxRunners.values()) {
+        if (
+          claim.profile === sandbox.profile &&
+          (claim.creator === undefined || claim.creator === sandbox.creator)
+        ) {
+          return { runner: sandboxHeldKey(claim.profile, claim.creator) };
+        }
+      }
+      return {};
+    }
+    if (!this.#runners.has(sessionId)) {
+      return {};
+    }
+    const links = this.#channelLinks();
+    const own = links.find((link) => link.hosted === sessionId);
+    const speaks = peerLinks(links).find((link) =>
+      own?.instance === undefined ? link.hosted === sessionId : link.instance === own.instance,
+    );
+    return speaks === undefined ? {} : { runner: speaks.identity ?? speaks.hosted };
   }
 
   /** The runners' links, in the order they linked, for the channel. */
@@ -14735,6 +14817,10 @@ export class SwitchboardServer {
             ...(effect.why !== undefined && { why: effect.why }),
           };
         }
+        if (this.#closing) {
+          // The owner hears nothing of the sessions the switchboard's own stop ends.
+          continue;
+        }
         await this.#notice(effect.notice, this.#options.ownerChatId, effect.text);
       }
     }
@@ -14972,7 +15058,12 @@ export class SwitchboardServer {
   }
 
   #armIdleTimer(): void {
-    if (this.#attachments.size > 0 || this.#idleTimer !== undefined || !this.#server.listening) {
+    if (
+      this.#closing ||
+      this.#attachments.size > 0 ||
+      this.#idleTimer !== undefined ||
+      !this.#server.listening
+    ) {
       return;
     }
     this.#idleTimer = setTimeout(() => {
