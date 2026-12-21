@@ -1889,6 +1889,11 @@ export class SwitchboardServer {
       connection: ConnectionId;
       threadId?: number;
       name: string;
+      /**
+       * The runner process's own link (`runner-link`), keyed by its link key, not a session's:
+       * no topic, no terminal, no harness commands; spawns, queries and model calls only.
+       */
+      bare?: true;
       spawnDefault?: SpawnLifetime;
       /** It takes the harness commands (`runner` with `harness`). */
       harness?: boolean;
@@ -6891,7 +6896,11 @@ export class SwitchboardServer {
       for (const [hosted, runner] of this.#runners) {
         if (runner.connection === connection) {
           this.#runners.delete(hosted);
-          this.#log(`session ${hosted}: its runner disconnected`);
+          this.#log(
+            runner.bare === true
+              ? `runner ${runner.name} (${hosted}): its own link closed`
+              : `session ${hosted}: its runner disconnected`,
+          );
           if (runner.threadId !== undefined) {
             this.#setTopicStatus(runner.threadId, runner.name, "offline");
           }
@@ -9171,6 +9180,35 @@ export class SwitchboardServer {
             attached: this.#attachments.canSend(sessionId),
           },
         });
+        this.#shareBusy();
+        return;
+      }
+      case "runner-link": {
+        // The runner process itself, sessions or none (docs/design/headless-runner.md#the-runners-own-link).
+        const held = this.#runners.get(sessionId);
+        if (held !== undefined && held.connection !== connection) {
+          this.#respond(connection, id, "bad-request", "another link holds that runner link key");
+          return;
+        }
+        this.#runners.set(sessionId, {
+          connection,
+          name: request.name,
+          bare: true,
+          ...(request.spawnDefault !== undefined && { spawnDefault: request.spawnDefault }),
+          ...(request.spawnProtocol !== undefined && { spawnProtocol: request.spawnProtocol }),
+          ...(request.extensions !== undefined && { extensions: request.extensions }),
+          ...(request.busy !== undefined && { busy: request.busy }),
+          ...(request.models !== undefined && { models: request.models }),
+          ...(request.modelFacts !== undefined && {
+            modelFacts: request.modelFacts,
+            modelFactsAt: Date.now(),
+          }),
+        });
+        if (request.endedSpawns !== undefined) {
+          this.#forgetSpawnWork(request.endedSpawns);
+        }
+        this.#log(`runner ${request.name} linked (${sessionId})`);
+        this.#write(connection, { type: "response", id, ok: true });
         this.#shareBusy();
         return;
       }
@@ -11777,9 +11815,11 @@ export class SwitchboardServer {
     }
     const links = this.#channelLinks();
     const own = links.find((link) => link.hosted === sessionId);
-    const speaks = peerLinks(links).find((link) =>
-      own?.instance === undefined ? link.hosted === sessionId : link.instance === own.instance,
-    );
+    // Named by a session's link as before; a runner's own link only when none of its sessions is linked.
+    const speaks =
+      peerLinks(links.filter((link) => link.bare !== true)).find((link) =>
+        own?.instance === undefined ? link.hosted === sessionId : link.instance === own.instance,
+      ) ?? (own?.bare === true ? own : undefined);
     return speaks === undefined ? {} : { runner: speaks.identity ?? speaks.hosted };
   }
 
@@ -11796,8 +11836,9 @@ export class SwitchboardServer {
       extensions: runner.extensions ?? [],
       ...(runner.busy !== undefined && {
         instance: runner.busy.instance,
-        own: runner.busy.runner === runner.name,
+        own: runner.bare !== true && runner.busy.runner === runner.name,
       }),
+      ...(runner.bare === true && { bare: true }),
     }));
   }
 
@@ -11886,7 +11927,7 @@ export class SwitchboardServer {
     runner: string,
     spec: SpawnSpec,
   ): Promise<{ ok: true; spawn: SpawnResult } | { ok: false; reason: string; gone?: true }> {
-    const chosen = this.#spawnRunners().find(
+    const chosen = this.#spawnRunners(true).find(
       (candidate) => candidate.identity === runner || candidate.hosted === runner,
     );
     if (chosen === undefined) {
@@ -11995,12 +12036,28 @@ export class SwitchboardServer {
   }
 
   /** The runner sessions, with their runners and identities: where a spawn can go. */
-  #spawnRunners(): SpawnRunner[] {
-    return [...this.#runners].map(([hosted, runner]) => ({
-      hosted,
-      ...runner,
-      identity: this.#identities.get(hosted)?.id,
-    }));
+  #spawnRunners(withOwnLinks = false): SpawnRunner[] {
+    // A runner's own link counts only while none of its sessions is linked, unless asked for
+    // (a form that picked it by its key): a runner is counted once.
+    const sessions = new Set<string>();
+    for (const runner of this.#runners.values()) {
+      if (runner.bare !== true && runner.busy !== undefined) {
+        sessions.add(runner.busy.instance);
+      }
+    }
+    return [...this.#runners]
+      .filter(
+        ([, runner]) =>
+          withOwnLinks ||
+          runner.bare !== true ||
+          runner.busy === undefined ||
+          !sessions.has(runner.busy.instance),
+      )
+      .map(([hosted, runner]) => ({
+        hosted,
+        ...runner,
+        identity: this.#identities.get(hosted)?.id,
+      }));
   }
 
   /**

@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { githubExtension } from "../extensions/github/index.js";
 import type { HttpGet } from "../extensions/github/poll.js";
 import type { ExtensionDefinition, ExtensionSdk } from "../src/extension-sdk/index.js";
+import { RunnerLinks } from "../src/runner/runner-link.js";
+import { answerSpawnQuery } from "../src/runner/spawn-query.js";
 import type { AppsConfig } from "../src/shared/apps.js";
 import { SwitchboardConnection } from "../src/shared/client.js";
 import {
@@ -8174,6 +8176,73 @@ lines.on("line", async (line) => {
       });
       expect(JSON.stringify(history)).not.toContain("abc#def-123");
       expect(JSON.stringify(history)).toContain("work");
+    });
+
+    it("reaches a runner with no session through its own link: /plans lists its custodian's plans", async () => {
+      await restartWith({ custody: { plans: ["sfp"] } });
+      const asked: unknown[] = [];
+      const controller = new AbortController();
+      const links = new RunnerLinks(
+        {
+          bots: [
+            {
+              connect: async () => {
+                const connection = await SwitchboardConnection.connect(socketPath);
+                connections.push(connection);
+                return connection;
+              },
+            },
+          ],
+          sleep: async () => {},
+          log: () => {},
+          debug: () => {},
+        },
+        {
+          key: "runner:homeRunner01",
+          name: "home",
+          spawnProtocol: 8,
+          busy: () => ({ instance: "i-home", runner: "home", seq: 1, folders: [] }),
+          onSpawnQuery: (event) =>
+            answerSpawnQuery(
+              {
+                providers: () => [],
+                folder: "/w/home",
+                root: "/w/spawns",
+                lifetime: "persistent",
+                roles: [],
+                model: { provider: "anthropic" },
+                models: () => [],
+                custody: async (query) => {
+                  asked.push(query);
+                  return {
+                    plans: [{ name: "sfp", provider: "claude", kind: "setup-token" }],
+                    warnings: [],
+                  };
+                },
+                log: () => {},
+              },
+              event.query,
+            ),
+        },
+      );
+      const running = links.run(controller.signal);
+      await vi.waitFor(() => expect(links.linked).toBe(true));
+      await telegram.receive({
+        ...dm(OWNER, "/plans"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      const shown = () =>
+        [
+          ...telegram.sent.map((sent) => String(sent.text)),
+          ...telegram.apiCalls
+            .filter((call) => call.method === "editMessageText")
+            .map((call) => String((call.params as { text?: string }).text)),
+        ].join("\n");
+      await vi.waitFor(() => expect(shown()).toContain("sfp"));
+      expect(shown()).not.toContain("No runner is attached");
+      expect(asked).toContainEqual({ what: "custody-plans" });
+      controller.abort();
+      await running;
     });
 
     it("removes ended spawns' folders on /spawn clean, asking first for a dirty one", async () => {

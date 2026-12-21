@@ -387,68 +387,23 @@ export class SwitchboardLink implements TelegramOut {
   }
 
   /** Answers a switchboard part's call on the connection it came on. */
-  async #partCall(
-    connection: LinkConnection,
-    sessionId: string,
-    event: PartCallEvent,
-  ): Promise<void> {
-    const answer: ChannelAnswer =
-      this.#onPartCall === undefined
-        ? { error: "this runner runs no extension parts", code: "no-part" }
-        : await this.#onPartCall(event);
-    try {
-      await connection.request({
-        type: "part-call-answer",
-        sessionId,
-        call: event.call,
-        ...("error" in answer
-          ? { error: answer.error, code: answer.code }
-          : { result: answer.result }),
-      });
-    } catch (error) {
-      this.#deps.debug(`answering call ${event.call} failed: ${(error as Error).message}`);
-    }
+  #partCall(connection: LinkConnection, sessionId: string, event: PartCallEvent): Promise<void> {
+    return replyPartCall(connection, sessionId, event, this.#onPartCall, this.#deps.debug);
   }
 
   /** Answers the spawn form's query (or the owner's control) on the connection it came on. */
-  async #spawnQuery(
+  #spawnQuery(
     connection: LinkConnection,
     sessionId: string,
     event: SpawnQueryEvent | SpawnControlEvent,
   ): Promise<void> {
-    let answer: { answer: unknown } | { error: string };
-    const handle =
-      event.type === "spawn-query"
-        ? this.#onSpawnQuery === undefined
-          ? undefined
-          : () => (this.#onSpawnQuery as SpawnQueryHandler)(event)
-        : this.#onSpawnControl === undefined
-          ? undefined
-          : () => (this.#onSpawnControl as SpawnControlHandler)(event);
-    if (handle === undefined) {
-      answer = {
-        error:
-          event.type === "spawn-query"
-            ? "this runner answers no spawn queries"
-            : "this runner takes no control of its sessions",
-      };
-    } else {
-      try {
-        answer = { answer: await handle() };
-      } catch (error) {
-        answer = { error: (error as Error).message.slice(0, 1000) || "the query failed" };
-      }
-    }
-    try {
-      await connection.request({
-        type: "spawn-query-answer",
-        sessionId,
-        request: event.request,
-        ...answer,
-      });
-    } catch (error) {
-      this.#deps.debug(`answering query ${event.request} failed: ${(error as Error).message}`);
-    }
+    return replySpawnQuery(
+      connection,
+      sessionId,
+      event,
+      { query: this.#onSpawnQuery, control: this.#onSpawnControl },
+      this.#deps.debug,
+    );
   }
 
   /** The runner's models for spawns changed: told to the switchboards linked (else at the next `runner`). */
@@ -500,27 +455,8 @@ export class SwitchboardLink implements TelegramOut {
   }
 
   /** Starts what a spawn event asks for and answers the switchboard on the same connection. */
-  async #spawn(connection: LinkConnection, sessionId: string, event: SpawnEvent): Promise<void> {
-    let answer: { started: Omit<SpawnResult, "runner"> } | { error: string };
-    if (this.#onSpawn === undefined) {
-      answer = { error: "this runner takes no spawns" };
-    } else {
-      try {
-        answer = { started: await this.#onSpawn(event) };
-      } catch (error) {
-        answer = { error: (error as Error).message.slice(0, 1000) || "the spawn failed" };
-      }
-    }
-    try {
-      await connection.request({
-        type: "spawn-answer",
-        sessionId,
-        request: event.request,
-        ...answer,
-      });
-    } catch (error) {
-      this.#deps.log(`answering spawn ${event.request} failed: ${(error as Error).message}`);
-    }
+  #spawn(connection: LinkConnection, sessionId: string, event: SpawnEvent): Promise<void> {
+    return replySpawn(connection, sessionId, event, this.#onSpawn, this.#deps.log);
   }
 
   /**
@@ -1185,8 +1121,111 @@ export class SwitchboardLink implements TelegramOut {
   }
 }
 
+/**
+ * Starts what a spawn event asks for and answers the switchboard on the connection it came on
+ * (a session's link or the runner's own, `sessionId` naming it).
+ */
+export async function replySpawn(
+  connection: LinkConnection,
+  sessionId: string,
+  event: SpawnEvent,
+  onSpawn: SpawnHandler | undefined,
+  log: (line: string) => void,
+): Promise<void> {
+  let answer: { started: Omit<SpawnResult, "runner"> } | { error: string };
+  if (onSpawn === undefined) {
+    answer = { error: "this runner takes no spawns" };
+  } else {
+    try {
+      answer = { started: await onSpawn(event) };
+    } catch (error) {
+      answer = { error: (error as Error).message.slice(0, 1000) || "the spawn failed" };
+    }
+  }
+  try {
+    await connection.request({
+      type: "spawn-answer",
+      sessionId,
+      request: event.request,
+      ...answer,
+    });
+  } catch (error) {
+    log(`answering spawn ${event.request} failed: ${(error as Error).message}`);
+  }
+}
+
+/** Answers the spawn form's query (or the owner's control) on the connection it came on. */
+export async function replySpawnQuery(
+  connection: LinkConnection,
+  sessionId: string,
+  event: SpawnQueryEvent | SpawnControlEvent,
+  handlers: { query: SpawnQueryHandler | undefined; control: SpawnControlHandler | undefined },
+  debug: (line: string) => void,
+): Promise<void> {
+  let answer: { answer: unknown } | { error: string };
+  const { query, control } = handlers;
+  const handle =
+    event.type === "spawn-query"
+      ? query === undefined
+        ? undefined
+        : () => query(event)
+      : control === undefined
+        ? undefined
+        : () => control(event);
+  if (handle === undefined) {
+    answer = {
+      error:
+        event.type === "spawn-query"
+          ? "this runner answers no spawn queries"
+          : "this runner takes no control of its sessions",
+    };
+  } else {
+    try {
+      answer = { answer: await handle() };
+    } catch (error) {
+      answer = { error: (error as Error).message.slice(0, 1000) || "the query failed" };
+    }
+  }
+  try {
+    await connection.request({
+      type: "spawn-query-answer",
+      sessionId,
+      request: event.request,
+      ...answer,
+    });
+  } catch (error) {
+    debug(`answering query ${event.request} failed: ${(error as Error).message}`);
+  }
+}
+
+/** Answers a switchboard part's call on the connection it came on. */
+export async function replyPartCall(
+  connection: LinkConnection,
+  sessionId: string,
+  event: PartCallEvent,
+  onPartCall: ((event: PartCallEvent) => Promise<ChannelAnswer>) | undefined,
+  debug: (line: string) => void,
+): Promise<void> {
+  const answer: ChannelAnswer =
+    onPartCall === undefined
+      ? { error: "this runner runs no extension parts", code: "no-part" }
+      : await onPartCall(event);
+  try {
+    await connection.request({
+      type: "part-call-answer",
+      sessionId,
+      call: event.call,
+      ...("error" in answer
+        ? { error: answer.error, code: answer.code }
+        : { result: answer.result }),
+    });
+  } catch (error) {
+    debug(`answering call ${event.call} failed: ${(error as Error).message}`);
+  }
+}
+
 /** The other runners' busy folders off an event: only well-formed entries. */
-function busyFoldersOf(value: unknown): OtherBusyFolder[] {
+export function busyFoldersOf(value: unknown): OtherBusyFolder[] {
   if (!Array.isArray(value)) {
     return [];
   }

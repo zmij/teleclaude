@@ -40,8 +40,8 @@ export interface ControlledSession {
 }
 
 export interface SpawnControlDeps {
-  /** The runner's own session: its name and folder. */
-  own: { name: string; cwd: string };
+  /** The runner's own session: its name and folder; none with `session: false`. */
+  own?: { name: string; cwd: string };
   /** The sessions it runs now, by name (its own among them, while it runs). */
   sessions(): ReadonlyMap<string, ControlledSession>;
   /** Its spawns' records, in the order they were spawned. */
@@ -95,7 +95,9 @@ export function listSpawns(deps: SpawnControlDeps): { sessions: SpawnEntry[] } {
   };
   return {
     sessions: [
-      { ...entry(deps.own.name, deps.own.cwd, {}), own: true },
+      ...(deps.own === undefined
+        ? []
+        : [{ ...entry(deps.own.name, deps.own.cwd, {}), own: true as const }]),
       ...deps.records().map(
         (record): SpawnEntry => ({
           ...entry(record.name, record.cwd, {
@@ -123,7 +125,7 @@ export async function controlSpawn(
       ? { ok: false, reason: "this runner cleans up no folders" }
       : deps.clean(control);
   }
-  const own = name === deps.own.name;
+  const own = name === deps.own?.name;
   const record = own ? undefined : deps.records().find((candidate) => candidate.name === name);
   if (!own && record === undefined) {
     return { ok: false, reason: `this runner has no session ${name}` };
