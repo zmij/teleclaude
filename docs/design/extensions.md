@@ -170,7 +170,9 @@ extension) registers an observer, `observe.on(handler)`, and is told of:
 
 - each message the bot keeps from a person with access or an allowed peer bot (never a
   stranger's), with its chat, topic, sender, text and whether it was for the bot (`addressed`), a
-  watch took it (`watch`) or neither (`other`);
+  watch took it (`watch`) or neither (`other`); a voice or video note comes with its `note` (kind
+  and length), with no caption too (its text is then empty: its words are its transcript's, which
+  `history.transcribe` gives);
 - the bot's own messages, with the session that sent them;
 - which session the switchboard handed a message to;
 - the messages between sessions, with their sender and recipients (or the roles), and the

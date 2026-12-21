@@ -11312,6 +11312,12 @@ lines.on("line", async (line) => {
     await telegram.receive(addressed);
     await telegram.receive(inGroup(OWNER, "nice weather", false));
     await telegram.receive(inGroup(STRANGER, "@test_bot let me in"));
+    // A voice note with no caption is observed too, with its note: its words are its transcript's.
+    const { text: _text, entities: _entities, ...plain } = inGroup(OWNER, "", false);
+    await telegram.receive({
+      ...plain,
+      voice: { file_id: "v1", file_unique_id: "u1", duration: 12 },
+    });
     const messages = seen.filter((event) => (event as { type: string }).type === "message");
     expect(messages).toEqual([
       expect.objectContaining({
@@ -11322,6 +11328,12 @@ lines.on("line", async (line) => {
         via: "addressed",
       }),
       expect.objectContaining({ text: "nice weather", via: "other" }),
+      expect.objectContaining({
+        kind: "voice",
+        text: "",
+        note: { kind: "voice", duration: 12 },
+        via: "other",
+      }),
     ]);
   });
 

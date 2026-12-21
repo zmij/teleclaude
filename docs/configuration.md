@@ -831,6 +831,7 @@ telegram:
         model: haiku # optional: the extractor's small model; default haiku
         debounce: 1m # optional: a conversation is extracted once quiet this long (90s, 2m, 1h); default 1m
         idle-after: 7d # optional: an until-closed concern ends when its conversation is idle this long; default 7d
+        transcribe-live: false # optional: true transcribes the voice and video notes collected live, one at a time, before they are read (needs transcribe:; does nothing without it); see docs/knowledge.md#voice-notes; default false
         exclude: # optional: never extracted, in any project, live or by a backfill; applies from when it is set
           chats: [-1001234567890, "@some_group"] # chat ids or @usernames
           senders: [bots] # messages sent by bots

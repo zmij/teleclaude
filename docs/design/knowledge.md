@@ -292,6 +292,16 @@ extensions:
      `history.transcribeSecretary` (the transcript stored in secretary mode's record, which keeps
      a note's file from schema 75 on); the ones recorded before keep no file, so they are read by
      their kind only, and the plan counts them apart.
+     Live, with `transcribe-live` (the owner's opt-in), a voice note collected in a conversation
+     goes to a transcription queue of its own instead of the conversation's batch: transcription
+     takes far longer than a burst of text, so the text is extracted without waiting for it. The
+     queue runs one note at a time (the transcriber is local and heavy), apart from the projects'
+     turns with the model, through the same `history.transcribe` and
+     `history.transcribeSecretary` (a stored transcript first, the transcriber's own checks and
+     limits). A transcript then joins its conversation's batch, in time order, marked as the
+     transcript of the sender's voice note; a note that can't be transcribed is logged, counted in
+     status and read as it is. The queue is kept in memory only. `observe` reports a voice note
+     with its `note` (kind and length), with no caption too, for it.
 2. **Dogfooding** on teleclaude's own bot: its sessions work on several things at once, in
    different repositories and words. Record the misses (related concerns not found) and the noise
    (unrelated ones found), and refine the kinds, the text's granularity and the reference rules.

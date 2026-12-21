@@ -328,7 +328,11 @@ function filelessSecretary(message: StoredSecretaryMessage): boolean {
 }
 
 /** A note's text as sessions see it: any caption, then `[voice message 0:12, transcribed] …`. */
-function noteText(caption: string, note: StoredNote, transcript: string): string {
+export function noteText(
+  caption: string,
+  note: Pick<StoredNote, "kind" | "duration">,
+  transcript: string,
+): string {
   return [
     caption.trim(),
     `[${note.kind === "video_note" ? "video note" : "voice message"}${
@@ -340,7 +344,7 @@ function noteText(caption: string, note: StoredNote, transcript: string): string
 }
 
 /** How a transcript's sender is labelled: their words, in a voice note. */
-const TRANSCRIPT_LABEL = ", in a voice note: the transcript of their words";
+export const TRANSCRIPT_LABEL = ", in a voice note: the transcript of their words";
 
 function pendingOf(message: StoredMessage): HistoryMessage {
   const own = message.via === "own";

@@ -10,6 +10,7 @@ import type {
   HelperAnswer,
   HelperAsk,
   ObservedEvent,
+  ObservedNote,
   ObservedSession,
   SendOptions,
   StoredMessage,
@@ -20,7 +21,13 @@ import type {
   ToolResult,
 } from "../../src/extension-sdk/index.js";
 import { type ExcludeSubject, excludedBy } from "../../src/shared/exclude.js";
-import { Backfill, type NoteTranscription, type SecretarySource } from "./backfill.js";
+import {
+  Backfill,
+  type NoteTranscription,
+  noteText,
+  type SecretarySource,
+  TRANSCRIPT_LABEL,
+} from "./backfill.js";
 import {
   DEFAULT_PROJECT,
   formatLifetime,
@@ -81,7 +88,10 @@ export interface KnowledgeDeps {
   sessionHistory?: (query: StoredSessionMessagesQuery) => StoredSessionMessageView[];
   /** Where the owner's secretary chats are read back from (the backfill of `secretary`). */
   secretary?: SecretarySource;
-  /** Transcribes stored voice notes (the backfill, on the owner's choice). */
+  /**
+   * Transcribes stored voice notes: the backfill's (on the owner's choice) and
+   * the live ones (with `transcribe-live`). None: transcription isn't set up.
+   */
   transcription?: NoteTranscription;
   button: (text: string, data: string) => ExtensionButton;
   /** Writes an adopted kind into the bot's config (rejects when it can't). */
@@ -122,6 +132,8 @@ export interface Pending {
   at: number;
   /** Others the message is between (a session message's recipients and roles). */
   parties?: Party[];
+  /** A voice note read by its transcript (live): an edit of its caption keeps the transcript. */
+  transcribed?: { note: ObservedNote; transcript: string };
 }
 
 interface Batch {
@@ -133,6 +145,25 @@ interface Batch {
   running: boolean;
   /** Flushed again meanwhile: it goes again once this one is done. */
   again?: boolean;
+}
+
+/**
+ * A voice or video note collected live, waiting for its transcript
+ * (`transcribe-live`): it joins its conversation's batch once transcribed, or
+ * as it is when it can't be. Kept in memory only.
+ */
+interface NoteJob {
+  project: string;
+  conversation: string;
+  /** Of the owner's secretary chats (`transcribeSecretary`), else of the bot's chats. */
+  secretary: boolean;
+  chatId: number;
+  messageId: number;
+  note: ObservedNote;
+  /** The message as it is: its caption, if any (a secretary chat's: else its kind). */
+  pending: Pending;
+  /** Its caption alone ("" when it has none). */
+  caption: string;
 }
 
 interface StoredProposal {
@@ -208,6 +239,13 @@ export class Knowledge {
     excluded: 0,
     lastError: undefined as string | undefined,
   };
+  /** Live voice notes waiting for their transcript, in order; one is transcribed at a time. */
+  readonly #notes: NoteJob[] = [];
+  /** A note is with the transcriber now. */
+  #transcribing = false;
+  /** The transcriber's state as last asked (`ready`, `not-configured`, ...). */
+  #transcriptionState: string | undefined;
+  readonly #noteStats = { transcribed: 0, failed: 0 };
 
   constructor(deps: KnowledgeDeps) {
     this.#deps = deps;
@@ -249,6 +287,9 @@ export class Knowledge {
       setTimer: deps.setTimer,
       log: deps.log,
     });
+    if (this.#config.transcribeLive) {
+      void this.#checkTranscription();
+    }
   }
 
   /** A text the extension is about to send itself: not a conversation's to read. */
@@ -344,13 +385,28 @@ export class Knowledge {
           ...(event.from.name !== undefined && { name: event.from.name }),
         };
         const label = `${event.from.name ?? (event.from.bot === true ? "a bot" : "a person")}${event.forwarded === true ? " (forwarding someone else's words)" : ""}`;
-        this.#collect(project.name, chatConversation(event.chatId, event.threadId), {
+        const conversation = chatConversation(event.chatId, event.threadId);
+        const pending: Pending = {
           id: `${event.chatId}:${event.messageId}`,
           party,
           label,
           text: event.text,
           at: event.at,
-        });
+        };
+        if (event.note !== undefined) {
+          this.#onNote({
+            project: project.name,
+            conversation,
+            secretary: false,
+            chatId: event.chatId,
+            messageId: event.messageId,
+            note: event.note,
+            pending,
+            caption: event.text,
+          });
+          return;
+        }
+        this.#collect(project.name, conversation, pending);
         return;
       }
       case "sent": {
@@ -511,7 +567,21 @@ export class Knowledge {
     } else if (bot && this.#statusLines.has(id)) {
       return;
     }
-    this.#collect(project.name, conversation, this.#secretaryPending(event, event.edited === true));
+    const pending = this.#secretaryPending(event, event.edited === true);
+    if (event.note !== undefined && event.edited !== true) {
+      this.#onNote({
+        project: project.name,
+        conversation,
+        secretary: true,
+        chatId: event.chatId,
+        messageId: event.messageId,
+        note: event.note,
+        pending,
+        caption: event.text === `(${event.kind})` ? "" : event.text,
+      });
+      return;
+    }
+    this.#collect(project.name, conversation, pending);
   }
 
   /**
@@ -571,13 +641,33 @@ export class Knowledge {
 
   /** Replaces a message's text while it waits for extraction; false when it no longer waits. */
   #replacePending(project: string, conversation: string, id: string, text: string): boolean {
+    // A note waiting for its transcript takes its new caption.
+    const job = this.#notes.find(
+      (waiting) =>
+        waiting.project === project &&
+        waiting.conversation === conversation &&
+        waiting.pending.id === id,
+    );
+    if (job !== undefined) {
+      job.pending.text = text;
+      job.caption = text === `(${job.note.kind})` ? "" : text;
+      return true;
+    }
     const message = this.#batches
       .get(`${project}|${conversation}`)
       ?.messages.find((waiting) => waiting.id === id);
     if (message === undefined) {
       return false;
     }
-    message.text = text;
+    const transcribed = message.transcribed;
+    message.text =
+      transcribed === undefined
+        ? text
+        : noteText(
+            text === `(${transcribed.note.kind})` ? "" : text,
+            transcribed.note,
+            transcribed.transcript,
+          );
     return true;
   }
 
@@ -695,6 +785,122 @@ export class Knowledge {
     });
   }
 
+  // ---- Live voice notes -----------------------------------------------------
+
+  /** Whether live voice notes are transcribed: `transcribe-live`, and transcription is set up. */
+  #transcribesLive(): boolean {
+    return (
+      this.#config.transcribeLive &&
+      this.#deps.transcription !== undefined &&
+      this.#transcriptionState !== "not-configured"
+    );
+  }
+
+  /** Asks the transcriber how it is, for status and the next note. */
+  async #checkTranscription(): Promise<string | undefined> {
+    const transcription = this.#deps.transcription;
+    if (transcription === undefined) {
+      return undefined;
+    }
+    try {
+      this.#transcriptionState = await transcription.state();
+    } catch (error) {
+      this.#transcriptionState = `failed: ${(error as Error).message}`;
+    }
+    return this.#transcriptionState;
+  }
+
+  /**
+   * A voice or video note collected live: to the transcription queue with
+   * `transcribe-live`, so its conversation's text goes on without waiting for
+   * it; else read as it is (its caption; a secretary chat's: else its kind).
+   */
+  #onNote(job: NoteJob): void {
+    if (!this.#transcribesLive()) {
+      this.#asItIs(job);
+      return;
+    }
+    this.#notes.push(job);
+    void this.#transcribeNotes();
+  }
+
+  /** A note read as it is: its caption, if any (a secretary chat's: else its kind). */
+  #asItIs(job: NoteJob): void {
+    if (job.pending.text.trim() !== "") {
+      this.#collect(job.project, job.conversation, job.pending);
+    }
+  }
+
+  /**
+   * Transcribes the queued notes one at a time (the transcriber is local and
+   * heavy), apart from the projects' turns with the model. Each transcript
+   * joins its conversation's batch, marked as the transcript of the sender's
+   * voice note; a note that can't be transcribed is logged, counted and read
+   * as it is. Never retried here: the transcriber has its own checks and limits.
+   */
+  async #transcribeNotes(): Promise<void> {
+    if (this.#transcribing) {
+      return;
+    }
+    this.#transcribing = true;
+    try {
+      for (
+        let job = this.#notes.shift();
+        job !== undefined && !this.#stopped;
+        job = this.#notes.shift()
+      ) {
+        await this.#transcribeNote(job);
+      }
+    } finally {
+      this.#transcribing = false;
+    }
+  }
+
+  async #transcribeNote(job: NoteJob): Promise<void> {
+    const transcription = this.#deps.transcription;
+    let transcript: string | undefined;
+    try {
+      const state = await this.#checkTranscription();
+      if (transcription === undefined || state === "not-configured") {
+        // Not set up (any more): the key does nothing, the note is read as it is.
+      } else if (state !== "ready") {
+        throw new Error(`transcription is ${state}`);
+      } else {
+        transcript = await (job.secretary
+          ? transcription.transcribeSecretary(job.chatId, job.messageId)
+          : transcription.transcribe(job.chatId, job.messageId));
+        this.#noteStats.transcribed += 1;
+      }
+    } catch (error) {
+      this.#noteStats.failed += 1;
+      this.#deps.log.warn(
+        "knowledge.transcribe_failed",
+        "a voice note could not be transcribed: read as it is",
+        {
+          project: job.project,
+          chatId: job.chatId,
+          messageId: job.messageId,
+          kind: job.note.kind,
+          ...(job.secretary && { secretary: true }),
+          error: (error as Error).message,
+        },
+      );
+    }
+    if (this.#stopped) {
+      return;
+    }
+    if (transcript === undefined) {
+      this.#asItIs(job);
+      return;
+    }
+    this.#collect(job.project, job.conversation, {
+      ...job.pending,
+      label: `${job.pending.label}${TRANSCRIPT_LABEL}`,
+      text: noteText(job.caption, job.note, transcript),
+      transcribed: { note: job.note, transcript },
+    });
+  }
+
   // ---- Batching and extraction --------------------------------------------
 
   #collect(project: string, conversation: string, message: Pending): void {
@@ -704,7 +910,12 @@ export class Knowledge {
       batch = { project, conversation, messages: [], running: false };
       this.#batches.set(key, batch);
     }
-    batch.messages.push(message);
+    // In time order: a transcript comes after what was said since its note.
+    let at = batch.messages.length;
+    while (at > 0 && (batch.messages[at - 1] as Pending).at > message.at) {
+      at -= 1;
+    }
+    batch.messages.splice(at, 0, message);
     if (batch.messages.length > MAX_BATCH * 2) {
       batch.messages.splice(0, batch.messages.length - MAX_BATCH * 2);
     }
@@ -1552,6 +1763,10 @@ export class Knowledge {
       `concerns: ${counts.live} live, ${counts.superseded} superseded, ${counts.ended} ended`,
       `extraction: ${this.#stats.batches} batch(es), ${this.#stats.failed} failed, ${this.#stats.refused} part(s) refused${this.#stats.excluded > 0 ? `, ${this.#stats.excluded} concern(s) in excluded categories` : ""}; ${this.waiting} conversation(s) waiting`,
     ];
+    const notes = this.#notesStatus();
+    if (notes !== undefined) {
+      lines.push(notes);
+    }
     const backfill = this.backfill.statusLine();
     if (backfill !== undefined) {
       lines.push(backfill);
@@ -1561,8 +1776,29 @@ export class Knowledge {
       : { ok: true, lines: [...lines, `last extraction failed: ${this.#stats.lastError}`] };
   }
 
+  /** The live voice notes' line, with `transcribe-live`. */
+  #notesStatus(): string | undefined {
+    if (!this.#config.transcribeLive) {
+      return undefined;
+    }
+    // Asked again for the next status; this one shows the last answer.
+    void this.#checkTranscription();
+    const state =
+      this.#deps.transcription === undefined ? "not-configured" : this.#transcriptionState;
+    if (state === "not-configured") {
+      return "voice notes: transcribe-live is on, but transcription isn't set up for the bot: they are read as they are";
+    }
+    const { transcribed, failed } = this.#noteStats;
+    return (
+      `voice notes: ${transcribed} transcribed live, ${failed} could not be (read as they were); ` +
+      `${this.#notes.length + (this.#transcribing ? 1 : 0)} waiting for the transcriber` +
+      (state === undefined || state === "ready" ? "" : `; transcription is ${state}`)
+    );
+  }
+
   stop(): void {
     this.#stopped = true;
+    this.#notes.length = 0;
     this.backfill.stop();
     for (const batch of this.#batches.values()) {
       batch.timer?.cancel();

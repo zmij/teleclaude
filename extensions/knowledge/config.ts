@@ -12,6 +12,7 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *     model: haiku
  *     debounce: 1m
  *     idle-after: 7d
+ *     transcribe-live: true # voice notes transcribed as they come (when transcription is set up)
  *     exclude: # never extracted, live or by a backfill (src/shared/exclude.ts)
  *       chats: [-1001234567890, "@someone"]
  *       senders: [bots]
@@ -73,6 +74,11 @@ export interface KnowledgeConfig {
   projects: ReadonlyMap<string, ProjectConfig>;
   /** What is never extracted, in any project, live or by a backfill. */
   exclude?: ExcludeFilter;
+  /**
+   * Voice and video notes collected live are transcribed, one at a time, and
+   * their transcripts extracted (docs/knowledge.md#voice-notes). Off by default.
+   */
+  transcribeLive: boolean;
 }
 
 export const DEFAULT_PROJECT = "default";
@@ -87,7 +93,7 @@ export const DEFAULT_COLLECT: readonly CollectPolicy[] = ["addressed", "watch", 
 export const DEFAULT_DEBOUNCE_MS = 60_000;
 export const DEFAULT_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 
-const SECTION_KEYS = ["model", "debounce", "idle-after", "exclude", "projects"];
+const SECTION_KEYS = ["model", "debounce", "idle-after", "transcribe-live", "exclude", "projects"];
 const PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds", "exclude-categories"];
 const KIND_KEYS = ["description", "lifetime"];
 const PROJECT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -251,6 +257,10 @@ export function parseKnowledgeSection(section: unknown, place: ConfigPlace): Kno
     value["idle-after"] === undefined
       ? DEFAULT_IDLE_MS
       : parseDuration(value["idle-after"], `${where}.idle-after`);
+  const transcribeLive = value["transcribe-live"] ?? false;
+  if (typeof transcribeLive !== "boolean") {
+    throw new Error(`${where}.transcribe-live must be true or false`);
+  }
   const projectsValue = value.projects ?? { [DEFAULT_PROJECT]: {} };
   if (!isMap(projectsValue) || Object.keys(projectsValue).length === 0) {
     throw new Error(`${where}.projects must be a map of projects`);
@@ -278,5 +288,12 @@ export function parseKnowledgeSection(section: unknown, place: ConfigPlace): Kno
     projects.set(name, project);
   }
   const exclude = parseExclude(value.exclude, `${where}.exclude`);
-  return { model, debounceMs, idleMs, projects, ...(exclude !== undefined && { exclude }) };
+  return {
+    model,
+    debounceMs,
+    idleMs,
+    projects,
+    transcribeLive,
+    ...(exclude !== undefined && { exclude }),
+  };
 }
