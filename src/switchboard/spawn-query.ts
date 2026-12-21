@@ -13,17 +13,23 @@
  */
 import { randomUUID } from "node:crypto";
 import type { ChoiceItem, ChoicePage, Resolved } from "../runner-sdk/index.js";
+import type { Capability } from "../shared/grants.js";
 import {
   type ProviderModels,
   SPAWN_CLEAN_PROTOCOL,
   SPAWN_CONTROL_PROTOCOL,
+  SPAWN_CUSTODY_PROTOCOL,
   SPAWN_QUERY_PROTOCOL,
   SPAWN_RESUME_PROTOCOL,
   type SpawnLifetime,
 } from "../shared/spawn.js";
 import {
+  type CustodyPlansAnswer,
+  type CustodyQuery,
   type LeftoverEntry,
   parseChoicePage,
+  parseCustodyAllow,
+  parseCustodyPlans,
   parseLeftovers,
   parseResolved,
   parseSpawnControlAnswer,
@@ -300,6 +306,36 @@ export class SpawnQueries {
     // Telling each folder's state runs Git: as long as a resolve may take.
     return parseLeftovers(
       await this.#ask(link, { what: "leftovers" }, this.#deps.resolveMs ?? SPAWN_RESOLVE_MS),
+    );
+  }
+
+  /** Asks a runner for its user's custodian (protocol 7: the `/plans` dialogue). */
+  async custody(link: QueryLink, query: CustodyQuery): Promise<unknown> {
+    if ((link.spawnProtocol ?? 1) < SPAWN_CUSTODY_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is too old to manage plans: update it`);
+    }
+    return this.#ask(link, query, this.#queryMs);
+  }
+
+  /** The plans of a runner's user's custodian, without a secret. */
+  async custodyPlans(link: QueryLink): Promise<CustodyPlansAnswer> {
+    return parseCustodyPlans(await this.custody(link, { what: "custody-plans" }));
+  }
+
+  /** Deletes a plan in a runner's user's custodian: its entry and its folder. */
+  async custodyDelete(link: QueryLink, plan: string): Promise<void> {
+    await this.custody(link, { what: "custody-delete", plan });
+  }
+
+  /** Turns a model tool on or off in a plan's `allow:`; the plan's list as it is now. */
+  async custodyAllow(
+    link: QueryLink,
+    plan: string,
+    capability: Capability,
+    on: boolean,
+  ): Promise<Capability[]> {
+    return parseCustodyAllow(
+      await this.custody(link, { what: "custody-allow", plan, capability, on }),
     );
   }
 

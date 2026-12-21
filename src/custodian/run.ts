@@ -5,6 +5,7 @@
  */
 import { chmod, lstat, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
+import { replaceFile } from "../shared/config-edit.js";
 import { custodianPaths, custodyPaths } from "../shared/custody.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
 import { readBuild } from "../shared/version.js";
@@ -44,6 +45,9 @@ export const diskCustodyFiles: CustodyFiles = {
       throw error;
     }
   },
+  write: (file, text) => replaceFile(file, text, 0o600),
+  // Never follows a link: a link in its place goes, not what it points at.
+  remove: (dir) => rm(dir, { recursive: true, force: true }),
 };
 
 /** Runs the custodian until it is stopped; the exit code. */

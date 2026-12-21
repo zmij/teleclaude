@@ -34,6 +34,8 @@ export interface BotSettingEdit {
   value?: unknown;
   /** Only where the key is absent. */
   ifAbsent?: boolean;
+  /** A new key goes into the bot's settings file, when it has one (else config.yaml). */
+  preferSettings?: boolean;
 }
 
 export interface SettingsEditorDeps {
@@ -102,9 +104,11 @@ export class SettingsEditor {
         ? undefined
         : { file: settingsFile, ...(await readConfigDocument(settingsFile)) };
     const files = new Map<string, FileEdit>();
-    const target = (key: string): { edit: FileEdit; base: string[] } => {
+    const target = (key: string, prefer: boolean): { edit: FileEdit; base: string[] } => {
+      const settingsMap = settings !== undefined && isMap(settings.doc.contents);
+      // A key goes where it is; a new one to config.yaml, or (preferSettings) the settings file.
       const inSettings =
-        settings !== undefined && isMap(settings.doc.contents) && settings.doc.contents.has(key);
+        settingsMap && ((settings.doc.contents as YAMLMap).has(key) || (prefer && !entry.has(key)));
       const source =
         inSettings && settings !== undefined ? settings : { file: configFile, ...config };
       let edit = files.get(source.file);
@@ -119,7 +123,7 @@ export class SettingsEditor {
       if (top === undefined) {
         throw new ConfigEditError("an edit names no key");
       }
-      const { edit, base } = target(top);
+      const { edit, base } = target(top, change.preferSettings === true);
       apply(edit.doc, [...base, ...change.path], change);
     }
     const plan = [...files.values()];

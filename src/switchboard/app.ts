@@ -188,6 +188,7 @@ import { OwnerRequests } from "./owner-requests.js";
 import { OwnerTopic } from "./owner-topic.js";
 import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
+import { plansForm } from "./plans-form.js";
 import { PollManager } from "./polls.js";
 import { type ChatReactionList, QueueMarks } from "./queue-marks.js";
 import { deliverRestartNotes, type RestartNotice, type RestartRequester } from "./restart-notes.js";
@@ -2346,6 +2347,40 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   };
 
   /**
+   * The owner's bare `/plans` in their private chat, outside a session's topic: the plans
+   * dialogue (docs/design/credential-custody.md#the-plans-dialogue). In a session's topic, and
+   * with a plan's name (`/plans <name>`), it stays the runner's: the session's plan and a
+   * switch. False when the message is no such command.
+   */
+  const plansCommand = async (message: TgMessage): Promise<boolean> => {
+    if (
+      message.chat.type !== "private" ||
+      message.chat.id !== bot.ownerId ||
+      message.from?.id !== bot.ownerId
+    ) {
+      return false;
+    }
+    const command = /^\/plans(?:@([A-Za-z0-9_]+))?\s*$/.exec(message.text ?? "");
+    if (
+      command === null ||
+      (command[1] !== undefined &&
+        command[1].toLowerCase() !== (identity.username ?? "").toLowerCase())
+    ) {
+      return false;
+    }
+    const threadId = threadOf(message);
+    if (threadId !== undefined && sessionTopics.identityOf(threadId) !== undefined) {
+      // A session's topic: its runner's /plans (the session's plan and a switch).
+      return false;
+    }
+    // Not awaited: the runners may take seconds to answer.
+    void plansForms
+      .open({ chatId: message.chat.id, threadId, input: {} })
+      .catch((error: unknown) => log(`/plans failed: ${(error as Error).message}`));
+    return true;
+  };
+
+  /**
    * The owner's `/brief [on|off]` and `/digest` in a sandbox session's topic of their DM
    * (#409): whether the session's briefs come there, and its digest now. The switchboard's,
    * whoever the topic's messages go to (the session with owner-terminal, else the front desk);
@@ -3800,6 +3835,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     if (fresh && (await sandboxBriefCommand(received))) {
       return;
     }
+    // The owner's /plans outside a session's topic: the plans dialogue (in one, the runner's).
+    if (fresh && (await plansCommand(received))) {
+      return;
+    }
     const message = await moveTagged(withMovedReply(received));
     if (
       message.forward_origin !== undefined &&
@@ -4987,23 +5026,30 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   // The config's grants as the switchboard runs them (read per check).
   let liveGrants = bot.grants;
   // Reloading the config (config-reload.ts): extensions' sections and the sandboxes go live.
+  /** The bot's config as its files say now (a reload's, and the plan list's). */
+  const loadOwnBot =
+    deps.reloadBotConfig ??
+    (async () => {
+      const config = await loadConfig(deps.configFile ?? defaultConfigPath());
+      const invalid = invalidBotError(config, bot.name);
+      if (invalid !== undefined) {
+        throw invalid;
+      }
+      const found = config.bots.get(bot.name);
+      if (found === undefined) {
+        throw new ConfigError(`the config has no bot ${bot.name} any more`);
+      }
+      return found;
+    });
   const reloader = new ConfigReloader({
     current: bot,
-    load:
-      deps.reloadBotConfig ??
-      (async () => {
-        const config = await loadConfig(deps.configFile ?? defaultConfigPath());
-        const invalid = invalidBotError(config, bot.name);
-        if (invalid !== undefined) {
-          throw invalid;
-        }
-        const found = config.bots.get(bot.name);
-        if (found === undefined) {
-          throw new ConfigError(`the config has no bot ${bot.name} any more`);
-        }
-        return found;
-      }),
+    load: loadOwnBot,
     parts: [
+      {
+        // The bot's plan list: read from the files whenever asked (readBotPlans), so live.
+        keys: ["custody"],
+        apply: async () => ({ applied: ["custody"], restart: [] }),
+      },
       {
         // Read per check: live.
         keys: ["grants"],
@@ -5112,6 +5158,45 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           log: (line) => events.info("settings.edited", line, {}),
         })
       : undefined;
+  /**
+   * The bot's plan list (`custody.plans`), as its files say now: an edit from /plans (this bot's,
+   * or another bot's Delete) counts at once. The running config's when the files don't load.
+   */
+  const readBotPlans = async (): Promise<string[] | undefined> => {
+    try {
+      return (await loadOwnBot()).custody?.plans;
+    } catch (error) {
+      log(`reading the bot's plan list: ${(error as Error).message}; the running config's`);
+      return reloader.current.custody?.plans;
+    }
+  };
+  /** Writes a bot's plan list into its section, or its settings file when it has one. */
+  const editBotPlans = async (
+    section: string | undefined,
+    target: Pick<BotConfig, "name" | "configName" | "managedBy">,
+    plans: string[],
+  ): Promise<void> => {
+    if (target.managedBy !== undefined || section === undefined) {
+      throw new Error(`${target.name} has no section of its own in the config to write`);
+    }
+    const editor =
+      target.name === bot.name && settingsEditor !== undefined
+        ? settingsEditor
+        : new SettingsEditor({
+            configFile: deps.configFile ?? defaultConfigPath(),
+            section: [section, target.configName],
+            bot: target.name,
+            log: (line) => events.info("settings.edited", line, {}),
+          });
+    await editor.edit([{ path: ["custody", "plans"], value: plans, preferSettings: true }]);
+  };
+  /** The bots whose config lists a plan by this name (this one among them). */
+  const botsListingPlan = async (plan: string): Promise<BotConfig[]> => {
+    const config = await loadConfig(deps.configFile ?? defaultConfigPath());
+    return [...config.bots.values()].filter(
+      (entry) => entry.custody?.plans.includes(plan) === true,
+    );
+  };
   const extensions = new ExtensionHost({
     bot: {
       name: bot.name,
@@ -6010,6 +6095,44 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     formPort,
   );
   forms.add(grantsForms);
+  // /plans: the bot's custody plans (docs/design/credential-custody.md#the-plans-dialogue).
+  const plansForms = new FormEngine(
+    plansForm({
+      // The server is made later on: read when the dialogue asks.
+      runners: () => server.spawnFormRunners(undefined).runners,
+      get queries() {
+        return server.spawnQueries;
+      },
+      botPlans: readBotPlans,
+      setBotPlans: async (plans) => {
+        await editBotPlans(configSection, bot, plans);
+      },
+      botsListing: async (plan) => (await botsListingPlan(plan)).map((entry) => entry.name),
+      detachEverywhere: async (plan) => {
+        const detached: string[] = [];
+        const failed: string[] = [];
+        for (const entry of await botsListingPlan(plan)) {
+          const section = ENVIRONMENT_SECTIONS.find(([, env]) => env === entry.environment)?.[0];
+          try {
+            await editBotPlans(
+              section,
+              entry,
+              (entry.custody?.plans ?? []).filter((name) => name !== plan),
+            );
+            detached.push(entry.name);
+          } catch (error) {
+            failed.push(`${entry.name}: ${(error as Error).message}`);
+          }
+        }
+        return { detached, failed };
+      },
+      facts: (custodian, plan) => store.planFacts.get(custodian, plan),
+      forgetFacts: (custodian, plan) => store.planFacts.forget(custodian, plan),
+      now,
+    }),
+    formPort,
+  );
+  forms.add(plansForms);
   /**
    * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,
@@ -7564,6 +7687,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
     jobs: () => ({ jobs: jobClock.list() }),
+    // Credential custody: the bot's plan list for its runners, and the plans' usage readings.
+    botPlans: readBotPlans,
+    planFact: (fact) => store.planFacts.record(fact),
     runtimeSettings: {
       report: () => runtimeSettings.report(),
       save: (expect) => runtimeSettings.save(expect),

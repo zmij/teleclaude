@@ -12,6 +12,8 @@ import type {
   FolderOption,
   Resolved,
 } from "../runner-sdk/index.js";
+import { PLAN_NAME, PLAN_PROVIDERS, type PlanInfo, type PlanProvider } from "./custody.js";
+import { type Capability, isCapability } from "./grants.js";
 import {
   MAX_FOLDER_SPEC,
   type ProviderModels,
@@ -43,6 +45,8 @@ export type SpawnQuery =
   | { what: "spawns" }
   /** The folders its ended spawns left, with how each stands (protocol 6; `/spawn clean`). */
   | { what: "leftovers" }
+  /** For the runner's user's custodian (protocol 7; the `/plans` dialogue). */
+  | CustodyQuery
   /** A folder's earlier conversations, the most recent first (protocol 4). */
   | { what: "sessions"; folder: string; offset: number; limit: number }
   | {
@@ -148,11 +152,101 @@ function pageBounds(query: Record<string, unknown>): { offset: number; limit: nu
   return { offset, limit };
 }
 
+/**
+ * What the `/plans` dialogue asks a runner for its user's custodian (protocol 7): its plans (no
+ * secret), deleting one, a model tool on or off in a plan's `allow:`.
+ */
+export type CustodyQuery =
+  | { what: "custody-plans" }
+  | { what: "custody-delete"; plan: string }
+  | { what: "custody-allow"; plan: string; capability: Capability; on: boolean };
+
+/** The custodian's plans as a runner answers `custody-plans`. */
+export interface CustodyPlansAnswer {
+  plans: PlanInfo[];
+  warnings: string[];
+}
+
+function custodyQueryOf(query: Record<string, unknown>): CustodyQuery | undefined {
+  if (query.what === "custody-plans") {
+    return { what: "custody-plans" };
+  }
+  if (query.what !== "custody-delete" && query.what !== "custody-allow") {
+    return undefined;
+  }
+  if (typeof query.plan !== "string" || !PLAN_NAME.test(query.plan)) {
+    throw new Error("query.plan must be a plan's name");
+  }
+  if (query.what === "custody-delete") {
+    return { what: "custody-delete", plan: query.plan };
+  }
+  if (!isCapability(query.capability)) {
+    throw new Error("query.capability must be a model tool");
+  }
+  if (typeof query.on !== "boolean") {
+    throw new Error("query.on must be a boolean");
+  }
+  return { what: "custody-allow", plan: query.plan, capability: query.capability, on: query.on };
+}
+
+/** A `custody-plans` answer, checked: plans and warnings without a secret, texts bounded. */
+export function parseCustodyPlans(value: unknown): CustodyPlansAnswer {
+  const answer = record(value, "the plans");
+  if (!Array.isArray(answer.plans) || answer.plans.length > 100) {
+    throw new Error("plans must be a list (up to 100)");
+  }
+  const plans = answer.plans.map((item): PlanInfo => {
+    const plan = record(item, "plans[]");
+    if (typeof plan.name !== "string" || !PLAN_NAME.test(plan.name)) {
+      throw new Error("plans[].name must be a plan's name");
+    }
+    if (!(PLAN_PROVIDERS as readonly unknown[]).includes(plan.provider)) {
+      throw new Error(`plans[].provider must be one of ${PLAN_PROVIDERS.join(", ")}`);
+    }
+    const created = text(plan.created, "plans[].created", 40, true);
+    const problem = text(plan.problem, "plans[].problem", 1000, true);
+    if (
+      plan.allow !== undefined &&
+      !(Array.isArray(plan.allow) && plan.allow.every(isCapability))
+    ) {
+      throw new Error("plans[].allow must be a list of model tools");
+    }
+    return {
+      name: plan.name,
+      provider: plan.provider as PlanProvider,
+      kind: required(plan.kind, "plans[].kind", 40),
+      ...(created !== undefined && { created }),
+      ...(problem !== undefined && { problem }),
+      ...(Array.isArray(plan.allow) && plan.allow.length > 0 && { allow: plan.allow }),
+    };
+  });
+  const warnings = Array.isArray(answer.warnings)
+    ? answer.warnings
+        .filter((line): line is string => typeof line === "string")
+        .slice(0, 20)
+        .map((line) => clip(line, 1000))
+    : [];
+  return { plans, warnings };
+}
+
+/** A `custody-allow` answer, checked: the plan's `allow:` as it is now. */
+export function parseCustodyAllow(value: unknown): Capability[] {
+  const answer = record(value, "the answer");
+  if (!Array.isArray(answer.allow) || !answer.allow.every(isCapability)) {
+    throw new Error("allow must be a list of model tools");
+  }
+  return answer.allow;
+}
+
 /** A query off the wire (the runner checks what the switchboard sends). */
 export function parseSpawnQuery(value: unknown): SpawnQuery {
   const query = record(value, "query");
   if (query.what === "options") {
     return { what: "options" };
+  }
+  const custody = custodyQueryOf(query);
+  if (custody !== undefined) {
+    return custody;
   }
   if (query.what === "spawns") {
     return { what: "spawns" };

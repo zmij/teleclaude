@@ -11,6 +11,7 @@
  * The files sit behind {@link CustodyFiles}, so the logic is tested with fakes.
  */
 import { createServer, type Server, type Socket } from "node:net";
+import { type Document, parseDocument } from "yaml";
 import {
   CODEX_HOME_KIND,
   type CustodianReply,
@@ -27,6 +28,7 @@ import {
   planDir,
   setupTokenFile,
 } from "../shared/custody.js";
+import type { Capability } from "../shared/grants.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
 
 /** What the custodian needs to know of a path, without following a symbolic link. */
@@ -42,6 +44,10 @@ export interface CustodyFiles {
   read(file: string): Promise<string | undefined>;
   /** A path's facts; undefined when nothing is there. */
   facts(file: string): Promise<PathFacts | undefined>;
+  /** Replaces a file's text through a private temporary file and a rename (mode 600). */
+  write(file: string, text: string): Promise<void>;
+  /** Removes a folder and everything in it; nothing when it isn't there. */
+  remove(dir: string): Promise<void>;
 }
 
 export interface CustodianDeps {
@@ -74,6 +80,10 @@ export class Custodian {
           return await this.#plans(request.id);
         case "version":
           return { id: request.id, ok: true, type: "version", version: this.#deps.version };
+        case "delete":
+          return await this.#delete(request.id, request.plan);
+        case "allow":
+          return await this.#allow(request.id, request.plan, request.capability, request.on);
         case "stop":
           return { id: request.id, ok: true, type: "stop" };
       }
@@ -141,8 +151,89 @@ export class Custodian {
     return { id, ok: true, type: "plans", plans, warnings: custody.warnings };
   }
 
+  /**
+   * Removes a plan: its entry in `custody.yaml` first (no runner gets it after that), then its
+   * folder with the secret in it. The file is edited as a YAML document: comments stay.
+   */
+  async #delete(id: number, name: string): Promise<CustodianReply> {
+    const { text, custody } = await this.#custodyText();
+    if (!custody.plans.has(name)) {
+      return { id, ok: false, error: `there is no plan ${name} in ${this.#deps.paths.file}` };
+    }
+    const doc = this.#document(text);
+    doc.deleteIn(["plans", name]);
+    await this.#write(doc);
+    const dir = planDir(this.#deps.paths, name);
+    try {
+      await this.#deps.files.remove(dir);
+    } catch (error) {
+      return {
+        id,
+        ok: false,
+        error: `plan ${name} is out of ${this.#deps.paths.file}, but removing ${dir} failed: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`,
+      };
+    }
+    this.#deps.log(`removed plan ${name}`);
+    return { id, ok: true, type: "deleted", plan: name };
+  }
+
+  /** Turns one model tool on or off in a plan's `allow:`, keeping the file's comments. */
+  async #allow(
+    id: number,
+    name: string,
+    capability: Capability,
+    on: boolean,
+  ): Promise<CustodianReply> {
+    const { text, custody } = await this.#custodyText();
+    const plan = custody.plans.get(name);
+    if (plan === undefined) {
+      return { id, ok: false, error: `there is no plan ${name} in ${this.#deps.paths.file}` };
+    }
+    const allow = on
+      ? plan.allow.includes(capability)
+        ? plan.allow
+        : [...plan.allow, capability]
+      : plan.allow.filter((entry) => entry !== capability);
+    if (allow.length !== plan.allow.length) {
+      const doc = this.#document(text);
+      if (allow.length === 0) {
+        doc.deleteIn(["plans", name, "allow"]);
+      } else {
+        const node = doc.createNode(allow);
+        node.flow = true;
+        doc.setIn(["plans", name, "allow"], node);
+      }
+      await this.#write(doc);
+      this.#deps.log(
+        `plan ${name} allows ${allow.length === 0 ? "no model tool" : allow.join(", ")}`,
+      );
+    }
+    return { id, ok: true, type: "allowed", plan: name, allow };
+  }
+
+  #document(text: string): Document.Parsed {
+    const doc = parseDocument(text);
+    if (doc.errors.length > 0) {
+      throw new CustodyError(`${this.#deps.paths.file} has YAML errors; fix them first`);
+    }
+    return doc;
+  }
+
+  /** Writes `custody.yaml` back, checked first: what doesn't parse is never written. */
+  async #write(doc: Document): Promise<void> {
+    const { file } = this.#deps.paths;
+    const next = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+    parseCustody(next, file);
+    await this.#deps.files.write(file, next);
+  }
+
   /** Reads `custody.yaml`, after checking that only its user can change it. */
   async #custody(): Promise<Custody> {
+    return (await this.#custodyText()).custody;
+  }
+
+  /** `custody.yaml`'s text and what it says, after checking that only its user can change it. */
+  async #custodyText(): Promise<{ text: string; custody: Custody }> {
     const { file } = this.#deps.paths;
     const facts = await this.#deps.files.facts(file);
     if (facts === undefined) {
@@ -156,7 +247,7 @@ export class Custodian {
     if (text === undefined) {
       throw new CustodyError(`there is no ${file}: custody has no plans here`);
     }
-    return parseCustody(text, file);
+    return { text, custody: parseCustody(text, file) };
   }
 
   /**

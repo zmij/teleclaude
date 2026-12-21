@@ -218,6 +218,10 @@ export type CustodianRequest =
   | { id: number; type: "plans" }
   /** The plugin version the custodian runs from (a runner of another version restarts it). */
   | { id: number; type: "version" }
+  /** Remove a plan: its entry in `custody.yaml` and its folder, secret and all (`/plans`). */
+  | { id: number; type: "delete"; plan: string }
+  /** Turns one model tool on or off in a plan's `allow:` (`/plans`). */
+  | { id: number; type: "allow"; plan: string; capability: Capability; on: boolean }
   /** Stop the custodian, once no request is in flight. */
   | { id: number; type: "stop" };
 
@@ -250,6 +254,8 @@ export type CustodianReply =
     }
   | { id: number; ok: true; type: "plans"; plans: PlanInfo[]; warnings: string[] }
   | { id: number; ok: true; type: "version"; version: string }
+  | { id: number; ok: true; type: "deleted"; plan: string }
+  | { id: number; ok: true; type: "allowed"; plan: string; allow: Capability[] }
   | { id: number; ok: true; type: "stop" }
   | { id: number; ok: false; error: string };
 
@@ -272,6 +278,17 @@ export function parseCustodianRequest(value: unknown): CustodianRequest | undefi
     case "version":
     case "stop":
       return { id, type: raw.type };
+    case "delete":
+      return typeof raw.plan === "string" && PLAN_NAME.test(raw.plan)
+        ? { id, type: "delete", plan: raw.plan }
+        : undefined;
+    case "allow":
+      return typeof raw.plan === "string" &&
+        PLAN_NAME.test(raw.plan) &&
+        isCapability(raw.capability) &&
+        typeof raw.on === "boolean"
+        ? { id, type: "allow", plan: raw.plan, capability: raw.capability, on: raw.on }
+        : undefined;
     default:
       return undefined;
   }
@@ -336,6 +353,16 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
     case "version":
       return typeof raw.version === "string" && raw.version !== ""
         ? { id: raw.id, ok: true, type: "version", version: raw.version }
+        : undefined;
+    case "deleted":
+      return typeof raw.plan === "string"
+        ? { id: raw.id, ok: true, type: "deleted", plan: raw.plan }
+        : undefined;
+    case "allowed":
+      return typeof raw.plan === "string" &&
+        Array.isArray(raw.allow) &&
+        raw.allow.every(isCapability)
+        ? { id: raw.id, ok: true, type: "allowed", plan: raw.plan, allow: raw.allow }
         : undefined;
     case "stop":
       return { id: raw.id, ok: true, type: "stop" };
