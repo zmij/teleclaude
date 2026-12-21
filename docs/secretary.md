@@ -117,8 +117,8 @@ extension's concerns say so. Until then (only your own first message to it), it 
 - **Knowledge:** with the knowledge extension on, a project whose `collect` names `secretary`
   classifies the recorded chats into concerns, such as commitments, dates and open questions,
   without passing them to any session. Any session attached to the bot (sandboxes excepted) can
-  find those concerns with `concern_find`. See
-  [Knowledge: secretary chats](knowledge.md#secretary-chats).
+  find those concerns with `concern_find`. `/concerns backfill` reads what was recorded before
+  that. See [Knowledge: secretary chats](knowledge.md#secretary-chats).
 - Logs carry ids only, never names or texts.
 
 ## The session's side

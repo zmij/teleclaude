@@ -269,7 +269,10 @@ extensions:
      remembered (spans of time, per project and conversation for the backfill) and skipped.
      Values chosen, to be confirmed: 30 messages a batch, a call at most every 20 seconds, a
      retry after a minute and an end after 5 failures in a row, a resume 30 seconds after a
-     restart.
+     restart. It reads the owner's secretary chats too, for the project that collects them
+     (`history.secretaryMessages`, secretary mode's record). It reads them through a small seam
+     (`SecretarySource` in `extensions/knowledge/backfill.ts`), so another source of the same
+     chats, such as the owner's own account, can be added later.
 2. **Dogfooding** on teleclaude's own bot: its sessions work on several things at once, in
    different repositories and words. Record the misses (related concerns not found) and the noise
    (unrelated ones found), and refine the kinds, the text's granularity and the reference rules.

@@ -199,6 +199,11 @@ conversation by conversation (the sessions a message is between: its sender and 
 to, else its sender and recipients), each in time order, after a cursor, since or until a time;
 each with its sender, recipients, roles, the multicast it answers and its `concerns`. It is the
 same untrusted data as `observe`'s.
+`history.secretaryMessages(query)` reads [secretary mode's](../secretary.md) record the same way:
+chat by chat (the other side of each of the owner's private chats), each in time order, after a
+cursor, since or until a time. These are the messages `observe` reports as `business-message`, never
+what the bot sent as the owner, each with its latest text, its kind, and whether it was edited or
+deleted. A bot's chat is marked as one. Without `secretary:`, nothing is recorded and nothing is read.
 
 An extension that reports progress edits its own message: `telegram.edit(chat, message, text)`,
 with its buttons (none removes them).
