@@ -114,6 +114,12 @@ export interface SpawnEvent {
    * it on attach; it carries no attribution itself. Absent from older switchboards.
    */
   spawnId?: string;
+  /**
+   * The W3C trace context of the switchboard's span that asked for it (docs/observability.md#traces),
+   * when it writes traces: the runner's span of the spawn is its child. Older runners ignore it.
+   */
+  traceparent?: string;
+  tracestate?: string;
 }
 
 /** A spawn's id, as the switchboard issues it and sessions present it. */

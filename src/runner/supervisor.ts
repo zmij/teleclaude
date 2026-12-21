@@ -8,6 +8,7 @@
  */
 import type { Secret } from "../shared/config.js";
 import { SPAWN_ID_ENV } from "../shared/spawn.js";
+import type { Tracer } from "../shared/telemetry/traces.js";
 import type {
   HarnessAdapter,
   HarnessEvent,
@@ -15,6 +16,7 @@ import type {
   HarnessSession,
   McpServerLaunch,
 } from "./harness/events.js";
+import { TurnTraces, tracedSession } from "./turn-traces.js";
 
 /** A running `claude`, as the supervisor needs it. */
 export interface ClaudeProcess {
@@ -61,6 +63,11 @@ export interface SupervisorDeps {
   debug(line: string): void;
   /** Hooks for the conversion layer (all optional). */
   hooks?: SupervisorHooks;
+  /**
+   * The runner's tracer (docs/observability.md#traces): each of the harness's turns in a span,
+   * its tool calls inside it. None, or disabled: no spans.
+   */
+  tracer?(): Tracer;
 }
 
 /** What the conversion layer hears from the supervisor. */
@@ -94,6 +101,11 @@ export interface SupervisorOptions {
   others?: readonly string[];
   /** The session's name: its identity with the bot is kept per project and name (#225). */
   name?: string;
+  /**
+   * Its name on its turns' spans (`gen_ai.agent.name`), when it isn't `name` (a sandbox's, which
+   * names its creator, without `include-user-ids`).
+   */
+  spanName?: string;
   /**
    * The session's roles on each bot, by the bot's name (`--role`, the runner config's
    * `teleclaude.bots`; docs/design/roles.md): TELECLAUDE_ROLES, see {@link rolesEnv}.
@@ -474,11 +486,24 @@ async function runOnce(
   // even its init) until its first input, so the connect also brings the init that confirms the
   // session (#216). It is a local command: no model turn.
   const session = deps.adapter.open((line) => child.write(line), deps, harnessLaunch);
+  const provider = deps.adapter.provider ?? settings.provider;
+  const tracer = deps.tracer?.();
+  const turns =
+    tracer?.enabled === true
+      ? new TurnTraces(tracer, {
+          harness: deps.adapter.id,
+          ...((options.spanName ?? options.name) !== undefined && {
+            session: options.spanName ?? options.name,
+          }),
+          ...(provider !== undefined && { provider }),
+          ...(launch !== undefined && { plan: launch.plan }),
+        })
+      : undefined;
   const connects = deps.adapter.connect([options.bot, ...(options.others ?? [])]);
   for (const connect of connects) {
     session.send(connect);
   }
-  deps.hooks?.started?.(session, {
+  deps.hooks?.started?.(turns === undefined ? session : tracedSession(session, turns), {
     connecting: connects.length > 0,
     ...(child.pid !== undefined && { pid: child.pid }),
     ...(launch !== undefined && { plan: launch.plan }),
@@ -541,6 +566,7 @@ async function runOnce(
           await deps.writeState({ sessionId });
           deps.hooks?.session?.(sessionId);
         }
+        turns?.observe(event);
         try {
           deps.hooks?.output?.(event);
         } catch (error) {
@@ -557,6 +583,7 @@ async function runOnce(
   options.signal.removeEventListener("abort", stop);
   unlisten?.();
   unlistenStop?.();
+  turns?.exited();
   deps.hooks?.exited?.();
   return {
     code,

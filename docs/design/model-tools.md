@@ -257,7 +257,8 @@ runner → switchboard  runner {..., modelFacts: {runner, harnesses, capabilitie
 runner → switchboard  {type: "model-capabilities", sessionId, facts}            (when they change)
 switchboard → runner  event {type: "model-call", call, capability, provider, harness, plan,
                              request: {model, prompt, size?, quality?, background?,
-                                       format?, inputs?: [{transfer, size, mime, name?}]}}
+                                       format?, inputs?: [{transfer, size, mime, name?}]},
+                             traceparent?, tracestate?}
 runner → switchboard  fetch {transfer, offset}                                  (each input, in chunks)
 runner → switchboard  upload {...}                                              (each picture, in chunks)
 runner → switchboard  {type: "model-call-result", sessionId, call,
@@ -292,6 +293,10 @@ switchboard → runner  event {type: "model-call-cancel", call}
   call whose link to the bot closed, since there is nobody to give the picture to: jobs live in
   the switchboard's memory, and a restart ends them.
 - An older runner reports no model capabilities, so it is never given a call.
+- **Trace context:** while the switchboard writes traces, `traceparent` (and `tracestate`) name
+  its span of the call, so the runner's span of it is that span's child
+  ([Observability](../observability.md#traces)). A runner keeps only a valid one, and never
+  refuses a call for a bad one; an older runner ignores it, and an older switchboard sends none.
 
 ### Stall checks on calls
 
@@ -844,8 +849,11 @@ Every call is counted, with what started it, as tokens are ([Metering](../meteri
   (`generate_content [<model>]`) from its dispatch to its result, the child of the request that
   asked for it, with its runner, plan, outcome and tokens (totals and
   `gen_ai.usage.{text,image}.*`); a failure is an error with its kind
-  ([Observability](../observability.md#traces)). The runner has no tracer: the span is the
-  switchboard's. Logs carry ids, sizes,
+  ([Observability](../observability.md#traces)). The runner that makes the call writes its own
+  span of it, to its own traces file: a server span, the child of the switchboard's (its trace
+  context goes with the `model-call` event), with the same attributes and tokens; in it a client
+  span per request to the provider (method, server, status) and one of the custodian's
+  `read-limits`, whose server span the custodian writes. Logs carry ids, sizes,
   counts and timings, never prompts or images.
 - **The plan's limits:** <a id="plans-limits"></a>a model call brings no usage reading, as a
   session's turn does (`rate_limit_event`, `account/rateLimits/updated`): Codex's image endpoint

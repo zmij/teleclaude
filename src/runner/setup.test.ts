@@ -1,6 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig, Secret } from "../shared/config.js";
+import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
 import { parseArgs, SETUP_USAGE } from "./args.js";
 import { parseRunnerConfig } from "./runner-config.js";
 import type { ServiceArgs } from "./service.js";
@@ -15,6 +16,7 @@ import {
   type SetupUpdate,
   setup,
   TelegramCallError,
+  tracedSetupTelegram,
 } from "./setup.js";
 
 const HOME = "/home/alice";
@@ -472,5 +474,31 @@ describe("teleclaude setup", () => {
     expect(await setup({ action: "uninstall" }, f.deps)).toBe(0);
     expect(f.services.map((args) => [args.action, args.name])).toEqual([["uninstall", "project"]]);
     expect(f.files.has(RUNNER)).toBe(false);
+  });
+});
+
+describe("setup's Bot API calls", () => {
+  it("go in client spans as the switchboard's, a refusal by its code, never the token", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const api = tracedSetupTelegram(() => tracer, {
+      getMe: async () => ({ username: "my_bot" }),
+      getUpdates: async () => {
+        throw new TelegramCallError(`Unauthorized for ${TOKEN}`, 401);
+      },
+    });
+    const token = new Secret(TOKEN);
+    expect(await api.getMe(token)).toEqual({ username: "my_bot" });
+    await expect(api.getUpdates(token, undefined, 1)).rejects.toThrow(TelegramCallError);
+    expect(spans.map((span) => [span.name, span.kind, span.error, span.attributes])).toEqual([
+      ["telegram getMe", "client", undefined, { "telegram.method": "getMe" }],
+      [
+        "telegram getUpdates",
+        "client",
+        "401",
+        { "telegram.method": "getUpdates", "telegram.error_code": 401, "error.type": "401" },
+      ],
+    ]);
+    expect(JSON.stringify(spans)).not.toContain(TOKEN);
   });
 });

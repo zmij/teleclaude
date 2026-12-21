@@ -219,6 +219,7 @@ import {
 } from "../shared/tags.js";
 import type { MetricData } from "../shared/telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
+import { parseTraceContext, type SpanContext } from "../shared/telemetry/traces.js";
 import {
   describeDo,
   describeTimer,
@@ -2152,6 +2153,7 @@ export class SwitchboardServer {
           readAt: Date.now(),
         });
       },
+      traceContext: () => this.#options.telemetry?.tracer.currentContext(),
       now: Date.now,
       log: (line) => this.#log(line),
     });
@@ -6952,10 +6954,14 @@ export class SwitchboardServer {
     // A bounded label: the request's type only once it parses, else "invalid".
     let type = "invalid";
     let usage: Record<string, string | number> = {};
+    // The caller's span (a runner's client span of the request), when it passed one: the
+    // request's span is its child (docs/observability.md#traces); else it starts a trace.
+    let parent: SpanContext | null = null;
     try {
       const parsed = parseRequest(value);
       type = parsed.type;
       usage = meterSpanAttributes(parsed.meter);
+      parent = parseTraceContext(parsed.traceparent, parsed.tracestate) ?? null;
     } catch {
       // Counted as invalid; #handleRequest answers it.
     }
@@ -6963,7 +6969,7 @@ export class SwitchboardServer {
     const started = performance.now();
     await telemetry.tracer.withSpan(
       `ipc ${type}`,
-      { kind: "server", parent: null, attributes: { "ipc.request.type": type, ...usage } },
+      { kind: "server", parent, attributes: { "ipc.request.type": type, ...usage } },
       (span) =>
         this.#requestContext.run(context, async () => {
           await this.#handleRequest(connection, value);
@@ -12154,6 +12160,9 @@ export class SwitchboardServer {
           spec,
           deadline: Date.now() + waitMs,
           spawnId: workId,
+          // The span that asked for it (an IPC request's, an update's): the runner's span of
+          // the spawn is its child (docs/observability.md#traces).
+          ...this.#options.telemetry?.tracer.currentContext(),
         },
       });
     });
@@ -15066,6 +15075,12 @@ export class SwitchboardServer {
 
   #write(connection: ConnectionId, message: ServerMessage): void {
     if (message.type === "event") {
+      // The span it was written in (an update's, a request's): the receiver's span of its work
+      // is that span's child (docs/observability.md#traces).
+      const trace = this.#options.telemetry?.tracer.currentContext();
+      if (trace !== undefined && message.traceparent === undefined) {
+        message = { ...message, ...trace };
+      }
       if (message.event.type === "session-message") {
         message = { ...message, event: this.#treated(connection, message.event) };
       }

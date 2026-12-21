@@ -9,7 +9,14 @@
  * single operations.
  */
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { type ModelCallTokens, modelCallTokens } from "../shared/model-call-tokens.js";
 import type { Meter } from "../shared/protocol.js";
+import {
+  genAiProvider,
+  MODEL_CALL_OPERATION,
+  modelCallSpanName,
+  modelCallTokenAttributes,
+} from "../shared/telemetry/genai.js";
 import {
   type Counter,
   encodeMetricsLine,
@@ -24,7 +31,6 @@ import {
   type UsageTrigger,
   type UsageTriggerKind,
 } from "../shared/usage-trigger.js";
-import { type ModelCallTokens, modelCallTokens } from "./model-call-tokens.js";
 import type { ModelCallOutcome } from "./model-dispatch.js";
 
 /** How a Bot API call ended, for metrics. */
@@ -146,21 +152,6 @@ export function triggerSpanAttributes(
   };
 }
 
-/**
- * The GenAI conventions' operation for a model call (docs/design/model-tools.md#metering): they
- * name none for image generation, so `generate_content` ("multimodal content generation"), with
- * `gen_ai.output.type` `image` on its span.
- */
-export const MODEL_CALL_OPERATION = "generate_content";
-
-/**
- * A bot's model provider as the GenAI conventions name providers: Codex's calls go to OpenAI;
- * one they don't list as it is.
- */
-export function genAiProvider(provider: string): string {
-  return provider === "codex" ? "openai" : provider;
-}
-
 /** What a model call's span knows before it is made. */
 export interface ModelCallSpanRequest {
   capability: string;
@@ -178,23 +169,6 @@ export interface MeteredModelCall {
   caller: { kind: "session" | "app"; name: string };
   trigger: UsageTrigger;
   tokens: ModelCallTokens;
-}
-
-/**
- * A model call's tokens as span attributes: the totals and the parts by modality the provider
- * reported (`gen_ai.usage.{text,image}.*`), each only when it is not zero.
- */
-export function modelCallTokenAttributes(tokens: ModelCallTokens): Record<string, number> {
-  const all: [string, number][] = [
-    ["gen_ai.usage.input_tokens", tokens.input],
-    ["gen_ai.usage.output_tokens", tokens.output],
-    ["gen_ai.usage.cache_read.input_tokens", tokens.cacheRead],
-    ["gen_ai.usage.text.input_tokens", tokens.inputText],
-    ["gen_ai.usage.image.input_tokens", tokens.inputImage],
-    ["gen_ai.usage.text.output_tokens", tokens.outputText],
-    ["gen_ai.usage.image.output_tokens", tokens.outputImage],
-  ];
-  return Object.fromEntries(all.filter(([, count]) => count > 0));
 }
 
 export class SwitchboardTelemetry {
@@ -752,22 +726,17 @@ export class SwitchboardTelemetry {
     request: ModelCallSpanRequest,
     call: () => Promise<ModelCallOutcome>,
   ): Promise<ModelCallOutcome> {
-    const span = this.tracer.start(
-      request.model === undefined
-        ? MODEL_CALL_OPERATION
-        : `${MODEL_CALL_OPERATION} ${request.model}`,
-      {
-        kind: "client",
-        attributes: {
-          "gen_ai.operation.name": MODEL_CALL_OPERATION,
-          "gen_ai.provider.name": genAiProvider(request.provider),
-          "gen_ai.output.type": request.capability === "images.generate" ? "image" : undefined,
-          "gen_ai.request.model": request.model,
-          "teleclaude.capability": request.capability,
-          "teleclaude.provider": request.provider,
-        },
+    const span = this.tracer.start(modelCallSpanName(request.model), {
+      kind: "client",
+      attributes: {
+        "gen_ai.operation.name": MODEL_CALL_OPERATION,
+        "gen_ai.provider.name": genAiProvider(request.provider),
+        "gen_ai.output.type": request.capability === "images.generate" ? "image" : undefined,
+        "gen_ai.request.model": request.model,
+        "teleclaude.capability": request.capability,
+        "teleclaude.provider": request.provider,
       },
-    );
+    });
     try {
       const outcome = await this.tracer.run(span, call);
       endModelCallSpan(span, outcome);

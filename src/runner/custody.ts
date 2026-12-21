@@ -28,6 +28,7 @@ import { ensureRuntimeDir } from "../shared/paths.js";
 import { canUseScope } from "../shared/scope.js";
 import type { CustodyQuery } from "../shared/spawn-query.js";
 import { switchboardEnv } from "../shared/switchboard-env.js";
+import type { TraceContext } from "../shared/telemetry/traces.js";
 import type { CustodyAdapter } from "./harness/events.js";
 
 /** The custodian's systemd scope: a runner's service restarting doesn't take it along. */
@@ -216,13 +217,15 @@ export async function sendReading(
 /**
  * Asks the custodian to read a plan's limits now (`read-limits`, after a model call on it): the
  * reading it made and kept, or none when it can't read that plan's. Rejects with the custodian's
- * error (an older custodian doesn't know the request).
+ * error (an older custodian doesn't know the request). `trace`: the runner's span of the read, for
+ * the custodian's span of it (docs/observability.md#traces).
  */
 export async function readPlanLimits(
   plan: string,
   ask: CustodianAsk,
+  trace?: TraceContext,
 ): Promise<PlanLimits | undefined> {
-  const reply = await ask({ id: nextId++, type: "read-limits", plan });
+  const reply = await ask({ id: nextId++, type: "read-limits", plan, ...trace });
   if (!reply.ok) {
     throw new Error(reply.error);
   }
@@ -246,9 +249,9 @@ export class PlanLimitsReader {
     this.#log = log;
   }
 
-  async read(plan: string): Promise<PlanLimits | undefined> {
+  async read(plan: string, trace?: TraceContext): Promise<PlanLimits | undefined> {
     try {
-      const limits = await readPlanLimits(plan, this.#ask);
+      const limits = await readPlanLimits(plan, this.#ask, trace);
       this.#failing = false;
       return limits;
     } catch (error) {

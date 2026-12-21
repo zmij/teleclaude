@@ -21,6 +21,7 @@ import { botPaths, ensureRuntimeDir } from "../shared/paths.js";
 import { ownScope } from "../shared/scope.js";
 import {
   defaultTelemetryDir,
+  fileTracer,
   logFilePath,
   metricsFilePath,
   otlpFileSink,
@@ -29,7 +30,6 @@ import {
   tracesFilePath,
 } from "../shared/telemetry/files.js";
 import { Logger, type LogSink, parseLevel, textSink } from "../shared/telemetry/logger.js";
-import { encodeSpanLine, type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
 import { startSwitchboard } from "./app.js";
 import { acquireLock, socketIsServing } from "./lock.js";
 import { MessageStore, storePath } from "./store.js";
@@ -161,16 +161,16 @@ async function main(): Promise<number> {
   }
 
   // Metrics snapshots and (when enabled) spans, each to its own OTLP file.
-  const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.fileKey)) : undefined;
   const redactor = logger;
   const metrics = new SwitchboardTelemetry({
     includeUserIds: telemetry.includeUserIds,
-    tracer: new Tracer({
-      enabled: tracesFile !== undefined,
+    tracer: fileTracer({
+      telemetry: { ...telemetry, dir },
+      file: (folder) => tracesFilePath(folder, bot.fileKey),
+      resource,
+      scope,
       redact: (text) => redactor.redact(text),
-      ...(tracesFile !== undefined && {
-        sink: (span: SpanRecord) => tracesFile.append(encodeSpanLine(span, resource, scope)),
-      }),
+      warn: (line) => process.stderr.write(`${new Date().toISOString()} ${prefix} warn: ${line}\n`),
     }),
   });
   metrics.observe({

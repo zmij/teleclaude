@@ -137,6 +137,7 @@ import {
 } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "./telemetry/query.js";
+import { type TraceContext, traceContextFields } from "./telemetry/traces.js";
 import {
   parseTimerAction,
   type TimerAction,
@@ -1086,9 +1087,11 @@ export type SessionEvent =
 
 /**
  * A request: one of the kinds below, and optionally what the session spent on
- * it (`meter`), stamped by the plugin, never written by the model.
+ * it (`meter`), stamped by the plugin, never written by the model; and the W3C trace context of
+ * the caller's span of it (`traceparent`, `tracestate`: a runner's), whose child the
+ * switchboard's `ipc` span is (docs/observability.md#traces). Older switchboards ignore it.
  */
-export type Request = RequestKind & { meter?: Meter };
+export type Request = RequestKind & { meter?: Meter } & Partial<TraceContext>;
 
 /** What a runner says of its session (`runner-status`); offline is its connection closing. */
 export const WRAP_STATUSES = ["online", "waiting"] as const;
@@ -3566,7 +3569,14 @@ export type RoutedEvent = SessionEvent & {
   roleInstructions?: Record<string, string>;
 };
 
-export type ServerMessage = Response | { type: "event"; event: RoutedEvent };
+/**
+ * What the switchboard writes: a reply, or an event, with the W3C trace context of the span
+ * current when it was written (the update or request that made it), when the switchboard writes
+ * traces: a runner's span of its work is its child (docs/observability.md#traces).
+ */
+export type ServerMessage =
+  | Response
+  | ({ type: "event"; event: RoutedEvent } & Partial<TraceContext>);
 
 export const ACCESS_ACTIONS = ["list", "allow", "revoke"] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
@@ -3833,7 +3843,7 @@ export function parseRequest(value: unknown): Request {
     throw new ProtocolError("request must be an object");
   }
   const record = value as Record<string, unknown>;
-  const request = parseRequestKind(record);
+  const request = { ...parseRequestKind(record), ...traceContextFields(record) };
   if (record.meter === undefined) {
     if (request.type === "meter") {
       throw new ProtocolError("a meter request needs meter");

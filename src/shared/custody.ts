@@ -19,6 +19,7 @@ import { parse } from "yaml";
 import { CAPABILITIES, type Capability, isCapability } from "./grants.js";
 import { encode } from "./ndjson.js";
 import type { LimitWindow } from "./protocol.js";
+import { type TraceContext, traceContextFields } from "./telemetry/traces.js";
 
 /** A plan's name: a folder's name under `custody/`, so no dots, slashes or spaces. */
 export const PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -245,8 +246,14 @@ function mapping(
 
 // The protocol: one JSON object per line each way, a reply per request, matched by `id`.
 
-/** What a client asks the custodian. */
-export type CustodianRequest =
+/**
+ * What a client asks the custodian, with the W3C trace context of the caller's span of the request
+ * (docs/observability.md#traces), whose child the custodian's span of it is. Older custodians
+ * ignore it.
+ */
+export type CustodianRequest = CustodianRequestKind & Partial<TraceContext>;
+
+type CustodianRequestKind =
   /** A plan's credentials, for a harness's launch. */
   | { id: number; type: "credentials"; plan: string }
   /** The plans and whether each is ready, without a secret. */
@@ -386,6 +393,11 @@ export function parseCustodianRequest(value: unknown): CustodianRequest | undefi
     return undefined;
   }
   const raw = value as Record<string, unknown>;
+  const request = parseRequestKind(raw);
+  return request === undefined ? undefined : { ...request, ...traceContextFields(raw) };
+}
+
+function parseRequestKind(raw: Record<string, unknown>): CustodianRequestKind | undefined {
   const id = raw.id;
   if (typeof id !== "number" || !Number.isSafeInteger(id)) {
     return undefined;

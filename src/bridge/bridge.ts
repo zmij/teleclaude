@@ -24,15 +24,21 @@ export type BridgeOutput =
   | { type: "switchboard-lost" }
   | { type: "error"; message: string };
 
+/** What the bridge uses of its connection (a runner's is traced: src/runner/traces.ts). */
+export type BridgeConnection = Pick<
+  SwitchboardConnection,
+  "request" | "onEvent" | "onClose" | "close"
+>;
+
 export interface BridgeOptions {
   bot: string;
   sessionId: string;
   label: string;
   /** Connects to the switchboard, starting it if needed. */
-  connect: () => Promise<SwitchboardConnection>;
+  connect: () => Promise<BridgeConnection>;
   emit: (output: BridgeOutput) => void;
   /** Called with each connection once it registered (the periodic facts report over it). */
-  onRegistered?: (connection: SwitchboardConnection) => void;
+  onRegistered?: (connection: BridgeConnection) => void;
   /** Waits between reconnection attempts, growing up to the last value. */
   retryDelaysMs?: readonly number[];
   signal?: AbortSignal;
@@ -54,7 +60,7 @@ export async function runBridge(options: BridgeOptions): Promise<void> {
   let failures = 0;
 
   while (!signal?.aborted) {
-    let connection: SwitchboardConnection | undefined;
+    let connection: BridgeConnection | undefined;
     try {
       connection = await options.connect();
       const closed = new Promise<void>((resolve) => connection?.onClose(resolve));

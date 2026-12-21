@@ -36,6 +36,7 @@ import {
 } from "../shared/custody.js";
 import type { Capability } from "../shared/grants.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
+import { parseTraceContext, type Span, type Tracer } from "../shared/telemetry/traces.js";
 import { LimitReads } from "./limit-reads.js";
 import { type LoginHost, Logins } from "./login.js";
 
@@ -79,6 +80,11 @@ export interface CustodianDeps {
   limitReaders?: readonly Pick<CustodyAdapter, "provider" | "readLimits">[];
   /** Now, ms since the epoch: when a reading was made. */
   now?: () => number;
+  /**
+   * The custodian's tracer (docs/observability.md#traces): a `read-limits` in a server span, the
+   * child of the runner's span of it when the request carries its trace context. None: no spans.
+   */
+  tracer?: Tracer;
 }
 
 /** A token is one word: no spaces or line breaks inside. */
@@ -120,6 +126,7 @@ export class Custodian {
               return new Set((await this.#custody()).plans.keys());
             },
             addPlan: (plan, provider, kind) => this.#addPlan(plan, provider, kind),
+            ...(deps.tracer !== undefined && { tracer: deps.tracer }),
             log: deps.log,
           });
   }
@@ -134,8 +141,42 @@ export class Custodian {
     await this.#logins?.cancelAll("the custodian stopped");
   }
 
-  /** Answers one request. Never throws: a failure is an `ok: false` reply. */
+  /**
+   * Answers one request. Never throws: a failure is an `ok: false` reply. Each in a server span
+   * named by its type (docs/observability.md#traces), the child of the caller's span when the
+   * request carries its trace context: the plan it names, how it ended (a refusal as an error of
+   * kind `refused`, never its words).
+   */
   async handle(request: CustodianRequest): Promise<CustodianReply> {
+    const tracer = this.#deps.tracer;
+    if (tracer === undefined || !tracer.enabled) {
+      return this.#handle(request, undefined);
+    }
+    return tracer.withSpan(
+      request.type,
+      {
+        kind: "server",
+        parent: parseTraceContext(request.traceparent, request.tracestate) ?? null,
+        attributes: {
+          "teleclaude.custodian.request": request.type,
+          "teleclaude.plan": "plan" in request ? request.plan : undefined,
+          "teleclaude.provider": request.type === "login-start" ? request.provider : undefined,
+        },
+      },
+      async (span) => {
+        const reply = await this.#handle(request, span);
+        if (!reply.ok) {
+          span.setAttributes({ "teleclaude.outcome": "refused", "error.type": "refused" });
+          span.fail("refused");
+        } else if (request.type !== "read-limits") {
+          span.setAttribute("teleclaude.outcome", "ok");
+        }
+        return reply;
+      },
+    );
+  }
+
+  async #handle(request: CustodianRequest, span: Span | undefined): Promise<CustodianReply> {
     try {
       switch (request.type) {
         case "credentials":
@@ -160,6 +201,10 @@ export class Custodian {
           const limits = await this.#limitReads.read(request.plan, () =>
             this.#readLimits(request.plan),
           );
+          span?.setAttribute("teleclaude.outcome", limits === undefined ? "none" : "read");
+          if (limits !== undefined) {
+            span?.setAttribute("teleclaude.limited", limits.limited);
+          }
           return {
             id: request.id,
             ok: true,
@@ -260,6 +305,7 @@ export class Custodian {
     const reading = await reader.readLimits(
       { name, kind: plan.kind, folder: planDir(this.#deps.paths, name) },
       this.#deps.log,
+      ...(this.#deps.tracer?.enabled === true ? [this.#deps.tracer] : []),
     );
     if (reading === undefined) {
       return undefined;

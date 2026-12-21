@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { REMOTE_RETRY_DELAYS_MS } from "../bridge/bridge.js";
 import { runCustodian } from "../custodian/run.js";
 import { mcpCall, mcpCommand, mcpList } from "../mcp/main.js";
-import { ctlRunner, type McpSession } from "../mcp/session.js";
+import { ctlRunner, type McpSession, sessionOf } from "../mcp/session.js";
 import {
   installLauncher,
   LAUNCHER_MARKER,
@@ -79,8 +79,18 @@ import {
   proveUser,
   resolveTarget,
 } from "../shared/switchboard.js";
+import { configuredTracing } from "../shared/telemetry/configured.js";
+import { processTracesFilePath } from "../shared/telemetry/files.js";
+import { tracedFetch } from "../shared/telemetry/http.js";
+import {
+  commandSpan,
+  processTracer,
+  traceContextFromEnv,
+  traceProcessRequests,
+} from "../shared/telemetry/process.js";
+import { Tracer } from "../shared/telemetry/traces.js";
 import { readBuild } from "../shared/version.js";
-import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
+import { findOnPath, type Parsed, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { BriefKeeper, briefCommand, briefStateOf, briefText } from "./briefs.js";
 import { BusyFolders } from "./busy.js";
 import { CodexSignIn } from "./codex-signin.js";
@@ -153,9 +163,9 @@ import {
 import { relay } from "./relay.js";
 import {
   currentTarget,
-  diskInstallDeps,
   diskReleaseFiles,
   fetchLatest,
+  installDepsWith,
   installHome,
   installRelease,
   offeredOnce,
@@ -177,7 +187,7 @@ import { SandboxRunner, shellWord } from "./sandbox.js";
 import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
 import { menuFor } from "./session-commands.js";
 import { settings } from "./settings.js";
-import { type SetupDeps, setup } from "./setup.js";
+import { type SetupDeps, setup, tracedSetupTelegram } from "./setup.js";
 import { botApi, claudeTrusts, createPrivate, terminalIO } from "./setup-system.js";
 import { join, type ShareDeps, share } from "./share.js";
 import { controlSpawn, listSpawns, type SpawnControlDeps } from "./spawn-control.js";
@@ -200,6 +210,13 @@ import {
   type SupervisorDeps,
   supervise,
 } from "./supervisor.js";
+import {
+  runnerTracer,
+  sandboxTracer,
+  tracedCustodianAsk,
+  tracedLink,
+  tracedSpawn,
+} from "./traces.js";
 import {
   entryOf,
   followsUpdates,
@@ -521,23 +538,60 @@ async function runRunner(run: RunArgs): Promise<number> {
     );
     return 2;
   }
+  // The runner's spans: disabled until its bots' telemetry is known (below).
+  let tracer: Tracer = new Tracer({ enabled: false });
+  const traces = (): Tracer => tracer;
+  // Its HTTP requests (update checks, the Codex proxy's), each in a client span while tracing.
+  const runnerFetch: typeof fetch = (input, init) =>
+    tracedFetch(tracer, (each, options) => fetch(each, options))(input, init);
   // One way to the custodian for all the runner's sessions: its version checked first. It also
   // answers the /plans dialogue for this user, custody or not (it starts nothing until asked).
+  // Each request in a client span whose server span is the custodian's.
   const custodianClient = new CustodianClient({
-    ask: (request, start, wait) =>
+    ask: tracedCustodianAsk(traces, (request, start, wait) =>
       askCustodian(request, {
         script: fileURLToPath(import.meta.url),
         start,
         ...(wait === true && { wait }),
       }),
+    ),
     running: custodianRunning,
     version: readBuild().version,
     sleep: (ms) => delay(ms),
     log,
   });
+  const target = await resolveTarget(cwd, bot);
+  const name = run.name ?? (path.basename(cwd) || "session");
+  // The other bots' terminals (#287): each one's owner chat, with that bot's `runner:` drafts.
+  const terminals: OtherBot[] = [];
+  for (const other of others) {
+    try {
+      const otherTarget = await resolveTarget(undefined, other.bot);
+      terminals.push({
+        bot: other.bot,
+        target: otherTarget,
+        drafts: run.drafts ?? otherTarget.bot.runner?.drafts ?? true,
+      });
+    } catch (error) {
+      log(`no terminal in the owner's chat of ${other.bot}: ${(error as Error).message}`);
+    }
+  }
+
+  // Its spans, to its own file, when one of its bots writes traces (docs/observability.md#traces).
+  tracer = runnerTracer({
+    telemetry: [target.bot.telemetry, ...terminals.map((other) => other.target.bot.telemetry)],
+    name,
+    bot: target.bot.name,
+    host: hostname(),
+    user: userInfo().username,
+    version: readBuild().version,
+    pid: process.pid,
+    warn: log,
+  });
+
   // The bot's own plan list (custody.plans in its config) takes the place of the runner
   // config's: asked of the bot's switchboard now, and again at each spawn.
-  const asked = await askBotPlans(cwd, bot);
+  const asked = await askBotPlans(cwd, bot, traces);
   if (!asked.ok) {
     log(`the bot's plan list: ${asked.error}; going on with the runner config's custody`);
   }
@@ -650,7 +704,7 @@ async function runRunner(run: RunArgs): Promise<number> {
   // The models spawns may name (docs/design/runner-extensions.md): discovered per provider,
   // filtered by spawn.models; never stored.
   const anthropicModels = new ClaudeModelSource();
-  const modelsProxy = proxyDeps();
+  const modelsProxy = proxyDeps(runnerFetch);
   const catalog = new ModelCatalog({
     sources: [
       anthropicModels,
@@ -659,7 +713,10 @@ async function runRunner(run: RunArgs): Promise<number> {
           health: () => proxyHealth(modelsProxy, proxyPaths(modelsProxy.home)),
           settings: readSettings,
           get: async (url, headers) => {
-            const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
+            const response = await runnerFetch(url, {
+              headers,
+              signal: AbortSignal.timeout(10_000),
+            });
             return {
               status: response.status,
               body: response.ok ? await response.json() : undefined,
@@ -702,8 +759,8 @@ async function runRunner(run: RunArgs): Promise<number> {
     planEnv: modelPlanEnv,
     // After a call, the custodian reads its plan's limits (and keeps them for the user's other
     // runners); this runner's sessions learn them too.
-    readLimits: async (plan) => {
-      const limits = await planLimits.read(plan);
+    readLimits: async (plan, trace) => {
+      const limits = await planLimits.read(plan, trace);
       if (limits !== undefined) {
         planReadings.learn(plan, {
           limited: limits.limited,
@@ -713,6 +770,8 @@ async function runRunner(run: RunArgs): Promise<number> {
       }
       return limits;
     },
+    // Its spans (docs/observability.md#traces): the tracer is made once the runner's bots are known.
+    tracer: () => tracer,
     log,
   });
   const makeModelTools = (): ModelCapabilities =>
@@ -722,6 +781,7 @@ async function runRunner(run: RunArgs): Promise<number> {
         adapters: HARNESS_ADAPTERS,
         plans: modelPlans,
         planEnv: modelPlanEnv,
+        tracer: traces,
         log,
       },
       () => {
@@ -756,7 +816,7 @@ async function runRunner(run: RunArgs): Promise<number> {
    * model tools. A session already running keeps what it started with.
    */
   const askAgainForPlans = async (): Promise<void> => {
-    const now = await askBotPlans(cwd, bot);
+    const now = await askBotPlans(cwd, bot, traces);
     if (!now.ok || (custodian === undefined && now.plans === undefined)) {
       return;
     }
@@ -816,27 +876,10 @@ async function runRunner(run: RunArgs): Promise<number> {
 
   const shell = resolveShell(run);
   const claude = resolveClaude(effective.claude);
-  const target = await resolveTarget(cwd, bot);
-  const name = run.name ?? (path.basename(cwd) || "session");
   const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
     delay(ms, undefined, { signal }).catch(() => undefined);
   const updates = run.updates ?? target.bot.runner?.updates ?? true;
   const debug = run.debug ? log : () => {};
-  // The other bots' terminals (#287): each one's owner chat, with that bot's `runner:` drafts.
-  const terminals: OtherBot[] = [];
-  for (const other of others) {
-    try {
-      const otherTarget = await resolveTarget(undefined, other.bot);
-      terminals.push({
-        bot: other.bot,
-        target: otherTarget,
-        drafts: run.drafts ?? otherTarget.bot.runner?.drafts ?? true,
-      });
-    } catch (error) {
-      log(`no terminal in the owner's chat of ${other.bot}: ${(error as Error).message}`);
-    }
-  }
-
   // The runner's sessions, by name: its own, and the ones it spawned (docs/design/spawning.md).
   const sessions = new Map<string, RunningSession>();
   // The runner's own link to each of its bots, sessions or none (runner-link.ts): made below.
@@ -1018,8 +1061,8 @@ async function runRunner(run: RunArgs): Promise<number> {
   };
   // One spawn at a time: each one's name is checked against the ones before it.
   let spawning: Promise<unknown> = Promise.resolve();
-  /** Takes a spawn that came on a session's link (`from`), or on the runner's own (none). */
-  const takeSpawn =
+  /** Makes a spawn that came on a session's link (`from`), or on the runner's own (none). */
+  const takeSpawnUntraced =
     (from: string | undefined): SpawnHandler =>
     (event) => {
       const next = spawning.then(async () => {
@@ -1093,6 +1136,9 @@ async function runRunner(run: RunArgs): Promise<number> {
       spawning = next.catch(() => undefined);
       return next;
     };
+  /** Takes a spawn, in a span of its own (docs/observability.md#traces). */
+  const takeSpawn = (from: string | undefined): SpawnHandler =>
+    tracedSpawn(() => tracer, takeSpawnUntraced(from));
 
   // The model the config or the command line gives claude: the own session's, until switched.
   const defaultModel = modelOf([...effective.configArgs, ...run.extraArgs]);
@@ -1200,6 +1246,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     }),
     stall: stallSettings(run, target.bot.runner?.stall),
     sleep,
+    tracer: traces,
     signal: controller.signal,
     onSpawn: takeSpawn,
     endedSpawns,
@@ -1294,10 +1341,10 @@ async function runRunner(run: RunArgs): Promise<number> {
   runnerLinks = new RunnerLinks(
     {
       bots: [
-        { connect: () => connectOrStartSwitchboard(target) },
+        { connect: async () => tracedLink(traces, await connectOrStartSwitchboard(target)) },
         ...terminals.map((other) => ({
           bot: other.bot,
-          connect: () => connectOrStartSwitchboard(other.target),
+          connect: async () => tracedLink(traces, await connectOrStartSwitchboard(other.target)),
         })),
       ],
       sleep,
@@ -1391,8 +1438,8 @@ async function runRunner(run: RunArgs): Promise<number> {
       ? new ReleaseWatch({
           mode: releaseMode,
           version: readBuild().version,
-          latest: fetchLatest,
-          install: (release) => installRelease(release, installation, diskInstallDeps),
+          latest: () => fetchLatest(runnerFetch),
+          install: (release) => installRelease(release, installation, installDepsWith(runnerFetch)),
           offered: (release) => offeredOnce(installation, release),
           // The runner's own matters: in its own bot's chat only (#287).
           send: async (text, options) => own?.link.send(text, { ...options, own: true }),
@@ -1417,7 +1464,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     log(
       `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`,
     );
-    const deps = proxyDeps();
+    const deps = proxyDeps(runnerFetch);
     // The proxy's error logs hold whole conversations: none, for installs older than that too.
     const paths = proxyPaths(deps.home);
     void readProxySettings(deps, paths)
@@ -1434,7 +1481,13 @@ async function runRunner(run: RunArgs): Promise<number> {
       );
     codex = new CodexSignIn({
       health: () => proxyHealth(deps, proxyPaths(deps.home)),
-      signIn: (onCode) => signInCodex(deps, { onCode }, controller.signal),
+      // The device login's process in a client span of its own, while tracing.
+      signIn: (onCode) =>
+        tracer.withSpan(
+          "sign-in codex",
+          { kind: "client", parent: null, attributes: { "teleclaude.provider": "codex" } },
+          () => signInCodex(deps, { onCode }, controller.signal),
+        ),
       // The runner's own matters: in its own bot's chat only (#287).
       send: (text, options) => ownLink.send(text, { ...options, own: true }),
       log,
@@ -1638,16 +1691,36 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
         }
       : { TELECLAUDE_SOCKET: socket as string, TELECLAUDE_SANDBOX: profile };
   const shell = resolveShell(run);
+  // Its spans (docs/observability.md#traces), when the bot config here writes traces: the bot's
+  // section when it is named, else the top-level one (a container needs a config of its own).
+  const telemetry = await configuredTracing(bot, log);
+  const host = hostname();
+  const tracer = sandboxTracer({
+    telemetry,
+    profile,
+    ...(creator !== undefined && { creator }),
+    ...(bot !== undefined && { bot }),
+    host,
+    user: userInfo().username,
+    version: readBuild().version,
+    pid: process.pid,
+    warn: log,
+  });
   const runner = new SandboxRunner(
     {
+      // Its requests in client spans, the switchboard's events in consumer spans.
       connect: async () =>
-        ssh !== undefined
-          ? connectOverSsh(
-              { destination: ssh.destination, command: ssh.command ?? DEFAULT_RELAY_COMMAND },
-              bot as string,
-              { sandbox: profile },
-            )
-          : SwitchboardConnection.connect(socket as string),
+        tracedLink(
+          () => tracer,
+          ssh !== undefined
+            ? await connectOverSsh(
+                { destination: ssh.destination, command: ssh.command ?? DEFAULT_RELAY_COMMAND },
+                bot as string,
+                { sandbox: profile },
+              )
+            : await SwitchboardConnection.connect(socket as string),
+        ),
+      tracer,
       sleep: (ms, signal) => delay(ms, undefined, { signal }).catch(() => undefined),
       log,
       debug: run.debug ? log : () => {},
@@ -1719,6 +1792,7 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
       ...(shell !== undefined && { shell }),
       clientEnv,
       ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
+      traceCreators: telemetry?.includeUserIds === true,
       signal: controller.signal,
     },
   );
@@ -1766,6 +1840,8 @@ interface SessionCommon {
   draftBudget: DraftBudget;
   stall: RunnerStall | undefined;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
+  /** The runner's tracer (docs/observability.md#traces), once its bots are known. */
+  tracer(): Tracer;
   /** Aborting it stops every session. */
   signal: AbortSignal;
   /** The spawn handler of the session a spawn request came to (by its name). */
@@ -1897,7 +1973,7 @@ function attachByRunner(
   ): DeliveryBot => ({
     bot,
     roles,
-    connect: () => connectOrStartSwitchboard(target),
+    connect: async () => tracedLink(common.tracer, await connectOrStartSwitchboard(target)),
     ...(target.bot.remote !== undefined && { retryDelaysMs: REMOTE_RETRY_DELAYS_MS }),
   });
   return runnerAttachment({
@@ -1934,10 +2010,12 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   let conversation: Conversation | undefined;
   const link = new SwitchboardLink(
     {
-      connect: () => connectOrStartSwitchboard(common.target),
+      connect: async () =>
+        tracedLink(common.tracer, await connectOrStartSwitchboard(common.target)),
       others: common.terminals.map((other) => ({
         bot: other.bot,
-        connect: () => connectOrStartSwitchboard(other.target),
+        connect: async () =>
+          tracedLink(common.tracer, await connectOrStartSwitchboard(other.target)),
         drafts: other.drafts,
       })),
       sleep: common.sleep,
@@ -2007,6 +2085,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     }),
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log,
+    common.tracer,
   );
   const readBudget = limits?.budget;
   const readLimits = limits?.limits;
@@ -2180,6 +2259,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     sleep: common.sleep,
     log,
     debug,
+    tracer: common.tracer,
     hooks: {
       started: (write, info) => talk.attach(write, info),
       output: (event) => output.emit(event),
@@ -2305,8 +2385,116 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
 /** On the way out, how long what the last turn left may take to reach Telegram. */
 const SETTLE_MS = 15_000;
 
+/**
+ * How a command of this bundle is traced (docs/observability.md#traces): `run` and the custodian
+ * write their own spans, and help, version and `mcp list` do nothing worth one; the MCP server
+ * (`mcp`, `mcp call`) writes a span per request to `mcp-<session>`, the relay one for its
+ * connection to `relay-<bot>`, every other command one for its run to `cli` (which they share).
+ */
+async function commandTracing(
+  parsed: Parsed,
+): Promise<{ tracer: Tracer; span?: string; kind?: "server" } | undefined> {
+  const version = readBuild().version;
+  switch (parsed.kind) {
+    case "help":
+    case "version":
+    case "error":
+    case "run":
+      return undefined;
+    case "custodian":
+      if (parsed.action === "run") {
+        return undefined;
+      }
+      break;
+    case "mcp": {
+      if (parsed.mcp.action === "list") {
+        return undefined;
+      }
+      const session =
+        parsed.mcp.action === "call"
+          ? parsed.mcp.session
+          : (sessionOf(process.env, process.cwd())?.id ??
+            process.env.TELECLAUDE_NAME ??
+            `${process.pid}`);
+      return {
+        tracer: processTracer({
+          telemetry: await configuredTracing(undefined, log),
+          file: (dir) => processTracesFilePath(dir, "mcp", session),
+          service: "mcp",
+          version,
+          attributes: { "teleclaude.session": session },
+          // `mcp call` runs once per call, each writing the session's file.
+          shared: true,
+          warn: log,
+        }),
+      };
+    }
+    case "relay":
+      return {
+        tracer: processTracer({
+          telemetry: await configuredTracing(parsed.bot, log),
+          file: (dir) => processTracesFilePath(dir, "relay", parsed.bot),
+          service: "relay",
+          version,
+          attributes: { "teleclaude.bot": parsed.bot },
+          shared: true,
+          warn: log,
+        }),
+        span: "teleclaude relay",
+        kind: "server",
+      };
+  }
+  const bot =
+    parsed.kind === "jobs"
+      ? parsed.bot
+      : parsed.kind === "settings"
+        ? parsed.settings.bot
+        : undefined;
+  return {
+    tracer: processTracer({
+      telemetry: await configuredTracing(bot, log),
+      file: (dir) => processTracesFilePath(dir, "cli"),
+      service: "cli",
+      version,
+      shared: true,
+      warn: log,
+    }),
+    span: `teleclaude ${parsed.kind}`,
+  };
+}
+
 async function main(): Promise<number> {
   const parsed = parseArgs(process.argv.slice(2));
+  const tracing = await commandTracing(parsed);
+  if (tracing === undefined) {
+    return command(parsed, new Tracer({ enabled: false }));
+  }
+  const { tracer } = tracing;
+  // Its requests to switchboards and its HTTP requests, in client spans.
+  traceProcessRequests(() => tracer);
+  if (tracing.span === undefined) {
+    return command(parsed, tracer);
+  }
+  return commandSpan(
+    tracer,
+    tracing.span,
+    {
+      parent: traceContextFromEnv(process.env),
+      attributes: {
+        "teleclaude.command": parsed.kind,
+        ...(parsed.kind === "relay" && {
+          "teleclaude.bot": parsed.bot,
+          "teleclaude.sandbox.profile": parsed.sandbox,
+        }),
+      },
+      ...(tracing.kind !== undefined && { kind: tracing.kind }),
+    },
+    () => command(parsed, tracer),
+  );
+}
+
+/** Runs the command; `tracer`: the process's (disabled when it writes no spans). */
+async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
   switch (parsed.kind) {
     case "help":
       process.stdout.write(`${parsed.usage ?? USAGE}\n`);
@@ -2379,13 +2567,15 @@ async function main(): Promise<number> {
       }
       // grammY's fetch loads node's deprecated punycode: no warning for the person at the terminal.
       process.noDeprecation = true;
-      return setup(parsed.setup, await setupDeps());
+      return setup(parsed.setup, await setupDeps(tracer));
     case "proxy":
       return proxy(parsed.action, parsed.dryRun, proxyDeps());
     case "mcp": {
       // ctl is bundled next to the runner (dist/ctl.mjs).
       const ctlScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "ctl.mjs");
-      const ctl = (session: McpSession) => ctlRunner(ctlScript, session);
+      // Each ctl run is the child of the span current when it is asked (a call's).
+      const ctl = (session: McpSession) =>
+        ctlRunner(ctlScript, session, () => tracer.currentContext());
       const write = (line: string) => process.stdout.write(`${line}\n`);
       if (parsed.mcp.action === "list") {
         return mcpList(write);
@@ -2405,7 +2595,7 @@ async function main(): Promise<number> {
               ...(projectFile !== undefined && { projectFile }),
             },
           },
-          { ctl, readInput: () => streamText(process.stdin), write },
+          { ctl, readInput: () => streamText(process.stdin), write, tracer },
         );
       }
       return mcpCommand({
@@ -2413,6 +2603,7 @@ async function main(): Promise<number> {
         cwd: process.cwd(),
         version: readBuild().version,
         ctl,
+        tracer,
         input: process.stdin,
         write,
         err: (line) => process.stderr.write(`${line}\n`),
@@ -2420,9 +2611,13 @@ async function main(): Promise<number> {
     }
     case "custodian":
       return custodianCommand(parsed.action, {
-        // Asks only a custodian that runs: status and stop never start one.
+        // Asks only a custodian that runs: status and stop never start one. Each request in a
+        // client span whose server span is the custodian's.
         ask: (request) =>
-          askCustodian(request, { script: fileURLToPath(import.meta.url), start: false }),
+          tracedCustodianAsk(
+            () => tracer,
+            (each, start) => askCustodian(each, { script: fileURLToPath(import.meta.url), start }),
+          )(request, false),
         run: runCustodian,
         out: (line) => process.stdout.write(`${line}\n`),
         err: (line) => process.stderr.write(`${line}\n`),
@@ -2557,7 +2752,7 @@ function serviceDeps(): ServiceDeps {
 }
 
 /** The system as `teleclaude setup` sees it: the service's, plus config.yaml, claude and Telegram. */
-async function setupDeps(): Promise<SetupDeps> {
+async function setupDeps(tracer: Tracer): Promise<SetupDeps> {
   const base = serviceDeps();
   const home = base.home;
   const claude = await base.claudePath();
@@ -2617,7 +2812,7 @@ async function setupDeps(): Promise<SetupDeps> {
     installLauncher: () => installLauncher({ home, nodePath, pathList: process.env.PATH }),
     // No Codex question here: setup installs without it (service install --codex adds it).
     service: (args) => service(args, serviceDeps()),
-    telegram: botApi,
+    telegram: tracedSetupTelegram(() => tracer, botApi),
     sleep: (ms) => delay(ms),
     io: terminalIO,
   };
@@ -2650,7 +2845,8 @@ async function readIfMissing(file: string): Promise<string | undefined> {
 const LOGIN_TIMEOUT_MS = 20 * 60_000;
 
 /** The system as `teleclaude proxy` sees it: the service's, downloads, and CLIProxyAPI. */
-function proxyDeps(): ProxyDeps {
+/** The proxy's deps; `fetcher`: its HTTP requests' (the runner's traces them). */
+function proxyDeps(fetcher: typeof fetch = fetch): ProxyDeps {
   const base = serviceDeps();
   const home = base.home;
   // Homebrew's folders too: a service's or a GUI's PATH may not have them.
@@ -2678,7 +2874,7 @@ function proxyDeps(): ProxyDeps {
         child.on("exit", (code) => resolve({ code: code ?? 1, stdout: "", stderr: "" }));
       }),
     download: async (url, file) => {
-      const response = await fetch(url, { redirect: "follow" });
+      const response = await fetcher(url, { redirect: "follow" });
       if (!response.ok) {
         throw new Error(`${url}: HTTP ${response.status}`);
       }
@@ -2700,7 +2896,7 @@ function proxyDeps(): ProxyDeps {
     chmod: (file, mode) => chmod(file, mode),
     randomKey: () => `tc-${randomBytes(24).toString("hex")}`,
     terminal: process.stdin.isTTY === true && process.stdout.isTTY === true,
-    probe: probeProxy,
+    probe: (port, key) => probeProxy(port, key, fetcher),
     login: (binary, config, onLine, signal) =>
       new Promise((resolve, reject) => {
         const child = spawn(binary, ["-config", config, "-codex-device-login", "-no-browser"], {
@@ -2816,10 +3012,11 @@ async function callExtensionTool(
 async function askBotPlans(
   cwd: string,
   bot: string | undefined,
+  tracer: () => Tracer,
 ): Promise<{ ok: true; plans?: string[] } | { ok: false; error: string }> {
-  let connection: SwitchboardConnection | undefined;
+  let connection: { request: SwitchboardConnection["request"]; close(): void } | undefined;
   try {
-    connection = await connectOrStartSwitchboard(await resolveTarget(cwd, bot));
+    connection = tracedLink(tracer, await connectOrStartSwitchboard(await resolveTarget(cwd, bot)));
     const reply = await connection.request({ type: "bot-plans", sessionId: "runner" });
     if (reply.botPlans === undefined) {
       return { ok: false, error: "the switchboard gave no answer (an older version?)" };

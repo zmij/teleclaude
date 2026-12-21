@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
+import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
 import { mcpCall, mcpCommand, mcpList } from "./main.js";
 
 describe("mcpCommand", () => {
@@ -238,6 +239,38 @@ describe("mcpList and mcpCall", () => {
     expect(await mcpCall({ tool: "nope", session }, deps("{}"))).toBe(1);
     expect(await mcpCall({ tool: "topics", session }, deps("[1]"))).toBe(1);
     expect(await mcpCall({ tool: "topics", session }, deps("{bad"))).toBe(1);
+  });
+
+  it("makes its call in a span, the ctl runs inside it, never the arguments", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const contexts: (string | undefined)[] = [];
+    const deps = {
+      ctl: () => async () => {
+        contexts.push(tracer.currentContext()?.traceparent);
+        return { ok: false, error: "not-attached", message: "no" };
+      },
+      readInput: async () => '{"bot":"b","chat_id":-1,"secret":"sk-ant-x"}',
+      write: () => {},
+      tracer,
+    };
+    expect(await mcpCall({ tool: "topics", session: { id: "s", project: "/p" } }, deps)).toBe(0);
+    expect(spans.map((span) => [span.name, span.kind, span.error, span.attributes])).toEqual([
+      [
+        "tools/call topics",
+        "server",
+        "tool_error",
+        {
+          "mcp.method.name": "tools/call",
+          "network.transport": "pipe",
+          "gen_ai.tool.name": "topics",
+          "gen_ai.operation.name": "execute_tool",
+          "error.type": "tool_error",
+        },
+      ],
+    ]);
+    expect(contexts).toEqual([`00-${spans[0]?.traceId}-${spans[0]?.spanId}-01`]);
+    expect(JSON.stringify(spans)).not.toMatch(/sk-ant/);
   });
 
   it("answers the latest chat it is given, in place of the session's", async () => {

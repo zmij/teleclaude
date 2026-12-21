@@ -7,7 +7,9 @@
 import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "../../bridge/budget.js";
 import type { BudgetFact, BudgetSource } from "../../shared/budget.js";
 import { ensureRuntimeDir } from "../../shared/paths.js";
+import type { Tracer } from "../../shared/telemetry/traces.js";
 import { harnessProcesses } from "../processes.js";
+import { budgetTracing } from "../traces.js";
 import type { HarnessLimits, HarnessProcesses } from "./events.js";
 
 /**
@@ -19,6 +21,7 @@ export function budgetReader(
   env: Readonly<Record<string, string | undefined>>,
   everyMs: number,
   log: (line: string) => void,
+  tracer?: () => Tracer,
 ): (() => Promise<BudgetFact | undefined>) | undefined {
   const source = budgetSourceOf(env);
   if (source === undefined) {
@@ -28,7 +31,14 @@ export function budgetReader(
   return async () => {
     poller ??= ensureRuntimeDir().then(
       (dir) =>
-        new BudgetPoller({ source, dir, account: budgetAccountOf(source, env), everyMs, log }),
+        new BudgetPoller({
+          source,
+          dir,
+          account: budgetAccountOf(source, env),
+          everyMs,
+          log,
+          ...budgetTracing(tracer),
+        }),
       (error: unknown) => {
         poller = undefined;
         throw error;
@@ -52,6 +62,7 @@ export function limitsReader(
   env: () => Readonly<Record<string, string | undefined>>,
   everyMs: number,
   log: (line: string) => void,
+  tracer?: () => Tracer,
 ): (source: BudgetSource, maxAgeMs: number) => Promise<BudgetFact | undefined> {
   const pollers = new Map<string, BudgetPoller>();
   return async (source, maxAgeMs) => {
@@ -74,7 +85,14 @@ export function limitsReader(
     const key = `${source}\n${account}`;
     let poller = pollers.get(key);
     if (poller === undefined) {
-      poller = new BudgetPoller({ source, dir: await ensureRuntimeDir(), account, everyMs, log });
+      poller = new BudgetPoller({
+        source,
+        dir: await ensureRuntimeDir(),
+        account,
+        everyMs,
+        log,
+        ...budgetTracing(tracer),
+      });
       pollers.set(key, poller);
     }
     return poller.read({ maxAgeMs });
@@ -91,7 +109,11 @@ export function claudeLimits(
   env: () => Readonly<Record<string, string | undefined>>,
   everyMs: number,
   log: (line: string) => void,
+  tracer?: () => Tracer,
 ): HarnessLimits {
-  const budget = budgetReader(env(), everyMs, log);
-  return { ...(budget !== undefined && { budget }), limits: limitsReader(env, everyMs, log) };
+  const budget = budgetReader(env(), everyMs, log, tracer);
+  return {
+    ...(budget !== undefined && { budget }),
+    limits: limitsReader(env, everyMs, log, tracer),
+  };
 }

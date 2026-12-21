@@ -62,6 +62,7 @@ import type { StickersOutcome } from "./stickers.js";
 import type { TagsResult } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsResult } from "./telemetry/query.js";
+import { type TraceContext, traceContextFields } from "./telemetry/traces.js";
 import type { TimerOutcome } from "./timers.js";
 import type { TopicWatchesResult } from "./topic-watch.js";
 import type { WelcomeOutcome } from "./welcome.js";
@@ -174,13 +175,32 @@ export interface Reply {
 }
 
 /**
+ * What a process's requests to switchboards go through: given the request and how to send it,
+ * sends it (in a client span: src/shared/telemetry/process.ts).
+ */
+export type RequestWrapper = (
+  send: (body: RequestBody) => Promise<Reply>,
+  body: RequestBody,
+) => Promise<Reply>;
+
+let requestWrapper: RequestWrapper | undefined;
+
+/**
  * A connection to a switchboard's IPC socket, or to a stream that reaches one
  * (an SSH relay's stdio, #225 step 13).
  */
 export class SwitchboardConnection {
+  /**
+   * Every request of this process's connections goes through `wrapper` from now on (its
+   * tracing: docs/observability.md#traces); undefined: sent as they are.
+   */
+  static wrapRequests(wrapper: RequestWrapper | undefined): void {
+    requestWrapper = wrapper;
+  }
+
   readonly #socket: Duplex;
   readonly #pending = new Map<number, { resolve(reply: Reply): void; reject(e: Error): void }>();
-  readonly #eventListeners: ((event: SessionEvent) => void)[] = [];
+  readonly #eventListeners: ((event: SessionEvent, trace?: TraceContext) => void)[] = [];
   readonly #closeListeners: (() => void)[] = [];
   readonly #decoder = new NdjsonDecoder();
   readonly #onData = (chunk: string): void => {
@@ -242,6 +262,12 @@ export class SwitchboardConnection {
 
   /** Sends a request and resolves with the switchboard's reply, or rejects with a {@link SwitchboardError}. */
   request(body: RequestBody): Promise<Reply> {
+    return requestWrapper === undefined
+      ? this.#send(body)
+      : requestWrapper((each) => this.#send(each), body);
+  }
+
+  #send(body: RequestBody): Promise<Reply> {
     if (this.#closed) {
       return Promise.reject(new Error("connection to the switchboard is closed"));
     }
@@ -252,8 +278,11 @@ export class SwitchboardConnection {
     });
   }
 
-  /** Listens for events the switchboard pushes (to a registered bridge). */
-  onEvent(listener: (event: SessionEvent) => void): void {
+  /**
+   * Listens for events the switchboard pushes (to a registered bridge), each with the trace
+   * context it came with, if any (docs/observability.md#traces).
+   */
+  onEvent(listener: (event: SessionEvent, trace?: TraceContext) => void): void {
     this.#eventListeners.push(listener);
   }
 
@@ -273,8 +302,10 @@ export class SwitchboardConnection {
   #dispatch(value: unknown): void {
     const message = parseServerMessage(value);
     if (message.type === "event") {
+      const fields = traceContextFields(message);
+      const trace = fields.traceparent === undefined ? undefined : (fields as TraceContext);
       for (const listener of this.#eventListeners) {
-        listener(message.event);
+        listener(message.event, trace);
       }
       return;
     }

@@ -1185,6 +1185,11 @@ export interface Config {
   /** Absolute project directory → bot name. */
   projects: ReadonlyMap<string, string>;
   /**
+   * The top-level `telemetry:` section, when the file has one (each bot's has it merged in), for
+   * a process that serves no one bot: the custodian (docs/observability.md#traces).
+   */
+  telemetry?: TelemetryConfig;
+  /**
    * Unknown keys the files had, ignored (their paths, never values): a file
    * written for a newer teleclaude still loads.
    */
@@ -1938,6 +1943,7 @@ function parseConfigBody(
     bots,
     ...(typeof defaultBot === "string" && { defaultBot }),
     projects,
+    ...(root.telemetry !== undefined && { telemetry: defaultTelemetry }),
     ...(invalidBots.size > 0 && { invalidBots }),
   };
 }

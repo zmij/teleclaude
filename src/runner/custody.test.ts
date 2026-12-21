@@ -670,6 +670,18 @@ describe("plan readings", () => {
       }),
     ).toEqual(LIMITS);
     expect(asked).toMatchObject([{ type: "read-limits", plan: "images" }]);
+    expect(asked[0]).not.toHaveProperty("traceparent");
+    // The runner's span of the read, for the custodian's span of it.
+    const trace = { traceparent: `00-${"a".repeat(32)}-${"b".repeat(16)}-01` };
+    await readPlanLimits(
+      "images",
+      async (request) => {
+        asked.push(request);
+        return { id: request.id, ok: true, type: "limits", plan: "images" };
+      },
+      trace,
+    );
+    expect(asked[1]).toMatchObject({ type: "read-limits", ...trace });
     expect(
       await readPlanLimits("images", async (request) => ({
         id: request.id,

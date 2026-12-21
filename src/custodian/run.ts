@@ -4,11 +4,18 @@
  * runs per OS user, which a lock in the runtime folder makes sure of.
  */
 import { chmod, lstat, mkdir, readFile, rm } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, hostname, userInfo } from "node:os";
 import { HARNESS_ADAPTERS } from "../runner/harness/adapters.js";
 import { replaceFile } from "../shared/config-edit.js";
 import { custodianPaths, custodyPaths } from "../shared/custody.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
+import { configuredTracing } from "../shared/telemetry/configured.js";
+import {
+  custodianTracesFilePath,
+  fileTracer,
+  resourceAttributes,
+} from "../shared/telemetry/files.js";
+import type { Tracer } from "../shared/telemetry/traces.js";
 import { readBuild } from "../shared/version.js";
 import { acquireLock, socketIsServing } from "../switchboard/lock.js";
 import { Custodian, type CustodyFiles, custodianServer, serveCustodian } from "./custodian.js";
@@ -55,6 +62,31 @@ export const diskCustodyFiles: CustodyFiles = {
   },
 };
 
+/**
+ * The custodian's spans (docs/observability.md#traces), to `custodian.traces.jsonl` in the
+ * telemetry folder: on when the config's top-level `telemetry:` or one of its bots' writes traces
+ * (the first such section's folder and rotation). A config that can't be read: none.
+ */
+async function custodianTracer(version: string, log: (line: string) => void): Promise<Tracer> {
+  const telemetry = await configuredTracing(undefined, log);
+  const host = hostname();
+  const user = userInfo().username;
+  return fileTracer({
+    telemetry,
+    file: custodianTracesFilePath,
+    resource: resourceAttributes({
+      "service.name": "teleclaude-custodian",
+      "service.version": version,
+      "service.instance.id": `${host}:${process.pid}`,
+      "host.name": host,
+      "process.owner": user,
+      "process.pid": process.pid,
+    }),
+    scope: { name: "teleclaude.custodian", version },
+    warn: log,
+  });
+}
+
 /** Runs the custodian until it is stopped; the exit code. */
 export async function runCustodian(): Promise<number> {
   const log = (line: string): void => {
@@ -78,6 +110,7 @@ export async function runCustodian(): Promise<number> {
     const custody = custodyPaths(homedir());
     const version = readBuild().version;
     const custodian = new Custodian({
+      tracer: await custodianTracer(version, log),
       paths: custody,
       files: diskCustodyFiles,
       uid,

@@ -27,6 +27,7 @@ import {
   SETUP_TOKEN,
   setupTokenFile,
 } from "../shared/custody.js";
+import type { Tracer } from "../shared/telemetry/traces.js";
 
 /** A login's process, as the custodian drives it. */
 export interface LoginChild {
@@ -70,6 +71,12 @@ export interface LoginDeps {
   planNames(): Promise<Set<string>>;
   /** Adds the plan's entry to `custody.yaml`, keeping the file's comments. */
   addPlan(plan: string, provider: PlanProvider, kind: string): Promise<void>;
+  /**
+   * The custodian's tracer (docs/observability.md#traces): each login's process in a client span
+   * (`login <provider>`), from its start to the login's end, the child of the `login-start`
+   * request's span.
+   */
+  tracer?: Tracer;
   log(line: string): void;
 }
 
@@ -227,6 +234,7 @@ export class Logins {
     };
     this.#logins.set(id, login);
     deps.log(`login ${id}: ${provider} plan ${plan} started`);
+    this.#trace(login, child);
     child.onOutput((text) => this.#output(login, text));
     void child.exited.then((code) => this.#exited(login, code));
     const got = await prompt;
@@ -234,6 +242,35 @@ export class Logins {
       throw new Error(got.error);
     }
     return got;
+  }
+
+  /**
+   * A login's process in a client span, ended with the login: how it ended (`done`, `failed`, or
+   * `cancelled`) and the process's exit code; never the provider's output or the plan's secret.
+   */
+  #trace(login: Login, child: LoginChild): void {
+    const tracer = this.#deps.tracer;
+    if (tracer === undefined || !tracer.enabled) {
+      return;
+    }
+    const span = tracer.start(`login ${login.provider}`, {
+      kind: "client",
+      attributes: { "teleclaude.provider": login.provider, "teleclaude.plan": login.plan },
+    });
+    void child.exited.then((code) => {
+      if (typeof code === "number") {
+        span.setAttribute("process.exit.code", code);
+      }
+    });
+    void login.outcome.then((outcome) => {
+      const how = outcome.ok ? "done" : login.cancelled ? "cancelled" : "failed";
+      span.setAttribute("teleclaude.outcome", how);
+      if (how === "failed") {
+        span.setAttribute("error.type", "failed");
+        span.fail("failed");
+      }
+      span.end();
+    });
   }
 
   /**

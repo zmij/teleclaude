@@ -2,7 +2,32 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { ctlArgv, ctlReplyOf, readProjectFile, sessionOf } from "./session.js";
+import { ctlArgv, ctlReplyOf, ctlRunner, readProjectFile, sessionOf } from "./session.js";
+
+describe("ctlRunner", () => {
+  it("passes the span current at each run to ctl through TRACEPARENT", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "tc-ctl-runner-"));
+    try {
+      const script = path.join(dir, "ctl.mjs");
+      await writeFile(
+        script,
+        "process.stdout.write(JSON.stringify({ ok: true, traceparent: process.env.TRACEPARENT ?? null, tracestate: process.env.TRACESTATE ?? null }));\n",
+      );
+      const session = { id: "s1", project: dir };
+      const parent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+      const traced = ctlRunner(script, session, () => ({ traceparent: parent, tracestate: "a=b" }));
+      expect(await traced(["status"])).toEqual({
+        ok: true,
+        traceparent: parent,
+        tracestate: "a=b",
+      });
+      const plain = ctlRunner(script, session, () => undefined);
+      expect((await plain(["status"])).traceparent).toBe(process.env.TRACEPARENT ?? null);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("sessionOf", () => {
   it("takes Claude Code's session id, else the runner's, with the name", () => {

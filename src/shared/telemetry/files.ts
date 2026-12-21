@@ -14,8 +14,10 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { TelemetryConfig } from "../config.js";
 import type { LogSink } from "./logger.js";
 import { type Attributes, encodeLogLine, type Scope } from "./otlp.js";
+import { encodeSpanLine, Tracer } from "./traces.js";
 
 /** The default telemetry folder: `$XDG_STATE_HOME/teleclaude/otel` (macOS `~/Library/Logs/teleclaude/otel`). */
 export function defaultTelemetryDir(
@@ -45,6 +47,95 @@ export function tracesFilePath(dir: string, bot: string): string {
   return path.join(dir, `${bot}.traces.jsonl`);
 }
 
+/**
+ * A runner's traces file: `runner-<name>.traces.jsonl`, its name made safe for a file name (a
+ * runner is named after its folder, or `--name`).
+ */
+export function runnerTracesFilePath(dir: string, name: string): string {
+  return processTracesFilePath(dir, "runner", name);
+}
+
+/** A part of a file name made safe: other characters as `_`, no leading dot, at most 64. */
+function safePart(part: string): string {
+  return (
+    part
+      .replace(/[^A-Za-z0-9_.-]/g, "_")
+      .replace(/^\.+/, "_")
+      .slice(0, 64) || "_"
+  );
+}
+
+/**
+ * The traces file of a process that isn't a bot's switchboard: `<kind>[-<part>…].traces.jsonl`,
+ * each part made safe for a file name (`runner-<name>`, `bridge-<bot>-<session>`, `ctl-<bot>`).
+ */
+export function processTracesFilePath(dir: string, kind: string, ...parts: string[]): string {
+  return path.join(dir, `${[kind, ...parts.map(safePart)].join("-")}.traces.jsonl`);
+}
+
+/** The custodian's traces file (one custodian per OS user). */
+export function custodianTracesFilePath(dir: string): string {
+  return path.join(dir, "custodian.traces.jsonl");
+}
+
+/**
+ * The telemetry section whose traces a process that serves several bots writes by (a runner,
+ * the custodian): the first of theirs that writes traces; none: it writes none.
+ */
+export function tracingSection(
+  sections: readonly (TelemetryConfig | undefined)[],
+): TelemetryConfig | undefined {
+  return sections.find((section) => section?.traces === true);
+}
+
+export interface FileTracerOptions {
+  /** The telemetry section it writes by; none, or traces off: a disabled tracer, no file. */
+  telemetry: TelemetryConfig | undefined;
+  /** The file in the telemetry folder. */
+  file: (dir: string) => string;
+  resource: Attributes;
+  scope: Scope;
+  /** Applied to string attribute values (the logger's token redaction). */
+  redact?: (text: string) => string;
+  /** Told when the file can't be made (the tracer is disabled then). */
+  warn: (line: string) => void;
+  /**
+   * Other processes write the same file too (one-shot commands: each `ctl` run of a bot): its
+   * size is read again before each line, so it rotates at its size whoever wrote it.
+   */
+  shared?: boolean;
+}
+
+/**
+ * A tracer writing each finished span as an OTLP/JSON line to a rotating file in the telemetry
+ * folder (`telemetry.dir`, the log files' size and count): the switchboard's, a runner's, the
+ * custodian's. Off, or the file can't be made: a disabled tracer, and no file.
+ */
+export function fileTracer(options: FileTracerOptions): Tracer {
+  const { telemetry } = options;
+  if (telemetry?.traces !== true) {
+    return new Tracer({ enabled: false });
+  }
+  const file = options.file(telemetry.dir ?? defaultTelemetryDir());
+  let rotating: RotatingFile;
+  try {
+    rotating = new RotatingFile({
+      file,
+      maxBytes: telemetry.logMaxBytes,
+      keep: telemetry.logFiles,
+      ...(options.shared === true && { shared: true }),
+    });
+  } catch (error) {
+    options.warn(`no telemetry file ${file}: ${(error as Error).message}`);
+    return new Tracer({ enabled: false });
+  }
+  return new Tracer({
+    enabled: true,
+    ...(options.redact !== undefined && { redact: options.redact }),
+    sink: (span) => rotating.append(encodeSpanLine(span, options.resource, options.scope)),
+  });
+}
+
 /** Creates the folder (0700) if needed and refuses one that isn't a directory. */
 export function ensurePrivateDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -63,6 +154,8 @@ export interface RotatingFileOptions {
   maxBytes: number;
   /** How many rotated files to keep besides the current one. */
   keep: number;
+  /** Other processes append to it too: its size is read again before each line. */
+  shared?: boolean;
 }
 
 /** Appends lines to a file (0600), rotating it by size. */
@@ -82,6 +175,13 @@ export class RotatingFile {
 
   append(line: string): void {
     const bytes = Buffer.byteLength(line) + 1;
+    if (this.#options.shared === true) {
+      try {
+        this.#size = statSync(this.#options.file).size;
+      } catch {
+        this.#size = 0;
+      }
+    }
     if (this.#size > 0 && this.#size + bytes > this.#options.maxBytes) {
       this.#rotate();
     }

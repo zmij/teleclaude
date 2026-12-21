@@ -260,8 +260,20 @@ import {
   resolveTarget,
   widgetSettings,
 } from "../shared/switchboard.js";
-import { defaultTelemetryDir } from "../shared/telemetry/files.js";
+import {
+  defaultTelemetryDir,
+  processTracesFilePath,
+  tracingSection,
+} from "../shared/telemetry/files.js";
 import { renderPrometheus } from "../shared/telemetry/metrics.js";
+import {
+  commandSpan,
+  commandWord,
+  processTracer,
+  traceContextFromEnv,
+  traceProcessRequests,
+} from "../shared/telemetry/process.js";
+import { Tracer } from "../shared/telemetry/traces.js";
 import { parseTimerAction } from "../shared/timers.js";
 import {
   downloadModel,
@@ -2310,7 +2322,55 @@ function configWarnings(target: { configWarnings: readonly string[] }): {
   return target.configWarnings.length === 0 ? {} : { configWarnings: target.configWarnings };
 }
 
-main().then(
+/**
+ * ctl's spans (docs/observability.md#traces), while its bot writes traces: to
+ * `ctl-<bot>.traces.jsonl`, which every run for the bot shares. None when the bot can't be told.
+ */
+async function ctlTracer(): Promise<Tracer> {
+  let bot: BotConfig | undefined;
+  try {
+    const config = await loadClientConfig();
+    bot = values.bot
+      ? config.bots.get(values.bot)
+      : resolveBot(config, { projectDir: values.project });
+  } catch {
+    // The run itself says what is wrong with the config.
+    bot = undefined;
+  }
+  if (bot === undefined) {
+    return new Tracer({ enabled: false });
+  }
+  return processTracer({
+    telemetry: tracingSection([bot.telemetry]),
+    file: (dir) => processTracesFilePath(dir, "ctl", bot.fileKey),
+    service: "ctl",
+    version: readBuild().version,
+    attributes: { "teleclaude.bot": bot.fileKey },
+    shared: true,
+    warn: (line) => process.stderr.write(`teleclaude ctl: ${line}\n`),
+  });
+}
+
+/**
+ * A run in a `ctl <verb>` span, the child of the span it was started for (`TRACEPARENT`: the MCP
+ * server's tool call), its requests to the switchboard and HTTP requests in client spans inside.
+ */
+async function tracedMain(): Promise<number> {
+  const tracer = await ctlTracer();
+  traceProcessRequests(() => tracer);
+  const verb = commandWord(positionals[0]);
+  return commandSpan(
+    tracer,
+    `ctl ${verb}`,
+    {
+      parent: traceContextFromEnv(process.env),
+      attributes: { "teleclaude.command": verb, "teleclaude.session": values.session || undefined },
+    },
+    main,
+  );
+}
+
+tracedMain().then(
   (code) => exitFlushed(code),
   (error: unknown) => {
     print({ ok: false, error: "failed", message: (error as Error).message });

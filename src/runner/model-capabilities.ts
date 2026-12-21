@@ -13,6 +13,7 @@
  */
 import type { PlanInfo } from "../shared/custody.js";
 import { type ModelCapability, type ModelFacts, sameModelFacts } from "../shared/model-calls.js";
+import { Tracer } from "../shared/telemetry/traces.js";
 import type { HarnessAdapter } from "./harness/events.js";
 
 export interface ModelCapabilitiesDeps {
@@ -24,6 +25,11 @@ export interface ModelCapabilitiesDeps {
   plans(): Promise<PlanInfo[]>;
   /** The environment a plan's calls run in: this process's, with the plan's credentials. */
   planEnv(plan: PlanInfo): Promise<Readonly<Record<string, string | undefined>>>;
+  /**
+   * The runner's tracer (docs/observability.md#traces): each check in a span of its own
+   * (`model capabilities`), its work with the custodian and the harnesses' checks inside it.
+   */
+  tracer?(): Tracer;
   log(line: string): void;
 }
 
@@ -48,30 +54,44 @@ export class ModelCapabilities {
   /** Checks again in the background (`why`: start, spawn), and reports a change. */
   check(why: string): Promise<void> {
     const n = ++this.#started;
-    return this.#check().then(
-      (facts) => {
-        if (n < this.#taken) {
-          return;
-        }
-        this.#taken = n;
-        if (sameModelFacts(this.#facts, facts)) {
-          return;
-        }
-        this.#facts = facts;
-        const ready = facts.capabilities.filter((entry) => entry.ready.ok).length;
-        this.#deps.log(
-          `model tools (${why}): ${facts.capabilities.length === 0 ? "none" : `${facts.capabilities.map(describe).join(", ")}; ${ready} ready`}`,
-        );
-        this.#onChange();
-      },
-      (error: unknown) => {
-        // The custodian didn't answer: the facts stay as they were.
-        this.#deps.log(`checking the model tools (${why}) failed: ${(error as Error).message}`);
-      },
-    );
+    const tracer = this.#deps.tracer?.() ?? new Tracer({ enabled: false });
+    return tracer
+      .withSpan(
+        "model capabilities",
+        { kind: "internal", parent: null, attributes: { "teleclaude.reason": why } },
+        async (span) => {
+          const facts = await this.#check(tracer);
+          span.setAttributes({
+            "teleclaude.capabilities": facts.capabilities.length,
+            "teleclaude.ready": facts.capabilities.filter((entry) => entry.ready.ok).length,
+          });
+          return facts;
+        },
+      )
+      .then(
+        (facts) => {
+          if (n < this.#taken) {
+            return;
+          }
+          this.#taken = n;
+          if (sameModelFacts(this.#facts, facts)) {
+            return;
+          }
+          this.#facts = facts;
+          const ready = facts.capabilities.filter((entry) => entry.ready.ok).length;
+          this.#deps.log(
+            `model tools (${why}): ${facts.capabilities.length === 0 ? "none" : `${facts.capabilities.map(describe).join(", ")}; ${ready} ready`}`,
+          );
+          this.#onChange();
+        },
+        (error: unknown) => {
+          // The custodian didn't answer: the facts stay as they were.
+          this.#deps.log(`checking the model tools (${why}) failed: ${(error as Error).message}`);
+        },
+      );
   }
 
-  async #check(): Promise<ModelFacts> {
+  async #check(tracer: Tracer): Promise<ModelFacts> {
     const deps = this.#deps;
     const plans = (await deps.plans()).filter((plan) => (plan.allow?.length ?? 0) > 0);
     const capabilities: ModelCapability[] = [];
@@ -103,6 +123,7 @@ export class ModelCapabilities {
             (await adapter.modelCapabilities?.(
               { name: plan.name, provider: plan.provider, allow: plan.allow ?? [] },
               env,
+              ...(tracer.enabled ? [tracer] : []),
             )) ?? [];
           if (found.length > 0) {
             harnesses.add(name);

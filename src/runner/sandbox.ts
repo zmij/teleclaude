@@ -25,6 +25,7 @@ import type {
   SessionEvent,
 } from "../shared/protocol.js";
 import { DIGEST_MAX_AGE_MS, DIGEST_MAX_TURNS, sandboxSessionName } from "../shared/sandboxes.js";
+import { Tracer } from "../shared/telemetry/traces.js";
 import { BriefKeeper, briefStateOf, type DigestCaps } from "./briefs.js";
 import { OAUTH_TOKEN_ENV } from "./custody.js";
 import { GIT_TOKENS_ENV, GitTokenKeeper, gitTokensDir } from "./git-tokens.js";
@@ -33,6 +34,7 @@ import type { HarnessEvent, HarnessSession } from "./harness/events.js";
 import { allowed } from "./models.js";
 import { SandboxPermissions } from "./sandbox-permissions.js";
 import type { LaunchSettings, SupervisorDeps, SupervisorOptions } from "./supervisor.js";
+import { tracedGit } from "./traces.js";
 
 /** The connection to the profile's socket, as the runner uses it. */
 export interface SandboxConnection {
@@ -80,6 +82,12 @@ export interface SandboxDeps {
   setTimer?(ms: number, run: () => void): { cancel(): void };
   /** Runs `run` after `ms` (the git tokens' refreshes); a real, unref'd timer without it. */
   refreshTimer?(ms: number, run: () => void): { cancel(): void };
+  /**
+   * Its tracer (docs/observability.md#traces): each session's start in a span, its git commands
+   * and its requests to the switchboard (the connection's, traced by the caller) inside it, and
+   * its harness's turns. None: no spans.
+   */
+  tracer?: Tracer;
 }
 
 export interface SandboxOptions {
@@ -120,6 +128,11 @@ export interface SandboxOptions {
    */
   clientEnv: Record<string, string>;
   stopTimeoutMs?: number;
+  /**
+   * Whether its spans may name its sessions' creators (the telemetry's `include-user-ids`): their
+   * ids, and the session names made of their names. Without: the profile alone.
+   */
+  traceCreators?: boolean;
   signal: AbortSignal;
 }
 
@@ -507,8 +520,13 @@ export class SandboxRunner {
   readonly #stop = new AbortController();
   readonly #signal: AbortSignal;
 
+  readonly #tracer: Tracer;
+
   constructor(deps: SandboxDeps, options: SandboxOptions) {
-    this.#deps = deps;
+    this.#tracer = deps.tracer ?? new Tracer({ enabled: false });
+    // Its git commands in client spans, while tracing.
+    const tracer = deps.tracer;
+    this.#deps = tracer === undefined ? deps : { ...deps, git: tracedGit(() => tracer, deps.git) };
     this.#options = options;
     this.#signal = AbortSignal.any([options.signal, this.#stop.signal]);
     this.#link = new SandboxLink(
@@ -662,59 +680,69 @@ export class SandboxRunner {
       done: Promise.resolve(),
     };
     this.#slots.set(key, slot);
+    // Its start in a span of its own (docs/observability.md#traces): from here to claude's
+    // first launch, its folders, worktree, tokens and clones inside it.
+    const tracer = this.#tracer;
+    const naming = options.traceCreators === true;
+    const startSpan = tracer.start("session start", {
+      kind: "internal",
+      parent: null,
+      attributes: {
+        "teleclaude.sandbox.profile": profile.profile,
+        "teleclaude.sandbox.per": profile.per,
+        ...(naming && {
+          "teleclaude.session": sandboxSessionName(profile.profile, creator),
+          ...(creator !== undefined && { "teleclaude.sandbox.creator": creator.id }),
+        }),
+      },
+    });
+    let started = false;
+    const startEnded = (outcome: string, error?: string): void => {
+      if (started) {
+        return;
+      }
+      started = true;
+      startSpan.setAttribute("teleclaude.outcome", outcome);
+      if (error !== undefined) {
+        startSpan.setAttribute("error.type", error);
+        startSpan.fail(error);
+      }
+      startSpan.end();
+    };
     slot.done = (async () => {
       try {
-        await deps.files.mkdir(configDir);
-        if (contents !== undefined && tree !== undefined) {
-          await this.#worktree(contents.checkout, tree, log);
-        } else {
-          await deps.files.mkdir(work);
-        }
-        const repos = [...new Set([...profile.repos, ...(creator?.repos ?? [])])];
-        if (repos.length > 0) {
-          await deps.files.mkdir(reposDir);
-        }
-        // The session's own tokens, in a file its git's helper reads (no socket in its sandbox).
-        const tokens = new GitTokenKeeper(
-          {
-            ask: async (repo, askSignal) =>
-              (
-                await this.#link.ask(
-                  { kind: "token", repo, ...(creator !== undefined && { creator: creator.id }) },
-                  askSignal,
-                )
-              ).sandboxRunner?.token,
-            mkdir: deps.files.mkdir,
-            writeSecret: deps.files.writeSecret,
-            remove: deps.files.remove,
-            now: deps.now,
-            setTimer:
-              deps.refreshTimer ??
-              ((ms, run) => {
-                const timer = setTimeout(run, ms);
-                timer.unref();
-                return { cancel: () => clearTimeout(timer) };
-              }),
+        const tokens = await tracer.run(startSpan, () =>
+          this.#prepare(profile, key, creator, {
+            configDir,
+            work,
+            reposDir,
+            ...(contents !== undefined && tree !== undefined && { contents, tree }),
+            slot,
+            signal,
             log,
-          },
-          gitTokensDir(options.tokensRoot, profile.profile, key),
-          repos,
+          }),
         );
-        slot.tokens = tokens;
-        await tokens.start(signal);
-        await this.#repositories(profile, creator, reposDir, tokens, signal, log);
-        await this.#supervise(profile, creator, slot, {
-          work,
-          configDir,
-          stateFile,
-          signal,
-          log,
-          addDirs: tree !== undefined && repos.length > 0 ? [reposDir] : [],
-          tokens,
-          ...(tree !== undefined && { worktree: true }),
-        });
+        const repos = [...new Set([...profile.repos, ...(creator?.repos ?? [])])];
+        // Its life after the start isn't the start's: its turns and reports are spans of their own.
+        await tracer.outside(() =>
+          this.#supervise(profile, creator, slot, {
+            work,
+            configDir,
+            stateFile,
+            signal,
+            log,
+            addDirs: tree !== undefined && repos.length > 0 ? [reposDir] : [],
+            tokens,
+            ...(tree !== undefined && { worktree: true }),
+            started: () => startEnded("started"),
+            // Its first launch's naming and credentials are its start's.
+            inStart: (fn) => (started ? fn() : tracer.run(startSpan, fn)),
+          }),
+        );
+        startEnded(signal.aborted ? "stopped" : "ended");
       } catch (error) {
         log(`${who} stopped on an error: ${(error as Error).message}`);
+        startEnded("failed", "failed");
       } finally {
         await slot.tokens?.stop();
         if (this.#slots.get(key) === slot) {
@@ -722,6 +750,71 @@ export class SandboxRunner {
         }
       }
     })();
+  }
+
+  /** A session's folders, its worktree, its tokens and its repositories, before claude starts. */
+  async #prepare(
+    profile: SandboxRunnerProfile,
+    key: string,
+    creator: SandboxRunnerProfile["creators"][number] | undefined,
+    at: {
+      configDir: string;
+      work: string;
+      reposDir: string;
+      contents?: { checkout: string };
+      tree?: { dir: string; branch: string };
+      slot: Slot;
+      signal: AbortSignal;
+      log: (line: string) => void;
+    },
+  ): Promise<GitTokenKeeper> {
+    const deps = this.#deps;
+    const options = this.#options;
+    const tracer = this.#tracer;
+    const { configDir, work, reposDir, contents, tree, slot, signal, log } = at;
+    await deps.files.mkdir(configDir);
+    if (contents !== undefined && tree !== undefined) {
+      await this.#worktree(contents.checkout, tree, log);
+    } else {
+      await deps.files.mkdir(work);
+    }
+    const repos = [...new Set([...profile.repos, ...(creator?.repos ?? [])])];
+    if (repos.length > 0) {
+      await deps.files.mkdir(reposDir);
+    }
+    // The session's own tokens, in a file its git's helper reads (no socket in its sandbox).
+    const tokens = new GitTokenKeeper(
+      {
+        ask: async (repo, askSignal) =>
+          (
+            await this.#link.ask(
+              { kind: "token", repo, ...(creator !== undefined && { creator: creator.id }) },
+              askSignal,
+            )
+          ).sandboxRunner?.token,
+        mkdir: deps.files.mkdir,
+        writeSecret: deps.files.writeSecret,
+        remove: deps.files.remove,
+        now: deps.now,
+        // Its refreshes aren't its start's: spans of their own.
+        setTimer: (ms, run) =>
+          (
+            deps.refreshTimer ??
+            ((wait, fn) => {
+              const timer = setTimeout(fn, wait);
+              timer.unref();
+              return { cancel: () => clearTimeout(timer) };
+            })
+          )(ms, () => tracer.outside(run)),
+        log,
+      },
+      gitTokensDir(options.tokensRoot, profile.profile, key),
+      repos,
+    );
+    slot.tokens = tokens;
+    await tokens.start(signal);
+    await this.#repositories(profile, creator, reposDir, tokens, signal, log);
+    return tokens;
   }
 
   async #supervise(
@@ -740,11 +833,16 @@ export class SandboxRunner {
       tokens: GitTokenKeeper;
       /** Its working folder is a worktree of the contents checkout. */
       worktree?: boolean;
+      /** Its claude started (the first time): its start's span ends. */
+      started?: () => void;
+      /** Runs its launch's work in its start's span, until claude started. */
+      inStart?: <T>(fn: () => Promise<T>) => Promise<T>;
     },
   ): Promise<void> {
     const deps = this.#deps;
     const options = this.#options;
     const { signal, log } = at;
+    const inStart = at.inStart ?? (<T>(fn: () => Promise<T>): Promise<T> => fn());
     /** The running harness session, while there is one. */
     let write: HarnessSession | undefined;
     let expected: string | undefined;
@@ -833,6 +931,8 @@ export class SandboxRunner {
       cwd: at.work,
       bot: profile.bot,
       name: sandboxSessionName(profile.profile, creator),
+      // Its turns' spans name its creator only with include-user-ids.
+      ...(options.traceCreators !== true && { spanName: `sandbox ${profile.profile}` }),
       // The roles the config gives the session (the switchboard holds it to them either way).
       ...((): Partial<SupervisorOptions> => {
         const roles = (creator === undefined ? profile.roles : creator.roles) ?? [];
@@ -857,11 +957,11 @@ export class SandboxRunner {
       },
       ...(plan !== undefined && {
         launch: async (): Promise<LaunchSettings> => {
-          const reply = await this.#link
-            .ask({ kind: "credentials" }, signal)
-            .catch((error: unknown) => {
+          const reply = await inStart(() => this.#link.ask({ kind: "credentials" }, signal)).catch(
+            (error: unknown) => {
               throw new Error(`no credentials: ${(error as Error).message}`);
-            });
+            },
+          );
           const credentials = reply.sandboxRunner?.credentials;
           if (credentials === undefined || credentials.plan !== plan) {
             throw new Error(`no credentials: the switchboard gave none for plan ${plan}`);
@@ -885,7 +985,7 @@ export class SandboxRunner {
       newSessionId: () => deps.newId(),
       prepare: async (session) => {
         expected = session;
-        await name(session);
+        await inStart(() => name(session));
       },
       mark: "sandbox",
     };
@@ -905,8 +1005,10 @@ export class SandboxRunner {
       sleep: deps.sleep,
       log,
       debug: deps.debug,
+      tracer: () => this.#tracer,
       hooks: {
         started: (writer, info) => {
+          at.started?.();
           write = writer;
           launches += 1;
           running = false;
