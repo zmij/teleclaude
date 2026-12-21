@@ -1,7 +1,7 @@
 # Telegram user login over MTProto: design
 
-Status: draft, revised after the owner's first review; step 2 built (the envoy on the host, no
-use yet: [Steps](#steps)). The owner's brief is under
+Status: draft, revised after the owner's first review; steps 2 and 3 built (the envoy on the host,
+and its login through the bot; no use yet: [Steps](#steps)). The owner's brief is under
 [Why](#why), the owner's decisions under [Decided](#decided); what this draft still chooses on its
 own is under [Assumptions for review](#assumptions-for-review), and what is open under
 [Open questions](#open-questions). Reading and writing groups live, full impersonation and paid
@@ -336,6 +336,31 @@ providers' credentials):
 - On the host: `teleclaude envoy login <name>` in a terminal, the code and password read without
   echo, like custody's "the custodian's command on the host".
 
+#### The login through the bot, as built
+
+- **The dialogue is `/envoy`**, in the owner's command menu of a bot with `envoy:`, in the private
+  chat only, like `/plans`: the account's state and link, log in with a QR code or by phone, log
+  out (asked first).
+- **A link before the login.** The envoy links an account to its bots whatever its state: without
+  a user id while it isn't logged in (the switchboard then knows the link and its state, and can
+  ask for a login), and registers again on the same link when it logs in or out. The switchboard
+  checks the owner when a user id comes; a login as someone else closes the link with the reason,
+  and the account stays logged in on the envoy until the owner logs it out on the host (the
+  switchboard has no way to log it out but through the link it just refused).
+- **The wire:** the switchboard pushes events on the link (`envoy-login`, `envoy-login-answer`,
+  `envoy-login-cancel`, `envoy-logout`); the envoy tells each step back with an `account-login`
+  request, taken only from that account's own link. The envoy takes an answer or a cancel only
+  from the link that started the login, and cancels a link's logins when it closes.
+- **The page takes the api_hash too**, not only the phone number, the code and the password: the
+  first login from the bot needs it, and it is as secret as the password. Each question is a
+  one-shot link of kind `envoy`, for the owner only, opened as a Mini App from a `web_app` button
+  (so private chats only; the page checks the launch data's user is the owner), one answer of the
+  protocol's `LOGIN_ANSWER`, 30 minutes like a secret link. The answer is held in the switchboard
+  only while it is passed to the envoy; the page logs the link's hash and what it asked.
+- **The QR code** is a photo the switchboard draws from the `tg://login` link (`qrcode`), sent
+  protected, edited in place as the token renews, deleted once the login ends however it ends.
+  Tapping the link on the phone itself isn't offered: unchecked (step 1).
+
 ### Ending a login
 
 - **From the envoy:** `teleclaude envoy logout <name>`: `auth.logOut`, the database deleted (the
@@ -628,8 +653,8 @@ authorization](https://core.telegram.org/api/auth), "reserved phone number prefi
    release ships it), `envoy.yaml`, the folder checks, `teleclaude envoy login` in a
    terminal, the connection to a switchboard, `account-state`, the audit log, the cache. No use
    yet.
-3. **The login through the bot:** the account's management dialogue, the QR image, the Mini App
-   page for the code and password.
+3. **The login through the bot** (built): the account's management dialogue (`/envoy`), the QR
+   image, the Mini App page for the code and password ([as built](#the-login-through-the-bot-as-built)).
 4. **Use 1, backfill:** private chats imported into the secretary record on the owner's word, read
    by the knowledge backfill through its existing seam.
 

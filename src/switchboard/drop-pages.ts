@@ -334,6 +334,152 @@ export function secretPage(view: {
   );
 }
 
+/**
+ * The envoy login page's script (a Mini App page): the launch data Telegram put in the URL's
+ * fragment goes along as `X-Init-Data`, so the switchboard knows the owner opened it in Telegram;
+ * the typed answer goes up as the body, and the field is cleared once it has arrived. Opened
+ * outside Telegram, it says so and sends nothing.
+ */
+const ENVOY_SCRIPT = `
+const value = $("value");
+const launch = /[#&]tgWebAppData=([^&]*)/.exec(location.hash);
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { try { tg.ready(); } catch {} }
+if (!launch) {
+  $("form").hidden = true;
+  problem("Open this page from its button in your chat with the bot.");
+}
+if ($("show")) {
+  $("show").addEventListener("click", () => {
+    const shown = value.type === "password";
+    value.type = shown ? "text" : "password";
+    $("show").setAttribute("aria-pressed", String(shown));
+    $("show").title = shown ? "Hide" : "Show";
+  });
+}
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!launch) return;
+  problem("");
+  const body = new TextEncoder().encode(value.value.trim());
+  if (body.length === 0) { problem("Type it in first."); return; }
+  const button = $("send");
+  button.disabled = true;
+  button.textContent = "Sending…";
+  let answer = {};
+  let status = 0;
+  try {
+    const response = await fetch(location.pathname, {
+      method: "POST",
+      headers: { "X-Teleclaude": "1", "X-Init-Data": decodeURIComponent(launch[1]), "Content-Type": "text/plain; charset=utf-8" },
+      body,
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+    status = response.status;
+    try { answer = await response.json(); } catch {}
+  } catch {
+    body.fill(0);
+    problem("It didn't get through. Try again.");
+    button.disabled = false;
+    button.textContent = "Send";
+    return;
+  }
+  body.fill(0);
+  if (status === 200) {
+    value.value = "";
+    $("form").hidden = true;
+    $("done").hidden = false;
+    if (tg) { setTimeout(() => { try { tg.close(); } catch {} }, 1500); }
+    return;
+  }
+  problem(answer.error || ("It failed (" + status + ")."));
+  button.textContent = "Send";
+  if (status !== 409 && status !== 410 && status !== 403) { button.disabled = false; }
+});
+`;
+
+/** What each question of an envoy login says, and how its field reads. */
+const ENVOY_ASKS: Record<
+  "api-hash" | "phone" | "code" | "password",
+  { what: string; help: string; type: string; mode: string; placeholder: string }
+> = {
+  "api-hash": {
+    what: "The api_hash of your app",
+    help: "From my.telegram.org, API development tools: 32 letters and digits. It is kept on the bot's machine, for the envoy alone.",
+    type: "password",
+    mode: "text",
+    placeholder: "0123456789abcdef…",
+  },
+  phone: {
+    what: "The account's phone number",
+    help: "In international form, with the country code. Telegram sends the login code to the account's other devices.",
+    type: "tel",
+    mode: "tel",
+    placeholder: "+44 20 7946 0000",
+  },
+  code: {
+    what: "The login code",
+    help: "Telegram sent it to the account's other devices (a message from Telegram). Type it here only: never send it in a chat, where Telegram invalidates it.",
+    type: "text",
+    mode: "numeric",
+    placeholder: "12345",
+  },
+  password: {
+    what: "Your two-step verification password",
+    help: "The account's cloud password. It goes to the envoy for this login and is never stored.",
+    type: "password",
+    mode: "text",
+    placeholder: "Password",
+  },
+};
+
+/**
+ * The page of an envoy login's question (drops.ts, `mintEnvoy`): a Mini App page opened from the
+ * owner's private chat, one field. The answer goes to the envoy only.
+ */
+export function envoyPage(view: {
+  label: string;
+  ask: "api-hash" | "phone" | "code" | "password";
+  hint?: string;
+  retry: boolean;
+  expiresText: string;
+  expiresAt?: number;
+}): EndpointAnswer {
+  const ask = ENVOY_ASKS[view.ask];
+  const masked = ask.type === "password";
+  const hint =
+    view.hint === undefined
+      ? ""
+      : view.ask === "password"
+        ? `<p class="sub">Its hint: ${escapeHtml(view.hint)}</p>`
+        : "";
+  return shell(
+    view.label,
+    `<h1>${escapeHtml(view.label)}</h1>` +
+      subLine(ask.what, view.expiresText) +
+      (view.retry ? `<div class="msg bad">That wasn't right: try again.</div>` : "") +
+      hint +
+      `<form id="form" autocomplete="off">` +
+      `<label class="visually-hidden" for="value">${escapeHtml(ask.what)}</label>` +
+      `<div class="field"><input id="value" type="${ask.type}" inputmode="${ask.mode}" autocomplete="off" ` +
+      `autocapitalize="off" spellcheck="false" placeholder="${escapeHtml(ask.placeholder)}" autofocus>` +
+      (masked
+        ? `<button type="button" id="show" title="Show" aria-pressed="false">${ICON_EYE}</button>`
+        : "") +
+      `</div>` +
+      PROBLEM +
+      `<button id="send" class="primary" type="submit">Send</button></form>` +
+      `<div id="done" class="done" hidden>${ICON_DONE}<h2>Passed on</h2>` +
+      `<p>The envoy has it. You can close this page.</p></div>` +
+      `<p class="foot">${ICON_LOCK}<span>${escapeHtml(ask.help)} It goes straight to the bot's machine ` +
+      `and on to the envoy, never through a chat, a session or a log.</span></p>`,
+    view.expiresAt === undefined ? "" : ` data-expires="${view.expiresAt}"`,
+    ENVOY_SCRIPT,
+  );
+}
+
 /** The upload page: a drop zone (or picker), the picked file, and progress. */
 export function uploadPage(view: {
   label: string;

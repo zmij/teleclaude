@@ -1391,3 +1391,10 @@ bots:
 
 Changes to `envoy:` apply on reload. The envoy reads `envoy.yaml` when it starts and on
 `teleclaude envoy status`, `login` and `logout`.
+
+With `envoy:` set, the owner's command menu has **`/envoy`**: the account's state, and logging it in
+(a QR code, or by phone) or out from the private chat with the bot
+([the envoy](envoy.md#logging-in-from-the-bot)). What the login asks (the api_hash the first time,
+the phone number, the code, the 2FA password) goes on a Mini App page, never in the chat, so
+asking needs the bot's `apps: { public-url: ... }` ([Mini Apps](#mini-apps-and-github-routes)); the page lasts 30
+minutes and counts towards the owner's one-shot links per hour, as a secret link does.

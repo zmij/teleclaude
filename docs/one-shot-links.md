@@ -160,6 +160,7 @@ can't read, and the switchboard never writes into theirs.
 | A link's lifetime           | 1 hour (5 minutes to 7 days)              |
 | A secret link's lifetime    | 30 minutes (5 minutes to 1 day)           |
 | A secret's size             | 64 KiB                                    |
+| An envoy login's page       | 30 minutes, an answer (≤ 256 characters)  |
 | Links per person in an hour | 10 (the owner 30)                         |
 | Uploads kept                | 14 days (`keep-uploads`)                  |
 | A stalled upload is dropped | after 60 s without data                   |

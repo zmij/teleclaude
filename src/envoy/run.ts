@@ -136,8 +136,15 @@ export async function runEnvoy(): Promise<number> {
     // Its requests to switchboards in `ipc <type>` client spans.
     traceProcessRequests(() => tracer);
     let library: Promise<TelegramLibrary> | undefined;
-    const links = new Links({ connect: connectBot, version, log });
-    const envoy = new Envoy({
+    const links = new Links({
+      connect: connectBot,
+      version,
+      log,
+      // The switchboards' events (the owner's login from the bot) and links' ends, to the envoy.
+      onEvent: (account, bot, event, trace) => envoy.linkEvent(account, bot, event, trace),
+      onClose: (account, bot) => envoy.linkClosed(account, bot),
+    });
+    const envoy: Envoy = new Envoy({
       paths: envoyPaths(homedir()),
       files: diskEnvoyFiles,
       uid,

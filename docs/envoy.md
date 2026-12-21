@@ -5,9 +5,10 @@ your private chats from the moment you connected it. The **envoy** logs in to yo
 account over MTProto, the protocol Telegram's own apps use, and so can see what you see, with its
 history.
 
-**Nothing uses it yet.** This release has the envoy itself: the login, its state and its links to
-your bots. The first use, importing your private chats' history into the secretary record on your
-word (a backfill), comes later. The design, and the uses after that, are in
+**Nothing uses it yet.** This release has the envoy itself: the login, on the host or
+[from the bot](#logging-in-from-the-bot), its state and its links to your bots. The first use,
+importing your private chats' history into the secretary record on your word (a backfill), comes
+later. The design, and the uses after that, are in
 [design/user-login.md](design/user-login.md).
 
 ## Telegram's terms
@@ -51,6 +52,36 @@ breaks them can be limited or banned.
    Nothing you type is echoed or stored but the api_hash.
 
 Your other devices show the new session; that is the envoy.
+
+## Logging in from the bot
+
+Once the envoy runs and links to the bot (steps 1 to 4 above, and the envoy started, by
+`teleclaude envoy status` or a runner of the bot), you can log in from Telegram instead of a
+terminal: **`/envoy`** in your private chat with the bot, for the bot's owner only. It shows the
+account's state and its link, and offers:
+
+- **📷 Log in with a QR code:** the bot sends the QR code as a photo, protected from forwarding, and
+  replaces it as Telegram renews the token (about every 30 seconds). Scan it from a device logged in
+  to the account (Settings, Devices, Link Desktop Device). The photo is deleted once the login ends,
+  however it ends.
+- **📱 Log in by phone:** asks for the phone number, then the code Telegram sends to your other
+  devices.
+- **🚪 Log out:** asks first, then logs the account out of Telegram as `teleclaude envoy logout`
+  does.
+
+What you type (the api_hash the first time, the phone number, the code, the 2FA password) is never
+asked in the chat: each goes on a page of its own, which the dialogue's button opens as a Mini
+App, never the bot's main one. The page takes one answer and expires after 30 minutes; it opens
+only from its button in your chat with the bot (the bot checks Telegram's launch data is yours).
+The answer goes from the page to the switchboard and on to the envoy over your own socket; it
+doesn't reach a chat, a session, a model, a log or a trace. The page needs the bot's Mini Apps
+(`webhooks:` and `apps: { public-url: ... }`, [Mini Apps](apps.md#setting-it-up)); without them,
+`/envoy` logs in with a QR code only when the account has its api_hash and no 2FA password, and
+tells you to log in on the host otherwise.
+
+The account logs in as whoever scans the code or owns the phone number. If that is not the bot's
+owner, the bot doesn't use it: the dialogue says so, the link closes, and the account stays logged
+in on the envoy until you log it out on the host (`teleclaude envoy logout <account>`).
 
 ## Running
 

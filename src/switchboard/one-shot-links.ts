@@ -41,8 +41,9 @@ export const ONE_SHOT_LINKS_SENT_STEP = `
   ALTER TABLE one_shot_links ADD COLUMN sent_message_id INTEGER;
   ALTER TABLE one_shot_links ADD COLUMN sent_ephemeral_id INTEGER;
 `;
-
-export type OneShotKind = "upload" | "secret";
+/** `envoy`: the page of a question of an envoy login (Drops.mintEnvoy), for the bot's owner only. */
+/** `envoy`: the page of an envoy login's question (envoy-pages in drops.ts), the bot's owner's only. */
+export type OneShotKind = "upload" | "secret" | "envoy";
 
 /** The message that carries a link's button: a message id, or an ephemeral id in a group. */
 export type LinkPlace =
@@ -144,7 +145,7 @@ export class OneShotLinkStore {
       spec = {};
     }
     return {
-      kind: row.kind === "secret" ? "secret" : "upload",
+      kind: row.kind === "secret" || row.kind === "envoy" ? row.kind : "upload",
       userId: row.user_id,
       ...(row.chat_id !== null && { chatId: row.chat_id }),
       ...(row.identity !== null && { identity: row.identity }),

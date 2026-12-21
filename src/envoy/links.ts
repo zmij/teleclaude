@@ -6,16 +6,24 @@
  * the link (its bot names the account, the account is its owner); the envoy links only to bots
  * its account lists, of its own OS user, on this host.
  *
+ * An account links whether or not it is logged in: logged out, the link carries its state and the
+ * owner's login from the bot's dialogue (the switchboard's events, {@link LinksDeps.onEvent}), and
+ * nothing read through the account. When it logs in or out the envoy registers again on each
+ * link, with its user or without, and the switchboard checks it again.
+ *
  * A link that can't be made (no switchboard runs) or that closes waits for the bot's socket to
  * change (a switchboard starting makes it anew): `retry` is called then, with no timer of its own.
  */
 import { SwitchboardError } from "../shared/client.js";
 import { type AccountState, envoyLinkKey, type LinkInfo } from "../shared/envoy.js";
 import type { RequestBody } from "../shared/protocol.js";
+import type { TraceContext } from "../shared/telemetry/traces.js";
 
 /** A connection to a switchboard, as the envoy uses one. */
 export interface LinkConnection {
   request(body: RequestBody): Promise<unknown>;
+  /** The switchboard's events on the link (checked by the listener: they are not trusted here). */
+  onEvent(listener: (event: unknown, trace?: TraceContext) => void): void;
   onClose(listener: () => void): void;
   close(): void;
 }
@@ -28,6 +36,10 @@ export interface LinksDeps {
   connect(bot: string): Promise<LinkConnection>;
   version: string;
   log(line: string): void;
+  /** An event a bot's switchboard pushed on an account's link (the owner's login, a logout). */
+  onEvent?(account: string, bot: string, event: unknown, trace?: TraceContext): void;
+  /** An account's link to a bot closed (a login under way through it ends). */
+  onClose?(account: string, bot: string): void;
 }
 
 interface Link {
@@ -39,7 +51,8 @@ interface Link {
 }
 
 interface AccountLinks {
-  userId: number;
+  /** The Telegram user it is logged in as; none: not logged in. */
+  userId?: number;
   state: AccountState;
   links: Map<string, Link>;
 }
@@ -53,8 +66,9 @@ export class Links {
   }
 
   /**
-   * Links an account to these bots (logged in as `userId`, in `state`): links to bots no longer
-   * listed close, new ones are made. Undefined `userId` (not logged in): every link closes.
+   * Links an account to these bots (logged in as `userId`, or not logged in, in `state`): links
+   * to bots no longer listed close, new ones are made; a change of the user registers again on
+   * each link. No bots (the account is gone): every link closes.
    */
   set(
     account: string,
@@ -63,7 +77,7 @@ export class Links {
     state: AccountState,
   ): void {
     const held = this.#accounts.get(account);
-    if (userId === undefined) {
+    if (bots.length === 0) {
       if (held !== undefined) {
         for (const link of held.links.values()) {
           link.connection?.close();
@@ -72,19 +86,32 @@ export class Links {
       }
       return;
     }
-    const entry: AccountLinks =
-      held !== undefined && held.userId === userId ? held : { userId, state, links: new Map() };
-    if (held !== undefined && held !== entry) {
-      for (const link of held.links.values()) {
-        link.connection?.close();
-      }
-    }
+    const entry: AccountLinks = held ?? {
+      ...(userId !== undefined && { userId }),
+      state,
+      links: new Map(),
+    };
     entry.state = state;
     this.#accounts.set(account, entry);
+    const changed = held !== undefined && held.userId !== userId;
+    if (changed) {
+      if (userId === undefined) {
+        delete entry.userId;
+      } else {
+        entry.userId = userId;
+      }
+    }
     for (const [bot, link] of entry.links) {
       if (!bots.includes(bot)) {
         link.connection?.close();
         entry.links.delete(bot);
+      } else if (changed) {
+        if (link.connection !== undefined) {
+          void this.#register(account, entry, link, link.connection);
+        } else {
+          // Refused before (another user, say): this login may be taken.
+          void this.#open(account, entry, link);
+        }
       }
     }
     for (const bot of bots) {
@@ -113,6 +140,15 @@ export class Links {
   /** The account's links, as the status tells them. */
   info(account: string): LinkInfo[] {
     return [...(this.#accounts.get(account)?.links.values() ?? [])].map((link) => link.info);
+  }
+
+  /** Sends a request on an account's link to a bot; rejects when that link isn't up. */
+  request(account: string, bot: string, body: RequestBody): Promise<unknown> {
+    const connection = this.#accounts.get(account)?.links.get(bot)?.connection;
+    if (connection === undefined) {
+      return Promise.reject(new Error(`account ${account} isn't linked to ${bot}`));
+    }
+    return connection.request(body);
   }
 
   /** Tries again the links that aren't up (a bot's socket changed, or the status asks). */
@@ -156,15 +192,49 @@ export class Links {
       connection.close();
       return;
     }
+    connection.onEvent((event, trace) => {
+      if (link.connection === connection) {
+        deps.onEvent?.(account, link.bot, event, trace);
+      }
+    });
+    if (!(await this.#register(account, entry, link, connection))) {
+      return;
+    }
+    deps.log(`account ${account}: linked to ${link.bot}`);
+    connection.onClose(() => {
+      if (link.connection === connection) {
+        delete link.connection;
+        link.info = { bot: link.bot, state: "waiting", reason: "its switchboard closed the link" };
+        deps.log(`account ${account}: the link to ${link.bot} closed`);
+        deps.onClose?.(account, link.bot);
+      }
+    });
+    await this.#tell(account, entry, link);
+  }
+
+  /**
+   * Registers as the account's envoy on a connection (again, after a login or logout); a refusal
+   * closes it and is kept as the link's reason. Whether it was taken.
+   */
+  async #register(
+    account: string,
+    entry: AccountLinks,
+    link: Link,
+    connection: LinkConnection,
+  ): Promise<boolean> {
+    const deps = this.#deps;
     try {
       await connection.request({
         type: "envoy",
         sessionId: envoyLinkKey(account),
         account,
-        userId: entry.userId,
+        ...(entry.userId !== undefined && { userId: entry.userId }),
         version: deps.version,
       });
     } catch (error) {
+      if (link.connection === connection) {
+        delete link.connection;
+      }
       connection.close();
       const reason =
         error instanceof SwitchboardError
@@ -172,19 +242,11 @@ export class Links {
           : (error as Error).message;
       link.info = { bot: link.bot, state: "refused", reason };
       deps.log(`account ${account}: ${link.bot}'s switchboard refused the link (${reason})`);
-      return;
+      return false;
     }
     link.connection = connection;
     link.info = { bot: link.bot, state: "linked" };
-    deps.log(`account ${account}: linked to ${link.bot}`);
-    connection.onClose(() => {
-      if (link.connection === connection) {
-        delete link.connection;
-        link.info = { bot: link.bot, state: "waiting", reason: "its switchboard closed the link" };
-        deps.log(`account ${account}: the link to ${link.bot} closed`);
-      }
-    });
-    await this.#tell(account, entry, link);
+    return true;
   }
 
   async #tell(account: string, entry: AccountLinks, link: Link): Promise<void> {

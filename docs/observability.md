@@ -164,6 +164,9 @@ an older callee ignores the context.
 | `transcribe`                    | internal | the switchboard                   | the request or update that asked for it                                                   |
 | `admin <kind>`                  | internal | the switchboard                   | the request; it ends when the owner confirms or cancels                                   |
 | `generate_content [<model>]`    | client   | the switchboard                   | the request or update that asked for the model call, if any                               |
+| `envoy login`                   | internal | the switchboard                   | starts a trace for each login from `/envoy`, to its end                                   |
+| `envoy login <step>`            | internal | the switchboard                   | its `envoy login` span: one per step (`qr`, `ask`, `answered`, `done`, `failed`)          |
+| `envoy logout`                  | internal | the switchboard                   | starts a trace for a logout from `/envoy`                                                 |
 | `ipc <type>`                    | client   | every other process               | the span current when it asked: one per request to a switchboard                          |
 | `event <type>`                  | consumer | a runner, a bridge                | the switchboard's span the event was written in (none: a trace)                           |
 | `generate_content <model>`      | server   | a runner                          | the switchboard's `generate_content` span of the call                                     |
@@ -176,7 +179,8 @@ an older callee ignores the context.
 | `status`, `login-start`, ...    | client   | a command (`cli`)                 | the span current when it asked: one per request to the envoy                              |
 | `status`, `login-start`, ...    | server   | the envoy (`envoy`)               | the command's client span of the request, else a trace                                    |
 | `account start`                 | internal | the envoy                         | starts a trace for each account's start (its database opened, `getMe`)                    |
-| `login <method>`                | internal | the envoy                         | its `login-start` span: the login, to its end                                             |
+| `login <method>`                | internal | the envoy                         | its `login-start` span, or the switchboard's `envoy login` span: the login, to its end    |
+| `logout`                        | server   | the envoy                         | the switchboard's `envoy logout` span                                                     |
 | `mtproto <method>`              | client   | the envoy                         | the span current when it called: one per MTProto call to Telegram                         |
 | `spawn`                         | server   | a runner                          | the switchboard's span that asked for the spawn                                           |
 | `invoke_agent [<session>]`      | client   | a runner                          | the span the input that started the turn was written in, else a trace                     |
@@ -301,8 +305,19 @@ call's span carries `rpc.system` `telegram`, `rpc.method` (the method's name, su
 the account, `teleclaude.outcome` (`ok`, or Telegram's error, such as `FLOOD_WAIT`, also its
 `error.type`) and `teleclaude.telegram.flood_wait_s` when the library waited out a flood wait
 before retrying. `account start` carries the account's state found (`teleclaude.envoy.state`),
-and `login <method>` how the login ended. None of them carries a message's text, the phone number,
+and `login <method>` how the login ended, and who started it (`teleclaude.envoy.by`: `host`, or
+`bot` with `teleclaude.bot`). None of them carries a message's text, the phone number,
 a code, the 2FA password, the api_hash or the key.
+
+A login from the bot's `/envoy` ([the envoy](envoy.md#logging-in-from-the-bot)) is the
+switchboard's `envoy login` span, with the account, the method and how it ended
+(`teleclaude.outcome`: `done`, `failed`, `cancelled`, `replaced`, `no-page`, `not-linked`); each
+step is a child span with `teleclaude.envoy.login.step`, and an asked step what it asked
+(`teleclaude.envoy.login.ask`: `api-hash`, `phone`, `code`, `password`) and whether it asks again
+(`teleclaude.envoy.login.retry`), never the answer. The envoy's `login <method>` span is its
+child, through the link. The page that takes an answer logs `links.envoy_minted`,
+`links.envoy_answered` and `links.envoy_refused` with the link's hash and what it asks, never the
+answer.
 
 `codex app-server`, which a runner asks whether Codex makes pictures on a plan (its model tools'
 check, and each call's access check before the provider's request) and the custodian asks for a

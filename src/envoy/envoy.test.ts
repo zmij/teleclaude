@@ -161,6 +161,17 @@ class FakeLinks implements EnvoyLinks {
   }
   retry(): void {}
   close(): void {}
+  /** What the envoy told the switchboards on the links (a login's steps). */
+  readonly requests: { account: string; bot: string; body: unknown }[] = [];
+  /** A link that is down: requests on it fail. */
+  down = false;
+  async request(account: string, bot: string, body: unknown): Promise<unknown> {
+    if (this.down) {
+      throw new Error("the link is down");
+    }
+    this.requests.push({ account, bot, body });
+    return {};
+  }
 }
 
 function make(fs: FakeFiles, options: { library?: FakeLibrary; tracer?: Tracer } = {}) {
@@ -469,7 +480,7 @@ describe("a login", () => {
 });
 
 describe("a logout", () => {
-  it("logs out of Telegram, deletes the database and unlinks the bots", async () => {
+  it("logs out of Telegram, deletes the database and keeps the bots linked, without the user", async () => {
     const fs = setUp();
     const { envoy, library, links } = make(fs);
     await envoy.sync();
@@ -480,8 +491,160 @@ describe("a logout", () => {
     expect(fs.entries.has(files.database)).toBe(false);
     expect(fs.entries.has(files.apiHash)).toBe(true);
     expect(envoy.status().accounts[0]?.state).toBe("logged-out");
-    expect(links.sets.at(-1)).toEqual({ account: "personal", bots: [] });
+    // Still linked, so the owner can log in again from the bot.
+    expect(links.sets.at(-1)).toEqual({ account: "personal", bots: ["my_bot"] });
     expect(fs.entries.get(files.audit)?.text).toContain('"action":"logout"');
+  });
+
+  it("logs out when the bot's switchboard asks, and records it as the bot's", async () => {
+    const fs = setUp();
+    const { envoy, library } = make(fs);
+    await envoy.sync();
+    envoy.linkEvent("personal", "my_bot", { type: "envoy-logout", account: "personal" });
+    await flush(20);
+    expect(library.clients[0]?.loggedOut).toBe(true);
+    expect(envoy.status().accounts[0]?.state).toBe("logged-out");
+    expect(fs.entries.get(files.audit)?.text).toContain('"by":{"kind":"bot","bot":"my_bot"}');
+  });
+});
+
+const flush = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The steps the envoy told a bot's switchboard on the link, in order. */
+function toldSteps(links: FakeLinks): LoginStep[] {
+  return links.requests.map((each) => (each.body as { step: LoginStep }).step);
+}
+
+async function nextStep(links: FakeLinks, count: number): Promise<LoginStep> {
+  for (let i = 0; i < 100 && links.requests.length < count; i += 1) {
+    await flush(2);
+  }
+  const step = toldSteps(links)[count - 1];
+  if (step === undefined) {
+    throw new Error(`no step ${count}: ${JSON.stringify(toldSteps(links))}`);
+  }
+  return step;
+}
+
+describe("a login from the bot", () => {
+  it("tells its steps on the link and takes the answers from the same link only", async () => {
+    const fs = new FakeFiles().file(paths.file, YAML);
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy, links, logs } = make(fs, { tracer });
+    await envoy.sync();
+    const caller = new Tracer({ enabled: true, sink: () => {} });
+    const parent = caller.start("envoy dialogue", { kind: "internal" });
+    envoy.linkEvent(
+      "personal",
+      "my_bot",
+      { type: "envoy-login", account: "personal", login: "b1", method: "phone" },
+      traceContextOf(parent),
+    );
+    expect(await nextStep(links, 1)).toEqual({ kind: "ask", ask: "api-hash" });
+    expect(links.requests[0]).toMatchObject({
+      account: "personal",
+      bot: "my_bot",
+      body: { type: "account-login", sessionId: "envoy:personal", login: "b1" },
+    });
+    // Another bot's link can't answer it.
+    envoy.linkEvent("personal", "other_bot", {
+      type: "envoy-login-answer",
+      login: "b1",
+      answer: HASH,
+    });
+    await flush();
+    expect(links.requests).toHaveLength(1);
+    const answer = (text: string) =>
+      envoy.linkEvent("personal", "my_bot", {
+        type: "envoy-login-answer",
+        login: "b1",
+        answer: text,
+      });
+    answer(HASH);
+    expect(await nextStep(links, 2)).toEqual({ kind: "ask", ask: "phone" });
+    answer(PHONE);
+    expect(await nextStep(links, 3)).toEqual({ kind: "ask", ask: "code", hint: "app" });
+    answer(CODE);
+    expect(await nextStep(links, 4)).toEqual({ kind: "ask", ask: "password", hint: "the hint" });
+    answer(PASSWORD);
+    expect(await nextStep(links, 5)).toEqual({ kind: "done", userId: 42 });
+    expect(envoy.status().accounts[0]).toMatchObject({ state: "logged-in", userId: 42 });
+    expect(JSON.parse(fs.entries.get(files.audit)?.text ?? "{}")).toMatchObject({
+      action: "login",
+      by: { kind: "bot", bot: "my_bot" },
+      outcome: "done",
+    });
+    const login = spans.find((span) => span.name === "login phone");
+    expect(login).toMatchObject({
+      traceId: parent.traceId,
+      parentSpanId: parent.spanId,
+      attributes: { "teleclaude.envoy.by": "bot", "teleclaude.bot": "my_bot" },
+    });
+    const seen = [JSON.stringify(spans), JSON.stringify(links.requests), logs.join("\n")].join(
+      "\n",
+    );
+    for (const secret of [HASH, PHONE, CODE, PASSWORD]) {
+      expect(seen).not.toContain(secret);
+    }
+  });
+
+  it("refuses a login of an account logged in already, on the link", async () => {
+    const { envoy, links } = make(setUp());
+    await envoy.sync();
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-login",
+      account: "personal",
+      login: "b2",
+      method: "qr",
+    });
+    expect(await nextStep(links, 1)).toEqual({
+      kind: "failed",
+      error: "account personal is logged in already",
+    });
+  });
+
+  it("ends a login cancelled by the bot, or whose link closed", async () => {
+    const { envoy, links } = make(new FakeFiles().file(paths.file, YAML));
+    await envoy.sync();
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-login",
+      account: "personal",
+      login: "b3",
+      method: "qr",
+    });
+    expect(await nextStep(links, 1)).toEqual({ kind: "ask", ask: "api-hash" });
+    envoy.linkEvent("personal", "my_bot", { type: "envoy-login-cancel", login: "b3" });
+    expect(await nextStep(links, 2)).toEqual({
+      kind: "failed",
+      error: "the login was cancelled",
+    });
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-login",
+      account: "personal",
+      login: "b4",
+      method: "qr",
+    });
+    expect(await nextStep(links, 3)).toEqual({ kind: "ask", ask: "api-hash" });
+    envoy.linkClosed("personal", "my_bot");
+    await flush(20);
+    expect(envoy.status().accounts[0]?.state).toBe("logged-out");
+    // A new login can start: the one before ended.
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-login",
+      account: "personal",
+      login: "b5",
+      method: "qr",
+    });
+    await flush(20);
+    expect(toldSteps(links).at(-1)).toEqual({ kind: "ask", ask: "api-hash" });
+  });
+
+  it("drops an event it doesn't take, saying only its type", async () => {
+    const { envoy, logs } = make(setUp());
+    envoy.linkEvent("personal", "my_bot", { type: "envoy-login-answer", login: "x", answer: "" });
+    envoy.linkEvent("personal", "my_bot", { type: "something" });
+    expect(logs.join("\n")).toContain("doesn't take (something)");
   });
 });
 
