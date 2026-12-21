@@ -331,6 +331,12 @@ export interface ExtensionHostDeps {
    * default: refused). Only a message `sdk.history.messages` gives: the caller checks.
    */
   transcribe?: (chatId: number, messageId: number) => Promise<string>;
+  /**
+   * A secretary chat's voice note's transcript, transcribed once
+   * (`sdk.history.transcribeSecretary`; default: refused). The caller checks
+   * it is a note of the owner's record that keeps its file.
+   */
+  transcribeSecretary?: (chatId: number, messageId: number) => Promise<string>;
   /** The bot's Mini Apps, once they are there (none without `apps:`). */
   apps?: () => HostApps | undefined;
   /** The bundled extensions' manifests (default: none). */
@@ -1024,6 +1030,12 @@ export class ExtensionHost {
             throw new Error("this switchboard does not transcribe");
           }
           return deps.transcribe(chatId, messageId);
+        },
+        transcribeSecretary: async (chatId, messageId) => {
+          if (deps.transcribeSecretary === undefined) {
+            throw new Error("this switchboard does not transcribe secretary chats' notes");
+          }
+          return deps.transcribeSecretary(chatId, messageId);
         },
       },
       permissions: {
@@ -1929,6 +1941,15 @@ export function readSecretaryHistory(
       text: row.text ?? `(${row.kind})`,
       ...(row.edited === true && { edited: true }),
       ...(row.deleted === true && { deleted: true }),
+      ...(row.note !== undefined && {
+        note: {
+          kind: row.note.kind,
+          ...(row.note.duration !== undefined && { duration: row.note.duration }),
+          ...(row.note.transcript?.ok === true && { transcript: row.note.transcript.text }),
+          ...(row.note.transcript?.ok === false && { failed: true }),
+          ...(!row.note.file && { noFile: true }),
+        },
+      }),
     }));
 }
 

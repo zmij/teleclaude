@@ -265,8 +265,11 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   say how many. The choice is kept with the backfill, so a resumed one keeps it. A message the
   [excludes](#excludes) keep out is never fetched. When transcription
   isn't set up for the bot (or isn't ready), the plan says so instead of the button. Voice notes in
-  your secretary chats are read as they are, by their kind: secretary mode's record keeps no file
-  to transcribe; the plan says how many.
+  your secretary chats are handled the same, from secretary mode's record: the same button
+  transcribes the ones with no transcript yet, the transcript stored in that record, and the plan
+  counts them with the chats' notes. Notes recorded before secretary mode kept their files can't be
+  transcribed: they are read by any caption, else their kind, and the plan says how many apart.
+  A note in a chat that `secretary.exclude` now names is never fetched either.
 - **How:** one conversation (a chat's topic or thread, the sessions a message is between, or
   one of your secretary chats) at a
   time, its messages in time order, in batches of 30, through the same extractor, vocabulary and

@@ -688,6 +688,8 @@ export class Secretary {
         kind: message.kind,
         text: message.text,
         date: message.date,
+        // A voice or video note's file, to transcribe it later (on request, never here).
+        note: message.note,
       },
       this.#now(),
       edited ? (message.editDate ?? this.#now()) : undefined,

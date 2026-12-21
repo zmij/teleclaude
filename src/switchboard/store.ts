@@ -41,6 +41,7 @@ import { BOT_SETTINGS_SCHEMA, BotSettingsStore, BudgetAlertStore } from "./bot-s
 import {
   BUSINESS_EDITS_COLUMNS,
   BUSINESS_EDITS_STEP,
+  BUSINESS_NOTE_COLUMNS,
   BUSINESS_SCHEMA,
   BusinessStore,
 } from "./business-store.js";
@@ -136,7 +137,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 74;
+const SCHEMA_VERSION = 75;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1115,6 +1116,18 @@ export class MessageStore {
       // knowledge extension's excludes (src/shared/exclude.ts); earlier rows know neither.
       const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
       for (const [column, statement] of MESSAGE_EXCLUDE_COLUMNS) {
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
+    }
+    if (version < 75) {
+      // 74 → 75: secretary mode's voice and video notes keep their file and transcript
+      // (business-store.ts), to transcribe them later; notes recorded before keep none.
+      const columns = db.prepare("PRAGMA table_info(business_messages)").all() as {
+        name: string;
+      }[];
+      for (const [column, statement] of BUSINESS_NOTE_COLUMNS) {
         if (!columns.some((known) => known.name === column)) {
           db.exec(statement);
         }

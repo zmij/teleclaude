@@ -1420,6 +1420,122 @@ describe("switchboard with Telegram, store and sessions", () => {
       expect(runs).toHaveLength(1);
     });
 
+    it("transcribes a secretary chat's recorded note for an extension, once, never an excluded one", async () => {
+      let sdk: ExtensionSdk | undefined;
+      const FRIEND = 77;
+      const HIDDEN = 78;
+      await restartWith(
+        {},
+        {
+          bot: {
+            ...bot,
+            transcribe: {
+              kind: "command",
+              command: ["fake-whisper", "{input}"],
+              videoNotes: false,
+              maxDurationMs: 10 * 60 * 1000,
+              timeoutMs: 60_000,
+            } as TranscribeConfig,
+            secretary: {
+              role: "secretary",
+              chats: [],
+              deletions: "record",
+              refusal: "No.",
+              exclude: { chatIds: [HIDDEN], usernames: [], senders: [], kinds: [] },
+            },
+            extensions: [{ name: "hearer", value: {}, where: "test" }],
+          },
+          extensionDataDir: path.join(dir, "ext-hearer"),
+          loadExtension: async (name) =>
+            name === "hearer"
+              ? {
+                  name: "hearer",
+                  activate: (given) => {
+                    sdk = given;
+                  },
+                }
+              : undefined,
+        },
+      );
+      await telegram.businessUpdate({
+        kind: "connection",
+        connection: {
+          id: "conn",
+          user: { id: OWNER, name: "Owner" },
+          date: 1_700_000_000_000,
+          enabled: true,
+          rights: ["can_reply"],
+        },
+      });
+      const note = (chatId: number, messageId: number, duration: number) => ({
+        connectionId: "conn",
+        chat: { id: chatId, type: "private" },
+        messageId,
+        date: 1_700_000_100_000,
+        from: { id: chatId, bot: false },
+        kind: "voice",
+        note: {
+          kind: "voice" as const,
+          fileId: `biz-${messageId}`,
+          fileUniqueId: `u-biz-${messageId}`,
+          duration,
+        },
+      });
+      await telegram.businessUpdate({
+        kind: "message",
+        edited: false,
+        message: note(FRIEND, 1, 12),
+      });
+      await telegram.businessUpdate({
+        kind: "message",
+        edited: false,
+        message: note(FRIEND, 2, 900),
+      });
+      // Recorded before `secretary.exclude` named the chat (as if written then).
+      store.business.record(
+        {
+          connectionId: "conn",
+          chatId: HIDDEN,
+          messageId: 3,
+          outgoing: false,
+          byBot: false,
+          from: { id: HIDDEN },
+          kind: "voice",
+          date: 1_700_000_100_000,
+          note: { kind: "voice", fileId: "biz-3", fileUniqueId: "u-biz-3", duration: 5 },
+        },
+        Date.now(),
+      );
+      const history = sdk?.history as ExtensionSdk["history"];
+      expect(history.secretaryMessages({ limit: 10 }).map((m) => [m.chatId, m.note])).toEqual([
+        [FRIEND, { kind: "voice", duration: 12 }],
+        [FRIEND, { kind: "voice", duration: 900 }],
+        [HIDDEN, { kind: "voice", duration: 5 }],
+      ]);
+      expect(await history.transcribeSecretary(FRIEND, 1)).toBe("hello from the voice note");
+      // Stored: asked again, the transcriber doesn't run.
+      expect(await history.transcribeSecretary(FRIEND, 1)).toBe("hello from the voice note");
+      expect(runs).toHaveLength(1);
+      expect(telegram.downloads.at(-1)?.fileId).toBe("biz-1");
+      expect(history.secretaryMessages({ limit: 1 })[0]?.note).toEqual({
+        kind: "voice",
+        duration: 12,
+        transcript: "hello from the voice note",
+      });
+      // The transcriber's own limits; the bot's own chats' notes are another path.
+      await expect(history.transcribeSecretary(FRIEND, 2)).rejects.toThrow(
+        /over 600 s are not transcribed/,
+      );
+      await expect(history.transcribeSecretary(HIDDEN, 3)).rejects.toThrow(
+        /excluded from secretary mode's record/,
+      );
+      await expect(history.transcribeSecretary(FRIEND, 9)).rejects.toThrow(
+        /not a recorded voice or video note with its file/,
+      );
+      expect(runs).toHaveLength(1);
+      expect(telegram.actions).toEqual([]);
+    });
+
     it("says when transcription is not set up", async () => {
       await attachedSession("a");
       const note = voice(OWNER, 5);
