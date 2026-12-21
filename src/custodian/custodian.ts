@@ -11,7 +11,8 @@
  * The files sit behind {@link CustodyFiles}, so the logic is tested with fakes.
  */
 import { createServer, type Server, type Socket } from "node:net";
-import { type Document, parseDocument } from "yaml";
+import path from "node:path";
+import { Document, parseDocument } from "yaml";
 import {
   CODEX_HOME_KIND,
   type CustodianReply,
@@ -23,6 +24,7 @@ import {
   codexAuthFile,
   custodyLine,
   type PlanInfo,
+  type PlanProvider,
   parseCustodianRequest,
   parseCustody,
   planDir,
@@ -30,6 +32,7 @@ import {
 } from "../shared/custody.js";
 import type { Capability } from "../shared/grants.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
+import { type LoginHost, Logins } from "./login.js";
 
 /** What the custodian needs to know of a path, without following a symbolic link. */
 export interface PathFacts {
@@ -48,6 +51,8 @@ export interface CustodyFiles {
   write(file: string, text: string): Promise<void>;
   /** Removes a folder and everything in it; nothing when it isn't there. */
   remove(dir: string): Promise<void>;
+  /** Makes a folder and its parents, mode 700 (one already there is left as it is). */
+  mkdir(dir: string): Promise<void>;
 }
 
 export interface CustodianDeps {
@@ -58,6 +63,10 @@ export interface CustodianDeps {
   /** The plugin version it runs from, told to a runner that asks. */
   version: string;
   log(line: string): void;
+  /** Where logins to new plans run (`/plans`); none: logins are refused. */
+  login?: LoginHost;
+  /** Today's date (`YYYY-MM-DD`), for a new plan's `created:`. */
+  today?: () => string;
 }
 
 /** A token is one word: no spaces or line breaks inside. */
@@ -65,9 +74,44 @@ const TOKEN = /^\S+$/;
 
 export class Custodian {
   readonly #deps: CustodianDeps;
+  readonly #logins: Logins | undefined;
 
   constructor(deps: CustodianDeps) {
     this.#deps = deps;
+    const host = deps.login;
+    this.#logins =
+      host === undefined
+        ? undefined
+        : new Logins({
+            paths: deps.paths,
+            host,
+            exists: async (file) => (await deps.files.facts(file)) !== undefined,
+            isOwnFile: async (file) => {
+              const facts = await deps.files.facts(file);
+              return facts?.kind === "file" && facts.uid === deps.uid;
+            },
+            mkdir: (dir) => deps.files.mkdir(dir),
+            write: (file, text) => deps.files.write(file, text),
+            remove: (dir) => deps.files.remove(dir),
+            planNames: async () => {
+              if ((await deps.files.facts(deps.paths.file)) === undefined) {
+                return new Set();
+              }
+              return new Set((await this.#custody()).plans.keys());
+            },
+            addPlan: (plan, provider, kind) => this.#addPlan(plan, provider, kind),
+            log: deps.log,
+          });
+  }
+
+  /** A connection waiting for a login closed: nobody waits for it, so it ends. */
+  async abandon(login: string): Promise<void> {
+    await this.#logins?.cancel(login, "nobody waits for the login any more");
+  }
+
+  /** The custodian stops: logins under way end. */
+  async stopLogins(): Promise<void> {
+    await this.#logins?.cancelAll("the custodian stopped");
   }
 
   /** Answers one request. Never throws: a failure is an `ok: false` reply. */
@@ -84,6 +128,11 @@ export class Custodian {
           return await this.#delete(request.id, request.plan);
         case "allow":
           return await this.#allow(request.id, request.plan, request.capability, request.on);
+        case "login-start":
+        case "login-code":
+        case "login-wait":
+        case "login-cancel":
+          return await this.#login(request);
         case "stop":
           return { id: request.id, ok: true, type: "stop" };
       }
@@ -211,6 +260,60 @@ export class Custodian {
     return { id, ok: true, type: "allowed", plan: name, allow };
   }
 
+  async #login(
+    request: Extract<
+      CustodianRequest,
+      { type: "login-start" | "login-code" | "login-wait" | "login-cancel" }
+    >,
+  ): Promise<CustodianReply> {
+    const logins = this.#logins;
+    const { id, login } = request;
+    if (logins === undefined) {
+      return { id, ok: false, error: "this custodian runs no logins" };
+    }
+    switch (request.type) {
+      case "login-start": {
+        const prompt = await logins.start(login, request.provider, request.plan);
+        return { id, ok: true, type: "login", login, ...prompt };
+      }
+      case "login-code":
+        await logins.code(login, request.code);
+        return { id, ok: true, type: "login-code", login };
+      case "login-wait": {
+        const made = await logins.wait(login);
+        return { id, ok: true, type: "login-done", login, ...made };
+      }
+      case "login-cancel":
+        await logins.cancel(login);
+        return { id, ok: true, type: "login-cancelled", login };
+    }
+  }
+
+  /** Adds a new plan's entry to `custody.yaml` (made when there is none), keeping comments. */
+  async #addPlan(name: string, provider: PlanProvider, kind: string): Promise<void> {
+    const { file } = this.#deps.paths;
+    let doc: Document;
+    if ((await this.#deps.files.facts(file)) === undefined) {
+      await this.#deps.files.mkdir(path.dirname(file));
+      doc = new Document({ plans: {} });
+    } else {
+      const { text, custody } = await this.#custodyText();
+      if (custody.plans.has(name)) {
+        throw new CustodyError(`there is a plan ${name} in ${file} already`);
+      }
+      doc = this.#document(text);
+    }
+    const plans = doc.get("plans");
+    if (plans === null || plans === undefined) {
+      doc.set("plans", doc.createNode({}));
+    }
+    const created = (this.#deps.today ?? (() => new Date().toISOString().slice(0, 10)))();
+    const entry = doc.createNode({ provider, kind, created });
+    doc.setIn(["plans", name], entry);
+    await this.#write(doc);
+    this.#deps.log(`added plan ${name} (${provider}, ${kind})`);
+  }
+
   #document(text: string): Document.Parsed {
     const doc = parseDocument(text);
     if (doc.errors.length > 0) {
@@ -312,6 +415,10 @@ function served(plan: CustodyPlan): boolean {
  * Serves a custodian on a listening server: one reply per request line, in order. A `stop`
  * is answered, then `onStop` runs once no other request (of any connection) is in flight;
  * requests after it are refused. A connection that sends what is not a request is closed.
+ *
+ * A login's start and wait last as long as the provider's flow: they don't hold a stop back
+ * (it cancels the logins under way instead), and a login whose start or wait loses its
+ * connection before the answer is cancelled, since nobody waits for it any more.
  */
 export function serveCustodian(
   server: Server,
@@ -360,11 +467,31 @@ export function serveCustodian(
           if (request.type === "stop") {
             stopping = true;
             options.log("asked to stop; stopping once no request is in flight");
+            await custodian.stopLogins();
             await settled();
             if (!socket.destroyed) {
               socket.write(custodyLine({ id: request.id, ok: true, type: "stop" }));
             }
             socket.end(() => options.onStop());
+            return;
+          }
+          if (request.type === "login-start" || request.type === "login-wait") {
+            const login = request.login;
+            let answered = false;
+            const gone = (): void => {
+              if (!answered) {
+                void custodian.abandon(login);
+              }
+            };
+            socket.once("close", gone);
+            // Not awaited: the connection's next request (none, as clients ask) isn't held.
+            void custodian.handle(request).then((reply) => {
+              answered = true;
+              socket.off("close", gone);
+              if (!socket.destroyed) {
+                socket.write(custodyLine(reply));
+              }
+            });
             return;
           }
           inFlight += 1;

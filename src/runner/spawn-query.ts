@@ -17,6 +17,7 @@ import { MAX_FOLDER_SPEC } from "../shared/spawn.js";
 import type { CustodyQuery, LeftoverEntry, SpawnEntry } from "../shared/spawn-query.js";
 import {
   clip,
+  isCustodyQuery,
   MAX_CHOICE_LABEL,
   MAX_CHOICE_TEXT,
   MAX_FOLDER_KINDS,
@@ -168,11 +169,7 @@ export async function answerSpawnQuery(deps: SpawnQueryDeps, value: unknown): Pr
     }
     return deps.spawns();
   }
-  if (
-    query.what === "custody-plans" ||
-    query.what === "custody-delete" ||
-    query.what === "custody-allow"
-  ) {
+  if (isCustodyQuery(query)) {
     if (deps.custody === undefined) {
       throw new Error("this runner can't reach its user's custodian");
     }

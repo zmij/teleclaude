@@ -3,7 +3,7 @@
  * detached (in a systemd scope of its own where it can), as a client starts the switchboard; one
  * runs per OS user, which a lock in the runtime folder makes sure of.
  */
-import { chmod, lstat, readFile, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { replaceFile } from "../shared/config-edit.js";
 import { custodianPaths, custodyPaths } from "../shared/custody.js";
@@ -11,6 +11,7 @@ import { ensureRuntimeDir } from "../shared/paths.js";
 import { readBuild } from "../shared/version.js";
 import { acquireLock, socketIsServing } from "../switchboard/lock.js";
 import { Custodian, type CustodyFiles, custodianServer, serveCustodian } from "./custodian.js";
+import { processLoginHost } from "./login-host.js";
 
 /** The custody files as they are on disk. */
 export const diskCustodyFiles: CustodyFiles = {
@@ -48,6 +49,9 @@ export const diskCustodyFiles: CustodyFiles = {
   write: (file, text) => replaceFile(file, text, 0o600),
   // Never follows a link: a link in its place goes, not what it points at.
   remove: (dir) => rm(dir, { recursive: true, force: true }),
+  mkdir: async (dir) => {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+  },
 };
 
 /** Runs the custodian until it is stopped; the exit code. */
@@ -72,7 +76,14 @@ export async function runCustodian(): Promise<number> {
     await rm(paths.socket, { force: true });
     const custody = custodyPaths(homedir());
     const version = readBuild().version;
-    const custodian = new Custodian({ paths: custody, files: diskCustodyFiles, uid, version, log });
+    const custodian = new Custodian({
+      paths: custody,
+      files: diskCustodyFiles,
+      uid,
+      version,
+      log,
+      login: processLoginHost,
+    });
     const server = custodianServer();
     let stop: () => void = () => {};
     const stopped = new Promise<void>((resolve) => {

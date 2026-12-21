@@ -38,10 +38,11 @@ export const SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
  * (`sessions`) and continues one (`resume`), 5 lists the runner's sessions
  * (`spawns`) and takes the owner's control of them (`spawn-control`), 6 lists the
  * folders its ended spawns left (`leftovers`) and removes them (`clean`), 7 answers for
- * its user's custodian (`custody-*` queries, the `/plans` dialogue). The
+ * its user's custodian (`custody-*` queries, the `/plans` dialogue), 8 runs logins to new plans
+ * there (`custody-login-*`). The
  * switchboard sends none of them to a runner without it.
  */
-export const SPAWN_PROTOCOL = 7;
+export const SPAWN_PROTOCOL = 8;
 /** The protocol that takes the extended request: an extension's folder and a model. */
 export const SPAWN_EXTENDED_PROTOCOL = 2;
 /** The protocol that answers `spawn-query`. */
@@ -54,6 +55,8 @@ export const SPAWN_CONTROL_PROTOCOL = 5;
 export const SPAWN_CLEAN_PROTOCOL = 6;
 /** The protocol that answers for its user's custodian: its plans, deleting one, `allow:` (`/plans`). */
 export const SPAWN_CUSTODY_PROTOCOL = 7;
+/** The protocol that runs logins to new plans in its user's custodian (`/plans`). */
+export const SPAWN_LOGIN_PROTOCOL = 8;
 
 /** A Claude Code conversation's id, as `--resume` takes it. */
 export const SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;

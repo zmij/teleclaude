@@ -50,6 +50,14 @@ function setup(options: {
   const otherBots = { ...options.otherBots };
   const facts = [...(options.facts ?? [])];
   const calls: string[] = [];
+  /** The login under way, played by the test. */
+  const login: {
+    start?: { resolve(prompt: { url: string; code?: string }): void; reject(e: Error): void };
+    wait?: {
+      resolve(made: { plan: string; provider: "claude" | "codex" }): void;
+      reject(e: Error): void;
+    };
+  } = {};
   const messages = new Map<number, FormMessage>();
   let next = 100;
   const port: FormPort = {
@@ -104,7 +112,37 @@ function setup(options: {
           }
           return info.allow ?? [];
         },
+        custodyLoginStart: (link, asked) => {
+          calls.push(`login-start ${link.name} ${asked.login} ${asked.provider} ${asked.plan}`);
+          return new Promise((resolve, reject) => {
+            login.start = { resolve, reject };
+          });
+        },
+        custodyLoginWait: (link, id) => {
+          calls.push(`login-wait ${link.name} ${id}`);
+          return new Promise((resolve, reject) => {
+            login.wait = {
+              resolve: (made) => {
+                custodianOf(link).plans.push({
+                  name: made.plan,
+                  provider: made.provider,
+                  kind: made.provider === "codex" ? "codex-home" : "setup-token",
+                });
+                resolve(made);
+              },
+              reject,
+            };
+          });
+        },
+        custodyLoginCode: async (link, id, code) => {
+          calls.push(`login-code ${link.name} ${id} ${code}`);
+        },
+        custodyLoginCancel: async (link, id) => {
+          calls.push(`login-cancel ${link.name} ${id}`);
+          login.wait?.reject(new Error("the login was cancelled"));
+        },
       },
+      loginId: () => "L1",
       botPlans: async () => list,
       setBotPlans: async (plans) => {
         calls.push(`set ${plans.join(",")}`);
@@ -155,7 +193,34 @@ function setup(options: {
     await engine.open({ chatId: OWNER, threadId: undefined, input: {} });
     await engine.idle();
   };
-  return { open, press, text, buttons, calls, list: () => list, otherBots };
+  /** The owner's typed answer to the prompt out. */
+  const answer = async (reply: string): Promise<void> => {
+    await engine.answer(reply);
+    await engine.idle();
+  };
+  /** Lets the login's steps outside the form's turn land. */
+  const settle = async (): Promise<void> => {
+    for (let round = 0; round < 5; round++) {
+      await new Promise((resolve) => setImmediate(resolve));
+      await engine.idle();
+    }
+  };
+  const url = (label: string): string | undefined =>
+    (form().rows ?? []).flat().find((button) => button.text === label)?.url;
+  return {
+    open,
+    press,
+    answer,
+    settle,
+    url,
+    text,
+    buttons,
+    calls,
+    login,
+    engine,
+    list: () => list,
+    otherBots,
+  };
 }
 
 const claude = (name: string, over: Partial<PlanInfo> = {}): PlanInfo => ({
@@ -227,6 +292,7 @@ describe("/plans", () => {
       "🟢 pro",
       "🟢 chatgpt",
       "❔ gone",
+      "➕ Log in to a new plan",
       "↻ Refresh",
       "✖️ Cancel",
     ]);
@@ -280,7 +346,7 @@ describe("/plans", () => {
     await plans.press("🔌 Yes, detach it");
     expect(plans.calls).toEqual(["set max"]);
     expect(plans.text()).toContain("🔌 <code>pro</code> is detached from this bot.");
-    expect(plans.buttons()).toEqual(["🟢 max", "↻ Refresh", "✖️ Cancel"]);
+    expect(plans.buttons()).toEqual(["🟢 max", "➕ Log in to a new plan", "↻ Refresh", "✖️ Cancel"]);
   });
 
   it("deletes a plan, naming the bots that list it first, and detaches it from them", async () => {
@@ -330,5 +396,93 @@ describe("/plans", () => {
     const empty = setup({ custodians: [{ link: linkOf("main", 1), plans: [] }], list: [] });
     await empty.open();
     expect(empty.text()).toContain("No plans");
+  });
+});
+
+describe("/plans logins", () => {
+  const newer = (name: string, connection: number, over: Partial<FormRunnerLink> = {}) =>
+    linkOf(name, connection, { spawnProtocol: 8, ...over });
+
+  it("logs in to a Claude plan: the owner's code is a secret answer, the plan attached once made", async () => {
+    const plans = setup({
+      custodians: [{ link: newer("main", 1), plans: [claude("max")] }],
+      list: ["max"],
+    });
+    await plans.open();
+    await plans.press("➕ Log in to a new plan");
+    expect(plans.text()).toContain("me@box");
+    await plans.press("Claude");
+    await plans.answer("max");
+    expect(plans.calls).toEqual([]);
+    await plans.answer("work");
+    expect(plans.calls).toEqual(["login-start main L1 claude work"]);
+    await plans.settle();
+    expect(plans.text()).toContain("Starting the provider's login");
+    expect(plans.buttons()).toEqual(["✖ Cancel"]);
+    plans.login.start?.resolve({ url: "https://claude.ai/oauth/authorize?x=1" });
+    await plans.settle();
+    expect(plans.calls).toContain("login-wait main L1");
+    expect(plans.url("🌐 Open the sign-in page")).toBe("https://claude.ai/oauth/authorize?x=1");
+    await plans.press("✍️ Send the code");
+    expect(plans.engine.awaitingSecret()).toBe(true);
+    await plans.answer("has space");
+    expect(plans.calls.filter((call) => call.startsWith("login-code"))).toEqual([]);
+    await plans.answer("abc#def");
+    expect(plans.engine.awaitingSecret()).toBe(false);
+    expect(plans.calls).toContain("login-code main L1 abc#def");
+    await plans.settle();
+    expect(plans.text()).toContain("Code passed on");
+    plans.login.wait?.resolve({ plan: "work", provider: "claude" });
+    await plans.settle();
+    expect(plans.list()).toEqual(["max", "work"]);
+    expect(plans.text()).toContain(
+      "✅ <code>work</code> is made in me@box. It is on this bot's list now.",
+    );
+    expect(plans.text()).toContain("<b>work</b>");
+  });
+
+  it("shows a Codex device code, and Cancel ends the login with nothing made", async () => {
+    const plans = setup({
+      custodians: [
+        { link: newer("main", 1), plans: [] },
+        { link: newer("other", 2, { user: "svc" }), plans: [] },
+      ],
+      list: undefined,
+    });
+    await plans.open();
+    await plans.press("➕ Log in to a new plan");
+    expect(plans.buttons()).toContain("svc@box");
+    await plans.press("svc@box");
+    expect(plans.text()).toContain("This bot has no plan list yet");
+    await plans.press("Codex (ChatGPT)");
+    await plans.answer("chat");
+    await plans.settle();
+    plans.login.start?.resolve({ url: "https://auth.openai.com/codex/device", code: "ABCD-12345" });
+    await plans.settle();
+    expect(plans.text()).toContain("<code>ABCD-12345</code>");
+    expect(plans.buttons()).toEqual(["🌐 Open the sign-in page", "📋 Copy the code", "✖ Cancel"]);
+    await plans.press("✖ Cancel");
+    await plans.settle();
+    expect(plans.calls).toContain("login-cancel other L1");
+    expect(plans.text()).toContain("The login to <code>chat</code> is cancelled");
+    expect(plans.list()).toBeUndefined();
+  });
+
+  it("says why a login failed, and refuses runners too old to log in", async () => {
+    const plans = setup({ custodians: [{ link: newer("main", 1), plans: [] }], list: [] });
+    await plans.open();
+    await plans.press("➕ Log in to a new plan");
+    await plans.press("Claude");
+    await plans.answer("work");
+    plans.login.start?.reject(new Error("the Claude login ended without a token (exit code 1)"));
+    await plans.settle();
+    expect(plans.text()).toContain("❌ The login ended without a plan: the Claude login ended");
+    await plans.press("⬅️ Plans");
+    expect(plans.list()).toEqual([]);
+
+    const old = setup({ custodians: [{ link: linkOf("main", 1), plans: [] }], list: [] });
+    await old.open();
+    await old.press("➕ Log in to a new plan");
+    expect(old.text()).toContain("too old to log in to plans");
   });
 });

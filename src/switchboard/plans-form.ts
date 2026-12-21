@@ -8,17 +8,26 @@
  * The custodians are reached through the runners linked here (the `custody-*` queries, spawn
  * protocol 7), one per `user@host`; no credential passes: a plan's name, provider, kind and
  * state, nothing more. Every string a runner sends is escaped when shown.
+ *
+ * ➕ Log in (protocol 8) has a custodian run the provider's login for a new plan: the owner gets
+ * the address to sign in at (and a Codex device code), and for Claude sends back the code the
+ * page shows, as a secret answer (deleted from the chat at once, never stored). The plan is
+ * attached to the bot's list once it is made. No deadline is set: the login waits as long as the
+ * provider's flow does, or until ✖ Cancel.
  */
-import type { PlanInfo } from "../shared/custody.js";
+import { randomUUID } from "node:crypto";
+import { LOGIN_CODE, PLAN_NAME, type PlanInfo, type PlanProvider } from "../shared/custody.js";
 import { CAPABILITIES, type Capability } from "../shared/grants.js";
 import type { LimitWindow } from "../shared/protocol.js";
-import { SPAWN_CUSTODY_PROTOCOL } from "../shared/spawn.js";
+import { SPAWN_CUSTODY_PROTOCOL, SPAWN_LOGIN_PROTOCOL } from "../shared/spawn.js";
 import {
   escapeHtml as esc,
+  type FormButton,
   type FormContext,
   type FormDefinition,
   type FormField,
   type FormView,
+  type TypedField,
   type ViewRef,
 } from "./form-engine.js";
 import type { PlanFact } from "./plan-facts.js";
@@ -28,7 +37,16 @@ import { type FormRunnerLink, linkKey, type SpawnQueries } from "./spawn-query.j
 export interface PlansFormDeps {
   /** The runners attached now, in the order they linked. */
   runners(): FormRunnerLink[];
-  queries: Pick<SpawnQueries, "custodyPlans" | "custodyDelete" | "custodyAllow">;
+  queries: Pick<
+    SpawnQueries,
+    | "custodyPlans"
+    | "custodyDelete"
+    | "custodyAllow"
+    | "custodyLoginStart"
+    | "custodyLoginCode"
+    | "custodyLoginWait"
+    | "custodyLoginCancel"
+  >;
   /** The bot's own list (its config's `custody.plans`); undefined: it has none. */
   botPlans(): Promise<string[] | undefined>;
   /** Writes the bot's list into its config (its settings file, when it has one). */
@@ -42,6 +60,24 @@ export interface PlansFormDeps {
   /** A deleted plan's reading goes. */
   forgetFacts(custodian: string, plan: string): void;
   now(): number;
+  /** A new login's id (tests fix it). */
+  loginId?: () => string;
+}
+
+/** A login to a new plan under way in the dialogue. */
+export interface LoginState {
+  id: string;
+  custodian: string;
+  provider: PlanProvider;
+  plan: string;
+  /** starting: asked for the address; signing-in: the owner's turn; failed: it ended without a plan. */
+  phase: "starting" | "signing-in" | "failed";
+  url?: string;
+  /** A Codex device code to enter at the address. */
+  code?: string;
+  /** Claude's code was passed on: the token is being made. */
+  coded?: boolean;
+  error?: string;
 }
 
 /** One custodian, reached through a runner of its user and host. */
@@ -62,6 +98,8 @@ export interface PlansState {
   list: string[] | undefined;
   /** What the last action did, shown until the next press. */
   done?: string;
+  /** A login under way (or just failed). */
+  login?: LoginState;
 }
 
 /** `/plans` takes nothing. */
@@ -74,6 +112,11 @@ interface PlanRef {
 }
 
 const head = (title: string): string => `🎫 <b>${title}</b>`;
+
+const PROVIDER_NAMES: Record<PlanProvider, string> = {
+  claude: "Claude",
+  codex: "Codex (ChatGPT)",
+};
 const code = (value: string): string => `<code>${esc(value)}</code>`;
 
 /** A duration as people read it in a row: 45m, 2h 10m, 4d 3h. */
@@ -216,6 +259,205 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
   const linkOf = (custodian: string): FormRunnerLink | undefined =>
     custodianLinks().find((entry) => entry.key === custodian)?.link;
 
+  /** The custodians a login can run in: through a runner that runs logins (protocol 8). */
+  const loginCustodians = (): string[] =>
+    custodianLinks()
+      .filter(({ link }) => (link.spawnProtocol ?? 1) >= SPAWN_LOGIN_PROTOCOL)
+      .map(({ key }) => key);
+
+  /** The login of an older form, if one is still under way: a new `/plans` cancels it. */
+  let active: { id: string; link: FormRunnerLink } | undefined;
+
+  const cancelActive = async (): Promise<void> => {
+    const left = active;
+    active = undefined;
+    if (left !== undefined) {
+      await deps.queries.custodyLoginCancel(left.link, left.id).catch(() => {});
+    }
+  };
+
+  /** Puts a new plan on the bot's list (making the list when it has none). */
+  const attach = async (plan: string): Promise<string> => {
+    try {
+      const list = (await deps.botPlans()) ?? [];
+      if (!list.includes(plan)) {
+        await deps.setBotPlans([...list, plan]);
+      }
+      return ` It is on this bot's list now.`;
+    } catch (error) {
+      return ` It couldn't be put on this bot's list: ${esc((error as Error).message)}.`;
+    }
+  };
+
+  /**
+   * Runs a login past its start: asks for the address, then waits for its end, without a
+   * deadline, outside the form's turn (so ✖ Cancel can be pressed meanwhile). Each step shows
+   * through `later`; a form gone by then shows nothing, but a plan made is still attached.
+   */
+  const runLogin = (ctx: FormContext<PlansState>, login: LoginState, link: FormRunnerLink) => {
+    const current = (c: FormContext<PlansState>): LoginState | undefined =>
+      c.state.login?.id === login.id ? c.state.login : undefined;
+    const failed = (why: string) => (c: FormContext<PlansState>) => {
+      const now = current(c);
+      if (now !== undefined) {
+        now.phase = "failed";
+        now.error = why;
+      }
+    };
+    void (async () => {
+      try {
+        const prompt = await deps.queries.custodyLoginStart(link, {
+          login: login.id,
+          provider: login.provider,
+          plan: login.plan,
+        });
+        ctx.later((c) => {
+          const now = current(c);
+          if (now !== undefined && now.phase === "starting") {
+            now.phase = "signing-in";
+            now.url = prompt.url;
+            if (prompt.code !== undefined) {
+              now.code = prompt.code;
+            }
+          }
+        });
+      } catch (error) {
+        if (active?.id === login.id) {
+          active = undefined;
+        }
+        ctx.later(failed((error as Error).message));
+        return;
+      }
+      let made: { plan: string };
+      try {
+        made = await deps.queries.custodyLoginWait(link, login.id);
+      } catch (error) {
+        if (active?.id === login.id) {
+          active = undefined;
+        }
+        ctx.later(failed((error as Error).message));
+        return;
+      }
+      if (active?.id === login.id) {
+        active = undefined;
+      }
+      const attached = await attach(made.plan);
+      ctx.later(async (c) => {
+        if (current(c) === undefined) {
+          return;
+        }
+        delete c.state.login;
+        await reload(c.state);
+        c.state.done = `✅ ${code(made.plan)} is made in ${esc(login.custodian)}.${attached}`;
+        c.home();
+      });
+    })();
+  };
+
+  /** The new plan's name, asked in the dialogue; the login starts once it is taken. */
+  const nameField = (custodian: string, provider: PlanProvider): TypedField<PlansState> => ({
+    ask: `The new ${PROVIDER_NAMES[provider]} plan's name in ${custodian}: letters, digits, _ and -.`,
+    placeholder: "work",
+    take: (text, ctx) => {
+      if (!PLAN_NAME.test(text)) {
+        return "A plan's name is letters, digits, _ and - (up to 64), starting with a letter or digit.";
+      }
+      const there = ctx.state.custodians.find((entry) => entry.key === custodian);
+      if (there?.plans.some((plan) => plan.name === text) === true) {
+        return `${custodian} has a plan ${text} already: choose another name.`;
+      }
+      const link = linkOf(custodian);
+      if (link === undefined) {
+        return `${custodian} isn't reached now: no runner of its user is attached.`;
+      }
+      const login: LoginState = {
+        id: (deps.loginId ?? (() => randomUUID().replaceAll("-", "")))(),
+        custodian,
+        provider,
+        plan: text,
+        phase: "starting",
+      };
+      ctx.state.login = login;
+      active = { id: login.id, link };
+      // After the form comes back from the prompt: the login's view.
+      ctx.later((c) => c.open({ id: "login" }));
+      runLogin(ctx, login, link);
+      return undefined;
+    },
+  });
+
+  /** Claude's code, from the page the owner signed in at: a secret answer. */
+  const codeField = (login: LoginState): TypedField<PlansState> => ({
+    ask: "The code Anthropic's page shows after you sign in. Your message is deleted from the chat at once and goes only to the custodian.",
+    placeholder: "code",
+    secret: true,
+    take: async (text, ctx) => {
+      if (!LOGIN_CODE.test(text)) {
+        return "The code is one word, without spaces: paste it as the page shows it.";
+      }
+      const link = linkOf(login.custodian);
+      if (link === undefined) {
+        return `${login.custodian} isn't reached now: no runner of its user is attached.`;
+      }
+      try {
+        await deps.queries.custodyLoginCode(link, login.id, text);
+      } catch (error) {
+        return `Not passed on: ${(error as Error).message}`;
+      }
+      const now = ctx.state.login;
+      if (now?.id === login.id) {
+        now.coded = true;
+      }
+      ctx.later((c) => c.open({ id: "login" }));
+      return undefined;
+    },
+  });
+
+  /** Cancels the login under way: its process killed, its half-made plan removed. */
+  const cancelLogin = async (ctx: FormContext<PlansState>): Promise<void> => {
+    const login = ctx.state.login;
+    delete ctx.state.login;
+    if (login === undefined || login.phase === "failed") {
+      ctx.home();
+      return;
+    }
+    if (active?.id === login.id) {
+      active = undefined;
+    }
+    const link = linkOf(login.custodian);
+    try {
+      if (link === undefined) {
+        throw new Error(`${login.custodian} isn't reached now`);
+      }
+      await deps.queries.custodyLoginCancel(link, login.id);
+      ctx.state.done = `✖ The login to ${code(login.plan)} is cancelled: nothing was made.`;
+    } catch (error) {
+      ctx.note(`The login couldn't be cancelled: ${esc((error as Error).message)}`);
+    }
+    ctx.home();
+  };
+
+  const loginButton = (): FormButton<PlansState> => ({
+    text: "➕ Log in to a new plan",
+    run: pressed((c) => {
+      const custodians = loginCustodians();
+      if (custodians.length === 0) {
+        c.note(
+          custodianLinks().length === 0
+            ? "No runner is attached, so no custodian is reached to log in."
+            : "The runners attached are too old to log in to plans: update them.",
+        );
+        return;
+      }
+      const only = custodians[0];
+      if (custodians.length === 1 && only !== undefined) {
+        c.open({ id: "login-provider", data: only });
+      } else {
+        c.open({ id: "login-where" });
+      }
+    }),
+  });
+
   const infoOf = (state: PlansState, ref: PlanRef): PlanInfo | undefined =>
     ref.custodian === undefined
       ? undefined
@@ -277,6 +519,85 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
   };
 
   const views: Record<string, (ctx: FormContext<PlansState>) => FormView<PlansState>> = {
+    "login-where": () => ({
+      html: `${head("Log in to a new plan")}\n\nWhose custodian keeps it? (a user and host with a runner attached)`,
+      rows: loginCustodians().map((custodian) => [
+        {
+          text: custodian,
+          run: (c: FormContext<PlansState>) => c.open({ id: "login-provider", data: custodian }),
+        },
+      ]),
+    }),
+    "login-provider": (ctx) => {
+      const custodian = ctx.view.data as string;
+      const noList =
+        ctx.state.list === undefined
+          ? "\n\nThis bot has no plan list yet: the new plan starts one, and the bot's runners then use it instead of their runner config's <code>custody.plans</code>."
+          : "";
+      return {
+        html: `${head("Log in to a new plan")} · ${esc(custodian)}\n\n<b>Claude</b>: a <code>setup-token</code> (a year), for sessions. You sign in on Anthropic's page and send me the code it shows.\n<b>Codex (ChatGPT)</b>: a sign-in of its own, for model tools. You sign in and enter the code I show.\n\nThe custodian runs the provider's own login; the credentials stay with it.${noList}`,
+        rows: [
+          (["claude", "codex"] as const).map((provider) => ({
+            text: PROVIDER_NAMES[provider],
+            run: (c: FormContext<PlansState>) => c.ask(nameField(custodian, provider)),
+          })),
+        ],
+      };
+    },
+    login: (ctx) => {
+      const login = ctx.state.login;
+      if (login === undefined) {
+        return {
+          html: `${head("Log in")}\n\n<i>No login under way.</i>`,
+          rows: [],
+          back: "⬅️ Plans",
+        };
+      }
+      const title = `${head(`Log in: ${esc(login.plan)}`)} · ${esc(PROVIDER_NAMES[login.provider])} · ${esc(login.custodian)}`;
+      const cancel: FormButton<PlansState> = { text: "✖ Cancel", run: cancelLogin };
+      if (login.phase === "failed") {
+        return {
+          html: `${title}\n\n❌ The login ended without a plan: ${esc(login.error ?? "no reason given")}`,
+          rows: [[{ text: "⬅️ Plans", run: cancelLogin }]],
+          back: false,
+        };
+      }
+      if (login.phase === "starting" || login.url === undefined) {
+        return {
+          html: `${title}\n\n<i>Starting the provider's login…</i>`,
+          rows: [[cancel]],
+          back: false,
+        };
+      }
+      const open: FormButton<PlansState> = { text: "🌐 Open the sign-in page", url: login.url };
+      if (login.provider === "codex") {
+        return {
+          html: `${title}\n\n1. Open ${esc(login.url)} and sign in.\n2. Enter this code there: <code>${esc(login.code ?? "")}</code>\n\nThe custodian waits for the sign-in (the code's expiry is the provider's).`,
+          rows: [
+            [open],
+            ...(login.code === undefined ? [] : [[{ text: "📋 Copy the code", copy: login.code }]]),
+            [cancel],
+          ],
+          back: false,
+        };
+      }
+      if (login.coded === true) {
+        return {
+          html: `${title}\n\n<i>Code passed on: the custodian is making the token…</i>`,
+          rows: [[cancel]],
+          back: false,
+        };
+      }
+      return {
+        html: `${title}\n\n1. Open the sign-in page and sign in.\n2. Send me the code the page shows (✍️ below): your message is deleted at once.`,
+        rows: [
+          [open],
+          [{ text: "✍️ Send the code", run: (c) => c.ask(codeField(login)) }],
+          [cancel],
+        ],
+        back: false,
+      };
+    },
     plan: (ctx) => {
       const ref = ctx.view.data as PlanRef;
       const info = infoOf(ctx.state, ref);
@@ -489,6 +810,7 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
     title: (state) =>
       `${head("Plans")}\nThe plans this bot's runner sessions run on, with their usage.${doneLine(state)}`,
     fields,
+    extraRows: () => [[loginButton()]],
     view: (ref: ViewRef, ctx) => {
       const draw = views[ref.id];
       return draw === undefined ? { html: "?", rows: [] } : draw(ctx);
@@ -501,6 +823,10 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
         return { view: { id: "form" } };
       },
     },
-    init: async () => ({ state: await load() }),
+    init: async () => {
+      // A login left under way in an older form is cancelled: nobody sees it any more.
+      await cancelActive();
+      return { state: await load() };
+    },
   };
 }
