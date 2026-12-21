@@ -1157,7 +1157,10 @@ describe("switchboard with Telegram, store and sessions", () => {
       timedOut: false,
     });
 
-    async function restartWith(transcribe: Partial<TranscribeConfig> = {}) {
+    async function restartWith(
+      transcribe: Partial<TranscribeConfig> = {},
+      more: Partial<Parameters<typeof startSwitchboard>[0]> = {},
+    ) {
       await switchboard.stop();
       switchboard = await startSwitchboard({
         bot: {
@@ -1187,6 +1190,7 @@ describe("switchboard with Telegram, store and sessions", () => {
         },
         onIdle: () => {},
         log: () => {},
+        ...more,
       });
       await switchboard.transcription.start();
     }
@@ -1357,6 +1361,63 @@ describe("switchboard with Telegram, store and sessions", () => {
       expect(text.transcript).toMatchObject({ kind: "video_note", stored: false });
       expect(runs[0]?.input).toMatch(/\.mp4$/);
       expect(telegram.actions).toContainEqual({ chatId: OWNER, action: "record_video_note" });
+    });
+
+    it("transcribes a stored note for an extension, quietly, never a stranger's", async () => {
+      let sdk: ExtensionSdk | undefined;
+      await restartWith(
+        {},
+        {
+          bot: {
+            ...bot,
+            transcribe: {
+              kind: "command",
+              command: ["fake-whisper", "{input}"],
+              videoNotes: false,
+              maxDurationMs: 10 * 60 * 1000,
+              timeoutMs: 60_000,
+            } as TranscribeConfig,
+            extensions: [{ name: "hearer", value: {}, where: "test" }],
+          },
+          extensionDataDir: path.join(dir, "ext-hearer"),
+          loadExtension: async (name) =>
+            name === "hearer"
+              ? {
+                  name: "hearer",
+                  activate: (given) => {
+                    sdk = given;
+                  },
+                }
+              : undefined,
+        },
+      );
+      const note = voice(OWNER, 12);
+      const stranger = voice(STRANGER, 7);
+      await telegram.receive(note);
+      await telegram.receive(stranger);
+      const history = sdk?.history as ExtensionSdk["history"];
+      // The owner's own (not the bot's notices).
+      const owners = (notes?: boolean) =>
+        history
+          .messages({ chats: [OWNER], ...(notes !== undefined && { notes }), limit: 10 })
+          .filter((message) => message.via !== "own");
+      expect(await history.transcription()).toBe("ready");
+      // A note without a caption is read back only when asked for.
+      expect(owners()).toEqual([]);
+      expect(owners(true)).toEqual([
+        expect.objectContaining({ text: "", kind: "voice", note: { kind: "voice", duration: 12 } }),
+      ]);
+      expect(await history.transcribe(OWNER, note.message_id)).toBe("hello from the voice note");
+      expect(telegram.actions).not.toContainEqual({ chatId: OWNER, action: "record_voice" });
+      expect(owners(true)[0]?.note).toEqual({
+        kind: "voice",
+        duration: 12,
+        transcript: "hello from the voice note",
+      });
+      await expect(history.transcribe(STRANGER, stranger.message_id)).rejects.toThrow(
+        /not a stored message from someone with access/,
+      );
+      expect(runs).toHaveLength(1);
     });
 
     it("says when transcription is not set up", async () => {

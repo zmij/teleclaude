@@ -159,6 +159,35 @@ describe("MessageStore", () => {
     ]);
   });
 
+  it("reads back voice notes without a caption only when asked, with their transcripts", () => {
+    const note = (id: number, extra: Partial<TgMessage> = {}): TgMessage => ({
+      ...message(GROUP),
+      message_id: id,
+      date: 1_700_000_000 + id,
+      voice: { file_id: `f${id}`, file_unique_id: `u${id}`, duration: 12 },
+      ...extra,
+    });
+    store.record(message(GROUP, "text"), { action: "forward", text: "text" });
+    store.record(note(8), { action: "forward", text: "" });
+    store.record(note(9, { caption: "a caption" }), { action: "forward", text: "" });
+    store.record(note(10), { action: "forward", text: "" });
+    store.saveTranscript(GROUP, 8, { ok: true, text: "spoken words" });
+    store.saveTranscript(GROUP, 10, { ok: false, error: "the transcriber failed" });
+    expect(store.storedMessages({ limit: 10 }).map((m) => m.text)).toEqual(["text", "a caption"]);
+    expect(store.storedMessages({ notes: true, limit: 10 }).map((m) => [m.text, m.note])).toEqual([
+      ["text", undefined],
+      ["", { kind: "voice", duration: 12, transcript: { ok: true, text: "spoken words" } }],
+      ["a caption", { kind: "voice", duration: 12 }],
+      [
+        "",
+        { kind: "voice", duration: 12, transcript: { ok: false, error: "the transcriber failed" } },
+      ],
+    ]);
+    expect(store.senderOf(GROUP, 8)).toBe(OWNER);
+    store.recordSent({ chatId: GROUP, messageIds: [60], text: "a reply", by: "session a" });
+    expect(store.senderOf(GROUP, 60)).toBeUndefined();
+  });
+
   it("upgrades a schema 73 store: its messages know no bot sender and no chat username", () => {
     store.record(message(GROUP, "before"), { action: "forward", text: "before" });
     store.close();

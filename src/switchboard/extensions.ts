@@ -324,6 +324,13 @@ export interface ExtensionHostDeps {
   }) => StoredSessionMessage[];
   /** Reads secretary mode's record (`sdk.history.secretaryMessages`; default: none). */
   secretaryHistory?: (query: StoredBusinessQuery) => StoredBusinessRow[];
+  /** The transcription state (`sdk.history.transcription`; default: not-configured). */
+  transcription?: () => Promise<string>;
+  /**
+   * A stored voice note's transcript, transcribed once (`sdk.history.transcribe`;
+   * default: refused). Only a message `sdk.history.messages` gives: the caller checks.
+   */
+  transcribe?: (chatId: number, messageId: number) => Promise<string>;
   /** The bot's Mini Apps, once they are there (none without `apps:`). */
   apps?: () => HostApps | undefined;
   /** The bundled extensions' manifests (default: none). */
@@ -1011,6 +1018,13 @@ export class ExtensionHost {
         messages: (query) => readHistory(deps, query),
         sessionMessages: (query) => readSessionHistory(deps, query),
         secretaryMessages: (query) => readSecretaryHistory(deps, query),
+        transcription: async () => (await deps.transcription?.()) ?? "not-configured",
+        transcribe: async (chatId, messageId) => {
+          if (deps.transcribe === undefined) {
+            throw new Error("this switchboard does not transcribe");
+          }
+          return deps.transcribe(chatId, messageId);
+        },
       },
       permissions: {
         check: async (request) => {
@@ -1796,6 +1810,7 @@ export function readHistory(
     chats: query.chats,
     excludeChats: query.excludeChats,
     after: query.after,
+    notes: query.notes,
     limit: query.limit,
   });
   const access = new Map<number, boolean>();
@@ -1843,6 +1858,14 @@ export function readHistory(
       ...(own && row.session !== undefined && { session: row.session }),
       ...(row.chatUsername !== undefined && { chatUsername: row.chatUsername }),
       ...(row.kind !== undefined && { kind: row.kind }),
+      ...(row.note !== undefined && {
+        note: {
+          kind: row.note.kind,
+          ...(row.note.duration !== undefined && { duration: row.note.duration }),
+          ...(row.note.transcript?.ok === true && { transcript: row.note.transcript.text }),
+          ...(row.note.transcript?.ok === false && { failed: true }),
+        },
+      }),
     });
   }
   return messages;

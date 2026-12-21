@@ -544,7 +544,16 @@ export interface StoredMessagesQuery {
   excludeChats?: readonly number[] | undefined;
   /** After this message: its chat, thread (0 for none), time and seq. */
   after?: { chatId: number; threadId: number; at: number; seq: number } | undefined;
+  /** Voice and video notes without a caption too (their text is empty). */
+  notes?: boolean | undefined;
   limit: number;
+}
+
+/** A voice or video note's part of a stored message: its length and stored transcript. */
+export interface StoredNote {
+  kind: "voice" | "video_note";
+  duration?: number;
+  transcript?: { ok: true; text: string } | { ok: false; error: string };
 }
 
 /** A stored message as {@link MessageStore.storedMessages} gives it. */
@@ -574,6 +583,8 @@ export interface StoredRow {
   chatUsername?: string;
   /** The message's kind: its media's, else text. */
   kind?: string;
+  /** A voice or video note's length and stored transcript. */
+  note?: StoredNote;
 }
 
 /** Which messages keep changes: a history query, optionally narrowed to one ephemeral message. */
@@ -2342,16 +2353,19 @@ export class MessageStore {
    * Stored messages for an extension reading the bot's history
    * (`sdk.history.messages`): conversation by conversation (a chat, then its
    * thread, none first), each in time order, after a cursor. Only messages
-   * people and the bot wrote with text: not ephemeral, deleted, refused or
-   * channel posts, nor the switchboard's status and intro messages. Strangers
-   * are left to the caller (it knows who has access).
+   * people and the bot wrote with text (and, with `notes`, voice and video
+   * notes without one): not ephemeral, deleted, refused or channel posts, nor
+   * the switchboard's status and intro messages. Strangers are left to the
+   * caller (it knows who has access).
    */
   storedMessages(query: StoredMessagesQuery): StoredRow[] {
     const where = [
       "m.ephemeral_id IS NULL",
       "m.deleted_at IS NULL",
       "m.chat_type <> 'channel'",
-      "m.text IS NOT NULL AND trim(m.text) <> ''",
+      query.notes === true
+        ? "((m.text IS NOT NULL AND trim(m.text) <> '') OR md.kind IN ('voice', 'video_note'))"
+        : "m.text IS NOT NULL AND trim(m.text) <> ''",
       "m.action <> 'refuse'",
       "NOT (m.action = 'ignore' AND m.reason = 'not-allowed')",
       "(m.action <> 'sent' OR m.sent_by IS NULL OR m.sent_by NOT IN ('status', 'intro'))",
@@ -2385,7 +2399,8 @@ export class MessageStore {
         `SELECT m.id, m.chat_id, m.chat_type, m.thread_id, m.message_id, m.sent_at, m.sender_id,
                 m.sender_name, m.text, m.action, m.forward_from, m.reply_to, m.sent_by,
                 m.sent_by_identity, m.sent_by_name, m.sender_bot,
-                coalesce(md.kind, 'text') AS kind,
+                coalesce(md.kind, 'text') AS kind, md.duration, md.transcript,
+                md.transcript_status,
                 coalesce(m.chat_username,
                   (SELECT u.chat_username FROM messages u
                      WHERE u.chat_id = m.chat_id AND u.chat_username IS NOT NULL LIMIT 1),
@@ -2404,7 +2419,7 @@ export class MessageStore {
       sent_at: number;
       sender_id: number | null;
       sender_name: string | null;
-      text: string;
+      text: string | null;
       action: string;
       forward_from: string | null;
       reply_to: number | null;
@@ -2413,6 +2428,9 @@ export class MessageStore {
       sent_by_name: string | null;
       sender_bot: number | null;
       kind: string;
+      duration: number | null;
+      transcript: string | null;
+      transcript_status: string | null;
       chat_username: string | null;
     }[];
     return rows.map((row) => ({
@@ -2424,7 +2442,7 @@ export class MessageStore {
       at: row.sent_at,
       ...(row.sender_id !== null && { senderId: row.sender_id }),
       ...(row.sender_name !== null && { senderName: row.sender_name }),
-      text: row.text,
+      text: row.text ?? "",
       action: row.action,
       ...(row.forward_from !== null && { forwarded: true }),
       ...(row.reply_to !== null && { replyTo: row.reply_to }),
@@ -2438,7 +2456,30 @@ export class MessageStore {
       ...(row.sender_bot === 1 && { senderBot: true }),
       ...(row.chat_username !== null && { chatUsername: row.chat_username }),
       kind: row.kind,
+      ...((row.kind === "voice" || row.kind === "video_note") && {
+        note: {
+          kind: row.kind,
+          ...(row.duration !== null && { duration: row.duration }),
+          ...(row.transcript_status === "ok" && {
+            transcript: { ok: true, text: row.transcript ?? "" },
+          }),
+          ...(row.transcript_status === "failed" && {
+            transcript: { ok: false, error: row.transcript ?? "unknown error" },
+          }),
+        },
+      }),
     }));
+  }
+
+  /** Who sent a stored message (none for the bot's own, or when the store doesn't have it). */
+  senderOf(chatId: number, messageId: number): number | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT sender_id FROM messages WHERE chat_id = ? AND message_id = ? AND action <> 'sent'
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, messageId) as { sender_id: number | null } | undefined;
+    return row?.sender_id ?? undefined;
   }
 
   /**

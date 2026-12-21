@@ -252,6 +252,21 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   else `default`), and what it said it is about (`concerns`) is registered as given. Last, for
   the project that collects `secretary`, your private chats that
   [secretary mode](#secretary-chats) recorded (within its retention), chat by chat.
+- **Voice notes:** a voice note in the chats (and a video note, where `transcribe.video-notes`
+  allows them) is read as its stored transcript, marked as the transcript of its sender's voice
+  note, as sessions see it (`[voice message 0:12, transcribed] …`), after any caption. One with no
+  transcript yet is read only by its caption, unless you choose otherwise: the plan says how many
+  there are in range, with a **Transcribe voice notes** button, off until you turn it on. On, each
+  is downloaded and transcribed by the bot's [transcriber](transcription.md) before its batch goes
+  to the model, as a session's `transcribe` does: once, the transcript kept for later reads, with
+  the transcriber's own checks and limits (its length limit, the Bot API's 20 MB download, its
+  timeout). One that can't be (too large, the file gone, the transcriber failed, an attempt that
+  failed before) is read as it would be without, logged, and counted: the progress and the end
+  say how many. The choice is kept with the backfill, so a resumed one keeps it. A message the
+  [excludes](#excludes) keep out is never fetched. When transcription
+  isn't set up for the bot (or isn't ready), the plan says so instead of the button. Voice notes in
+  your secretary chats are read as they are, by their kind: secretary mode's record keeps no file
+  to transcribe; the plan says how many.
 - **How:** one conversation (a chat's topic or thread, the sessions a message is between, or
   one of your secretary chats) at a
   time, its messages in time order, in batches of 30, through the same extractor, vocabulary and
@@ -269,7 +284,7 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   messages from while the extension was on were seen live (whatever the project's `collect` was
   then): both are skipped, so running it again reads only what is left.
 - **Progress:** one message in your private chat, edited as it goes (conversations, messages,
-  model calls, concerns found), with **Stop**: it stops after the batch at hand, keeping what was
+  model calls, voice notes transcribed and skipped when that is on, concerns found), with **Stop**: it stops after the batch at hand, keeping what was
   read. A switchboard restart resumes it after 30 seconds, from where it was.
 
 `/teleclaude status` shows a running backfill. The pace, the batch size, the retry and the number

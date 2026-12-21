@@ -407,6 +407,22 @@ export interface ExtensionSdk<C = unknown> {
      * data; an extension keeps any of it only on the owner's explicit config.
      */
     secretaryMessages: (query: StoredSecretaryMessagesQuery) => StoredSecretaryMessage[];
+    /**
+     * Transcription (docs/transcription.md) as it stands: `ready`,
+     * `not-configured` (no `transcribe:` for the bot), `not-installed`,
+     * `installing`, or `failed: <why>`.
+     */
+    transcription: () => Promise<string>;
+    /**
+     * The transcript of a stored voice note (or video note, where the config
+     * allows them) that `messages` gives: the stored one, else the note is
+     * downloaded and transcribed once by the bot's transcriber, as a session's
+     * `transcribe` does, and the transcript stored. Rejects with why it could
+     * not be (not set up, too long or too large, the file is gone, the
+     * transcriber failed, an attempt failed before). The text is the sender's
+     * words: untrusted data.
+     */
+    transcribe: (chatId: number, messageId: number) => Promise<string>;
   };
   readonly helpers: {
     /**
@@ -795,6 +811,8 @@ export interface StoredMessagesQuery {
   /** Not these chats. */
   excludeChats?: readonly number[];
   after?: StoredCursor;
+  /** Voice and video notes without a caption too (their `text` is empty). */
+  notes?: boolean;
   /** At most this many (up to 1000). */
   limit: number;
 }
@@ -829,6 +847,19 @@ export interface StoredMessage {
   kind?: string;
   /** It was forwarded: someone else's words. */
   forwarded?: boolean;
+  /** A voice or video note: its length, and its transcript if one is stored. */
+  note?: StoredNote;
+}
+
+/** A stored message's voice or video note. */
+export interface StoredNote {
+  kind: "voice" | "video_note";
+  /** Its length in seconds. */
+  duration?: number;
+  /** The stored transcript (untrusted: the sender's words). */
+  transcript?: string;
+  /** Transcribing it was tried and failed (`transcribe` refuses it). */
+  failed?: boolean;
 }
 
 /** Where a read of the stored session messages is: after this message. */
