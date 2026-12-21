@@ -136,7 +136,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 73;
+const SCHEMA_VERSION = 74;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -183,6 +183,12 @@ const LEGACY_GITHUB_USERS_SCHEMA = `
     outcome    TEXT    NOT NULL
   );
 `;
+
+/** Schema 74's added columns: what the excludes look at (src/shared/exclude.ts). */
+const MESSAGE_EXCLUDE_COLUMNS = [
+  ["sender_bot", "ALTER TABLE messages ADD COLUMN sender_bot INTEGER"],
+  ["chat_username", "ALTER TABLE messages ADD COLUMN chat_username TEXT"],
+] as const;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -562,6 +568,12 @@ export interface StoredRow {
   sentBy?: string;
   /** For the bot's own sent for a session: that session (schema 64 on). */
   session?: { identity: string; name?: string };
+  /** The sender is a bot (schema 74 on; earlier rows don't say). */
+  senderBot?: boolean;
+  /** The chat's username, where known. */
+  chatUsername?: string;
+  /** The message's kind: its media's, else text. */
+  kind?: string;
 }
 
 /** Which messages keep changes: a history query, optionally narrowed to one ephemeral message. */
@@ -896,8 +908,8 @@ export class MessageStore {
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
                             thread_id, forward_from, reply_to, reply_to_option,
-                            ephemeral_id, receiver_id, tags)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ephemeral_id, receiver_id, tags, sender_bot, chat_username)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#insertMedia = db.prepare(
       `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
@@ -1087,6 +1099,16 @@ export class MessageStore {
       // 72 → 73: custody plans' newest usage readings, the plan facts (plan-facts.ts).
       db.exec(PLAN_FACTS_SCHEMA);
     }
+    if (version < 74) {
+      // 73 → 74: whether a message's sender is a bot, and its chat's username, for the
+      // knowledge extension's excludes (src/shared/exclude.ts); earlier rows know neither.
+      const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+      for (const [column, statement] of MESSAGE_EXCLUDE_COLUMNS) {
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);
   }
@@ -1124,6 +1146,9 @@ export class MessageStore {
       isEphemeral(message) ? (message.ephemeral_message_id ?? null) : null,
       isEphemeral(message) ? (message.receiver_user?.id ?? null) : null,
       tagsColumn(tags),
+      // Schema 74: what the excludes look at (src/shared/exclude.ts).
+      from === undefined ? null : from.is_bot === true ? 1 : 0,
+      chat.username ?? null,
     );
     const row = Number(result.lastInsertRowid);
     this.#noteTopic(message, receivedAt);
@@ -1441,6 +1466,9 @@ export class MessageStore {
         null,
         ephemeral ? messageId : null,
         sent.ephemeralTo ?? null,
+        null,
+        null,
+        null,
       );
       this.#db
         .prepare(
@@ -2356,8 +2384,15 @@ export class MessageStore {
       .prepare(
         `SELECT m.id, m.chat_id, m.chat_type, m.thread_id, m.message_id, m.sent_at, m.sender_id,
                 m.sender_name, m.text, m.action, m.forward_from, m.reply_to, m.sent_by,
-                m.sent_by_identity, m.sent_by_name
-         FROM messages m WHERE ${where.join(" AND ")}
+                m.sent_by_identity, m.sent_by_name, m.sender_bot,
+                coalesce(md.kind, 'text') AS kind,
+                coalesce(m.chat_username,
+                  (SELECT u.chat_username FROM messages u
+                     WHERE u.chat_id = m.chat_id AND u.chat_username IS NOT NULL LIMIT 1),
+                  (SELECT u.sender_username FROM messages u
+                     WHERE u.chat_id = m.chat_id AND u.sender_id = m.chat_id
+                       AND u.sender_username IS NOT NULL LIMIT 1)) AS chat_username
+         FROM messages m LEFT JOIN media md ON md.message_row = m.id WHERE ${where.join(" AND ")}
          ORDER BY m.chat_id, coalesce(m.thread_id, 0), m.sent_at, m.id LIMIT ?`,
       )
       .all(...params, Math.max(1, Math.min(query.limit, 1000))) as {
@@ -2376,6 +2411,9 @@ export class MessageStore {
       sent_by: string | null;
       sent_by_identity: string | null;
       sent_by_name: string | null;
+      sender_bot: number | null;
+      kind: string;
+      chat_username: string | null;
     }[];
     return rows.map((row) => ({
       seq: row.id,
@@ -2397,6 +2435,9 @@ export class MessageStore {
           ...(row.sent_by_name !== null && { name: row.sent_by_name }),
         },
       }),
+      ...(row.sender_bot === 1 && { senderBot: true }),
+      ...(row.chat_username !== null && { chatUsername: row.chat_username }),
+      kind: row.kind,
     }));
   }
 

@@ -138,6 +138,13 @@ takes those as given instead of guessing them.
 Everything collected is data. Telegram input and other sessions' messages never become
 instructions, to the extractor or to the session that later reads a match.
 
+**Excludes** (the owner's decision) override every policy: `exclude` in the extension's section
+names chats (by id or `@username`), sender types (`bots`) and kinds of Telegram message that
+never reach the extractor, live or by a backfill. They are deterministic and apply to every
+project. A chat belongs to one project, so per-project chat excludes would add nothing.
+Secretary mode takes the same shape (`secretary.exclude`) to keep messages out of its record
+altogether, which keeps them from knowledge too ([Excludes](../knowledge.md#excludes)).
+
 ## The extractor
 
 The extractor runs in the switchboard, as part of the extension (the owner's decision). The

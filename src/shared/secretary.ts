@@ -5,6 +5,8 @@
  * The types shared by the config, the switchboard, the protocol and the plugin.
  */
 
+import type { ExcludeFilter } from "./exclude.js";
+
 /**
  * One chat's settings (`secretary.chats`, or the owner's runtime change):
  * two independent switches, any combination valid.
@@ -85,6 +87,8 @@ export interface SecretaryConfig {
   deletions: "record" | "notify";
   /** The text sent to someone else who connects the bot (at most once a day each). */
   refusal: string;
+  /** What is never recorded (`secretary.exclude`): by chat, sender type and message kind. */
+  exclude?: ExcludeFilter;
 }
 
 export const DEFAULT_SECRETARY_ROLE = "secretary";

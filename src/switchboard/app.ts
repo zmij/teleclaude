@@ -40,6 +40,7 @@ import {
   type StrangersConfig,
   strangerRules,
 } from "../shared/config.js";
+import { messageKind } from "../shared/exclude.js";
 import {
   FormatError,
   type Formatted,
@@ -896,6 +897,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       observe({
         type: "sent",
         chatId: sent.chatId,
+        kind: sent.media?.kind ?? "text",
         ...(sent.threadId !== undefined && { threadId: sent.threadId }),
         messageIds: sent.messageIds,
         ...(sent.replyTo !== undefined && { replyTo: sent.replyTo }),
@@ -4025,6 +4027,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           type: "message",
           chatId: message.chat.id,
           chatType: message.chat.type,
+          ...(message.chat.username !== undefined && { chatUsername: message.chat.username }),
+          kind: messageKind(message as unknown as Record<string, unknown>),
           ...(threadId !== undefined && { threadId }),
           messageId: message.message_id,
           ...(repliedTo !== undefined &&

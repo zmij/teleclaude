@@ -1825,6 +1825,7 @@ export function readHistory(
         : {
             id: row.senderId as number,
             ...(row.senderName !== undefined && { name: row.senderName }),
+            ...(row.senderBot === true && { bot: true }),
           },
       text: row.text,
       via: own
@@ -1840,6 +1841,8 @@ export function readHistory(
         }),
       ...(row.forwarded === true && { forwarded: true }),
       ...(own && row.session !== undefined && { session: row.session }),
+      ...(row.chatUsername !== undefined && { chatUsername: row.chatUsername }),
+      ...(row.kind !== undefined && { kind: row.kind }),
     });
   }
   return messages;
@@ -1892,6 +1895,7 @@ export function readSecretaryHistory(
       cursor: { chatId: row.chatId, at: row.at, seq: row.seq },
       chatId: row.chatId,
       ...(row.chatName !== undefined && { chatName: row.chatName }),
+      ...(row.chatUsername !== undefined && { chatUsername: row.chatUsername }),
       ...(row.chatBot === true && { chatBot: true }),
       messageId: row.messageId,
       at: row.at,

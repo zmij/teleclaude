@@ -64,10 +64,28 @@ telegram:
         - "@a_friend" # a username
         - { chat: "@colleague", reply: true } # routed, and the role may answer
         - { chat: 987654321, route: false, reply: true } # answers allowed, not routed
+      exclude: # optional: never recorded, see below
+        chats: ["@a_bot"]
+        senders: [bots]
+        kinds: [sticker]
 ```
 
 The role must be one the bot's `roles:` defines. Give it its own instructions: how to read the
 chats, and when (if ever) to answer.
+
+## Excludes
+
+`exclude` names what is never recorded at all:
+
+- `chats`, by user id or `@username`;
+- `senders: [bots]`, messages sent by bots;
+- `kinds`, kinds of Telegram message (`text`, `photo`, `voice`, `sticker`, … as in
+  [Knowledge: excludes](knowledge.md#excludes)).
+
+An excluded message isn't stored, isn't passed to the secretary role, and doesn't reach
+extensions such as knowledge. That holds for its edits too, and for what the role sends into an
+excluded chat. The filter is deterministic and applies from when it is set. Messages already
+recorded stay until retention removes them.
 
 ## Changing chats while the bot runs
 
