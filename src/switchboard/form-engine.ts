@@ -202,6 +202,12 @@ export interface FormPort {
    * edit or a delete of a form's message failed, so nothing stale stays pressable.
    */
   removeButtons(chatId: number, messageId: number): Promise<void>;
+  /**
+   * The thread a message to this chat and thread goes to: in a private chat with topics, one
+   * that names none lands in a topic (General, or the owner's active one). The prompt's dialogue
+   * is opened there, where the answer comes from. None: the thread as given.
+   */
+  sendsTo?(chatId: number, threadId: number | undefined): Promise<number | undefined>;
   /** A ForceReply prompt; its message id. */
   prompt(
     chatId: number,
@@ -731,9 +737,11 @@ export class FormEngine<S, I> {
     }
     await this.#dropPrompt(live);
     const text = `${error === undefined ? "" : `⚠️ ${error}\n\n`}✍️ ${field.ask}\n\nReply here, or send /cancel to go back to the form.`;
+    // The thread the prompt lands in: its dialogue is keyed there, where the answer comes from.
+    const thread = (await this.#port.sendsTo?.(live.chatId, live.threadId)) ?? live.threadId;
     live.promptId = await this.#port.prompt(
       live.chatId,
-      live.threadId,
+      thread,
       text,
       field.placeholder.slice(0, 64),
     );
@@ -741,7 +749,7 @@ export class FormEngine<S, I> {
     live.dialog = this.#port.dialog(
       this.dialogName,
       live.chatId,
-      live.threadId,
+      thread,
       live.promptId,
       live.dialog,
     );

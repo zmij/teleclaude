@@ -84,7 +84,7 @@ batched, and the extractor never sees it.
 - **Messages between sessions** belong to no chat and have no Telegram kind: excludes don't
   apply to them.
 - **What the store knows:** a backfill reads the bot's stored messages. Whether a sender is a
-  bot, and a group's username, are recorded since schema 73. In older messages a group
+  bot, and a group's username, are recorded since schema 74. In older messages a group
   excluded by `@username` is matched only where a later message recorded its username, and a
   bot's message isn't known as one. (A backfill reads a bot's messages only when the bot was
   given access the way a person is.)

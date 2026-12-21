@@ -63,6 +63,7 @@ import {
   ONE_SHOT_LINKS_SENT_STEP,
   OneShotLinkStore,
 } from "./one-shot-links.js";
+import { PLAN_FACTS_SCHEMA, PlanFactStore } from "./plan-facts.js";
 import { POLL_ORIGIN_STEP, POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { PRIVATE_CHATS_BACKFILL, PRIVATE_CHATS_SCHEMA, PrivateChatStore } from "./private-chats.js";
 import { RESTART_NOTES_SCHEMA, RestartNoteStore } from "./restart-notes.js";
@@ -135,7 +136,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 73;
+const SCHEMA_VERSION = 74;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -183,7 +184,7 @@ const LEGACY_GITHUB_USERS_SCHEMA = `
   );
 `;
 
-/** Schema 73's added columns: what the excludes look at (src/shared/exclude.ts). */
+/** Schema 74's added columns: what the excludes look at (src/shared/exclude.ts). */
 const MESSAGE_EXCLUDE_COLUMNS = [
   ["sender_bot", "ALTER TABLE messages ADD COLUMN sender_bot INTEGER"],
   ["chat_username", "ALTER TABLE messages ADD COLUMN chat_username TEXT"],
@@ -567,7 +568,7 @@ export interface StoredRow {
   sentBy?: string;
   /** For the bot's own sent for a session: that session (schema 64 on). */
   session?: { identity: string; name?: string };
-  /** The sender is a bot (schema 73 on; earlier rows don't say). */
+  /** The sender is a bot (schema 74 on; earlier rows don't say). */
   senderBot?: boolean;
   /** The chat's username, where known. */
   chatUsername?: string;
@@ -840,6 +841,8 @@ export class MessageStore {
   readonly timers: TimerStore;
   /** Per-user grants and denials (docs/design/model-tools.md#grants-and-denials). */
   readonly permissionGrants: GrantStore;
+  /** Custody plans' newest usage readings (plan-facts.ts). */
+  readonly planFacts: PlanFactStore;
   /** Single-use links: uploads and secrets (one-shot-links.ts). */
   readonly oneShotLinks: OneShotLinkStore;
   readonly stickerStash: StickerStashStore;
@@ -889,6 +892,7 @@ export class MessageStore {
     this.jobs = new JobStore(db);
     this.timers = new TimerStore(db);
     this.permissionGrants = new GrantStore(db);
+    this.planFacts = new PlanFactStore(db);
     this.oneShotLinks = new OneShotLinkStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
@@ -1092,7 +1096,11 @@ export class MessageStore {
       db.exec(`BEGIN; ${USAGE_SOURCE_STEP} ${IMAGE_USAGE_SOURCE_STEP} COMMIT;`);
     }
     if (version < 73) {
-      // 72 → 73: whether a message's sender is a bot, and its chat's username, for the
+      // 72 → 73: custody plans' newest usage readings, the plan facts (plan-facts.ts).
+      db.exec(PLAN_FACTS_SCHEMA);
+    }
+    if (version < 74) {
+      // 73 → 74: whether a message's sender is a bot, and its chat's username, for the
       // knowledge extension's excludes (src/shared/exclude.ts); earlier rows know neither.
       const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
       for (const [column, statement] of MESSAGE_EXCLUDE_COLUMNS) {
@@ -1138,7 +1146,7 @@ export class MessageStore {
       isEphemeral(message) ? (message.ephemeral_message_id ?? null) : null,
       isEphemeral(message) ? (message.receiver_user?.id ?? null) : null,
       tagsColumn(tags),
-      // Schema 73: what the excludes look at (src/shared/exclude.ts).
+      // Schema 74: what the excludes look at (src/shared/exclude.ts).
       from === undefined ? null : from.is_bot === true ? 1 : 0,
       chat.username ?? null,
     );

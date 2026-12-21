@@ -81,7 +81,7 @@ describe("AllWatchStore", () => {
     const check = new DatabaseSync(file);
     expect(
       (check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(73);
+    ).toBe(74);
     check.close();
   });
 });

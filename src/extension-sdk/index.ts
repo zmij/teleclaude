@@ -809,7 +809,7 @@ export interface StoredMessage {
   at: number;
   /**
    * The sender: a person, or for the bot's own messages the bot (id 0). `bot`:
-   * the sender is a bot (recorded from schema 73 on).
+   * the sender is a bot (recorded from schema 74 on).
    */
   from: { id: number; name?: string; bot?: boolean };
   /** The text or caption (untrusted). */

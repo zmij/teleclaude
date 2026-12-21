@@ -115,6 +115,9 @@ export const ATTACH_GRACE_MS = 60_000;
  */
 export const KEPT_COPIES = 1_000;
 
+/** A usage reading, with the custody plan the harness that read it was launched on. */
+export type PlanReading = LimitsReading & { plan?: string };
+
 /** Answers the spawn form's query: the answer, or rejects with why there is none. */
 export type SpawnQueryHandler = (event: SpawnQueryEvent) => Promise<unknown>;
 
@@ -197,7 +200,7 @@ export class SwitchboardLink implements TelegramOut {
   readonly #onSpawnControl: SpawnControlHandler | undefined;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
-  #limits: LimitsReading | undefined;
+  #limits: PlanReading | undefined;
   /** The session's `h_` commands for the menu, sent again after a reconnect. */
   #menu: readonly MenuEntry[] | undefined;
   #sessionId: string | undefined;
@@ -1001,7 +1004,7 @@ export class SwitchboardLink implements TelegramOut {
    * The session's usage reading (#225, step 6), for the switchboards to pick the
    * front desk by. Sent again after a reconnect.
    */
-  reportLimits(reading: LimitsReading): void {
+  reportLimits(reading: PlanReading): void {
     this.#limits = reading;
     for (const t of this.#terminals) {
       if (t.hosted !== undefined) {
@@ -1044,7 +1047,7 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
-  async #sendLimits(hosted: Hosted, reading: LimitsReading): Promise<void> {
+  async #sendLimits(hosted: Hosted, reading: PlanReading): Promise<void> {
     try {
       await hosted.connection.request({
         type: "limits",
@@ -1052,6 +1055,7 @@ export class SwitchboardLink implements TelegramOut {
         windows: reading.windows,
         limited: reading.limited,
         ...(reading.resetsAt !== undefined && { resetsAt: reading.resetsAt }),
+        ...(reading.plan !== undefined && { plan: reading.plan }),
       });
     } catch (error) {
       // Not attached (yet): the next reading goes again.

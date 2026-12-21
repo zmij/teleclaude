@@ -171,6 +171,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   access: refuse(`access ${OWNER_ONLY}`),
   bots: refuse(`bots ${OWNER_ONLY}`),
   logs: refuse(`logs ${OWNER_ONLY}`),
+  "bot-plans": refuse(`bot-plans ${OWNER_ONLY}`),
   // The owner's personal chats (secretary mode): the switchboard checks the role.
   secretary: allow,
   "guard-decide": refuse(`guard-decide ${OWNER_ONLY}`),

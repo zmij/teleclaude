@@ -40,6 +40,28 @@ telegram:
 `;
 
 describe("parseConfig", () => {
+  describe("the bot's plans (custody:)", () => {
+    const withCustody = (custody: string) =>
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    custody:\n${custody}`;
+
+    it("takes plan names in order, each once; none without the key", () => {
+      expect(
+        parseConfig(withCustody("      plans: [max, pro, max]\n")).bots.get("a")?.custody,
+      ).toEqual({ plans: ["max", "pro"] });
+      expect(parseConfig(withCustody("      plans: []\n")).bots.get("a")?.custody).toEqual({
+        plans: [],
+      });
+      expect(parseConfig(twoBots).bots.get("alpha_bot")?.custody).toBeUndefined();
+    });
+
+    it("refuses what is not a plan name", () => {
+      expect(() => parseConfig(withCustody("      plans: [../x]\n"))).toThrow("is not a plan name");
+      expect(() => parseConfig(withCustody("      plans: max\n"))).toThrow(
+        "must be a list of plan names",
+      );
+    });
+  });
+
   describe("commands answering inline", () => {
     let dir: string;
     beforeEach(async () => {
