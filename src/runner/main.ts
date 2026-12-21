@@ -151,6 +151,18 @@ import {
 } from "./proxy.js";
 import { relay } from "./relay.js";
 import {
+  currentTarget,
+  diskInstallDeps,
+  diskReleaseFiles,
+  fetchLatest,
+  installHome,
+  installRelease,
+  offeredOnce,
+  ownRelease,
+  RELEASE_CHECK_MS,
+  ReleaseWatch,
+} from "./releases.js";
+import {
   type EffectiveRun,
   effectiveRun,
   findRunnerConfig,
@@ -1117,14 +1129,24 @@ async function runRunner(run: RunArgs): Promise<number> {
     read: (file: string) => readFileSync(file, "utf8"),
     exists: (file: string) => existsSync(file),
   };
+  // A runner installed on its own (the installation script's releases/<version>): it follows
+  // `current` as a plugin's follows the plugin, and may look for new releases (releases.ts).
+  const installation = installHome(homedir());
+  const standalone = ownRelease(ownRoot, installation) !== undefined;
   if (!updates) {
     debug("plugin updates: off");
+  } else if (standalone) {
+    debug(`a release of ${installation}: following its current`);
   } else if (!followsUpdates(ownRoot, configDir)) {
     log(`running from ${ownRoot}, not Claude Code's plugin cache: no automatic updates`);
   }
   const restart = new RunnerRestart({
     ownRoot,
-    installed: () => (updates ? upgradeTarget(ownRoot, configDir, upgradeFiles) : undefined),
+    installed: () =>
+      updates
+        ? (upgradeTarget(ownRoot, configDir, upgradeFiles) ??
+          currentTarget(ownRoot, installation, diskReleaseFiles))
+        : undefined,
     idle: () => [...sessions.values()].every((session) => session.conversation.idle),
     stop: () => controller.abort(),
     stopping: () => controller.signal.aborted,
@@ -1186,7 +1208,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     ...(defaultModel !== undefined && { defaultModel }),
     spawnDefault: effective.spawn.lifetime,
     menu: (session) => menuFor(effective.menu, session),
-    onPress: (label) => codex?.onPress(label) ?? false,
+    onPress: (label) => codex?.onPress(label) === true || releaseWatch?.onPress(label) === true,
     ended: (session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
@@ -1337,6 +1359,30 @@ async function runRunner(run: RunArgs): Promise<number> {
     });
     sessions.set(name, own);
   }
+  // New releases for a runner installed on its own (`runner.updates: ask` or `auto`). Asked and
+  // told in its own session's topic; without one, `ask` has nowhere to ask, and `auto` only logs.
+  const releaseMode = target.bot.runner?.releases ?? "manual";
+  if (updates && standalone && releaseMode === "ask" && own === undefined) {
+    log(
+      "runner.updates: ask needs the runner's own session to ask in: no new releases are offered",
+    );
+  }
+  const releaseWatch =
+    updates &&
+    standalone &&
+    (releaseMode === "auto" || (releaseMode === "ask" && own !== undefined))
+      ? new ReleaseWatch({
+          mode: releaseMode,
+          version: readBuild().version,
+          latest: fetchLatest,
+          install: (release) => installRelease(release, installation, diskInstallDeps),
+          offered: (release) => offeredOnce(installation, release),
+          // The runner's own matters: in its own bot's chat only (#287).
+          send: async (text, options) => own?.link.send(text, { ...options, own: true }),
+          installed: () => restart.check(),
+          log,
+        })
+      : undefined;
   const version = readBuild().version;
   const bots = `${bot === undefined ? "" : ` for ${bot}`}${others.length === 0 ? "" : ` (also attached to ${others.map((other) => other.bot).join(", ")})`}`;
   log(
@@ -1378,6 +1424,13 @@ async function runRunner(run: RunArgs): Promise<number> {
     });
     // The link waits until it is linked before it sends.
     void codex.check();
+  }
+  if (releaseWatch !== undefined) {
+    // The link waits until it is linked before it sends.
+    void releaseWatch.check();
+    const timer = setInterval(() => void releaseWatch.check(), RELEASE_CHECK_MS);
+    timer.unref();
+    controller.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
   }
   // Told in its own session's topic; without one, only in its log.
   if (updatedFrom !== undefined && updatedFrom !== version) {
@@ -1550,10 +1603,10 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
     restartRoot =
       (run.updates === false
         ? undefined
-        : upgradeTarget(ownRoot, claudeConfigDir(), {
+        : (upgradeTarget(ownRoot, claudeConfigDir(), {
             read: (file) => readFileSync(file, "utf8"),
             exists: (file) => existsSync(file),
-          })) ?? ownRoot;
+          }) ?? currentTarget(ownRoot, installHome(homedir()), diskReleaseFiles))) ?? ownRoot;
     log(`${RESTART_SIGNAL}: restarting once the sessions' turns end`);
     controller.abort();
   });

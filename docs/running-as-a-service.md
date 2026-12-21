@@ -657,7 +657,7 @@ Under the runner, your private chat with the bot is the session's terminal:
       runner:
         progress: line # none | line | each
         drafts: true # stream answers as drafts with a Stop button
-        updates: true # restart on a newly installed plugin version between turns
+        updates: true # restart on a newly installed version between turns; installed on its own: manual | ask | auto
         brief: false # a brief of each session's work in its topic (below); default off
         stall: # when to tell you a turn may be stuck; false: never
           model: 2m # no output from Claude's API
@@ -710,7 +710,14 @@ Under the runner, your private chat with the bot is the session's terminal:
   (▶️ Continue) or drop it with what waited (🗑 Drop); a message of yours goes on too, `/stop`
   drops. When Claude Code installs a newer teleclaude, the runner restarts itself on it as soon
   as nothing runs, and says so with one silent message; `--no-updates` or `updates: false` keeps
-  it on the version it started with.
+  it on the version it started with. A runner installed on its own (the installation script,
+  without Claude Code's plugin) does the same when `current` moves to another release, and
+  `updates:` says how new releases come: `manual` (as `true`), only when you run the script again;
+  `ask`, it looks for a newer release every 6 hours and asks you in your private chat with the bot,
+  with an Install button, once per version; `auto`, it installs one by itself and tells you.
+  Either way it installs as the script does, then restarts on it between turns. A runner without
+  a session of its own (`session: false`) has nowhere to ask: `ask` offers nothing there (its log
+  says so), and `auto` installs and says so in its log only.
 - **`/restart_runner`** in the session's topic restarts the whole runner, with every session of
   it, as soon as nothing runs in any of them: on the installed teleclaude version (unless
   updates are off), its config read again, no `systemctl restart` needed. `kill -USR2 <pid>`

@@ -5038,6 +5038,14 @@ function refuseRenamedKeys(
 /** Keys a bot's settings file may not hold: secrets stay in the private config file. */
 /** How much of a runner session's tool activity the owner sees (`runner: progress:`). */
 export const RUNNER_PROGRESS = ["none", "line", "each"] as const;
+
+/**
+ * How a runner installed on its own (the installation script's `current`, not the plugin) gets
+ * new releases: `manual`, only when you run the script again; `ask`, it looks for one now and
+ * then and asks the owner; `auto`, it installs one by itself.
+ */
+export const RELEASE_MODES = ["manual", "ask", "auto"] as const;
+export type ReleaseMode = (typeof RELEASE_MODES)[number];
 export type RunnerProgress = (typeof RUNNER_PROGRESS)[number];
 
 export interface RunnerConfig {
@@ -5053,6 +5061,11 @@ export interface RunnerConfig {
    * turns (default true); false: it keeps running the version it started with.
    */
   updates: boolean;
+  /**
+   * `updates: manual | ask | auto` (`true` is `manual`): how a runner installed on its own gets
+   * new releases; restarting on them is {@link updates}. A plugin's runner follows the plugin.
+   */
+  releases: ReleaseMode;
   /**
    * Stall checks (`stall:`): how long a turn may wait on Claude's API with no
    * output, and a tool call go without a result, before the owner is told and
@@ -5455,10 +5468,15 @@ function parseRunner(value: unknown, where: string): RunnerConfig {
   if (typeof drafts !== "boolean") {
     throw new ConfigError(`${where}.drafts must be true or false`);
   }
-  const updates = map.updates ?? true;
-  if (typeof updates !== "boolean") {
-    throw new ConfigError(`${where}.updates must be true or false`);
+  const given = map.updates ?? true;
+  if (
+    typeof given !== "boolean" &&
+    !(typeof given === "string" && (RELEASE_MODES as readonly string[]).includes(given))
+  ) {
+    throw new ConfigError(`${where}.updates must be true, false, ${RELEASE_MODES.join(", ")}`);
   }
+  const updates = given !== false;
+  const releases: ReleaseMode = typeof given === "string" ? (given as ReleaseMode) : "manual";
   const stall = parseRunnerStall(map.stall, `${where}.stall`);
   const brief = map.brief ?? false;
   if (typeof brief !== "boolean") {
@@ -5468,6 +5486,7 @@ function parseRunner(value: unknown, where: string): RunnerConfig {
     progress: progress as RunnerProgress,
     drafts,
     updates,
+    releases,
     stall,
     ...(brief && { brief: true as const }),
   };
