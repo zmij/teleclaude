@@ -1479,6 +1479,62 @@ describe("switchboard IPC with several sessions", () => {
         ).rejects.toMatchObject({ code: "not-attached" });
       });
 
+      it("keeps the model tools a runner serves, from runner and model-capabilities", async () => {
+        const capability = (plan: string) => ({
+          capability: "images.generate" as const,
+          provider: "codex",
+          harness: "codex",
+          plan,
+          models: [{ model: "gpt-image-2", edits: true, sizes: ["auto"] }],
+          ready: { ok: true as const },
+        });
+        const runner = "0123456789abcdef";
+        const hosted = await SwitchboardConnection.connect(socketPath);
+        open.push(hosted);
+        await hosted.request({
+          type: "runner",
+          sessionId: "img",
+          name: "images",
+          modelFacts: { runner, harnesses: ["codex"], capabilities: [capability("chatgpt")] },
+        });
+        expect(server.servableModels()).toMatchObject([
+          { runner, name: "images", user: "local", capability: capability("chatgpt") },
+        ]);
+        // A spawn of the same runner reports on its own link: still one runner.
+        const spawn = await SwitchboardConnection.connect(socketPath);
+        open.push(spawn);
+        await spawn.request({
+          type: "runner",
+          sessionId: "img-spawn",
+          name: "spawn",
+          modelFacts: { runner, harnesses: ["codex"], capabilities: [capability("chatgpt")] },
+        });
+        expect(server.servableModels()).toHaveLength(1);
+        await hosted.request({
+          type: "model-capabilities",
+          sessionId: "img",
+          facts: { runner, harnesses: ["codex"], capabilities: [capability("work")] },
+        });
+        // The newest report of each plan wins; the spawn's link still says chatgpt.
+        expect(server.servableModels().map((entry) => entry.capability.plan)).toEqual([
+          "chatgpt",
+          "work",
+        ]);
+        // Only from the runner's own link.
+        const other = await SwitchboardConnection.connect(socketPath);
+        open.push(other);
+        await expect(
+          other.request({
+            type: "model-capabilities",
+            sessionId: "img",
+            facts: { runner, harnesses: [], capabilities: [] },
+          }),
+        ).rejects.toMatchObject({ code: "not-attached" });
+        hosted.close();
+        spawn.close();
+        await vi.waitFor(() => expect(server.servableModels()).toEqual([]));
+      });
+
       it("carries calls and events between an extension's switchboard part and its runner parts", async () => {
         await server.close();
         const heard: unknown[] = [];

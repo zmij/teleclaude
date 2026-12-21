@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { attachClaude, feed } from "../../test/fixtures/claude-session.js";
 import { type Reply, SwitchboardError } from "../shared/client.js";
+import type { ModelFacts } from "../shared/model-calls.js";
 import type { RequestBody, SessionEvent } from "../shared/protocol.js";
 import type { ButtonPressEvent } from "./asks.js";
 import { Conversation, type OwnerMessage } from "./conversion.js";
@@ -670,6 +671,46 @@ describe("SwitchboardLink", () => {
         type: "spawn-models",
         sessionId: "s1",
         models: [{ provider: "anthropic", available: true, models: ["opus", "sonnet"] }],
+      }),
+    );
+    controller.abort();
+    await running;
+  });
+
+  it("tells the switchboard its model tools in the runner request, and again when they change", async () => {
+    const connections: FakeConnection[] = [];
+    const runner = "0123456789abcdef";
+    let facts: ModelFacts | undefined;
+    const link = new SwitchboardLink(
+      {
+        connect: async () => {
+          const connection = new FakeConnection({ chatId: 7 });
+          connections.push(connection);
+          return connection;
+        },
+        sleep: async () => {},
+        log: () => {},
+        debug: () => {},
+      },
+      { name: "project", onMessage: () => {}, modelFacts: () => facts },
+    );
+    const controller = new AbortController();
+    const running = link.run(controller.signal);
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    // Not checked yet: the claim carries none.
+    expect(connections[0]?.requests[0]).toEqual({
+      type: "runner",
+      sessionId: "s1",
+      name: "project",
+    });
+    facts = { runner, harnesses: [], capabilities: [] };
+    link.reportModelFacts();
+    await vi.waitFor(() =>
+      expect(connections[0]?.requests.at(-1)).toEqual({
+        type: "model-capabilities",
+        sessionId: "s1",
+        facts: { runner, harnesses: [], capabilities: [] },
       }),
     );
     controller.abort();

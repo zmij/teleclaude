@@ -1,5 +1,5 @@
-import type { CodexProcess } from "../../src/bridge/budget.js";
-import { Secret } from "../../src/shared/config.js";
+import type { CodexProcess } from "../../bridge/budget.js";
+import { Secret } from "../../shared/config.js";
 
 /**
  * What the Codex CLI says about making images, asked of `codex app-server` the way Codex's own
@@ -39,7 +39,8 @@ export interface CodexEndpoint {
 
 export type CodexImageAccess =
   | { ok: true; endpoint: CodexEndpoint }
-  | { ok: false; why: string; fix?: string };
+  /** `missing`: the Codex CLI isn't installed, so the harness can't run here at all. */
+  | { ok: false; why: string; fix?: string; missing?: true };
 
 /** Sign-ins Codex makes images with whose token app-server gives (`getAuthStatus`). */
 const EXPORTED_METHODS = new Set(["chatgpt", "chatgptAuthTokens"]);
@@ -151,7 +152,7 @@ export async function readCodexImageAccess(
       });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return { ok: false, why: "the Codex CLI isn't installed", fix: FIX_INSTALL };
+        return { ok: false, why: "the Codex CLI isn't installed", fix: FIX_INSTALL, missing: true };
       }
       throw error;
     }

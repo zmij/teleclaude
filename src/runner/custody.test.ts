@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { CustodianReply, CustodianRequest } from "../shared/custody.js";
 import { parseArgs } from "./args.js";
 import {
+  CODEX_HOME_ENV,
   CustodianClient,
   type CustodyChoice,
   claudeCredentials,
+  codexCredentials,
   currentPlan,
   custodian,
+  custodyPlans,
   keyWarning,
   nextPlan,
   OAUTH_TOKEN_ENV,
@@ -143,6 +146,54 @@ describe("claudeCredentials", () => {
         token: "fake-token",
       })),
     ).rejects.toThrow(/something else/);
+  });
+});
+
+describe("codexCredentials", () => {
+  const codexReply = (id: number): CustodianReply => ({
+    id,
+    ok: true,
+    type: "credentials",
+    plan: "images",
+    provider: "codex",
+    codexHome: "/home/u/.config/teleclaude/custody/images",
+  });
+
+  it("makes a Codex plan's sign-in folder the CODEX_HOME of its calls; a Claude plan's call refuses it", async () => {
+    expect(await codexCredentials("images", async (request) => codexReply(request.id))).toEqual({
+      [CODEX_HOME_ENV]: "/home/u/.config/teleclaude/custody/images",
+    });
+    await expect(
+      claudeCredentials("images", async (request) => codexReply(request.id)),
+    ).rejects.toThrow("plan images is a codex plan, not a Claude one");
+    await expect(
+      codexCredentials("sfp", async (request) => ({
+        id: request.id,
+        ok: true,
+        type: "credentials",
+        plan: "sfp",
+        provider: "claude",
+        token: "fake-token",
+      })),
+    ).rejects.toThrow("plan sfp is a claude plan, not a Codex one");
+  });
+
+  it("lists the plans with the model tools they allow", async () => {
+    const plans = await custodyPlans(async (request) => ({
+      id: request.id,
+      ok: true,
+      type: "plans",
+      plans: [
+        { name: "images", provider: "codex", kind: "codex-home", allow: ["images.generate"] },
+      ],
+      warnings: [],
+    }));
+    expect(plans).toEqual([
+      { name: "images", provider: "codex", kind: "codex-home", allow: ["images.generate"] },
+    ]);
+    await expect(
+      custodyPlans(async (request) => ({ id: request.id, ok: false, error: "no custody.yaml" })),
+    ).rejects.toThrow("no custody.yaml");
   });
 });
 

@@ -6,21 +6,40 @@
  *
  * - `~/.config/teleclaude/custody.yaml` (or under `$XDG_CONFIG_HOME`): the plans, by name,
  *   with their provider, kind and when they were made. No secret is in it.
- * - `~/.config/teleclaude/custody/<plan>/`: a plan's secret, `setup-token` for a Claude plan.
+ * - `~/.config/teleclaude/custody/<plan>/`: a plan's secret, `setup-token` for a Claude plan; for
+ *   a Codex plan of kind `codex-home`, a Codex CLI sign-in (`auth.json`): the folder is the
+ *   `CODEX_HOME` the runner's model calls run with (docs/design/model-tools.md#the-opt-in-on-the-plan).
+ *
+ * A plan may also say which model tools its account may be spent on (`allow:`, by the grants'
+ * capability names); none without it.
  */
 import path from "node:path";
 import { parse } from "yaml";
+import { CAPABILITIES, type Capability, isCapability } from "./grants.js";
 import { encode } from "./ndjson.js";
 
 /** A plan's name: a folder's name under `custody/`, so no dots, slashes or spaces. */
 export const PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-/** The providers a plan may name; `codex` plans are read but not served yet. */
+/**
+ * The providers a plan may name. A `codex` plan is served only as a {@link CODEX_HOME_KIND}, and
+ * only for model calls: sessions on Codex run on the harness's own login.
+ */
 export const PLAN_PROVIDERS = ["claude", "codex"] as const;
 export type PlanProvider = (typeof PLAN_PROVIDERS)[number];
 
 /** A Claude plan's kind: a one-year token from `claude setup-token`. */
 export const SETUP_TOKEN = "setup-token";
+
+/**
+ * A Codex plan's kind: a Codex CLI sign-in in the plan's folder (`custody/<plan>/auth.json`,
+ * made with `CODEX_HOME=<folder> codex login`), which the runner gives `codex app-server` as its
+ * `CODEX_HOME` for model calls; the CLI refreshes it, and nothing else uses it.
+ */
+export const CODEX_HOME_KIND = "codex-home";
+
+/** The sign-in file in a {@link CODEX_HOME_KIND} plan's folder. */
+export const CODEX_AUTH_FILE = "auth.json";
 
 /** One plan as `custody.yaml` lists it (its secret is in its own folder). */
 export interface CustodyPlan {
@@ -29,6 +48,8 @@ export interface CustodyPlan {
   kind: string;
   /** When its credentials were made (`YYYY-MM-DD`), as written. */
   created?: string;
+  /** The model tools its account may be spent on (`allow:`); empty: none. */
+  allow: Capability[];
 }
 
 export interface Custody {
@@ -57,6 +78,11 @@ export function custodyPaths(home: string, env: NodeJS.ProcessEnv = process.env)
 /** A plan's folder. */
 export function planDir(paths: CustodyPaths, plan: string): string {
   return path.join(paths.dir, plan);
+}
+
+/** The sign-in file of a {@link CODEX_HOME_KIND} plan. */
+export function codexAuthFile(paths: CustodyPaths, plan: string): string {
+  return path.join(planDir(paths, plan), CODEX_AUTH_FILE);
 }
 
 /** The file that holds a Claude plan's `setup-token`. */
@@ -104,7 +130,7 @@ export function parseCustody(text: string, file: string): Custody {
     }
     const entry = mapping(value, where, fail);
     for (const key of Object.keys(entry)) {
-      if (!["provider", "kind", "created"].includes(key)) {
+      if (!["provider", "kind", "created", "allow"].includes(key)) {
         custody.warnings.push(`${file}: unknown key ${where}.${key}, ignored`);
       }
     }
@@ -125,9 +151,32 @@ export function parseCustody(text: string, file: string): Custody {
       provider: provider as PlanProvider,
       kind: kind as string,
       ...(created !== undefined && { created }),
+      allow: allowOf(entry.allow, `${where}.allow`, fail),
     });
   }
   return custody;
+}
+
+/** `allow:`: the grants' capability names, each once. */
+function allowOf(value: unknown, where: string, fail: (message: string) => never): Capability[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    return fail(`${where} must be a list of model tools (${CAPABILITIES.join(", ")})`);
+  }
+  const allow: Capability[] = [];
+  for (const entry of value) {
+    if (!isCapability(entry)) {
+      return fail(
+        `${where}: ${JSON.stringify(entry)} is not a model tool (${CAPABILITIES.join(", ")})`,
+      );
+    }
+    if (!allow.includes(entry)) {
+      allow.push(entry);
+    }
+  }
+  return allow;
 }
 
 /** `created:` as written: a date YAML may have read as a string or a Date. */
@@ -180,11 +229,25 @@ export interface PlanInfo {
   created?: string;
   /** Why its credentials can't be given now (no file, a loose mode, ...); undefined when they can. */
   problem?: string;
+  /** The model tools its account may be spent on; absent: none. */
+  allow?: Capability[];
 }
 
-/** What the custodian answers. `token` is only ever in the answer to `credentials`. */
+/**
+ * What the custodian answers. `token` is only ever in the answer to `credentials`. A Codex plan's
+ * credentials are where its sign-in is (`codexHome`, a folder only its user can enter), never the
+ * sign-in itself.
+ */
 export type CustodianReply =
   | { id: number; ok: true; type: "credentials"; plan: string; provider: "claude"; token: string }
+  | {
+      id: number;
+      ok: true;
+      type: "credentials";
+      plan: string;
+      provider: "codex";
+      codexHome: string;
+    }
   | { id: number; ok: true; type: "plans"; plans: PlanInfo[]; warnings: string[] }
   | { id: number; ok: true; type: "version"; version: string }
   | { id: number; ok: true; type: "stop" }
@@ -231,6 +294,20 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
   }
   switch (raw.type) {
     case "credentials":
+      if (raw.provider === "codex") {
+        return typeof raw.plan === "string" &&
+          typeof raw.codexHome === "string" &&
+          path.isAbsolute(raw.codexHome)
+          ? {
+              id: raw.id,
+              ok: true,
+              type: "credentials",
+              plan: raw.plan,
+              provider: "codex",
+              codexHome: raw.codexHome,
+            }
+          : undefined;
+      }
       return typeof raw.plan === "string" &&
         raw.provider === "claude" &&
         typeof raw.token === "string" &&
@@ -277,7 +354,8 @@ function isPlanInfo(value: unknown): value is PlanInfo {
     (PLAN_PROVIDERS as readonly string[]).includes(raw.provider as string) &&
     typeof raw.kind === "string" &&
     (raw.created === undefined || typeof raw.created === "string") &&
-    (raw.problem === undefined || typeof raw.problem === "string")
+    (raw.problem === undefined || typeof raw.problem === "string") &&
+    (raw.allow === undefined || (Array.isArray(raw.allow) && raw.allow.every(isCapability)))
   );
 }
 

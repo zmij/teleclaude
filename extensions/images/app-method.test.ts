@@ -9,10 +9,10 @@ import type {
   PermissionVerdict,
   WatchedJob,
 } from "../../src/extension-sdk/index.js";
+import { ImageError, type ImageProvider } from "../../src/shared/images.js";
 import { keepOf, registerAppMethod } from "./app-method.js";
 import type { ImagesConfig } from "./config.js";
 import { ImageJobs } from "./jobs.js";
-import { ImageError, type ImageProvider } from "./provider.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const DAY = 24 * 60 * 60 * 1000;

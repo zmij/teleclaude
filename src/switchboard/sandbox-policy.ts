@@ -195,6 +195,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   spawn: refuse("a sandbox session spawns nothing"),
   "spawn-answer": refuse("a sandbox link hosts no spawns"),
   "spawn-models": refuse("a sandbox link hosts no spawns"),
+  "model-capabilities": refuse("a sandbox link makes no model calls"),
   "busy-folders": refuse("a sandbox link hosts no spawns"),
   "sandbox-runner": allow,
   runner: refuse("a sandbox's runner takes no terminal in the owner's chat"),

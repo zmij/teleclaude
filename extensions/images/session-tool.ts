@@ -1,9 +1,9 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import type { Caller, ExtensionSdk, ToolResult } from "../../src/extension-sdk/index.js";
+import { type ImageInput, mimeExtension, sniffMime } from "../../src/shared/images.js";
 import type { ImagesConfig } from "./config.js";
 import { type ImageAsk, type ImageJobs, newJobId } from "./jobs.js";
-import { type ImageInput, mimeExtension, sniffMime } from "./provider.js";
 
 /**
  * The session tool (docs/design/model-tools.md#the-session-tool): `images_generate` (the

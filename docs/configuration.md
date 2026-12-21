@@ -1090,8 +1090,9 @@ Opt-in: runner sessions run on **plans**, accounts of yours whose credentials a 
 holds, instead of the account-wide login in `~/.claude` ([design](design/credential-custody.md)).
 Without it, sessions start on their own login as always. So far a plan is a Claude
 `setup-token` (made with `claude setup-token`, valid a year); the owner switches a session among
-its plans from Telegram ([below](#switching-plans)). Plan usage in Telegram, adding plans from
-Telegram and Codex plans come later.
+its plans from Telegram ([below](#switching-plans)). A plan may also allow model tools, so its
+account makes the bot's pictures ([below](#model-tools-on-a-plan)); a Codex plan serves only that,
+so far. Plan usage in Telegram, adding plans from Telegram and Codex plans for sessions come later.
 
 The plans are in `~/.config/teleclaude/custody.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name;
 each plan's secret is in its own folder, `custody/<plan>/`:
@@ -1099,9 +1100,10 @@ each plan's secret is in its own folder, `custody/<plan>/`:
 ```yaml
 plans:
   sfp: # the plan's name: letters, digits, _ and -
-    provider: claude # claude (codex plans are read, not served yet)
+    provider: claude # claude or codex
     kind: setup-token # a claude plan's token is in custody/sfp/setup-token
     created: 2026-12-16 # optional: when the token was made
+    allow: [images.generate] # optional: the model tools this plan's account may be spent on; none without it
 ```
 
 ```sh
@@ -1168,6 +1170,38 @@ version before its first request; a custodian of another version (after a plugin
 stopped and the runner's own started in its place. The old one answers the stop once no
 request of any runner is in flight, and refuses new ones meanwhile. Each runner does this once,
 so two runners of different versions don't take turns restarting it.
+
+### Model tools on a plan
+
+A plan's `allow:` lists the [model tools](images.md) its account may be spent on, by their grants'
+names (`images.generate`); without it, none. The bot's `extensions.images` says whether it has
+image tools at all; the plan says whether this account pays for them. The pictures are made in
+runners, never in the switchboard: a runner whose config has a `custody:` key checks, when it starts
+and when it spawns a session, which of its user's plans allow a model tool and whether its harness
+can serve it there, and reports that to its bots. A runner without `custody:` makes no model calls
+(its sessions can still ask for pictures; another runner makes them).
+
+So far only Codex serves a model tool, image generation, and only on a Codex plan of kind
+`codex-home`: a Codex CLI sign-in of its own, in the plan's folder, which the runner gives
+`codex app-server` as its `CODEX_HOME` for the calls. The CLI refreshes it, and nothing else uses
+it, so your own `codex` login (`~/.codex`) stays apart:
+
+```yaml
+plans:
+  chatgpt:
+    provider: codex
+    kind: codex-home # a Codex CLI sign-in in custody/chatgpt/auth.json
+    allow: [images.generate]
+```
+
+```sh
+mkdir -p -m 700 ~/.config/teleclaude/custody/chatgpt
+CODEX_HOME=~/.config/teleclaude/custody/chatgpt codex login  # a ChatGPT account (not Free)
+```
+
+The custodian checks the folder (yours, mode 700) and `auth.json` in it (yours, mode 600, not a
+link) as it does a token, and gives a runner the folder's path, never the sign-in. The Codex CLI
+must be on the runner's `PATH`. `teleclaude custodian status` lists what each plan allows.
 
 ### Switching plans
 

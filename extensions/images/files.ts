@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type GeneratedImage, mimeExtension } from "./provider.js";
+import { type GeneratedImage, mimeExtension } from "../../src/shared/images.js";
 
 /**
  * Writes a result's images as files in `dir`, which must exist (as for `download`):

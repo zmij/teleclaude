@@ -14,6 +14,7 @@
  */
 import { type Reply, SwitchboardError } from "../shared/client.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
+import type { ModelFacts } from "../shared/model-calls.js";
 import {
   MAX_WRAP_COMMANDS,
   type ModelJobEvent,
@@ -180,6 +181,7 @@ export class SwitchboardLink implements TelegramOut {
   readonly #busy: (() => BusyReport) | undefined;
   readonly #onBusy: ((folders: OtherBusyFolder[]) => void) | undefined;
   readonly #models: (() => ProviderModels[]) | undefined;
+  readonly #modelFacts: (() => ModelFacts | undefined) | undefined;
   readonly #onPartCall: ((event: PartCallEvent) => Promise<ChannelAnswer>) | undefined;
   readonly #onPartEvent: ((event: PartEventEvent) => void) | undefined;
   readonly #onSpawnQuery: SpawnQueryHandler | undefined;
@@ -241,6 +243,8 @@ export class SwitchboardLink implements TelegramOut {
       onBusy?: (folders: OtherBusyFolder[]) => void;
       /** The models the runner offers for spawns now, told in `runner` (and with reportModels). */
       models?: () => ProviderModels[];
+      /** The model tools the runner serves now, told in `runner` (and with reportModelFacts). */
+      modelFacts?: () => ModelFacts | undefined;
       /** The ids of the spawns the runner discarded when it started, told in `runner`. */
       endedSpawns?: readonly string[];
       /** A switchboard part calls one of the runner's extension parts. */
@@ -270,6 +274,7 @@ export class SwitchboardLink implements TelegramOut {
     this.#busy = options.busy;
     this.#onBusy = options.onBusy;
     this.#models = options.models;
+    this.#modelFacts = options.modelFacts;
     this.#endedSpawns = options.endedSpawns ?? [];
     this.#onPartCall = options.onPartCall;
     this.#onPartEvent = options.onPartEvent;
@@ -444,6 +449,22 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
+  /** The runner's model tools changed: told to the switchboards linked (else at the next `runner`). */
+  reportModelFacts(): void {
+    const facts = this.#modelFacts?.();
+    if (facts === undefined) {
+      return;
+    }
+    for (const t of this.#terminals) {
+      const hosted = t.hosted;
+      hosted?.connection
+        .request({ type: "model-capabilities", sessionId: hosted.sessionId, facts })
+        .catch((error: unknown) =>
+          this.#deps.debug(`reporting the model tools failed: ${(error as Error).message}`),
+        );
+    }
+  }
+
   /** The runner's busy folders changed: told to the switchboards linked (else at the next `runner`). */
   reportBusy(): void {
     const busy = this.#busy?.();
@@ -589,6 +610,7 @@ export class SwitchboardLink implements TelegramOut {
         opened.onEvent((event) => this.#onEvent(t, opened, sessionId, event));
         // What it said of the session's model jobs before is stale: it tells again once linked.
         this.#onModelJob?.(undefined, t.bot);
+        const modelFacts = this.#modelFacts?.();
         const reply = await opened.request({
           type: "runner",
           sessionId,
@@ -599,6 +621,7 @@ export class SwitchboardLink implements TelegramOut {
           ...(this.#extensions !== undefined && { extensions: this.#extensions() }),
           ...(this.#busy !== undefined && { busy: this.#busy() }),
           ...(this.#models !== undefined && { models: this.#models() }),
+          ...(modelFacts !== undefined && { modelFacts }),
           ...(this.#endedSpawns.length > 0 && { endedSpawns: [...this.#endedSpawns] }),
         });
         const place = reply.runner ?? { chatId: 0 };
