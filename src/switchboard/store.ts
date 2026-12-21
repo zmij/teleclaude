@@ -63,6 +63,7 @@ import {
   ONE_SHOT_LINKS_SENT_STEP,
   OneShotLinkStore,
 } from "./one-shot-links.js";
+import { PLAN_FACTS_SCHEMA, PlanFactStore } from "./plan-facts.js";
 import { POLL_ORIGIN_STEP, POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { PRIVATE_CHATS_BACKFILL, PRIVATE_CHATS_SCHEMA, PrivateChatStore } from "./private-chats.js";
 import { RESTART_NOTES_SCHEMA, RestartNoteStore } from "./restart-notes.js";
@@ -135,7 +136,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 72;
+const SCHEMA_VERSION = 73;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -828,6 +829,8 @@ export class MessageStore {
   readonly timers: TimerStore;
   /** Per-user grants and denials (docs/design/model-tools.md#grants-and-denials). */
   readonly permissionGrants: GrantStore;
+  /** Custody plans' newest usage readings (plan-facts.ts). */
+  readonly planFacts: PlanFactStore;
   /** Single-use links: uploads and secrets (one-shot-links.ts). */
   readonly oneShotLinks: OneShotLinkStore;
   readonly stickerStash: StickerStashStore;
@@ -877,6 +880,7 @@ export class MessageStore {
     this.jobs = new JobStore(db);
     this.timers = new TimerStore(db);
     this.permissionGrants = new GrantStore(db);
+    this.planFacts = new PlanFactStore(db);
     this.oneShotLinks = new OneShotLinkStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
@@ -1078,6 +1082,10 @@ export class MessageStore {
       // 71 → 72: the runner and the custody plan behind each roll-up row (docs/metering.md);
       // earlier rows keep both empty.
       db.exec(`BEGIN; ${USAGE_SOURCE_STEP} ${IMAGE_USAGE_SOURCE_STEP} COMMIT;`);
+    }
+    if (version < 73) {
+      // 72 → 73: custody plans' newest usage readings, the plan facts (plan-facts.ts).
+      db.exec(PLAN_FACTS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

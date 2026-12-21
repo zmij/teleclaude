@@ -145,6 +145,8 @@ export interface Reply {
   claim?: ClaimResult;
   runtimeSettings?: SettingsReport;
   jobs?: JobsReport;
+  /** `bot-plans`: the bot's plan list; `plans` absent when its config has none. */
+  botPlans?: { plans?: string[] };
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
@@ -336,6 +338,7 @@ export class SwitchboardConnection {
           runtimeSettings: message.runtimeSettings,
         }),
         ...(message.jobs !== undefined && { jobs: message.jobs }),
+        ...(message.botPlans !== undefined && { botPlans: message.botPlans }),
         ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),

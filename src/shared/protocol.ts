@@ -1132,6 +1132,14 @@ function parseLimitWindows(value: unknown): LimitWindow[] {
   });
 }
 
+/** A custody plan's name off the wire. */
+function planName(value: unknown): string {
+  if (typeof value !== "string" || !PLAN_NAME.test(value)) {
+    throw new ProtocolError("plan must be a plan's name");
+  }
+  return value;
+}
+
 function parseResetsAt(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
     throw new ProtocolError("resetsAt must be a time in ms since epoch");
@@ -1293,7 +1301,17 @@ type RequestKind =
       windows: LimitWindow[];
       limited: boolean;
       resetsAt?: number;
+      /**
+       * The custody plan the reading came from (the plan its harness was launched on), so the
+       * switchboard keeps it as that plan's fact (docs/design/credential-custody.md#usage-and-limits).
+       */
+      plan?: string;
     }
+  /**
+   * The bot's own plan list (`custody.plans` in its config): the plans its runners' sessions run
+   * on. Any client may ask: it holds plan names only.
+   */
+  | { id: number; type: "bot-plans"; sessionId: string }
   /**
    * A message to another of the bot's sessions (#225, step 11), named by its
    * identity or, when only one session goes by it, its name. A session that
@@ -3329,6 +3347,8 @@ export type Response =
       claim?: ClaimResult;
       runtimeSettings?: SettingsReport;
       jobs?: JobsReport;
+      /** `bot-plans`: the bot's plan list; `plans` absent when its config has none. */
+      botPlans?: { plans?: string[] };
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
@@ -4043,8 +4063,11 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         windows: parseLimitWindows(record.windows),
         limited,
         ...(resetsAt !== undefined && { resetsAt: parseResetsAt(resetsAt) }),
+        ...(record.plan !== undefined && { plan: planName(record.plan) }),
       };
     }
+    case "bot-plans":
+      return { id, type, sessionId };
     case "session-send": {
       const { text, hold } = record;
       const replyTo = record.replyTo;
