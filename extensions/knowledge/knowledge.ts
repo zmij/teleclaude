@@ -19,7 +19,7 @@ import type {
   TelegramCommandRun,
   ToolResult,
 } from "../../src/extension-sdk/index.js";
-import { Backfill } from "./backfill.js";
+import { Backfill, type SecretarySource } from "./backfill.js";
 import {
   DEFAULT_PROJECT,
   formatLifetime,
@@ -78,6 +78,8 @@ export interface KnowledgeDeps {
   history: (query: StoredMessagesQuery) => StoredMessage[];
   /** Reads the stored messages between sessions (the backfill of `agent`). */
   sessionHistory?: (query: StoredSessionMessagesQuery) => StoredSessionMessageView[];
+  /** Where the owner's secretary chats are read back from (the backfill of `secretary`). */
+  secretary?: SecretarySource;
   button: (text: string, data: string) => ExtensionButton;
   /** Writes an adopted kind into the bot's config (rejects when it can't). */
   writeKind: (project: string, kind: string, config: KindConfig) => Promise<void>;
@@ -163,6 +165,11 @@ export function secretaryConversation(chatId: number): string {
   return `secretary:${chatId}`;
 }
 
+/** A secretary chat's message, as the registry names it. */
+function secretaryMessageId(chatId: number, messageId: number): string {
+  return `secretary:${chatId}:${messageId}`;
+}
+
 function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -218,9 +225,12 @@ export class Knowledge {
           this.extractHistory(project, conversation, messages),
         own: (text) => this.#own(text),
         earliest: () => deps.registry.earliest(),
+        secretaryConversation,
+        secretaryMessage: (message) => this.#secretaryPending(message, false),
       },
       history: deps.history,
       ...(deps.sessionHistory !== undefined && { sessionHistory: deps.sessionHistory }),
+      ...(deps.secretary !== undefined && { secretary: deps.secretary }),
       storage: deps.storage,
       owner: deps.owner,
       send: deps.send,
@@ -429,12 +439,13 @@ export class Knowledge {
    * conversation: it is taken out and never extracted.
    */
   #onBusinessMessage(event: Extract<ObservedEvent, { type: "business-message" }>): void {
+    this.backfill.noteLive(event.at);
     const project = this.#secretaryProject();
     if (project === undefined) {
       return;
     }
     const conversation = secretaryConversation(event.chatId);
-    const id = `secretary:${event.chatId}:${event.messageId}`;
+    const id = secretaryMessageId(event.chatId, event.messageId);
     const bot = !event.outgoing && event.from.bot === true;
     if (event.edited === true) {
       if (bot) {
@@ -448,38 +459,60 @@ export class Knowledge {
     } else if (bot && this.#statusLines.has(id)) {
       return;
     }
-    const chatBot = event.chatBot === true || bot;
-    if (chatBot || !event.outgoing) {
-      // Who the chat is with, for the concerns' source line: a bot from its first message on.
-      const key = `secretary-chat:${event.chatId}`;
+    this.#collect(project.name, conversation, this.#secretaryPending(event, event.edited === true));
+  }
+
+  /**
+   * A message of the owner's secretary chats ready for the extractor, live or
+   * read back by the backfill: the other side's words as theirs, the owner's
+   * as what they wrote to them. Notes who the chat is with, for the concerns'
+   * source line: a bot from its first message on.
+   */
+  #secretaryPending(
+    message: {
+      chatId: number;
+      chatName?: string;
+      chatBot?: boolean;
+      messageId: number;
+      at: number;
+      outgoing: boolean;
+      from: { id: number; name?: string; bot?: boolean };
+      text: string;
+    },
+    editedVersion: boolean,
+  ): Pending {
+    const bot = !message.outgoing && message.from.bot === true;
+    const chatBot = message.chatBot === true || bot;
+    if (chatBot || !message.outgoing) {
+      const key = `secretary-chat:${message.chatId}`;
       const known = this.#deps.storage.get(key) as { bot?: boolean; name?: string } | undefined;
       if (
         known?.bot !== chatBot ||
-        (event.chatName !== undefined && known.name !== event.chatName)
+        (message.chatName !== undefined && known.name !== message.chatName)
       ) {
         this.#deps.storage.set(key, {
           bot: chatBot,
-          ...(event.chatName !== undefined && { name: event.chatName }),
+          ...(message.chatName !== undefined && { name: message.chatName }),
         });
       }
     }
-    const name = event.from.name;
-    const chat = event.chatName ?? (chatBot ? "a bot" : "the other side");
+    const name = message.from.name;
+    const chat = message.chatName ?? (chatBot ? "a bot" : "the other side");
     const party: Party = {
       kind: bot ? "bot" : "person",
-      id: String(event.from.id),
+      id: String(message.from.id),
       ...(name !== undefined && { name }),
     };
-    const label = event.outgoing
+    const label = message.outgoing
       ? `the owner${name === undefined ? "" : ` (${name})`}, writing to ${chatBot ? `the bot ${chat}` : chat} in their private chat`
       : `${name ?? (bot ? "a bot" : "a person")}${bot ? " (a bot)" : ""}, writing to the owner in their private chat`;
-    this.#collect(project.name, conversation, {
-      id,
+    return {
+      id: secretaryMessageId(message.chatId, message.messageId),
       party,
-      label: event.edited === true ? `${label} (an edited version)` : label,
-      text: event.text,
-      at: event.at,
-    });
+      label: editedVersion ? `${label} (an edited version)` : label,
+      text: message.text,
+      at: message.at,
+    };
   }
 
   /** Replaces a message's text while it waits for extraction; false when it no longer waits. */

@@ -8,6 +8,8 @@ import type {
   SendOptions,
   StoredMessage,
   StoredMessagesQuery,
+  StoredSecretaryMessage,
+  StoredSecretaryMessagesQuery,
   StoredSessionMessagesQuery,
   StoredSessionMessageView,
 } from "../../src/extension-sdk/index.js";
@@ -115,6 +117,55 @@ function fakeSessionHistory(stored: StoredSessionMessageView[]) {
   };
 }
 
+/** Secretary mode's record as `sdk.history.secretaryMessages` reads it. */
+function fakeSecretary(stored: StoredSecretaryMessage[]) {
+  return {
+    read: (query: StoredSecretaryMessagesQuery): StoredSecretaryMessage[] => {
+      const key = (m: StoredSecretaryMessage): [number, number, number] => [
+        m.chatId,
+        m.at,
+        m.cursor.seq,
+      ];
+      const after = (a: [number, number, number], b: [number, number, number]): boolean =>
+        a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2];
+      return stored
+        .filter(
+          (m) =>
+            (query.since === undefined || m.at >= query.since) &&
+            (query.until === undefined || m.at <= query.until) &&
+            (query.after === undefined ||
+              after(key(m), [query.after.chatId, query.after.at, query.after.seq])),
+        )
+        .sort((a, b) => (after(key(a), key(b)) ? 1 : -1))
+        .slice(0, query.limit);
+    },
+  };
+}
+
+let secretarySeq = 0;
+/** A recorded message of the owner's chat with `chatId`: theirs, or the owner's (`outgoing`). */
+function secretaryMessage(
+  chatId: number,
+  at: number,
+  text: string,
+  extra: Partial<StoredSecretaryMessage> = {},
+): StoredSecretaryMessage {
+  secretarySeq += 1;
+  const outgoing = extra.outgoing ?? false;
+  return {
+    cursor: { chatId, at, seq: secretarySeq },
+    chatId,
+    chatName: "Ann",
+    messageId: secretarySeq,
+    at,
+    outgoing,
+    from: outgoing ? { id: OWNER, name: "Owner" } : { id: chatId, name: "Ann" },
+    kind: "text",
+    text,
+    ...extra,
+  };
+}
+
 let sessionSeq = 0;
 /** A stored session message from `from` to `to` (identities), at `at`. */
 function sessionMessage(
@@ -191,6 +242,7 @@ function harness(
   shared?: { storage: ExtensionStorage; registry: Registry },
   section: unknown = SECTION,
   sessionMessages?: StoredSessionMessageView[],
+  secretaryMessages?: StoredSecretaryMessage[],
 ): Harness {
   const registry = shared?.registry ?? new Registry(new DatabaseSync(":memory:"));
   const config: KnowledgeConfig = parseKnowledgeSection(section, { where: "x" });
@@ -234,6 +286,7 @@ function harness(
     ...(sessionMessages !== undefined && {
       sessionHistory: fakeSessionHistory(sessionMessages),
     }),
+    ...(secretaryMessages !== undefined && { secretary: fakeSecretary(secretaryMessages) }),
     button: (text, data) => ({ text, data }),
     writeKind: async () => {},
     now: () => h.clock.now,
@@ -644,5 +697,128 @@ describe("/concerns backfill", () => {
     expect(h.knowledge.waiting).toBe(0);
     h.knowledge.observe({ type: "sent", chatId: OWNER, messageIds: [2], at: NOW, text: "other" });
     expect(h.knowledge.waiting).toBe(1);
+  });
+
+  describe("secretary chats", () => {
+    const PERSONAL = {
+      projects: {
+        default: { collect: ["addressed"], kinds: SECTION.projects.default.kinds },
+        personal: {
+          collect: ["secretary"],
+          kinds: { commitment: { description: "Something promised", lifetime: "judged" } },
+        },
+      },
+    };
+    const ANN = 501;
+    const HELPER = 502;
+    const helperBot = {
+      chatName: "Helper",
+      chatBot: true,
+      from: { id: HELPER, name: "Helper", bot: true },
+    };
+
+    it("reads each recorded chat as a conversation of its own, as the live path does", async () => {
+      const record = [
+        secretaryMessage(ANN, NOW - 6 * DAY, "can you send the report by Friday?"),
+        secretaryMessage(ANN, NOW - 6 * DAY + 1000, "yes, Friday it is", { outgoing: true }),
+        secretaryMessage(ANN, NOW - 6 * DAY + 2000, "thanks (fixed)", { edited: true }),
+        secretaryMessage(HELPER, NOW - 5 * DAY, "hi", {
+          outgoing: true,
+          chatName: "Helper",
+          chatBot: true,
+        }),
+        secretaryMessage(HELPER, NOW - 5 * DAY + 1000, "Your order shipped", helperBot),
+        // A status line: a bot's message edited in place, never read.
+        secretaryMessage(HELPER, NOW - 5 * DAY + 2000, "✓ 1 tool · 6 s", {
+          ...helperBot,
+          edited: true,
+        }),
+      ];
+      const h = harness(
+        [stored(CHAT, 5, NOW - 5 * DAY, "a chat message")],
+        undefined,
+        PERSONAL,
+        undefined,
+        record,
+      );
+      expect(await h.command("personal")).toBeUndefined();
+      const plan = h.sent.at(-1)?.text ?? "";
+      expect(plan).toMatch(/Backfill project personal/);
+      expect(plan).toMatch(/5 message\(s\) in 2 conversation\(s\), about 2 call\(s\)/);
+      expect(plan).toMatch(/Your private chats that secretary mode recorded are read too/);
+      h.answers.push({
+        data: { add: [{ kind: "commitment", text: "Report due Friday", from: ["m1", "m2"] }] },
+      });
+      await h.press(startData(h));
+      // The other side's words as theirs, the owner's as what they wrote; the latest text.
+      expect(batchOf(h, 0)).toEqual([
+        {
+          ref: "m1",
+          from: "Ann, writing to the owner in their private chat",
+          text: "can you send the report by Friday?",
+        },
+        {
+          ref: "m2",
+          from: "the owner (Owner), writing to Ann in their private chat",
+          text: "yes, Friday it is",
+        },
+        {
+          ref: "m3",
+          from: "Ann, writing to the owner in their private chat",
+          text: "thanks (fixed)",
+        },
+      ]);
+      expect(h.registry.live("personal", {})[0]).toMatchObject({
+        conversation: `secretary:${ANN}`,
+        firstSeen: NOW - 6 * DAY,
+        parties: [
+          { kind: "person", id: String(ANN), name: "Ann" },
+          { kind: "person", id: String(OWNER), name: "Owner" },
+        ],
+      });
+      await h.fire();
+      expect(batchOf(h, 1)).toEqual([
+        {
+          ref: "m1",
+          from: "the owner (Owner), writing to the bot Helper in their private chat",
+          text: "hi",
+        },
+        {
+          ref: "m2",
+          from: "Helper (a bot), writing to the owner in their private chat",
+          text: "Your order shipped",
+        },
+      ]);
+      await h.fire();
+      expect(h.asks).toHaveLength(2);
+      expect(h.edits.at(-1)?.text).toMatch(/done: 2 of 2 conversation\(s\), 5 message\(s\)/);
+      // Read once: nothing left.
+      expect(await h.command("personal")).toMatch(/Nothing to backfill/);
+    });
+
+    it("skips what the extension saw live, and reads none for a project without secretary", async () => {
+      const record = [secretaryMessage(ANN, NOW - 2 * DAY, "see you at 5")];
+      const h = harness([], undefined, PERSONAL, undefined, record);
+      h.knowledge.observe({
+        type: "business-message",
+        chatId: ANN,
+        messageId: 9,
+        at: NOW - 3 * DAY,
+        outgoing: false,
+        from: { id: ANN, name: "Ann" },
+        text: "live",
+      });
+      h.knowledge.stop();
+      const later = harness(
+        [],
+        { storage: h.storage, registry: h.registry },
+        PERSONAL,
+        undefined,
+        record,
+      );
+      expect(await later.command("personal")).toMatch(/Nothing to backfill/);
+      const without = harness([], undefined, SECTION, undefined, record);
+      expect(await without.command("default")).toMatch(/Nothing to backfill/);
+    });
   });
 });

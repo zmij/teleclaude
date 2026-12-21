@@ -46,6 +46,8 @@ import {
   type SourceWatch,
   type StoredMessage,
   type StoredMessagesQuery,
+  type StoredSecretaryMessage,
+  type StoredSecretaryMessagesQuery,
   type StoredSessionMessagesQuery,
   type StoredSessionMessageView,
   type TakenDocument,
@@ -67,6 +69,7 @@ import { cleanFailure, type ImageResultEvent, madeImages } from "../shared/model
 import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { SourceItemEvent } from "../shared/watch.js";
+import type { StoredBusinessQuery, StoredBusinessRow } from "./business-store.js";
 import { type CapCheck, checkCaps } from "./caps.js";
 import { sameValue } from "./config-reload.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
@@ -319,6 +322,8 @@ export interface ExtensionHostDeps {
     after?: SessionMessageCursor | undefined;
     limit: number;
   }) => StoredSessionMessage[];
+  /** Reads secretary mode's record (`sdk.history.secretaryMessages`; default: none). */
+  secretaryHistory?: (query: StoredBusinessQuery) => StoredBusinessRow[];
   /** The bot's Mini Apps, once they are there (none without `apps:`). */
   apps?: () => HostApps | undefined;
   /** The bundled extensions' manifests (default: none). */
@@ -1005,6 +1010,7 @@ export class ExtensionHost {
       history: {
         messages: (query) => readHistory(deps, query),
         sessionMessages: (query) => readSessionHistory(deps, query),
+        secretaryMessages: (query) => readSecretaryHistory(deps, query),
       },
       permissions: {
         check: async (request) => {
@@ -1864,6 +1870,38 @@ export function readSessionHistory(
       ...(message.replyTo !== undefined && { replyTo: message.replyTo }),
       text: message.text,
       ...(message.concerns !== undefined && { concerns: message.concerns }),
+    }));
+}
+
+/** `sdk.history.secretaryMessages`: secretary mode's record, as extensions see it. */
+export function readSecretaryHistory(
+  deps: Pick<ExtensionHostDeps, "secretaryHistory">,
+  query: StoredSecretaryMessagesQuery,
+): StoredSecretaryMessage[] {
+  if (deps.secretaryHistory === undefined) {
+    return [];
+  }
+  return deps
+    .secretaryHistory({
+      since: query.since,
+      until: query.until,
+      after: query.after,
+      limit: query.limit,
+    })
+    .map((row) => ({
+      cursor: { chatId: row.chatId, at: row.at, seq: row.seq },
+      chatId: row.chatId,
+      ...(row.chatName !== undefined && { chatName: row.chatName }),
+      ...(row.chatBot === true && { chatBot: true }),
+      messageId: row.messageId,
+      at: row.at,
+      outgoing: row.outgoing,
+      from: row.from,
+      kind: row.kind,
+      // As `observe` has it: media without a caption is named by its kind.
+      text: row.text ?? `(${row.kind})`,
+      ...(row.edited === true && { edited: true }),
+      ...(row.deleted === true && { deleted: true }),
     }));
 }
 

@@ -398,6 +398,15 @@ export interface ExtensionSdk<C = unknown> {
      * from after `after`: pass the last one's `cursor` for the next page.
      */
     sessionMessages: (query: StoredSessionMessagesQuery) => StoredSessionMessageView[];
+    /**
+     * Secretary mode's record (docs/secretary.md): the messages of the owner's
+     * own private chats, chat by chat, each in time order, from after `after`:
+     * pass the last one's `cursor` for the next page. The same messages
+     * `observe` reports as `business-message` (never what the bot sent as the
+     * owner), each with its latest text. None without `secretary:`. Untrusted
+     * data; an extension keeps any of it only on the owner's explicit config.
+     */
+    secretaryMessages: (query: StoredSecretaryMessagesQuery) => StoredSecretaryMessage[];
   };
   readonly helpers: {
     /**
@@ -844,6 +853,48 @@ export interface StoredSessionMessageView {
   text: string;
   /** What the sender said it is about, as it wrote it (unchecked: check it). */
   concerns?: unknown[];
+}
+
+/** Where a read of secretary mode's record is (`sdk.history.secretaryMessages`): after this message. */
+export interface StoredSecretaryCursor {
+  chatId: number;
+  at: number;
+  /** The store's own order. */
+  seq: number;
+}
+
+export interface StoredSecretaryMessagesQuery {
+  /** Sent at or after (ms since epoch). */
+  since?: number;
+  /** Sent at or before. */
+  until?: number;
+  after?: StoredSecretaryCursor;
+  /** At most this many (up to 1000). */
+  limit: number;
+}
+
+/** A message of the owner's own private chats, as `sdk.history.secretaryMessages` reads it back. */
+export interface StoredSecretaryMessage {
+  cursor: StoredSecretaryCursor;
+  /** The other side of the owner's chat (their user id), as the `business-message` event has it. */
+  chatId: number;
+  chatName?: string;
+  /** The other side is a bot (a bot wrote there). */
+  chatBot?: boolean;
+  messageId: number;
+  /** When it was sent. */
+  at: number;
+  /** Written by the owner (or for them by another bot), not by the other side. */
+  outgoing: boolean;
+  from: { id: number; name?: string; bot?: boolean };
+  /** What Telegram's message carried: text, photo, voice, sticker, ... */
+  kind: string;
+  /** Its latest text, or caption, or a short description of media (untrusted). */
+  text: string;
+  /** It was edited: `text` is its latest version. */
+  edited?: boolean;
+  /** It was deleted in Telegram (the record keeps it). */
+  deleted?: boolean;
 }
 
 /** A helper's answer: a text and/or JSON data (untrusted: check it). */

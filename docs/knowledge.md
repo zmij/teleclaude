@@ -76,8 +76,12 @@ them, `all` never includes them, and one project at most may name it. Such a pro
   - Another bot's status lines: a bot's message edited in place (a tool-progress line such as
     "⚙️ ▶️ …" becoming "✓ 1 tool · 6 s") is taken out of the batch and never read. A bot's
     message that is never edited is read as usual.
-- **Backfill** doesn't read secretary chats; they are classified from the moment the project
-  collects them.
+- **Backfill:** `/concerns backfill <project>` reads what secretary mode recorded before the
+  project collected it ([Backfill](#backfill)). Each chat is its own conversation
+  (`secretary:<their id>`), with the same labels as above. Each message is read once, with its
+  latest text. A message deleted since is read too, as the live path would have read it before
+  the deletion. Status lines and what the bot sent as you are left out, and so is a message the
+  extension saw live.
 - **Kinds:** as for any project, no vocabulary is built in. For example, for commitments, dates
   and open questions:
 
@@ -185,8 +189,11 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   chats), `watch`, or `all`. The switchboard's own notices are left out. Then, for a project that
   collects `agent` (or `all`), the stored messages between sessions: each belongs to the project
   its sender works in now, as on the live path (the project of the conversation it was last on,
-  else `default`), and what it said it is about (`concerns`) is registered as given.
-- **How:** one conversation (a chat's topic or thread, or the sessions a message is between) at a
+  else `default`), and what it said it is about (`concerns`) is registered as given. Last, for
+  the project that collects `secretary`, your private chats that
+  [secretary mode](#secretary-chats) recorded (within its retention), chat by chat.
+- **How:** one conversation (a chat's topic or thread, the sessions a message is between, or
+  one of your secretary chats) at a
   time, its messages in time order, in batches of 30, through the same extractor, vocabulary and
   checks as the live path. The parties are the messages' senders: for the bot's own messages, the
   session it sent them for (recorded with them since schema 64; older ones are the bot's), and for

@@ -9,6 +9,9 @@ import type {
   StoredCursor,
   StoredMessage,
   StoredMessagesQuery,
+  StoredSecretaryCursor,
+  StoredSecretaryMessage,
+  StoredSecretaryMessagesQuery,
   StoredSessionCursor,
   StoredSessionMessagesQuery,
   StoredSessionMessageView,
@@ -29,7 +32,9 @@ import {
  * reads the history the bot already stored for a project's chats back through
  * the extractor, so a project newly turned on doesn't start empty; then, for a
  * project that collects them (`agent`), the stored messages between sessions,
- * each in the project its sender works in now (as the live path has them).
+ * each in the project its sender works in now (as the live path has them);
+ * then, for the project that collects `secretary`, the owner's own private
+ * chats that secretary mode recorded, each chat a conversation of its own.
  *
  * It reads conversation by conversation (a chat's topic or thread, or the
  * sessions a message is between), each in time order, in batches, at a modest pace, through the same extractor as the
@@ -142,6 +147,20 @@ export interface BackfillHost {
   own: (text: string) => void;
   /** When the earliest concern was first seen, if any (what was seen live before spans were kept). */
   earliest: () => number | undefined;
+  /** The live path's conversation key of a secretary chat. */
+  secretaryConversation: (chatId: number) => string;
+  /** A secretary chat's message ready for the extractor, as the live path notes one. */
+  secretaryMessage: (message: StoredSecretaryMessage) => HistoryMessage;
+}
+
+/**
+ * Where the owner's own private chats are read back from: secretary mode's
+ * record today (`sdk.history.secretaryMessages`). Another source of the same
+ * chats (such as the owner's account itself) would give the same messages:
+ * chat by chat, each in time order, after a cursor, each with its latest text.
+ */
+export interface SecretarySource {
+  read: (query: StoredSecretaryMessagesQuery) => StoredSecretaryMessage[];
 }
 
 export interface BackfillDeps {
@@ -149,6 +168,8 @@ export interface BackfillDeps {
   history: (query: StoredMessagesQuery) => StoredMessage[];
   /** The stored messages between sessions (none: they are not read). */
   sessionHistory?: (query: StoredSessionMessagesQuery) => StoredSessionMessageView[];
+  /** The owner's secretary chats (none: they are not read). */
+  secretary?: SecretarySource;
   storage: ExtensionStorage;
   owner: (text: string, options?: SendOptions) => Promise<number[]>;
   send: (chatId: number, text: string, options?: SendOptions) => Promise<number[]>;
@@ -185,15 +206,30 @@ interface Job {
   until: number;
   total: Survey;
   cursor?: StoredCursor;
-  /** Reading the messages between sessions, after the chats'. */
+  /** What it reads now: the chats, then the messages between sessions, then the secretary chats. */
+  phase?: Phase;
+  /** Reading the messages between sessions (a job stored before `phase`). */
   agent?: boolean;
   agentCursor?: StoredSessionCursor;
+  secretaryCursor?: StoredSecretaryCursor;
   /** The conversation being read. */
   conversation?: string;
   done: { conversations: number; messages: number; calls: number; concerns: number };
   progress?: { chatId: number; messageId: number };
   stopping?: boolean;
   startedAt: number;
+}
+
+type Phase = "chats" | "agent" | "secretary";
+const PHASES: readonly Phase[] = ["chats", "agent", "secretary"];
+
+/** How one phase reads its messages, a page at a time. */
+interface Reader<M, C extends { at: number }> {
+  page: (after: C | undefined) => M[];
+  conversationOf: (message: M) => string;
+  cursorOf: (message: M) => C;
+  takes: (message: M) => boolean;
+  extract: (conversation: string, batch: M[]) => Promise<number>;
 }
 
 function day(at: number): string {
@@ -269,6 +305,19 @@ export function collects(project: ProjectConfig, message: StoredMessage): boolea
     (message.via === "addressed" && project.collect.has("addressed")) ||
     (message.via === "watch" && project.collect.has("watch"))
   );
+}
+
+/** Whether a project collects the owner's secretary chats. */
+function collectsSecretary(project: ProjectConfig): boolean {
+  return project.collect.has("secretary");
+}
+
+/**
+ * A bot's message in a secretary chat that was edited in place: a status
+ * line, never read (as on the live path).
+ */
+function isStatusLine(message: StoredSecretaryMessage): boolean {
+  return !message.outgoing && message.from.bot === true && message.edited === true;
 }
 
 /** Thrown to end a job for good (not a failure to try again). */
@@ -376,6 +425,20 @@ export class Backfill {
     return !inSpans(readSpans(done[sessionConversationOf(message)]), message.at);
   }
 
+  /** Whether a secretary chat's message is the backfill's to read: not seen yet, not a status line. */
+  #takesSecretary(
+    project: ProjectConfig,
+    message: StoredSecretaryMessage,
+    live: readonly Span[],
+    done: Record<string, Span[]>,
+  ): boolean {
+    if (!collectsSecretary(project) || inSpans(live, message.at) || isStatusLine(message)) {
+      return false;
+    }
+    const conversation = this.#deps.host.secretaryConversation(message.chatId);
+    return !inSpans(readSpans(done[conversation]), message.at);
+  }
+
   /** What a backfill of a project would read: messages, conversations, model calls. */
   survey(project: ProjectConfig, since: number | undefined, until: number): Survey {
     const live = this.#liveSpans();
@@ -429,6 +492,28 @@ export class Backfill {
         break;
       }
       agentAfter = last.cursor;
+    }
+    const secretary = this.#deps.secretary;
+    let secretaryAfter: StoredSecretaryCursor | undefined;
+    while (collectsSecretary(project) && secretary !== undefined) {
+      const page = secretary.read({
+        ...(since !== undefined && { since }),
+        until,
+        ...(secretaryAfter !== undefined && { after: secretaryAfter }),
+        limit: PAGE,
+      });
+      for (const message of page) {
+        if (this.#takesSecretary(project, message, live, done)) {
+          const key = this.#deps.host.secretaryConversation(message.chatId);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+          earliest = Math.min(earliest ?? message.at, message.at);
+        }
+      }
+      const last = page.at(-1);
+      if (last === undefined || page.length < PAGE) {
+        break;
+      }
+      secretaryAfter = last.cursor;
     }
     let messages = 0;
     let calls = 0;
@@ -499,6 +584,11 @@ export class Backfill {
     );
     if (agentNote !== undefined) {
       lines.push(agentNote);
+    }
+    if (collectsSecretary(project) && this.#deps.secretary !== undefined) {
+      lines.push(
+        "Your private chats that secretary mode recorded are read too, each chat a conversation of its own.",
+      );
     }
     if (this.#deps.host.vocabularySize(project.name) === 0) {
       lines.push(
@@ -751,56 +841,172 @@ export class Backfill {
     }
   }
 
+  /** Whether a project's backfill has this phase to read. */
+  #reads(project: ProjectConfig, phase: Phase): boolean {
+    switch (phase) {
+      case "chats":
+        return collectsChats(project);
+      case "agent":
+        return collectsAgent(project) && this.#deps.sessionHistory !== undefined;
+      case "secretary":
+        return collectsSecretary(project) && this.#deps.secretary !== undefined;
+    }
+  }
+
   /**
    * One batch of one conversation: the chats' first, then (for a project
-   * that collects them) the messages between sessions.
+   * that collects them) the messages between sessions, then (for the project
+   * that collects them) the owner's secretary chats.
    */
   async #step(job: Job): Promise<{ finished: boolean; called: boolean }> {
     const project = this.#deps.host.config().projects.get(job.project);
     if (project === undefined) {
       throw new JobEnd(`ended: project ${job.project} is no longer in the config`);
     }
-    if (job.agent !== true) {
-      const step = collectsChats(project)
-        ? await this.#chatStep(job, project)
-        : { finished: true, called: false };
-      if (!step.finished || !collectsAgent(project) || this.#deps.sessionHistory === undefined) {
-        return step;
+    let index = PHASES.indexOf(job.phase ?? (job.agent === true ? "agent" : "chats"));
+    let called = false;
+    for (;;) {
+      const phase = PHASES[index] as Phase;
+      if (this.#reads(project, phase)) {
+        const step = await this.#phaseStep(job, project, phase);
+        if (!step.finished) {
+          return step;
+        }
+        called = called || step.called;
       }
-      job.agent = true;
+      index += 1;
+      if (index >= PHASES.length) {
+        return { finished: true, called };
+      }
+      job.phase = PHASES[index] as Phase;
       delete job.conversation;
       this.#save();
-      if (step.called) {
+      if (called) {
+        // The pace holds between phases too.
         return { finished: false, called: true };
       }
     }
-    return this.#agentStep(job, project);
   }
 
-  /** One batch of one session conversation: read on from the cursor, extract, note what was read. */
-  async #agentStep(
+  /** One batch of the phase's current conversation. */
+  async #phaseStep(
     job: Job,
     project: ProjectConfig,
+    phase: Phase,
   ): Promise<{ finished: boolean; called: boolean }> {
-    const sessionHistory = this.#deps.sessionHistory;
-    if (sessionHistory === undefined) {
-      return { finished: true, called: false };
-    }
     const live = this.#liveSpans();
     const done = this.#done(job.project);
+    switch (phase) {
+      case "chats": {
+        const scope = this.#scope(project);
+        return this.#readStep(
+          job,
+          job.cursor,
+          (cursor) => {
+            job.cursor = cursor;
+          },
+          {
+            page: (after) =>
+              this.#deps.history({
+                ...(job.since !== undefined && { since: job.since }),
+                until: job.until,
+                ...scope,
+                ...(after !== undefined && { after }),
+                limit: PAGE,
+              }),
+            conversationOf: (message) =>
+              this.#deps.host.conversationOf(message.chatId, message.threadId),
+            cursorOf: (message) => message.cursor,
+            takes: (message) => this.#takes(project, message, live, done),
+            extract: (conversation, batch) =>
+              this.#deps.host.extract(job.project, conversation, batch.map(pendingOf)),
+          },
+        );
+      }
+      case "agent": {
+        const sessionHistory = this.#deps.sessionHistory;
+        if (sessionHistory === undefined) {
+          return { finished: true, called: false };
+        }
+        return this.#readStep(
+          job,
+          job.agentCursor,
+          (cursor) => {
+            job.agentCursor = cursor;
+          },
+          {
+            page: (after) =>
+              sessionHistory({
+                ...(job.since !== undefined && { since: job.since }),
+                until: job.until,
+                ...(after !== undefined && { after }),
+                limit: PAGE,
+              }),
+            conversationOf: sessionConversationOf,
+            cursorOf: (message) => message.cursor,
+            takes: (message) => this.#takesSession(project, message, live, done),
+            extract: (conversation, batch) => {
+              for (const message of batch) {
+                this.#deps.host.given(job.project, conversation, message);
+              }
+              return this.#deps.host.extract(
+                job.project,
+                conversation,
+                batch.map(pendingOfSession),
+              );
+            },
+          },
+        );
+      }
+      case "secretary": {
+        const secretary = this.#deps.secretary;
+        if (secretary === undefined) {
+          return { finished: true, called: false };
+        }
+        return this.#readStep(
+          job,
+          job.secretaryCursor,
+          (cursor) => {
+            job.secretaryCursor = cursor;
+          },
+          {
+            page: (after) =>
+              secretary.read({
+                ...(job.since !== undefined && { since: job.since }),
+                until: job.until,
+                ...(after !== undefined && { after }),
+                limit: PAGE,
+              }),
+            conversationOf: (message) => this.#deps.host.secretaryConversation(message.chatId),
+            cursorOf: (message) => message.cursor,
+            takes: (message) => this.#takesSecretary(project, message, live, done),
+            extract: (conversation, batch) =>
+              this.#deps.host.extract(
+                job.project,
+                conversation,
+                batch.map((message) => this.#deps.host.secretaryMessage(message)),
+              ),
+          },
+        );
+      }
+    }
+  }
+
+  /** One batch of one conversation: read on from the cursor, extract, note what was read. */
+  async #readStep<M, C extends { at: number }>(
+    job: Job,
+    start: C | undefined,
+    keep: (cursor: C) => void,
+    reader: Reader<M, C>,
+  ): Promise<{ finished: boolean; called: boolean }> {
     const since = job.since ?? 0;
-    const batch: StoredSessionMessageView[] = [];
-    let cursor = job.agentCursor;
+    const batch: M[] = [];
+    let cursor = start;
     let exhausted = false;
     read: for (;;) {
-      const page = sessionHistory({
-        ...(job.since !== undefined && { since: job.since }),
-        until: job.until,
-        ...(cursor !== undefined && { after: cursor }),
-        limit: PAGE,
-      });
+      const page = reader.page(cursor);
       for (const message of page) {
-        const conversation = sessionConversationOf(message);
+        const conversation = reader.conversationOf(message);
         if (conversation !== job.conversation) {
           if (batch.length > 0) {
             break read; // a batch is one conversation's
@@ -811,8 +1017,8 @@ export class Backfill {
           }
           job.conversation = conversation;
         }
-        cursor = message.cursor;
-        if (this.#takesSession(project, message, live, done)) {
+        cursor = reader.cursorOf(message);
+        if (reader.takes(message)) {
           batch.push(message);
           if (batch.length >= BACKFILL_BATCH) {
             break read;
@@ -826,88 +1032,13 @@ export class Backfill {
     }
     const conversation = job.conversation;
     if (batch.length > 0 && conversation !== undefined) {
-      for (const message of batch) {
-        this.#deps.host.given(job.project, conversation, message);
-      }
-      const changed = await this.#deps.host.extract(
-        job.project,
-        conversation,
-        batch.map(pendingOfSession),
-      );
+      const changed = await reader.extract(conversation, batch);
       job.done.calls += 1;
       job.done.messages += batch.length;
       job.done.concerns += changed;
     }
     if (cursor !== undefined) {
-      job.agentCursor = cursor;
-    }
-    if (conversation !== undefined) {
-      if (exhausted) {
-        this.#markDone(job.project, conversation, [since, job.until]);
-        job.done.conversations += 1;
-        delete job.conversation;
-      } else if (cursor !== undefined) {
-        this.#markDone(job.project, conversation, [since, cursor.at]);
-      }
-    }
-    this.#save();
-    return { finished: exhausted, called: batch.length > 0 };
-  }
-
-  /** One batch of one chat conversation: read on from the cursor, extract, note what was read. */
-  async #chatStep(
-    job: Job,
-    project: ProjectConfig,
-  ): Promise<{ finished: boolean; called: boolean }> {
-    const live = this.#liveSpans();
-    const done = this.#done(job.project);
-    const scope = this.#scope(project);
-    const since = job.since ?? 0;
-    const batch: HistoryMessage[] = [];
-    let cursor = job.cursor;
-    let exhausted = false;
-    read: for (;;) {
-      const page = this.#deps.history({
-        ...(job.since !== undefined && { since: job.since }),
-        until: job.until,
-        ...scope,
-        ...(cursor !== undefined && { after: cursor }),
-        limit: PAGE,
-      });
-      for (const message of page) {
-        const conversation = this.#deps.host.conversationOf(message.chatId, message.threadId);
-        if (conversation !== job.conversation) {
-          if (batch.length > 0) {
-            break read; // a batch is one conversation's
-          }
-          if (job.conversation !== undefined) {
-            this.#markDone(job.project, job.conversation, [since, job.until]);
-            job.done.conversations += 1;
-          }
-          job.conversation = conversation;
-        }
-        cursor = message.cursor;
-        if (this.#takes(project, message, live, done)) {
-          batch.push(pendingOf(message));
-          if (batch.length >= BACKFILL_BATCH) {
-            break read;
-          }
-        }
-      }
-      if (page.length < PAGE) {
-        exhausted = true;
-        break;
-      }
-    }
-    const conversation = job.conversation;
-    if (batch.length > 0 && conversation !== undefined) {
-      const changed = await this.#deps.host.extract(job.project, conversation, batch);
-      job.done.calls += 1;
-      job.done.messages += batch.length;
-      job.done.concerns += changed;
-    }
-    if (cursor !== undefined) {
-      job.cursor = cursor;
+      keep(cursor);
     }
     if (conversation !== undefined) {
       if (exhausted) {

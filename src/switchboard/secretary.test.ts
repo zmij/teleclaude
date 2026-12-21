@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { StoredSecretaryCursor } from "../extension-sdk/index.js";
 import type { BusinessMessageEvent, SecretaryConfig } from "../shared/secretary.js";
 import { businessUpdateOf, parseBusinessConnection } from "./business-updates.js";
+import { readSecretaryHistory } from "./extensions.js";
 import { Secretary, SecretaryError, secretaryCommand } from "./secretary.js";
 import { MessageStore } from "./store.js";
 
@@ -265,6 +267,53 @@ describe("Secretary", () => {
       { text: "hi there", outgoing: false, chatId: FRIEND, edited: true },
       { text: "mine", outgoing: true, chatId: FRIEND },
     ]);
+  });
+
+  it("reads the record back for extensions, chat by chat, without the bot's own sends", async () => {
+    config = { ...BASE, chats: [] };
+    await connect();
+    await secretary.onUpdate(message({ message_id: 1, text: "hi" }));
+    await secretary.onUpdate(message({ message_id: 1, text: "hi there" }, true));
+    await secretary.onUpdate(
+      message({
+        message_id: 2,
+        from: { id: OWNER, is_bot: false, first_name: "Owner" },
+        text: "mine",
+      }),
+    );
+    await secretary.onUpdate(
+      message({
+        message_id: 3,
+        chat: { id: HELPER_BOT, type: "private", first_name: "Helper" },
+        from: { id: HELPER_BOT, is_bot: true, first_name: "Helper" },
+        text: "beep",
+      }),
+    );
+    config = { ...BASE, chats: [{ id: FRIEND, route: false, reply: true }] };
+    await secretary.reply(FRIEND, "sent as the owner");
+    expect(store.business.messages("conn-1", FRIEND, 10)).toHaveLength(3);
+    const rows = readSecretaryHistory(
+      { secretaryHistory: (query) => store.business.stored(query) },
+      { limit: 10 },
+    );
+    expect(rows.map((row) => [row.chatId, row.text, row.outgoing, row.edited ?? false])).toEqual([
+      [FRIEND, "hi there", false, true],
+      [FRIEND, "mine", true, false],
+      [HELPER_BOT, "beep", false, false],
+    ]);
+    expect(rows[2]).toMatchObject({ chatBot: true, from: { id: HELPER_BOT, bot: true } });
+    // Paged after a cursor, and bounded in time.
+    const after = readSecretaryHistory(
+      { secretaryHistory: (query) => store.business.stored(query) },
+      { limit: 10, after: rows[0]?.cursor as StoredSecretaryCursor },
+    );
+    expect(after.map((row) => row.text)).toEqual(["mine", "beep"]);
+    expect(
+      readSecretaryHistory(
+        { secretaryHistory: (query) => store.business.stored(query) },
+        { limit: 10, until: 1 },
+      ),
+    ).toEqual([]);
   });
 
   it("drops the chat with the bot itself and a connection not the owner's", async () => {

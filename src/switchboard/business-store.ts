@@ -133,6 +133,33 @@ export interface BusinessChatRow {
   last: number;
 }
 
+/** A query of {@link BusinessStore.stored}. */
+export interface StoredBusinessQuery {
+  since?: number | undefined;
+  until?: number | undefined;
+  /** After this message: its chat, send time and row. */
+  after?: { chatId: number; at: number; seq: number } | undefined;
+  limit: number;
+}
+
+/** A recorded message as {@link BusinessStore.stored} gives it. */
+export interface StoredBusinessRow {
+  /** The store's own row id. */
+  seq: number;
+  chatId: number;
+  chatName?: string;
+  /** A bot wrote in the chat. */
+  chatBot?: boolean;
+  messageId: number;
+  at: number;
+  outgoing: boolean;
+  from: { id: number; name?: string; bot?: boolean };
+  kind: string;
+  text?: string;
+  edited?: boolean;
+  deleted?: boolean;
+}
+
 export class BusinessStore {
   readonly #db: DatabaseSync;
 
@@ -404,6 +431,79 @@ export class BusinessStore {
       }
       const versions = this.versions(connectionId, chatId, row.message_id);
       return versions.length === 0 ? record : { ...record, versions };
+    });
+  }
+
+  /**
+   * The record read back for an extension (`sdk.history.secretaryMessages`):
+   * chat by chat (across the owner's connections), each in time order, after
+   * a cursor. Never what the bot sent as the owner (it was never observed).
+   * Each message with its latest text; a sender the record doesn't name is the
+   * owner on their side, the other person on theirs.
+   */
+  stored(query: StoredBusinessQuery): StoredBusinessRow[] {
+    const where = ["m.by_bot = 0"];
+    const params: number[] = [];
+    if (query.since !== undefined) {
+      where.push("m.date >= ?");
+      params.push(query.since);
+    }
+    if (query.until !== undefined) {
+      where.push("m.date <= ?");
+      params.push(query.until);
+    }
+    if (query.after !== undefined) {
+      where.push("(m.chat_id, m.date, m.rowid) > (?, ?, ?)");
+      params.push(query.after.chatId, query.after.at, query.after.seq);
+    }
+    const rows = this.#db
+      .prepare(
+        `SELECT m.rowid AS seq, m.chat_id, m.message_id, m.chat_name, m.outgoing, m.from_id,
+                m.from_name, m.from_bot, m.kind, m.text, m.date, m.edited_at, m.deleted_at,
+                c.user_id AS owner_id,
+                EXISTS (SELECT 1 FROM business_messages b WHERE b.chat_id = m.chat_id
+                          AND b.outgoing = 0 AND b.from_bot = 1) AS chat_bot
+         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
+         WHERE ${where.join(" AND ")}
+         ORDER BY m.chat_id, m.date, m.rowid LIMIT ?`,
+      )
+      .all(...params, Math.max(1, Math.min(query.limit, 1000))) as unknown as {
+      seq: number;
+      chat_id: number;
+      message_id: number;
+      chat_name: string | null;
+      outgoing: number;
+      from_id: number | null;
+      from_name: string | null;
+      from_bot: number;
+      kind: string;
+      text: string | null;
+      date: number;
+      edited_at: number | null;
+      deleted_at: number | null;
+      owner_id: number | null;
+      chat_bot: number;
+    }[];
+    return rows.map((row) => {
+      const outgoing = row.outgoing === 1;
+      return {
+        seq: row.seq,
+        chatId: row.chat_id,
+        ...(row.chat_name !== null && { chatName: row.chat_name }),
+        ...(row.chat_bot === 1 && { chatBot: true }),
+        messageId: row.message_id,
+        at: row.date,
+        outgoing,
+        from: {
+          id: row.from_id ?? (outgoing ? (row.owner_id ?? 0) : row.chat_id),
+          ...(row.from_name !== null && { name: row.from_name }),
+          ...(row.from_bot === 1 && { bot: true }),
+        },
+        kind: row.kind,
+        ...(row.text !== null && { text: row.text }),
+        ...(row.edited_at !== null && { edited: true }),
+        ...(row.deleted_at !== null && { deleted: true }),
+      };
     });
   }
 

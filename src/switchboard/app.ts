@@ -5364,6 +5364,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     history: (query) => store.storedMessages(query),
     sessionHistory: (query) => store.sessionMessages.stored(query),
+    // Secretary mode's record: only what `secretary:` had recorded.
+    secretaryHistory: (query) => store.business.stored(query),
   });
   // Watched forum topics (watch: topics:, topic_watch): what came while no
   // session was attached waits for the next one.
