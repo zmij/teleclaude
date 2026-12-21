@@ -6007,6 +6007,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       );
     },
     removeButtons: (chatId, messageId) => telegram.removeButtons(chatId, messageId),
+    sendsTo: (chatId, threadId) => dmThreads.resolve(chatId, threadId),
     prompt: (chatId, threadId, text, placeholder) =>
       formSend(chatId, threadId, { html: escapeHtml(text) }, { placeholder }),
     delete: async (chatId, messageId) => {

@@ -7607,6 +7607,71 @@ lines.on("line", async (line) => {
       }
     });
 
+    it("takes a form's typed answer in the topic its prompt went to", async () => {
+      await restartWith();
+      const bridge = await SwitchboardConnection.connect(socketPath);
+      connections.push(bridge);
+      await bridge.request({ type: "register", sessionId: "a", label: "a" });
+      await bridge.request({ type: "attach", sessionId: "a", identity: { name: "a" } });
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      await link.request({ type: "runner", sessionId: "a", name: "a" });
+      type Keyboard = { inline_keyboard?: { text: string; callback_data?: string }[][] };
+      // The form's newest message (sent, or sent again after a prompt), as last edited.
+      const lastForm = (): { message_id: number; reply_markup?: Keyboard } | undefined => {
+        const edits = telegram.apiCalls
+          .filter((call) => call.method === "editMessageText")
+          .map((call) => call.params as { message_id: number; reply_markup?: Keyboard });
+        const ids = [...telegram.keyboards.keys(), ...edits.map((edit) => edit.message_id)];
+        if (ids.length === 0) {
+          return undefined;
+        }
+        const id = Math.max(...ids);
+        const edit = edits.filter((entry) => entry.message_id === id).at(-1);
+        return edit ?? { message_id: id, reply_markup: telegram.keyboards.get(id) as Keyboard };
+      };
+      const formButtons = () => (lastForm()?.reply_markup?.inline_keyboard ?? []).flat();
+      let presses = 0;
+      const press = async (text: string): Promise<void> => {
+        const data = formButtons().find((button) => button.text === text)?.callback_data;
+        expect(data, `no button ${text}`).toBeDefined();
+        await telegram.press({
+          id: `cb-${presses++}`,
+          from: { id: OWNER, first_name: "owner" },
+          message: { message_id: Number(lastForm()?.message_id), chat: { id: OWNER } },
+          data: data ?? "",
+        });
+      };
+      // Sent outside any topic: the form and its prompt land in one (General).
+      await telegram.receive({
+        ...dm(OWNER, "/spawn"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      await vi.waitFor(() => expect(formButtons().map((b) => b.text)).toContain("🏷 Name"));
+      await press("🏷 Name");
+      await vi.waitFor(() => expect(formButtons().map((b) => b.text)).toContain("✍️ Another…"));
+      await press("✍️ Another…");
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(1),
+      );
+      const prompt = telegram.sent.filter((sent) => sent.forceReply !== undefined).at(-1);
+      expect(prompt?.threadId).toBeDefined();
+      await telegram.receive({
+        ...dm(OWNER, "typed-name"),
+        message_thread_id: prompt?.threadId,
+        is_topic_message: true,
+      });
+      await vi.waitFor(() =>
+        expect(
+          telegram.apiCalls.some(
+            (call) =>
+              (call.method === "sendMessage" || call.method === "editMessageText") &&
+              String(call.params.text).includes("typed-name"),
+          ) || telegram.sent.some((sent) => sent.text.includes("typed-name")),
+        ).toBe(true),
+      );
+    });
+
     it("manages a runner's sessions in /sessions; /spawn with a verb points there", async () => {
       await restartWith();
       const bridge = await SwitchboardConnection.connect(socketPath);
