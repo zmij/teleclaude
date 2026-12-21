@@ -143,7 +143,12 @@ export class Transcriber {
 
   async #runOne(media: MediaInfo): Promise<string> {
     const config = this.#options.config as TranscribeConfig;
-    if (media.size !== undefined && media.size > MAX_DOWNLOAD_BYTES) {
+    // A note a backfill fetched (`envoy:` file id) comes through the envoy, without the Bot API's limit.
+    if (
+      media.size !== undefined &&
+      media.size > MAX_DOWNLOAD_BYTES &&
+      !media.fileId.startsWith("envoy:")
+    ) {
       throw new TranscribeError(
         `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`,
       );

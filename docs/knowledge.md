@@ -280,7 +280,9 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   its sender works in now, as on the live path (the project of the conversation it was last on,
   else `default`), and what it said it is about (`concerns`) is registered as given. Last, for
   the project that collects `secretary`, your private chats that
-  [secretary mode](#secretary-chats) recorded (within its retention), chat by chat.
+  [secretary mode](#secretary-chats) recorded (within its retention), chat by chat, with the
+  history an [envoy backfill](envoy.md#backfill) imported into that record. Run that backfill first
+  for the chats' earlier history.
 - **Voice notes:** a voice note in the chats (and a video note, where `transcribe.video-notes`
   allows them) is read as its stored transcript, marked as the transcript of its sender's voice
   note, as sessions see it (`[voice message 0:12, transcribed] …`), after any caption. One with no

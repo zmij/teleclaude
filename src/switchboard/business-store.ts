@@ -96,6 +96,61 @@ export const BUSINESS_NOTE_COLUMNS = [
   ["transcribed_at", "ALTER TABLE business_messages ADD COLUMN transcribed_at INTEGER"],
 ] as const;
 
+/**
+ * Schema 77: where a recorded message came from (`business`: chat automation, live; `envoy`: the
+ * owner's backfill through an envoy account, docs/envoy.md#backfill), and the lookup by chat and
+ * message that keeps one record of a message both gave.
+ */
+export const BUSINESS_SOURCE_COLUMNS = [
+  ["source", "ALTER TABLE business_messages ADD COLUMN source TEXT NOT NULL DEFAULT 'business'"],
+] as const;
+export const BUSINESS_SOURCE_INDEX = `
+  CREATE INDEX IF NOT EXISTS business_messages_by_message ON business_messages (chat_id, message_id);
+`;
+
+/** The connection id an envoy account's backfill records its messages under. */
+export function envoyConnectionId(account: string): string {
+  return `envoy:${account}`;
+}
+
+/**
+ * The file id a backfilled voice or video note is recorded with: the envoy downloads it (not the
+ * Bot API, whose file ids never hold a colon).
+ */
+export function envoyNoteFileId(account: string, chatId: number, messageId: number): string {
+  return `envoy:${account}:${chatId}:${messageId}`;
+}
+
+/** An envoy note's file id, read back; undefined for a Bot API file id. */
+export function parseEnvoyNoteFileId(
+  fileId: string,
+): { account: string; chatId: number; messageId: number } | undefined {
+  const match = /^envoy:([A-Za-z0-9][A-Za-z0-9_-]{0,63}):(\d+):(\d+)$/.exec(fileId);
+  if (match === null) {
+    return undefined;
+  }
+  const chatId = Number(match[2]);
+  const messageId = Number(match[3]);
+  return Number.isSafeInteger(chatId) && Number.isSafeInteger(messageId)
+    ? { account: match[1] as string, chatId, messageId }
+    : undefined;
+}
+
+/** A message a backfill imports: as the envoy fetched it. */
+export interface ImportedMessage {
+  chatId: number;
+  messageId: number;
+  at: number;
+  outgoing: boolean;
+  chatName?: string | undefined;
+  chatUsername?: string | undefined;
+  from?: { id: number; name?: string; username?: string; bot?: boolean } | undefined;
+  kind: string;
+  text: string;
+  editedAt?: number | undefined;
+  note?: { kind: "voice" | "video_note"; duration?: number; size?: number; mime?: string };
+}
+
 /** A recorded voice or video note: its file and stored transcript, to transcribe it. */
 export interface BusinessNote {
   chatId: number;
@@ -376,6 +431,81 @@ export class BusinessStore {
   }
 
   /**
+   * Imports a backfill's messages (docs/envoy.md#backfill) under the account's connection,
+   * marked `envoy`, received now. A message the record holds already, from chat automation or an
+   * earlier backfill, is left as it is: one record per message. Returns how many were new.
+   */
+  importHistory(account: string, messages: readonly ImportedMessage[], receivedAt: number): number {
+    const present = this.#db.prepare(
+      "SELECT 1 FROM business_messages WHERE chat_id = ? AND message_id = ? LIMIT 1",
+    );
+    const insert = this.#db.prepare(
+      `INSERT INTO business_messages (connection_id, chat_id, message_id, chat_name, chat_username, outgoing,
+         by_bot, from_id, from_name, from_username, from_bot, kind, text, date, edited_at, received_at,
+         file_id, file_unique_id, file_size, mime, duration, source)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'envoy')`,
+    );
+    const connectionId = envoyConnectionId(account);
+    let added = 0;
+    for (const message of messages) {
+      if (present.get(message.chatId, message.messageId) !== undefined) {
+        continue;
+      }
+      const note = message.note;
+      const fileId =
+        note === undefined ? null : envoyNoteFileId(account, message.chatId, message.messageId);
+      insert.run(
+        connectionId,
+        message.chatId,
+        message.messageId,
+        message.chatName ?? null,
+        message.chatUsername ?? null,
+        message.outgoing ? 1 : 0,
+        message.from?.id ?? null,
+        message.from?.name ?? null,
+        message.from?.username ?? null,
+        message.from?.bot === true ? 1 : 0,
+        message.kind,
+        message.text === "" ? null : message.text,
+        message.at,
+        message.editedAt ?? null,
+        receivedAt,
+        fileId,
+        fileId === null ? null : `envoy:${message.chatId}:${message.messageId}`,
+        note?.size ?? null,
+        note?.mime ?? null,
+        note?.duration ?? null,
+      );
+      added += 1;
+    }
+    return added;
+  }
+
+  /** The chats of chat automation's record (across the owner's connections), for a backfill. */
+  businessChats(): { chatId: number; username?: string }[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT chat_id, MAX(chat_username) AS username FROM business_messages
+         WHERE source = 'business' GROUP BY chat_id ORDER BY MAX(date) DESC`,
+      )
+      .all() as unknown as { chat_id: number; username: string | null }[];
+    return rows.map((row) => ({
+      chatId: row.chat_id,
+      ...(row.username !== null && { username: row.username }),
+    }));
+  }
+
+  /** A chat of the record by its username (any source), for naming one to backfill. */
+  chatByUsername(username: string): number | undefined {
+    const row = this.#db
+      .prepare(
+        "SELECT chat_id FROM business_messages WHERE lower(chat_username) = lower(?) LIMIT 1",
+      )
+      .get(username) as { chat_id: number } | undefined;
+    return row?.chat_id;
+  }
+
+  /**
    * A recorded voice or video note of the owner's chats (not one the bot sent
    * as the owner) with its file, to transcribe it; undefined when the record
    * has none such, or keeps no file for it (recorded before schema 75).
@@ -601,7 +731,13 @@ export class BusinessStore {
    * owner on their side, the other person on theirs.
    */
   stored(query: StoredBusinessQuery): StoredBusinessRow[] {
-    const where = ["m.by_bot = 0"];
+    // A backfilled message chat automation recorded too (an edit seen live) is read once, as
+    // chat automation has it.
+    const where = [
+      "m.by_bot = 0",
+      `NOT (m.source = 'envoy' AND EXISTS (SELECT 1 FROM business_messages s
+         WHERE s.chat_id = m.chat_id AND s.message_id = m.message_id AND s.source = 'business'))`,
+    ];
     const params: number[] = [];
     if (query.since !== undefined) {
       where.push("m.date >= ?");

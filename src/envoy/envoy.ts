@@ -27,11 +27,13 @@ import {
   type EnvoyAccount,
   EnvoyError,
   type EnvoyFile,
+  type EnvoyLinkEvent,
   type EnvoyPaths,
   type EnvoyReply,
   type EnvoyRequest,
   envoyLine,
   envoyLinkKey,
+  type HistoryStep,
   type LoginMethod,
   type LoginStep,
   parseEnvoyFile,
@@ -48,6 +50,7 @@ import {
   type Tracer,
 } from "../shared/telemetry/traces.js";
 import { type AuditBy, type AuditEntry, auditLine } from "./audit.js";
+import { runBackfill } from "./backfill.js";
 import { HistoryCache } from "./cache.js";
 import type { Links } from "./links.js";
 import { type LoginChannel, Logins } from "./logins.js";
@@ -105,6 +108,27 @@ export interface EnvoyDeps {
   tracer?: Tracer;
   /** Now, ms since the epoch. */
   now?: () => number;
+  /** Waits (a flood wait); rejects when the signal aborts. Default: a timer. */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+/** Waits `ms`, or rejects as soon as the signal aborts. */
+function sleepFor(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error("aborted"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    const stop = (): void => {
+      clearTimeout(timer);
+      reject(new Error("aborted"));
+    };
+    signal.addEventListener("abort", stop, { once: true });
+  });
 }
 
 /** An api_hash, as my.telegram.org gives it: 32 hex digits. */
@@ -139,6 +163,11 @@ export class Envoy {
   readonly #logins = new Logins();
   /** The logins started from a bot, by id: their account and bot (answers come only from there). */
   readonly #botLogins = new Map<string, { account: string; bot: string }>();
+  /** The backfills under way, by run: their account and bot, and how to stop them. */
+  readonly #backfills = new Map<
+    string,
+    { account: string; bot: string; abort: AbortController; done: Promise<void> }
+  >();
   #warnings: string[] = [];
   #library: string | undefined;
   #sync: Promise<void> = Promise.resolve();
@@ -236,6 +265,7 @@ export class Envoy {
    */
   async #start(account: Account): Promise<void> {
     const name = account.config.name;
+    await this.#stopBackfills(name);
     await account.client?.close().catch(() => undefined);
     delete account.client;
     delete account.cache;
@@ -584,6 +614,8 @@ export class Envoy {
     const name = account.config.name;
     const files = accountFiles(this.#deps.paths, name);
     let outcome = "done";
+    // Its backfills end before the database they read goes.
+    await this.#stopBackfills(name);
     let client = account.client;
     try {
       if (client === undefined && (await this.#deps.files.facts(files.database)) !== undefined) {
@@ -689,16 +721,241 @@ export class Envoy {
         });
         return;
       }
+      case "envoy-history":
+        if (event.account === account) {
+          this.#backfill(account, bot, event.run, event.chats, event.since, parent);
+        }
+        return;
+      case "envoy-history-cancel": {
+        const held = this.#backfills.get(event.run);
+        if (held?.account === account && held.bot === bot) {
+          held.abort.abort();
+        }
+        return;
+      }
+      case "envoy-media":
+        if (event.account === account) {
+          void this.#downloadNote(account, bot, event, parent);
+        }
+        return;
     }
   }
 
-  /** An account's link to a bot closed: the logins under way through it end. */
+  /** An account's link to a bot closed: the logins and backfills under way through it end. */
   linkClosed(account: string, bot: string): void {
     for (const [login, held] of this.#botLogins) {
       if (held.account === account && held.bot === bot) {
         this.#logins.cancel(login);
       }
     }
+    for (const held of this.#backfills.values()) {
+      if (held.account === account && held.bot === bot) {
+        held.abort.abort();
+      }
+    }
+  }
+
+  /** Ends an account's backfills, and waits for them to stop. */
+  async #stopBackfills(account: string): Promise<void> {
+    const running = [...this.#backfills.values()].filter((held) => held.account === account);
+    for (const held of running) {
+      held.abort.abort();
+    }
+    await Promise.all(running.map((held) => held.done));
+  }
+
+  /** Tells a bot something on an account's link; rejects when it isn't taken. */
+  async #tellBot(
+    account: string,
+    bot: string,
+    body:
+      | { type: "account-history"; run: string; step: HistoryStep }
+      | { type: "account-media"; request: string; ok: boolean; error?: string },
+  ): Promise<void> {
+    const links = this.#deps.links;
+    if (links === undefined) {
+      throw new Error("the envoy links nowhere");
+    }
+    await links.request(account, bot, { ...body, sessionId: envoyLinkKey(account), account });
+  }
+
+  /**
+   * The owner's backfill from a bot (docs/envoy.md#backfill): one at a time per account, on a
+   * logged-in account whose bots include this one. Its steps go back on the link; it runs in a
+   * server span, the child of the bot's, and each MTProto call's span is its child.
+   */
+  #backfill(
+    name: string,
+    bot: string,
+    run: string,
+    chats: readonly number[],
+    since: number | undefined,
+    parent: SpanContext | undefined,
+  ): void {
+    const refuse = (error: string): void => {
+      this.#tellBot(name, bot, {
+        type: "account-history",
+        run,
+        step: { kind: "failed", error },
+      }).catch((failure: unknown) =>
+        this.#deps.log(
+          `account ${name}: a backfill's refusal couldn't be told to ${bot}: ${(failure as Error).message}`,
+        ),
+      );
+    };
+    const account = this.#accounts.get(name);
+    if (this.#stopped || account === undefined || !account.config.bots.includes(bot)) {
+      refuse(`there is no account ${name} for ${bot} in ${this.#deps.paths.file}`);
+      return;
+    }
+    const client = account.client;
+    const cache = account.cache;
+    if (account.state.state !== "logged-in" || client === undefined || cache === undefined) {
+      refuse(`account ${name} isn't logged in (${account.state.state})`);
+      return;
+    }
+    const other = [...this.#backfills.values()].find((held) => held.account === name);
+    if (other !== undefined || this.#backfills.has(run)) {
+      refuse(`a backfill of account ${name} is under way already (from ${other?.bot ?? bot})`);
+      return;
+    }
+    const abort = new AbortController();
+    const by: AuditBy = { kind: "bot", bot };
+    const tracer = this.#deps.tracer;
+    const span = tracer?.start("backfill", {
+      kind: "server",
+      parent: parent ?? null,
+      attributes: {
+        "teleclaude.envoy.request": "envoy-history",
+        "teleclaude.envoy.account": name,
+        "teleclaude.envoy.by": "bot",
+        "teleclaude.bot": bot,
+        "teleclaude.envoy.backfill.chats": chats.length,
+      },
+    });
+    let waited = 0;
+    const work = () =>
+      runBackfill(
+        {
+          client,
+          cache,
+          tell: (step) => this.#tellBot(name, bot, { type: "account-history", run, step }),
+          audit: (action) =>
+            this.#audit(name, {
+              action: "messages.getHistory",
+              chatId: action.chatId,
+              count: action.count,
+              ...(action.range !== undefined && { range: action.range }),
+              by,
+              outcome: action.outcome,
+            }),
+          sleep: this.#deps.sleep ?? sleepFor,
+          floodWait: (seconds) => {
+            waited += seconds;
+            span?.setAttribute("teleclaude.telegram.flood_wait_s", waited);
+          },
+          signal: abort.signal,
+          now: () => this.#now,
+        },
+        chats,
+        since,
+      );
+    this.#deps.log(`account ${name}: a backfill of ${chats.length} chat(s) for ${bot}`);
+    const done = (span === undefined || tracer === undefined ? work() : tracer.run(span, work))
+      .then(
+        (outcome) => {
+          span?.setAttribute("teleclaude.outcome", "done");
+          span?.setAttribute("teleclaude.envoy.backfill.cached", outcome.cached);
+          span?.setAttribute("teleclaude.envoy.backfill.fetched", outcome.fetched);
+          this.#deps.log(
+            `account ${name}: the backfill for ${bot} is done (${outcome.fetched} fetched, ${outcome.cached} from the cache, ${outcome.failedChats} chat(s) failed)`,
+          );
+        },
+        (error: unknown) => {
+          const code = telegramCode(error);
+          const outcome = abort.signal.aborted ? "cancelled" : (code ?? "failed");
+          span?.setAttribute("teleclaude.outcome", outcome);
+          span?.setAttribute("error.type", outcome);
+          span?.fail(outcome);
+          this.#deps.log(
+            `account ${name}: the backfill for ${bot} ended: ${code ?? (error as Error).message}`,
+          );
+          if (code !== undefined && !abort.signal.aborted) {
+            // The account's login may be gone (revoked, deactivated): its state says so.
+            this.#failed(account, error);
+          }
+        },
+      )
+      .finally(() => {
+        span?.end();
+        this.#backfills.delete(run);
+      });
+    this.#backfills.set(run, { account: name, bot, abort, done });
+  }
+
+  /**
+   * Downloads a voice or video note a backfill fetched (the cache has it) for a bot, into the
+   * file the switchboard named; told back with `account-media`. Nothing else is downloaded.
+   */
+  async #downloadNote(
+    name: string,
+    bot: string,
+    event: Extract<EnvoyLinkEvent, { type: "envoy-media" }>,
+    parent: SpanContext | undefined,
+  ): Promise<void> {
+    const account = this.#accounts.get(name);
+    const tracer = this.#deps.tracer;
+    const span = tracer?.start("download note", {
+      kind: "server",
+      parent: parent ?? null,
+      attributes: {
+        "teleclaude.envoy.request": "envoy-media",
+        "teleclaude.envoy.account": name,
+        "teleclaude.bot": bot,
+      },
+    });
+    let outcome = "done";
+    let error: string | undefined;
+    try {
+      if (account === undefined || !account.config.bots.includes(bot)) {
+        throw new Error(`there is no account ${name} for ${bot}`);
+      }
+      const client = account.client;
+      if (account.state.state !== "logged-in" || client === undefined) {
+        throw new Error(`account ${name} isn't logged in (${account.state.state})`);
+      }
+      if (account.cache?.note(event.chatId, event.messageId) === undefined) {
+        throw new Error(
+          `message ${event.messageId} in chat ${event.chatId} is no voice or video note a backfill fetched`,
+        );
+      }
+      const work = () => client.downloadNote(event.chatId, event.messageId, event.file);
+      await (span === undefined || tracer === undefined ? work() : tracer.run(span, work));
+    } catch (failure) {
+      outcome = telegramCode(failure) ?? "failed";
+      error = telegramCode(failure) ?? (failure as Error).message;
+      span?.setAttribute("error.type", outcome);
+      span?.fail(outcome);
+    }
+    span?.setAttribute("teleclaude.outcome", outcome);
+    span?.end();
+    await this.#audit(name, {
+      action: "upload.getFile",
+      chatId: event.chatId,
+      messageIds: [event.messageId],
+      by: { kind: "bot", bot },
+      outcome,
+    });
+    await this.#tellBot(name, bot, {
+      type: "account-media",
+      request: event.request,
+      ok: error === undefined,
+      ...(error !== undefined && { error }),
+    }).catch((failure: unknown) =>
+      this.#deps.log(
+        `account ${name}: a download's end couldn't be told to ${bot}: ${(failure as Error).message}`,
+      ),
+    );
   }
 
   /**
@@ -776,6 +1033,10 @@ export class Envoy {
   async stop(): Promise<void> {
     this.#stopped = true;
     this.#logins.cancelAll();
+    for (const held of this.#backfills.values()) {
+      held.abort.abort();
+    }
+    await Promise.all([...this.#backfills.values()].map((held) => held.done));
     this.#deps.links?.close();
     for (const account of this.#accounts.values()) {
       await account.busy;

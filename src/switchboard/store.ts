@@ -43,6 +43,8 @@ import {
   BUSINESS_EDITS_STEP,
   BUSINESS_NOTE_COLUMNS,
   BUSINESS_SCHEMA,
+  BUSINESS_SOURCE_COLUMNS,
+  BUSINESS_SOURCE_INDEX,
   BusinessStore,
 } from "./business-store.js";
 import { rekeyChat, storedChatTitle } from "./chat-migration.js";
@@ -143,7 +145,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 76;
+const SCHEMA_VERSION = 77;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1148,6 +1150,19 @@ export class MessageStore {
           db.exec(statement);
         }
       }
+    }
+    if (version < 77) {
+      // 76 → 77: the secretary record's messages say where they came from, chat automation or
+      // an envoy's backfill (business-store.ts); earlier ones are chat automation's.
+      const columns = db.prepare("PRAGMA table_info(business_messages)").all() as {
+        name: string;
+      }[];
+      for (const [column, statement] of BUSINESS_SOURCE_COLUMNS) {
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
+      db.exec(BUSINESS_SOURCE_INDEX);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

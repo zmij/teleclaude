@@ -36,7 +36,7 @@ import type {
   PickWork,
 } from "../shared/code-commands.js";
 import type { CommandConfig, HandoffUnavailable, Secret } from "../shared/config.js";
-import type { AccountState, EnvoyLinkEvent, LoginStep } from "../shared/envoy.js";
+import type { AccountState, EnvoyLinkEvent, HistoryStep, LoginStep } from "../shared/envoy.js";
 import type { Formatted } from "../shared/format.js";
 import type { Capability } from "../shared/grants.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
@@ -801,6 +801,14 @@ export interface SwitchboardServerOptions {
    */
   envoyLogin?: (account: string, login: string, step: LoginStep) => void;
   envoyLinkClosed?: (account: string, why?: string) => void;
+  /**
+   * A step of the owner's backfill (docs/envoy.md#backfill), as the account's envoy link tells
+   * it: answered once it is taken (a page stored), so the envoy sends the next one after. A
+   * rejection is the refusal the envoy gets (the run ends there).
+   */
+  envoyHistory?: (account: string, run: string, step: HistoryStep) => Promise<void>;
+  /** How a download of a fetched note (an `envoy-media` event) ended. */
+  envoyMedia?: (account: string, request: string, ok: boolean, error?: string) => void;
   runtimeSettings?: {
     report(): Promise<SettingsReport>;
     save(expect: string): Promise<SettingsReport>;
@@ -7070,7 +7078,9 @@ export class SwitchboardServer {
     if (
       (request.type === "envoy" ||
         request.type === "account-state" ||
-        request.type === "account-login") &&
+        request.type === "account-login" ||
+        request.type === "account-history" ||
+        request.type === "account-media") &&
       principal.kind !== "local"
     ) {
       // The account is the owner's, and the switchboard runs as the owner: trusted or not, no
@@ -9343,6 +9353,35 @@ export class SwitchboardServer {
         }
         this.#write(connection, { type: "response", id, ok: true });
         this.#options.envoyLogin?.(request.account, request.login, request.step);
+        return;
+      }
+      case "account-history": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        const take = this.#options.envoyHistory;
+        if (take === undefined) {
+          this.#respond(connection, id, "disabled", "this bot takes no backfill");
+          return;
+        }
+        try {
+          await take(request.account, request.run, request.step);
+          this.#write(connection, { type: "response", id, ok: true });
+        } catch (error) {
+          this.#respond(connection, id, "history-failed", (error as Error).message);
+        }
+        return;
+      }
+      case "account-media": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        this.#options.envoyMedia?.(request.account, request.request, request.ok, request.error);
         return;
       }
       case "account-state": {

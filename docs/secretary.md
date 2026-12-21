@@ -47,6 +47,10 @@ useful setup: record your conversations now, analyse them later. A voice note (o
 is recorded with its file, so it can be [transcribed](transcription.md) later, such as by the
 [knowledge backfill](knowledge.md#backfill) on your choice; nothing is transcribed as it arrives.
 
+The record starts when you connect the bot. What came before can be imported on your word with
+the [envoy](envoy.md#backfill), which reads your chats' history through your own account: the
+same record, one copy per message, `exclude` applied.
+
 Nothing recorded is overwritten: an edited message keeps every earlier version, and a deleted
 one keeps its text, marked deleted, until retention removes it. That makes the record useful as
 evidence if what was said is disputed later.

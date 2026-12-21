@@ -39,10 +39,13 @@ import {
   ENVOY_LINK_KEY,
   type EnvoyLinkEvent,
   envoyLinkKey,
+  type HistoryStep,
   isAccountState,
   isLoginStep,
   LOGIN_ID,
   type LoginStep,
+  parseHistoryStep,
+  RUN_ID,
 } from "./envoy.js";
 import {
   CALL_ID,
@@ -1335,6 +1338,29 @@ type RequestKind =
       account: string;
       login: string;
       step: LoginStep;
+    }
+  /**
+   * A step of the owner's backfill (an `envoy-history` event): a page of a chat's messages
+   * (untrusted), a chat done or failed, a flood wait, the end. Only from the account's envoy link;
+   * the envoy sends the next page once this one is answered.
+   */
+  | {
+      id: number;
+      type: "account-history";
+      sessionId: string;
+      account: string;
+      run: string;
+      step: HistoryStep;
+    }
+  /** How an `envoy-media` download ended. Only from the account's envoy link. */
+  | {
+      id: number;
+      type: "account-media";
+      sessionId: string;
+      account: string;
+      request: string;
+      ok: boolean;
+      error?: string;
     }
   /** A runner's models for spawns changed: only from a runner's link. */
   | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
@@ -4113,7 +4139,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "envoy":
     case "account-state":
-    case "account-login": {
+    case "account-login":
+    case "account-history":
+    case "account-media": {
       const account = record.account;
       if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
         throw new ProtocolError("account must be an account's name");
@@ -4147,6 +4175,38 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
           throw new ProtocolError("step must be a login's step");
         }
         return { id, type, sessionId, account, login, step };
+      }
+      if (type === "account-history") {
+        const { run } = record;
+        if (typeof run !== "string" || !RUN_ID.test(run)) {
+          throw new ProtocolError("run must be a backfill's id");
+        }
+        const step = parseHistoryStep(record.step);
+        if (step === undefined) {
+          throw new ProtocolError("step must be a backfill's step");
+        }
+        return { id, type, sessionId, account, run, step };
+      }
+      if (type === "account-media") {
+        const { request, ok, error } = record;
+        if (typeof request !== "string" || !RUN_ID.test(request)) {
+          throw new ProtocolError("request must be a download's id");
+        }
+        if (typeof ok !== "boolean") {
+          throw new ProtocolError("ok must be true or false");
+        }
+        if (error !== undefined && typeof error !== "string") {
+          throw new ProtocolError("error must be a text");
+        }
+        return {
+          id,
+          type,
+          sessionId,
+          account,
+          request,
+          ok,
+          ...(typeof error === "string" && { error: error.slice(0, 500) }),
+        };
       }
       const { state, until } = record;
       if (!isAccountState(state)) {

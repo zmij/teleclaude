@@ -119,6 +119,7 @@ import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { withAttribution } from "./attribution.js";
 import { BoostService } from "./boosts.js";
+import { parseEnvoyNoteFileId } from "./business-store.js";
 import {
   ChatMigrations,
   configMentions,
@@ -144,6 +145,7 @@ import { type Dialog, type DialogKey, Dialogs, dialogView } from "./dialogs.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { Drops, type LinkSent } from "./drops.js";
 import { EditRelay } from "./edits.js";
+import { EnvoyBackfills, parseBackfillArgs } from "./envoy-backfill.js";
 import { type EnvoyLoginWatch, envoyForm } from "./envoy-form.js";
 import { EventRouter } from "./event-router.js";
 import {
@@ -1017,10 +1019,62 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     (chatId, threadId, action) => telegram.sendTyping(chatId, threadId, action),
     { log },
   );
+  // The owner's backfill through the envoy (docs/envoy.md#backfill): its progress is one message
+  // in the owner's chat, sent, then edited as it goes.
+  let backfillMessage: number | undefined;
+  let backfillQueue: Promise<unknown> = Promise.resolve();
+  const envoyBackfills = new EnvoyBackfills({
+    send: (account, event) => server.sendEnvoy(account, event),
+    importHistory: (account, messages, at) => store.business.importHistory(account, messages, at),
+    secretary: () => liveSecretary,
+    progress: (html, threadId) => {
+      const next = backfillQueue.then(async () => {
+        if (backfillMessage === undefined) {
+          const sent = (await telegram.callApi("sendMessage", {
+            chat_id: bot.ownerId,
+            ...(threadId !== undefined && { message_thread_id: threadId }),
+            text: html,
+            parse_mode: "HTML",
+          })) as { message_id?: unknown };
+          if (typeof sent.message_id === "number") {
+            backfillMessage = sent.message_id;
+          }
+          return;
+        }
+        await telegram.callApi("editMessageText", {
+          chat_id: bot.ownerId,
+          message_id: backfillMessage,
+          text: html,
+          parse_mode: "HTML",
+        });
+      });
+      backfillQueue = next.catch(() => undefined);
+      return next;
+    },
+    progressDone: () => {
+      backfillQueue = backfillQueue.then(() => {
+        backfillMessage = undefined;
+      });
+    },
+    log,
+    tracer: telemetry.tracer,
+    now,
+  });
   const transcriber = new Transcriber({
     config: bot.transcribe,
     state: () => transcription.state(),
-    download: (fileId, destination) => telegram.downloadFile(fileId, destination),
+    // A backfilled note's file is the envoy's to download, not the Bot API's.
+    download: (fileId, destination) => {
+      const envoyNote = parseEnvoyNoteFileId(fileId);
+      return envoyNote === undefined
+        ? telegram.downloadFile(fileId, destination)
+        : envoyBackfills.download(
+            envoyNote.account,
+            envoyNote.chatId,
+            envoyNote.messageId,
+            destination,
+          );
+    },
     ...(deps.transcribeRun !== undefined && { run: deps.transcribeRun }),
     ...(deps.transcribeCommand !== undefined && { command: deps.transcribeCommand }),
     log,
@@ -2483,7 +2537,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     ) {
       return false;
     }
-    const command = /^\/envoy(?:@([A-Za-z0-9_]+))?\s*$/.exec(message.text ?? "");
+    const command = /^\/envoy(?:@([A-Za-z0-9_]+))?(?:\s+backfill\b(.*))?\s*$/s.exec(
+      message.text ?? "",
+    );
     if (
       command === null ||
       (command[1] !== undefined &&
@@ -2492,6 +2548,37 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return false;
     }
     const threadId = threadOf(message);
+    if (command[2] !== undefined) {
+      // `/envoy backfill [duration] [chat ...]`: the owner's word for a backfill.
+      const answer = (text: string) =>
+        telegram
+          .send(message.chat.id, text, { threadId })
+          .catch((error: unknown) => log(`/envoy backfill: ${(error as Error).message}`));
+      const parsed = parseBackfillArgs(command[2], (username) =>
+        store.business.chatByUsername(username),
+      );
+      if ("error" in parsed) {
+        await answer(parsed.error);
+        return true;
+      }
+      const account = await readBotEnvoy();
+      if (account === undefined) {
+        await answer("This bot uses no Telegram account through the envoy (envoy: in its config).");
+        return true;
+      }
+      const chats =
+        parsed.chats.length > 0
+          ? parsed.chats
+          : store.business.businessChats().map((chat) => chat.chatId);
+      const error = envoyBackfills.start(account, chats, {
+        since: parsed.sinceMs === undefined ? undefined : now() - parsed.sinceMs,
+        threadId,
+      });
+      if (error !== undefined) {
+        await answer(`The backfill didn't start: ${error}`);
+      }
+      return true;
+    }
     void envoyForms
       .open({
         chatId: message.chat.id,
@@ -6442,6 +6529,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       ownerId: bot.ownerId,
       tracer: telemetry.tracer,
       now,
+      backfill: {
+        chats: () =>
+          liveSecretary === undefined
+            ? undefined
+            : store.business.businessChats().map((chat) => chat.chatId),
+        running: () => envoyBackfills.running(),
+        start: (account, chats, threadId) => envoyBackfills.start(account, chats, { threadId }),
+        stop: () => envoyBackfills.stop(),
+      },
     }),
     formPort,
   );
@@ -8030,7 +8126,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           watch.step({ kind: "failed", error: why ?? "the envoy's link to this bot closed" });
         }
       }
+      envoyBackfills.linkClosed(account, why);
     },
+    // The owner's backfill: its pages imported into the secretary record, its notes' downloads.
+    envoyHistory: (account, run, step) => envoyBackfills.step(account, run, step),
+    envoyMedia: (account, request, ok, error) =>
+      envoyBackfills.downloaded(account, request, ok, error),
     runtimeSettings: {
       report: () => runtimeSettings.report(),
       save: (expect) => runtimeSettings.save(expect),

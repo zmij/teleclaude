@@ -1,7 +1,7 @@
 # Telegram user login over MTProto: design
 
-Status: draft, revised after the owner's first review; steps 2 and 3 built (the envoy on the host,
-and its login through the bot; no use yet: [Steps](#steps)). The owner's brief is under
+Status: draft, revised after the owner's first review; steps 2 to 4 built (the envoy on the host,
+its login through the bot, and use 1, the backfill: [Steps](#steps)). The owner's brief is under
 [Why](#why), the owner's decisions under [Decided](#decided); what this draft still chooses on its
 own is under [Assumptions for review](#assumptions-for-review), and what is open under
 [Open questions](#open-questions). Reading and writing groups live, full impersonation and paid
@@ -528,6 +528,39 @@ Two points:
   the record has. Edits seen only through history carry the latest text, not the earlier versions
   chat automation recorded.
 
+#### The backfill, as built
+
+- **The owner's word:** `/envoy`'s 📥 Backfill (the record's chats, all their history, after a
+  confirmation) or `/envoy backfill [span] [chat ...]`, in the owner's private chat. No session
+  tool or harness command starts one; the harness command acknowledged by the owner is not built.
+  Without `secretary:` there is no record to import into, and the backfill doesn't start. No
+  `backfill:` key in the bot's config: the owner's press is the opt-in.
+- **The wire:** the switchboard pushes `envoy-history` (the run, the chats, `since`) and
+  `envoy-history-cancel` on the account's link; the envoy answers with `account-history` requests
+  (a page of a chat's messages, a chat done or failed, a flood wait, done or failed), the next one
+  sent once the switchboard answered the last (the page is imported by then). The chats are user
+  ids; the envoy reads the chat list once (`messages.getDialogs`) when the library doesn't know a
+  chat's peer yet. One backfill per account at a time.
+- **The cache (decided 7):** each fetched message, and each chat's fetched span (contiguous, from
+  its oldest to its newest message, and whether it reaches the chat's start). A backfill tells
+  the cached span first, fetches what is newer, then what is older down to `since` or the start;
+  the span grows page by page, so a stopped run goes on where it stopped, and a second bot reads
+  from the cache.
+- **Flood waits:** the library waits out short ones itself; a longer `FLOOD_WAIT_X` comes back to
+  the backfill, which tells it (the owner sees it), waits the X seconds and asks the same page
+  again. No limit of its own.
+- **The record:** `business_messages` gains `source` (`business`, `envoy`); backfilled rows are
+  stored under the connection id `envoy:<account>`, received at the import's time (so secretary
+  mode's retention counts from the import). The import skips a (chat, message id) the record holds
+  from any source; a later live edit of a backfilled message is recorded by chat automation, and
+  the record read back (`SecretarySource`) gives its copy only. `/secretary`'s chat list and the
+  secretary role's history read chat automation's connection only, so they don't show the
+  backfilled messages yet.
+- **Voice and video notes** are recorded with an `envoy:<account>:<chat>:<message>` file id; the
+  transcriber asks the envoy (`envoy-media`, answered by `account-media`) to download such a file
+  into its private folder, and the envoy downloads only a note its cache has from a backfill. The
+  knowledge backfill's existing transcription of the secretary chats' notes needs nothing more.
+
 ### 2. Reading and writing groups as the owner (deferred)
 
 Deferred: the live subscription to the account's updates is designed here, not built yet
@@ -655,8 +688,8 @@ authorization](https://core.telegram.org/api/auth), "reserved phone number prefi
    yet.
 3. **The login through the bot** (built): the account's management dialogue (`/envoy`), the QR
    image, the Mini App page for the code and password ([as built](#the-login-through-the-bot-as-built)).
-4. **Use 1, backfill:** private chats imported into the secretary record on the owner's word, read
-   by the knowledge backfill through its existing seam.
+4. **Use 1, backfill** (built): private chats imported into the secretary record on the owner's word, read
+   by the knowledge backfill through its existing seam ([as built](#the-backfill-as-built)).
 
 Deferred, not scheduled: use 2 (reading groups live from the allowlist, then writing, once #258
 says who may), paid messages, and use 3 (impersonation, once #258 says who may switch it on and

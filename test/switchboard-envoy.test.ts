@@ -24,6 +24,8 @@ describe("an envoy's link", () => {
   let account: string | undefined;
   let steps: { account: string; login: string; step: unknown }[];
   let closed: { account: string; why?: string }[];
+  let history: { account: string; run: string; step: unknown }[];
+  let media: { account: string; request: string; ok: boolean; error?: string }[];
   const open: SwitchboardConnection[] = [];
 
   beforeEach(async () => {
@@ -33,6 +35,8 @@ describe("an envoy's link", () => {
     account = "personal";
     steps = [];
     closed = [];
+    history = [];
+    media = [];
     server = new SwitchboardServer({
       messenger,
       ownerChatId: OWNER,
@@ -43,6 +47,14 @@ describe("an envoy's link", () => {
       envoyLogin: (name, login, step) => steps.push({ account: name, login, step }),
       envoyLinkClosed: (name, why) =>
         closed.push({ account: name, ...(why !== undefined && { why }) }),
+      envoyHistory: async (name, run, step) => {
+        if (run === "refused") {
+          throw new Error("no such backfill under way");
+        }
+        history.push({ account: name, run, step });
+      },
+      envoyMedia: (name, request, ok, error) =>
+        media.push({ account: name, request, ok, ...(error !== undefined && { error }) }),
     });
     await server.listen(socketPath);
   });
@@ -196,6 +208,67 @@ describe("an envoy's link", () => {
     expect(closed[0]).toMatchObject({ account: "personal" });
     expect(closed[0]?.why).toContain("Telegram user 2002");
     expect(server.envoyLink("personal")?.linked).toBe(false);
+  });
+
+  it("takes a backfill's pages and a download's end from the account's own link only", async () => {
+    const envoy = await connect();
+    await envoy.request(link());
+    const page = {
+      kind: "messages" as const,
+      chatId: 5,
+      cached: false,
+      messages: [{ chatId: 5, messageId: 1, at: 10, outgoing: false, kind: "text", text: "hi" }],
+    };
+    await envoy.request({
+      type: "account-history",
+      sessionId: "envoy:personal",
+      account: "personal",
+      run: "R1",
+      step: page,
+    });
+    expect(history).toEqual([{ account: "personal", run: "R1", step: page }]);
+    // A step the bot doesn't take is refused, and the envoy hears it.
+    const error = await refusal(
+      envoy.request({
+        type: "account-history",
+        sessionId: "envoy:personal",
+        account: "personal",
+        run: "refused",
+        step: { kind: "done" },
+      }),
+    );
+    expect(error.message).toContain("no such backfill");
+    // A page of another chat's messages is no page.
+    await expect(
+      envoy.request({
+        type: "account-history",
+        sessionId: "envoy:personal",
+        account: "personal",
+        run: "R1",
+        step: { ...page, chatId: 6 },
+      }),
+    ).rejects.toThrow(/backfill's step/);
+    await envoy.request({
+      type: "account-media",
+      sessionId: "envoy:personal",
+      account: "personal",
+      request: "D1",
+      ok: false,
+      error: "gone",
+    });
+    expect(media).toEqual([{ account: "personal", request: "D1", ok: false, error: "gone" }]);
+    const stranger = await connect();
+    const refused = await refusal(
+      stranger.request({
+        type: "account-history",
+        sessionId: "envoy:personal",
+        account: "personal",
+        run: "R1",
+        step: { kind: "done" },
+      }),
+    );
+    expect(refused.code).toBe("not-attached");
+    expect(history).toHaveLength(1);
   });
 
   it("takes a login's step only from the account's own link", async () => {

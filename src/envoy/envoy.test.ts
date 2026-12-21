@@ -7,12 +7,16 @@ import {
   type EnvoyReply,
   type EnvoyRequest,
   envoyPaths,
+  type HistoryMessage,
+  type HistoryStep,
   type LinkInfo,
   type LoginStep,
 } from "../shared/envoy.js";
 import { type SpanRecord, Tracer, traceContextOf } from "../shared/telemetry/traces.js";
 import { Envoy, type EnvoyFiles, type EnvoyLinks, type PathFacts } from "./envoy.js";
 import {
+  type HistoryPage,
+  type HistoryPageQuery,
   type LoginPrompts,
   type SqlDatabase,
   TelegramCallError,
@@ -124,6 +128,39 @@ class FakeClient implements TelegramClient {
   async logOut(): Promise<void> {
     this.loggedOut = true;
   }
+  /** Each chat's messages as Telegram has them, any order. */
+  readonly chats = new Map<number, HistoryMessage[]>();
+  /** Telegram's error codes the next history calls answer, in turn. */
+  readonly failures: string[] = [];
+  readonly historyCalls: { chatId: number; query: HistoryPageQuery }[] = [];
+  readonly downloads: { chatId: number; messageId: number; file: string }[] = [];
+  async history(chatId: number, query: HistoryPageQuery): Promise<HistoryPage> {
+    this.historyCalls.push({ chatId, query });
+    const call = this.options.calls("messages.getHistory");
+    const failure = this.failures.shift();
+    if (failure !== undefined && failure !== "") {
+      call.end(failure);
+      throw new TelegramCallError(failure);
+    }
+    call.end("ok");
+    const all = (this.chats.get(chatId) ?? [])
+      .filter(
+        (message) =>
+          message.messageId < (query.beforeId ?? Number.MAX_SAFE_INTEGER) &&
+          message.messageId > (query.afterId ?? 0),
+      )
+      .sort((a, b) => b.messageId - a.messageId);
+    const messages = all.slice(0, query.limit);
+    const oldest = messages.at(-1);
+    return {
+      messages,
+      ...(oldest !== undefined && { oldestId: oldest.messageId, oldestAt: oldest.at }),
+      more: all.length > query.limit,
+    };
+  }
+  async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {
+    this.downloads.push({ chatId, messageId, file });
+  }
   async database(): Promise<SqlDatabase> {
     return this.db as unknown as SqlDatabase;
   }
@@ -174,7 +211,14 @@ class FakeLinks implements EnvoyLinks {
   }
 }
 
-function make(fs: FakeFiles, options: { library?: FakeLibrary; tracer?: Tracer } = {}) {
+function make(
+  fs: FakeFiles,
+  options: {
+    library?: FakeLibrary;
+    tracer?: Tracer;
+    sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  } = {},
+) {
   const library = options.library ?? new FakeLibrary();
   const links = new FakeLinks();
   const logs: string[] = [];
@@ -187,6 +231,7 @@ function make(fs: FakeFiles, options: { library?: FakeLibrary; tracer?: Tracer }
     library: async () => library,
     links,
     ...(options.tracer !== undefined && { tracer: options.tracer }),
+    ...(options.sleep !== undefined && { sleep: options.sleep }),
     now: () => 1_000_000,
   });
   return { envoy, library, links, logs };
@@ -683,5 +728,273 @@ describe("the envoy's spans", () => {
       error: "refused",
       attributes: { "teleclaude.outcome": "refused", "teleclaude.envoy.account": "nobody" },
     });
+  });
+});
+
+/** A private chat's messages with ids 1..count, one a minute from `at`. */
+function chatOf(chatId: number, count: number, at = 1_000_000): HistoryMessage[] {
+  return Array.from({ length: count }, (_, index) => ({
+    chatId,
+    messageId: index + 1,
+    at: at + index * 60_000,
+    outgoing: index % 2 === 1,
+    from: { id: index % 2 === 1 ? 42 : chatId },
+    kind: index === 3 ? "voice" : "text",
+    text: index === 3 ? "" : `secret text ${index + 1}`,
+    ...(index === 3 && { note: { kind: "voice" as const, duration: 5 } }),
+  }));
+}
+
+/** The backfill's steps the envoy told on the link. */
+function historySteps(links: FakeLinks): HistoryStep[] {
+  return links.requests
+    .filter((each) => (each.body as { type: string }).type === "account-history")
+    .map((each) => (each.body as { step: HistoryStep }).step);
+}
+
+async function untilStep(links: FakeLinks, kind: HistoryStep["kind"]): Promise<void> {
+  for (let i = 0; i < 200 && !historySteps(links).some((step) => step.kind === kind); i += 1) {
+    await flush(2);
+  }
+}
+
+function toldIds(steps: HistoryStep[], cached?: boolean): number[] {
+  return steps
+    .flatMap((step) =>
+      step.kind === "messages" && (cached === undefined || step.cached === cached)
+        ? step.messages.map((message) => message.messageId)
+        : [],
+    )
+    .sort((a, b) => a - b);
+}
+
+describe("a backfill from the bot", () => {
+  it("fetches a chat page by page, tells each page, then serves it from the cache", async () => {
+    const fs = setUp();
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy, library, links, logs } = make(fs, { tracer });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(7, chatOf(7, 250));
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run1",
+      chats: [7],
+    });
+    await untilStep(links, "done");
+    let steps = historySteps(links);
+    expect(toldIds(steps, false)).toEqual(Array.from({ length: 250 }, (_, i) => i + 1));
+    expect(steps.filter((step) => step.kind === "chat-done")).toEqual([
+      { kind: "chat-done", chatId: 7, cached: 0, fetched: 250 },
+    ]);
+    expect(steps.at(-1)).toEqual({ kind: "done" });
+    expect(client.historyCalls.map((call) => call.query)).toEqual([
+      { limit: 100 },
+      { beforeId: 151, limit: 100 },
+      { beforeId: 51, limit: 100 },
+    ]);
+    // Each page is recorded, by the bot, with ids and counts only.
+    const audit = fs.entries.get(files.audit)?.text ?? "";
+    expect(audit).toContain(
+      '"action":"messages.getHistory","chatId":7,"count":100,"range":[151,250]',
+    );
+    expect(audit).toContain('"by":{"kind":"bot","bot":"my_bot"}');
+    expect(audit).not.toContain("secret text");
+    expect(logs.join("\n")).not.toContain("secret text");
+    expect(JSON.stringify(spans)).not.toContain("secret text");
+    expect(spans.find((span) => span.name === "backfill")?.attributes).toMatchObject({
+      "teleclaude.outcome": "done",
+      "teleclaude.envoy.backfill.fetched": 250,
+      "teleclaude.bot": "my_bot",
+    });
+    // Again, for another bot or later: the cache first, then only what is newer.
+    client.chats.set(7, chatOf(7, 260));
+    links.requests.length = 0;
+    client.historyCalls.length = 0;
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run2",
+      chats: [7],
+    });
+    await untilStep(links, "done");
+    steps = historySteps(links);
+    expect(toldIds(steps, true)).toHaveLength(250);
+    expect(toldIds(steps, false)).toEqual([251, 252, 253, 254, 255, 256, 257, 258, 259, 260]);
+    expect(client.historyCalls.map((call) => call.query)).toEqual([{ afterId: 250, limit: 100 }]);
+  });
+
+  it("stops at `since`, and a later run with an earlier one goes on below", async () => {
+    const { envoy, library, links } = make(setUp());
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(7, chatOf(7, 250));
+    const since = 1_000_000 + 200 * 60_000;
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run1",
+      chats: [7],
+      since,
+    });
+    await untilStep(links, "done");
+    expect(toldIds(historySteps(links))).toEqual(Array.from({ length: 50 }, (_, i) => i + 201));
+    expect(client.historyCalls).toHaveLength(1);
+    links.requests.length = 0;
+    client.historyCalls.length = 0;
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run2",
+      chats: [7],
+    });
+    await untilStep(links, "done");
+    expect(toldIds(historySteps(links), true)).toHaveLength(100);
+    expect(toldIds(historySteps(links), false)).toHaveLength(150);
+    expect(client.historyCalls.map((call) => call.query)).toEqual([
+      { afterId: 250, limit: 100 },
+      { beforeId: 151, limit: 100 },
+      { beforeId: 51, limit: 100 },
+    ]);
+  });
+
+  it("waits out a flood wait, tells it, and asks again; a chat that fails doesn't end the run", async () => {
+    const waits: number[] = [];
+    const { envoy, library, links } = make(setUp(), {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(7, chatOf(7, 3));
+    client.chats.set(8, chatOf(8, 2));
+    client.failures.push("FLOOD_WAIT_17", "", "PEER_ID_INVALID");
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run1",
+      chats: [7, 9, 8],
+    });
+    await untilStep(links, "done");
+    const steps = historySteps(links);
+    expect(waits).toEqual([17_000]);
+    expect(steps.filter((step) => step.kind !== "messages")).toEqual([
+      { kind: "flood-wait", seconds: 17 },
+      { kind: "chat-done", chatId: 7, cached: 0, fetched: 3 },
+      { kind: "chat-failed", chatId: 9, error: "PEER_ID_INVALID" },
+      { kind: "chat-done", chatId: 8, cached: 0, fetched: 2 },
+      { kind: "done" },
+    ]);
+  });
+
+  it("refuses a second backfill of the account, and one of an account not logged in", async () => {
+    const { envoy, library, links } = make(setUp(), {
+      sleep: (_ms, signal) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener("abort", () => reject(new Error("aborted"))),
+        ),
+    });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(7, chatOf(7, 3));
+    client.failures.push("FLOOD_WAIT_60");
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run1",
+      chats: [7],
+    });
+    await untilStep(links, "flood-wait");
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run2",
+      chats: [7],
+    });
+    await flush(10);
+    expect(
+      links.requests.find((each) => (each.body as { run: string }).run === "run2")?.body,
+    ).toMatchObject({
+      step: {
+        kind: "failed",
+        error: "a backfill of account personal is under way already (from my_bot)",
+      },
+    });
+    // Cancelled from the bot: it ends, and says so.
+    envoy.linkEvent("personal", "my_bot", { type: "envoy-history-cancel", run: "run1" });
+    await flush(20);
+    expect(
+      historySteps(links)
+        .filter((step) => step.kind === "failed")
+        .map((step) => step),
+    ).toContainEqual({ kind: "failed", error: "the backfill was cancelled" });
+    const out = make(new FakeFiles().file(paths.file, YAML));
+    await out.envoy.sync();
+    out.envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run3",
+      chats: [7],
+    });
+    await untilStep(out.links, "failed");
+    expect(historySteps(out.links)).toEqual([
+      { kind: "failed", error: "account personal isn't logged in (logged-out)" },
+    ]);
+  });
+
+  it("downloads only a note a backfill fetched, and tells how it went", async () => {
+    const fs = setUp();
+    const { envoy, library, links } = make(fs);
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(7, chatOf(7, 5));
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run1",
+      chats: [7],
+    });
+    await untilStep(links, "done");
+    links.requests.length = 0;
+    for (const [request, messageId] of [
+      ["d1", 4],
+      ["d2", 3],
+    ] as const) {
+      envoy.linkEvent("personal", "my_bot", {
+        type: "envoy-media",
+        account: "personal",
+        request,
+        chatId: 7,
+        messageId,
+        file: `/tmp/notes/${request}.ogg`,
+      });
+    }
+    await flush(20);
+    expect(client.downloads).toEqual([{ chatId: 7, messageId: 4, file: "/tmp/notes/d1.ogg" }]);
+    expect(
+      links.requests
+        .map((each) => each.body as { request: string })
+        .sort((a, b) => a.request.localeCompare(b.request)),
+    ).toEqual([
+      {
+        type: "account-media",
+        request: "d1",
+        ok: true,
+        sessionId: "envoy:personal",
+        account: "personal",
+      },
+      {
+        type: "account-media",
+        request: "d2",
+        ok: false,
+        error: "message 3 in chat 7 is no voice or video note a backfill fetched",
+        sessionId: "envoy:personal",
+        account: "personal",
+      },
+    ]);
+    expect(fs.entries.get(files.audit)?.text).toContain('"action":"upload.getFile","chatId":7');
   });
 });

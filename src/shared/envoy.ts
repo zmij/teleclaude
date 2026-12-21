@@ -495,7 +495,226 @@ export type EnvoyLinkEvent =
   | { type: "envoy-login"; account: string; login: string; method: LoginMethod }
   | { type: "envoy-login-answer"; login: string; answer: string }
   | { type: "envoy-login-cancel"; login: string }
-  | { type: "envoy-logout"; account: string };
+  | { type: "envoy-logout"; account: string }
+  /**
+   * The owner's backfill (docs/design/user-login.md#1-history-backfill-of-private-chats): these
+   * private chats' history, sent at or after `since` (ms; none: all of it), told back in
+   * `account-history` requests of the same `run`.
+   */
+  | { type: "envoy-history"; account: string; run: string; chats: number[]; since?: number }
+  | { type: "envoy-history-cancel"; run: string }
+  /**
+   * A voice or video note a backfill fetched, downloaded into `file` (an absolute path the
+   * switchboard made for it; created, never replaced), told back with `account-media`.
+   */
+  | {
+      type: "envoy-media";
+      account: string;
+      request: string;
+      chatId: number;
+      messageId: number;
+      file: string;
+    };
+
+/** A backfill's or a download's id (`run`, `request`): as a login's. */
+export const RUN_ID = LOGIN_ID;
+
+/** A voice or video note's file, as the envoy fetched it. */
+export interface HistoryNote {
+  kind: "voice" | "video_note";
+  /** Seconds. */
+  duration?: number;
+  /** Bytes. */
+  size?: number;
+  mime?: string;
+}
+
+/**
+ * A message of the owner's private chat as the envoy fetched it (`messages.getHistory`):
+ * untrusted, the other side's words.
+ */
+export interface HistoryMessage {
+  /** The other side's user id. */
+  chatId: number;
+  messageId: number;
+  /** When it was sent, ms since the epoch. */
+  at: number;
+  /** The owner's side. */
+  outgoing: boolean;
+  chatName?: string;
+  chatUsername?: string;
+  /** The other side is a bot. */
+  chatBot?: boolean;
+  from?: { id: number; name?: string; username?: string; bot?: boolean };
+  /** text, photo, voice, video_note, sticker, ... (as secretary mode's kinds). */
+  kind: string;
+  /** The text or caption; empty for media without one. */
+  text: string;
+  /** When it was last edited, ms since the epoch. */
+  editedAt?: number;
+  note?: HistoryNote;
+}
+
+/** A backfill's step, as the envoy tells it to the switchboard in `account-history`. */
+export type HistoryStep =
+  /** A page of a chat's messages, from the envoy's cache or fetched from Telegram. */
+  | { kind: "messages"; chatId: number; messages: HistoryMessage[]; cached: boolean }
+  /** A chat is done: how many messages came from the cache and from Telegram. */
+  | { kind: "chat-done"; chatId: number; cached: number; fetched: number }
+  /** A chat couldn't be read (Telegram's error code, or what went wrong): the run goes on. */
+  | { kind: "chat-failed"; chatId: number; error: string }
+  /** Telegram asked to wait: the envoy waits that long, then goes on. */
+  | { kind: "flood-wait"; seconds: number }
+  | { kind: "done" }
+  | { kind: "failed"; error: string };
+
+const NOTE_KINDS = ["voice", "video_note"] as const;
+
+function optionalString(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === "string";
+}
+
+function optionalCount(value: unknown): value is number | undefined {
+  return value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
+}
+
+function isUserId(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
+function parseHistoryNote(value: unknown): HistoryNote | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  if (
+    !(NOTE_KINDS as readonly unknown[]).includes(raw.kind) ||
+    !optionalCount(raw.duration) ||
+    !optionalCount(raw.size) ||
+    !optionalString(raw.mime)
+  ) {
+    return undefined;
+  }
+  return {
+    kind: raw.kind as HistoryNote["kind"],
+    ...(raw.duration !== undefined && { duration: raw.duration }),
+    ...(raw.size !== undefined && { size: raw.size }),
+    ...(raw.mime !== undefined && { mime: raw.mime }),
+  };
+}
+
+/** A fetched message, checked field by field; undefined when it isn't one. */
+export function parseHistoryMessage(value: unknown): HistoryMessage | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const from = raw.from as Record<string, unknown> | undefined;
+  if (
+    !isUserId(raw.chatId) ||
+    !Number.isSafeInteger(raw.messageId) ||
+    !Number.isSafeInteger(raw.at) ||
+    typeof raw.outgoing !== "boolean" ||
+    !optionalString(raw.chatName) ||
+    !optionalString(raw.chatUsername) ||
+    !(raw.chatBot === undefined || typeof raw.chatBot === "boolean") ||
+    typeof raw.kind !== "string" ||
+    !/^[a-z_]{1,32}$/.test(raw.kind) ||
+    typeof raw.text !== "string" ||
+    !(raw.editedAt === undefined || Number.isSafeInteger(raw.editedAt)) ||
+    !(
+      from === undefined ||
+      (typeof from === "object" &&
+        from !== null &&
+        Number.isSafeInteger(from.id) &&
+        optionalString(from.name) &&
+        optionalString(from.username) &&
+        (from.bot === undefined || typeof from.bot === "boolean"))
+    )
+  ) {
+    return undefined;
+  }
+  const note = raw.note === undefined ? undefined : parseHistoryNote(raw.note);
+  if (raw.note !== undefined && note === undefined) {
+    return undefined;
+  }
+  return {
+    chatId: raw.chatId,
+    messageId: raw.messageId as number,
+    at: raw.at as number,
+    outgoing: raw.outgoing,
+    ...(raw.chatName !== undefined && { chatName: raw.chatName }),
+    ...(raw.chatUsername !== undefined && { chatUsername: raw.chatUsername }),
+    ...(raw.chatBot !== undefined && { chatBot: raw.chatBot }),
+    ...(from !== undefined && {
+      from: {
+        id: from.id as number,
+        ...(from.name !== undefined && { name: from.name as string }),
+        ...(from.username !== undefined && { username: from.username as string }),
+        ...(from.bot !== undefined && { bot: from.bot as boolean }),
+      },
+    }),
+    kind: raw.kind,
+    text: raw.text,
+    ...(raw.editedAt !== undefined && { editedAt: raw.editedAt as number }),
+    ...(note !== undefined && { note }),
+  };
+}
+
+/** A backfill's step, checked; undefined when it isn't one. */
+export function parseHistoryStep(value: unknown): HistoryStep | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  switch (raw.kind) {
+    case "messages": {
+      if (
+        !isUserId(raw.chatId) ||
+        typeof raw.cached !== "boolean" ||
+        !Array.isArray(raw.messages)
+      ) {
+        return undefined;
+      }
+      const messages: HistoryMessage[] = [];
+      for (const item of raw.messages) {
+        const message = parseHistoryMessage(item);
+        if (message === undefined || message.chatId !== raw.chatId) {
+          return undefined;
+        }
+        messages.push(message);
+      }
+      return { kind: "messages", chatId: raw.chatId, messages, cached: raw.cached };
+    }
+    case "chat-done":
+      return isUserId(raw.chatId) &&
+        Number.isSafeInteger(raw.cached) &&
+        Number.isSafeInteger(raw.fetched)
+        ? {
+            kind: "chat-done",
+            chatId: raw.chatId,
+            cached: raw.cached as number,
+            fetched: raw.fetched as number,
+          }
+        : undefined;
+    case "chat-failed":
+      return isUserId(raw.chatId) && typeof raw.error === "string"
+        ? { kind: "chat-failed", chatId: raw.chatId, error: raw.error.slice(0, 500) }
+        : undefined;
+    case "flood-wait":
+      return Number.isSafeInteger(raw.seconds) && (raw.seconds as number) >= 0
+        ? { kind: "flood-wait", seconds: raw.seconds as number }
+        : undefined;
+    case "done":
+      return { kind: "done" };
+    case "failed":
+      return typeof raw.error === "string"
+        ? { kind: "failed", error: raw.error.slice(0, 500) }
+        : undefined;
+    default:
+      return undefined;
+  }
+}
 
 /** Checks an event a switchboard pushed on a link; undefined when it is not one of the envoy's. */
 export function parseEnvoyLinkEvent(value: unknown): EnvoyLinkEvent | undefined {
@@ -523,6 +742,40 @@ export function parseEnvoyLinkEvent(value: unknown): EnvoyLinkEvent | undefined 
       return isLogin(raw.login) ? { type: "envoy-login-cancel", login: raw.login } : undefined;
     case "envoy-logout":
       return isAccount(raw.account) ? { type: "envoy-logout", account: raw.account } : undefined;
+    case "envoy-history":
+      return isAccount(raw.account) &&
+        isLogin(raw.run) &&
+        Array.isArray(raw.chats) &&
+        raw.chats.length > 0 &&
+        raw.chats.every(isUserId) &&
+        (raw.since === undefined || Number.isSafeInteger(raw.since))
+        ? {
+            type: "envoy-history",
+            account: raw.account,
+            run: raw.run,
+            chats: raw.chats as number[],
+            ...(raw.since !== undefined && { since: raw.since as number }),
+          }
+        : undefined;
+    case "envoy-history-cancel":
+      return isLogin(raw.run) ? { type: "envoy-history-cancel", run: raw.run } : undefined;
+    case "envoy-media":
+      return isAccount(raw.account) &&
+        isLogin(raw.request) &&
+        isUserId(raw.chatId) &&
+        Number.isSafeInteger(raw.messageId) &&
+        typeof raw.file === "string" &&
+        raw.file.startsWith("/") &&
+        !raw.file.split("/").includes("..")
+        ? {
+            type: "envoy-media",
+            account: raw.account,
+            request: raw.request,
+            chatId: raw.chatId,
+            messageId: raw.messageId as number,
+            file: raw.file,
+          }
+        : undefined;
     default:
       return undefined;
   }

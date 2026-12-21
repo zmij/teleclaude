@@ -1359,8 +1359,8 @@ only: it doesn't poll plans nothing uses yet.
 ## The envoy
 
 Opt-in: the **envoy** logs in to your own Telegram account over MTProto, as Telegram's apps do,
-for your bots (the guide: [envoy.md](envoy.md); [design](design/user-login.md)). Nothing uses it
-yet: it is the groundwork of a later history backfill.
+for your bots (the guide: [envoy.md](envoy.md); [design](design/user-login.md)). It is used
+for the [backfill](envoy.md#backfill) of your private chats into secretary mode's record.
 
 The accounts are in `~/.config/teleclaude/envoy.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name,
 with no secret:
@@ -1397,4 +1397,6 @@ With `envoy:` set, the owner's command menu has **`/envoy`**: the account's stat
 ([the envoy](envoy.md#logging-in-from-the-bot)). What the login asks (the api_hash the first time,
 the phone number, the code, the 2FA password) goes on a Mini App page, never in the chat, so
 asking needs the bot's `apps: { public-url: ... }` ([Mini Apps](#mini-apps-and-github-routes)); the page lasts 30
-minutes and counts towards the owner's one-shot links per hour, as a secret link does.
+minutes and counts towards the owner's one-shot links per hour, as a secret link does. The
+dialogue's 📥 Backfill, and `/envoy backfill [span] [chat ...]`, start a [backfill](envoy.md#backfill):
+it needs `secretary:` (the record it imports into), and nothing else to set.

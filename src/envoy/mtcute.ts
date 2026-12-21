@@ -8,9 +8,15 @@
  * Not covered by tests (they never reach Telegram): the fake in envoy.test.ts stands in for it.
  * Secrets are revealed only here, into the library's calls.
  */
+import { open, rm } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import type { Message, Peer } from "@mtcute/node";
+import type { HistoryMessage, HistoryNote } from "../shared/envoy.js";
 import type { MtcuteModule } from "./library.js";
 import {
   type CallRecord,
+  type HistoryPage,
+  type HistoryPageQuery,
   type LoginPrompts,
   type SqlDatabase,
   TelegramCallError,
@@ -61,12 +67,95 @@ function isRpcErrorResult(value: unknown): value is { errorMessage: string } {
   );
 }
 
+/** A user's peer, as a message names it: its name, username and bot flag. */
+function userOf(peer: Peer): { name?: string; username?: string; bot?: boolean } {
+  const name = peer.displayName;
+  const username = peer.username;
+  return {
+    ...(name !== "" && { name }),
+    ...(username !== null && { username }),
+    ...(peer.type === "user" && { bot: peer.isBot }),
+  };
+}
+
+/** A message's kind, as secretary mode names kinds (MESSAGE_KINDS), from its media. */
+export function kindOfMedia(
+  media: { type: string; isRound?: boolean; isAnimation?: boolean } | null,
+): string {
+  if (media === null || media.type === "webpage") {
+    return "text";
+  }
+  switch (media.type) {
+    case "video":
+      return media.isRound === true
+        ? "video_note"
+        : media.isAnimation === true
+          ? "animation"
+          : "video";
+    case "live_location":
+      return "location";
+    case "todo":
+      return "checklist";
+    case "photo":
+    case "voice":
+    case "audio":
+    case "document":
+    case "sticker":
+    case "location":
+    case "venue":
+    case "contact":
+    case "poll":
+    case "dice":
+    case "story":
+      return media.type;
+    default:
+      return "other";
+  }
+}
+
+/** A fetched message of a private chat, as the envoy tells it. */
+function historyMessageOf(chatId: number, message: Message): HistoryMessage {
+  const media = message.media;
+  const kind = kindOfMedia(media as Parameters<typeof kindOfMedia>[0]);
+  const chat = userOf(message.chat);
+  const sender = message.sender;
+  const edited = message.editDate;
+  let note: HistoryNote | undefined;
+  if (media !== null && (kind === "voice" || kind === "video_note")) {
+    const file = media as { duration?: number; fileSize?: number; mimeType?: string };
+    note = {
+      kind,
+      ...(typeof file.duration === "number" && { duration: Math.round(file.duration) }),
+      ...(typeof file.fileSize === "number" && { size: file.fileSize }),
+      ...(typeof file.mimeType === "string" && file.mimeType !== "" && { mime: file.mimeType }),
+    };
+  }
+  return {
+    chatId,
+    messageId: message.id,
+    at: message.date.getTime(),
+    outgoing: message.isOutgoing,
+    ...(chat.name !== undefined && { chatName: chat.name }),
+    ...(chat.username !== undefined && { chatUsername: chat.username }),
+    ...(chat.bot !== undefined && { chatBot: chat.bot }),
+    from: { id: sender.id, ...userOf(sender) },
+    kind,
+    text: message.text,
+    ...(edited !== null && { editedAt: edited.getTime() }),
+    ...(note !== undefined && { note }),
+  };
+}
+
 class MtcuteClient implements TelegramClient {
+  readonly #mtcute: MtcuteModule;
   readonly #tg: InstanceType<MtcuteModule["TelegramClient"]>;
   readonly #storage: InstanceType<MtcuteModule["SqliteStorage"]>;
   #connected: Promise<void> | undefined;
+  /** The chat list was read (to learn the peers): once per connection. */
+  #dialogsRead = false;
 
   constructor(mtcute: MtcuteModule, options: TelegramClientOptions) {
+    this.#mtcute = mtcute;
     const records = new WeakMap<object, CallRecord>();
     const trace = async (
       ctx: { request: { _: string } },
@@ -210,6 +299,76 @@ class MtcuteClient implements TelegramClient {
       await this.#tg.logOut();
     } catch (error) {
       throw mapped(error);
+    }
+  }
+
+  /** The chat's peer, after reading the chat list once when the library doesn't know it yet. */
+  async #peer(chatId: number): Promise<number> {
+    try {
+      await this.#tg.resolvePeer(chatId);
+      return chatId;
+    } catch (error) {
+      if (!(error instanceof this.#mtcute.MtPeerNotFoundError) || this.#dialogsRead) {
+        throw mapped(error);
+      }
+    }
+    // The chat list brings each chat's peer (its access hash) into the library's storage.
+    this.#dialogsRead = true;
+    try {
+      for await (const _dialog of this.#tg.iterDialogs()) {
+        // Read for its peers only.
+      }
+      await this.#tg.resolvePeer(chatId);
+      return chatId;
+    } catch (error) {
+      throw mapped(error);
+    }
+  }
+
+  async history(chatId: number, query: HistoryPageQuery): Promise<HistoryPage> {
+    await this.#connect();
+    const peer = await this.#peer(chatId);
+    try {
+      const page = await this.#tg.getHistory(peer, {
+        limit: query.limit,
+        ...(query.beforeId !== undefined && { offset: { id: query.beforeId, date: 0 } }),
+        ...(query.afterId !== undefined && { minId: query.afterId }),
+      });
+      const oldest = page.at(-1);
+      return {
+        messages: page
+          .filter((message) => message.action === null)
+          .map((message) => historyMessageOf(chatId, message)),
+        ...(oldest !== undefined && { oldestId: oldest.id, oldestAt: oldest.date.getTime() }),
+        more: page.length > 0 && page.next !== undefined,
+      };
+    } catch (error) {
+      throw mapped(error);
+    }
+  }
+
+  async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {
+    await this.#connect();
+    const peer = await this.#peer(chatId);
+    let media: Message["media"];
+    try {
+      const [message] = await this.#tg.getMessages(peer, [messageId]);
+      media = message?.media ?? null;
+    } catch (error) {
+      throw mapped(error);
+    }
+    if (media === null || !(media.type === "voice" || (media.type === "video" && media.isRound))) {
+      throw new Error(`message ${messageId} in chat ${chatId} has no voice or video note`);
+    }
+    // Created, never replaced (a file already there, a link included, refuses).
+    const out = await open(file, "wx", 0o600);
+    try {
+      await pipeline(this.#tg.downloadAsNodeStream(media), out.createWriteStream());
+    } catch (error) {
+      await rm(file, { force: true });
+      throw mapped(error);
+    } finally {
+      await out.close().catch(() => undefined);
     }
   }
 
