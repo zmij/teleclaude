@@ -7,6 +7,7 @@ import type {
   AppInfo as ExtensionAppInfo,
   ExtensionButton,
   ObservedEvent,
+  ObservedNote,
   PermissionCheck,
   PermissionVerdict,
 } from "../extension-sdk/index.js";
@@ -4083,8 +4084,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       message.chat.type !== "channel" &&
       !isEphemeral(message)
     ) {
-      const text = messageText(message);
-      if (text !== undefined && text.trim() !== "") {
+      const text = messageText(message) ?? "";
+      // A voice or video note is observed with no caption too: its words are its transcript's.
+      const noteFile = message.voice ?? message.video_note;
+      const note: ObservedNote | undefined =
+        noteFile === undefined
+          ? undefined
+          : {
+              kind: message.voice !== undefined ? "voice" : "video_note",
+              ...(noteFile.duration !== undefined && { duration: noteFile.duration }),
+            };
+      if (text.trim() !== "" || note !== undefined) {
         const from = message.from;
         const fromName = from === undefined ? undefined : senderName(from);
         const repliedTo = replyTarget(message);
@@ -4105,6 +4115,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             ...(from?.is_bot === true && { bot: true }),
           },
           text,
+          ...(note !== undefined && { note }),
           via: forTag
             ? "watch"
             : decision.action === "forward" || decision.action === "collect"

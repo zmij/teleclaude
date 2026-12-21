@@ -714,6 +714,12 @@ export class Secretary {
           ...(message.from?.bot === true && { bot: true }),
         },
         text: message.text ?? `(${message.kind})`,
+        ...(message.note !== undefined && {
+          note: {
+            kind: message.note.kind,
+            ...(message.note.duration !== undefined && { duration: message.note.duration }),
+          },
+        }),
         ...(edited && { edited: true }),
       });
     }

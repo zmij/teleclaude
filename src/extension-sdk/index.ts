@@ -697,6 +697,13 @@ export interface ObservedSession {
   name?: string;
 }
 
+/** A voice or video note an observed message carries. */
+export interface ObservedNote {
+  kind: "voice" | "video_note";
+  /** Its length in seconds. */
+  duration?: number;
+}
+
 /** What {@link ExtensionSdk.observe} reports. */
 export type ObservedEvent =
   | {
@@ -718,8 +725,13 @@ export type ObservedEvent =
       replyTo?: number;
       at: number;
       from: { id: number; name?: string; bot?: boolean };
-      /** The text, or a caption, or a short description of media (untrusted). */
+      /**
+       * The text, or a caption, or a short description of media (untrusted).
+       * Empty for a voice or video note with no caption (`note`).
+       */
       text: string;
+      /** A voice or video note (its words are not in `text`: transcribe it to read them). */
+      note?: ObservedNote;
       via: "addressed" | "watch" | "other";
       /** It was forwarded: someone else's words. */
       forwarded?: boolean;
@@ -790,6 +802,8 @@ export type ObservedEvent =
       from: { id: number; name?: string; bot?: boolean };
       /** The text, or a caption, or a short description of media (untrusted). */
       text: string;
+      /** A voice or video note (its words are not in `text`: transcribe it to read them). */
+      note?: ObservedNote;
       edited?: boolean;
     }
   | {
