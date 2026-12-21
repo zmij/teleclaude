@@ -5450,6 +5450,16 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     history: (query) => store.storedMessages(query),
     sessionHistory: (query) => store.sessionMessages.stored(query),
   });
+  /**
+   * The hand-over of what was queued while no session was attached: it runs
+   * just after an attach, never once the switchboard stops (its store closes
+   * right after), and a stop waits for one already running.
+   */
+  const queueFlush: {
+    stopping: boolean;
+    timer: NodeJS.Timeout | undefined;
+    running: Set<Promise<void>>;
+  } = { stopping: false, timer: undefined, running: new Set() };
   // Watched forum topics (watch: topics:, topic_watch): what came while no
   // session was attached waits for the next one.
   const topicQueue = new TopicQueue({
@@ -7944,20 +7954,29 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     onAttachedChange: (label, sessionId) => {
       widgets.setDriver(label === undefined ? undefined : `session ${label}`);
       void updateGeneralIntro();
-      if (sessionId !== undefined) {
+      if (sessionId !== undefined && !queueFlush.stopping) {
         // Watch events queued while none was attached, once the attach is answered.
-        setTimeout(() => {
-          router.flushQueue().catch((error: unknown) => {
+        clearTimeout(queueFlush.timer);
+        queueFlush.timer = setTimeout(() => {
+          queueFlush.timer = undefined;
+          if (queueFlush.stopping) {
+            return;
+          }
+          const watched = router.flushQueue().catch((error: unknown) => {
             events.warn("watch.flush_failed", "handing queued watch events over failed", {
               error: (error as Error).message,
             });
           });
-          topicQueue.flush().catch((error: unknown) => {
+          const topics = topicQueue.flush().catch((error: unknown) => {
             events.warn("topic_watch.flush_failed", "handing queued topic messages over failed", {
               error: (error as Error).message,
             });
           });
-        }, 0).unref();
+          const running = Promise.all([watched, topics]).then(() => undefined);
+          queueFlush.running.add(running);
+          void running.finally(() => queueFlush.running.delete(running));
+        }, 0);
+        queueFlush.timer.unref();
       }
     },
     onCommandsChange: (project) => {
@@ -8158,6 +8177,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     server,
     transcription,
     async stop() {
+      queueFlush.stopping = true;
+      clearTimeout(queueFlush.timer);
+      queueFlush.timer = undefined;
       clearInterval(pruneTimer);
       jobClock.stop();
       clearInterval(alertTimer);
@@ -8194,6 +8216,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await menus;
       await telegram.stopPolling();
       await server.close();
+      // A hand-over under way ends while the store is still open; what it has
+      // not handed over stays queued for the next switchboard.
+      await Promise.all(queueFlush.running);
     },
   };
 }
