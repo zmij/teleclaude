@@ -300,6 +300,7 @@ import {
 } from "./multicast.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
+import type { PlanFact } from "./plan-facts.js";
 import { type RefusalOutcome, sendRefusal } from "./refusal.js";
 import { writeResultFiles } from "./result-files.js";
 import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
@@ -783,6 +784,10 @@ export interface SwitchboardServerOptions {
    */
   /** The bot's scheduled jobs (docs/jobs.md#listing-jobs); none: no clock. */
   jobs?: () => JobsReport;
+  /** The bot's own plan list (`custody.plans`); undefined: its config has none. */
+  botPlans?: () => Promise<string[] | undefined>;
+  /** Keeps a session's usage reading as its plan's fact (docs/design/credential-custody.md#usage-and-limits). */
+  planFact?: (fact: PlanFact) => void;
   runtimeSettings?: {
     report(): Promise<SettingsReport>;
     save(expect: string): Promise<SettingsReport>;
@@ -9288,6 +9293,19 @@ export class SwitchboardServer {
           readingOf(request.windows, request.limited, request.resetsAt),
         );
         this.#write(connection, { type: "response", id, ok: true });
+        if (request.plan !== undefined && this.#runners.get(sessionId)?.connection === connection) {
+          // A runner session's reading on a custody plan: that plan's fact, by its custodian
+          // (the runner's user and host), the newest winning.
+          const { user, host } = this.#peerFacts(connection);
+          this.#options.planFact?.({
+            custodian: `${user}@${host}`,
+            plan: request.plan,
+            windows: request.windows,
+            limited: request.limited,
+            ...(request.resetsAt !== undefined && { resetsAt: request.resetsAt }),
+            readAt: Date.now(),
+          });
+        }
         this.#takeBudget(
           sessionId,
           budgetFromLimits(request.windows, request.limited, request.resetsAt, Date.now()),
@@ -10851,6 +10869,24 @@ export class SwitchboardServer {
           id,
           ok: true,
           jobs: jobs === undefined ? { jobs: [] } : jobs(),
+        });
+        return;
+      }
+      case "bot-plans": {
+        // Any client: plan names only. A runner asks when it starts and when it spawns.
+        let plans: string[] | undefined;
+        try {
+          plans = await this.#options.botPlans?.();
+        } catch (error) {
+          // Never "no list" when it couldn't be read: the runner keeps what it has.
+          this.#respond(connection, id, "bad-request", (error as Error).message);
+          return;
+        }
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          botPlans: plans === undefined ? {} : { plans },
         });
         return;
       }

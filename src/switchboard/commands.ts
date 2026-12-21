@@ -408,6 +408,7 @@ export function helpText(owner: boolean): string {
       "/jobs: every scheduled job, its next run and how the last one went",
       "/secretary [route|reply <chat> on|off]: secretary mode's chats: which come to the secretary, where it may answer as you",
       "/grants: who may use model tools (image generation) without asking you, and who is denied; revoke any of them",
+      "/plans: the plans the runner sessions run on (custody), with their usage; a plan's model tools, detach or delete it",
     );
   }
   return lines.join("\n");
