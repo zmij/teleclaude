@@ -80,6 +80,24 @@ Where there is none, nothing is recorded: no value is guessed. Image calls are r
 call, under the runner that made it (named the same way) and the plan it ran on
 ([Images](images.md#metering)); a denial, made before any call, has neither.
 
+## Model calls
+
+A model call a runner makes for a model tool ([image generation](images.md#metering)) is metered
+too, with the tokens the provider reported for it (Codex's `gpt-image-*`: `input_tokens` and
+`output_tokens`, each split into text and image tokens, which are priced apart). Each call adds
+to the same daily roll-up, with no message, under:
+
+- the route of its capability (`images.generate`), apart from `agent`, `triage` and `delegate`;
+- the model that made it (`gpt-image-2`);
+- its caller as the session: a session by its name, an app as `app:<id>`;
+- what started it, as the image job's permission check found it, and the runner and plan that
+  made it, named as above.
+
+The roll-up keeps the split by modality (schema 76): the text and image parts of the input and of
+the output. A session's meter has no split; rows from before schema 76 have none either. A
+call that failed, or a result from an older runner that reports no usage, adds no tokens; the
+[image counts](images.md#metering) record the call either way, apart from the tokens.
+
 ## Where it goes
 
 The switchboard checks each meter (a known route, at most 16 models, whole token counts) and:
@@ -95,7 +113,8 @@ The switchboard checks each meter (a known route, at most 16 models, whole token
 
 ## Reading it
 
-- In Telegram, the owner sends `/usage` to the bot in the private chat: today's tokens by model.
+- In Telegram, the owner sends `/usage` to the bot in the private chat: today's tokens by model
+  (model calls' too: `/usage route` puts `images.generate` on a line of its own).
   Add a range (`today`, `7d`, `30d`) and a grouping (`model`, `session`, `route`, `day`,
   `trigger`, `user`, `runner`, `plan`) in any order: `/usage 7d session`, `/usage 30d trigger`.
   - `trigger` groups by the trigger's kind (`owner`, `timer`, `watch`, ...).
@@ -112,7 +131,8 @@ The switchboard checks each meter (a known route, at most 16 models, whole token
   for the owner's own sessions: other OS users' sessions (`share:`) are refused it, unless trusted.
 - From a shell: `node dist/ctl.mjs usage --bot=<name> --range=7d --by=day` (no session needed).
 
-A line reads `12.4k out · 3.1M in (94% cached) · 17 messages`. Input counts every input token,
+A line reads `12.4k out · 3.1M in (94% cached) · 17 messages`; where image tokens are among
+them, it adds their share: `· image tokens: 1.2k out, 10 in`. Input counts every input token,
 cached or not, as the OpenTelemetry conventions do; the share in brackets came from the cache.
 Days are UTC.
 
@@ -145,6 +165,16 @@ label), `teleclaude.route` (`agent`, `triage` or `delegate`) and what started th
 
 The bot is the resource's `teleclaude.bot`. As the conventions ask, a zero count is not recorded.
 
+A [model call](#model-calls)'s tokens go on the same counters with `gen_ai.operation.name`
+`generate_content` (the conventions name no operation for image generation), the provider as the
+conventions name it (`openai` for Codex), `gen_ai.response.model`, `teleclaude.route` (the
+capability, `images.generate`), `teleclaude.caller` (`session` or `app`) with
+`teleclaude.session` (a session's name) or `teleclaude.app` (an app's id), and what started the
+work as above. They are split by `gen_ai.token.modality`, one measurement per modality: `text`,
+`image`, and `unknown` for what a total holds beyond its split (a provider's cached input
+tokens, on the cache-read counter, are `unknown` too). The call's own span carries its tokens
+([Observability](observability.md#traces)).
+
 With traces on, the `ipc <type>` span of a metered request carries `gen_ai.provider.name`,
 `gen_ai.response.model` (the models, comma-separated), `gen_ai.usage.input_tokens`,
 `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`,
@@ -159,7 +189,8 @@ switch).
 - The `gen_ai.client.inference.operation.*` histograms (duration, per-operation tokens): a meter
   sums many requests, so there is no single operation to time or size.
 - `gen_ai.request.model`: Claude Code reports the model that answered, not the one asked for.
-- `gen_ai.token.modality` is `unknown`: the usage reports do not split text from images.
+- A session's `gen_ai.token.modality` is `unknown`: Claude Code's usage reports do not split text
+  from images. Model calls' are split.
 - Triage's model is the configured name (such as `haiku`), not the full model id.
 
 ## Gaps

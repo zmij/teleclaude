@@ -2,12 +2,14 @@ import type { DatabaseSync } from "node:sqlite";
 import type {
   Meter,
   UsageBy,
+  UsageModalities,
   UsageRange,
   UsageReport,
   UsageRow,
   UsageTotals,
 } from "../shared/protocol.js";
 import { UNKNOWN_TRIGGER, type UsageTrigger } from "../shared/usage-trigger.js";
+import type { ModelCallTokens } from "./model-call-tokens.js";
 
 /**
  * Daily token roll-ups as schema 25 made them: what each session spent through
@@ -107,6 +109,47 @@ export const USAGE_SOURCE_STEP = `
   DROP TABLE usage_daily;
   ALTER TABLE usage_daily_sourced RENAME TO usage_daily;
 `;
+
+/**
+ * Schema 76: the roll-up's tokens by modality (docs/metering.md#where-it-goes), for model calls
+ * whose provider splits them (image tokens are priced apart from text): the text and image parts
+ * of the input (cached ones included) and of the output. A session's meter has no split: zero.
+ * Rows from before it keep zero: nothing is guessed.
+ */
+export const USAGE_MODALITY_COLUMNS: readonly (readonly [string, string])[] = [
+  ["text_input", "ALTER TABLE usage_daily ADD COLUMN text_input INTEGER NOT NULL DEFAULT 0"],
+  ["image_input", "ALTER TABLE usage_daily ADD COLUMN image_input INTEGER NOT NULL DEFAULT 0"],
+  ["text_output", "ALTER TABLE usage_daily ADD COLUMN text_output INTEGER NOT NULL DEFAULT 0"],
+  ["image_output", "ALTER TABLE usage_daily ADD COLUMN image_output INTEGER NOT NULL DEFAULT 0"],
+];
+
+/**
+ * The route a model call's tokens are put under in the roll-up: its capability
+ * (docs/design/model-tools.md#metering), apart from a session's own `agent`, `triage` and
+ * `delegate`.
+ */
+export type ModelCallRoute = "images.generate";
+
+/** One model call's tokens, as the roll-up adds them. */
+export interface ModelCallUsage {
+  route: ModelCallRoute;
+  model: string;
+  /** Who made it: a session by name, or an app by id. */
+  caller: { kind: "session" | "app"; name: string };
+  tokens: ModelCallTokens;
+  trigger: UsageTrigger;
+  source?: MeterSource;
+}
+
+/**
+ * The roll-up's session columns for a model call's caller: a session under its name (as its
+ * meters' label), an app as `app:<id>`.
+ */
+export function callerSession(caller: ModelCallUsage["caller"]): { id: string; label: string } {
+  return caller.kind === "session"
+    ? { id: `session:${caller.name}`, label: caller.name }
+    : { id: `app:${caller.name}`, label: `app:${caller.name}` };
+}
 
 /**
  * The runner and the custody plan a metered unit was spent under (docs/metering.md): the
@@ -214,6 +257,17 @@ export function labelUsers(
   };
 }
 
+/** A modality split with its zero parts left out (none: the row has no split). */
+function presentModalities(split: Required<UsageModalities>): UsageModalities {
+  const present: UsageModalities = {};
+  for (const [name, value] of Object.entries(split) as [keyof UsageModalities, number][]) {
+    if (value > 0) {
+      present[name] = value;
+    }
+  }
+  return present;
+}
+
 export class UsageStore {
   readonly #db: DatabaseSync;
   readonly #add;
@@ -223,8 +277,9 @@ export class UsageStore {
     this.#add = db.prepare(`
       INSERT INTO usage_daily (day, session_id, session_label, model, route,
                                trigger_kind, trigger_id, user_id, chat_id, thread_id,
-                               runner, plan, input, output, cache_read, cache_write, messages)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               runner, plan, input, output, cache_read, cache_write, messages,
+                               text_input, image_input, text_output, image_output)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (day, session_id, model, route, trigger_kind, trigger_id, user_id, chat_id,
                    thread_id, runner, plan) DO UPDATE SET
         session_label = excluded.session_label,
@@ -232,7 +287,11 @@ export class UsageStore {
         output = output + excluded.output,
         cache_read = cache_read + excluded.cache_read,
         cache_write = cache_write + excluded.cache_write,
-        messages = messages + excluded.messages
+        messages = messages + excluded.messages,
+        text_input = text_input + excluded.text_input,
+        image_input = image_input + excluded.image_input,
+        text_output = text_output + excluded.text_output,
+        image_output = image_output + excluded.image_output
     `);
   }
 
@@ -275,8 +334,46 @@ export class UsageStore {
         model.cacheRead,
         model.cacheWrite,
         counted,
+        0,
+        0,
+        0,
+        0,
       );
     }
+  }
+
+  /**
+   * Adds a model call's tokens to its day's roll-up, under its route (its capability), its
+   * caller, what started it, and the runner and plan that made it: no message, and the
+   * modality split as the provider reported it. The roll-up's `input` is the uncached part, as
+   * a meter's.
+   */
+  addModelCall(call: ModelCallUsage, now = Date.now()): void {
+    const session = callerSession(call.caller);
+    const { tokens, trigger, source = {} } = call;
+    this.#add.run(
+      utcDay(now),
+      session.id,
+      session.label,
+      call.model,
+      call.route,
+      trigger.kind,
+      trigger.id ?? "",
+      trigger.user ?? 0,
+      trigger.chatId ?? 0,
+      trigger.threadId ?? 0,
+      source.runner ?? "",
+      source.plan ?? "",
+      tokens.input - tokens.cacheRead,
+      tokens.output,
+      tokens.cacheRead,
+      0,
+      0,
+      tokens.inputText,
+      tokens.inputImage,
+      tokens.outputText,
+      tokens.outputImage,
+    );
   }
 
   /** The roll-up over a range, grouped by one of its columns ({@link UsageBy}). */
@@ -288,13 +385,16 @@ export class UsageStore {
       .prepare(
         `SELECT ${column} AS key, sum(input) AS input, sum(output) AS output,
                 sum(cache_read) AS cacheRead, sum(cache_write) AS cacheWrite,
-                sum(messages) AS messages
+                sum(messages) AS messages, sum(text_input) AS textInput,
+                sum(image_input) AS imageInput, sum(text_output) AS textOutput,
+                sum(image_output) AS imageOutput
            FROM usage_daily WHERE day >= ? AND day <= ?
           GROUP BY ${column}
           ORDER BY ${by === "day" ? "key" : "output DESC, key"}`,
       )
-      .all(from, to) as unknown as UsageRow[];
-    const total: UsageTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0 };
+      .all(from, to) as unknown as (UsageRow & Required<UsageModalities>)[];
+    const sums = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0 };
+    const split = { textInput: 0, imageInput: 0, textOutput: 0, imageOutput: 0 };
     const clean = rows.map((row) => {
       const out: UsageRow = {
         key: String(row.key),
@@ -304,13 +404,21 @@ export class UsageStore {
         cacheWrite: Number(row.cacheWrite),
         messages: Number(row.messages),
       };
-      total.input += out.input;
-      total.output += out.output;
-      total.cacheRead += out.cacheRead;
-      total.cacheWrite += out.cacheWrite;
-      total.messages += out.messages;
-      return out;
+      for (const name of Object.keys(sums) as (keyof typeof sums)[]) {
+        sums[name] += out[name];
+      }
+      const modalities: Required<UsageModalities> = {
+        textInput: Number(row.textInput),
+        imageInput: Number(row.imageInput),
+        textOutput: Number(row.textOutput),
+        imageOutput: Number(row.imageOutput),
+      };
+      for (const name of Object.keys(split) as (keyof typeof split)[]) {
+        split[name] += modalities[name];
+      }
+      return { ...out, ...presentModalities(modalities) };
     });
+    const total: UsageTotals = { ...sums, ...presentModalities(split) };
     return { range, by, from, to, rows: clean, total };
   }
 

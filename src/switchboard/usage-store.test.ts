@@ -126,7 +126,7 @@ describe("usage roll-up", () => {
     store.usage.add(agent(opus(1, 2)), main, true, NOW);
     expect(store.usage.report("today", "model", NOW).total.messages).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 76 });
     check.close();
   });
 
@@ -197,7 +197,7 @@ describe("usage roll-up", () => {
     ]);
     expect(store.usage.report("today", "model", NOW).total.messages).toBe(3);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 76 });
     check.close();
   });
 
@@ -280,7 +280,94 @@ describe("usage roll-up", () => {
       expect.objectContaining({ key: "owner", output: 42, messages: 3 }),
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 76 });
+    check.close();
+  });
+
+  it("adds a model call's tokens with their modality split, the uncached input apart", () => {
+    const tokens = {
+      input: 50,
+      output: 1300,
+      cacheRead: 20,
+      inputText: 40,
+      inputImage: 10,
+      outputText: 100,
+      outputImage: 1200,
+    };
+    const call = {
+      route: "images.generate" as const,
+      model: "gpt-image-2",
+      caller: { kind: "app" as const, name: "board" },
+      tokens,
+      trigger: { kind: "app" as const, id: "board", user: 7 },
+      source: { runner: "runner-id", plan: "pics" },
+    };
+    store.usage.addModelCall(call, NOW);
+    store.usage.addModelCall(call, NOW);
+    store.usage.add(agent(opus(1, 10)), main, true, NOW);
+    const report = store.usage.report("today", "route", NOW);
+    expect(report.rows).toEqual([
+      {
+        key: "images.generate",
+        input: 60,
+        output: 2600,
+        cacheRead: 40,
+        cacheWrite: 0,
+        messages: 0,
+        textInput: 80,
+        imageInput: 20,
+        textOutput: 200,
+        imageOutput: 2400,
+      },
+      { key: "agent", input: 1, output: 10, cacheRead: 0, cacheWrite: 0, messages: 1 },
+    ]);
+    expect(report.total).toMatchObject({ output: 2610, imageOutput: 2400, messages: 1 });
+    expect(store.usage.report("today", "session", NOW).rows.map((row) => row.key)).toEqual([
+      "app:board",
+      "teleclaude",
+    ]);
+    expect(formatUsage(report).split("\n")[1]).toBe(
+      "• images.generate: 2.6k out · 100 in (40% cached) · 0 messages · image tokens: 2.4k out, 20 in",
+    );
+  });
+
+  it("upgrades a schema 75 roll-up, its rows with no modality split", () => {
+    store.usage.add(agent(opus(1, 40)), main, true, NOW);
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec(`
+      ALTER TABLE usage_daily DROP COLUMN text_input;
+      ALTER TABLE usage_daily DROP COLUMN image_input;
+      ALTER TABLE usage_daily DROP COLUMN text_output;
+      ALTER TABLE usage_daily DROP COLUMN image_output;
+      PRAGMA user_version = 75;
+    `);
+    db.close();
+    store = MessageStore.open(file);
+    store.usage.addModelCall(
+      {
+        route: "images.generate",
+        model: "gpt-image-2",
+        caller: { kind: "session", name: "artist" },
+        tokens: {
+          input: 10,
+          output: 100,
+          cacheRead: 0,
+          inputText: 10,
+          inputImage: 0,
+          outputText: 0,
+          outputImage: 100,
+        },
+        trigger: { kind: "owner", user: 1 },
+      },
+      NOW,
+    );
+    expect(store.usage.report("today", "route", NOW).rows).toEqual([
+      expect.objectContaining({ key: "images.generate", output: 100, imageOutput: 100 }),
+      { key: "agent", input: 1, output: 40, cacheRead: 0, cacheWrite: 0, messages: 1 },
+    ]);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 76 });
     check.close();
   });
 });

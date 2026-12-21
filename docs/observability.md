@@ -75,54 +75,54 @@ counters ([Metering](metering.md#opentelemetry)). Outcomes of Bot API calls are 
 `bad_request` (400), `forbidden` (401, 403), `not_found` (404), `conflict` (409),
 `rate_limited` (429), `server` (5xx), `error` (anything else) and `network` (no answer).
 
-| Metric                                 | Type      | Unit    | Attributes                                | What                                                                   |
-| -------------------------------------- | --------- | ------- | ----------------------------------------- | ---------------------------------------------------------------------- |
-| `teleclaude.telegram.requests`         | counter   |         | `method`,`outcome`                        | Bot API calls                                                          |
-| `teleclaude.telegram.request.duration` | histogram | s       | `method`                                  | Bot API call time (not `getUpdates`, which long-polls)                 |
-| `teleclaude.telegram.rate_limited`     | counter   |         | `method`                                  | Calls refused with 429                                                 |
-| `teleclaude.telegram.retry_after`      | counter   | s       |                                           | Total `retry_after` Telegram asked for                                 |
-| `teleclaude.polling.stops`             | counter   |         | `reason`                                  | Times polling stopped (`conflict`, `unauthorized`, `error`)            |
-| `teleclaude.updates`                   | counter   |         | `type`                                    | Updates received (`message`, `callback_query`, ...)                    |
-| `teleclaude.update.lag`                | histogram | s       |                                           | From a message being sent to the switchboard receiving it              |
-| `teleclaude.messages.routed`           | counter   |         | `action`                                  | What routing did (`forward`, `ignore`, `refuse`, `stale`, ...)         |
-| `teleclaude.backlog.held`              | counter   |         |                                           | Late messages kept but not delivered                                   |
-| `teleclaude.tags.matched`              | counter   |         | `tag`, `target`                           | Messages with a watched hashtag ([Hashtag watch](tags.md#telemetry))   |
-| `teleclaude.messages.sent`             | counter   |         | `by`                                      | Messages the bot sent (`session` or `switchboard`)                     |
-| `teleclaude.session.events`            | counter   |         | `type`                                    | Events pushed to sessions                                              |
-| `teleclaude.session.events.unattached` | counter   |         | `type`                                    | Events for the attached session while none was                         |
-| `teleclaude.ipc.requests`              | counter   |         | `type`,`outcome`                          | IPC requests (`outcome` is `ok` or the error code)                     |
-| `teleclaude.ipc.request.duration`      | histogram | s       | `type`                                    | IPC request time                                                       |
-| `teleclaude.transcriptions`            | counter   |         | `outcome`                                 | Transcriptions run (`ok`, `failed`)                                    |
-| `teleclaude.transcription.duration`    | histogram | s       |                                           | Transcription time                                                     |
-| `teleclaude.store.pruned`              | counter   |         |                                           | Messages deleted past the retention period                             |
-| `teleclaude.widget.queries`            | counter   |         | `route`                                   | Widget requests: `session`, or why answered empty at once              |
-| `teleclaude.widget.answers`            | counter   |         | `by`                                      | Widget requests answered (`agent`, `triage`, `delegate`, `auto-empty`) |
-| `teleclaude.widget.answer.duration`    | histogram | s       | `by`                                      | From a widget request to its answer                                    |
-| `teleclaude.permission.requests`       | counter   |         |                                           | Permission prompts put to the owner in Telegram                        |
-| `teleclaude.permission.outcomes`       | counter   |         | `outcome`                                 | Relayed prompts decided (`allowed`, `denied`, `timed-out`, `closed-*`) |
-| `teleclaude.permission.duration`       | histogram | s       | `outcome`                                 | From a relayed prompt to its outcome                                   |
-| `teleclaude.images.calls`              | counter   |         | `provider`,`model`,`caller`,`outcome`     | Image model calls (`done`, `denied`, `refused`, `failed`)              |
-| `teleclaude.images.generated`          | counter   |         | `provider`,`model`,`caller`               | Images the image model made                                            |
-| `teleclaude.alerts`                    | counter   |         | `kind`,`phase`                            | Owner alerts (`raised`, `sent`, `suppressed`, `recovered`, `failed`)   |
-| `gen_ai.client.inference.usage.*`      | counter   | {token} | see [Metering](metering.md#opentelemetry) | Tokens the sessions spent, per model, route and trigger                |
-| `teleclaude.meters`                    | counter   |         | see [Metering](metering.md#opentelemetry) | Meters received ([Metering](metering.md))                              |
-| `teleclaude.build.info`                | gauge     |         |                                           | Always 1; the resource carries the version                             |
-| `teleclaude.start_time`                | gauge     | s       |                                           | When the switchboard started (Unix time)                               |
-| `teleclaude.polling.active`            | gauge     |         |                                           | 1 while polling Telegram                                               |
-| `teleclaude.polling.last_ok`           | gauge     | s       |                                           | When `getUpdates` last succeeded (Unix time)                           |
-| `teleclaude.update.last`               | gauge     | s       |                                           | When the last update arrived (Unix time)                               |
-| `teleclaude.ipc.connections`           | gauge     |         |                                           | Open IPC connections                                                   |
-| `teleclaude.ipc.sessions`              | gauge     |         |                                           | Registered sessions                                                    |
-| `teleclaude.ipc.attached`              | gauge     |         |                                           | 1 while a session is attached                                          |
-| `teleclaude.transcription.queue`       | gauge     |         |                                           | Voice notes waiting to be transcribed                                  |
-| `teleclaude.polls.open`                | gauge     |         |                                           | Open polls                                                             |
-| `teleclaude.admin.pending`             | gauge     |         |                                           | Admin actions waiting for the owner's confirmation                     |
-| `teleclaude.widgets`                   | gauge     |         |                                           | Widgets in flight                                                      |
-| `teleclaude.permission.pending`        | gauge     |         |                                           | Relayed permission prompts waiting for an answer                       |
-| `teleclaude.typing.active`             | gauge     |         |                                           | Chats showing the bot typing                                           |
-| `teleclaude.store.size`                | gauge     | By      |                                           | The store's database file                                              |
-| `teleclaude.process.memory.rss`        | gauge     | By      |                                           | Resident memory                                                        |
-| `teleclaude.event_loop.delay`          | gauge     | s       |                                           | Event-loop delay, p99 since the previous snapshot                      |
+| Metric                                 | Type      | Unit    | Attributes                                | What                                                                              |
+| -------------------------------------- | --------- | ------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
+| `teleclaude.telegram.requests`         | counter   |         | `method`,`outcome`                        | Bot API calls                                                                     |
+| `teleclaude.telegram.request.duration` | histogram | s       | `method`                                  | Bot API call time (not `getUpdates`, which long-polls)                            |
+| `teleclaude.telegram.rate_limited`     | counter   |         | `method`                                  | Calls refused with 429                                                            |
+| `teleclaude.telegram.retry_after`      | counter   | s       |                                           | Total `retry_after` Telegram asked for                                            |
+| `teleclaude.polling.stops`             | counter   |         | `reason`                                  | Times polling stopped (`conflict`, `unauthorized`, `error`)                       |
+| `teleclaude.updates`                   | counter   |         | `type`                                    | Updates received (`message`, `callback_query`, ...)                               |
+| `teleclaude.update.lag`                | histogram | s       |                                           | From a message being sent to the switchboard receiving it                         |
+| `teleclaude.messages.routed`           | counter   |         | `action`                                  | What routing did (`forward`, `ignore`, `refuse`, `stale`, ...)                    |
+| `teleclaude.backlog.held`              | counter   |         |                                           | Late messages kept but not delivered                                              |
+| `teleclaude.tags.matched`              | counter   |         | `tag`, `target`                           | Messages with a watched hashtag ([Hashtag watch](tags.md#telemetry))              |
+| `teleclaude.messages.sent`             | counter   |         | `by`                                      | Messages the bot sent (`session` or `switchboard`)                                |
+| `teleclaude.session.events`            | counter   |         | `type`                                    | Events pushed to sessions                                                         |
+| `teleclaude.session.events.unattached` | counter   |         | `type`                                    | Events for the attached session while none was                                    |
+| `teleclaude.ipc.requests`              | counter   |         | `type`,`outcome`                          | IPC requests (`outcome` is `ok` or the error code)                                |
+| `teleclaude.ipc.request.duration`      | histogram | s       | `type`                                    | IPC request time                                                                  |
+| `teleclaude.transcriptions`            | counter   |         | `outcome`                                 | Transcriptions run (`ok`, `failed`)                                               |
+| `teleclaude.transcription.duration`    | histogram | s       |                                           | Transcription time                                                                |
+| `teleclaude.store.pruned`              | counter   |         |                                           | Messages deleted past the retention period                                        |
+| `teleclaude.widget.queries`            | counter   |         | `route`                                   | Widget requests: `session`, or why answered empty at once                         |
+| `teleclaude.widget.answers`            | counter   |         | `by`                                      | Widget requests answered (`agent`, `triage`, `delegate`, `auto-empty`)            |
+| `teleclaude.widget.answer.duration`    | histogram | s       | `by`                                      | From a widget request to its answer                                               |
+| `teleclaude.permission.requests`       | counter   |         |                                           | Permission prompts put to the owner in Telegram                                   |
+| `teleclaude.permission.outcomes`       | counter   |         | `outcome`                                 | Relayed prompts decided (`allowed`, `denied`, `timed-out`, `closed-*`)            |
+| `teleclaude.permission.duration`       | histogram | s       | `outcome`                                 | From a relayed prompt to its outcome                                              |
+| `teleclaude.images.calls`              | counter   |         | `provider`,`model`,`caller`,`outcome`     | Image model calls (`done`, `denied`, `refused`, `failed`)                         |
+| `teleclaude.images.generated`          | counter   |         | `provider`,`model`,`caller`               | Images the image model made                                                       |
+| `teleclaude.alerts`                    | counter   |         | `kind`,`phase`                            | Owner alerts (`raised`, `sent`, `suppressed`, `recovered`, `failed`)              |
+| `gen_ai.client.inference.usage.*`      | counter   | {token} | see [Metering](metering.md#opentelemetry) | Tokens the sessions and model calls spent, per model, route, trigger and modality |
+| `teleclaude.meters`                    | counter   |         | see [Metering](metering.md#opentelemetry) | Meters received ([Metering](metering.md))                                         |
+| `teleclaude.build.info`                | gauge     |         |                                           | Always 1; the resource carries the version                                        |
+| `teleclaude.start_time`                | gauge     | s       |                                           | When the switchboard started (Unix time)                                          |
+| `teleclaude.polling.active`            | gauge     |         |                                           | 1 while polling Telegram                                                          |
+| `teleclaude.polling.last_ok`           | gauge     | s       |                                           | When `getUpdates` last succeeded (Unix time)                                      |
+| `teleclaude.update.last`               | gauge     | s       |                                           | When the last update arrived (Unix time)                                          |
+| `teleclaude.ipc.connections`           | gauge     |         |                                           | Open IPC connections                                                              |
+| `teleclaude.ipc.sessions`              | gauge     |         |                                           | Registered sessions                                                               |
+| `teleclaude.ipc.attached`              | gauge     |         |                                           | 1 while a session is attached                                                     |
+| `teleclaude.transcription.queue`       | gauge     |         |                                           | Voice notes waiting to be transcribed                                             |
+| `teleclaude.polls.open`                | gauge     |         |                                           | Open polls                                                                        |
+| `teleclaude.admin.pending`             | gauge     |         |                                           | Admin actions waiting for the owner's confirmation                                |
+| `teleclaude.widgets`                   | gauge     |         |                                           | Widgets in flight                                                                 |
+| `teleclaude.permission.pending`        | gauge     |         |                                           | Relayed permission prompts waiting for an answer                                  |
+| `teleclaude.typing.active`             | gauge     |         |                                           | Chats showing the bot typing                                                      |
+| `teleclaude.store.size`                | gauge     | By      |                                           | The store's database file                                                         |
+| `teleclaude.process.memory.rss`        | gauge     | By      |                                           | Resident memory                                                                   |
+| `teleclaude.event_loop.delay`          | gauge     | s       |                                           | Event-loop delay, p99 since the previous snapshot                                 |
 
 A metric with nothing recorded yet is left out of the snapshot.
 
@@ -139,17 +139,30 @@ Traces are **off** by default; `traces: true` turns them on. Off, no span is cre
 file is opened, so they cost nothing. On, each span is one line of `<bot>.traces.jsonl`, an
 OTLP/JSON `ExportTraceServiceRequest`, written when the span ends.
 
-| Span                | Kind     | Parent                                                      |
-| ------------------- | -------- | ----------------------------------------------------------- |
-| `telegram update`   | consumer | starts a trace for each update received                     |
-| `ipc <type>`        | server   | starts a trace for each request from a session or `ctl`     |
-| `telegram <method>` | client   | the update or request that made the call (not `getUpdates`) |
-| `transcribe`        | internal | the request or update that asked for it                     |
-| `admin <kind>`      | internal | the request; it ends when the owner confirms or cancels     |
+| Span                         | Kind     | Parent                                                      |
+| ---------------------------- | -------- | ----------------------------------------------------------- |
+| `telegram update`            | consumer | starts a trace for each update received                     |
+| `ipc <type>`                 | server   | starts a trace for each request from a session or `ctl`     |
+| `telegram <method>`          | client   | the update or request that made the call (not `getUpdates`) |
+| `transcribe`                 | internal | the request or update that asked for it                     |
+| `admin <kind>`               | internal | the request; it ends when the owner confirms or cancels     |
+| `generate_content [<model>]` | client   | the request or update that asked for the model call, if any |
 
 A metered request's span also carries its token counts and what started the work: the trigger's
 kind and id, and with `include-user-ids: true` the person, chat and topic
 ([Metering](metering.md#opentelemetry)).
+A model call ([Model tools](design/model-tools.md#metering)) has a span of its own, from its
+dispatch to a runner to its result: `gen_ai.operation.name` (`generate_content`: the conventions
+name no operation for image generation), `gen_ai.provider.name` (`openai` for Codex),
+`gen_ai.output.type` (`image`), `gen_ai.request.model` (when the config names one),
+`gen_ai.response.model`, `teleclaude.capability`, `teleclaude.provider`, `teleclaude.runner` and
+`teleclaude.plan` (as the token meters name them), `teleclaude.outcome` (`done` or the failure's
+kind), `teleclaude.images`, and the tokens the provider reported: `gen_ai.usage.input_tokens`,
+`gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens` and their parts by modality,
+`gen_ai.usage.{text,image}.{input,output}_tokens` (each only when not zero). A failed call is an
+error with its kind as the message and `error.type`; it carries no tokens. A call is the child of
+the span current when it was asked (a session's `ipc` request), else it starts a trace. The runner makes the call with no tracer of its own, so the span is the switchboard's view of it.
+
 A failed span has status error and a short message (an error code or a redacted error).
 Spans follow the same rule as the logs: ids, method names, types and codes, never message
 content, and token-shaped text is redacted.
