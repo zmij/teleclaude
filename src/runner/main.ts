@@ -89,12 +89,11 @@ import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./c
 import {
   askCustodian,
   CustodianClient,
-  claudeCredentials,
   currentPlan,
   custodian as custodianCommand,
   custodianRunning,
   keyWarning,
-  OVERRIDING_KEYS,
+  planCredentials,
   planProblem,
   plansFor,
 } from "./custody.js";
@@ -504,8 +503,16 @@ async function runRunner(run: RunArgs): Promise<number> {
           sleep: (ms) => delay(ms),
           log,
         });
-  // Credential custody (docs/design/credential-custody.md): Claude plans only, so far.
+  // Credential custody (docs/design/credential-custody.md): the plans of the harness's provider,
+  // through its custody adapter. claude on Codex models (the proxy) runs on none.
   const custody = effective.custody;
+  const custodyAdapter = HARNESS_ADAPTERS[effective.harness].custody;
+  if (custody !== undefined && custodyAdapter === undefined) {
+    process.stderr.write(
+      `teleclaude: a session in ${effective.harness} can't run on custody plans (leave custody: out)\n`,
+    );
+    return 2;
+  }
   if (
     effective.provider === "codex" &&
     custody !== undefined &&
@@ -984,8 +991,17 @@ async function runRunner(run: RunArgs): Promise<number> {
     onSpawn: takeSpawn,
     endedSpawns,
     ...(custodian !== undefined && {
-      credentials: (plan: string) => claudeCredentials(plan, (request) => custodian.ask(request)),
-      planProblem: (plan: string) => planProblem(plan, (request) => custodian.ask(request)),
+      ...(custodyAdapter !== undefined && {
+        credentials: (plan: string) =>
+          planCredentials(
+            plan,
+            (request) => custodian.ask(request),
+            custodyAdapter,
+            effective.harness,
+          ),
+      }),
+      planProblem: (plan: string) =>
+        planProblem(plan, (request) => custodian.ask(request), custodyAdapter),
     }),
     // A plan ran out and the owner switched one session off it: the others on it follow.
     ranOut: (origin, from, to) =>
@@ -1857,13 +1873,16 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     log(`on custody plan ${plan}`);
   }
   // A key in the runner's environment would win over the plan's token: told once per condition.
+  const overriding = adapter.custody?.overridingKeys ?? [];
   const warning = keyWarning(
     credentials === undefined ? undefined : plan,
     { ...process.env, ...spec.env },
     spec.saved.custodyWarning,
+    overriding,
+    adapter.id,
   );
   if (warning.text !== undefined) {
-    log(`${OVERRIDING_KEYS.join(" or ")} overrides custody plan ${plan}: telling the owner`);
+    log(`${overriding.join(" or ")} overrides custody plan ${plan}: telling the owner`);
     // The link sends once it is linked; kept as told only once it went out.
     void link.send(warning.text, {}).then((sent) => {
       if (sent !== undefined) {

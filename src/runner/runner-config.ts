@@ -537,7 +537,6 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
       ["harness.tools", config.allowTools.length > 0 || config.denyTools.length > 0],
       ["model", config.model !== undefined || config.effort !== undefined],
       ["model.provider", config.provider !== undefined],
-      ["custody", config.custody !== undefined],
       ["commands", config.menu !== undefined],
     ] as const;
     for (const [key, given] of claudeOnly) {

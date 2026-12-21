@@ -1088,10 +1088,11 @@ commands:
 
 Opt-in: runner sessions run on **plans**, accounts of yours whose credentials a **custodian**
 holds, instead of the account-wide login in `~/.claude` ([design](design/credential-custody.md)).
-Without it, sessions start on their own login as always. So far a plan is a Claude
-`setup-token` (made with `claude setup-token`, valid a year); the owner switches a session among
-its plans from Telegram ([below](#switching-plans)). Plan usage in Telegram, adding plans from
-Telegram and Codex plans come later.
+Without it, sessions start on their own login as always. A plan is a Claude `setup-token` (made
+with `claude setup-token`, valid a year) for sessions in Claude Code, or a Codex access token for
+sessions in Codex's own harness ([below](#codex-plans)); the owner switches a session among its
+plans from Telegram ([below](#switching-plans)). Plan usage in Telegram and adding plans from
+Telegram come later.
 
 The plans are in `~/.config/teleclaude/custody.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name;
 each plan's secret is in its own folder, `custody/<plan>/`:
@@ -1099,9 +1100,12 @@ each plan's secret is in its own folder, `custody/<plan>/`:
 ```yaml
 plans:
   sfp: # the plan's name: letters, digits, _ and -
-    provider: claude # claude (codex plans are read, not served yet)
+    provider: claude # claude or codex
     kind: setup-token # a claude plan's token is in custody/sfp/setup-token
     created: 2026-12-16 # optional: when the token was made
+  work:
+    provider: codex
+    kind: access-token # a Codex access token, in custody/work/access-token
 ```
 
 ```sh
@@ -1168,6 +1172,23 @@ version before its first request; a custodian of another version (after a plugin
 stopped and the runner's own started in its place. The old one answers the stop once no
 request of any runner is in flight, and refuses new ones meanwhile. Each runner does this once,
 so two runners of different versions don't take turns restarting it.
+
+### Codex plans
+
+A runner whose sessions run in Codex's own harness (`harness.name: codex`) takes Codex plans: a
+Codex **access token** (kind `access-token`), which Codex takes in `CODEX_ACCESS_TOKEN` in place of
+the sign-in in `~/.codex` ([Codex access tokens](https://developers.openai.com/codex/enterprise/access-tokens);
+OpenAI makes them for ChatGPT Business and Enterprise workspaces, in the workspace's settings, and
+they expire). The token goes in `custody/<plan>/access-token`, one line, with the same modes as a
+`setup-token`; the runner asks the custodian for it at every start of `codex app-server` and sets
+it in that process's environment only. The runner config's `custody:` is the same as for claude.
+
+Each session takes the plans of its harness's provider alone: Claude plans in Claude Code, Codex
+plans in Codex. A plan of the other provider, or of a kind its harness doesn't take, isn't
+started on: the runner logs why and tries again after the back-off, and `/plans` refuses it. The
+`proxy` kind of a Codex plan (a CLIProxyAPI sign-in, for claude on Codex models) is read but not
+served yet. On a Codex plan the runner doesn't read the account's limits through Codex's own
+sign-in (it is not the plan's): the session's own turns report them.
 
 ### Switching plans
 

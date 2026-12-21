@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CustodianReply, CustodianRequest } from "../shared/custody.js";
 import { parseArgs } from "./args.js";
 import {
+  CLAUDE_CUSTODY,
   CustodianClient,
   type CustodyChoice,
   claudeCredentials,
@@ -11,10 +12,12 @@ import {
   nextPlan,
   OAUTH_TOKEN_ENV,
   planButtons,
+  planCredentials,
   planProblem,
   plansFor,
   planText,
 } from "./custody.js";
+import { codexAdapter } from "./harness/codex.js";
 
 const CHOICE: CustodyChoice = {
   plans: ["sfp", "work"],
@@ -92,7 +95,15 @@ describe("switching among a session's plans", () => {
     };
     expect(await planProblem("sfp", ask)).toBeUndefined();
     expect(await planProblem("loose", ask)).toBe("mode 644");
-    expect(await planProblem("gpt", ask)).toBe("it is a codex plan");
+    expect(await planProblem("gpt", ask)).toBe(
+      "it is a codex proxy plan, not one of claude's (setup-token)",
+    );
+    expect(await planProblem("gpt", ask, codexAdapter.custody)).toBe(
+      "it is a codex proxy plan, not one of codex's (access-token)",
+    );
+    expect(await planProblem("sfp", ask, codexAdapter.custody)).toBe(
+      "it is a claude setup-token plan, not one of codex's (access-token)",
+    );
     expect(await planProblem("none", ask)).toBe("custody.yaml has no such plan");
     expect(asked.every((request) => request.type === "plans")).toBe(true);
     expect(
@@ -102,6 +113,49 @@ describe("switching among a session's plans", () => {
         error: "custody.yaml: not valid YAML",
       })),
     ).toBe("custody.yaml: not valid YAML");
+  });
+});
+
+describe("planCredentials", () => {
+  const reply =
+    (provider: "claude" | "codex", kind: string) =>
+    async (request: CustodianRequest): Promise<CustodianReply> => ({
+      id: request.id,
+      ok: true,
+      type: "credentials",
+      plan: "work",
+      provider,
+      kind,
+      token: "fake-token",
+    });
+  const codexCustody = () => {
+    const custody = codexAdapter.custody;
+    if (custody === undefined) {
+      throw new Error("the Codex adapter has no custody");
+    }
+    return custody;
+  };
+
+  it("puts a Codex access token in CODEX_ACCESS_TOKEN for a session in Codex", async () => {
+    const env = await planCredentials(
+      "work",
+      reply("codex", "access-token"),
+      codexCustody(),
+      "codex",
+    );
+    expect(Object.keys(env)).toEqual(["CODEX_ACCESS_TOKEN"]);
+    expect(env.CODEX_ACCESS_TOKEN?.reveal()).toBe("fake-token");
+  });
+
+  it("refuses a plan of another provider or kind than the harness takes", async () => {
+    await expect(
+      planCredentials("work", reply("claude", "setup-token"), codexCustody(), "codex"),
+    ).rejects.toThrow(
+      "plan work is a claude setup-token plan; a session in codex runs on codex plans (access-token)",
+    );
+    await expect(
+      planCredentials("work", reply("codex", "access-token"), CLAUDE_CUSTODY, "claude"),
+    ).rejects.toThrow(/a session in claude runs on claude plans \(setup-token\)/);
   });
 });
 
@@ -116,6 +170,7 @@ describe("claudeCredentials", () => {
         type: "credentials",
         plan: "sfp",
         provider: "claude",
+        kind: "setup-token",
         token: "fake-token",
       };
     });
@@ -140,6 +195,7 @@ describe("claudeCredentials", () => {
         type: "credentials",
         plan: "other",
         provider: "claude",
+        kind: "setup-token",
         token: "fake-token",
       })),
     ).rejects.toThrow(/something else/);

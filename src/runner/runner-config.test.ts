@@ -586,4 +586,11 @@ describe("harness.name", () => {
       );
     }
   });
+
+  it("takes custody with Codex: its sessions run on Codex plans", () => {
+    expect(parse("harness: { name: codex }\ncustody: { plans: [work] }").custody).toEqual({
+      plans: ["work"],
+      sessions: new Map(),
+    });
+  });
 });

@@ -253,6 +253,28 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   `-codex-device-login` into the plan's proxy folder, as `teleclaude proxy login` does today
   (through Telegram: a follow-up).
 
+## Custody adapters
+
+Credentials are the harness's, so each harness has a **custody adapter** (on its harness
+adapter, [harness adapters](harness-adapters.md#what-moves-into-the-adapters)): the provider whose
+plans it runs on, the variable of its environment a plan's token goes in by the plan's kind, and the
+variables it takes over that token (warned about, as for claude). The custodian is the same for
+every harness: it serves the kinds it knows from their own file in the plan's folder, and its
+`credentials` answer names the plan's provider and kind; the runner refuses a plan its harness's
+adapter doesn't take.
+
+| Harness     | Plans                 | The token's file              | Given as                  | Taken over it                               |
+| ----------- | --------------------- | ----------------------------- | ------------------------- | ------------------------------------------- |
+| Claude Code | claude, `setup-token` | `custody/<plan>/setup-token`  | `CLAUDE_CODE_OAUTH_TOKEN` | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` |
+| Codex       | codex, `access-token` | `custody/<plan>/access-token` | `CODEX_ACCESS_TOKEN`      | not known yet                               |
+
+A **Codex access token** follows the Claude pattern: a long-lived token made by the owner (in the
+ChatGPT workspace's settings, for Business and Enterprise workspaces), held by the custodian, given
+to the harness at each launch in its environment, with no refresh and the user's own `~/.codex`
+sign-in untouched. A ChatGPT sign-in (Plus, Pro) needs a refresher; for claude on Codex models it is
+the plan's proxy (step 6), and a ChatGPT sign-in for Codex's own harness is a later kind. Not checked
+yet: a real access token through `codex app-server`, and which variables Codex takes over it.
+
 ## Usage and limits
 
 - The switchboard knows each plan exists and its usage and limits: **plan facts**, reported by the

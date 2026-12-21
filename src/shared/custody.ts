@@ -6,7 +6,8 @@
  *
  * - `~/.config/teleclaude/custody.yaml` (or under `$XDG_CONFIG_HOME`): the plans, by name,
  *   with their provider, kind and when they were made. No secret is in it.
- * - `~/.config/teleclaude/custody/<plan>/`: a plan's secret, `setup-token` for a Claude plan.
+ * - `~/.config/teleclaude/custody/<plan>/`: a plan's secret, `setup-token` for a Claude plan,
+ *   `access-token` for a Codex plan of that kind.
  */
 import path from "node:path";
 import { parse } from "yaml";
@@ -15,12 +16,31 @@ import { encode } from "./ndjson.js";
 /** A plan's name: a folder's name under `custody/`, so no dots, slashes or spaces. */
 export const PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-/** The providers a plan may name; `codex` plans are read but not served yet. */
+/** The providers a plan may name. */
 export const PLAN_PROVIDERS = ["claude", "codex"] as const;
 export type PlanProvider = (typeof PLAN_PROVIDERS)[number];
 
 /** A Claude plan's kind: a one-year token from `claude setup-token`. */
 export const SETUP_TOKEN = "setup-token";
+
+/** A Codex plan's kind: a Codex access token, made in the ChatGPT workspace's settings. */
+export const ACCESS_TOKEN = "access-token";
+
+/**
+ * The kinds of plan the custodian serves: their provider, and the file in the plan's folder
+ * that holds the secret (a token on one line). A kind not here is read, but not served.
+ */
+export const SERVED_KINDS: readonly { provider: PlanProvider; kind: string; file: string }[] = [
+  { provider: "claude", kind: SETUP_TOKEN, file: SETUP_TOKEN },
+  { provider: "codex", kind: ACCESS_TOKEN, file: ACCESS_TOKEN },
+];
+
+/** How the custodian serves a plan's kind; undefined when it doesn't. */
+export function servedKind(
+  plan: Pick<CustodyPlan, "provider" | "kind">,
+): (typeof SERVED_KINDS)[number] | undefined {
+  return SERVED_KINDS.find((each) => each.provider === plan.provider && each.kind === plan.kind);
+}
 
 /** One plan as `custody.yaml` lists it (its secret is in its own folder). */
 export interface CustodyPlan {
@@ -62,6 +82,11 @@ export function planDir(paths: CustodyPaths, plan: string): string {
 /** The file that holds a Claude plan's `setup-token`. */
 export function setupTokenFile(paths: CustodyPaths, plan: string): string {
   return path.join(planDir(paths, plan), SETUP_TOKEN);
+}
+
+/** The file that holds a served plan's secret. */
+export function secretFile(paths: CustodyPaths, plan: string, file: string): string {
+  return path.join(planDir(paths, plan), file);
 }
 
 /** The custodian's runtime files, in the user's runtime folder (see paths.ts). */
@@ -182,9 +207,20 @@ export interface PlanInfo {
   problem?: string;
 }
 
+/** A plan's credentials, as the custodian gives them: its provider and kind say what `token` is. */
+export interface PlanCredentials {
+  id: number;
+  ok: true;
+  type: "credentials";
+  plan: string;
+  provider: PlanProvider;
+  kind: string;
+  token: string;
+}
+
 /** What the custodian answers. `token` is only ever in the answer to `credentials`. */
 export type CustodianReply =
-  | { id: number; ok: true; type: "credentials"; plan: string; provider: "claude"; token: string }
+  | PlanCredentials
   | { id: number; ok: true; type: "plans"; plans: PlanInfo[]; warnings: string[] }
   | { id: number; ok: true; type: "version"; version: string }
   | { id: number; ok: true; type: "stop" }
@@ -232,7 +268,7 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
   switch (raw.type) {
     case "credentials":
       return typeof raw.plan === "string" &&
-        raw.provider === "claude" &&
+        (PLAN_PROVIDERS as readonly string[]).includes(raw.provider as string) &&
         typeof raw.token === "string" &&
         raw.token !== ""
         ? {
@@ -240,7 +276,9 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
             ok: true,
             type: "credentials",
             plan: raw.plan,
-            provider: "claude",
+            provider: raw.provider as PlanProvider,
+            // A custodian before Codex plans named no kind: its plans were all setup-tokens.
+            kind: typeof raw.kind === "string" ? raw.kind : SETUP_TOKEN,
             token: raw.token,
           }
         : undefined;

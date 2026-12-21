@@ -173,7 +173,8 @@ without an equivalent says so as a capability, and nothing is allowed silently i
   source: claude's `rate_limit_event` and `/usage`, Codex's `account/rateLimits/*`. The pause and
   the check of a refusal against a reading stay in the runner.
 - **Custody plans** become harness-specific: credentials are the harness's, so custody gets
-  adapters of its own, one per harness that has plans to hold.
+  adapters of its own, one per harness that has plans to hold
+  ([custody adapters](credential-custody.md#custody-adapters)).
 - **Harness commands and skills** (`/h_`, the plugin menu, briefs through `/recap`) are naturally
   harness-specific; considered separately.
 - **Model calls** (proposed, [model tools](model-tools.md#where-model-calls-run)): the switchboard

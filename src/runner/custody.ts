@@ -16,12 +16,14 @@ import {
   custodyLine,
   type PlanInfo,
   parseCustodianReply,
+  SETUP_TOKEN,
 } from "../shared/custody.js";
 import { connectOrStart } from "../shared/launcher.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
 import { canUseScope } from "../shared/scope.js";
 import { switchboardEnv } from "../shared/switchboard-env.js";
+import type { CustodyAdapter } from "./harness/events.js";
 
 /** The custodian's systemd scope: a runner's service restarting doesn't take it along. */
 export const CUSTODIAN_SCOPE = "teleclaude-custodian.scope";
@@ -114,7 +116,11 @@ export function planButtons(
  * Why a plan can't be switched to now, as the custodian sees it (no file, a loose mode, ...);
  * undefined when it can. Never a secret: the `plans` answer holds none.
  */
-export async function planProblem(plan: string, ask: CustodianAsk): Promise<string | undefined> {
+export async function planProblem(
+  plan: string,
+  ask: CustodianAsk,
+  adapter: CustodyAdapter = CLAUDE_CUSTODY,
+): Promise<string | undefined> {
   const reply = await ask({ id: nextId++, type: "plans" });
   if (!reply.ok) {
     return reply.error;
@@ -126,8 +132,8 @@ export async function planProblem(plan: string, ask: CustodianAsk): Promise<stri
   if (info === undefined) {
     return "custody.yaml has no such plan";
   }
-  if (info.provider !== "claude") {
-    return `it is a ${info.provider} plan`;
+  if (info.provider !== adapter.provider || adapter.tokenEnv[info.kind] === undefined) {
+    return `it is a ${info.provider} ${info.kind} plan, not one of ${adapter.provider}'s (${Object.keys(adapter.tokenEnv).join(", ")})`;
   }
   return info.problem;
 }
@@ -155,8 +161,10 @@ export function keyWarning(
   plan: string | undefined,
   env: Readonly<Record<string, string | undefined>>,
   warned: unknown,
+  overriding: readonly string[] = OVERRIDING_KEYS,
+  harness = "claude",
 ): KeyWarning {
-  const keys = plan === undefined ? [] : OVERRIDING_KEYS.filter((name) => (env[name] ?? "") !== "");
+  const keys = plan === undefined ? [] : overriding.filter((name) => (env[name] ?? "") !== "");
   if (plan === undefined || keys.length === 0) {
     return {};
   }
@@ -170,7 +178,7 @@ export function keyWarning(
     text:
       `⚠ Setup: this session runs on the custody plan ${plan}, but ${names} ` +
       `${keys.length === 1 ? "is" : "are"} set in the runner's environment (its service or the ` +
-      `shell that started it), and claude takes ${keys.length === 1 ? "it" : "them"} over the ` +
+      `shell that started it), and ${harness} takes ${keys.length === 1 ? "it" : "them"} over the ` +
       `plan's token: the session doesn't run on ${plan}. Remove ${keys.length === 1 ? "it" : "them"} ` +
       "from the runner's environment to use the plan.",
   };
@@ -355,12 +363,15 @@ export class CustodianClient {
 }
 
 /**
- * A Claude plan's credentials for claude's environment, as secrets: the custodian's reply
- * names no other plan or provider. Rejects with the custodian's reason.
+ * A plan's credentials for a harness's environment, as secrets, through its custody adapter:
+ * the plan must be of the adapter's provider, and of a kind it takes. Rejects with the
+ * custodian's reason, or why the harness can't run on the plan.
  */
-export async function claudeCredentials(
+export async function planCredentials(
   plan: string,
   ask: CustodianAsk,
+  adapter: CustodyAdapter,
+  harness: string,
 ): Promise<Record<string, Secret>> {
   const reply = await ask({ id: nextId++, type: "credentials", plan });
   if (!reply.ok) {
@@ -369,7 +380,29 @@ export async function claudeCredentials(
   if (reply.type !== "credentials" || reply.plan !== plan) {
     throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
   }
-  return { [OAUTH_TOKEN_ENV]: new Secret(reply.token) };
+  const env = reply.provider === adapter.provider ? adapter.tokenEnv[reply.kind] : undefined;
+  if (env === undefined) {
+    const kinds = Object.keys(adapter.tokenEnv).join(", ");
+    throw new Error(
+      `plan ${plan} is a ${reply.provider} ${reply.kind} plan; a session in ${harness} runs on ${adapter.provider} plans (${kinds})`,
+    );
+  }
+  return { [env]: new Secret(reply.token) };
+}
+
+/** Claude's custody adapter: a `setup-token`, which claude takes over its stored login. */
+export const CLAUDE_CUSTODY: CustodyAdapter = {
+  provider: "claude",
+  tokenEnv: { [SETUP_TOKEN]: OAUTH_TOKEN_ENV },
+  overridingKeys: OVERRIDING_KEYS,
+};
+
+/** A Claude plan's credentials for claude's environment (see {@link planCredentials}). */
+export function claudeCredentials(
+  plan: string,
+  ask: CustodianAsk,
+): Promise<Record<string, Secret>> {
+  return planCredentials(plan, ask, CLAUDE_CUSTODY, "claude");
 }
 
 export const CUSTODIAN_ACTIONS = ["status", "stop", "run"] as const;

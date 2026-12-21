@@ -103,7 +103,18 @@ describe("the protocol", () => {
         provider: "claude",
         token: "fake-token",
       }),
-    ).toMatchObject({ ok: true, token: "fake-token" });
+    ).toMatchObject({ ok: true, kind: "setup-token", token: "fake-token" });
+    expect(
+      parseCustodianReply({
+        id: 2,
+        ok: true,
+        type: "credentials",
+        plan: "work",
+        provider: "codex",
+        kind: "access-token",
+        token: "fake-token",
+      }),
+    ).toMatchObject({ provider: "codex", kind: "access-token" });
     expect(
       parseCustodianReply({
         id: 1,

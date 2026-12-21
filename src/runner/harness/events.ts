@@ -9,6 +9,7 @@
  */
 
 import type { BudgetFact, BudgetSource } from "../../shared/budget.js";
+import type { PlanProvider } from "../../shared/custody.js";
 import type { LimitWindow } from "../../shared/protocol.js";
 import type { ApiErrorInfo } from "../api-errors.js";
 import type { KillOutcome, ToolMatch } from "../processes.js";
@@ -250,6 +251,8 @@ export interface HarnessAdapter {
   provider?: string;
   /** The harness's processes, for the stall checks; none: it can't say. */
   processes?(): HarnessProcesses;
+  /** How its sessions run on custody plans; none: they can't. */
+  readonly custody?: CustodyAdapter;
   /**
    * Readings of the account's limits from the harness's own source, in the session's
    * environment (`env`); none: it has none to read.
@@ -259,6 +262,19 @@ export interface HarnessAdapter {
     everyMs: number,
     log: (line: string) => void,
   ): HarnessLimits;
+}
+
+/**
+ * A harness's custody adapter (docs/design/credential-custody.md#custody-adapters): the plans
+ * its sessions run on, and how a plan's credentials reach it at each launch.
+ */
+export interface CustodyAdapter {
+  /** The provider whose plans it takes. */
+  readonly provider: PlanProvider;
+  /** The variable of its environment a plan's token goes in, by the plan's kind. */
+  readonly tokenEnv: Readonly<Record<string, string>>;
+  /** Variables the harness takes over the plan's token: set, the session isn't on the plan. */
+  readonly overridingKeys: readonly string[];
 }
 
 /**

@@ -23,7 +23,9 @@ import {
   parseCustodianRequest,
   parseCustody,
   planDir,
-  setupTokenFile,
+  SERVED_KINDS,
+  secretFile,
+  servedKind,
 } from "../shared/custody.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
 
@@ -54,6 +56,14 @@ export interface CustodianDeps {
 
 /** A token is one word: no spaces or line breaks inside. */
 const TOKEN = /^\S+$/;
+
+/** Why a plan's kind isn't served: the kinds of its provider that are. */
+function unservedText(plan: CustodyPlan): string {
+  const kinds = SERVED_KINDS.filter((each) => each.provider === plan.provider).map(
+    (each) => each.kind,
+  );
+  return `a ${plan.provider} plan of kind ${plan.kind} isn't served (only ${kinds.join(", ")})`;
+}
 
 export class Custodian {
   readonly #deps: CustodianDeps;
@@ -92,20 +102,29 @@ export class Custodian {
         error: `there is no plan ${name} in ${this.#deps.paths.file}${known.length === 0 ? "" : ` (its plans: ${known.join(", ")})`}`,
       };
     }
-    if (plan.provider !== "claude") {
-      return { id, ok: false, error: `plan ${name} is a ${plan.provider} plan: not served yet` };
+    const served = servedKind(plan);
+    if (served === undefined) {
+      return { id, ok: false, error: `plan ${name}: ${unservedText(plan)}` };
     }
     const problem = await this.#problem(plan);
     if (problem !== undefined) {
       return { id, ok: false, error: `plan ${name}: ${problem}` };
     }
-    const file = setupTokenFile(this.#deps.paths, name);
+    const file = secretFile(this.#deps.paths, name, served.file);
     const token = (await this.#deps.files.read(file))?.trim();
     if (token === undefined || token === "" || !TOKEN.test(token)) {
       return { id, ok: false, error: `plan ${name}: ${file} holds no token (one line, no spaces)` };
     }
     this.#deps.log(`gave plan ${name}'s credentials`);
-    return { id, ok: true, type: "credentials", plan: name, provider: "claude", token };
+    return {
+      id,
+      ok: true,
+      type: "credentials",
+      plan: name,
+      provider: plan.provider,
+      kind: plan.kind,
+      token,
+    };
   }
 
   async #plans(id: number): Promise<CustodianReply> {
@@ -113,7 +132,7 @@ export class Custodian {
     const plans: PlanInfo[] = [];
     for (const plan of custody.plans.values()) {
       const problem =
-        plan.provider === "claude" ? await this.#problem(plan) : "not served yet (Claude only)";
+        servedKind(plan) === undefined ? unservedText(plan) : await this.#problem(plan);
       plans.push({
         name: plan.name,
         provider: plan.provider,
@@ -143,7 +162,7 @@ export class Custodian {
     return parseCustody(text, file);
   }
 
-  /** Why a Claude plan's token can't be given (its folders and file checked), or undefined. */
+  /** Why a served plan's token can't be given (its folders and file checked), or undefined. */
   async #problem(plan: CustodyPlan): Promise<string | undefined> {
     const { paths, files } = this.#deps;
     const base = await files.facts(paths.dir);
@@ -163,7 +182,11 @@ export class Custodian {
     if (dirLoose !== undefined) {
       return `${dir} ${dirLoose} (chmod 700 ${dir})`;
     }
-    const file = setupTokenFile(paths, plan.name);
+    const served = servedKind(plan);
+    if (served === undefined) {
+      return unservedText(plan);
+    }
+    const file = secretFile(paths, plan.name, served.file);
     const fileFacts = await files.facts(file);
     if (fileFacts === undefined) {
       return `there is no ${file}`;
