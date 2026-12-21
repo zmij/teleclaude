@@ -166,6 +166,12 @@ Embeddings alone can't write a concern, so they are never the extractor; at most
   call, not one per message.
 - **Given the conversation's live concerns** and the vocabulary, it returns concerns to add, ones
   that supersede others, and ones that ended.
+- **Excluded categories** (the owner's decision): a project may list content categories, in the
+  owner's words and with none built in, whose concerns are never kept. The extractor is given
+  the list and tags each concern with the ones it falls under. The checker refuses a tagged
+  concern, and the refusal is logged with its category, never its content. Unlike the excludes,
+  this is the model's judgement. Flagging a category to the owner instead of refusing it belongs
+  to concern watches, which aren't designed yet.
 - **References are checked** before they are stored: canonicalised, and refused when malformed.
   The model's output is data, like its input.
 - **Metered** as the extension's work, so `/usage` shows what knowledge costs.

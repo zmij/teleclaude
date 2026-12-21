@@ -92,6 +92,28 @@ batched, and the extractor never sees it.
   use [`secretary.exclude`](secretary.md#excludes). What secretary mode never records never
   reaches knowledge either.
 
+### Excluded categories
+
+A project can also name **content categories** whose concerns it never keeps, in your own words,
+as kinds are: `exclude-categories`. None is built in, and a project lists none by default.
+
+```yaml
+projects:
+  default:
+    exclude-categories: ["one-time codes and passwords", "travel plans"]
+```
+
+The extractor is given the list and tags each concern it finds with the categories it falls
+under. A concern tagged with one of them is refused before anything is stored, live or in a
+backfill. The refusal is logged with the project and the category, never with the concern.
+`/teleclaude status` counts them.
+
+**This is the model's judgement**, unlike the excludes above: the model decides what a message
+is about and whether it falls under a category, and it may miss one. Use `exclude` for what must
+never reach the model at all. The messages themselves still reach the extractor: only the
+concerns are refused. Concerns that sessions publish or give with `session_send` aren't
+categorised.
+
 ## Secretary chats
 
 With [secretary mode](secretary.md) recording your own private chats, a project can classify
@@ -271,6 +293,7 @@ telegram:
           default: # the whole bot, or every chat no other project names
             collect: [addressed, watch, agent]
             max-kinds: 16
+            exclude-categories: [] # concerns the extractor tags with one are refused (see Excluded categories)
             kinds:
               subject: { description: "An area someone is working in", lifetime: judged }
               intent: { description: "A change someone means to make", lifetime: until-closed }

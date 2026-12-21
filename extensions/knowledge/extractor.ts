@@ -41,6 +41,9 @@ export const EXTRACTOR_TASK = [
   ' "end": [{"id", "reason"}],  (a live one resolved or abandoned, kinds judged only)',
   ' "seen": [ids],  (live ones the new messages are about, unchanged)',
   ' "propose": [{"kind", "description", "lifetime"}]}',
+  "When the data lists excluded categories, give every concern in add and supersede a",
+  '"categories" list: each excluded category it falls under, written exactly as listed ([]',
+  "when none). Such concerns are refused, so tag honestly rather than rewording around them.",
   "Add only what the vocabulary's kinds describe and isn't live already. Propose a new kind",
   "only for something the conversation keeps coming back to that no kind covers, at most",
   "two, and none when proposing is not allowed. Empty lists when nothing changed.",
@@ -52,8 +55,10 @@ export function extractorData(
   live: readonly ConcernRecord[],
   messages: readonly BatchMessage[],
   mayPropose: boolean,
+  excludedCategories: readonly string[] = [],
 ): Record<string, unknown> {
   return {
+    ...(excludedCategories.length > 0 && { excludedCategories: [...excludedCategories] }),
     vocabulary: [...vocabulary].map(([kind, config]) => ({
       kind,
       description: config.description,
@@ -101,6 +106,8 @@ export interface Extraction {
   propose: Proposal[];
   /** What was refused, in a few words each (for the log: never people's text). */
   refused: string[];
+  /** The excluded category that refused each concern refused for one. */
+  excluded: string[];
 }
 
 /** The model's answer: its data, or JSON in its text. */
@@ -134,6 +141,8 @@ export function checkExtraction(
     live: readonly ConcernRecord[];
     refs: readonly string[];
     mayPropose: boolean;
+    /** The project's excluded categories: a concern tagged with one is refused. */
+    excludedCategories?: readonly string[];
   },
 ): Extraction {
   const result: Extraction = {
@@ -143,6 +152,7 @@ export function checkExtraction(
     seen: [],
     propose: [],
     refused: [],
+    excluded: [],
   };
   if (answer === null || typeof answer !== "object" || Array.isArray(answer)) {
     result.refused.push("the answer is not a JSON object");
@@ -157,7 +167,29 @@ export function checkExtraction(
     );
     return named.length > 0 ? named : [...context.refs];
   };
+  const excludedCategories = new Map(
+    (context.excludedCategories ?? []).map((category) => [category.toLowerCase(), category]),
+  );
+  /** The excluded category the model tagged the entry with, if any. */
+  const excludedBy = (entry: unknown): string | undefined => {
+    const categories = (entry as { categories?: unknown } | null)?.categories;
+    for (const category of list(categories)) {
+      if (typeof category === "string") {
+        const key = category.replace(/\s+/g, " ").trim().toLowerCase();
+        const excluded = excludedCategories.get(key);
+        if (excluded !== undefined) {
+          return excluded;
+        }
+      }
+    }
+    return undefined;
+  };
   const concernOf = (entry: unknown): Concern | undefined => {
+    const category = excludedBy(entry);
+    if (category !== undefined) {
+      result.excluded.push(category);
+      return undefined;
+    }
     try {
       const concern = checkConcern(entry);
       if (!context.vocabulary.has(concern.kind)) {

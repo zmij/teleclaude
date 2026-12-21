@@ -20,6 +20,7 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *       default:
  *         collect: [addressed, watch, agent] # secretary: the owner's secretary-mode chats
  *         max-kinds: 16
+ *         exclude-categories: ["one-time codes and passwords"] # the model's judgement: refused
  *         kinds:
  *           decision: { description: "A design choice made", lifetime: until-superseded }
  *       family:
@@ -55,6 +56,12 @@ export interface ProjectConfig {
   collect: ReadonlySet<CollectPolicy>;
   maxKinds: number;
   kinds: ReadonlyMap<string, KindConfig>;
+  /**
+   * Content categories, in the owner's words, whose concerns are never
+   * registered: the extractor tags each concern with those it falls under, and
+   * the checker refuses a tagged one. The model's judgement, unlike `exclude`.
+   */
+  excludeCategories: readonly string[];
 }
 
 export interface KnowledgeConfig {
@@ -81,7 +88,7 @@ export const DEFAULT_DEBOUNCE_MS = 60_000;
 export const DEFAULT_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const SECTION_KEYS = ["model", "debounce", "idle-after", "exclude", "projects"];
-const PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds"];
+const PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds", "exclude-categories"];
 const KIND_KEYS = ["description", "lifetime"];
 const PROJECT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 const MAX_DESCRIPTION = MAX_TEXT;
@@ -198,12 +205,29 @@ function parseProject(name: string, value: unknown, where: string): ProjectConfi
       `${where}.${name} has ${kinds.size} kinds, more than its max-kinds (${maxKinds}): retire one first`,
     );
   }
+  const categories = map["exclude-categories"] ?? [];
+  if (
+    !Array.isArray(categories) ||
+    !categories.every(
+      (category) =>
+        typeof category === "string" &&
+        category.trim() !== "" &&
+        category.length <= MAX_DESCRIPTION,
+    )
+  ) {
+    throw new Error(
+      `${where}.${name}.exclude-categories must be a list of texts of 1 to ${MAX_DESCRIPTION} characters`,
+    );
+  }
   return {
     name,
     chats: chats as number[],
     collect: new Set(collect as CollectPolicy[]),
     maxKinds,
     kinds,
+    excludeCategories: (categories as string[]).map((category) =>
+      category.replace(/\s+/g, " ").trim(),
+    ),
   };
 }
 

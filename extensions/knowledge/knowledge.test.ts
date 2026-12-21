@@ -705,3 +705,66 @@ describe("secretary chats", () => {
     expect(found.text).toMatch(/the owner's private chat with the bot Bob \(secretary mode\)/);
   });
 });
+
+describe("excluded categories", () => {
+  const CATEGORIES = {
+    projects: {
+      default: {
+        "exclude-categories": ["One-time codes  and passwords", "travel plans"],
+        kinds: {
+          subject: { description: "An area someone works in" },
+          decision: { description: "A design choice made", lifetime: "until-superseded" },
+        },
+      },
+    },
+  };
+
+  it("are none unless a project lists them, in its own words", () => {
+    expect(
+      parseKnowledgeSection(true, { where: "x" }).projects.get("default")?.excludeCategories,
+    ).toEqual([]);
+    expect(
+      parseKnowledgeSection(CATEGORIES, { where: "x" }).projects.get("default")?.excludeCategories,
+    ).toEqual(["One-time codes and passwords", "travel plans"]);
+    expect(() =>
+      parseKnowledgeSection(
+        { projects: { default: { "exclude-categories": [""] } } },
+        { where: "x" },
+      ),
+    ).toThrow(/x.projects.default.exclude-categories must be a list of texts/);
+  });
+
+  it("are given to the extractor, and a concern it tags with one is refused", async () => {
+    const h = harness(CATEGORIES);
+    message(h, 1, "The code is 123456; we decided on webhooks");
+    h.answers.push({
+      data: {
+        add: [
+          { kind: "subject", text: "A login code", categories: ["one-time codes and passwords"] },
+          { kind: "decision", text: "Move watches to webhooks", categories: [] },
+          { kind: "subject", text: "Webhooks", categories: ["not one of ours"] },
+        ],
+      },
+    });
+    await h.fire();
+    const data = h.asks[0]?.data as { excludedCategories?: string[] };
+    expect(data.excludedCategories).toEqual(["One-time codes and passwords", "travel plans"]);
+    expect(h.asks[0]?.task).toMatch(/excluded categories/);
+    expect(
+      h.registry
+        .live("default")
+        .map((record) => record.concern.text)
+        .sort(),
+    ).toEqual(["Move watches to webhooks", "Webhooks"]);
+    expect(h.knowledge.status().lines?.join("\n") ?? "").toMatch(
+      /1 concern\(s\) in excluded categories/,
+    );
+  });
+
+  it("aren't mentioned to the extractor when a project lists none", async () => {
+    const h = harness();
+    message(h, 1, "hello");
+    await h.fire();
+    expect(h.asks[0]?.data).not.toHaveProperty("excludedCategories");
+  });
+});
