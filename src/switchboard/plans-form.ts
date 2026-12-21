@@ -765,9 +765,9 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
           ? ""
           : info.problem !== undefined
             ? `\n      ⚠️ ${esc(info.problem)}`
-            : info.provider === "claude"
-              ? `\n      ${usageText(fact, now)}`
-              : "";
+            : // A Claude plan's readings come from its sessions' turns, a Codex plan's also from
+              // the model calls made on it.
+              `\n      ${usageText(fact, now)}`;
       fields.push({
         button: `${mark(info, fact, now)} ${ref.name}${several(state) && ref.custodian !== undefined ? ` · ${ref.custodian}` : ""}`,
         line: `${mark(info, fact, now)} <b>${esc(ref.name)}</b>${where} · ${about}${usage}`,

@@ -5,7 +5,7 @@ import { ImageError } from "../shared/images.js";
 import type { ModelCallEvent } from "../shared/model-calls.js";
 import type { RequestBody } from "../shared/protocol.js";
 import type { ModelJobNews } from "./conversion.js";
-import type { ModelCallJob } from "./harness/events.js";
+import type { LimitsReading, ModelCallJob, ModelPlan } from "./harness/events.js";
 import type { LinkConnection, ModelCallLink } from "./link.js";
 import { CANCELLED_REASON, ModelCalls } from "./model-calls.js";
 
@@ -63,8 +63,13 @@ function calls(
     signal: AbortSignal,
   ) => Promise<{ images: { bytes: Uint8Array; mime: string }[] }>,
   plans: PlanInfo[] = [PLAN],
+  reading?: (
+    plan: ModelPlan,
+    env: Readonly<Record<string, string | undefined>>,
+  ) => Promise<LimitsReading | undefined>,
 ) {
   const jobs: ModelCallJob[] = [];
+  const reports: [string, LimitsReading][] = [];
   const envs: unknown[] = [];
   const news: ModelJobNews[] = [];
   const running = new ModelCalls({
@@ -76,14 +81,23 @@ function calls(
           envs.push(env);
           return make(job, signal);
         },
+        ...(reading !== undefined && { modelCallReading: (plan, env) => reading(plan, env) }),
       },
       claude: {},
     },
     plans: async () => plans,
     planEnv: async (plan) => ({ CODEX_HOME: `/custody/${plan.name}` }),
+    report: (plan, each) => reports.push([plan, each]),
     log: () => {},
   });
-  return { running, jobs, envs, news, watch: { news: (each: ModelJobNews) => news.push(each) } };
+  return {
+    running,
+    jobs,
+    envs,
+    news,
+    reports,
+    watch: { news: (each: ModelJobNews) => news.push(each) },
+  };
 }
 
 /** A call that runs until its signal aborts. */
@@ -161,6 +175,88 @@ describe("the runner's model calls", () => {
       },
     });
     expect(JSON.stringify(result())).not.toContain("HTTP 429");
+  });
+
+  it("reads the plan's limits after the call: to the custodian and with the answer", async () => {
+    const READING: LimitsReading = {
+      windows: [{ kind: "five_hour", percentUsed: 42, resetsAt: 1_800_000_000_000 }],
+      limited: false,
+    };
+    const asked: [ModelPlan, unknown][] = [];
+    const fake = calls(
+      async () => ({ images: [{ bytes: PNG, mime: "image/png" }] }),
+      [PLAN],
+      async (plan, env) => {
+        asked.push([plan, env]);
+        return READING;
+      },
+    );
+    const { link, result } = fakeLink();
+    fake.running.start(link, event());
+    await vi.waitFor(() => expect(result()).toBeDefined());
+    expect(asked).toEqual([
+      [
+        { name: "work", provider: "codex", allow: ["images.generate"] },
+        { CODEX_HOME: "/custody/work" },
+      ],
+    ]);
+    expect(result()).toEqual({
+      type: "model-call-result",
+      sessionId: "s1",
+      call: CALL,
+      images: [{ upload: "up1", mime: "image/png" }],
+      reading: READING,
+    });
+    expect(fake.reports).toEqual([["work", READING]]);
+  });
+
+  it("reads the limits after a failed call too, and answers without one it can't read", async () => {
+    const LIMITED: LimitsReading = {
+      windows: [{ kind: "seven_day", percentUsed: 100, resetsAt: 1_800_000_000_000 }],
+      limited: true,
+      resetsAt: 1_800_000_000_000,
+    };
+    const failing = calls(
+      async () => {
+        throw new ImageError("limited", "the plan's limit is reached");
+      },
+      [PLAN],
+      async () => LIMITED,
+    );
+    const first = fakeLink();
+    failing.running.start(first.link, event());
+    await vi.waitFor(() => expect(first.result()).toBeDefined());
+    expect(first.result()).toMatchObject({ error: { kind: "limited" }, reading: LIMITED });
+    expect(failing.reports).toEqual([["work", LIMITED]]);
+
+    const unread = calls(
+      async () => ({ images: [{ bytes: PNG, mime: "image/png" }] }),
+      [PLAN],
+      async () => {
+        throw new Error("codex app-server ended");
+      },
+    );
+    const second = fakeLink();
+    unread.running.start(second.link, event());
+    await vi.waitFor(() => expect(second.result()).toBeDefined());
+    expect(second.result()).not.toHaveProperty("reading");
+    expect(unread.reports).toEqual([]);
+  });
+
+  it("reads nothing for a call refused before it was made, or one the owner cancelled", async () => {
+    const read = vi.fn(async () => ({ windows: [], limited: false }));
+    const refused = calls(async () => ({ images: [] }), [{ ...PLAN, allow: [] }], read);
+    const first = fakeLink();
+    refused.running.start(first.link, event());
+    await vi.waitFor(() => expect(first.result()).toBeDefined());
+    const cancelled = calls(hang, [PLAN], read);
+    const second = fakeLink();
+    cancelled.running.start(second.link, event());
+    await vi.waitFor(() => expect(cancelled.jobs).toHaveLength(1));
+    cancelled.running.cancel(CALL);
+    await vi.waitFor(() => expect(second.result()).toBeDefined());
+    expect(second.result()).not.toHaveProperty("reading");
+    expect(read).not.toHaveBeenCalled();
   });
 
   it("answers the owner's Cancel as a failure", async () => {

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { CodexProcess } from "../../bridge/budget.js";
 import {
   answerOf,
   apiErrorOf,
   bareCommand,
   CodexConnection,
   codexAdapter,
+  codexModelCallReading,
   controlRequestOf,
   limitsOf,
   threadSandbox,
@@ -471,5 +473,118 @@ describe("the pieces", () => {
       }),
     ).toEqual(["/x/codex", "app-server", "--enable", "f", "-c", "k=v"]);
     expect(codexAdapter.connect(["bot"])).toEqual([]);
+  });
+});
+
+/** A `codex app-server` that answers `initialize`, then `account/rateLimits/read` with `read`. */
+function fakeAppServer(read: Record<string, unknown>) {
+  const sent: Record<string, unknown>[] = [];
+  const envs: NodeJS.ProcessEnv[] = [];
+  let killed = 0;
+  const start = (env: NodeJS.ProcessEnv): CodexProcess => {
+    envs.push(env);
+    let onLine: ((line: string) => void) | undefined;
+    return {
+      write: (line) => {
+        const message = JSON.parse(line) as Record<string, unknown>;
+        sent.push(message);
+        const answer =
+          message.method === "initialize"
+            ? { result: { userAgent: "codex/0.179.0" } }
+            : message.method === "account/rateLimits/read"
+              ? read
+              : undefined;
+        if (message.id !== undefined && answer !== undefined) {
+          queueMicrotask(() => onLine?.(JSON.stringify({ id: message.id, ...answer })));
+        }
+      },
+      onLine: (listener) => {
+        onLine = listener;
+      },
+      onExit: () => {},
+      kill: () => {
+        killed++;
+      },
+    };
+  };
+  return { start, sent, envs, killed: () => killed };
+}
+
+describe("a Codex plan's limits after a model call", () => {
+  const PLAN = { name: "pics", provider: "codex", allow: ["images.generate"] };
+
+  it("reads account/rateLimits/read in the plan's environment, and nothing else", async () => {
+    const fake = fakeAppServer({
+      // As codex app-server answers (app-server/tests/suite/v2/rate_limits.rs).
+      result: {
+        ordinaryUsageAllowed: true,
+        rateLimits: {
+          limitId: "codex",
+          primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 1_800_000_000 },
+          secondary: { usedPercent: 5, windowDurationMins: 10_080, resetsAt: 1_800_100_000 },
+          rateLimitReachedType: null,
+        },
+        rateLimitsByLimitId: null,
+      },
+    });
+    const reading = await codexModelCallReading(
+      PLAN,
+      { CODEX_HOME: "/custody/pics" },
+      () => {},
+      fake.start,
+    );
+    expect(reading).toEqual({
+      windows: [
+        { kind: "five_hour", percentUsed: 42, resetsAt: 1_800_000_000_000 },
+        { kind: "seven_day", percentUsed: 5, resetsAt: 1_800_100_000_000 },
+      ],
+      limited: false,
+    });
+    expect(fake.envs).toEqual([{ CODEX_HOME: "/custody/pics" }]);
+    expect(fake.sent.map((each) => each.method)).toEqual([
+      "initialize",
+      "initialized",
+      "account/rateLimits/read",
+    ]);
+    expect(fake.killed()).toBe(1);
+  });
+
+  it("reads a reached limit, and nothing from an error or a snapshot without windows", async () => {
+    const limited = await codexModelCallReading(
+      PLAN,
+      {},
+      () => {},
+      fakeAppServer({
+        result: {
+          rateLimits: {
+            primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1_800_000_000 },
+            rateLimitReachedType: "rateLimitReached",
+          },
+        },
+      }).start,
+    );
+    expect(limited).toMatchObject({ limited: true, resetsAt: 1_800_000_000_000 });
+    const lines: string[] = [];
+    expect(
+      await codexModelCallReading(
+        PLAN,
+        {},
+        (line) => lines.push(line),
+        fakeAppServer({ error: { message: "not signed in" } }).start,
+      ),
+    ).toBeUndefined();
+    expect(lines.join("\n")).toContain("plan pics");
+    expect(
+      await codexModelCallReading(
+        PLAN,
+        {},
+        () => {},
+        fakeAppServer({ result: { rateLimits: { primary: null, secondary: null } } }).start,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("is the Codex adapter's reading after a model call", () => {
+    expect(codexAdapter.modelCallReading).toBeTypeOf("function");
   });
 });

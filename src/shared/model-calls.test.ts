@@ -108,4 +108,26 @@ describe("model calls on the wire", () => {
     );
     expect(() => parseRequest({ ...base, call: "x" })).toThrow(/model call's id/);
   });
+
+  it("takes the plan's reading with a result, and leaves it out when there is none", () => {
+    const base = { id: 1, type: "model-call-result", sessionId: "s", call: CALL };
+    const error = { kind: "limited", message: "the limit" };
+    const reading = {
+      windows: [{ kind: "five_hour", percentUsed: 100, resetsAt: 5 }],
+      limited: true,
+      resetsAt: 5,
+    };
+    expect(parseRequest({ ...base, error, reading })).toEqual({ ...base, error, reading });
+    expect(parseRequest({ ...base, error })).not.toHaveProperty("reading");
+    expect(() => parseRequest({ ...base, error, reading: { windows: [] } })).toThrow(
+      /reading\.limited/,
+    );
+    expect(() =>
+      parseRequest({
+        ...base,
+        error,
+        reading: { windows: [{ kind: "x", percentUsed: -1 }], limited: false },
+      }),
+    ).toThrow(/percentUsed/);
+  });
 });

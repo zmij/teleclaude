@@ -1,8 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SwitchboardConnection } from "../src/shared/client.js";
+import type { SessionEvent } from "../src/shared/protocol.js";
 import type { PlanFact } from "../src/switchboard/plan-facts.js";
 import { type Messenger, SwitchboardServer } from "../src/switchboard/server.js";
 
@@ -87,5 +88,84 @@ describe("switchboard plans", () => {
     expect(facts).toHaveLength(1);
     expect(facts[0]).toMatchObject({ plan: "work", windows, limited: false });
     expect(facts[0]?.custodian).toMatch(/^[^@]+@.+$/);
+  });
+
+  it("records a plan fact from a model call's reading, for the plan the call was given on", async () => {
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const runner = await connect();
+    const events: SessionEvent[] = [];
+    runner.onEvent((event) => events.push(event));
+    await runner.request({
+      type: "runner",
+      sessionId: "r",
+      name: "pics",
+      modelFacts: {
+        runner: "0123456789abcdef",
+        harnesses: ["codex"],
+        capabilities: [
+          {
+            capability: "images.generate",
+            provider: "codex",
+            harness: "codex",
+            plan: "pics",
+            models: [{ model: "gpt-image-2", edits: true, sizes: ["auto"] }],
+            ready: { ok: true },
+          },
+        ],
+      },
+    });
+    const request = { capability: "images.generate" as const, provider: "codex", prompt: "a cat" };
+    const given = async () => {
+      await vi.waitFor(() => expect(events.some((each) => each.type === "model-call")).toBe(true));
+      const event = events.find((each) => each.type === "model-call");
+      events.length = 0;
+      if (event?.type !== "model-call") {
+        throw new Error("no call");
+      }
+      return event.call;
+    };
+    const windows = [{ kind: "seven_day", percentUsed: 12, resetsAt: 2_000_000 }];
+
+    // A made picture with the plan's reading: the plan's fact.
+    const made = server.callModel(request, new AbortController().signal);
+    const call = await given();
+    const upload = await runner.request({
+      type: "upload",
+      sessionId: "r",
+      name: "picture.png",
+      data: Buffer.from(PNG).toString("base64"),
+    });
+    await runner.request({
+      type: "model-call-result",
+      sessionId: "r",
+      call,
+      images: [{ upload: upload.transfer?.id ?? "", mime: "image/png" }],
+      reading: { windows, limited: false },
+    });
+    expect(await made).toMatchObject({ ok: true, plan: "pics" });
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ plan: "pics", windows, limited: false });
+    expect(facts[0]?.custodian).toMatch(/^[^@]+@.+$/);
+
+    // A failed call's reading too; a result without one (an older runner) records nothing.
+    const failed = server.callModel(request, new AbortController().signal);
+    await runner.request({
+      type: "model-call-result",
+      sessionId: "r",
+      call: await given(),
+      error: { kind: "limited", message: "the plan's limit is reached" },
+      reading: { windows, limited: true, resetsAt: 2_000_000 },
+    });
+    expect(await failed).toMatchObject({ ok: false });
+    expect(facts[1]).toMatchObject({ plan: "pics", limited: true, resetsAt: 2_000_000 });
+    const old = server.callModel(request, new AbortController().signal);
+    await runner.request({
+      type: "model-call-result",
+      sessionId: "r",
+      call: await given(),
+      error: { kind: "failed", message: "x" },
+    });
+    await old;
+    expect(facts).toHaveLength(2);
   });
 });

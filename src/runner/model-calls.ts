@@ -9,6 +9,11 @@
  * carried it); the owner's Cancel under its notice ends it, answered as a failure. The
  * switchboard ending it (`model-call-cancel`, its caller did) or the link closing ends it with no
  * answer: the switchboard has failed it already. A call has no timeout of its own.
+ *
+ * A model call reports no usage reading of its own: after it, the harness reads the plan's limits
+ * when it can (`modelCallReading`), with no model request. The reading goes to the custodian, as
+ * the sessions' do, and with the answer, for the switchboard to keep as the plan's fact
+ * (docs/design/model-tools.md#plans-limits).
  */
 import type { Reply } from "../shared/client.js";
 import type { PlanInfo } from "../shared/custody.js";
@@ -19,7 +24,11 @@ import {
   type ModelCallPicture,
   parseModelCallEvent,
 } from "../shared/model-calls.js";
-import { type RequestBody, TRANSFER_CHUNK_BYTES } from "../shared/protocol.js";
+import {
+  type ModelCallReading,
+  type RequestBody,
+  TRANSFER_CHUNK_BYTES,
+} from "../shared/protocol.js";
 import type { ModelJobNews } from "./conversion.js";
 import type { HarnessAdapter } from "./harness/events.js";
 import type { LinkConnection, ModelCallLink } from "./link.js";
@@ -29,11 +38,15 @@ export const CANCELLED_REASON = "the bot's owner cancelled it";
 
 export interface ModelCallsDeps {
   /** The harness adapters, by name. */
-  adapters: Readonly<Record<string, Pick<HarnessAdapter, "provider" | "modelCall">>>;
+  adapters: Readonly<
+    Record<string, Pick<HarnessAdapter, "provider" | "modelCall" | "modelCallReading">>
+  >;
   /** The user's plans, as the custodian lists them (no secret). */
   plans(): Promise<PlanInfo[]>;
   /** The environment a plan's calls run in: this process's, with the plan's credentials. */
   planEnv(plan: PlanInfo): Promise<Readonly<Record<string, string | undefined>>>;
+  /** A plan's limits as read after a call on it: passed on to the custodian (`PlanReadings`). */
+  report?(plan: string, reading: ModelCallReading): void;
   log(line: string): void;
 }
 
@@ -124,9 +137,10 @@ export class ModelCalls {
   async #run(event: ModelCallEvent, running: Running): Promise<void> {
     const { link, abort } = running;
     const signal = abort.signal;
+    const read: { reading?: Promise<ModelCallReading | undefined> } = {};
     let answer: Omit<Extract<RequestBody, { type: "model-call-result" }>, "sessionId">;
     try {
-      const made = await this.#make(event, link, signal);
+      const made = await this.#make(event, link, signal, read);
       if (signal.aborted) {
         throw signal.reason;
       }
@@ -143,6 +157,10 @@ export class ModelCalls {
           : this.#errorOf(event.call, error),
       };
     }
+    const reading = running.cancelled ? undefined : await read.reading;
+    if (reading !== undefined) {
+      answer = { ...answer, reading };
+    }
     try {
       await link.connection.request({ ...answer, sessionId: link.sessionId });
     } catch (error) {
@@ -155,6 +173,7 @@ export class ModelCalls {
     event: ModelCallEvent,
     link: ModelCallLink,
     signal: AbortSignal,
+    read: { reading?: Promise<ModelCallReading | undefined> },
   ): Promise<{
     images: ModelCallPicture[];
     revisedPrompt?: string;
@@ -196,10 +215,11 @@ export class ModelCalls {
       `model call ${event.call} (${event.capability}) on plan ${plan.name}${inputs.length === 0 ? "" : `, ${inputs.length} inputs`}`,
     );
     const { request } = event;
-    const result = await adapter.modelCall(
+    const modelPlan = { name: plan.name, provider: plan.provider, allow: plan.allow ?? [] };
+    const made = adapter.modelCall(
       {
         capability: event.capability,
-        plan: { name: plan.name, provider: plan.provider, allow: plan.allow ?? [] },
+        plan: modelPlan,
         model: request.model,
         prompt: request.prompt,
         inputs,
@@ -211,6 +231,18 @@ export class ModelCalls {
       env,
       signal,
     );
+    // Once the call is over (made or failed, not ended), its plan's limits are read while the
+    // pictures go up.
+    const readLimits = adapter.modelCallReading;
+    if (readLimits !== undefined) {
+      read.reading = made
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .then(() => (signal.aborted ? undefined : this.#read(readLimits, modelPlan, env)));
+    }
+    const result = await made;
     if (result.images.length === 0) {
       // The adapter makes one picture or fails: nothing made is its first failure.
       const [failure] = result.failures ?? [];
@@ -236,6 +268,25 @@ export class ModelCalls {
       ...(result.revisedPrompt !== undefined && { revisedPrompt: result.revisedPrompt }),
       ...(result.usage !== undefined && { usage: result.usage }),
     };
+  }
+
+  /** The plan's limits after a call, passed on to the custodian; none when the harness can't say. */
+  async #read(
+    read: NonNullable<HarnessAdapter["modelCallReading"]>,
+    plan: { name: string; provider: string; allow: readonly string[] },
+    env: Readonly<Record<string, string | undefined>>,
+  ): Promise<ModelCallReading | undefined> {
+    let reading: ModelCallReading | undefined;
+    try {
+      reading = await read(plan, env, this.#deps.log);
+    } catch (error) {
+      this.#deps.log(`reading plan ${plan.name}'s limits failed: ${(error as Error).message}`);
+      return undefined;
+    }
+    if (reading !== undefined) {
+      this.#deps.report?.(plan.name, reading);
+    }
+    return reading;
   }
 
   /** A failure as the switchboard gets it: the provider's error, its log-only detail logged here. */

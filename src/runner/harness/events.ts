@@ -286,6 +286,17 @@ export interface HarnessAdapter {
     env: Readonly<Record<string, string | undefined>>,
     signal: AbortSignal,
   ): Promise<ImageResult>;
+  /**
+   * A reading of a plan's limits after a model call on it (docs/design/model-tools.md#plans-limits),
+   * in the call's `env`, from the harness's own source of the account's limits, with no model
+   * request: a model call reports no usage reading of its own. None when it can't read one; never
+   * rejects. Without it: model calls on its plans report no reading.
+   */
+  modelCallReading?(
+    plan: ModelPlan,
+    env: Readonly<Record<string, string | undefined>>,
+    log: (line: string) => void,
+  ): Promise<LimitsReading | undefined>;
 }
 
 /** One call as a harness makes it: its inputs fetched already. */

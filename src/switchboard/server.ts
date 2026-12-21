@@ -2139,6 +2139,19 @@ export class SwitchboardServer {
       take: (link, upload) => this.#transfers.take(link.connection, upload),
       // As the token meters name the runner, so `/usage ... runner` lines both views up.
       meterRunner: (link) => this.#meterRunner(link.sessionId).runner,
+      // A call's reading of its plan: that plan's fact, by its custodian (the runner's user and
+      // host), the newest winning, as a runner session's `limits`.
+      planReading: (link, plan, reading) => {
+        const { user, host } = this.#peerFacts(link.connection);
+        this.#options.planFact?.({
+          custodian: `${user}@${host}`,
+          plan,
+          windows: reading.windows,
+          limited: reading.limited,
+          ...(reading.resetsAt !== undefined && { resetsAt: reading.resetsAt }),
+          readAt: Date.now(),
+        });
+      },
       now: Date.now,
       log: (line) => this.#log(line),
     });
