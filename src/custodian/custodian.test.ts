@@ -478,7 +478,6 @@ function fakeLoginHost(): { host: LoginHost; launches: LoginLaunch[]; children: 
         return child;
       },
       throwaway: async () => "/tmp/teleclaude-login-1",
-      pause: async () => {},
     },
   };
 }
@@ -579,6 +578,11 @@ describe("Custodian logins", () => {
     expect(
       await c.handle({ id: 2, type: "login-code", login: "l2", code: "abc#def" }),
     ).toMatchObject({ ok: true, type: "login-code" });
+    // Enter waits until the prompt shows the code back.
+    expect(child.written).toEqual(["abc#def"]);
+    child.say("\r\u001b[2KPaste code here if prompted > abc#d");
+    expect(child.written).toEqual(["abc#def"]);
+    child.say("ef");
     expect(child.written).toEqual(["abc#def", "\r"]);
     const waited = c.handle({ id: 3, type: "login-wait", login: "l2" });
     child.say(

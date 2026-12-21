@@ -9,7 +9,6 @@ import { spawn } from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import type { LoginChild, LoginHost, LoginLaunch } from "./login.js";
 
 /**
@@ -17,12 +16,6 @@ import type { LoginChild, LoginHost, LoginLaunch } from "./login.js";
  * lines. A fixed text: nothing of the request goes into it.
  */
 const CLAUDE_COMMAND = "stty cols 4000 rows 50 2>/dev/null; exec claude setup-token";
-
-/**
- * The pause between the code and Enter: typed together they arrive as a paste and nothing is
- * submitted (found in checking the mechanics, step 1 of the design).
- */
-const ENTER_PAUSE_MS = 500;
 
 function command(launch: LoginLaunch): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
   if (launch.provider === "codex") {
@@ -86,5 +79,4 @@ export const processLoginHost: LoginHost = {
     };
   },
   throwaway: () => mkdtemp(path.join(tmpdir(), "teleclaude-login-")),
-  pause: () => delay(ENTER_PAUSE_MS),
 };

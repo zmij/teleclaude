@@ -8,7 +8,9 @@
  * - **Claude:** `claude setup-token` under a pseudo-terminal, in a throwaway config folder; the
  *   owner gets its URL, signs in, and sends the code Anthropic's page shows; the code is typed
  *   into the prompt, then Enter on its own (typed together they arrive as a paste and nothing is
- *   submitted). The token is parsed from the output and stored in the plan's folder; the
+ *   submitted) once the prompt shows the code back: no timed pause. That Claude's prompt shows
+ *   the code is to confirm in one real run; if it doesn't, the login waits until it is
+ *   cancelled. The token is parsed from the output and stored in the plan's folder; the
  *   throwaway folder goes.
  *
  * Only the URL and a Codex device code leave the custodian; the process's output is never logged
@@ -49,8 +51,6 @@ export interface LoginHost {
   spawn(launch: LoginLaunch): LoginChild;
   /** A new private throwaway folder (mode 700). */
   throwaway(): Promise<string>;
-  /** Waits between the code and Enter, so they don't arrive as one paste. */
-  pause(): Promise<void>;
 }
 
 export interface LoginDeps {
@@ -88,8 +88,10 @@ interface Login {
   output: string;
   url?: string;
   code?: string;
-  /** Claude's code was typed in. */
+  /** Claude's code was typed in and Enter after it. */
   coded: boolean;
+  /** Claude's code typed in, Enter waiting for the prompt to show it back (from this output offset). */
+  echo?: { code: string; from: number };
   ended: boolean;
   cancelled: boolean;
   outcome: Promise<Outcome>;
@@ -214,7 +216,10 @@ export class Logins {
     return got;
   }
 
-  /** Types the owner's code into a Claude login's prompt, then Enter. */
+  /**
+   * Types the owner's code into a Claude login's prompt; Enter follows once the prompt shows the
+   * code back (#output), so the two don't arrive as one paste.
+   */
   async code(id: string, code: string): Promise<void> {
     const login = this.#logins.get(id);
     if (login === undefined || login.ended) {
@@ -223,12 +228,8 @@ export class Logins {
     if (login.provider !== "claude" || login.url === undefined) {
       throw new Error("that login takes no code");
     }
+    login.echo = { code, from: login.output.length };
     login.child.write(code);
-    await this.#deps.host.pause();
-    if (!login.ended) {
-      login.child.write("\r");
-    }
-    login.coded = true;
   }
 
   /** How a login ends: its plan, or why not. */
@@ -282,6 +283,13 @@ export class Logins {
         }
         login.started(prompt);
       }
+      return;
+    }
+    const echo = login.echo;
+    if (echo !== undefined && login.output.slice(echo.from).includes(echo.code)) {
+      delete login.echo;
+      login.child.write("\r");
+      login.coded = true;
       return;
     }
     if (login.provider === "claude" && login.coded) {

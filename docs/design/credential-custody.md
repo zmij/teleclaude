@@ -352,7 +352,8 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
    `login-wait`, `login-cancel`): `claude setup-token` under `script` in a throwaway
    `CLAUDE_CONFIG_DIR` (in a 4000-column terminal, so the address and the token aren't wrapped),
    the owner's code as a secret form answer (deleted at once, never stored), the code typed, then
-   Enter after a pause. Also the Codex device login (`codex login --device-auth`, `CODEX_HOME` the
+   Enter once the prompt shows the code back (no timed pause; that the prompt shows it is to
+   confirm in a real run). Also the Codex device login (`codex login --device-auth`, `CODEX_HOME` the
    plan's folder), which makes a `codex-home` plan. A login has no deadline; it ends with the plan,
    the process's failure, ✖ Cancel, a new `/plans`, the custodian stopping, or the connection
    waiting for it closing (its runner gone).

@@ -7771,8 +7771,6 @@ lines.on("line", async (line) => {
     });
 
     it("logs in to a plan from /plans: the owner's code is deleted from the chat and never stored", async () => {
-      // A plain private chat: the form, its prompts and the answers outside topics.
-      telegram.topicsEnabled = false;
       await restartWith();
       const bridge = await SwitchboardConnection.connect(socketPath);
       connections.push(bridge);
