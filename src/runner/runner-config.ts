@@ -14,7 +14,7 @@ import { parseCapabilities } from "../shared/session-facts.js";
 import { SSH_DESTINATION } from "../shared/share.js";
 import { SPAWN_EXTENSION, SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
 import type { RunArgs } from "./args.js";
-import type { CustodyChoice } from "./custody.js";
+import { type CustodyChoice, ON_LIMIT, type OnLimit } from "./custody.js";
 import type { RunnerExtensionSection } from "./extensions.js";
 import { TELECLAUDE_TOOLS } from "./harness/claude.js";
 import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
@@ -435,7 +435,7 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
   }
   if (top.custody !== undefined) {
     const custody = top.custody === null ? {} : mapping(top.custody, "custody", fail);
-    known(custody, ["plans", "sessions"], "custody.", fail);
+    known(custody, ["plans", "sessions", "on-limit"], "custody.", fail);
     const plans = (value: unknown, where: string): string[] => {
       const names: string[] = [];
       for (const [index, item] of (value === null ? [] : list(value, where, fail)).entries()) {
@@ -459,6 +459,13 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
       )) {
         choice.sessions.set(session, plans(value, `custody.sessions.${session}`));
       }
+    }
+    const onLimit = custody["on-limit"];
+    if (onLimit !== undefined && onLimit !== null) {
+      if (typeof onLimit !== "string" || !(ON_LIMIT as readonly string[]).includes(onLimit)) {
+        fail(`custody.on-limit takes ${ON_LIMIT.join(", ")}, not ${JSON.stringify(onLimit)}`);
+      }
+      choice.onLimit = onLimit as OnLimit;
     }
     config.custody = choice;
   }

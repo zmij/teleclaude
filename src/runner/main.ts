@@ -84,7 +84,12 @@ import { BusyFolders } from "./busy.js";
 import { CodexSignIn } from "./codex-signin.js";
 import { saveModel } from "./config-model.js";
 import { listConversations, resumeProblem } from "./conversations.js";
-import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
+import {
+  Conversation,
+  type ConversationState,
+  conversationStateOf,
+  type LimitsReading,
+} from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
 import {
   askCustodian,
@@ -93,9 +98,12 @@ import {
   custodian as custodianCommand,
   custodianRunning,
   keyWarning,
+  type OnLimit,
+  PlanReadings,
   planCredentials,
   planProblem,
   plansFor,
+  sendReading,
 } from "./custody.js";
 import type { DeliveryBot } from "./delivery.js";
 import { DraftBudget } from "./draft-budget.js";
@@ -503,6 +511,21 @@ async function runRunner(run: RunArgs): Promise<number> {
           sleep: (ms) => delay(ms),
           log,
         });
+  // The plans' readings of limits: the sessions' own, passed on to the custodian for the user's
+  // other runners, and theirs, from its list of plans.
+  const planReadings = new PlanReadings(
+    custodian === undefined
+      ? undefined
+      : (plan, reading) => {
+          void sendReading(plan, reading, (request) => custodian.ask(request)).catch(
+            (error: unknown) => {
+              log(
+                `passing plan ${plan}'s reading to the custodian failed: ${(error as Error).message}`,
+              );
+            },
+          );
+        },
+  );
   // Credential custody (docs/design/credential-custody.md): the plans of the harness's provider,
   // through its custody adapter. claude on Codex models (the proxy) runs on none.
   const custody = effective.custody;
@@ -1001,7 +1024,12 @@ async function runRunner(run: RunArgs): Promise<number> {
           ),
       }),
       planProblem: (plan: string) =>
-        planProblem(plan, (request) => custodian.ask(request), custodyAdapter),
+        planProblem(plan, (request) => custodian.ask(request), custodyAdapter, {
+          plans: planReadings,
+          now: Date.now(),
+        }),
+      planReadings,
+      ...(custody?.onLimit !== undefined && { onLimit: custody.onLimit }),
     }),
     // A plan ran out and the owner switched one session off it: the others on it follow.
     ranOut: (origin, from, to) =>
@@ -1473,6 +1501,10 @@ interface SessionCommon {
   credentials?: (plan: string) => Promise<Readonly<Record<string, Secret>>>;
   /** Why a custody plan can't be switched to now, from the custodian. */
   planProblem?: (plan: string) => Promise<string | undefined>;
+  /** The readings of the plans' limits, shared by the runner's sessions and the custodian. */
+  planReadings?: PlanReadings;
+  /** What a session does when its plan runs out (`custody.on-limit`). */
+  onLimit?: OnLimit;
   /** The session `origin` switched off plan `from`, which ran out: the names of those that follow. */
   ranOut(origin: string, from: string, to: string): string[];
   /** A spawn's lifetime when it names none (`spawn.default`), told to the switchboard. */
@@ -1734,6 +1766,14 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
               common.planProblem?.(next) ?? Promise.resolve("the custodian isn't in use"),
             relaunch: () => relaunch.request(),
             ranOut: (from: string, to: string) => common.ranOut(spec.name, from, to),
+            ...(common.onLimit !== undefined && { onLimit: common.onLimit }),
+            out: (each: string) => common.planReadings?.out(each, Date.now()) !== undefined,
+            report: (each: string, reading: LimitsReading) =>
+              common.planReadings?.report(each, {
+                limited: reading.limited,
+                ...(reading.resetsAt !== undefined && { resetsAt: reading.resetsAt }),
+                at: Date.now(),
+              }),
           },
         }),
       // The owner's /model, /restart_session, /clear, and stopping and starting it.

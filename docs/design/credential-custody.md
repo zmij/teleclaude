@@ -360,6 +360,12 @@ yet: a real access token through `codex app-server`, and which variables Codex t
      account-wide login's), and a plan's pause never ends early on it; the session's own
      `rate_limit_event` readings still go to the switchboard and can end the pause.
 4. **Plan facts** in the switchboard, from the sessions' readings; sessions report their plan.
+   Built so far, in the custodian: each turn's reading of its plan's limits goes there (the
+   `reading` request), the newest per plan is kept in memory and listed with the plans, and the
+   runners use them: a used-up plan isn't offered or switched to until its reset, and the runner
+   config's `custody.on-limit: switch` switches a session off a plan that runs out by itself
+   (`offer`, the default, is the owner's press), and before a turn on a plan known to be used
+   up. Left: the facts in the switchboard, and the polls.
 5. **Adding Claude plans** through Telegram.
 6. **Codex proxies per plan** under the custodian, their settings in `custody.yaml` (today's
    `proxy.json` goes), the conversion of an existing sign-in, the device login.

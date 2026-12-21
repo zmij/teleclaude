@@ -6,6 +6,7 @@ import {
   parseCustodianReply,
   parseCustodianRequest,
   parseCustody,
+  readingOut,
   setupTokenFile,
 } from "./custody.js";
 
@@ -91,6 +92,38 @@ describe("the protocol", () => {
     expect(parseCustodianRequest({ type: "plans" })).toBeUndefined();
     expect(parseCustodianRequest({ id: 1, type: "delete" })).toBeUndefined();
     expect(parseCustodianRequest("plans")).toBeUndefined();
+  });
+
+  it("takes a reading of a plan's limits, and a plan listed with one", () => {
+    expect(
+      parseCustodianRequest({
+        id: 4,
+        type: "reading",
+        plan: "sfp",
+        reading: { limited: true, resetsAt: 9, at: 1 },
+      }),
+    ).toEqual({
+      id: 4,
+      type: "reading",
+      plan: "sfp",
+      reading: { limited: true, resetsAt: 9, at: 1 },
+    });
+    expect(
+      parseCustodianRequest({
+        id: 4,
+        type: "reading",
+        plan: "sfp",
+        reading: { limited: "yes", at: 1 },
+      }),
+    ).toBeUndefined();
+    expect(parseCustodianReply({ id: 4, ok: true, type: "reading" })).toEqual({
+      id: 4,
+      ok: true,
+      type: "reading",
+    });
+    expect(readingOut({ limited: true, resetsAt: 10, at: 1 }, 5)).toBe(true);
+    expect(readingOut({ limited: true, resetsAt: 10, at: 1 }, 10)).toBe(false);
+    expect(readingOut({ limited: false, at: 1 }, 5)).toBe(false);
   });
 
   it("takes only well-formed replies", () => {
