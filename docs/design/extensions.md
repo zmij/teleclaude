@@ -170,7 +170,9 @@ extension) registers an observer, `observe.on(handler)`, and is told of:
 
 - each message the bot keeps from a person with access or an allowed peer bot (never a
   stranger's), with its chat, topic, sender, text and whether it was for the bot (`addressed`), a
-  watch took it (`watch`) or neither (`other`);
+  watch took it (`watch`) or neither (`other`); a voice or video note comes with its `note` (kind
+  and length), with no caption too (its text is then empty: its words are its transcript's, which
+  `history.transcribe` gives);
 - the bot's own messages, with the session that sent them;
 - which session the switchboard handed a message to;
 - the messages between sessions, with their sender and recipients (or the roles), and the
@@ -205,6 +207,20 @@ chat by chat (the other side of each of the owner's private chats), each in time
 cursor, since or until a time. These are the messages `observe` reports as `business-message`, never
 what the bot sent as the owner, each with its latest text, its kind, and whether it was edited or
 deleted. A bot's chat is marked as one. Without `secretary:`, nothing is recorded and nothing is read.
+
+A voice or video note in `history.messages` carries its length and, once it has one, its stored
+transcript (or that transcribing it failed); one without a caption is read back only with
+`notes: true` (its text is empty). `history.transcribe(chat, message)` gives such a note's
+transcript through the bot's [transcription](../transcription.md), as a session's `transcribe`
+does: the stored one, else the note is downloaded and transcribed once, and the transcript is
+stored for later reads, with the transcriber's own checks and limits; it rejects with why it
+could not be, and it takes only a stored message from the owner or someone with access.
+`history.transcription()` says whether transcription is `ready` (or `not-configured`, or why not).
+A voice or video note in `history.secretaryMessages` carries the same `note` (its text stays its
+caption, else its kind), marked `noFile` when the record keeps no file for it (it was recorded
+before schema 75); `history.transcribeSecretary(chat, message)` transcribes one that has a file the
+same way, the transcript stored in secretary mode's record. It refuses a note `secretary.exclude`
+now names. A transcript is the sender's words: the same untrusted data.
 
 An extension that reports progress edits its own message: `telegram.edit(chat, message, text)`,
 with its buttons (none removes them).

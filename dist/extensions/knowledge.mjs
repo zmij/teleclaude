@@ -7979,7 +7979,7 @@ var DEFAULT_MAX_KINDS = 16;
 var DEFAULT_COLLECT = ["addressed", "watch", "agent"];
 var DEFAULT_DEBOUNCE_MS = 6e4;
 var DEFAULT_IDLE_MS = 7 * 24 * 60 * 60 * 1e3;
-var SECTION_KEYS = ["model", "debounce", "idle-after", "exclude", "projects"];
+var SECTION_KEYS = ["model", "debounce", "idle-after", "transcribe-live", "exclude", "projects"];
 var PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds", "exclude-categories"];
 var KIND_KEYS = ["description", "lifetime"];
 var PROJECT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -8114,6 +8114,10 @@ function parseKnowledgeSection(section, place) {
   }
   const debounceMs = value.debounce === void 0 ? DEFAULT_DEBOUNCE_MS : parseShortDuration(value.debounce, `${where}.debounce`);
   const idleMs = value["idle-after"] === void 0 ? DEFAULT_IDLE_MS : parseDuration(value["idle-after"], `${where}.idle-after`);
+  const transcribeLive = value["transcribe-live"] ?? false;
+  if (typeof transcribeLive !== "boolean") {
+    throw new Error(`${where}.transcribe-live must be true or false`);
+  }
   const projectsValue = value.projects ?? { [DEFAULT_PROJECT]: {} };
   if (!isMap2(projectsValue) || Object.keys(projectsValue).length === 0) {
     throw new Error(`${where}.projects must be a map of projects`);
@@ -8141,7 +8145,14 @@ function parseKnowledgeSection(section, place) {
     projects.set(name, project);
   }
   const exclude = parseExclude(value.exclude, `${where}.exclude`);
-  return { model, debounceMs, idleMs, projects, ...exclude !== void 0 && { exclude } };
+  return {
+    model,
+    debounceMs,
+    idleMs,
+    projects,
+    transcribeLive,
+    ...exclude !== void 0 && { exclude }
+  };
 }
 __name(parseKnowledgeSection, "parseKnowledgeSection");
 
@@ -8934,6 +8945,37 @@ function day(at) {
   return new Date(at).toISOString().slice(0, 10);
 }
 __name(day, "day");
+function formatSeconds(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = Math.round(seconds % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+__name(formatSeconds, "formatSeconds");
+function untranscribed(message) {
+  return message.via !== "own" && message.note !== void 0 && message.note.transcript === void 0 && message.note.failed !== true;
+}
+__name(untranscribed, "untranscribed");
+function readable(message, transcribe) {
+  return message.text.trim() !== "" || (message.note?.transcript ?? "").trim() !== "" || transcribe && untranscribed(message);
+}
+__name(readable, "readable");
+function untranscribedSecretary(message) {
+  const note = message.note;
+  return note !== void 0 && note.transcript === void 0 && note.failed !== true && note.noFile !== true;
+}
+__name(untranscribedSecretary, "untranscribedSecretary");
+function filelessSecretary(message) {
+  return message.note?.noFile === true && message.note.transcript === void 0;
+}
+__name(filelessSecretary, "filelessSecretary");
+function noteText(caption, note, transcript) {
+  return [
+    caption.trim(),
+    `[${note.kind === "video_note" ? "video note" : "voice message"}${note.duration === void 0 ? "" : ` ${formatSeconds(note.duration)}`}, transcribed] ${transcript.trim() || "(no speech recognised)"}`
+  ].filter((part) => part !== "").join("\n");
+}
+__name(noteText, "noteText");
+var TRANSCRIPT_LABEL = ", in a voice note: the transcript of their words";
 function pendingOf(message) {
   const own = message.via === "own";
   const session = own ? message.session : void 0;
@@ -8943,15 +8985,33 @@ function pendingOf(message) {
     ...message.from.name !== void 0 && { name: message.from.name }
   };
   const who = own ? session !== void 0 ? `the bot, for session ${session.name ?? session.identity}` : "the bot" : message.from.name ?? (message.from.bot === true ? "a bot" : "a person");
+  const note = message.note;
+  const transcript = note?.transcript;
+  const text = note === void 0 || transcript === void 0 ? message.text : noteText(message.text, note, transcript);
   return {
     id: `${message.chatId}:${message.messageId}`,
     party,
-    label: `${who}${message.forwarded === true ? " (forwarding someone else's words)" : ""}`,
-    text: message.text,
+    label: `${who}${message.forwarded === true ? " (forwarding someone else's words)" : ""}${transcript === void 0 ? "" : TRANSCRIPT_LABEL}`,
+    text,
     at: message.at
   };
 }
 __name(pendingOf, "pendingOf");
+function pendingOfSecretary(host, message) {
+  const pending = host.secretaryMessage(message);
+  const note = message.note;
+  const transcript = note?.transcript;
+  if (note === void 0 || transcript === void 0) {
+    return pending;
+  }
+  const caption = message.text === `(${message.kind})` ? "" : message.text;
+  return {
+    ...pending,
+    label: `${pending.label}${TRANSCRIPT_LABEL}`,
+    text: noteText(caption, note, transcript)
+  };
+}
+__name(pendingOfSecretary, "pendingOfSecretary");
 function pendingOfSession(message) {
   return {
     id: storedSessionMessageId(message),
@@ -9009,6 +9069,8 @@ var Backfill = class {
   #wait;
   #edited = 0;
   #failures = 0;
+  /** What this run tried to transcribe: the transcript, or undefined when it couldn't. */
+  #notes = /* @__PURE__ */ new Map();
   constructor(deps) {
     this.#deps = deps;
     const now = deps.now();
@@ -9057,7 +9119,10 @@ var Backfill = class {
     return others.length === 0 ? {} : { excludeChats: others };
   }
   /** Whether a stored message is the backfill's to read: its project's, not seen yet, collected. */
-  #takes(project, message, live, done) {
+  #takes(project, message, live, done, transcribe) {
+    if (!readable(message, transcribe)) {
+      return false;
+    }
     if (this.#deps.host.projectOfChat(message.chatId)?.name !== project.name) {
       return false;
     }
@@ -9097,12 +9162,15 @@ var Backfill = class {
     });
   }
   /** What a backfill of a project would read: messages, conversations, model calls. */
-  survey(project, since, until) {
+  survey(project, since, until, transcribe = false) {
     const live = this.#liveSpans();
     const done = this.#done(project.name);
     const scope = this.#scope(project);
     const counts = /* @__PURE__ */ new Map();
     let earliest;
+    let notes = 0;
+    let secretaryNotes = 0;
+    let secretaryNoFile = 0;
     let after;
     for (; ; ) {
       if (!collectsChats(project)) {
@@ -9113,10 +9181,14 @@ var Backfill = class {
         until,
         ...scope,
         ...after !== void 0 && { after },
+        notes: true,
         limit: PAGE
       });
       for (const message of page) {
-        if (this.#takes(project, message, live, done)) {
+        if (untranscribed(message) && this.#takes(project, message, live, done, true)) {
+          notes += 1;
+        }
+        if (this.#takes(project, message, live, done, transcribe)) {
           const key = this.#deps.host.conversationOf(message.chatId, message.threadId);
           counts.set(key, (counts.get(key) ?? 0) + 1);
           earliest = Math.min(earliest ?? message.at, message.at);
@@ -9161,6 +9233,11 @@ var Backfill = class {
       });
       for (const message of page) {
         if (this.#takesSecretary(project, message, live, done)) {
+          if (untranscribedSecretary(message)) {
+            secretaryNotes += 1;
+          } else if (filelessSecretary(message)) {
+            secretaryNoFile += 1;
+          }
           const key = this.#deps.host.secretaryConversation(message.chatId);
           counts.set(key, (counts.get(key) ?? 0) + 1);
           earliest = Math.min(earliest ?? message.at, message.at);
@@ -9182,7 +9259,10 @@ var Backfill = class {
       messages,
       conversations: counts.size,
       calls,
-      ...earliest !== void 0 && { earliest }
+      ...earliest !== void 0 && { earliest },
+      ...notes > 0 && { notes },
+      ...secretaryNotes > 0 && { secretaryNotes },
+      ...secretaryNoFile > 0 && { secretaryNoFile }
     };
   }
   // ---- The owner's command ------------------------------------------------------
@@ -9214,7 +9294,8 @@ var Backfill = class {
     const agentNote = collectsAgent(project) ? "Messages between sessions are read too, each in the project its sender works in now." : void 0;
     const survey = this.survey(project, since, now);
     const from = since === void 0 ? "the whole stored history (within the bot's retention)" : `the stored history since ${new Date(since).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-    if (survey.messages === 0) {
+    const transcription = survey.notes === void 0 && survey.secretaryNotes === void 0 ? void 0 : await this.#deps.transcription?.state() ?? "not-configured";
+    if (survey.messages === 0 && transcription !== "ready") {
       lines.push(
         `Nothing to backfill in project ${project.name} from ${from}: no stored messages its collection takes that the extension hasn't seen live or read already.`
       );
@@ -9239,13 +9320,20 @@ var Backfill = class {
         `Project ${project.name} has no kinds yet: the model can only propose kinds, and nothing is registered until you adopt some.`
       );
     }
+    if (survey.secretaryNoFile !== void 0) {
+      lines.push(
+        `${survey.secretaryNoFile} voice note(s) in your secretary chats were recorded before secretary mode kept their files: they are read as they are (by any caption, else their kind), never transcribed.`
+      );
+    }
     const id = randomBytes(6).toString("base64url");
     const plan = {
       project: project.name,
       ...since !== void 0 && { since },
       until: now,
       at: now,
-      ...survey
+      ...survey,
+      text: lines.join("\n"),
+      ...transcription !== void 0 && { transcription }
     };
     for (const key of this.#deps.storage.keys(PLAN_PREFIX)) {
       const old = this.#deps.storage.get(key);
@@ -9254,13 +9342,52 @@ var Backfill = class {
       }
     }
     this.#deps.storage.set(`${PLAN_PREFIX}${id}`, plan);
-    const text = lines.join("\n");
+    const text = this.#planText(plan);
     this.#deps.host.own(text);
     await this.#deps.send(run2.chatId, text, {
       ...run2.threadId !== void 0 && { threadId: run2.threadId },
-      buttons: [[this.#deps.button("Start", `bs:${id}`), this.#deps.button("Cancel", `bc:${id}`)]]
+      buttons: this.#planButtons(id, plan)
     });
     return void 0;
+  }
+  /** The plan's text, with its line about the voice notes as the owner chose. */
+  #planText(plan) {
+    const lines = [plan.text ?? ""];
+    const where = [
+      ...plan.notes === void 0 ? [] : [`${plan.notes} voice note(s) in the chats`],
+      ...plan.secretaryNotes === void 0 ? [] : [
+        plan.notes === void 0 ? `${plan.secretaryNotes} voice note(s) in your secretary chats` : `${plan.secretaryNotes} in your secretary chats`
+      ]
+    ];
+    if (where.length > 0) {
+      const head = `${where.join(" and ")} have no transcript yet`;
+      if (plan.transcription !== "ready") {
+        lines.push(
+          plan.transcription === "not-configured" || plan.transcription === void 0 ? `${head}, and are read only by any caption: transcription isn't set up for this bot (docs/transcription.md).` : `${head}, and are read only by any caption: transcription isn't ready (${plan.transcription}).`
+        );
+      } else if (plan.transcribe === true) {
+        lines.push(
+          `${head}: transcribing them is on. Each is downloaded and transcribed once by the bot's transcriber before its batch goes to the model, and the transcript is kept; one that can't be is read as it is, and counted.`
+        );
+      } else {
+        lines.push(`${head}: transcribing them is off, so they are read only by any caption.`);
+      }
+    }
+    return lines.filter((line) => line !== "").join("\n");
+  }
+  #planButtons(id, plan) {
+    const rows = [
+      [this.#deps.button("Start", `bs:${id}`), this.#deps.button("Cancel", `bc:${id}`)]
+    ];
+    if ((plan.notes !== void 0 || plan.secretaryNotes !== void 0) && plan.transcription === "ready") {
+      rows.push([
+        this.#deps.button(
+          `Transcribe voice notes: ${plan.transcribe === true ? "on" : "off"}`,
+          `bt:${id}`
+        )
+      ]);
+    }
+    return rows;
   }
   #modelName() {
     return this.#deps.host.config().model;
@@ -9278,7 +9405,7 @@ var Backfill = class {
   }
   /** The owner's Start, Cancel or Stop (the caller checked it is the owner). */
   async onPress(press) {
-    const match = /^b([scx]):([A-Za-z0-9_-]{1,16})$/.exec(press.data);
+    const match = /^b([scxt]):([A-Za-z0-9_-]{1,16})$/.exec(press.data);
     if (match === null) {
       return void 0;
     }
@@ -9294,6 +9421,26 @@ var Backfill = class {
     }
     const key = `${PLAN_PREFIX}${id}`;
     const plan = this.#deps.storage.get(key);
+    if (action === "t" && plan !== void 0 && this.#deps.now() - plan.at <= PLAN_TTL_MS && plan.transcription === "ready") {
+      plan.transcribe = plan.transcribe !== true;
+      this.#deps.storage.set(key, plan);
+      const text2 = this.#planText(plan);
+      this.#deps.host.own(text2);
+      try {
+        await this.#deps.edit(press.chatId, press.messageId, text2, {
+          buttons: this.#planButtons(id, plan)
+        });
+      } catch (error) {
+        this.#deps.log.warn(
+          "knowledge.backfill_edit_failed",
+          "a backfill message could not be edited",
+          { error: error.message }
+        );
+      }
+      return {
+        toast: plan.transcribe ? "Voice notes will be transcribed." : "Voice notes won't be transcribed."
+      };
+    }
     this.#deps.storage.delete(key);
     const close = /* @__PURE__ */ __name(async (text2) => {
       try {
@@ -9325,15 +9472,24 @@ var Backfill = class {
       return { toast: "No such project.", alert: true };
     }
     const now = this.#deps.now();
+    const transcribe = plan.transcribe === true;
     const job = {
       id: randomBytes(6).toString("base64url"),
       project: plan.project,
       ...plan.since !== void 0 && { since: plan.since },
       until: plan.until,
-      total: this.survey(config, plan.since, plan.until),
-      done: { conversations: 0, messages: 0, calls: 0, concerns: 0 },
+      total: this.survey(config, plan.since, plan.until, transcribe),
+      ...transcribe && { transcribe },
+      done: {
+        conversations: 0,
+        messages: 0,
+        calls: 0,
+        concerns: 0,
+        ...transcribe && { transcribed: 0, skipped: 0 }
+      },
       startedAt: now
     };
+    this.#notes.clear();
     this.#job = job;
     this.#save();
     await close(
@@ -9359,7 +9515,8 @@ var Backfill = class {
     this.#deps.log.info("knowledge.backfill_started", "a backfill started", {
       project: job.project,
       messages: job.total.messages,
-      conversations: job.total.conversations
+      conversations: job.total.conversations,
+      transcribe
     });
     void this.#run();
     return { toast: "Started." };
@@ -9534,11 +9691,15 @@ var Backfill = class {
               until: job.until,
               ...scope,
               ...after !== void 0 && { after },
+              notes: true,
               limit: PAGE
             }), "page"),
             conversationOf: /* @__PURE__ */ __name((message) => this.#deps.host.conversationOf(message.chatId, message.threadId), "conversationOf"),
             cursorOf: /* @__PURE__ */ __name((message) => message.cursor, "cursorOf"),
-            takes: /* @__PURE__ */ __name((message) => this.#takes(project, message, live, done), "takes"),
+            takes: /* @__PURE__ */ __name((message) => this.#takes(project, message, live, done, job.transcribe === true), "takes"),
+            ...job.transcribe === true && {
+              prepare: /* @__PURE__ */ __name((batch) => this.#transcribeNotes(job, batch), "prepare")
+            },
             extract: /* @__PURE__ */ __name((conversation, batch) => this.#deps.host.extract(job.project, conversation, batch.map(pendingOf)), "extract")
           }
         );
@@ -9598,10 +9759,13 @@ var Backfill = class {
             conversationOf: /* @__PURE__ */ __name((message) => this.#deps.host.secretaryConversation(message.chatId), "conversationOf"),
             cursorOf: /* @__PURE__ */ __name((message) => message.cursor, "cursorOf"),
             takes: /* @__PURE__ */ __name((message) => this.#takesSecretary(project, message, live, done), "takes"),
+            ...job.transcribe === true && {
+              prepare: /* @__PURE__ */ __name((batch) => this.#transcribeSecretaryNotes(job, batch), "prepare")
+            },
             extract: /* @__PURE__ */ __name((conversation, batch) => this.#deps.host.extract(
               job.project,
               conversation,
-              batch.map((message) => this.#deps.host.secretaryMessage(message))
+              batch.map((message) => pendingOfSecretary(this.#deps.host, message))
             ), "extract")
           }
         );
@@ -9642,11 +9806,16 @@ var Backfill = class {
       }
     }
     const conversation = job.conversation;
+    let called = false;
     if (batch.length > 0 && conversation !== void 0) {
-      const changed = await reader.extract(conversation, batch);
-      job.done.calls += 1;
-      job.done.messages += batch.length;
-      job.done.concerns += changed;
+      const ready = reader.prepare === void 0 ? batch : await reader.prepare(batch);
+      if (ready.length > 0) {
+        const changed = await reader.extract(conversation, ready);
+        job.done.calls += 1;
+        job.done.messages += ready.length;
+        job.done.concerns += changed;
+        called = true;
+      }
     }
     if (cursor !== void 0) {
       keep(cursor);
@@ -9661,11 +9830,103 @@ var Backfill = class {
       }
     }
     this.#save();
-    return { finished: exhausted, called: batch.length > 0 };
+    return { finished: exhausted, called };
+  }
+  /**
+   * A batch's voice notes with no transcript yet, transcribed (once: the
+   * transcript is kept). One that can't be is read as it would be without
+   * (its caption, if any), and counted; the transcriber's own checks and
+   * limits decide, nothing is tried again here.
+   */
+  async #transcribeNotes(job, batch) {
+    const ready = [];
+    for (const message of batch) {
+      const note = message.note;
+      if (note === void 0 || !untranscribed(message)) {
+        ready.push(message);
+        continue;
+      }
+      const transcript = await this.#transcribeOne(
+        job,
+        `${message.chatId}:${message.messageId}`,
+        { chatId: message.chatId, messageId: message.messageId, kind: note.kind },
+        (transcription) => transcription.transcribe(message.chatId, message.messageId)
+      );
+      if (transcript !== void 0) {
+        const read = { ...message, note: { ...note, transcript } };
+        if (readable(read, false)) {
+          ready.push(read);
+        }
+      } else if (message.text.trim() !== "") {
+        ready.push(message);
+      }
+    }
+    return ready;
+  }
+  /**
+   * A batch of the secretary chats' with its voice notes that have no
+   * transcript yet (and whose file the record keeps) transcribed, once. One
+   * that can't be is read as it is (its caption, else its kind), and counted.
+   */
+  async #transcribeSecretaryNotes(job, batch) {
+    const ready = [];
+    for (const message of batch) {
+      const note = message.note;
+      if (note === void 0 || !untranscribedSecretary(message)) {
+        ready.push(message);
+        continue;
+      }
+      const transcript = await this.#transcribeOne(
+        job,
+        `secretary:${message.chatId}:${message.messageId}`,
+        { chatId: message.chatId, messageId: message.messageId, kind: note.kind, secretary: true },
+        (transcription) => transcription.transcribeSecretary(message.chatId, message.messageId)
+      );
+      ready.push(
+        transcript === void 0 ? message : { ...message, note: { ...note, transcript } }
+      );
+    }
+    return ready;
+  }
+  /**
+   * One note's transcript, asked once per run (by `key`): counted as
+   * transcribed, or as skipped with the reason logged. Undefined when it
+   * couldn't be.
+   */
+  async #transcribeOne(job, key, about, call) {
+    if (this.#notes.has(key)) {
+      return this.#notes.get(key);
+    }
+    let transcript;
+    try {
+      const transcription = this.#deps.transcription;
+      if (transcription === void 0) {
+        throw new Error("transcription is not set up for this bot");
+      }
+      transcript = await call(transcription);
+      job.done.transcribed = (job.done.transcribed ?? 0) + 1;
+    } catch (error) {
+      job.done.skipped = (job.done.skipped ?? 0) + 1;
+      this.#deps.log.warn(
+        "knowledge.backfill_transcribe_failed",
+        "a voice note could not be transcribed: read as it is",
+        { project: job.project, ...about, error: error.message }
+      );
+    }
+    this.#notes.set(key, transcript);
+    return transcript;
+  }
+  /** What the run's transcription did, when it is on. */
+  #transcribedText(job) {
+    if (job.transcribe !== true) {
+      return "";
+    }
+    const skipped = job.done.skipped ?? 0;
+    return `, ${job.done.transcribed ?? 0} of ${(job.total.notes ?? 0) + (job.total.secretaryNotes ?? 0)} voice note(s) transcribed` + (skipped === 0 ? "" : `, ${skipped} could not be (read as they were)`);
   }
   #progressText(job, note) {
     const from = job.since === void 0 ? "the whole stored history" : `since ${day(job.since)}`;
-    return `Backfilling knowledge for project ${job.project} (${from})${note === void 0 ? "" : `, ${note}`}: ${job.done.conversations} of ${job.total.conversations} conversation(s), ${job.done.messages} of ${job.total.messages} message(s), ${job.done.calls} of about ${job.total.calls} model call(s), ${job.done.concerns} concern(s) found.`;
+    return `Backfilling knowledge for project ${job.project} (${from})${note === void 0 ? "" : `, ${note}`}: ${job.done.conversations} of ${job.total.conversations} conversation(s), ${job.done.messages} of ${job.total.messages} message(s), ${job.done.calls} of about ${job.total.calls} model call(s)${this.#transcribedText(job)}, ${job.done.concerns} concern(s) found.`;
   }
   async #progress(job, force = false, note) {
     const now = this.#deps.now();
@@ -9694,13 +9955,18 @@ var Backfill = class {
   }
   async #finish(job, how) {
     this.#job = void 0;
+    this.#notes.clear();
     this.#save();
-    const text = `Backfill of project ${job.project} ${how}: ${job.done.conversations} of ${job.total.conversations} conversation(s), ${job.done.messages} message(s) read in ${job.done.calls} model call(s), ${job.done.concerns} concern(s) found.`;
+    const text = `Backfill of project ${job.project} ${how}: ${job.done.conversations} of ${job.total.conversations} conversation(s), ${job.done.messages} message(s) read in ${job.done.calls} model call(s)${this.#transcribedText(job)}, ${job.done.concerns} concern(s) found.`;
     this.#deps.log.info("knowledge.backfill_ended", "a backfill ended", {
       project: job.project,
       how,
       calls: job.done.calls,
-      concerns: job.done.concerns
+      concerns: job.done.concerns,
+      ...job.transcribe === true && {
+        transcribed: job.done.transcribed ?? 0,
+        skipped: job.done.skipped ?? 0
+      }
     });
     try {
       if (job.progress === void 0) {
@@ -10015,6 +10281,13 @@ var Knowledge = class {
     excluded: 0,
     lastError: void 0
   };
+  /** Live voice notes waiting for their transcript, in order; one is transcribed at a time. */
+  #notes = [];
+  /** A note is with the transcriber now. */
+  #transcribing = false;
+  /** The transcriber's state as last asked (`ready`, `not-configured`, ...). */
+  #transcriptionState;
+  #noteStats = { transcribed: 0, failed: 0 };
   constructor(deps) {
     this.#deps = deps;
     this.backfill = new Backfill({
@@ -10042,6 +10315,7 @@ var Knowledge = class {
       history: deps.history,
       ...deps.sessionHistory !== void 0 && { sessionHistory: deps.sessionHistory },
       ...deps.secretary !== void 0 && { secretary: deps.secretary },
+      ...deps.transcription !== void 0 && { transcription: deps.transcription },
       storage: deps.storage,
       owner: deps.owner,
       send: deps.send,
@@ -10051,6 +10325,9 @@ var Knowledge = class {
       setTimer: deps.setTimer,
       log: deps.log
     });
+    if (this.#config.transcribeLive) {
+      void this.#checkTranscription();
+    }
   }
   /** A text the extension is about to send itself: not a conversation's to read. */
   #own(text) {
@@ -10133,13 +10410,28 @@ var Knowledge = class {
           ...event.from.name !== void 0 && { name: event.from.name }
         };
         const label = `${event.from.name ?? (event.from.bot === true ? "a bot" : "a person")}${event.forwarded === true ? " (forwarding someone else's words)" : ""}`;
-        this.#collect(project.name, chatConversation(event.chatId, event.threadId), {
+        const conversation = chatConversation(event.chatId, event.threadId);
+        const pending = {
           id: `${event.chatId}:${event.messageId}`,
           party,
           label,
           text: event.text,
           at: event.at
-        });
+        };
+        if (event.note !== void 0) {
+          this.#onNote({
+            project: project.name,
+            conversation,
+            secretary: false,
+            chatId: event.chatId,
+            messageId: event.messageId,
+            note: event.note,
+            pending,
+            caption: event.text
+          });
+          return;
+        }
+        this.#collect(project.name, conversation, pending);
         return;
       }
       case "sent": {
@@ -10283,7 +10575,21 @@ var Knowledge = class {
     } else if (bot && this.#statusLines.has(id)) {
       return;
     }
-    this.#collect(project.name, conversation, this.#secretaryPending(event, event.edited === true));
+    const pending = this.#secretaryPending(event, event.edited === true);
+    if (event.note !== void 0 && event.edited !== true) {
+      this.#onNote({
+        project: project.name,
+        conversation,
+        secretary: true,
+        chatId: event.chatId,
+        messageId: event.messageId,
+        note: event.note,
+        pending,
+        caption: event.text === `(${event.kind})` ? "" : event.text
+      });
+      return;
+    }
+    this.#collect(project.name, conversation, pending);
   }
   /**
    * A message of the owner's secretary chats ready for the extractor, live or
@@ -10322,11 +10628,24 @@ var Knowledge = class {
   }
   /** Replaces a message's text while it waits for extraction; false when it no longer waits. */
   #replacePending(project, conversation, id, text) {
+    const job = this.#notes.find(
+      (waiting) => waiting.project === project && waiting.conversation === conversation && waiting.pending.id === id
+    );
+    if (job !== void 0) {
+      job.pending.text = text;
+      job.caption = text === `(${job.note.kind})` ? "" : text;
+      return true;
+    }
     const message = this.#batches.get(`${project}|${conversation}`)?.messages.find((waiting) => waiting.id === id);
     if (message === void 0) {
       return false;
     }
-    message.text = text;
+    const transcribed = message.transcribed;
+    message.text = transcribed === void 0 ? text : noteText(
+      text === `(${transcribed.note.kind})` ? "" : text,
+      transcribed.note,
+      transcribed.transcript
+    );
     return true;
   }
   /** Takes a message out of its conversation's waiting batch. */
@@ -10415,6 +10734,104 @@ var Knowledge = class {
       at: how.at
     });
   }
+  // ---- Live voice notes -----------------------------------------------------
+  /** Whether live voice notes are transcribed: `transcribe-live`, and transcription is set up. */
+  #transcribesLive() {
+    return this.#config.transcribeLive && this.#deps.transcription !== void 0 && this.#transcriptionState !== "not-configured";
+  }
+  /** Asks the transcriber how it is, for status and the next note. */
+  async #checkTranscription() {
+    const transcription = this.#deps.transcription;
+    if (transcription === void 0) {
+      return void 0;
+    }
+    try {
+      this.#transcriptionState = await transcription.state();
+    } catch (error) {
+      this.#transcriptionState = `failed: ${error.message}`;
+    }
+    return this.#transcriptionState;
+  }
+  /**
+   * A voice or video note collected live: to the transcription queue with
+   * `transcribe-live`, so its conversation's text goes on without waiting for
+   * it; else read as it is (its caption; a secretary chat's: else its kind).
+   */
+  #onNote(job) {
+    if (!this.#transcribesLive()) {
+      this.#asItIs(job);
+      return;
+    }
+    this.#notes.push(job);
+    void this.#transcribeNotes();
+  }
+  /** A note read as it is: its caption, if any (a secretary chat's: else its kind). */
+  #asItIs(job) {
+    if (job.pending.text.trim() !== "") {
+      this.#collect(job.project, job.conversation, job.pending);
+    }
+  }
+  /**
+   * Transcribes the queued notes one at a time (the transcriber is local and
+   * heavy), apart from the projects' turns with the model. Each transcript
+   * joins its conversation's batch, marked as the transcript of the sender's
+   * voice note; a note that can't be transcribed is logged, counted and read
+   * as it is. Never retried here: the transcriber has its own checks and limits.
+   */
+  async #transcribeNotes() {
+    if (this.#transcribing) {
+      return;
+    }
+    this.#transcribing = true;
+    try {
+      for (let job = this.#notes.shift(); job !== void 0 && !this.#stopped; job = this.#notes.shift()) {
+        await this.#transcribeNote(job);
+      }
+    } finally {
+      this.#transcribing = false;
+    }
+  }
+  async #transcribeNote(job) {
+    const transcription = this.#deps.transcription;
+    let transcript;
+    try {
+      const state = await this.#checkTranscription();
+      if (transcription === void 0 || state === "not-configured") {
+      } else if (state !== "ready") {
+        throw new Error(`transcription is ${state}`);
+      } else {
+        transcript = await (job.secretary ? transcription.transcribeSecretary(job.chatId, job.messageId) : transcription.transcribe(job.chatId, job.messageId));
+        this.#noteStats.transcribed += 1;
+      }
+    } catch (error) {
+      this.#noteStats.failed += 1;
+      this.#deps.log.warn(
+        "knowledge.transcribe_failed",
+        "a voice note could not be transcribed: read as it is",
+        {
+          project: job.project,
+          chatId: job.chatId,
+          messageId: job.messageId,
+          kind: job.note.kind,
+          ...job.secretary && { secretary: true },
+          error: error.message
+        }
+      );
+    }
+    if (this.#stopped) {
+      return;
+    }
+    if (transcript === void 0) {
+      this.#asItIs(job);
+      return;
+    }
+    this.#collect(job.project, job.conversation, {
+      ...job.pending,
+      label: `${job.pending.label}${TRANSCRIPT_LABEL}`,
+      text: noteText(job.caption, job.note, transcript),
+      transcribed: { note: job.note, transcript }
+    });
+  }
   // ---- Batching and extraction --------------------------------------------
   #collect(project, conversation, message) {
     const key = `${project}|${conversation}`;
@@ -10423,7 +10840,11 @@ var Knowledge = class {
       batch = { project, conversation, messages: [], running: false };
       this.#batches.set(key, batch);
     }
-    batch.messages.push(message);
+    let at = batch.messages.length;
+    while (at > 0 && batch.messages[at - 1].at > message.at) {
+      at -= 1;
+    }
+    batch.messages.splice(at, 0, message);
     if (batch.messages.length > MAX_BATCH * 2) {
       batch.messages.splice(0, batch.messages.length - MAX_BATCH * 2);
     }
@@ -11167,14 +11588,32 @@ None.`, {
       `concerns: ${counts.live} live, ${counts.superseded} superseded, ${counts.ended} ended`,
       `extraction: ${this.#stats.batches} batch(es), ${this.#stats.failed} failed, ${this.#stats.refused} part(s) refused${this.#stats.excluded > 0 ? `, ${this.#stats.excluded} concern(s) in excluded categories` : ""}; ${this.waiting} conversation(s) waiting`
     ];
+    const notes = this.#notesStatus();
+    if (notes !== void 0) {
+      lines.push(notes);
+    }
     const backfill = this.backfill.statusLine();
     if (backfill !== void 0) {
       lines.push(backfill);
     }
     return this.#stats.lastError === void 0 ? { ok: true, lines } : { ok: true, lines: [...lines, `last extraction failed: ${this.#stats.lastError}`] };
   }
+  /** The live voice notes' line, with `transcribe-live`. */
+  #notesStatus() {
+    if (!this.#config.transcribeLive) {
+      return void 0;
+    }
+    void this.#checkTranscription();
+    const state = this.#deps.transcription === void 0 ? "not-configured" : this.#transcriptionState;
+    if (state === "not-configured") {
+      return "voice notes: transcribe-live is on, but transcription isn't set up for the bot: they are read as they are";
+    }
+    const { transcribed, failed } = this.#noteStats;
+    return `voice notes: ${transcribed} transcribed live, ${failed} could not be (read as they were); ${this.#notes.length + (this.#transcribing ? 1 : 0)} waiting for the transcriber` + (state === void 0 || state === "ready" ? "" : `; transcription is ${state}`);
+  }
   stop() {
     this.#stopped = true;
+    this.#notes.length = 0;
     this.backfill.stop();
     for (const batch of this.#batches.values()) {
       batch.timer?.cancel();
@@ -11257,6 +11696,12 @@ function knowledgeExtension(options = {}, handle = {}) {
         sessionHistory: /* @__PURE__ */ __name((query) => sdk.history.sessionMessages(query), "sessionHistory"),
         // The owner's secretary chats, read back from secretary mode's record.
         secretary: { read: /* @__PURE__ */ __name((query) => sdk.history.secretaryMessages(query), "read") },
+        // The bot's transcriber, for the voice notes a backfill reads (on the owner's choice).
+        transcription: {
+          state: /* @__PURE__ */ __name(() => sdk.history.transcription(), "state"),
+          transcribe: /* @__PURE__ */ __name((chatId, messageId) => sdk.history.transcribe(chatId, messageId), "transcribe"),
+          transcribeSecretary: /* @__PURE__ */ __name((chatId, messageId) => sdk.history.transcribeSecretary(chatId, messageId), "transcribeSecretary")
+        },
         button: /* @__PURE__ */ __name((text, data) => sdk.buttons.callback(text, data), "button"),
         writeKind: /* @__PURE__ */ __name(async (project, kind, kindConfig) => {
           await sdk.settings.edit("owner", [

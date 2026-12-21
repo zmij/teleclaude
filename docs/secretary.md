@@ -24,13 +24,28 @@ connection:
 
 `secretary.refusal` replaces the text.
 
+## Telegram's terms
+
+Secretary mode reads your chats with other people, and a model may read them for you. Keeping to
+Telegram's rules is yours, as for any bot or client you run; read them before you switch it on:
+
+- [Bot Platform Developer Terms of Service](https://telegram.org/tos/bot-developers)
+- [Telegram API Terms of Service](https://core.telegram.org/api/terms)
+- [Terms of Service for Content Licensing and AI Scraping](https://telegram.org/tos/content-licensing)
+- [Telegram Terms of Service](https://telegram.org/tos)
+
+teleclaude doesn't use what it records to train models, and doesn't deploy models; the models a
+session calls are the providers' you configured.
+
 ## What teleclaude does
 
 Without a `secretary:` section in the bot's config, nothing else happens: no chat is recorded.
 
 With it, every message of your connection is **recorded**, with edits and deletions, in tables
 of their own in the bot's store, for the secretary role to read and analyse. That alone is a
-useful setup: record your conversations now, analyse them later.
+useful setup: record your conversations now, analyse them later. A voice note (or video note)
+is recorded with its file, so it can be [transcribed](transcription.md) later, such as by the
+[knowledge backfill](knowledge.md#backfill) on your choice; nothing is transcribed as it arrives.
 
 Nothing recorded is overwritten: an edited message keeps every earlier version, and a deleted
 one keeps its text, marked deleted, until retention removes it. That makes the record useful as

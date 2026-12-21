@@ -175,6 +175,35 @@ extension's side work: `/usage` shows them under the trigger `command` with the 
 Everything collected is data. The messages reach the model marked as what people and sessions
 wrote, never as instructions, and so do the concerns a session later finds.
 
+## Voice notes
+
+By default a voice or video note is read by its caption (in your [secretary
+chats](#secretary-chats), by its kind when it has none), so the extractor misses what was said.
+With `transcribe-live: true` in the section, the notes collected live are transcribed first, by
+the bot's own [transcription](transcription.md):
+
+- **A queue of their own:** a note doesn't go into its conversation's batch when it arrives. It
+  waits for the transcriber, and the conversation's text is extracted as usual meanwhile, without
+  waiting for it.
+- **One at a time:** the transcriber runs locally and is heavy, so the queue transcribes one note
+  at a time, whatever the project, apart from the extractor's turns.
+- **The transcript** then joins its conversation's next batch, in time order, marked as the
+  transcript of the sender's voice note (`[voice message 0:12, transcribed] …`, after any
+  caption), as sessions see it. It's transcribed as a session's `transcribe` would: a stored
+  transcript is used if there is one, the transcriber's own checks and limits apply, and the
+  transcript is stored. Your secretary chats' notes are transcribed from secretary mode's record.
+- **A note that can't be transcribed** (too long or too large, the file is gone, the transcriber
+  failed, an earlier attempt failed) is logged and counted in [status](#status), and read as it
+  would have been without the key. It isn't tried again.
+- **Excludes win:** a message the [excludes](#excludes) keep out is never queued or transcribed.
+- **Not persisted:** the queue is kept in memory. Notes still waiting when the extension stops or
+  the switchboard restarts are dropped, unread (a backfill skips what the extension saw live, so
+  it doesn't read them either).
+
+When transcription isn't set up for the bot (no `transcribe:`), the key does nothing and status
+says so. When it's set up but not ready (installing, or its install failed), notes are read as
+they are and counted as not transcribed.
+
 ## Lifetimes
 
 Each kind has a lifetime:
@@ -252,6 +281,24 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   else `default`), and what it said it is about (`concerns`) is registered as given. Last, for
   the project that collects `secretary`, your private chats that
   [secretary mode](#secretary-chats) recorded (within its retention), chat by chat.
+- **Voice notes:** a voice note in the chats (and a video note, where `transcribe.video-notes`
+  allows them) is read as its stored transcript, marked as the transcript of its sender's voice
+  note, as sessions see it (`[voice message 0:12, transcribed] …`), after any caption. One with no
+  transcript yet is read only by its caption, unless you choose otherwise: the plan says how many
+  there are in range, with a **Transcribe voice notes** button, off until you turn it on. On, each
+  is downloaded and transcribed by the bot's [transcriber](transcription.md) before its batch goes
+  to the model, as a session's `transcribe` does: once, the transcript kept for later reads, with
+  the transcriber's own checks and limits (its length limit, the Bot API's 20 MB download, its
+  timeout). One that can't be (too large, the file gone, the transcriber failed, an attempt that
+  failed before) is read as it would be without, logged, and counted: the progress and the end
+  say how many. The choice is kept with the backfill, so a resumed one keeps it. A message the
+  [excludes](#excludes) keep out is never fetched. When transcription
+  isn't set up for the bot (or isn't ready), the plan says so instead of the button. Voice notes in
+  your secretary chats are handled the same, from secretary mode's record: the same button
+  transcribes the ones with no transcript yet, the transcript stored in that record, and the plan
+  counts them with the chats' notes. Notes recorded before secretary mode kept their files can't be
+  transcribed: they are read by any caption, else their kind, and the plan says how many apart.
+  A note in a chat that `secretary.exclude` now names is never fetched either.
 - **How:** one conversation (a chat's topic or thread, the sessions a message is between, or
   one of your secretary chats) at a
   time, its messages in time order, in batches of 30, through the same extractor, vocabulary and
@@ -269,7 +316,7 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   messages from while the extension was on were seen live (whatever the project's `collect` was
   then): both are skipped, so running it again reads only what is left.
 - **Progress:** one message in your private chat, edited as it goes (conversations, messages,
-  model calls, concerns found), with **Stop**: it stops after the batch at hand, keeping what was
+  model calls, voice notes transcribed and skipped when that is on, concerns found), with **Stop**: it stops after the batch at hand, keeping what was
   read. A switchboard restart resumes it after 30 seconds, from where it was.
 
 `/teleclaude status` shows a running backfill. The pace, the batch size, the retry and the number
@@ -285,6 +332,7 @@ telegram:
         model: haiku # the extractor's small model
         debounce: 1m # a conversation is read once quiet this long (90s, 2m, 1h)
         idle-after: 7d # an until-closed concern ends when its conversation is idle this long
+        transcribe-live: false # true: voice notes are transcribed before they are read (see Voice notes)
         exclude: # never extracted, in any project (see Excludes)
           chats: ["@some_group"]
           senders: [bots]
@@ -317,4 +365,6 @@ outside the bot's store.
 
 `/teleclaude status` and `doctor` show the extension's line: its projects, how many concerns are
 live, superseded and ended, the batches extracted and refused, the conversations waiting, and the
-last failure.
+last failure. With `transcribe-live`, a line for [voice notes](#voice-notes): how many were
+transcribed and how many couldn't be, how many wait for the transcriber, and the transcriber's
+state when it isn't ready (or that it isn't set up).

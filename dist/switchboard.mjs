@@ -53135,6 +53135,27 @@ function record3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
 }
 __name(record3, "record");
+function noteFileOf(r, kind) {
+  if (kind !== "voice" && kind !== "video_note") {
+    return void 0;
+  }
+  const file = record3(r[kind]);
+  const fileId = str(file?.file_id);
+  const fileUniqueId = str(file?.file_unique_id);
+  if (file === void 0 || fileId === void 0 || fileUniqueId === void 0) {
+    return void 0;
+  }
+  const mime = str(file.mime_type);
+  return {
+    kind,
+    fileId,
+    fileUniqueId,
+    ...isId(file.file_size) && file.file_size >= 0 && { size: file.file_size },
+    ...mime !== void 0 && { mime },
+    ...isId(file.duration) && file.duration >= 0 && { duration: file.duration }
+  };
+}
+__name(noteFileOf, "noteFileOf");
 function parseBusinessConnection(raw) {
   const r = record3(raw);
   const user = record3(r?.user);
@@ -53185,6 +53206,7 @@ function parseBusinessMessage(raw) {
   const sender = record3(r.sender_business_bot);
   const text9 = str(r.text) ?? str(r.caption);
   const kind = messageKind(r);
+  const note2 = noteFileOf(r, kind);
   return {
     connectionId,
     chat: {
@@ -53207,7 +53229,8 @@ function parseBusinessMessage(raw) {
     ...sender !== void 0 && isId(sender.id) && { senderBusinessBot: sender.id },
     ...text9 !== void 0 && { text: text9 },
     kind,
-    ...r.forward_origin !== void 0 && { forwarded: true }
+    ...r.forward_origin !== void 0 && { forwarded: true },
+    ...note2 !== void 0 && { note: note2 }
   };
 }
 __name(parseBusinessMessage, "parseBusinessMessage");
@@ -57981,7 +58004,20 @@ var ExtensionHost = class {
       history: {
         messages: /* @__PURE__ */ __name((query) => readHistory(deps, query), "messages"),
         sessionMessages: /* @__PURE__ */ __name((query) => readSessionHistory(deps, query), "sessionMessages"),
-        secretaryMessages: /* @__PURE__ */ __name((query) => readSecretaryHistory(deps, query), "secretaryMessages")
+        secretaryMessages: /* @__PURE__ */ __name((query) => readSecretaryHistory(deps, query), "secretaryMessages"),
+        transcription: /* @__PURE__ */ __name(async () => await deps.transcription?.() ?? "not-configured", "transcription"),
+        transcribe: /* @__PURE__ */ __name(async (chatId3, messageId) => {
+          if (deps.transcribe === void 0) {
+            throw new Error("this switchboard does not transcribe");
+          }
+          return deps.transcribe(chatId3, messageId);
+        }, "transcribe"),
+        transcribeSecretary: /* @__PURE__ */ __name(async (chatId3, messageId) => {
+          if (deps.transcribeSecretary === void 0) {
+            throw new Error("this switchboard does not transcribe secretary chats' notes");
+          }
+          return deps.transcribeSecretary(chatId3, messageId);
+        }, "transcribeSecretary")
       },
       permissions: {
         check: /* @__PURE__ */ __name(async (request) => {
@@ -58654,6 +58690,7 @@ function readHistory(deps, query) {
     chats: query.chats,
     excludeChats: query.excludeChats,
     after: query.after,
+    notes: query.notes,
     limit: query.limit
   });
   const access2 = /* @__PURE__ */ new Map();
@@ -58691,7 +58728,15 @@ function readHistory(deps, query) {
       ...row.forwarded === true && { forwarded: true },
       ...own && row.session !== void 0 && { session: row.session },
       ...row.chatUsername !== void 0 && { chatUsername: row.chatUsername },
-      ...row.kind !== void 0 && { kind: row.kind }
+      ...row.kind !== void 0 && { kind: row.kind },
+      ...row.note !== void 0 && {
+        note: {
+          kind: row.note.kind,
+          ...row.note.duration !== void 0 && { duration: row.note.duration },
+          ...row.note.transcript?.ok === true && { transcript: row.note.transcript.text },
+          ...row.note.transcript?.ok === false && { failed: true }
+        }
+      }
     });
   }
   return messages;
@@ -58742,7 +58787,16 @@ function readSecretaryHistory(deps, query) {
     // As `observe` has it: media without a caption is named by its kind.
     text: row.text ?? `(${row.kind})`,
     ...row.edited === true && { edited: true },
-    ...row.deleted === true && { deleted: true }
+    ...row.deleted === true && { deleted: true },
+    ...row.note !== void 0 && {
+      note: {
+        kind: row.note.kind,
+        ...row.note.duration !== void 0 && { duration: row.note.duration },
+        ...row.note.transcript?.ok === true && { transcript: row.note.transcript.text },
+        ...row.note.transcript?.ok === false && { failed: true },
+        ...!row.note.file && { noFile: true }
+      }
+    }
   }));
 }
 __name(readSecretaryHistory, "readSecretaryHistory");
@@ -64631,7 +64685,9 @@ var Secretary = class {
         from: message.from,
         kind: message.kind,
         text: message.text,
-        date: message.date
+        date: message.date,
+        // A voice or video note's file, to transcribe it later (on request, never here).
+        note: message.note
       },
       this.#now(),
       edited ? message.editDate ?? this.#now() : void 0
@@ -64654,6 +64710,12 @@ var Secretary = class {
           ...message.from?.bot === true && { bot: true }
         },
         text: message.text ?? `(${message.kind})`,
+        ...message.note !== void 0 && {
+          note: {
+            kind: message.note.kind,
+            ...message.note.duration !== void 0 && { duration: message.note.duration }
+          }
+        },
         ...edited && { edited: true }
       });
     }
@@ -83979,6 +84041,20 @@ var BUSINESS_EDITS_COLUMNS = [
     "ALTER TABLE business_connections ADD COLUMN refused_at INTEGER"
   ]
 ];
+var BUSINESS_NOTE_COLUMNS = [
+  ["file_id", "ALTER TABLE business_messages ADD COLUMN file_id TEXT"],
+  ["file_unique_id", "ALTER TABLE business_messages ADD COLUMN file_unique_id TEXT"],
+  ["file_size", "ALTER TABLE business_messages ADD COLUMN file_size INTEGER"],
+  ["mime", "ALTER TABLE business_messages ADD COLUMN mime TEXT"],
+  ["duration", "ALTER TABLE business_messages ADD COLUMN duration INTEGER"],
+  ["transcript", "ALTER TABLE business_messages ADD COLUMN transcript TEXT"],
+  ["transcript_status", "ALTER TABLE business_messages ADD COLUMN transcript_status TEXT"],
+  ["transcribed_at", "ALTER TABLE business_messages ADD COLUMN transcribed_at INTEGER"]
+];
+function transcriptOf(status, text9) {
+  return status === "ok" ? { ok: true, text: text9 ?? "" } : status === "failed" ? { ok: false, error: text9 ?? "unknown error" } : void 0;
+}
+__name(transcriptOf, "transcriptOf");
 var BusinessStore = class {
   static {
     __name(this, "BusinessStore");
@@ -84056,6 +84132,24 @@ var BusinessStore = class {
         row.chatId,
         row.messageId
       );
+      if (row.note !== void 0) {
+        this.#db.prepare(
+          `UPDATE business_messages SET
+               transcript = CASE WHEN file_unique_id IS ? THEN transcript ELSE NULL END,
+               transcript_status = CASE WHEN file_unique_id IS ? THEN transcript_status ELSE NULL END,
+               transcribed_at = CASE WHEN file_unique_id IS ? THEN transcribed_at ELSE NULL END,
+               file_id = ?, file_unique_id = ?, file_size = ?, mime = ?, duration = ?
+             WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
+        ).run(
+          row.note.fileUniqueId,
+          row.note.fileUniqueId,
+          row.note.fileUniqueId,
+          ...noteValues(row.note),
+          row.connectionId,
+          row.chatId,
+          row.messageId
+        );
+      }
       return {
         byBot: before.by_bot === 1,
         routed: before.routed === 1,
@@ -84064,8 +84158,9 @@ var BusinessStore = class {
     }
     this.#db.prepare(
       `INSERT INTO business_messages (connection_id, chat_id, message_id, chat_name, chat_username, outgoing,
-           by_bot, from_id, from_name, from_username, from_bot, kind, text, date, edited_at, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           by_bot, from_id, from_name, from_username, from_bot, kind, text, date, edited_at, received_at,
+           file_id, file_unique_id, file_size, mime, duration)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       row.connectionId,
       row.chatId,
@@ -84082,9 +84177,66 @@ var BusinessStore = class {
       row.text ?? null,
       row.date,
       editedAt ?? null,
-      receivedAt
+      receivedAt,
+      ...row.note === void 0 ? [null, null, null, null, null] : noteValues(row.note)
     );
     return void 0;
+  }
+  /**
+   * A recorded voice or video note of the owner's chats (not one the bot sent
+   * as the owner) with its file, to transcribe it; undefined when the record
+   * has none such, or keeps no file for it (recorded before schema 75).
+   */
+  note(chatId3, messageId) {
+    const row = this.#db.prepare(
+      `SELECT m.chat_id, m.message_id, m.outgoing, m.from_bot, m.kind, m.file_id, m.file_unique_id,
+                m.file_size, m.mime, m.duration, m.transcript, m.transcript_status,
+                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
+                  WHERE u.chat_id = m.chat_id)) AS chat_username,
+                c.user_id AS owner_id
+         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
+         WHERE m.chat_id = ? AND m.message_id = ? AND m.by_bot = 0 AND m.file_id IS NOT NULL
+           AND m.kind IN ('voice', 'video_note')
+         ORDER BY m.received_at DESC LIMIT 1`
+    ).get(chatId3, messageId);
+    if (row === void 0) {
+      return void 0;
+    }
+    const transcript = transcriptOf(row.transcript_status, row.transcript);
+    return {
+      chatId: row.chat_id,
+      messageId: row.message_id,
+      ...row.chat_username !== null && { chatUsername: row.chat_username },
+      outgoing: row.outgoing === 1,
+      fromBot: row.from_bot === 1,
+      ...row.owner_id !== null && { ownerId: row.owner_id },
+      media: {
+        kind: row.kind,
+        fileId: row.file_id,
+        fileUniqueId: row.file_unique_id ?? "",
+        ...row.mime !== null && { mime: row.mime },
+        ...row.file_size !== null && { size: row.file_size },
+        ...row.duration !== null && { duration: row.duration },
+        ...transcript !== void 0 && { transcript }
+      }
+    };
+  }
+  /**
+   * Stores a recorded note's transcript (or the error of a failed attempt);
+   * returns whether there was such a note to store it on.
+   */
+  saveTranscript(chatId3, messageId, result, at = Date.now()) {
+    const changed = this.#db.prepare(
+      `UPDATE business_messages SET transcript = ?, transcript_status = ?, transcribed_at = ?
+         WHERE chat_id = ? AND message_id = ? AND file_id IS NOT NULL`
+    ).run(
+      result.ok ? result.text : result.error,
+      result.ok ? "ok" : "failed",
+      at,
+      chatId3,
+      messageId
+    );
+    return Number(changed.changes) > 0;
   }
   /** Marks messages deleted (Telegram's deleted_business_messages); the text stays until retention. */
   deleted(connectionId, chatId3, messageIds, at) {
@@ -84203,6 +84355,7 @@ var BusinessStore = class {
                 coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
                   WHERE u.chat_id = m.chat_id)) AS chat_username,
                 m.from_name, m.from_bot, m.kind, m.text, m.date, m.edited_at, m.deleted_at,
+                m.duration, m.file_id IS NOT NULL AS has_file, m.transcript, m.transcript_status,
                 c.user_id AS owner_id,
                 EXISTS (SELECT 1 FROM business_messages b WHERE b.chat_id = m.chat_id
                           AND b.outgoing = 0 AND b.from_bot = 1) AS chat_bot
@@ -84212,6 +84365,7 @@ var BusinessStore = class {
     ).all(...params, Math.max(1, Math.min(query.limit, 1e3)));
     return rows.map((row) => {
       const outgoing = row.outgoing === 1;
+      const transcript = transcriptOf(row.transcript_status, row.transcript);
       return {
         seq: row.seq,
         chatId: row.chat_id,
@@ -84229,7 +84383,15 @@ var BusinessStore = class {
         kind: row.kind,
         ...row.text !== null && { text: row.text },
         ...row.edited_at !== null && { edited: true },
-        ...row.deleted_at !== null && { deleted: true }
+        ...row.deleted_at !== null && { deleted: true },
+        ...(row.kind === "voice" || row.kind === "video_note") && {
+          note: {
+            kind: row.kind,
+            ...row.duration !== null && { duration: row.duration },
+            file: row.has_file === 1,
+            ...transcript !== void 0 && { transcript }
+          }
+        }
       };
     });
   }
@@ -84268,6 +84430,16 @@ function connectionOf(row) {
   };
 }
 __name(connectionOf, "connectionOf");
+function noteValues(note2) {
+  return [
+    note2.fileId,
+    note2.fileUniqueId,
+    note2.size ?? null,
+    note2.mime ?? null,
+    note2.duration ?? null
+  ];
+}
+__name(noteValues, "noteValues");
 function recordOf2(row) {
   return {
     chatId: row.chat_id,
@@ -86835,7 +87007,7 @@ function storePath(bot, dir = dataDir()) {
   return path28.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 74;
+var SCHEMA_VERSION = 75;
 var SPAWN_WORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS spawn_work (
     spawn TEXT PRIMARY KEY,
@@ -87414,6 +87586,14 @@ var MessageStore = class _MessageStore {
     if (version < 74) {
       const columns = db.prepare("PRAGMA table_info(messages)").all();
       for (const [column, statement] of MESSAGE_EXCLUDE_COLUMNS) {
+        if (!columns.some((known2) => known2.name === column)) {
+          db.exec(statement);
+        }
+      }
+    }
+    if (version < 75) {
+      const columns = db.prepare("PRAGMA table_info(business_messages)").all();
+      for (const [column, statement] of BUSINESS_NOTE_COLUMNS) {
         if (!columns.some((known2) => known2.name === column)) {
           db.exec(statement);
         }
@@ -88266,16 +88446,17 @@ var MessageStore = class _MessageStore {
    * Stored messages for an extension reading the bot's history
    * (`sdk.history.messages`): conversation by conversation (a chat, then its
    * thread, none first), each in time order, after a cursor. Only messages
-   * people and the bot wrote with text: not ephemeral, deleted, refused or
-   * channel posts, nor the switchboard's status and intro messages. Strangers
-   * are left to the caller (it knows who has access).
+   * people and the bot wrote with text (and, with `notes`, voice and video
+   * notes without one): not ephemeral, deleted, refused or channel posts, nor
+   * the switchboard's status and intro messages. Strangers are left to the
+   * caller (it knows who has access).
    */
   storedMessages(query) {
     const where = [
       "m.ephemeral_id IS NULL",
       "m.deleted_at IS NULL",
       "m.chat_type <> 'channel'",
-      "m.text IS NOT NULL AND trim(m.text) <> ''",
+      query.notes === true ? "((m.text IS NOT NULL AND trim(m.text) <> '') OR md.kind IN ('voice', 'video_note'))" : "m.text IS NOT NULL AND trim(m.text) <> ''",
       "m.action <> 'refuse'",
       "NOT (m.action = 'ignore' AND m.reason = 'not-allowed')",
       "(m.action <> 'sent' OR m.sent_by IS NULL OR m.sent_by NOT IN ('status', 'intro'))"
@@ -88308,7 +88489,8 @@ var MessageStore = class _MessageStore {
       `SELECT m.id, m.chat_id, m.chat_type, m.thread_id, m.message_id, m.sent_at, m.sender_id,
                 m.sender_name, m.text, m.action, m.forward_from, m.reply_to, m.sent_by,
                 m.sent_by_identity, m.sent_by_name, m.sender_bot,
-                coalesce(md.kind, 'text') AS kind,
+                coalesce(md.kind, 'text') AS kind, md.duration, md.transcript,
+                md.transcript_status,
                 coalesce(m.chat_username,
                   (SELECT u.chat_username FROM messages u
                      WHERE u.chat_id = m.chat_id AND u.chat_username IS NOT NULL LIMIT 1),
@@ -88327,7 +88509,7 @@ var MessageStore = class _MessageStore {
       at: row.sent_at,
       ...row.sender_id !== null && { senderId: row.sender_id },
       ...row.sender_name !== null && { senderName: row.sender_name },
-      text: row.text,
+      text: row.text ?? "",
       action: row.action,
       ...row.forward_from !== null && { forwarded: true },
       ...row.reply_to !== null && { replyTo: row.reply_to },
@@ -88340,8 +88522,28 @@ var MessageStore = class _MessageStore {
       },
       ...row.sender_bot === 1 && { senderBot: true },
       ...row.chat_username !== null && { chatUsername: row.chat_username },
-      kind: row.kind
+      kind: row.kind,
+      ...(row.kind === "voice" || row.kind === "video_note") && {
+        note: {
+          kind: row.kind,
+          ...row.duration !== null && { duration: row.duration },
+          ...row.transcript_status === "ok" && {
+            transcript: { ok: true, text: row.transcript ?? "" }
+          },
+          ...row.transcript_status === "failed" && {
+            transcript: { ok: false, error: row.transcript ?? "unknown error" }
+          }
+        }
+      }
     }));
+  }
+  /** Who sent a stored message (none for the bot's own, or when the store doesn't have it). */
+  senderOf(chatId3, messageId) {
+    const row = this.#db.prepare(
+      `SELECT sender_id FROM messages WHERE chat_id = ? AND message_id = ? AND action <> 'sent'
+         ORDER BY id DESC LIMIT 1`
+    ).get(chatId3, messageId);
+    return row?.sender_id ?? void 0;
   }
   /**
    * What a reply to a poll option refers to: the poll sent as message
@@ -91896,7 +92098,7 @@ async function startSwitchboard(deps) {
     ...deps.transcribeCommand !== void 0 && { command: deps.transcribeCommand },
     log: log2
   });
-  const transcribeNote = /* @__PURE__ */ __name(async (chatId3, messageId, retry, threadId = store.threadOf(chatId3, messageId)) => {
+  const transcribeNote = /* @__PURE__ */ __name(async (chatId3, messageId, retry, threadId = store.threadOf(chatId3, messageId), quiet = false) => {
     if (messageId === 0) {
       throw new TranscribeError("an ephemeral message's voice note cannot be transcribed");
     }
@@ -91920,11 +92122,28 @@ async function startSwitchboard(deps) {
         `transcribing it failed before (${media.transcript.error}); ask again with retry to try once more`
       );
     }
-    recording.start(
-      chatId3,
-      threadId,
-      media.kind === "video_note" ? "record_video_note" : "record_voice"
-    );
+    if (!quiet) {
+      recording.start(
+        chatId3,
+        threadId,
+        media.kind === "video_note" ? "record_video_note" : "record_voice"
+      );
+    }
+    try {
+      const text9 = await runTranscriber(
+        chatId3,
+        messageId,
+        media,
+        (outcome) => store.saveTranscript(chatId3, messageId, outcome)
+      );
+      return result(text9, false);
+    } finally {
+      if (!quiet) {
+        recording.stop(chatId3, threadId);
+      }
+    }
+  }, "transcribeNote");
+  const runTranscriber = /* @__PURE__ */ __name(async (chatId3, messageId, media, save) => {
     const started = performance.now();
     try {
       const text9 = await telemetry.tracer.withSpan(
@@ -91933,18 +92152,48 @@ async function startSwitchboard(deps) {
         () => transcriber.transcribe(media)
       );
       telemetry.transcription("ok", (performance.now() - started) / 1e3);
-      store.saveTranscript(chatId3, messageId, { ok: true, text: text9 });
-      return result(text9, false);
+      save({ ok: true, text: text9 });
+      return text9;
     } catch (error2) {
       if (error2 instanceof TranscribeError && error2.ran) {
         telemetry.transcription("failed", (performance.now() - started) / 1e3);
-        store.saveTranscript(chatId3, messageId, { ok: false, error: error2.message });
+        save({ ok: false, error: error2.message });
       }
       throw error2;
-    } finally {
-      recording.stop(chatId3, threadId);
     }
-  }, "transcribeNote");
+  }, "runTranscriber");
+  const transcribeSecretaryNote = /* @__PURE__ */ __name(async (chatId3, messageId) => {
+    const note2 = store.business.note(chatId3, messageId);
+    if (note2 === void 0 || note2.ownerId !== void 0 && note2.ownerId !== bot.ownerId) {
+      throw new TranscribeError(
+        `message ${messageId} in secretary chat ${chatId3} is not a recorded voice or video note with its file`
+      );
+    }
+    const config = liveSecretary;
+    if (config === void 0 || excludedBy(config.exclude, {
+      chatId: chatId3,
+      chatUsername: note2.chatUsername,
+      fromBot: note2.fromBot,
+      kind: note2.media.kind
+    }) !== void 0) {
+      throw new TranscribeError(
+        `message ${messageId} in secretary chat ${chatId3} is excluded from secretary mode's record`
+      );
+    }
+    const transcript = note2.media.transcript;
+    if (transcript?.ok === true) {
+      return transcript.text;
+    }
+    if (transcript?.ok === false) {
+      throw new TranscribeError(`transcribing it failed before (${transcript.error})`);
+    }
+    return runTranscriber(
+      chatId3,
+      messageId,
+      note2.media,
+      (outcome) => store.business.saveTranscript(chatId3, messageId, outcome)
+    );
+  }, "transcribeSecretaryNote");
   const autoTranscribe = /* @__PURE__ */ __name(async (chatId3, messageId, threadId, media) => {
     const auto = bot.transcribe?.autoMaxMs;
     if (auto === void 0 || !transcriber.accepts(media, auto)) {
@@ -94121,8 +94370,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
     if (observe !== void 0 && !stranger && message.chat.type !== "channel" && !isEphemeral(message)) {
-      const text9 = messageText(message);
-      if (text9 !== void 0 && text9.trim() !== "") {
+      const text9 = messageText(message) ?? "";
+      const noteFile = message.voice ?? message.video_note;
+      const note2 = noteFile === void 0 ? void 0 : {
+        kind: message.voice !== void 0 ? "voice" : "video_note",
+        ...noteFile.duration !== void 0 && { duration: noteFile.duration }
+      };
+      if (text9.trim() !== "" || note2 !== void 0) {
         const from = message.from;
         const fromName = from === void 0 ? void 0 : senderName(from);
         const repliedTo = replyTarget(message);
@@ -94142,6 +94396,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             ...from?.is_bot === true && { bot: true }
           },
           text: text9,
+          ...note2 !== void 0 && { note: note2 },
           via: forTag ? "watch" : decision.action === "forward" || decision.action === "collect" ? "addressed" : "other",
           ...message.forward_origin !== void 0 && { forwarded: true }
         });
@@ -95339,7 +95594,20 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     history: /* @__PURE__ */ __name((query) => store.storedMessages(query), "history"),
     sessionHistory: /* @__PURE__ */ __name((query) => store.sessionMessages.stored(query), "sessionHistory"),
     // Secretary mode's record: only what `secretary:` had recorded.
-    secretaryHistory: /* @__PURE__ */ __name((query) => store.business.stored(query), "secretaryHistory")
+    secretaryHistory: /* @__PURE__ */ __name((query) => store.business.stored(query), "secretaryHistory"),
+    transcription: /* @__PURE__ */ __name(() => transcription.state(), "transcription"),
+    // Only a note `sdk.history.messages` gives: the owner's, or from someone with access.
+    transcribe: /* @__PURE__ */ __name(async (chatId3, messageId) => {
+      const sender = store.senderOf(chatId3, messageId);
+      if (sender === void 0 || sender !== bot.ownerId && store.accessOf(sender, bot.ownerId) === "none") {
+        throw new TranscribeError(
+          `message ${messageId} in chat ${chatId3} is not a stored message from someone with access`
+        );
+      }
+      return (await transcribeNote(chatId3, messageId, false, void 0, true)).text;
+    }, "transcribe"),
+    // Only a note of secretary mode's record of the owner's chats.
+    transcribeSecretary: /* @__PURE__ */ __name((chatId3, messageId) => transcribeSecretaryNote(chatId3, messageId), "transcribeSecretary")
   });
   const queueFlush = { stopping: false, timer: void 0, running: /* @__PURE__ */ new Set() };
   const topicQueue = new TopicQueue({
