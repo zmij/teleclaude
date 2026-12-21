@@ -229,7 +229,8 @@ export class Knowledge {
         own: (text) => this.#own(text),
         earliest: () => deps.registry.earliest(),
         secretaryConversation,
-        secretaryMessage: (message) => this.#secretaryPending(message, false),
+        secretaryMessage: (message) =>
+          this.#secretaryPending(message, false, message.deleted === true),
         excluded: (subject) => this.excluded(subject),
       },
       history: deps.history,
@@ -527,6 +528,8 @@ export class Knowledge {
       text: string;
     },
     editedVersion: boolean,
+    /** Read back after it was deleted in Telegram (the record keeps it). */
+    deletedLater = false,
   ): Pending {
     const bot = !message.outgoing && message.from.bot === true;
     const chatBot = message.chatBot === true || bot;
@@ -556,7 +559,7 @@ export class Knowledge {
     return {
       id: secretaryMessageId(message.chatId, message.messageId),
       party,
-      label: editedVersion ? `${label} (an edited version)` : label,
+      label: `${label}${editedVersion ? " (an edited version)" : ""}${deletedLater ? " (deleted later)" : ""}`,
       text: message.text,
       at: message.at,
     };

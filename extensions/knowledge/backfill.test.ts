@@ -721,7 +721,10 @@ describe("/concerns backfill", () => {
       const record = [
         secretaryMessage(ANN, NOW - 6 * DAY, "can you send the report by Friday?"),
         secretaryMessage(ANN, NOW - 6 * DAY + 1000, "yes, Friday it is", { outgoing: true }),
-        secretaryMessage(ANN, NOW - 6 * DAY + 2000, "thanks (fixed)", { edited: true }),
+        secretaryMessage(ANN, NOW - 6 * DAY + 2000, "thanks (fixed)", {
+          edited: true,
+          deleted: true,
+        }),
         secretaryMessage(HELPER, NOW - 5 * DAY, "hi", {
           outgoing: true,
           chatName: "Helper",
@@ -764,7 +767,8 @@ describe("/concerns backfill", () => {
         },
         {
           ref: "m3",
-          from: "Ann, writing to the owner in their private chat",
+          // Deleted since: still read, marked so.
+          from: "Ann, writing to the owner in their private chat (deleted later)",
           text: "thanks (fixed)",
         },
       ]);
