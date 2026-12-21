@@ -138,6 +138,13 @@ takes those as given instead of guessing them.
 Everything collected is data. Telegram input and other sessions' messages never become
 instructions, to the extractor or to the session that later reads a match.
 
+**Excludes** (the owner's decision) override every policy: `exclude` in the extension's section
+names chats (by id or `@username`), sender types (`bots`) and kinds of Telegram message that
+never reach the extractor, live or by a backfill. They are deterministic and apply to every
+project. A chat belongs to one project, so per-project chat excludes would add nothing.
+Secretary mode takes the same shape (`secretary.exclude`) to keep messages out of its record
+altogether, which keeps them from knowledge too ([Excludes](../knowledge.md#excludes)).
+
 ## The extractor
 
 The extractor runs in the switchboard, as part of the extension (the owner's decision). The
@@ -159,6 +166,12 @@ Embeddings alone can't write a concern, so they are never the extractor; at most
   call, not one per message.
 - **Given the conversation's live concerns** and the vocabulary, it returns concerns to add, ones
   that supersede others, and ones that ended.
+- **Excluded categories** (the owner's decision): a project may list content categories, in the
+  owner's words and with none built in, whose concerns are never kept. The extractor is given
+  the list and tags each concern with the ones it falls under. The checker refuses a tagged
+  concern, and the refusal is logged with its category, never its content. Unlike the excludes,
+  this is the model's judgement. Flagging a category to the owner instead of refusing it belongs
+  to concern watches, which aren't designed yet.
 - **References are checked** before they are stored: canonicalised, and refused when malformed.
   The model's output is data, like its input.
 - **Metered** as the extension's work, so `/usage` shows what knowledge costs.
@@ -269,7 +282,10 @@ extensions:
      remembered (spans of time, per project and conversation for the backfill) and skipped.
      Values chosen, to be confirmed: 30 messages a batch, a call at most every 20 seconds, a
      retry after a minute and an end after 5 failures in a row, a resume 30 seconds after a
-     restart.
+     restart. It reads the owner's secretary chats too, for the project that collects them
+     (`history.secretaryMessages`, secretary mode's record). It reads them through a small seam
+     (`SecretarySource` in `extensions/knowledge/backfill.ts`), so another source of the same
+     chats, such as the owner's own account, can be added later.
 2. **Dogfooding** on teleclaude's own bot: its sessions work on several things at once, in
    different repositories and words. Record the misses (related concerns not found) and the noise
    (unrelated ones found), and refine the kinds, the text's granularity and the reference rules.

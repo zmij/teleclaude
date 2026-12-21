@@ -7630,8 +7630,14 @@ var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var MAX_DIALOG_STATE = 16 * 1024;
 
+// src/shared/custody.ts
+var import_yaml = __toESM(require_dist(), 1);
+
 // src/shared/grants.ts
 var DEFAULT_PERMISSION_TIMEOUT_MS = 5 * 60 * 1e3;
+
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
 
 // src/shared/join-source.ts
 var JOIN_SOURCE_KINDS = [
@@ -7659,12 +7665,6 @@ var MAX_LINK_EXPIRY_MS = 7 * DAY_MS2;
 var LINK_RECORD_GRACE_MS = 7 * DAY_MS2;
 var SECRET_MAX_BYTES = 64 * 1024;
 var DEFAULT_SECRET_EXPIRY_MS = 30 * MINUTE_MS;
-
-// src/shared/custody.ts
-var import_yaml = __toESM(require_dist(), 1);
-
-// src/shared/ndjson.ts
-var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
 
 // src/shared/sandboxes.ts
 var DIGEST_MAX_AGE_MS = 7 * 24 * 60 * 6e4;

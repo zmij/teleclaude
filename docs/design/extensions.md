@@ -192,13 +192,19 @@ reads conversation by conversation (a chat, then its topic or thread), each in t
 at a time after a cursor, optionally since or until a time and within or outside a list of chats.
 Each message says whether it was for the bot, a watch took it, neither, or it is the bot's own
 (and then whether it is the switchboard's notice rather than a session's message, or else which
-session it was sent for). The store doesn't keep whether a sender is a bot, so a peer bot's
-messages are left out unless it was given access as a person is.
+session it was sent for), its kind (its media's, else text), and the chat's username where the
+store knows it. Whether a sender is a bot is recorded from schema 74 on. A peer bot's messages
+are left out unless it was given access as a person is.
 `history.sessionMessages(query)` reads the stored messages between sessions the same way:
 conversation by conversation (the sessions a message is between: its sender and the roles it went
 to, else its sender and recipients), each in time order, after a cursor, since or until a time;
 each with its sender, recipients, roles, the multicast it answers and its `concerns`. It is the
 same untrusted data as `observe`'s.
+`history.secretaryMessages(query)` reads [secretary mode's](../secretary.md) record the same way:
+chat by chat (the other side of each of the owner's private chats), each in time order, after a
+cursor, since or until a time. These are the messages `observe` reports as `business-message`, never
+what the bot sent as the owner, each with its latest text, its kind, and whether it was edited or
+deleted. A bot's chat is marked as one. Without `secretary:`, nothing is recorded and nothing is read.
 
 An extension that reports progress edits its own message: `telegram.edit(chat, message, text)`,
 with its buttons (none removes them).

@@ -49,7 +49,7 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
     var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
-    var isMap4 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isMap5 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
     var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
     var isScalar2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
     var isSeq2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
@@ -87,7 +87,7 @@ var require_identity = __commonJS({
     exports.isAlias = isAlias;
     exports.isCollection = isCollection;
     exports.isDocument = isDocument;
-    exports.isMap = isMap4;
+    exports.isMap = isMap5;
     exports.isNode = isNode;
     exports.isPair = isPair;
     exports.isScalar = isScalar2;
@@ -4310,9 +4310,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap4 = fc.start.source === "{";
-      const fcName = isMap4 ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap4 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap5 = fc.start.source === "{";
+      const fcName = isMap5 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap5 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4348,7 +4348,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap4 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap5 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4388,7 +4388,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap4 && !sep && !props.found) {
+        if (!isMap5 && !sep && !props.found) {
           const valueNode = value2 ? composeNode(ctx, value2, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4411,7 +4411,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap4 && !props.found && ctx.options.strict) {
+            if (!isMap5 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4443,7 +4443,7 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap4) {
+          if (isMap5) {
             const map2 = coll;
             if (utilMapIncludes.mapIncludes(ctx, map2.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
@@ -4459,7 +4459,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap4 ? "}" : "]";
+      const expectedEnd = isMap5 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -6508,16 +6508,16 @@ var require_parser = __commonJS({
     var node_process = __require("process");
     var cst = require_cst();
     var lexer = require_lexer();
-    function includesToken(list2, type) {
-      for (let i = 0; i < list2.length; ++i)
-        if (list2[i].type === type)
+    function includesToken(list3, type) {
+      for (let i = 0; i < list3.length; ++i)
+        if (list3[i].type === type)
           return true;
       return false;
     }
     __name(includesToken, "includesToken");
-    function findNonEmptyIndex(list2) {
-      for (let i = 0; i < list2.length; ++i) {
-        switch (list2[i].type) {
+    function findNonEmptyIndex(list3) {
+      for (let i = 0; i < list3.length; ++i) {
+        switch (list3[i].type) {
           case "space":
           case "comment":
           case "newline":
@@ -7806,21 +7806,21 @@ function parseGithubAccess(value2, where, resolvePath2) {
   if (!Array.isArray(repos2)) {
     throw new Error(`${where}.repos must list the owner/name repositories apps may read`);
   }
-  const list2 = [];
+  const list3 = [];
   for (const repo of repos2) {
     if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
       throw new Error(`${where}.repos: ${JSON.stringify(repo)} is not owner/name`);
     }
     const lower = repo.toLowerCase();
-    if (!list2.includes(lower)) {
-      list2.push(lower);
+    if (!list3.includes(lower)) {
+      list3.push(lower);
     }
   }
   const userAuth = map2["user-auth"] === void 0 || map2["user-auth"] === null ? void 0 : parseUserAuth(map2["user-auth"], `${where}.user-auth`, resolvePath2, apps);
   return {
     ...token !== void 0 && { token },
     apps,
-    repos: list2,
+    repos: list3,
     ...userAuth !== void 0 && { userAuth },
     ...map2.slug !== void 0 && map2.slug !== null && { slug: parseSlug(map2.slug, `${where}.slug`) }
   };
@@ -8569,9 +8569,9 @@ function note(message) {
   }
   sink.push(message);
   if (scope !== void 0 && scopedSink !== void 0) {
-    const list2 = scopedSink.get(scope) ?? [];
-    list2.push(message);
-    scopedSink.set(scope, list2);
+    const list3 = scopedSink.get(scope) ?? [];
+    list3.push(message);
+    scopedSink.set(scope, list3);
   }
 }
 __name(note, "note");
@@ -8991,13 +8991,13 @@ function parseAccess(value2) {
     return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, chats)` };
   }
   const ids = /* @__PURE__ */ __name((key, positive) => {
-    const list2 = map2[key] ?? [];
-    if (!Array.isArray(list2) || list2.length > 200 || !list2.every(
+    const list3 = map2[key] ?? [];
+    if (!Array.isArray(list3) || list3.length > 200 || !list3.every(
       (id) => typeof id === "number" && Number.isSafeInteger(id) && (positive ? id > 0 : id < 0)
     )) {
       return `access.${key} must be a list of ${positive ? "Telegram user ids" : "group chat ids (negative)"}`;
     }
-    return list2;
+    return list3;
   }, "ids");
   const users = ids("users", true);
   const chats = ids("chats", false);
@@ -9065,6 +9065,9 @@ function parseTimeout(value2) {
 }
 __name(parseTimeout, "parseTimeout");
 
+// src/shared/custody.ts
+var import_yaml = __toESM(require_dist(), 1);
+
 // src/shared/session-trust.ts
 var TRIGGER_KINDS = [
   "github-webhook",
@@ -9093,18 +9096,18 @@ function parseGrants(value2, where, helpers) {
     helpers.fail(`${where} must be a map of capabilities (${CAPABILITIES.join(", ")})`);
   }
   const grants = /* @__PURE__ */ new Map();
-  for (const [capability, list2] of Object.entries(value2)) {
+  for (const [capability, list3] of Object.entries(value2)) {
     const at = `${where}.${capability}`;
     if (!isCapability(capability)) {
       helpers.fail(`${at}: ${capability} is not a capability (${CAPABILITIES.join(", ")})`);
     }
-    if (list2 === null || list2 === void 0) {
+    if (list3 === null || list3 === void 0) {
       continue;
     }
-    if (!Array.isArray(list2)) {
+    if (!Array.isArray(list3)) {
       helpers.fail(`${at} must be a list of entries ({ people: [...] }, { role: ... }, ...)`);
     }
-    const entries = list2.map((entry, index) => parseEntry(entry, `${at}[${index}]`, helpers));
+    const entries = list3.map((entry, index) => parseEntry(entry, `${at}[${index}]`, helpers));
     if (entries.length > 0) {
       grants.set(capability, entries);
     }
@@ -9169,6 +9172,101 @@ function parseEntry(entry, at, helpers) {
   }
 }
 __name(parseEntry, "parseEntry");
+
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
+
+// src/shared/custody.ts
+var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+// src/shared/exclude.ts
+var MESSAGE_KINDS = [
+  "text",
+  "photo",
+  "video",
+  "voice",
+  "video_note",
+  "audio",
+  "document",
+  "animation",
+  "sticker",
+  "location",
+  "venue",
+  "contact",
+  "poll",
+  "dice",
+  "story",
+  "checklist",
+  "gift"
+];
+var EXCLUDE_SENDERS = ["bots"];
+var KEYS2 = ["chats", "senders", "kinds"];
+function isMap(value2) {
+  return value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
+}
+__name(isMap, "isMap");
+function list(value2, where, what) {
+  if (value2 === void 0 || value2 === null) {
+    return [];
+  }
+  if (!Array.isArray(value2)) {
+    throw new Error(`${where} must be a list of ${what}`);
+  }
+  return value2;
+}
+__name(list, "list");
+function parseExclude(value2, where) {
+  if (value2 === void 0 || value2 === null) {
+    return void 0;
+  }
+  if (!isMap(value2)) {
+    throw new Error(`${where} must be a map with chats, senders and kinds`);
+  }
+  for (const key of Object.keys(value2)) {
+    if (!KEYS2.includes(key)) {
+      throw new Error(`${where}.${key} is not a key here (known: ${KEYS2.join(", ")})`);
+    }
+  }
+  const chatIds = [];
+  const usernames = [];
+  for (const [index, chat] of list(
+    value2.chats,
+    `${where}.chats`,
+    "chat ids and @usernames"
+  ).entries()) {
+    if (typeof chat === "number" && Number.isSafeInteger(chat) && chat !== 0) {
+      chatIds.push(chat);
+    } else if (typeof chat === "string" && /^@[A-Za-z0-9_]{3,64}$/.test(chat)) {
+      usernames.push(chat.slice(1).toLowerCase());
+    } else {
+      throw new Error(`${where}.chats[${index}]: a chat is a chat id or an @username`);
+    }
+  }
+  const senders = list(value2.senders, `${where}.senders`, EXCLUDE_SENDERS.join(", "));
+  for (const sender of senders) {
+    if (!EXCLUDE_SENDERS.includes(sender)) {
+      throw new Error(
+        `${where}.senders: ${String(sender)} is not one of ${EXCLUDE_SENDERS.join(", ")}`
+      );
+    }
+  }
+  const known2 = [...MESSAGE_KINDS, "other"];
+  const kinds = list(value2.kinds, `${where}.kinds`, "message kinds");
+  for (const kind of kinds) {
+    if (typeof kind !== "string" || !known2.includes(kind)) {
+      throw new Error(
+        `${where}.kinds: ${String(kind)} is not a message kind (${known2.join(", ")})`
+      );
+    }
+  }
+  return {
+    chatIds,
+    usernames,
+    senders,
+    kinds
+  };
+}
+__name(parseExclude, "parseExclude");
 
 // src/shared/guard.ts
 var GUARD_DECISIONS = ["approve", "decline", "queue"];
@@ -9534,7 +9632,7 @@ var INLINE_KEYWORD = /^[a-z0-9_-]{1,32}$/;
 var MAX_PLACEHOLDER = 256;
 var MAX_TITLE2 = 256;
 var MAX_MESSAGE = 4096;
-var KEYS2 = [
+var KEYS3 = [
   "placeholder",
   "feedback",
   "group-users",
@@ -9558,7 +9656,7 @@ var LATER_TYPES = {
 };
 function parseInlineConfig(value2, where, options = {}) {
   const map2 = expectMap(value2, where);
-  rejectUnknown(map2, KEYS2, where);
+  rejectUnknown(map2, KEYS3, where);
   const placeholder = map2.placeholder;
   if (placeholder !== void 0 && (typeof placeholder !== "string" || placeholder.length > MAX_PLACEHOLDER)) {
     throw new Error(`${where}.placeholder must be text of at most ${MAX_PLACEHOLDER} characters`);
@@ -9887,15 +9985,6 @@ function isReactionEmoji(emoji) {
 }
 __name(isReactionEmoji, "isReactionEmoji");
 
-// src/shared/custody.ts
-var import_yaml = __toESM(require_dist(), 1);
-
-// src/shared/ndjson.ts
-var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
-
-// src/shared/custody.ts
-var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-
 // src/shared/sandboxes.ts
 var DIGEST_MAX_AGE_MS = 7 * 24 * 60 * 6e4;
 var DIGEST_MAX_TURNS = 50;
@@ -9924,12 +10013,12 @@ var PROFILE_KEYS = [
 ];
 var CREATOR_KEYS = ["name", "sandbox", "instructions", "instructions-file", "repos", "roles"];
 var SANDBOX_GITHUB_APP_MOVED = "github-app is no longer set on sandbox profiles or creators: bind the App to a role (roles.<role>.github-app) and give the role here with roles: [<role>]";
-function isMap(value2) {
+function isMap2(value2) {
   return value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
 }
-__name(isMap, "isMap");
+__name(isMap2, "isMap");
 function map(value2, where, help) {
-  if (!isMap(value2)) {
+  if (!isMap2(value2)) {
     help.fail(`${where} must be a mapping`);
   }
   return value2;
@@ -9946,7 +10035,7 @@ function known(value2, keys, where, help) {
   }
 }
 __name(known, "known");
-function list(value2, where, help) {
+function list2(value2, where, help) {
   if (value2 === void 0 || value2 === null) {
     return [];
   }
@@ -9955,7 +10044,7 @@ function list(value2, where, help) {
   }
   return value2;
 }
-__name(list, "list");
+__name(list2, "list");
 function text2(value2, where, help, pattern) {
   if (value2 === void 0 || value2 === null) {
     return void 0;
@@ -9981,7 +10070,7 @@ function flag2(value2, where, help) {
 }
 __name(flag2, "flag");
 function repos(value2, where, help) {
-  return list(value2, where, help).map((item, index) => {
+  return list2(value2, where, help).map((item, index) => {
     const repo = text2(item, `${where}[${index}]`, help, REPO);
     if (repo === void 0) {
       help.fail(`${where}[${index}] must be a repository, owner/name`);
@@ -9991,7 +10080,7 @@ function repos(value2, where, help) {
 }
 __name(repos, "repos");
 function roles(value2, where, help) {
-  const given = list(value2, where, help).map((item, index) => {
+  const given = list2(value2, where, help).map((item, index) => {
     const role = text2(item, `${where}[${index}]`, help, ROLE_NAME_PATTERN);
     if (role === void 0) {
       help.fail(`${where}[${index}] must name a role`);
@@ -10023,7 +10112,7 @@ __name(chatId, "chatId");
 function parseModels(value2, where, help) {
   const filter = map(value2, where, help);
   known(filter, ["allow", "deny"], where, help);
-  const patterns = /* @__PURE__ */ __name((key) => filter[key] === void 0 || filter[key] === null ? void 0 : list(filter[key], `${where}.${key}`, help).map((item, index) => {
+  const patterns = /* @__PURE__ */ __name((key) => filter[key] === void 0 || filter[key] === null ? void 0 : list2(filter[key], `${where}.${key}`, help).map((item, index) => {
     const pattern = text2(item, `${where}.${key}[${index}]`, help, MODEL_PATTERN);
     if (pattern === void 0) {
       help.fail(`${where}.${key}[${index}] must be a model pattern`);
@@ -10078,10 +10167,10 @@ function parseProfile(name, value2, where, help) {
   if (per !== "creator" && per !== "profile") {
     help.fail(`${where}.per must be creator or profile`);
   }
-  const chats = list(profile.chats, `${where}.chats`, help).map(
+  const chats = list2(profile.chats, `${where}.chats`, help).map(
     (item, index) => chatId(item, `${where}.chats[${index}]`, help)
   );
-  const talksTo = list(profile["talks-to"], `${where}.talks-to`, help).map((item, index) => {
+  const talksTo = list2(profile["talks-to"], `${where}.talks-to`, help).map((item, index) => {
     const target = text2(item, `${where}.talks-to[${index}]`, help, PROFILE_NAME);
     if (target === void 0) {
       help.fail(`${where}.talks-to[${index}] must name a profile`);
@@ -10504,15 +10593,15 @@ function parseHandlerConfig(record, where, fallback, readInstructions) {
   };
 }
 __name(parseHandlerConfig, "parseHandlerConfig");
-function isMap2(value2) {
+function isMap3(value2) {
   return value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
 }
-__name(isMap2, "isMap");
+__name(isMap3, "isMap");
 var noInstructionFiles = /* @__PURE__ */ __name((_value, where) => {
   throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
 }, "noInstructionFiles");
 function parseWidgetsConfig(value2, where, readInstructions = noInstructionFiles) {
-  if (!isMap2(value2)) {
+  if (!isMap3(value2)) {
     throw new WidgetError(`${where} must be a map (default, types)`);
   }
   const old = Object.keys(value2).find((key) => ["handler", "model", "instructions"].includes(key));
@@ -10524,14 +10613,14 @@ function parseWidgetsConfig(value2, where, readInstructions = noInstructionFiles
   checkUnknownKeys(value2, ["default", "types"], where, (message) => new WidgetError(message));
   let base = DEFAULT_WIDGETS_CONFIG.default;
   if (value2.default !== void 0) {
-    if (!isMap2(value2.default)) {
+    if (!isMap3(value2.default)) {
       throw new WidgetError(`${where}.default must be a map (route, triage, delegate, ...)`);
     }
     base = parseHandlerConfig(value2.default, `${where}.default`, "agent", readInstructions);
   }
   const types = {};
   if (value2.types !== void 0) {
-    if (!isMap2(value2.types)) {
+    if (!isMap3(value2.types)) {
       throw new WidgetError(`${where}.types must be a map of widget types`);
     }
     for (const [type, entry] of Object.entries(value2.types)) {
@@ -10541,7 +10630,7 @@ function parseWidgetsConfig(value2, where, readInstructions = noInstructionFiles
           `${at}: a widget type is 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit`
         );
       }
-      if (!isMap2(entry)) {
+      if (!isMap3(entry)) {
         throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
       if (entry.route === void 0 && entry.handler === void 0 && entry.session === void 0) {
@@ -10866,6 +10955,33 @@ var RESERVED_COMMANDS = [
   "secretary",
   "grants"
 ];
+function parseBotCustody(value2, where) {
+  if (value2 === void 0 || value2 === null) {
+    return void 0;
+  }
+  if (typeof value2 !== "object" || Array.isArray(value2)) {
+    throw new ConfigError(`${where} must be a mapping (plans: [...])`);
+  }
+  const entry = value2;
+  rejectUnknownKeys(entry, ["plans"], where);
+  const plans = entry.plans ?? [];
+  if (!Array.isArray(plans)) {
+    throw new ConfigError(`${where}.plans must be a list of plan names`);
+  }
+  const names = [];
+  for (const plan of plans) {
+    if (typeof plan !== "string" || !PLAN_NAME.test(plan)) {
+      throw new ConfigError(
+        `${where}.plans: ${JSON.stringify(plan)} is not a plan name (letters, digits, _ and -, at most 64)`
+      );
+    }
+    if (!names.includes(plan)) {
+      names.push(plan);
+    }
+  }
+  return { plans: names };
+}
+__name(parseBotCustody, "parseBotCustody");
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
 }
@@ -11063,6 +11179,7 @@ function parseConfigBody(text4, source, managed, options) {
             "creators",
             "sandboxes",
             "grants",
+            "custody",
             "roles",
             "instructions",
             "instructions-file",
@@ -11254,6 +11371,7 @@ function parseConfigBody(text4, source, managed, options) {
           ].join(", ")})`, "roleProblem"),
           sandboxProblem: /* @__PURE__ */ __name((profile) => sandboxes?.profiles.has(profile) === true ? void 0 : `${profile} is not a sandbox profile of the bot (${where}.sandboxes${sandboxes === void 0 || sandboxes.profiles.size === 0 ? " defines none" : `: ${[...sandboxes.profiles.keys()].join(", ")}`})`, "sandboxProblem")
         });
+        const custody = parseBotCustody(bot.custody, `${where}.custody`);
         const parsedBot = {
           name: canonical,
           environment,
@@ -11313,6 +11431,7 @@ function parseConfigBody(text4, source, managed, options) {
           ...share !== void 0 && { share },
           ...sandboxes !== void 0 && { sandboxes },
           ...grants !== void 0 && { grants },
+          ...custody !== void 0 && { custody },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
         };
         checkTriageHandoff(parsedBot, where);
@@ -12322,7 +12441,7 @@ function parseAlerts(value2, where) {
 __name(parseAlerts, "parseAlerts");
 function parseSecretary(value2, where) {
   const map2 = expectMap2(value2, where);
-  rejectUnknownKeys(map2, ["role", "chats", "retention", "deletions", "refusal"], where);
+  rejectUnknownKeys(map2, ["role", "chats", "retention", "deletions", "refusal", "exclude"], where);
   const deletions = map2.deletions ?? "record";
   if (deletions !== "record" && deletions !== "notify") {
     throw new ConfigError(`${where}.deletions must be record or notify`);
@@ -12335,13 +12454,13 @@ function parseSecretary(value2, where) {
   if (typeof role !== "string" || !/^[a-z][a-z0-9-]*$/.test(role)) {
     throw new ConfigError(`${where}.role must be a role name (lowercase letters, digits and -)`);
   }
-  const list2 = map2.chats ?? [];
-  if (!Array.isArray(list2)) {
+  const list3 = map2.chats ?? [];
+  if (!Array.isArray(list3)) {
     throw new ConfigError(
       `${where}.chats must be a list of user ids, @usernames or { chat, route, reply }`
     );
   }
-  const chats = list2.map((entry, index) => {
+  const chats = list3.map((entry, index) => {
     const at = `${where}.chats[${index}]`;
     let chat = entry;
     let route = true;
@@ -12368,7 +12487,20 @@ function parseSecretary(value2, where) {
     throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
   });
   const retentionMs = map2.retention === void 0 ? void 0 : parseDuration(map2.retention, `${where}.retention`);
-  return { role, chats, deletions, refusal, ...retentionMs !== void 0 && { retentionMs } };
+  let exclude;
+  try {
+    exclude = parseExclude(map2.exclude, `${where}.exclude`);
+  } catch (error) {
+    throw new ConfigError(error.message);
+  }
+  return {
+    role,
+    chats,
+    deletions,
+    refusal,
+    ...retentionMs !== void 0 && { retentionMs },
+    ...exclude !== void 0 && { exclude }
+  };
 }
 __name(parseSecretary, "parseSecretary");
 function parsePeerLimits(value2, where) {
@@ -12723,16 +12855,16 @@ function parseWelcomePhotos(map2, where, baseDir) {
   if (map2.photo !== void 0 && map2.photos !== void 0) {
     throw new ConfigError(`${where}: set photo or photos, not both`);
   }
-  let list2 = [];
+  let list3 = [];
   if (map2.photo !== void 0) {
-    list2 = [map2.photo];
+    list3 = [map2.photo];
   } else if (map2.photos !== void 0) {
     if (!Array.isArray(map2.photos) || map2.photos.length === 0) {
       throw new ConfigError(`${where}.photos must be a list of paths`);
     }
-    list2 = map2.photos;
+    list3 = map2.photos;
   }
-  return list2.map((photo, i) => {
+  return list3.map((photo, i) => {
     const at = map2.photo !== void 0 ? `${where}.photo` : `${where}.photos[${i}]`;
     const file = resolvePath(photo, at, baseDir);
     let ok = false;
@@ -13873,7 +14005,7 @@ function parseInstructionsFrom(value2, where) {
     if (typeof role !== "string" || !ROLE_NAME.test(role.trim())) {
       throw new ConfigError(`${at}.role is required: the role the sending session holds`);
     }
-    const list2 = /* @__PURE__ */ __name((key, known2, what) => {
+    const list3 = /* @__PURE__ */ __name((key, known2, what) => {
       const given = map2[key];
       if (given === void 0 || given === null) {
         return void 0;
@@ -13891,8 +14023,8 @@ function parseInstructionsFrom(value2, where) {
         return entry.trim();
       });
     }, "list");
-    const people = list2("people", PEOPLE_ACCESS, "access level");
-    const triggeredBy = list2("triggered-by", TRIGGER_KINDS, "trigger kind");
+    const people = list3("people", PEOPLE_ACCESS, "access level");
+    const triggeredBy = list3("triggered-by", TRIGGER_KINDS, "trigger kind");
     return {
       role: role.trim(),
       ...people !== void 0 && { people },
@@ -13905,14 +14037,14 @@ function parseRoleTools(value2, where) {
   const map2 = expectMap2(value2, where);
   rejectUnknownKeys(map2, ["allow", "deny"], where);
   const rules = /* @__PURE__ */ __name((key) => {
-    const list2 = map2[key];
-    if (list2 === void 0 || list2 === null) {
+    const list3 = map2[key];
+    if (list3 === void 0 || list3 === null) {
       return [];
     }
-    if (!Array.isArray(list2)) {
+    if (!Array.isArray(list3)) {
       throw new ConfigError(`${where}.${key} must be a list of tool rules`);
     }
-    return list2.map((rule, index) => {
+    return list3.map((rule, index) => {
       if (typeof rule !== "string" || !TOOL_RULE.test(rule.trim())) {
         throw new ConfigError(
           `${where}.${key}[${index}] must be a tool rule: a tool name (* matches any characters) with an optional (specifier), as Bash(git push:*)`
@@ -14790,24 +14922,24 @@ function editRepos(doc, at, add, remove) {
     const value2 = (0, import_yaml4.isScalar)(item) ? item.value : item;
     return typeof value2 === "string" ? value2.toLowerCase() : void 0;
   }, "has");
-  let list2 = (0, import_yaml4.isSeq)(node) ? node : void 0;
-  if (list2 !== void 0) {
-    list2.items = list2.items.filter((item) => !drop.has(has(item) ?? ""));
+  let list3 = (0, import_yaml4.isSeq)(node) ? node : void 0;
+  if (list3 !== void 0) {
+    list3.items = list3.items.filter((item) => !drop.has(has(item) ?? ""));
   }
-  const present = new Set((list2?.items ?? []).map(has));
+  const present = new Set((list3?.items ?? []).map(has));
   const missing = [...new Set(add.map((repo) => repo.toLowerCase()))].filter(
     (repo) => !present.has(repo) && !drop.has(repo)
   );
   if (missing.length === 0) {
     return;
   }
-  if (list2 === void 0) {
+  if (list3 === void 0) {
     doc.setIn(at, doc.createNode(missing));
-    list2 = doc.getIn(at, true);
+    list3 = doc.getIn(at, true);
     return;
   }
   for (const repo of missing) {
-    list2.add(doc.createNode(repo));
+    list3.add(doc.createNode(repo));
   }
 }
 __name(editRepos, "editRepos");
@@ -18111,12 +18243,12 @@ function parseAppCreateInput(input) {
   if (typeof value2.name !== "string") {
     return "name the App";
   }
-  const list2 = /* @__PURE__ */ __name((field, what) => field === void 0 ? void 0 : Array.isArray(field) && field.every((item) => typeof item === "string") ? field : `${what} must be a list of names`, "list");
-  const presets = list2(value2.presets, "presets");
+  const list3 = /* @__PURE__ */ __name((field, what) => field === void 0 ? void 0 : Array.isArray(field) && field.every((item) => typeof item === "string") ? field : `${what} must be a list of names`, "list");
+  const presets = list3(value2.presets, "presets");
   if (typeof presets === "string") {
     return presets;
   }
-  const signInApps = list2(value2.sign_in_apps, "sign_in_apps");
+  const signInApps = list3(value2.sign_in_apps, "sign_in_apps");
   if (typeof signInApps === "string") {
     return signInApps;
   }
@@ -18126,7 +18258,7 @@ function parseAppCreateInput(input) {
   if (value2.mode !== void 0 && !APP_MODES.includes(value2.mode)) {
     return `mode must be one of ${APP_MODES.join(", ")}`;
   }
-  const repos2 = list2(value2.repos, "repos");
+  const repos2 = list3(value2.repos, "repos");
   if (typeof repos2 === "string") {
     return repos2;
   }
@@ -19136,14 +19268,14 @@ function importHandoff(data, storage, users) {
   }
   const items = /* @__PURE__ */ new Map();
   for (const row of rows(handoff.items)) {
-    const list2 = items.get(row.target) ?? [];
-    list2.push([row.item, [row.state, row.updated_at]]);
-    items.set(row.target, list2);
+    const list3 = items.get(row.target) ?? [];
+    list3.push([row.item, [row.state, row.updated_at]]);
+    items.set(row.target, list3);
   }
-  for (const [target, list2] of items) {
+  for (const [target, list3] of items) {
     const key = `items:${target}`;
     if (storage.get(key) === void 0) {
-      const newest = list2.sort((a, b) => b[1][1] - a[1][1]).slice(0, MAX_WATCH_ITEMS);
+      const newest = list3.sort((a, b) => b[1][1] - a[1][1]).slice(0, MAX_WATCH_ITEMS);
       storage.set(key, Object.fromEntries(newest));
       repos2.add(target);
     }
@@ -19336,12 +19468,12 @@ var OpenItems = class {
   }
   /** A page of a repository's open issues or pull requests. */
   async page(repo, kind, offset, limit) {
-    const list2 = await this.#list(repo, kind);
+    const list3 = await this.#list(repo, kind);
     return {
-      items: list2.items.slice(offset, offset + limit),
-      total: list2.items.length,
-      ...list2.asOf !== void 0 && { asOf: list2.asOf },
-      ...list2.note !== void 0 && { note: list2.note }
+      items: list3.items.slice(offset, offset + limit),
+      total: list3.items.length,
+      ...list3.asOf !== void 0 && { asOf: list3.asOf },
+      ...list3.note !== void 0 && { note: list3.note }
     };
   }
   /** An issue's title: from the cache, else looked up on its own; undefined when there is none. */
@@ -19608,18 +19740,18 @@ function registerSettingsTools(sdk, deps) {
         remove: void 0
       };
       for (const key of ["set", "add", "remove"]) {
-        const list2 = value2[key];
-        if (list2 === void 0) {
+        const list3 = value2[key];
+        if (list3 === void 0) {
           continue;
         }
-        if (!Array.isArray(list2) || !list2.every((repo) => typeof repo === "string")) {
+        if (!Array.isArray(list3) || !list3.every((repo) => typeof repo === "string")) {
           return refused(`${key} must be a list of owner/name`);
         }
-        const bad = list2.find((repo) => !GITHUB_REPO.test(repo));
+        const bad = list3.find((repo) => !GITHUB_REPO.test(repo));
         if (bad !== void 0) {
           return refused(`${key}: ${bad.slice(0, 60)} isn't owner/name`);
         }
-        lists[key] = list2.map((repo) => repo.toLowerCase());
+        lists[key] = list3.map((repo) => repo.toLowerCase());
       }
       if (lists.set === void 0 && lists.add === void 0 && lists.remove === void 0) {
         return refused("give set, add or remove");

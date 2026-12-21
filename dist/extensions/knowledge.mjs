@@ -49,7 +49,7 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
     var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
-    var isMap2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isMap3 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
     var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
     var isScalar = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
     var isSeq = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
@@ -87,7 +87,7 @@ var require_identity = __commonJS({
     exports.isAlias = isAlias;
     exports.isCollection = isCollection;
     exports.isDocument = isDocument;
-    exports.isMap = isMap2;
+    exports.isMap = isMap3;
     exports.isNode = isNode;
     exports.isPair = isPair;
     exports.isScalar = isScalar;
@@ -4310,9 +4310,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap2 = fc.start.source === "{";
-      const fcName = isMap2 ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap2 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap3 = fc.start.source === "{";
+      const fcName = isMap3 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap3 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4348,7 +4348,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap2 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap3 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4388,7 +4388,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap2 && !sep && !props.found) {
+        if (!isMap3 && !sep && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4411,7 +4411,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap2 && !props.found && ctx.options.strict) {
+            if (!isMap3 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4443,7 +4443,7 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap2) {
+          if (isMap3) {
             const map = coll;
             if (utilMapIncludes.mapIncludes(ctx, map.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
@@ -4459,7 +4459,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap2 ? "}" : "]";
+      const expectedEnd = isMap3 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -6508,16 +6508,16 @@ var require_parser = __commonJS({
     var node_process = __require("process");
     var cst = require_cst();
     var lexer = require_lexer();
-    function includesToken(list2, type) {
-      for (let i = 0; i < list2.length; ++i)
-        if (list2[i].type === type)
+    function includesToken(list3, type) {
+      for (let i = 0; i < list3.length; ++i)
+        if (list3[i].type === type)
           return true;
       return false;
     }
     __name(includesToken, "includesToken");
-    function findNonEmptyIndex(list2) {
-      for (let i = 0; i < list2.length; ++i) {
-        switch (list2[i].type) {
+    function findNonEmptyIndex(list3) {
+      for (let i = 0; i < list3.length; ++i) {
+        switch (list3[i].type) {
           case "space":
           case "comment":
           case "newline":
@@ -7603,8 +7603,120 @@ var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var MAX_DIALOG_STATE = 16 * 1024;
 
+// src/shared/custody.ts
+var import_yaml = __toESM(require_dist(), 1);
+
 // src/shared/grants.ts
 var DEFAULT_PERMISSION_TIMEOUT_MS = 5 * 60 * 1e3;
+
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
+
+// src/shared/exclude.ts
+var MESSAGE_KINDS = [
+  "text",
+  "photo",
+  "video",
+  "voice",
+  "video_note",
+  "audio",
+  "document",
+  "animation",
+  "sticker",
+  "location",
+  "venue",
+  "contact",
+  "poll",
+  "dice",
+  "story",
+  "checklist",
+  "gift"
+];
+var EXCLUDE_SENDERS = ["bots"];
+var KEYS = ["chats", "senders", "kinds"];
+function isMap(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+__name(isMap, "isMap");
+function list(value, where, what) {
+  if (value === void 0 || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`${where} must be a list of ${what}`);
+  }
+  return value;
+}
+__name(list, "list");
+function parseExclude(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (!isMap(value)) {
+    throw new Error(`${where} must be a map with chats, senders and kinds`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!KEYS.includes(key)) {
+      throw new Error(`${where}.${key} is not a key here (known: ${KEYS.join(", ")})`);
+    }
+  }
+  const chatIds = [];
+  const usernames = [];
+  for (const [index, chat] of list(
+    value.chats,
+    `${where}.chats`,
+    "chat ids and @usernames"
+  ).entries()) {
+    if (typeof chat === "number" && Number.isSafeInteger(chat) && chat !== 0) {
+      chatIds.push(chat);
+    } else if (typeof chat === "string" && /^@[A-Za-z0-9_]{3,64}$/.test(chat)) {
+      usernames.push(chat.slice(1).toLowerCase());
+    } else {
+      throw new Error(`${where}.chats[${index}]: a chat is a chat id or an @username`);
+    }
+  }
+  const senders = list(value.senders, `${where}.senders`, EXCLUDE_SENDERS.join(", "));
+  for (const sender of senders) {
+    if (!EXCLUDE_SENDERS.includes(sender)) {
+      throw new Error(
+        `${where}.senders: ${String(sender)} is not one of ${EXCLUDE_SENDERS.join(", ")}`
+      );
+    }
+  }
+  const known = [...MESSAGE_KINDS, "other"];
+  const kinds = list(value.kinds, `${where}.kinds`, "message kinds");
+  for (const kind of kinds) {
+    if (typeof kind !== "string" || !known.includes(kind)) {
+      throw new Error(
+        `${where}.kinds: ${String(kind)} is not a message kind (${known.join(", ")})`
+      );
+    }
+  }
+  return {
+    chatIds,
+    usernames,
+    senders,
+    kinds
+  };
+}
+__name(parseExclude, "parseExclude");
+function excludedBy(filter, subject) {
+  if (filter === void 0) {
+    return void 0;
+  }
+  const username = subject.chatUsername?.toLowerCase();
+  if (filter.chatIds.includes(subject.chatId) || username !== void 0 && filter.usernames.includes(username)) {
+    return "chat";
+  }
+  if (subject.fromBot === true && filter.senders.includes("bots")) {
+    return "sender";
+  }
+  if (subject.kind !== void 0 && filter.kinds.includes(subject.kind)) {
+    return "kind";
+  }
+  return void 0;
+}
+__name(excludedBy, "excludedBy");
 
 // src/shared/join-source.ts
 var JOIN_SOURCE_KINDS = [
@@ -7632,12 +7744,6 @@ var MAX_LINK_EXPIRY_MS = 7 * DAY_MS2;
 var LINK_RECORD_GRACE_MS = 7 * DAY_MS2;
 var SECRET_MAX_BYTES = 64 * 1024;
 var DEFAULT_SECRET_EXPIRY_MS = 30 * MINUTE_MS;
-
-// src/shared/custody.ts
-var import_yaml = __toESM(require_dist(), 1);
-
-// src/shared/ndjson.ts
-var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
 
 // src/shared/sandboxes.ts
 var DIGEST_MAX_AGE_MS = 7 * 24 * 60 * 6e4;
@@ -7873,15 +7979,15 @@ var DEFAULT_MAX_KINDS = 16;
 var DEFAULT_COLLECT = ["addressed", "watch", "agent"];
 var DEFAULT_DEBOUNCE_MS = 6e4;
 var DEFAULT_IDLE_MS = 7 * 24 * 60 * 60 * 1e3;
-var SECTION_KEYS = ["model", "debounce", "idle-after", "projects"];
-var PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds"];
+var SECTION_KEYS = ["model", "debounce", "idle-after", "exclude", "projects"];
+var PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds", "exclude-categories"];
 var KIND_KEYS = ["description", "lifetime"];
 var PROJECT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 var MAX_DESCRIPTION = MAX_TEXT;
-function isMap(value) {
+function isMap2(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap, "isMap");
+__name(isMap2, "isMap");
 function checkKeys(map, known, where) {
   for (const key of Object.keys(map)) {
     if (!known.includes(key)) {
@@ -7914,7 +8020,7 @@ function parseKind(name, value, where) {
   if (!KIND_NAME.test(name)) {
     throw new Error(`${where}: ${name} is not a kind's name (a-z, 0-9, - and _)`);
   }
-  if (!isMap(value)) {
+  if (!isMap2(value)) {
     throw new Error(`${where}.${name} must be a map with description and lifetime`);
   }
   checkKeys(value, KIND_KEYS, `${where}.${name}`);
@@ -7935,7 +8041,7 @@ function parseProject(name, value, where) {
     throw new Error(`${where}: ${name} is not a project's name (a-z, 0-9, - and _)`);
   }
   const map = value === null || value === void 0 || value === true ? {} : value;
-  if (!isMap(map)) {
+  if (!isMap2(map)) {
     throw new Error(`${where}.${name} must be a map`);
   }
   checkKeys(map, PROJECT_KEYS, `${where}.${name}`);
@@ -7963,7 +8069,7 @@ function parseProject(name, value, where) {
     throw new Error(`${where}.${name}.max-kinds must be a whole number from 1 to 64`);
   }
   const kindsValue = map.kinds ?? {};
-  if (!isMap(kindsValue)) {
+  if (!isMap2(kindsValue)) {
     throw new Error(`${where}.${name}.kinds must be a map of kind names`);
   }
   const kinds = /* @__PURE__ */ new Map();
@@ -7975,19 +8081,30 @@ function parseProject(name, value, where) {
       `${where}.${name} has ${kinds.size} kinds, more than its max-kinds (${maxKinds}): retire one first`
     );
   }
+  const categories = map["exclude-categories"] ?? [];
+  if (!Array.isArray(categories) || !categories.every(
+    (category) => typeof category === "string" && category.trim() !== "" && category.length <= MAX_DESCRIPTION
+  )) {
+    throw new Error(
+      `${where}.${name}.exclude-categories must be a list of texts of 1 to ${MAX_DESCRIPTION} characters`
+    );
+  }
   return {
     name,
     chats,
     collect: new Set(collect),
     maxKinds,
-    kinds
+    kinds,
+    excludeCategories: categories.map(
+      (category) => category.replace(/\s+/g, " ").trim()
+    )
   };
 }
 __name(parseProject, "parseProject");
 function parseKnowledgeSection(section, place) {
   const where = place.where;
   const value = section === null || section === void 0 || section === true ? {} : section;
-  if (!isMap(value)) {
+  if (!isMap2(value)) {
     throw new Error(`${where} must be a map (or true)`);
   }
   checkKeys(value, SECTION_KEYS, where);
@@ -7998,7 +8115,7 @@ function parseKnowledgeSection(section, place) {
   const debounceMs = value.debounce === void 0 ? DEFAULT_DEBOUNCE_MS : parseShortDuration(value.debounce, `${where}.debounce`);
   const idleMs = value["idle-after"] === void 0 ? DEFAULT_IDLE_MS : parseDuration(value["idle-after"], `${where}.idle-after`);
   const projectsValue = value.projects ?? { [DEFAULT_PROJECT]: {} };
-  if (!isMap(projectsValue) || Object.keys(projectsValue).length === 0) {
+  if (!isMap2(projectsValue) || Object.keys(projectsValue).length === 0) {
     throw new Error(`${where}.projects must be a map of projects`);
   }
   const projects = /* @__PURE__ */ new Map();
@@ -8023,7 +8140,8 @@ function parseKnowledgeSection(section, place) {
     }
     projects.set(name, project);
   }
-  return { model, debounceMs, idleMs, projects };
+  const exclude = parseExclude(value.exclude, `${where}.exclude`);
+  return { model, debounceMs, idleMs, projects, ...exclude !== void 0 && { exclude } };
 }
 __name(parseKnowledgeSection, "parseKnowledgeSection");
 
@@ -8195,12 +8313,12 @@ function checkConcern(value) {
   if (references !== void 0 && !Array.isArray(references)) {
     throw new ConcernError("a concern's references must be a list");
   }
-  const list2 = references ?? [];
-  if (list2.length > MAX_REFERENCES) {
+  const list3 = references ?? [];
+  if (list3.length > MAX_REFERENCES) {
     throw new ConcernError(`a concern has at most ${MAX_REFERENCES} references`);
   }
   const seen = /* @__PURE__ */ new Map();
-  for (const entry of list2) {
+  for (const entry of list3) {
     const reference = canonicalReference(entry);
     seen.set(referenceKey(reference), reference);
   }
@@ -8811,6 +8929,7 @@ function readSpans(value) {
   ) : [];
 }
 __name(readSpans, "readSpans");
+var PHASES = ["chats", "agent", "secretary"];
 function day(at) {
   return new Date(at).toISOString().slice(0, 10);
 }
@@ -8863,6 +8982,14 @@ function collects(project, message) {
   return project.collect.has("all") || message.via === "addressed" && project.collect.has("addressed") || message.via === "watch" && project.collect.has("watch");
 }
 __name(collects, "collects");
+function collectsSecretary(project) {
+  return project.collect.has("secretary");
+}
+__name(collectsSecretary, "collectsSecretary");
+function isStatusLine(message) {
+  return !message.outgoing && message.from.bot === true && message.edited === true;
+}
+__name(isStatusLine, "isStatusLine");
 var JobEnd = class extends Error {
   static {
     __name(this, "JobEnd");
@@ -8938,7 +9065,13 @@ var Backfill = class {
       return false;
     }
     const conversation = this.#deps.host.conversationOf(message.chatId, message.threadId);
-    return !inSpans(readSpans(done[conversation]), message.at) && collects(project, message);
+    return !inSpans(readSpans(done[conversation]), message.at) && collects(project, message) && !this.#deps.host.excluded({
+      chatId: message.chatId,
+      chatUsername: message.chatUsername,
+      // The bot's own messages are the sessions' words, not another bot's.
+      fromBot: message.via !== "own" && message.from.bot === true,
+      kind: message.kind
+    });
   }
   /** Whether a stored session message is the backfill's to read: its sender's project's, not seen yet. */
   #takesSession(project, message, live, done) {
@@ -8949,6 +9082,19 @@ var Backfill = class {
       return false;
     }
     return !inSpans(readSpans(done[sessionConversationOf(message)]), message.at);
+  }
+  /** Whether a secretary chat's message is the backfill's to read: not seen yet, not a status line. */
+  #takesSecretary(project, message, live, done) {
+    if (!collectsSecretary(project) || inSpans(live, message.at) || isStatusLine(message)) {
+      return false;
+    }
+    const conversation = this.#deps.host.secretaryConversation(message.chatId);
+    return !inSpans(readSpans(done[conversation]), message.at) && !this.#deps.host.excluded({
+      chatId: message.chatId,
+      chatUsername: message.chatUsername,
+      fromBot: message.from.bot === true,
+      kind: message.kind
+    });
   }
   /** What a backfill of a project would read: messages, conversations, model calls. */
   survey(project, since, until) {
@@ -9003,6 +9149,28 @@ var Backfill = class {
         break;
       }
       agentAfter = last.cursor;
+    }
+    const secretary = this.#deps.secretary;
+    let secretaryAfter;
+    while (collectsSecretary(project) && secretary !== void 0) {
+      const page = secretary.read({
+        ...since !== void 0 && { since },
+        until,
+        ...secretaryAfter !== void 0 && { after: secretaryAfter },
+        limit: PAGE
+      });
+      for (const message of page) {
+        if (this.#takesSecretary(project, message, live, done)) {
+          const key = this.#deps.host.secretaryConversation(message.chatId);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+          earliest = Math.min(earliest ?? message.at, message.at);
+        }
+      }
+      const last = page.at(-1);
+      if (last === void 0 || page.length < PAGE) {
+        break;
+      }
+      secretaryAfter = last.cursor;
     }
     let messages = 0;
     let calls = 0;
@@ -9060,6 +9228,11 @@ var Backfill = class {
     );
     if (agentNote !== void 0) {
       lines.push(agentNote);
+    }
+    if (collectsSecretary(project) && this.#deps.secretary !== void 0) {
+      lines.push(
+        "Your private chats that secretary mode recorded are read too, each chat a conversation of its own."
+      );
     }
     if (this.#deps.host.vocabularySize(project.name) === 0) {
       lines.push(
@@ -9298,50 +9471,153 @@ var Backfill = class {
       this.#running = false;
     }
   }
+  /** Whether a project's backfill has this phase to read. */
+  #reads(project, phase) {
+    switch (phase) {
+      case "chats":
+        return collectsChats(project);
+      case "agent":
+        return collectsAgent(project) && this.#deps.sessionHistory !== void 0;
+      case "secretary":
+        return collectsSecretary(project) && this.#deps.secretary !== void 0;
+    }
+  }
   /**
    * One batch of one conversation: the chats' first, then (for a project
-   * that collects them) the messages between sessions.
+   * that collects them) the messages between sessions, then (for the project
+   * that collects them) the owner's secretary chats.
    */
   async #step(job) {
     const project = this.#deps.host.config().projects.get(job.project);
     if (project === void 0) {
       throw new JobEnd(`ended: project ${job.project} is no longer in the config`);
     }
-    if (job.agent !== true) {
-      const step = collectsChats(project) ? await this.#chatStep(job, project) : { finished: true, called: false };
-      if (!step.finished || !collectsAgent(project) || this.#deps.sessionHistory === void 0) {
-        return step;
+    let index = PHASES.indexOf(job.phase ?? (job.agent === true ? "agent" : "chats"));
+    let called = false;
+    for (; ; ) {
+      const phase = PHASES[index];
+      if (this.#reads(project, phase)) {
+        const step = await this.#phaseStep(job, project, phase);
+        if (!step.finished) {
+          return step;
+        }
+        called = called || step.called;
       }
-      job.agent = true;
+      index += 1;
+      if (index >= PHASES.length) {
+        return { finished: true, called };
+      }
+      job.phase = PHASES[index];
       delete job.conversation;
       this.#save();
-      if (step.called) {
+      if (called) {
         return { finished: false, called: true };
       }
     }
-    return this.#agentStep(job, project);
   }
-  /** One batch of one session conversation: read on from the cursor, extract, note what was read. */
-  async #agentStep(job, project) {
-    const sessionHistory = this.#deps.sessionHistory;
-    if (sessionHistory === void 0) {
-      return { finished: true, called: false };
-    }
+  /** One batch of the phase's current conversation. */
+  async #phaseStep(job, project, phase) {
     const live = this.#liveSpans();
     const done = this.#done(job.project);
+    switch (phase) {
+      case "chats": {
+        const scope = this.#scope(project);
+        return this.#readStep(
+          job,
+          job.cursor,
+          (cursor) => {
+            job.cursor = cursor;
+          },
+          {
+            page: /* @__PURE__ */ __name((after) => this.#deps.history({
+              ...job.since !== void 0 && { since: job.since },
+              until: job.until,
+              ...scope,
+              ...after !== void 0 && { after },
+              limit: PAGE
+            }), "page"),
+            conversationOf: /* @__PURE__ */ __name((message) => this.#deps.host.conversationOf(message.chatId, message.threadId), "conversationOf"),
+            cursorOf: /* @__PURE__ */ __name((message) => message.cursor, "cursorOf"),
+            takes: /* @__PURE__ */ __name((message) => this.#takes(project, message, live, done), "takes"),
+            extract: /* @__PURE__ */ __name((conversation, batch) => this.#deps.host.extract(job.project, conversation, batch.map(pendingOf)), "extract")
+          }
+        );
+      }
+      case "agent": {
+        const sessionHistory = this.#deps.sessionHistory;
+        if (sessionHistory === void 0) {
+          return { finished: true, called: false };
+        }
+        return this.#readStep(
+          job,
+          job.agentCursor,
+          (cursor) => {
+            job.agentCursor = cursor;
+          },
+          {
+            page: /* @__PURE__ */ __name((after) => sessionHistory({
+              ...job.since !== void 0 && { since: job.since },
+              until: job.until,
+              ...after !== void 0 && { after },
+              limit: PAGE
+            }), "page"),
+            conversationOf: sessionConversationOf,
+            cursorOf: /* @__PURE__ */ __name((message) => message.cursor, "cursorOf"),
+            takes: /* @__PURE__ */ __name((message) => this.#takesSession(project, message, live, done), "takes"),
+            extract: /* @__PURE__ */ __name((conversation, batch) => {
+              for (const message of batch) {
+                this.#deps.host.given(job.project, conversation, message);
+              }
+              return this.#deps.host.extract(
+                job.project,
+                conversation,
+                batch.map(pendingOfSession)
+              );
+            }, "extract")
+          }
+        );
+      }
+      case "secretary": {
+        const secretary = this.#deps.secretary;
+        if (secretary === void 0) {
+          return { finished: true, called: false };
+        }
+        return this.#readStep(
+          job,
+          job.secretaryCursor,
+          (cursor) => {
+            job.secretaryCursor = cursor;
+          },
+          {
+            page: /* @__PURE__ */ __name((after) => secretary.read({
+              ...job.since !== void 0 && { since: job.since },
+              until: job.until,
+              ...after !== void 0 && { after },
+              limit: PAGE
+            }), "page"),
+            conversationOf: /* @__PURE__ */ __name((message) => this.#deps.host.secretaryConversation(message.chatId), "conversationOf"),
+            cursorOf: /* @__PURE__ */ __name((message) => message.cursor, "cursorOf"),
+            takes: /* @__PURE__ */ __name((message) => this.#takesSecretary(project, message, live, done), "takes"),
+            extract: /* @__PURE__ */ __name((conversation, batch) => this.#deps.host.extract(
+              job.project,
+              conversation,
+              batch.map((message) => this.#deps.host.secretaryMessage(message))
+            ), "extract")
+          }
+        );
+      }
+    }
+  }
+  /** One batch of one conversation: read on from the cursor, extract, note what was read. */
+  async #readStep(job, start, keep, reader) {
     const since = job.since ?? 0;
     const batch = [];
-    let cursor = job.agentCursor;
+    let cursor = start;
     let exhausted = false;
     read: for (; ; ) {
-      const page = sessionHistory({
-        ...job.since !== void 0 && { since: job.since },
-        until: job.until,
-        ...cursor !== void 0 && { after: cursor },
-        limit: PAGE
-      });
+      const page = reader.page(cursor);
       for (const message of page) {
-        const conversation2 = sessionConversationOf(message);
+        const conversation2 = reader.conversationOf(message);
         if (conversation2 !== job.conversation) {
           if (batch.length > 0) {
             break read;
@@ -9352,8 +9628,8 @@ var Backfill = class {
           }
           job.conversation = conversation2;
         }
-        cursor = message.cursor;
-        if (this.#takesSession(project, message, live, done)) {
+        cursor = reader.cursorOf(message);
+        if (reader.takes(message)) {
           batch.push(message);
           if (batch.length >= BACKFILL_BATCH) {
             break read;
@@ -9367,84 +9643,13 @@ var Backfill = class {
     }
     const conversation = job.conversation;
     if (batch.length > 0 && conversation !== void 0) {
-      for (const message of batch) {
-        this.#deps.host.given(job.project, conversation, message);
-      }
-      const changed = await this.#deps.host.extract(
-        job.project,
-        conversation,
-        batch.map(pendingOfSession)
-      );
+      const changed = await reader.extract(conversation, batch);
       job.done.calls += 1;
       job.done.messages += batch.length;
       job.done.concerns += changed;
     }
     if (cursor !== void 0) {
-      job.agentCursor = cursor;
-    }
-    if (conversation !== void 0) {
-      if (exhausted) {
-        this.#markDone(job.project, conversation, [since, job.until]);
-        job.done.conversations += 1;
-        delete job.conversation;
-      } else if (cursor !== void 0) {
-        this.#markDone(job.project, conversation, [since, cursor.at]);
-      }
-    }
-    this.#save();
-    return { finished: exhausted, called: batch.length > 0 };
-  }
-  /** One batch of one chat conversation: read on from the cursor, extract, note what was read. */
-  async #chatStep(job, project) {
-    const live = this.#liveSpans();
-    const done = this.#done(job.project);
-    const scope = this.#scope(project);
-    const since = job.since ?? 0;
-    const batch = [];
-    let cursor = job.cursor;
-    let exhausted = false;
-    read: for (; ; ) {
-      const page = this.#deps.history({
-        ...job.since !== void 0 && { since: job.since },
-        until: job.until,
-        ...scope,
-        ...cursor !== void 0 && { after: cursor },
-        limit: PAGE
-      });
-      for (const message of page) {
-        const conversation2 = this.#deps.host.conversationOf(message.chatId, message.threadId);
-        if (conversation2 !== job.conversation) {
-          if (batch.length > 0) {
-            break read;
-          }
-          if (job.conversation !== void 0) {
-            this.#markDone(job.project, job.conversation, [since, job.until]);
-            job.done.conversations += 1;
-          }
-          job.conversation = conversation2;
-        }
-        cursor = message.cursor;
-        if (this.#takes(project, message, live, done)) {
-          batch.push(pendingOf(message));
-          if (batch.length >= BACKFILL_BATCH) {
-            break read;
-          }
-        }
-      }
-      if (page.length < PAGE) {
-        exhausted = true;
-        break;
-      }
-    }
-    const conversation = job.conversation;
-    if (batch.length > 0 && conversation !== void 0) {
-      const changed = await this.#deps.host.extract(job.project, conversation, batch);
-      job.done.calls += 1;
-      job.done.messages += batch.length;
-      job.done.concerns += changed;
-    }
-    if (cursor !== void 0) {
-      job.cursor = cursor;
+      keep(cursor);
     }
     if (conversation !== void 0) {
       if (exhausted) {
@@ -9546,12 +9751,16 @@ var EXTRACTOR_TASK = [
   ' "end": [{"id", "reason"}],  (a live one resolved or abandoned, kinds judged only)',
   ' "seen": [ids],  (live ones the new messages are about, unchanged)',
   ' "propose": [{"kind", "description", "lifetime"}]}',
+  "When the data lists excluded categories, give every concern in add and supersede a",
+  '"categories" list: each excluded category it falls under, written exactly as listed ([]',
+  "when none). Such concerns are refused, so tag honestly rather than rewording around them.",
   "Add only what the vocabulary's kinds describe and isn't live already. Propose a new kind",
   "only for something the conversation keeps coming back to that no kind covers, at most",
   "two, and none when proposing is not allowed. Empty lists when nothing changed."
 ].join("\n");
-function extractorData(vocabulary, live, messages, mayPropose) {
+function extractorData(vocabulary, live, messages, mayPropose, excludedCategories = []) {
   return {
+    ...excludedCategories.length > 0 && { excludedCategories: [...excludedCategories] },
     vocabulary: [...vocabulary].map(([kind, config]) => ({
       kind,
       description: config.description,
@@ -9587,10 +9796,10 @@ function answerJson(answer) {
   }
 }
 __name(answerJson, "answerJson");
-function list(value) {
+function list2(value) {
   return Array.isArray(value) ? value : [];
 }
-__name(list, "list");
+__name(list2, "list");
 function checkExtraction(answer, context) {
   const result = {
     add: [],
@@ -9598,7 +9807,8 @@ function checkExtraction(answer, context) {
     end: [],
     seen: [],
     propose: [],
-    refused: []
+    refused: [],
+    excluded: []
   };
   if (answer === null || typeof answer !== "object" || Array.isArray(answer)) {
     result.refused.push("the answer is not a JSON object");
@@ -9608,12 +9818,33 @@ function checkExtraction(answer, context) {
   const liveById = new Map(context.live.map((record) => [record.id, record]));
   const refs = new Set(context.refs);
   const from = /* @__PURE__ */ __name((entry) => {
-    const named = list(entry.from).filter(
+    const named = list2(entry.from).filter(
       (ref) => typeof ref === "string" && refs.has(ref)
     );
     return named.length > 0 ? named : [...context.refs];
   }, "from");
+  const excludedCategories = new Map(
+    (context.excludedCategories ?? []).map((category) => [category.toLowerCase(), category])
+  );
+  const excludedBy2 = /* @__PURE__ */ __name((entry) => {
+    const categories = entry?.categories;
+    for (const category of list2(categories)) {
+      if (typeof category === "string") {
+        const key = category.replace(/\s+/g, " ").trim().toLowerCase();
+        const excluded = excludedCategories.get(key);
+        if (excluded !== void 0) {
+          return excluded;
+        }
+      }
+    }
+    return void 0;
+  }, "excludedBy");
   const concernOf = /* @__PURE__ */ __name((entry) => {
+    const category = excludedBy2(entry);
+    if (category !== void 0) {
+      result.excluded.push(category);
+      return void 0;
+    }
     try {
       const concern = checkConcern(entry);
       if (!context.vocabulary.has(concern.kind)) {
@@ -9629,7 +9860,7 @@ function checkExtraction(answer, context) {
     }
   }, "concernOf");
   const used = /* @__PURE__ */ new Set();
-  for (const entry of list(value.add)) {
+  for (const entry of list2(value.add)) {
     if (result.add.length >= MAX_ADDED) {
       result.refused.push(`additions past ${MAX_ADDED}`);
       break;
@@ -9646,7 +9877,7 @@ function checkExtraction(answer, context) {
     }
     result.add.push({ concern, from: from(entry) });
   }
-  for (const entry of list(value.supersede)) {
+  for (const entry of list2(value.supersede)) {
     const id = entry?.id;
     if (typeof id !== "number" || !liveById.has(id) || used.has(id)) {
       result.refused.push("a supersession of a concern that is not live here");
@@ -9659,7 +9890,7 @@ function checkExtraction(answer, context) {
     used.add(id);
     result.supersede.push({ id, concern, from: from(entry) });
   }
-  for (const entry of list(value.end)) {
+  for (const entry of list2(value.end)) {
     const { id, reason } = entry ?? {};
     const record = typeof id === "number" ? liveById.get(id) : void 0;
     if (record === void 0 || used.has(record.id)) {
@@ -9674,12 +9905,12 @@ function checkExtraction(answer, context) {
     const why = typeof reason === "string" && reason.trim() !== "" ? reason.replace(/\s+/g, " ").trim().slice(0, 200) : "judged ended";
     result.end.push({ id: record.id, reason: why });
   }
-  for (const id of list(value.seen)) {
+  for (const id of list2(value.seen)) {
     if (typeof id === "number" && liveById.has(id) && !used.has(id)) {
       result.seen.push(id);
     }
   }
-  for (const entry of list(value.propose)) {
+  for (const entry of list2(value.propose)) {
     if (!context.mayPropose) {
       result.refused.push("a proposal while the vocabulary is full");
       break;
@@ -9742,6 +9973,10 @@ function secretaryConversation(chatId) {
   return `secretary:${chatId}`;
 }
 __name(secretaryConversation, "secretaryConversation");
+function secretaryMessageId(chatId, messageId) {
+  return `secretary:${chatId}:${messageId}`;
+}
+__name(secretaryMessageId, "secretaryMessageId");
 function escapeHtml2(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -9769,12 +10004,15 @@ var Knowledge = class {
    * status lines ("⚙️ ▶️ …", "✓ 1 tool · 6 s"), never extracted.
    */
   #statusLines = /* @__PURE__ */ new Map();
+  /** Chats' usernames as messages showed them: the bot's own messages there carry none. */
+  #chatUsernames = /* @__PURE__ */ new Map();
   /** The owner's `/concerns backfill`: the stored history read back. */
   backfill;
   #stats = {
     batches: 0,
     failed: 0,
     refused: 0,
+    excluded: 0,
     lastError: void 0
   };
   constructor(deps) {
@@ -9796,10 +10034,14 @@ var Knowledge = class {
         conversationOf: chatConversation,
         extract: /* @__PURE__ */ __name((project, conversation, messages) => this.extractHistory(project, conversation, messages), "extract"),
         own: /* @__PURE__ */ __name((text) => this.#own(text), "own"),
-        earliest: /* @__PURE__ */ __name(() => deps.registry.earliest(), "earliest")
+        earliest: /* @__PURE__ */ __name(() => deps.registry.earliest(), "earliest"),
+        secretaryConversation,
+        secretaryMessage: /* @__PURE__ */ __name((message) => this.#secretaryPending(message, false, message.deleted === true), "secretaryMessage"),
+        excluded: /* @__PURE__ */ __name((subject) => this.excluded(subject), "excluded")
       },
       history: deps.history,
       ...deps.sessionHistory !== void 0 && { sessionHistory: deps.sessionHistory },
+      ...deps.secretary !== void 0 && { secretary: deps.secretary },
       storage: deps.storage,
       owner: deps.owner,
       send: deps.send,
@@ -9866,8 +10108,19 @@ var Knowledge = class {
     switch (event.type) {
       case "message": {
         this.backfill.noteLive(event.at);
+        if (event.chatUsername !== void 0) {
+          remember(this.#chatUsernames, event.chatId, event.chatUsername);
+        }
         const project = this.projectOfChat(event.chatId);
         if (project === void 0) {
+          return;
+        }
+        if (this.excluded({
+          chatId: event.chatId,
+          chatUsername: event.chatUsername,
+          fromBot: event.from.bot === true,
+          kind: event.kind
+        })) {
           return;
         }
         const wanted = project.collect.has("all") || event.via === "addressed" && project.collect.has("addressed") || event.via === "watch" && project.collect.has("watch");
@@ -9902,7 +10155,11 @@ var Knowledge = class {
         if (event.session !== void 0) {
           this.#onConversation(project.name, conversation, event.session);
         }
-        if (!project.collect.has("addressed") && !project.collect.has("all")) {
+        if (!project.collect.has("addressed") && !project.collect.has("all") || this.excluded({
+          chatId: event.chatId,
+          chatUsername: this.#chatUsernames.get(event.chatId),
+          kind: event.kind
+        })) {
           return;
         }
         const first = event.messageIds[0] ?? 0;
@@ -9969,6 +10226,18 @@ var Knowledge = class {
       }
     }
   }
+  /**
+   * Whether the owner's `exclude` keeps a message from the extractor (live or
+   * by a backfill). Logged by reason only, never with the message.
+   */
+  excluded(subject) {
+    const by = excludedBy(this.#config.exclude, subject);
+    if (by === void 0) {
+      return false;
+    }
+    this.#deps.log.debug("knowledge.excluded", "a message excluded from extraction", { by });
+    return true;
+  }
   /** The project that collects the owner's secretary chats: only one naming `secretary`. */
   #secretaryProject() {
     for (const project of this.#config.projects.values()) {
@@ -9986,12 +10255,21 @@ var Knowledge = class {
    * conversation: it is taken out and never extracted.
    */
   #onBusinessMessage(event) {
+    this.backfill.noteLive(event.at);
     const project = this.#secretaryProject();
     if (project === void 0) {
       return;
     }
+    if (this.excluded({
+      chatId: event.chatId,
+      chatUsername: event.chatUsername,
+      fromBot: event.from.bot === true,
+      kind: event.kind
+    })) {
+      return;
+    }
     const conversation = secretaryConversation(event.chatId);
-    const id = `secretary:${event.chatId}:${event.messageId}`;
+    const id = secretaryMessageId(event.chatId, event.messageId);
     const bot = !event.outgoing && event.from.bot === true;
     if (event.edited === true) {
       if (bot) {
@@ -10005,32 +10283,42 @@ var Knowledge = class {
     } else if (bot && this.#statusLines.has(id)) {
       return;
     }
-    const chatBot = event.chatBot === true || bot;
-    if (chatBot || !event.outgoing) {
-      const key = `secretary-chat:${event.chatId}`;
+    this.#collect(project.name, conversation, this.#secretaryPending(event, event.edited === true));
+  }
+  /**
+   * A message of the owner's secretary chats ready for the extractor, live or
+   * read back by the backfill: the other side's words as theirs, the owner's
+   * as what they wrote to them. Notes who the chat is with, for the concerns'
+   * source line: a bot from its first message on.
+   */
+  #secretaryPending(message, editedVersion, deletedLater = false) {
+    const bot = !message.outgoing && message.from.bot === true;
+    const chatBot = message.chatBot === true || bot;
+    if (chatBot || !message.outgoing) {
+      const key = `secretary-chat:${message.chatId}`;
       const known = this.#deps.storage.get(key);
-      if (known?.bot !== chatBot || event.chatName !== void 0 && known.name !== event.chatName) {
+      if (known?.bot !== chatBot || message.chatName !== void 0 && known.name !== message.chatName) {
         this.#deps.storage.set(key, {
           bot: chatBot,
-          ...event.chatName !== void 0 && { name: event.chatName }
+          ...message.chatName !== void 0 && { name: message.chatName }
         });
       }
     }
-    const name = event.from.name;
-    const chat = event.chatName ?? (chatBot ? "a bot" : "the other side");
+    const name = message.from.name;
+    const chat = message.chatName ?? (chatBot ? "a bot" : "the other side");
     const party = {
       kind: bot ? "bot" : "person",
-      id: String(event.from.id),
+      id: String(message.from.id),
       ...name !== void 0 && { name }
     };
-    const label = event.outgoing ? `the owner${name === void 0 ? "" : ` (${name})`}, writing to ${chatBot ? `the bot ${chat}` : chat} in their private chat` : `${name ?? (bot ? "a bot" : "a person")}${bot ? " (a bot)" : ""}, writing to the owner in their private chat`;
-    this.#collect(project.name, conversation, {
-      id,
+    const label = message.outgoing ? `the owner${name === void 0 ? "" : ` (${name})`}, writing to ${chatBot ? `the bot ${chat}` : chat} in their private chat` : `${name ?? (bot ? "a bot" : "a person")}${bot ? " (a bot)" : ""}, writing to the owner in their private chat`;
+    return {
+      id: secretaryMessageId(message.chatId, message.messageId),
       party,
-      label: event.edited === true ? `${label} (an edited version)` : label,
-      text: event.text,
-      at: event.at
-    });
+      label: `${label}${editedVersion ? " (an edited version)" : ""}${deletedLater ? " (deleted later)" : ""}`,
+      text: message.text,
+      at: message.at
+    };
   }
   /** Replaces a message's text while it waits for extraction; false when it no longer waits. */
   #replacePending(project, conversation, id, text) {
@@ -10264,7 +10552,7 @@ var Knowledge = class {
     const mayPropose = vocabulary.size + this.#pending(project).length < config.maxKinds;
     const answer = await this.#deps.ask({
       task: EXTRACTOR_TASK,
-      data: extractorData(vocabulary, live, batch, mayPropose),
+      data: extractorData(vocabulary, live, batch, mayPropose, config.excludeCategories),
       model: this.#config.model,
       side: true
     });
@@ -10273,7 +10561,8 @@ var Knowledge = class {
       vocabulary,
       live,
       refs: batch.map((entry) => entry.ref),
-      mayPropose
+      mayPropose,
+      excludedCategories: config.excludeCategories
     });
     const now = history ? latest : this.#deps.now();
     const sessions = history ? [] : [...this.#sessionsOn.get(`${project}|${conversation}`)?.values() ?? []];
@@ -10330,6 +10619,18 @@ var Knowledge = class {
         registry.touch(id, { at: now, messages: ids, parties });
       }
     });
+    if (extraction.excluded.length > 0) {
+      this.#stats.excluded += extraction.excluded.length;
+      this.#deps.log.info(
+        "knowledge.category_excluded",
+        "concerns in excluded categories were refused",
+        {
+          project,
+          refused: extraction.excluded.length,
+          categories: [...new Set(extraction.excluded)].join(", ")
+        }
+      );
+    }
     this.#stats.refused += extraction.refused.length;
     if (extraction.refused.length > 0) {
       this.#deps.log.info("knowledge.refused", "parts of the extractor's answer were refused", {
@@ -10864,7 +11165,7 @@ None.`, {
     const lines = [
       `projects: ${[...this.#config.projects.keys()].join(", ")}; model ${this.#config.model}`,
       `concerns: ${counts.live} live, ${counts.superseded} superseded, ${counts.ended} ended`,
-      `extraction: ${this.#stats.batches} batch(es), ${this.#stats.failed} failed, ${this.#stats.refused} part(s) refused; ${this.waiting} conversation(s) waiting`
+      `extraction: ${this.#stats.batches} batch(es), ${this.#stats.failed} failed, ${this.#stats.refused} part(s) refused${this.#stats.excluded > 0 ? `, ${this.#stats.excluded} concern(s) in excluded categories` : ""}; ${this.waiting} conversation(s) waiting`
     ];
     const backfill = this.backfill.statusLine();
     if (backfill !== void 0) {
@@ -10954,6 +11255,8 @@ function knowledgeExtension(options = {}, handle = {}) {
         edit: /* @__PURE__ */ __name((chatId, messageId, text, editOptions) => sdk.telegram.edit(chatId, messageId, text, editOptions), "edit"),
         history: /* @__PURE__ */ __name((query) => sdk.history.messages(query), "history"),
         sessionHistory: /* @__PURE__ */ __name((query) => sdk.history.sessionMessages(query), "sessionHistory"),
+        // The owner's secretary chats, read back from secretary mode's record.
+        secretary: { read: /* @__PURE__ */ __name((query) => sdk.history.secretaryMessages(query), "read") },
         button: /* @__PURE__ */ __name((text, data) => sdk.buttons.callback(text, data), "button"),
         writeKind: /* @__PURE__ */ __name(async (project, kind, kindConfig) => {
           await sdk.settings.edit("owner", [

@@ -49,7 +49,7 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
     var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
-    var isMap5 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isMap6 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
     var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
     var isScalar3 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
     var isSeq2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
@@ -87,7 +87,7 @@ var require_identity = __commonJS({
     exports.isAlias = isAlias;
     exports.isCollection = isCollection;
     exports.isDocument = isDocument;
-    exports.isMap = isMap5;
+    exports.isMap = isMap6;
     exports.isNode = isNode;
     exports.isPair = isPair;
     exports.isScalar = isScalar3;
@@ -1221,8 +1221,8 @@ var require_stringifyString = __commonJS({
             case "u":
               {
                 str2 += json2.slice(start, i);
-                const code4 = json2.substr(i + 2, 4);
-                switch (code4) {
+                const code5 = json2.substr(i + 2, 4);
+                switch (code5) {
                   case "0000":
                     str2 += "\\0";
                     break;
@@ -1248,8 +1248,8 @@ var require_stringifyString = __commonJS({
                     str2 += "\\P";
                     break;
                   default:
-                    if (code4.substr(0, 2) === "00")
-                      str2 += "\\x" + code4.substr(2);
+                    if (code5.substr(0, 2) === "00")
+                      str2 += "\\x" + code5.substr(2);
                     else
                       str2 += json2.substr(i, 6);
                 }
@@ -3810,10 +3810,10 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLError");
       }
-      constructor(name, pos, code4, message) {
+      constructor(name, pos, code5, message) {
         super();
         this.name = name;
-        this.code = code4;
+        this.code = code5;
         this.message = message;
         this.pos = pos;
       }
@@ -3822,16 +3822,16 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLParseError");
       }
-      constructor(pos, code4, message) {
-        super("YAMLParseError", pos, code4, message);
+      constructor(pos, code5, message) {
+        super("YAMLParseError", pos, code5, message);
       }
     };
     var YAMLWarning = class extends YAMLError {
       static {
         __name(this, "YAMLWarning");
       }
-      constructor(pos, code4, message) {
-        super("YAMLWarning", pos, code4, message);
+      constructor(pos, code5, message) {
+        super("YAMLWarning", pos, code5, message);
       }
     };
     var prettifyError = /* @__PURE__ */ __name((src, lc) => (error2) => {
@@ -4310,9 +4310,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap5 = fc.start.source === "{";
-      const fcName = isMap5 ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap5 ? YAMLMap3.YAMLMap : YAMLSeq2.YAMLSeq);
+      const isMap6 = fc.start.source === "{";
+      const fcName = isMap6 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap6 ? YAMLMap3.YAMLMap : YAMLSeq2.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4348,7 +4348,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap5 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap6 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4388,7 +4388,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap5 && !sep && !props.found) {
+        if (!isMap6 && !sep && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4411,7 +4411,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap5 && !props.found && ctx.options.strict) {
+            if (!isMap6 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4443,7 +4443,7 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap5) {
+          if (isMap6) {
             const map2 = coll;
             if (utilMapIncludes.mapIncludes(ctx, map2.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
@@ -4459,7 +4459,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap5 ? "}" : "]";
+      const expectedEnd = isMap6 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -4753,7 +4753,7 @@ var require_resolve_flow_scalar = __commonJS({
       const { offset, type, source, end } = scalar;
       let _type;
       let value;
-      const _onError = /* @__PURE__ */ __name((rel, code4, msg) => onError(offset + rel, code4, msg), "_onError");
+      const _onError = /* @__PURE__ */ __name((rel, code5, msg) => onError(offset + rel, code5, msg), "_onError");
       switch (type) {
         case "scalar":
           _type = Scalar.Scalar.PLAIN;
@@ -4957,9 +4957,9 @@ var require_resolve_flow_scalar = __commonJS({
     function parseCharCode(source, offset, length, onError) {
       const cc = source.substr(offset, length);
       const ok = cc.length === length && /^[0-9a-fA-F]+$/.test(cc);
-      const code4 = ok ? parseInt(cc, 16) : NaN;
+      const code5 = ok ? parseInt(cc, 16) : NaN;
       try {
-        return String.fromCodePoint(code4);
+        return String.fromCodePoint(code5);
       } catch {
         const raw = source.substr(offset - 2, length + 2);
         onError(offset - 2, "BAD_DQ_ESCAPE", `Invalid escape sequence ${raw}`);
@@ -5295,12 +5295,12 @@ var require_composer = __commonJS({
         this.prelude = [];
         this.errors = [];
         this.warnings = [];
-        this.onError = (source, code4, message, warning) => {
+        this.onError = (source, code5, message, warning) => {
           const pos = getErrorPos(source);
           if (warning)
-            this.warnings.push(new errors.YAMLWarning(pos, code4, message));
+            this.warnings.push(new errors.YAMLWarning(pos, code5, message));
           else
-            this.errors.push(new errors.YAMLParseError(pos, code4, message));
+            this.errors.push(new errors.YAMLParseError(pos, code5, message));
         };
         this.directives = new directives.Directives({ version: options.version || "1.2" });
         this.options = options;
@@ -5462,12 +5462,12 @@ var require_cst_scalar = __commonJS({
     var stringifyString = require_stringifyString();
     function resolveAsScalar(token, strict = true, onError) {
       if (token) {
-        const _onError = /* @__PURE__ */ __name((pos, code4, message) => {
+        const _onError = /* @__PURE__ */ __name((pos, code5, message) => {
           const offset = typeof pos === "number" ? pos : Array.isArray(pos) ? pos[0] : pos.offset;
           if (onError)
-            onError(offset, code4, message);
+            onError(offset, code5, message);
           else
-            throw new errors.YAMLParseError([offset, offset + 1], code4, message);
+            throw new errors.YAMLParseError([offset, offset + 1], code5, message);
         }, "_onError");
         switch (token.type) {
           case "scalar":
@@ -5496,10 +5496,10 @@ var require_cst_scalar = __commonJS({
         case "|":
         case ">": {
           const he = source.indexOf("\n");
-          const head5 = source.substring(0, he);
+          const head6 = source.substring(0, he);
           const body = source.substring(he + 1) + "\n";
           const props = [
-            { type: "block-scalar-header", offset, indent, source: head5 }
+            { type: "block-scalar-header", offset, indent, source: head6 }
           ];
           if (!addEndtoBlockProps(props, end))
             props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -5561,19 +5561,19 @@ var require_cst_scalar = __commonJS({
     __name(setScalarValue, "setScalarValue");
     function setBlockScalarValue(token, source) {
       const he = source.indexOf("\n");
-      const head5 = source.substring(0, he);
+      const head6 = source.substring(0, he);
       const body = source.substring(he + 1) + "\n";
       if (token.type === "block-scalar") {
         const header = token.props[0];
         if (header.type !== "block-scalar-header")
           throw new Error("Invalid block scalar header");
-        header.source = head5;
+        header.source = head6;
         token.source = body;
       } else {
         const { offset } = token;
         const indent = "indent" in token ? token.indent : -1;
         const props = [
-          { type: "block-scalar-header", offset, indent, source: head5 }
+          { type: "block-scalar-header", offset, indent, source: head6 }
         ];
         if (!addEndtoBlockProps(props, "end" in token ? token.end : void 0))
           props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -6508,16 +6508,16 @@ var require_parser = __commonJS({
     var node_process = __require("process");
     var cst = require_cst();
     var lexer = require_lexer();
-    function includesToken(list2, type) {
-      for (let i = 0; i < list2.length; ++i)
-        if (list2[i].type === type)
+    function includesToken(list3, type) {
+      for (let i = 0; i < list3.length; ++i)
+        if (list3[i].type === type)
           return true;
       return false;
     }
     __name(includesToken, "includesToken");
-    function findNonEmptyIndex(list2) {
-      for (let i = 0; i < list2.length; ++i) {
-        switch (list2[i].type) {
+    function findNonEmptyIndex(list3) {
+      for (let i = 0; i < list3.length; ++i) {
+        switch (list3[i].type) {
           case "space":
           case "comment":
           case "newline":
@@ -8721,36 +8721,36 @@ var require_decoder = __commonJS({
       }
       __name(constructor, "constructor");
       function buildHuffmanTable(codeLengths, values2) {
-        var k = 0, code4 = [], i, j, length = 16;
+        var k = 0, code5 = [], i, j, length = 16;
         while (length > 0 && !codeLengths[length - 1])
           length--;
-        code4.push({ children: [], index: 0 });
-        var p = code4[0], q;
+        code5.push({ children: [], index: 0 });
+        var p = code5[0], q;
         for (i = 0; i < length; i++) {
           for (j = 0; j < codeLengths[i]; j++) {
-            p = code4.pop();
+            p = code5.pop();
             p.children[p.index] = values2[k];
             while (p.index > 0) {
-              if (code4.length === 0)
+              if (code5.length === 0)
                 throw new Error("Could not recreate Huffman Table");
-              p = code4.pop();
+              p = code5.pop();
             }
             p.index++;
-            code4.push(p);
-            while (code4.length <= i) {
-              code4.push(q = { children: [], index: 0 });
+            code5.push(p);
+            while (code5.length <= i) {
+              code5.push(q = { children: [], index: 0 });
               p.children[p.index] = q.children;
               p = q;
             }
             k++;
           }
           if (i + 1 < length) {
-            code4.push(q = { children: [], index: 0 });
+            code5.push(q = { children: [], index: 0 });
             p.children[p.index] = q.children;
             p = q;
           }
         }
-        return code4[0].children;
+        return code5[0].children;
       }
       __name(buildHuffmanTable, "buildHuffmanTable");
       function decodeScan(data, offset, frame2, components, resetInterval, spectralStart, spectralEnd, successivePrev, successive, opts) {
@@ -18316,8 +18316,8 @@ var require_lib2 = __commonJS({
       }
     }
     __name(destroyStream, "destroyStream");
-    fetch2.isRedirect = function(code4) {
-      return code4 === 301 || code4 === 302 || code4 === 303 || code4 === 307 || code4 === 308;
+    fetch2.isRedirect = function(code5) {
+      return code5 === 301 || code5 === 302 || code5 === 303 || code5 === 307 || code5 === 308;
     };
     fetch2.Promise = global.Promise;
     module.exports = exports = fetch2;
@@ -25199,9 +25199,9 @@ function note(message) {
   }
   sink.push(message);
   if (scope !== void 0 && scopedSink !== void 0) {
-    const list2 = scopedSink.get(scope) ?? [];
-    list2.push(message);
-    scopedSink.set(scope, list2);
+    const list3 = scopedSink.get(scope) ?? [];
+    list3.push(message);
+    scopedSink.set(scope, list3);
   }
 }
 __name(note, "note");
@@ -25738,13 +25738,13 @@ function parseAccess(value) {
     return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, chats)` };
   }
   const ids = /* @__PURE__ */ __name((key, positive) => {
-    const list2 = map2[key] ?? [];
-    if (!Array.isArray(list2) || list2.length > 200 || !list2.every(
+    const list3 = map2[key] ?? [];
+    if (!Array.isArray(list3) || list3.length > 200 || !list3.every(
       (id) => typeof id === "number" && Number.isSafeInteger(id) && (positive ? id > 0 : id < 0)
     )) {
       return `access.${key} must be a list of ${positive ? "Telegram user ids" : "group chat ids (negative)"}`;
     }
-    return list2;
+    return list3;
   }, "ids");
   const users = ids("users", true);
   const chats = ids("chats", false);
@@ -26421,17 +26421,17 @@ function parseModelHandler(handler, mode, at, errors) {
 __name(parseModelHandler, "parseModelHandler");
 function appCsp(publicUrl, mount, csp, isolation = "path") {
   const own = `${publicUrl}${mount}`;
-  const list2 = /* @__PURE__ */ __name((...sources) => sources.filter((source) => source !== false).join(" "), "list");
+  const list3 = /* @__PURE__ */ __name((...sources) => sources.filter((source) => source !== false).join(" "), "list");
   const directives = [
     // No allow-same-origin: the app runs in an opaque origin, out of other apps' reach.
     ...isolation === "sandbox" ? ["sandbox allow-scripts allow-forms allow-popups"] : [],
     "default-src 'none'",
-    `script-src ${list2(own, `${publicUrl}/_tc/sdk/`, "https://telegram.org/js/telegram-web-app.js", ...csp.script, csp.inlineScripts && "'unsafe-inline'")}`,
-    `style-src ${list2(own, ...csp.style, csp.inlineStyles && "'unsafe-inline'")}`,
-    `img-src ${list2(own, "data:", ...csp.img)}`,
-    `font-src ${list2(own, ...csp.font)}`,
-    `media-src ${list2(own, ...csp.media)}`,
-    `connect-src ${list2(own, ...csp.connect)}`,
+    `script-src ${list3(own, `${publicUrl}/_tc/sdk/`, "https://telegram.org/js/telegram-web-app.js", ...csp.script, csp.inlineScripts && "'unsafe-inline'")}`,
+    `style-src ${list3(own, ...csp.style, csp.inlineStyles && "'unsafe-inline'")}`,
+    `img-src ${list3(own, "data:", ...csp.img)}`,
+    `font-src ${list3(own, ...csp.font)}`,
+    `media-src ${list3(own, ...csp.media)}`,
+    `connect-src ${list3(own, ...csp.connect)}`,
     ...csp.frame.length > 0 ? [`frame-src ${csp.frame.join(" ")}`] : [],
     "form-action 'none'",
     "base-uri 'none'",
@@ -26621,14 +26621,14 @@ function parseAppsAction(value) {
         }
       }
       const bot = map2.default === true;
-      const list2 = map2.list === true;
+      const list3 = map2.list === true;
       if (bot && userId !== void 0) {
         throw new Error("default is the bot-wide menu button: leave out userId");
       }
-      if (list2 && (!bot || id !== void 0)) {
+      if (list3 && (!bot || id !== void 0)) {
         throw new Error("list goes with default and no app: the button opens the list of apps");
       }
-      if (id === void 0 && !list2 && menuText !== void 0) {
+      if (id === void 0 && !list3 && menuText !== void 0) {
         throw new Error("text is the app button's; without an app the default menu comes back");
       }
       return {
@@ -26637,7 +26637,7 @@ function parseAppsAction(value) {
         ...userId !== void 0 && { userId },
         ...menuText !== void 0 && { text: menuText },
         ...bot && { default: true },
-        ...list2 && { list: true }
+        ...list3 && { list: true }
       };
     }
     case "direct_links":
@@ -26918,6 +26918,10 @@ function parseTimeout(value) {
 }
 __name(parseTimeout, "parseTimeout");
 
+// src/shared/custody.ts
+var import_yaml = __toESM(require_dist(), 1);
+import path from "node:path";
+
 // src/shared/session-trust.ts
 var TRIGGER_KINDS = [
   "github-webhook",
@@ -27034,18 +27038,18 @@ function parseGrants(value, where, helpers) {
     helpers.fail(`${where} must be a map of capabilities (${CAPABILITIES.join(", ")})`);
   }
   const grants = /* @__PURE__ */ new Map();
-  for (const [capability, list2] of Object.entries(value)) {
+  for (const [capability, list3] of Object.entries(value)) {
     const at = `${where}.${capability}`;
     if (!isCapability(capability)) {
       helpers.fail(`${at}: ${capability} is not a capability (${CAPABILITIES.join(", ")})`);
     }
-    if (list2 === null || list2 === void 0) {
+    if (list3 === null || list3 === void 0) {
       continue;
     }
-    if (!Array.isArray(list2)) {
+    if (!Array.isArray(list3)) {
       helpers.fail(`${at} must be a list of entries ({ people: [...] }, { role: ... }, ...)`);
     }
-    const entries = list2.map((entry, index) => parseEntry(entry, `${at}[${index}]`, helpers));
+    const entries = list3.map((entry, index) => parseEntry(entry, `${at}[${index}]`, helpers));
     if (entries.length > 0) {
       grants.set(capability, entries);
     }
@@ -27196,6 +27200,278 @@ function grantEntryText(entry) {
   return `person: ${entry.person}`;
 }
 __name(grantEntryText, "grantEntryText");
+
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
+var NdjsonError = class extends Error {
+  static {
+    __name(this, "NdjsonError");
+  }
+  name = "NdjsonError";
+};
+function encode(message) {
+  return `${JSON.stringify(message)}
+`;
+}
+__name(encode, "encode");
+var NdjsonDecoder = class {
+  static {
+    __name(this, "NdjsonDecoder");
+  }
+  #buffer = "";
+  #maxLineLength;
+  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
+    this.#maxLineLength = maxLineLength;
+  }
+  /**
+   * Feeds a chunk and returns the values of every line it completes.
+   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
+   * when a line exceeds the length limit; the decoder must then be discarded.
+   */
+  push(chunk2) {
+    this.#buffer += chunk2;
+    const values2 = [];
+    let newline = this.#buffer.indexOf("\n");
+    while (newline !== -1) {
+      const line = this.#buffer.slice(0, newline).trim();
+      this.#buffer = this.#buffer.slice(newline + 1);
+      if (line.length > this.#maxLineLength) {
+        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+      }
+      if (line !== "") {
+        values2.push(parseLine(line));
+      }
+      newline = this.#buffer.indexOf("\n");
+    }
+    if (this.#buffer.length > this.#maxLineLength) {
+      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+    }
+    return values2;
+  }
+  /** True when a partial line is buffered (the stream ended mid-message). */
+  get hasPartialLine() {
+    return this.#buffer.trim() !== "";
+  }
+};
+function parseLine(line) {
+  try {
+    return JSON.parse(line);
+  } catch (error2) {
+    throw new NdjsonError(`malformed JSON line: ${error2.message}`);
+  }
+}
+__name(parseLine, "parseLine");
+
+// src/shared/custody.ts
+var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+var PLAN_PROVIDERS = ["claude", "codex"];
+function custodianPaths(runtimeDir2) {
+  return {
+    socket: path.join(runtimeDir2, "custodian.sock"),
+    lock: path.join(runtimeDir2, "custodian.lock"),
+    log: path.join(runtimeDir2, "custodian.log")
+  };
+}
+__name(custodianPaths, "custodianPaths");
+var LOGIN_CODE = /^[\x21-\x7e]{1,2000}$/;
+function parseCustodianReply(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return void 0;
+  }
+  const raw = value;
+  if (typeof raw.id !== "number") {
+    return void 0;
+  }
+  if (raw.ok === false) {
+    return typeof raw.error === "string" ? { id: raw.id, ok: false, error: raw.error } : void 0;
+  }
+  if (raw.ok !== true) {
+    return void 0;
+  }
+  switch (raw.type) {
+    case "credentials":
+      if (raw.provider === "codex") {
+        return typeof raw.plan === "string" && typeof raw.codexHome === "string" && path.isAbsolute(raw.codexHome) ? {
+          id: raw.id,
+          ok: true,
+          type: "credentials",
+          plan: raw.plan,
+          provider: "codex",
+          codexHome: raw.codexHome
+        } : void 0;
+      }
+      return typeof raw.plan === "string" && raw.provider === "claude" && typeof raw.token === "string" && raw.token !== "" ? {
+        id: raw.id,
+        ok: true,
+        type: "credentials",
+        plan: raw.plan,
+        provider: "claude",
+        token: raw.token
+      } : void 0;
+    case "plans":
+      return Array.isArray(raw.plans) ? {
+        id: raw.id,
+        ok: true,
+        type: "plans",
+        plans: raw.plans.filter(isPlanInfo),
+        warnings: Array.isArray(raw.warnings) ? raw.warnings.filter((line) => typeof line === "string") : []
+      } : void 0;
+    case "version":
+      return typeof raw.version === "string" && raw.version !== "" ? { id: raw.id, ok: true, type: "version", version: raw.version } : void 0;
+    case "deleted":
+      return typeof raw.plan === "string" ? { id: raw.id, ok: true, type: "deleted", plan: raw.plan } : void 0;
+    case "allowed":
+      return typeof raw.plan === "string" && Array.isArray(raw.allow) && raw.allow.every(isCapability) ? { id: raw.id, ok: true, type: "allowed", plan: raw.plan, allow: raw.allow } : void 0;
+    case "stop":
+      return { id: raw.id, ok: true, type: "stop" };
+    case "login":
+      return typeof raw.login === "string" && typeof raw.url === "string" && /^https:\/\/\S+$/.test(raw.url) && (raw.code === void 0 || typeof raw.code === "string") ? {
+        id: raw.id,
+        ok: true,
+        type: "login",
+        login: raw.login,
+        url: raw.url,
+        ...typeof raw.code === "string" && { code: raw.code }
+      } : void 0;
+    case "login-code":
+    case "login-cancelled":
+      return typeof raw.login === "string" ? { id: raw.id, ok: true, type: raw.type, login: raw.login } : void 0;
+    case "login-done":
+      return typeof raw.login === "string" && typeof raw.plan === "string" && PLAN_PROVIDERS.includes(raw.provider) ? {
+        id: raw.id,
+        ok: true,
+        type: "login-done",
+        login: raw.login,
+        plan: raw.plan,
+        provider: raw.provider
+      } : void 0;
+    default:
+      return void 0;
+  }
+}
+__name(parseCustodianReply, "parseCustodianReply");
+function isPlanInfo(value) {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const raw = value;
+  return typeof raw.name === "string" && PLAN_PROVIDERS.includes(raw.provider) && typeof raw.kind === "string" && (raw.created === void 0 || typeof raw.created === "string") && (raw.problem === void 0 || typeof raw.problem === "string") && (raw.allow === void 0 || Array.isArray(raw.allow) && raw.allow.every(isCapability));
+}
+__name(isPlanInfo, "isPlanInfo");
+function custodyLine(message) {
+  return encode(message);
+}
+__name(custodyLine, "custodyLine");
+
+// src/shared/exclude.ts
+var MESSAGE_KINDS = [
+  "text",
+  "photo",
+  "video",
+  "voice",
+  "video_note",
+  "audio",
+  "document",
+  "animation",
+  "sticker",
+  "location",
+  "venue",
+  "contact",
+  "poll",
+  "dice",
+  "story",
+  "checklist",
+  "gift"
+];
+function messageKind(raw) {
+  return MESSAGE_KINDS.find((key) => raw[key] !== void 0) ?? "other";
+}
+__name(messageKind, "messageKind");
+var EXCLUDE_SENDERS = ["bots"];
+var KEYS = ["chats", "senders", "kinds"];
+function isMap(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+__name(isMap, "isMap");
+function list(value, where, what) {
+  if (value === void 0 || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`${where} must be a list of ${what}`);
+  }
+  return value;
+}
+__name(list, "list");
+function parseExclude(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (!isMap(value)) {
+    throw new Error(`${where} must be a map with chats, senders and kinds`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!KEYS.includes(key)) {
+      throw new Error(`${where}.${key} is not a key here (known: ${KEYS.join(", ")})`);
+    }
+  }
+  const chatIds = [];
+  const usernames = [];
+  for (const [index, chat] of list(
+    value.chats,
+    `${where}.chats`,
+    "chat ids and @usernames"
+  ).entries()) {
+    if (typeof chat === "number" && Number.isSafeInteger(chat) && chat !== 0) {
+      chatIds.push(chat);
+    } else if (typeof chat === "string" && /^@[A-Za-z0-9_]{3,64}$/.test(chat)) {
+      usernames.push(chat.slice(1).toLowerCase());
+    } else {
+      throw new Error(`${where}.chats[${index}]: a chat is a chat id or an @username`);
+    }
+  }
+  const senders = list(value.senders, `${where}.senders`, EXCLUDE_SENDERS.join(", "));
+  for (const sender of senders) {
+    if (!EXCLUDE_SENDERS.includes(sender)) {
+      throw new Error(
+        `${where}.senders: ${String(sender)} is not one of ${EXCLUDE_SENDERS.join(", ")}`
+      );
+    }
+  }
+  const known2 = [...MESSAGE_KINDS, "other"];
+  const kinds = list(value.kinds, `${where}.kinds`, "message kinds");
+  for (const kind of kinds) {
+    if (typeof kind !== "string" || !known2.includes(kind)) {
+      throw new Error(
+        `${where}.kinds: ${String(kind)} is not a message kind (${known2.join(", ")})`
+      );
+    }
+  }
+  return {
+    chatIds,
+    usernames,
+    senders,
+    kinds
+  };
+}
+__name(parseExclude, "parseExclude");
+function excludedBy(filter, subject) {
+  if (filter === void 0) {
+    return void 0;
+  }
+  const username = subject.chatUsername?.toLowerCase();
+  if (filter.chatIds.includes(subject.chatId) || username !== void 0 && filter.usernames.includes(username)) {
+    return "chat";
+  }
+  if (subject.fromBot === true && filter.senders.includes("bots")) {
+    return "sender";
+  }
+  if (subject.kind !== void 0 && filter.kinds.includes(subject.kind)) {
+    return "kind";
+  }
+  return void 0;
+}
+__name(excludedBy, "excludedBy");
 
 // src/shared/guard.ts
 var GUARD_DECISIONS = ["approve", "decline", "queue"];
@@ -27566,12 +27842,12 @@ function parseAttributes(source) {
 __name(parseAttributes, "parseAttributes");
 function decodeRef(ref) {
   if (ref.startsWith("#x") || ref.startsWith("#X")) {
-    const code4 = Number.parseInt(ref.slice(2), 16);
-    return Number.isFinite(code4) && code4 > 0 && code4 <= 1114111 ? String.fromCodePoint(code4) : void 0;
+    const code5 = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code5) && code5 > 0 && code5 <= 1114111 ? String.fromCodePoint(code5) : void 0;
   }
   if (ref.startsWith("#")) {
-    const code4 = Number.parseInt(ref.slice(1), 10);
-    return Number.isFinite(code4) && code4 > 0 && code4 <= 1114111 ? String.fromCodePoint(code4) : void 0;
+    const code5 = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code5) && code5 > 0 && code5 <= 1114111 ? String.fromCodePoint(code5) : void 0;
   }
   return NAMED_REFS[ref];
 }
@@ -27591,8 +27867,8 @@ function splitRanges(text9, max) {
     }
     if (cut2 < max / 2) {
       cut2 = max;
-      const code4 = text9.charCodeAt(start + cut2 - 1);
-      if (code4 >= 55296 && code4 <= 56319) {
+      const code5 = text9.charCodeAt(start + cut2 - 1);
+      if (code5 >= 55296 && code5 <= 56319) {
         cut2--;
       }
     }
@@ -27675,7 +27951,7 @@ var INLINE_KEYWORD = /^[a-z0-9_-]{1,32}$/;
 var MAX_PLACEHOLDER2 = 256;
 var MAX_TITLE = 256;
 var MAX_MESSAGE = 4096;
-var KEYS = [
+var KEYS2 = [
   "placeholder",
   "feedback",
   "group-users",
@@ -27699,7 +27975,7 @@ var LATER_TYPES = {
 };
 function parseInlineConfig(value, where, options = {}) {
   const map2 = expectMap(value, where);
-  rejectUnknown(map2, KEYS, where);
+  rejectUnknown(map2, KEYS2, where);
   const placeholder = map2.placeholder;
   if (placeholder !== void 0 && (typeof placeholder !== "string" || placeholder.length > MAX_PLACEHOLDER2)) {
     throw new Error(`${where}.placeholder must be text of at most ${MAX_PLACEHOLDER2} characters`);
@@ -28263,146 +28539,6 @@ __name(describeReaction, "describeReaction");
 import { createHash as createHash3 } from "node:crypto";
 import path3 from "node:path";
 
-// src/shared/custody.ts
-var import_yaml = __toESM(require_dist(), 1);
-import path from "node:path";
-
-// src/shared/ndjson.ts
-var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
-var NdjsonError = class extends Error {
-  static {
-    __name(this, "NdjsonError");
-  }
-  name = "NdjsonError";
-};
-function encode(message) {
-  return `${JSON.stringify(message)}
-`;
-}
-__name(encode, "encode");
-var NdjsonDecoder = class {
-  static {
-    __name(this, "NdjsonDecoder");
-  }
-  #buffer = "";
-  #maxLineLength;
-  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
-    this.#maxLineLength = maxLineLength;
-  }
-  /**
-   * Feeds a chunk and returns the values of every line it completes.
-   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
-   * when a line exceeds the length limit; the decoder must then be discarded.
-   */
-  push(chunk2) {
-    this.#buffer += chunk2;
-    const values2 = [];
-    let newline = this.#buffer.indexOf("\n");
-    while (newline !== -1) {
-      const line = this.#buffer.slice(0, newline).trim();
-      this.#buffer = this.#buffer.slice(newline + 1);
-      if (line.length > this.#maxLineLength) {
-        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-      }
-      if (line !== "") {
-        values2.push(parseLine(line));
-      }
-      newline = this.#buffer.indexOf("\n");
-    }
-    if (this.#buffer.length > this.#maxLineLength) {
-      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-    }
-    return values2;
-  }
-  /** True when a partial line is buffered (the stream ended mid-message). */
-  get hasPartialLine() {
-    return this.#buffer.trim() !== "";
-  }
-};
-function parseLine(line) {
-  try {
-    return JSON.parse(line);
-  } catch (error2) {
-    throw new NdjsonError(`malformed JSON line: ${error2.message}`);
-  }
-}
-__name(parseLine, "parseLine");
-
-// src/shared/custody.ts
-var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-var PLAN_PROVIDERS = ["claude", "codex"];
-function custodianPaths(runtimeDir2) {
-  return {
-    socket: path.join(runtimeDir2, "custodian.sock"),
-    lock: path.join(runtimeDir2, "custodian.lock"),
-    log: path.join(runtimeDir2, "custodian.log")
-  };
-}
-__name(custodianPaths, "custodianPaths");
-function parseCustodianReply(value) {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return void 0;
-  }
-  const raw = value;
-  if (typeof raw.id !== "number") {
-    return void 0;
-  }
-  if (raw.ok === false) {
-    return typeof raw.error === "string" ? { id: raw.id, ok: false, error: raw.error } : void 0;
-  }
-  if (raw.ok !== true) {
-    return void 0;
-  }
-  switch (raw.type) {
-    case "credentials":
-      if (raw.provider === "codex") {
-        return typeof raw.plan === "string" && typeof raw.codexHome === "string" && path.isAbsolute(raw.codexHome) ? {
-          id: raw.id,
-          ok: true,
-          type: "credentials",
-          plan: raw.plan,
-          provider: "codex",
-          codexHome: raw.codexHome
-        } : void 0;
-      }
-      return typeof raw.plan === "string" && raw.provider === "claude" && typeof raw.token === "string" && raw.token !== "" ? {
-        id: raw.id,
-        ok: true,
-        type: "credentials",
-        plan: raw.plan,
-        provider: "claude",
-        token: raw.token
-      } : void 0;
-    case "plans":
-      return Array.isArray(raw.plans) ? {
-        id: raw.id,
-        ok: true,
-        type: "plans",
-        plans: raw.plans.filter(isPlanInfo),
-        warnings: Array.isArray(raw.warnings) ? raw.warnings.filter((line) => typeof line === "string") : []
-      } : void 0;
-    case "version":
-      return typeof raw.version === "string" && raw.version !== "" ? { id: raw.id, ok: true, type: "version", version: raw.version } : void 0;
-    case "stop":
-      return { id: raw.id, ok: true, type: "stop" };
-    default:
-      return void 0;
-  }
-}
-__name(parseCustodianReply, "parseCustodianReply");
-function isPlanInfo(value) {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-  const raw = value;
-  return typeof raw.name === "string" && PLAN_PROVIDERS.includes(raw.provider) && typeof raw.kind === "string" && (raw.created === void 0 || typeof raw.created === "string") && (raw.problem === void 0 || typeof raw.problem === "string") && (raw.allow === void 0 || Array.isArray(raw.allow) && raw.allow.every(isCapability));
-}
-__name(isPlanInfo, "isPlanInfo");
-function custodyLine(message) {
-  return encode(message);
-}
-__name(custodyLine, "custodyLine");
-
 // src/shared/paths.ts
 import { createHash as createHash2 } from "node:crypto";
 import { chmod, lstat, mkdir } from "node:fs/promises";
@@ -28482,12 +28618,12 @@ var PROFILE_KEYS = [
 ];
 var CREATOR_KEYS = ["name", "sandbox", "instructions", "instructions-file", "repos", "roles"];
 var SANDBOX_GITHUB_APP_MOVED = "github-app is no longer set on sandbox profiles or creators: bind the App to a role (roles.<role>.github-app) and give the role here with roles: [<role>]";
-function isMap(value) {
+function isMap2(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap, "isMap");
+__name(isMap2, "isMap");
 function map(value, where, help) {
-  if (!isMap(value)) {
+  if (!isMap2(value)) {
     help.fail(`${where} must be a mapping`);
   }
   return value;
@@ -28504,7 +28640,7 @@ function known(value, keys, where, help) {
   }
 }
 __name(known, "known");
-function list(value, where, help) {
+function list2(value, where, help) {
   if (value === void 0 || value === null) {
     return [];
   }
@@ -28513,7 +28649,7 @@ function list(value, where, help) {
   }
   return value;
 }
-__name(list, "list");
+__name(list2, "list");
 function text2(value, where, help, pattern) {
   if (value === void 0 || value === null) {
     return void 0;
@@ -28539,7 +28675,7 @@ function flag2(value, where, help) {
 }
 __name(flag2, "flag");
 function repos(value, where, help) {
-  return list(value, where, help).map((item, index) => {
+  return list2(value, where, help).map((item, index) => {
     const repo = text2(item, `${where}[${index}]`, help, REPO);
     if (repo === void 0) {
       help.fail(`${where}[${index}] must be a repository, owner/name`);
@@ -28549,7 +28685,7 @@ function repos(value, where, help) {
 }
 __name(repos, "repos");
 function roles(value, where, help) {
-  const given = list(value, where, help).map((item, index) => {
+  const given = list2(value, where, help).map((item, index) => {
     const role = text2(item, `${where}[${index}]`, help, ROLE_NAME_PATTERN);
     if (role === void 0) {
       help.fail(`${where}[${index}] must name a role`);
@@ -28581,7 +28717,7 @@ __name(chatId, "chatId");
 function parseModels(value, where, help) {
   const filter = map(value, where, help);
   known(filter, ["allow", "deny"], where, help);
-  const patterns = /* @__PURE__ */ __name((key) => filter[key] === void 0 || filter[key] === null ? void 0 : list(filter[key], `${where}.${key}`, help).map((item, index) => {
+  const patterns = /* @__PURE__ */ __name((key) => filter[key] === void 0 || filter[key] === null ? void 0 : list2(filter[key], `${where}.${key}`, help).map((item, index) => {
     const pattern = text2(item, `${where}.${key}[${index}]`, help, MODEL_PATTERN);
     if (pattern === void 0) {
       help.fail(`${where}.${key}[${index}] must be a model pattern`);
@@ -28636,10 +28772,10 @@ function parseProfile(name, value, where, help) {
   if (per !== "creator" && per !== "profile") {
     help.fail(`${where}.per must be creator or profile`);
   }
-  const chats = list(profile.chats, `${where}.chats`, help).map(
+  const chats = list2(profile.chats, `${where}.chats`, help).map(
     (item, index) => chatId(item, `${where}.chats[${index}]`, help)
   );
-  const talksTo = list(profile["talks-to"], `${where}.talks-to`, help).map((item, index) => {
+  const talksTo = list2(profile["talks-to"], `${where}.talks-to`, help).map((item, index) => {
     const target = text2(item, `${where}.talks-to[${index}]`, help, PROFILE_NAME);
     if (target === void 0) {
       help.fail(`${where}.talks-to[${index}] must name a profile`);
@@ -29159,8 +29295,8 @@ function matchesShareEntry(entry, user, host) {
   return globMatches(userPattern, user) && globMatches(hostPattern, host, "i");
 }
 __name(matchesShareEntry, "matchesShareEntry");
-function matchesShareList(list2, user, host) {
-  return list2.some((entry) => matchesShareEntry(entry, user, host));
+function matchesShareList(list3, user, host) {
+  return list3.some((entry) => matchesShareEntry(entry, user, host));
 }
 __name(matchesShareList, "matchesShareList");
 function coveredByUsers(entry, users) {
@@ -29839,15 +29975,15 @@ function parseHandlerConfig(record4, where, fallback, readInstructions) {
   };
 }
 __name(parseHandlerConfig, "parseHandlerConfig");
-function isMap2(value) {
+function isMap3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap2, "isMap");
+__name(isMap3, "isMap");
 var noInstructionFiles = /* @__PURE__ */ __name((_value, where) => {
   throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
 }, "noInstructionFiles");
 function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles) {
-  if (!isMap2(value)) {
+  if (!isMap3(value)) {
     throw new WidgetError(`${where} must be a map (default, types)`);
   }
   const old = Object.keys(value).find((key) => ["handler", "model", "instructions"].includes(key));
@@ -29859,14 +29995,14 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
   checkUnknownKeys(value, ["default", "types"], where, (message) => new WidgetError(message));
   let base = DEFAULT_WIDGETS_CONFIG.default;
   if (value.default !== void 0) {
-    if (!isMap2(value.default)) {
+    if (!isMap3(value.default)) {
       throw new WidgetError(`${where}.default must be a map (route, triage, delegate, ...)`);
     }
     base = parseHandlerConfig(value.default, `${where}.default`, "agent", readInstructions);
   }
   const types = {};
   if (value.types !== void 0) {
-    if (!isMap2(value.types)) {
+    if (!isMap3(value.types)) {
       throw new WidgetError(`${where}.types must be a map of widget types`);
     }
     for (const [type, entry] of Object.entries(value.types)) {
@@ -29876,7 +30012,7 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
           `${at}: a widget type is 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit`
         );
       }
-      if (!isMap2(entry)) {
+      if (!isMap3(entry)) {
         throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
       if (entry.route === void 0 && entry.handler === void 0 && entry.session === void 0) {
@@ -30234,6 +30370,33 @@ var RESERVED_COMMANDS = [
   "secretary",
   "grants"
 ];
+function parseBotCustody(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a mapping (plans: [...])`);
+  }
+  const entry = value;
+  rejectUnknownKeys(entry, ["plans"], where);
+  const plans = entry.plans ?? [];
+  if (!Array.isArray(plans)) {
+    throw new ConfigError(`${where}.plans must be a list of plan names`);
+  }
+  const names = [];
+  for (const plan of plans) {
+    if (typeof plan !== "string" || !PLAN_NAME.test(plan)) {
+      throw new ConfigError(
+        `${where}.plans: ${JSON.stringify(plan)} is not a plan name (letters, digits, _ and -, at most 64)`
+      );
+    }
+    if (!names.includes(plan)) {
+      names.push(plan);
+    }
+  }
+  return { plans: names };
+}
+__name(parseBotCustody, "parseBotCustody");
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
 }
@@ -30341,9 +30504,9 @@ function warningsFor(config, botName2) {
     return [...all];
   }
   const others = /* @__PURE__ */ new Set();
-  for (const [name, list2] of config.botWarnings) {
+  for (const [name, list3] of config.botWarnings) {
     if (name !== botName2) {
-      for (const warning of list2) {
+      for (const warning of list3) {
         others.add(warning);
       }
     }
@@ -30490,6 +30653,7 @@ function parseConfigBody(text9, source, managed, options) {
             "creators",
             "sandboxes",
             "grants",
+            "custody",
             "roles",
             "instructions",
             "instructions-file",
@@ -30681,6 +30845,7 @@ function parseConfigBody(text9, source, managed, options) {
           ].join(", ")})`, "roleProblem"),
           sandboxProblem: /* @__PURE__ */ __name((profile) => sandboxes?.profiles.has(profile) === true ? void 0 : `${profile} is not a sandbox profile of the bot (${where}.sandboxes${sandboxes === void 0 || sandboxes.profiles.size === 0 ? " defines none" : `: ${[...sandboxes.profiles.keys()].join(", ")}`})`, "sandboxProblem")
         });
+        const custody = parseBotCustody(bot.custody, `${where}.custody`);
         const parsedBot = {
           name: canonical2,
           environment,
@@ -30740,6 +30905,7 @@ function parseConfigBody(text9, source, managed, options) {
           ...share !== void 0 && { share },
           ...sandboxes !== void 0 && { sandboxes },
           ...grants !== void 0 && { grants },
+          ...custody !== void 0 && { custody },
           ...managedBy.has(canonical2) && { managedBy: managedBy.get(canonical2) }
         };
         checkTriageHandoff(parsedBot, where);
@@ -30838,13 +31004,13 @@ function parseCommandEntries(value, where, options = {}) {
       ],
       at
     );
-    const code4 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
-    if (code4 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
+    const code5 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
+    if (code5 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
       throw new ConfigError(
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code4 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
+    if (code5 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
       throw new ConfigError(
         `${at}: access, limits, inline and dialog are for commands with a handler`
       );
@@ -30862,7 +31028,7 @@ function parseCommandEntries(value, where, options = {}) {
       if (map2.response !== void 0 || map2.photo !== void 0 || name === "start") {
         throw new ConfigError(`${at}: a command that opens an app has no response or photo`);
       }
-      if (code4 !== void 0) {
+      if (code5 !== void 0) {
         throw new ConfigError(`${at}: a command either opens an app or has a handler`);
       }
     }
@@ -30885,7 +31051,7 @@ function parseCommandEntries(value, where, options = {}) {
       ...photo !== void 0 && { photo },
       ...map2.ephemeral === true && { ephemeral: true },
       ...typeof map2.app === "string" && { app: map2.app },
-      ...code4 !== void 0 && { code: code4 },
+      ...code5 !== void 0 && { code: code5 },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
       ...session !== void 0 && { session },
       ...role !== void 0 && { role }
@@ -31038,12 +31204,12 @@ function parseJobs(value, where, baseDir) {
     if (map2.limits !== void 0 && expectMap2(map2.limits, `${at}.limits`).rate !== void 0) {
       throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
     }
-    const code4 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
+    const code5 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
     jobs.set(name, {
       schedule,
       ...chat !== void 0 && { chatId: chat },
       ...thread !== void 0 && { threadId: thread },
-      code: { ...code4, access: "owner" }
+      code: { ...code5, access: "owner" }
     });
   }
   return jobs;
@@ -31754,7 +31920,7 @@ function parseAlerts(value, where) {
 __name(parseAlerts, "parseAlerts");
 function parseSecretary(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["role", "chats", "retention", "deletions", "refusal"], where);
+  rejectUnknownKeys(map2, ["role", "chats", "retention", "deletions", "refusal", "exclude"], where);
   const deletions = map2.deletions ?? "record";
   if (deletions !== "record" && deletions !== "notify") {
     throw new ConfigError(`${where}.deletions must be record or notify`);
@@ -31767,13 +31933,13 @@ function parseSecretary(value, where) {
   if (typeof role !== "string" || !/^[a-z][a-z0-9-]*$/.test(role)) {
     throw new ConfigError(`${where}.role must be a role name (lowercase letters, digits and -)`);
   }
-  const list2 = map2.chats ?? [];
-  if (!Array.isArray(list2)) {
+  const list3 = map2.chats ?? [];
+  if (!Array.isArray(list3)) {
     throw new ConfigError(
       `${where}.chats must be a list of user ids, @usernames or { chat, route, reply }`
     );
   }
-  const chats = list2.map((entry, index) => {
+  const chats = list3.map((entry, index) => {
     const at = `${where}.chats[${index}]`;
     let chat = entry;
     let route2 = true;
@@ -31800,7 +31966,20 @@ function parseSecretary(value, where) {
     throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
   });
   const retentionMs = map2.retention === void 0 ? void 0 : parseDuration(map2.retention, `${where}.retention`);
-  return { role, chats, deletions, refusal, ...retentionMs !== void 0 && { retentionMs } };
+  let exclude;
+  try {
+    exclude = parseExclude(map2.exclude, `${where}.exclude`);
+  } catch (error2) {
+    throw new ConfigError(error2.message);
+  }
+  return {
+    role,
+    chats,
+    deletions,
+    refusal,
+    ...retentionMs !== void 0 && { retentionMs },
+    ...exclude !== void 0 && { exclude }
+  };
 }
 __name(parseSecretary, "parseSecretary");
 function parsePeerLimits(value, where) {
@@ -32155,16 +32334,16 @@ function parseWelcomePhotos(map2, where, baseDir) {
   if (map2.photo !== void 0 && map2.photos !== void 0) {
     throw new ConfigError(`${where}: set photo or photos, not both`);
   }
-  let list2 = [];
+  let list3 = [];
   if (map2.photo !== void 0) {
-    list2 = [map2.photo];
+    list3 = [map2.photo];
   } else if (map2.photos !== void 0) {
     if (!Array.isArray(map2.photos) || map2.photos.length === 0) {
       throw new ConfigError(`${where}.photos must be a list of paths`);
     }
-    list2 = map2.photos;
+    list3 = map2.photos;
   }
-  return list2.map((photo, i) => {
+  return list3.map((photo, i) => {
     const at = map2.photo !== void 0 ? `${where}.photo` : `${where}.photos[${i}]`;
     const file = resolvePath(photo, at, baseDir);
     let ok = false;
@@ -33305,7 +33484,7 @@ function parseInstructionsFrom(value, where) {
     if (typeof role !== "string" || !ROLE_NAME.test(role.trim())) {
       throw new ConfigError(`${at}.role is required: the role the sending session holds`);
     }
-    const list2 = /* @__PURE__ */ __name((key, known2, what) => {
+    const list3 = /* @__PURE__ */ __name((key, known2, what) => {
       const given = map2[key];
       if (given === void 0 || given === null) {
         return void 0;
@@ -33323,8 +33502,8 @@ function parseInstructionsFrom(value, where) {
         return entry.trim();
       });
     }, "list");
-    const people = list2("people", PEOPLE_ACCESS, "access level");
-    const triggeredBy = list2("triggered-by", TRIGGER_KINDS, "trigger kind");
+    const people = list3("people", PEOPLE_ACCESS, "access level");
+    const triggeredBy = list3("triggered-by", TRIGGER_KINDS, "trigger kind");
     return {
       role: role.trim(),
       ...people !== void 0 && { people },
@@ -33337,14 +33516,14 @@ function parseRoleTools(value, where) {
   const map2 = expectMap2(value, where);
   rejectUnknownKeys(map2, ["allow", "deny"], where);
   const rules = /* @__PURE__ */ __name((key) => {
-    const list2 = map2[key];
-    if (list2 === void 0 || list2 === null) {
+    const list3 = map2[key];
+    if (list3 === void 0 || list3 === null) {
       return [];
     }
-    if (!Array.isArray(list2)) {
+    if (!Array.isArray(list3)) {
       throw new ConfigError(`${where}.${key} must be a list of tool rules`);
     }
-    return list2.map((rule, index) => {
+    return list3.map((rule, index) => {
       if (typeof rule !== "string" || !TOOL_RULE.test(rule.trim())) {
         throw new ConfigError(
           `${where}.${key}[${index}] must be a tool rule: a tool name (* matches any characters) with an optional (specifier), as Bash(git push:*)`
@@ -33391,14 +33570,14 @@ function parseRolePick(value, where, baseDir) {
     if (limits !== void 0 && expectMap2(limits, `${where}.limits`).rate !== void 0) {
       throw new ConfigError(`${where}.limits.rate: a pick runs for each piece of work; no rate`);
     }
-    const code4 = parseCodeCommand({ handler, limits }, where, baseDir);
+    const code5 = parseCodeCommand({ handler, limits }, where, baseDir);
     const timeout = limits !== void 0 && expectMap2(limits, `${where}.limits`).timeout !== void 0;
     return {
       route: "deterministic",
       handler: {
-        ...code4,
+        ...code5,
         access: "owner",
-        limits: { ...code4.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
+        limits: { ...code5.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
       }
     };
   }
@@ -34408,9 +34587,9 @@ var ChannelError = class extends Error {
     __name(this, "ChannelError");
   }
   code;
-  constructor(code4, message) {
+  constructor(code5, message) {
     super(message);
-    this.code = code4;
+    this.code = code5;
   }
 };
 function jsonLength(value) {
@@ -34495,14 +34674,14 @@ function usageRowName(by, row) {
 __name(usageRowName, "usageRowName");
 function formatUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
-  const head5 = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
+  const head6 = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
   if (report.rows.length === 0) {
-    return `${head5}: nothing metered.`;
+    return `${head6}: nothing metered.`;
   }
   const rows = report.rows.map(
     (row) => `\u2022 ${usageRowName(report.by, row)}: ${usageLine(row)}`
   );
-  return [head5, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
+  return [head6, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }
 __name(formatUsage, "formatUsage");
 
@@ -34540,14 +34719,14 @@ function imageUsageLine(totals) {
 __name(imageUsageLine, "imageUsageLine");
 function formatImageUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
-  const head5 = `Images: ${RANGE_TEXT2[report.range]} (UTC, ${span}), by ${report.by}`;
+  const head6 = `Images: ${RANGE_TEXT2[report.range]} (UTC, ${span}), by ${report.by}`;
   if (report.rows.length === 0) {
-    return `${head5}: no image calls.`;
+    return `${head6}: no image calls.`;
   }
   const rows = report.rows.map(
     (row) => `\u2022 ${usageRowName(report.by, row)}: ${imageUsageLine(row)}`
   );
-  return [head5, ...rows, `Total: ${imageUsageLine(report.total)}`].join("\n");
+  return [head6, ...rows, `Total: ${imageUsageLine(report.total)}`].join("\n");
 }
 __name(formatImageUsage, "formatImageUsage");
 
@@ -35504,6 +35683,8 @@ var SPAWN_QUERY_PROTOCOL = 3;
 var SPAWN_RESUME_PROTOCOL = 4;
 var SPAWN_CONTROL_PROTOCOL = 5;
 var SPAWN_CLEAN_PROTOCOL = 6;
+var SPAWN_CUSTODY_PROTOCOL = 7;
+var SPAWN_LOGIN_PROTOCOL = 8;
 var SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -35756,6 +35937,65 @@ function absolute(value, what) {
   return value;
 }
 __name(absolute, "absolute");
+function parseCustodyPlans(value) {
+  const answer2 = record2(value, "the plans");
+  if (!Array.isArray(answer2.plans) || answer2.plans.length > 100) {
+    throw new Error("plans must be a list (up to 100)");
+  }
+  const plans = answer2.plans.map((item) => {
+    const plan = record2(item, "plans[]");
+    if (typeof plan.name !== "string" || !PLAN_NAME.test(plan.name)) {
+      throw new Error("plans[].name must be a plan's name");
+    }
+    if (!PLAN_PROVIDERS.includes(plan.provider)) {
+      throw new Error(`plans[].provider must be one of ${PLAN_PROVIDERS.join(", ")}`);
+    }
+    const created = text6(plan.created, "plans[].created", 40, true);
+    const problem = text6(plan.problem, "plans[].problem", 1e3, true);
+    if (plan.allow !== void 0 && !(Array.isArray(plan.allow) && plan.allow.every(isCapability))) {
+      throw new Error("plans[].allow must be a list of model tools");
+    }
+    return {
+      name: plan.name,
+      provider: plan.provider,
+      kind: required(plan.kind, "plans[].kind", 40),
+      ...created !== void 0 && { created },
+      ...problem !== void 0 && { problem },
+      ...Array.isArray(plan.allow) && plan.allow.length > 0 && { allow: plan.allow }
+    };
+  });
+  const warnings = Array.isArray(answer2.warnings) ? answer2.warnings.filter((line) => typeof line === "string").slice(0, 20).map((line) => clip(line, 1e3)) : [];
+  return { plans, warnings };
+}
+__name(parseCustodyPlans, "parseCustodyPlans");
+function parseCustodyAllow(value) {
+  const answer2 = record2(value, "the answer");
+  if (!Array.isArray(answer2.allow) || !answer2.allow.every(isCapability)) {
+    throw new Error("allow must be a list of model tools");
+  }
+  return answer2.allow;
+}
+__name(parseCustodyAllow, "parseCustodyAllow");
+function parseCustodyLoginPrompt(value) {
+  const answer2 = record2(value, "the answer");
+  if (typeof answer2.url !== "string" || answer2.url.length > 4e3 || !/^https:\/\/\S+$/.test(answer2.url)) {
+    throw new Error("url must be an https address");
+  }
+  const code5 = text6(answer2.code, "code", 100, true);
+  return { url: answer2.url, ...code5 !== void 0 && { code: code5 } };
+}
+__name(parseCustodyLoginPrompt, "parseCustodyLoginPrompt");
+function parseCustodyLoginDone(value) {
+  const answer2 = record2(value, "the answer");
+  if (typeof answer2.plan !== "string" || !PLAN_NAME.test(answer2.plan)) {
+    throw new Error("plan must be a plan's name");
+  }
+  if (!PLAN_PROVIDERS.includes(answer2.provider)) {
+    throw new Error(`provider must be one of ${PLAN_PROVIDERS.join(", ")}`);
+  }
+  return { plan: answer2.plan, provider: answer2.provider };
+}
+__name(parseCustodyLoginDone, "parseCustodyLoginDone");
 function parseOption(value) {
   const option = record2(value, "an option");
   const { id, takes } = option;
@@ -35903,6 +36143,10 @@ function parseResolved(value) {
   };
 }
 __name(parseResolved, "parseResolved");
+function clip(value, max) {
+  return value.length <= max ? value : `${value.slice(0, max - 1)}\u2026`;
+}
+__name(clip, "clip");
 var MAX_SESSION_NAME = 128;
 function parseSpawnEntries(value) {
   const answer2 = record2(value, "the sessions");
@@ -36206,13 +36450,13 @@ function emojiList(value) {
   if (value === void 0 || value === null) {
     return void 0;
   }
-  const list2 = typeof value === "string" ? [value] : value;
-  if (!Array.isArray(list2) || list2.length < 1 || list2.length > MAX_EMOJI || !list2.every(
+  const list3 = typeof value === "string" ? [value] : value;
+  if (!Array.isArray(list3) || list3.length < 1 || list3.length > MAX_EMOJI || !list3.every(
     (entry) => typeof entry === "string" && entry.length > 0 && entry.length <= 16 && !/\s/.test(entry)
   )) {
     throw new Error(`emoji must list 1 to ${MAX_EMOJI} emoji`);
   }
-  return list2;
+  return list3;
 }
 __name(emojiList, "emojiList");
 function keywordList(value) {
@@ -36665,7 +36909,7 @@ var UsersRequestError = class extends Error {
   }
   name = "UsersRequestError";
 };
-var KEYS2 = /* @__PURE__ */ new Set(["text", "button", "quantity", "bots", "premium", "name", "username"]);
+var KEYS3 = /* @__PURE__ */ new Set(["text", "button", "quantity", "bots", "premium", "name", "username"]);
 function optionalText2(record4, key, max) {
   const value = record4[key];
   if (value === void 0) {
@@ -36696,7 +36940,7 @@ function parseUsersRequestSpec(value) {
     throw new UsersRequestError("the request must be an object");
   }
   const record4 = value;
-  const unknown = Object.keys(record4).filter((key) => !KEYS2.has(key));
+  const unknown = Object.keys(record4).filter((key) => !KEYS3.has(key));
   if (unknown.length > 0) {
     throw new UsersRequestError(`unknown field ${unknown.join(", ")}`);
   }
@@ -36764,6 +37008,13 @@ function parseLimitWindows(value) {
   });
 }
 __name(parseLimitWindows, "parseLimitWindows");
+function planName(value) {
+  if (typeof value !== "string" || !PLAN_NAME.test(value)) {
+    throw new ProtocolError("plan must be a plan's name");
+  }
+  return value;
+}
+__name(planName, "planName");
 function parseResetsAt(value) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
     throw new ProtocolError("resetsAt must be a time in ms since epoch");
@@ -37213,7 +37464,7 @@ function parseRequestKind(record4) {
       if (!Array.isArray(commands) || commands.length > MAX_WRAP_COMMANDS) {
         throw new ProtocolError(`commands must be a list of at most ${MAX_WRAP_COMMANDS}`);
       }
-      const list2 = [];
+      const list3 = [];
       for (const entry of commands) {
         const value = entry;
         if (value === null || typeof value !== "object") {
@@ -37228,9 +37479,9 @@ function parseRequestKind(record4) {
             `a command's description must be one line of 1 to ${MAX_WRAP_COMMAND_DESCRIPTION} characters`
           );
         }
-        list2.push({ command, description });
+        list3.push({ command, description });
       }
-      return { id, type, sessionId, commands: list2 };
+      return { id, type, sessionId, commands: list3 };
     }
     case "model-call-result": {
       const { call, revisedPrompt } = record4;
@@ -37288,9 +37539,12 @@ function parseRequestKind(record4) {
         sessionId,
         windows: parseLimitWindows(record4.windows),
         limited,
-        ...resetsAt !== void 0 && { resetsAt: parseResetsAt(resetsAt) }
+        ...resetsAt !== void 0 && { resetsAt: parseResetsAt(resetsAt) },
+        ...record4.plan !== void 0 && { plan: planName(record4.plan) }
       };
     }
+    case "bot-plans":
+      return { id, type, sessionId };
     case "session-send": {
       const { text: text9, hold } = record4;
       const replyTo = record4.replyTo;
@@ -39235,9 +39489,9 @@ __name(parseSessionConcerns, "parseSessionConcerns");
 
 // src/shared/client.ts
 var SwitchboardError = class extends Error {
-  constructor(code4, message) {
+  constructor(code5, message) {
     super(message);
-    this.code = code4;
+    this.code = code5;
   }
   code;
   static {
@@ -39398,6 +39652,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
           runtimeSettings: message.runtimeSettings
         },
         ...message.jobs !== void 0 && { jobs: message.jobs },
+        ...message.botPlans !== void 0 && { botPlans: message.botPlans },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },
@@ -40231,8 +40486,8 @@ async function connectOrStart(options) {
         stdio: ["ignore", log2.fd, log2.fd],
         env: options.env ?? process.env
       });
-      child.on("exit", (code4, signal) => {
-        state.exited ??= { code: code4, signal };
+      child.on("exit", (code5, signal) => {
+        state.exited ??= { code: code5, signal };
       });
       child.on("error", (error2) => {
         state.exited ??= { code: null, signal: null, spawnError: error2.message };
@@ -40375,10 +40630,10 @@ __name(switchboardEnv, "switchboardEnv");
 var CUSTODIAN_SCOPE = "teleclaude-custodian.scope";
 var REQUEST_TIMEOUT_MS = 1e4;
 var OAUTH_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN";
-function askOver(socket, request) {
+function askOver(socket, request, wait = false) {
   return new Promise((resolve2, reject) => {
     const decoder = new NdjsonDecoder(64 * 1024);
-    const timer = setTimeout(() => {
+    const timer = wait ? void 0 : setTimeout(() => {
       socket.destroy();
       reject(new Error("the custodian did not answer in time"));
     }, REQUEST_TIMEOUT_MS);
@@ -40444,7 +40699,7 @@ async function askCustodian(request, options) {
     what: "the custodian",
     ...canUseScope() && { scopeUnit: CUSTODIAN_SCOPE }
   }) : await connectSocket(paths.socket);
-  return askOver(socket, request);
+  return askOver(socket, request, options.wait === true);
 }
 __name(askCustodian, "askCustodian");
 var nextId = 1;
@@ -41062,8 +41317,8 @@ function describeMedia(media) {
   if (media.emoji !== void 0) {
     parts.push(media.emoji);
   }
-  const head5 = KIND_NAMES[media.kind];
-  return `[${parts.length === 0 ? head5 : `${head5} ${parts.join(", ")}`}]`;
+  const head6 = KIND_NAMES[media.kind];
+  return `[${parts.length === 0 ? head6 : `${head6} ${parts.join(", ")}`}]`;
 }
 __name(describeMedia, "describeMedia");
 function toDescription(media) {
@@ -41076,16 +41331,16 @@ function toDescription(media) {
   if (transcript === void 0) {
     return summary;
   }
-  const head5 = [
+  const head6 = [
     KIND_NAMES[media.kind],
     ...media.duration !== void 0 ? [formatSeconds(media.duration)] : []
   ].join(" ");
   return transcript.ok ? {
     ...summary,
-    description: `[${head5}, transcribed] ${transcript.text || "(no speech recognised)"}`,
+    description: `[${head6}, transcribed] ${transcript.text || "(no speech recognised)"}`,
     transcription: "ok",
     transcript: transcript.text
-  } : { ...summary, description: `[${head5}, transcription failed]`, transcription: "failed" };
+  } : { ...summary, description: `[${head6}, transcription failed]`, transcription: "failed" };
 }
 __name(toDescription, "toDescription");
 function formatBytes(bytes2) {
@@ -42785,12 +43040,12 @@ function crc32(bytes2) {
 }
 __name(crc32, "crc32");
 function chunk(type, body) {
-  const head5 = Buffer.alloc(8);
-  head5.writeUInt32BE(body.length, 0);
-  head5.write(type, 4, "latin1");
+  const head6 = Buffer.alloc(8);
+  head6.writeUInt32BE(body.length, 0);
+  head6.write(type, 4, "latin1");
   const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(Buffer.concat([head5.subarray(4), body])), 0);
-  return Buffer.concat([head5, body, crc]);
+  crc.writeUInt32BE(crc32(Buffer.concat([head6.subarray(4), body])), 0);
+  return Buffer.concat([head6, body, crc]);
 }
 __name(chunk, "chunk");
 function encodePng(image) {
@@ -43473,13 +43728,13 @@ function answerResponse(answer2) {
   }
   const own = answer2.body;
   const ownError = own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object" ? own.error : void 0;
-  const code4 = ANSWER_CODES[answer2.status] ?? "server";
+  const code5 = ANSWER_CODES[answer2.status] ?? "server";
   return {
     status: answer2.status,
     body: {
       error: {
-        code: typeof ownError?.code === "string" ? ownError.code : code4,
-        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code4
+        code: typeof ownError?.code === "string" ? ownError.code : code5,
+        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code5
       },
       ...ownError === void 0 && answer2.body !== void 0 && { body: answer2.body }
     }
@@ -44547,8 +44802,8 @@ data: {}
 
 // src/switchboard/app-storage.ts
 var PREFIX = /^[A-Za-z0-9._~-]{0,128}$/;
-function refuse(status, code4, message) {
-  return { ok: false, status, code: code4, message };
+function refuse(status, code5, message) {
+  return { ok: false, status, code: code5, message };
 }
 __name(refuse, "refuse");
 function runStorage(store, target, request) {
@@ -44613,17 +44868,17 @@ function runStorage(store, target, request) {
       return write(store, target, key, existing, value, { value });
     }
     case "append": {
-      const list2 = current ?? [];
-      if (!Array.isArray(list2)) {
+      const list3 = current ?? [];
+      if (!Array.isArray(list3)) {
         return refuse(400, "bad_request", `${key} doesn't hold a list`);
       }
-      if (list2.length >= APPEND_MAX_ENTRIES) {
+      if (list3.length >= APPEND_MAX_ENTRIES) {
         return refuse(413, "too_large", `${key} holds ${APPEND_MAX_ENTRIES} entries already`);
       }
       if (request.value === void 0) {
         return refuse(400, "bad_request", "append needs a value");
       }
-      const next = [...list2, request.value];
+      const next = [...list3, request.value];
       return write(store, target, key, existing, next, { length: next.length });
     }
   }
@@ -44860,9 +45115,9 @@ async function copyFiles(dir, files, target, maxBytes) {
     }
   } catch (error2) {
     await rm3(target, { recursive: true, force: true });
-    const code4 = error2.code;
+    const code5 = error2.code;
     return {
-      error: code4 === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
+      error: code5 === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
     };
   }
   return { files: out };
@@ -46218,14 +46473,14 @@ var AppsService = class {
     const { startParam, userId } = checked.data;
     this.noteUser({ id: userId, ...nameFields(checked.data) });
     const choose = /* @__PURE__ */ __name(async () => {
-      const list2 = [];
+      const list3 = [];
       for (const app2 of this.live()) {
         if (await this.openerAccess(app2.spec.access, userId) !== void 0) {
-          list2.push({ id: app2.id, title: app2.title });
+          list3.push({ id: app2.id, title: app2.title });
         }
       }
-      list2.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
-      return { choose: list2, userId };
+      list3.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+      return { choose: list3, userId };
     }, "choose");
     const opens = /* @__PURE__ */ __name(async (id) => {
       const app2 = this.#apps.get(id);
@@ -47821,8 +48076,8 @@ function sendAnswer(res, headers, answer2) {
   json(res, status, headers, body);
 }
 __name(sendAnswer, "sendAnswer");
-function error(code4, message) {
-  return { error: { code: code4, message } };
+function error(code5, message) {
+  return { error: { code: code5, message } };
 }
 __name(error, "error");
 function json(res, status, headers, body, extra = {}) {
@@ -47910,13 +48165,13 @@ function withAttribution(formatted, line) {
   if (line === void 0 || line === "") {
     return formatted;
   }
-  const head5 = `${line}
+  const head6 = `${line}
 `;
-  const shift = head5.length;
+  const shift = head6.length;
   const italic = { type: "italic", offset: 0, length: line.length };
   return {
     ...formatted,
-    text: formatted.text === "" ? line : `${head5}${formatted.text}`,
+    text: formatted.text === "" ? line : `${head6}${formatted.text}`,
     entities: [
       italic,
       ...formatted.entities.map((entity) => ({ ...entity, offset: entity.offset + shift }))
@@ -48528,6 +48783,10 @@ var FormEngine = class {
     }
     return { handled: true };
   }
+  /** Whether the answer the form waits for is a secret (deleted at once, never stored). */
+  awaitingSecret() {
+    return this.#live?.awaiting?.secret === true;
+  }
   /** The owner's typed answer, which the form's dialogue took. */
   async answer(text9) {
     const live = this.#live;
@@ -48783,9 +49042,10 @@ ${RESTARTING_LINE}` });
 `}\u270D\uFE0F ${field2.ask}
 
 Reply here, or send /cancel to go back to the form.`;
+    const thread = await this.#port.sendsTo?.(live.chatId, live.threadId) ?? live.threadId;
     live.promptId = await this.#port.prompt(
       live.chatId,
-      live.threadId,
+      thread,
       text9,
       field2.placeholder.slice(0, 64)
     );
@@ -48793,7 +49053,7 @@ Reply here, or send /cancel to go back to the form.`;
     live.dialog = this.#port.dialog(
       this.dialogName,
       live.chatId,
-      live.threadId,
+      thread,
       live.promptId,
       live.dialog
     );
@@ -49081,19 +49341,22 @@ var SpawnQueries = class {
   #now() {
     return (this.#deps.now ?? Date.now)();
   }
-  /** Asks a runner; resolves its raw answer, rejects with why there is none. */
+  /**
+   * Asks a runner; resolves its raw answer, rejects with why there is none. Without `waitMs`
+   * it waits as long as the runner takes (a login), or until its link closes.
+   */
   async #ask(link, query, waitMs) {
     if ((link.spawnProtocol ?? 1) < SPAWN_QUERY_PROTOCOL) {
       throw new Error(`${link.name}'s runner is older and answers no spawn queries`);
     }
     const request = `q${randomUUID().replaceAll("-", "").slice(0, 20)}`;
     const got = await new Promise((resolve2) => {
-      const timer = setTimeout(() => {
+      const timer = waitMs === void 0 ? void 0 : setTimeout(() => {
         if (this.#pending.delete(request)) {
           resolve2({ error: `${link.name}'s runner did not answer` });
         }
       }, waitMs);
-      timer.unref?.();
+      timer?.unref?.();
       this.#pending.set(request, {
         connection: link.connection,
         settle: /* @__PURE__ */ __name((answer2) => {
@@ -49102,10 +49365,10 @@ var SpawnQueries = class {
           resolve2(answer2);
         }, "settle")
       });
-      const deadline2 = this.#now() + waitMs;
+      const deadline2 = waitMs === void 0 ? void 0 : this.#now() + waitMs;
       this.#deps.write(
         link.connection,
-        "control" in query ? { type: "spawn-control", request, control: query.control, deadline: deadline2 } : { type: "spawn-query", request, query, deadline: deadline2 }
+        "control" in query ? { type: "spawn-control", request, control: query.control, deadline: deadline2 ?? 0 } : { type: "spawn-query", request, query, ...deadline2 !== void 0 && { deadline: deadline2 } }
       );
     });
     if (got.error !== void 0) {
@@ -49163,6 +49426,49 @@ var SpawnQueries = class {
     }
     return parseLeftovers(
       await this.#ask(link, { what: "leftovers" }, this.#deps.resolveMs ?? SPAWN_RESOLVE_MS)
+    );
+  }
+  /** Asks a runner for its user's custodian (protocol 7: the `/plans` dialogue). */
+  async custody(link, query) {
+    if ((link.spawnProtocol ?? 1) < SPAWN_CUSTODY_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is too old to manage plans: update it`);
+    }
+    if (query.what.startsWith("custody-login") && (link.spawnProtocol ?? 1) < SPAWN_LOGIN_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is too old to log in to plans: update it`);
+    }
+    const long = query.what === "custody-login-start" || query.what === "custody-login-wait";
+    return this.#ask(link, query, long ? void 0 : this.#queryMs);
+  }
+  /** Starts a login to a new plan in a runner's user's custodian: where the owner signs in. */
+  async custodyLoginStart(link, login) {
+    return parseCustodyLoginPrompt(
+      await this.custody(link, { what: "custody-login-start", ...login })
+    );
+  }
+  /** The code the owner got from Claude's page, for the login waiting for it. */
+  async custodyLoginCode(link, login, code5) {
+    await this.custody(link, { what: "custody-login-code", login, code: code5 });
+  }
+  /** How a login ends: the plan it made. */
+  async custodyLoginWait(link, login) {
+    return parseCustodyLoginDone(await this.custody(link, { what: "custody-login-wait", login }));
+  }
+  /** Cancels a login. */
+  async custodyLoginCancel(link, login) {
+    await this.custody(link, { what: "custody-login-cancel", login });
+  }
+  /** The plans of a runner's user's custodian, without a secret. */
+  async custodyPlans(link) {
+    return parseCustodyPlans(await this.custody(link, { what: "custody-plans" }));
+  }
+  /** Deletes a plan in a runner's user's custodian: its entry and its folder. */
+  async custodyDelete(link, plan) {
+    await this.custody(link, { what: "custody-delete", plan });
+  }
+  /** Turns a model tool on or off in a plan's `allow:`; the plan's list as it is now. */
+  async custodyAllow(link, plan, capability, on) {
+    return parseCustodyAllow(
+      await this.custody(link, { what: "custody-allow", plan, capability, on })
     );
   }
   get #queryMs() {
@@ -52032,7 +52338,8 @@ function helpText(owner) {
       "/timers: every timer sessions set, with a button to cancel each",
       "/jobs: every scheduled job, its next run and how the last one went",
       "/secretary [route|reply <chat> on|off]: secretary mode's chats: which come to the secretary, where it may answer as you",
-      "/grants: who may use model tools (image generation) without asking you, and who is denied; revoke any of them"
+      "/grants: who may use model tools (image generation) without asking you, and who is denied; revoke any of them",
+      "/plans: the plans the runner sessions run on (custody), with their usage; log in to a new one; a plan's model tools, detach or delete it"
     );
   }
   return lines.join("\n");
@@ -52811,25 +53118,6 @@ var BUSINESS_UPDATE_TYPES = [
   "edited_business_message",
   "deleted_business_messages"
 ];
-var KINDS = [
-  "text",
-  "photo",
-  "video",
-  "voice",
-  "video_note",
-  "audio",
-  "document",
-  "animation",
-  "sticker",
-  "location",
-  "venue",
-  "contact",
-  "poll",
-  "dice",
-  "story",
-  "checklist",
-  "gift"
-];
 function isId(value) {
   return typeof value === "number" && Number.isSafeInteger(value);
 }
@@ -52896,7 +53184,7 @@ function parseBusinessMessage(raw) {
   const chatUsername = str(chat.username);
   const sender = record3(r.sender_business_bot);
   const text9 = str(r.text) ?? str(r.caption);
-  const kind = KINDS.find((key) => r[key] !== void 0) ?? "other";
+  const kind = messageKind(r);
   return {
     connectionId,
     chat: {
@@ -53199,8 +53487,8 @@ function numberValue(value) {
 __name(numberValue, "numberValue");
 
 // src/switchboard/telemetry.ts
-function classifyApiError(code4) {
-  switch (code4) {
+function classifyApiError(code5) {
+  switch (code5) {
     case 400:
       return "bad_request";
     case 401:
@@ -53213,7 +53501,7 @@ function classifyApiError(code4) {
     case 429:
       return "rate_limited";
     default:
-      return code4 !== void 0 && code4 >= 500 ? "server" : "error";
+      return code5 !== void 0 && code5 >= 500 ? "server" : "error";
   }
 }
 __name(classifyApiError, "classifyApiError");
@@ -54463,12 +54751,12 @@ var Telegram = class {
     await this.#api.setChatPhoto(chatId3, new import_grammy.InputFile(path32));
   }
   async setCommands(commands, scope2) {
-    const list2 = commands.map(({ command, description, ephemeral }) => ({
+    const list3 = commands.map(({ command, description, ephemeral }) => ({
       command,
       description,
       ...ephemeral === true && { is_ephemeral: true }
     }));
-    await this.#api.setMyCommands(list2, scope2 === void 0 ? {} : { scope: scope2 });
+    await this.#api.setMyCommands(list3, scope2 === void 0 ? {} : { scope: scope2 });
   }
   get polling() {
     return this.#bot?.isRunning() ?? false;
@@ -55894,8 +56182,8 @@ function classifySendFailure(error2) {
     return { kind: "other" };
   }
   const cause = record4.error ?? record4.cause;
-  const code4 = typeof record4.code === "string" ? record4.code : cause?.code;
-  if (record4.name === "HttpError" || typeof code4 === "string" && NETWORK_CODES.has(code4) || /fetch failed|network|socket hang up/i.test(text9)) {
+  const code5 = typeof record4.code === "string" ? record4.code : cause?.code;
+  if (record4.name === "HttpError" || typeof code5 === "string" && NETWORK_CODES.has(code5) || /fetch failed|network|socket hang up/i.test(text9)) {
     return { kind: "retry" };
   }
   return { kind: "other" };
@@ -56943,8 +57231,9 @@ var SettingsEditor = class {
     const settingsFile = botSettingsFile(entry.toJSON(), section.join("."), configFile);
     const settings = settingsFile === void 0 ? void 0 : { file: settingsFile, ...await readConfigDocument(settingsFile) };
     const files = /* @__PURE__ */ new Map();
-    const target = /* @__PURE__ */ __name((key) => {
-      const inSettings = settings !== void 0 && (0, import_yaml4.isMap)(settings.doc.contents) && settings.doc.contents.has(key);
+    const target = /* @__PURE__ */ __name((key, prefer) => {
+      const settingsMap = settings !== void 0 && (0, import_yaml4.isMap)(settings.doc.contents);
+      const inSettings = settingsMap && (settings.doc.contents.has(key) || prefer && !entry.has(key));
       const source = inSettings && settings !== void 0 ? settings : { file: configFile, ...config };
       let edit = files.get(source.file);
       if (edit === void 0) {
@@ -56958,7 +57247,7 @@ var SettingsEditor = class {
       if (top === void 0) {
         throw new ConfigEditError("an edit names no key");
       }
-      const { edit, base } = target(top);
+      const { edit, base } = target(top, change.preferSettings === true);
       apply(edit.doc, [...base, ...change.path], change);
     }
     const plan = [...files.values()];
@@ -57691,7 +57980,8 @@ var ExtensionHost = class {
       },
       history: {
         messages: /* @__PURE__ */ __name((query) => readHistory(deps, query), "messages"),
-        sessionMessages: /* @__PURE__ */ __name((query) => readSessionHistory(deps, query), "sessionMessages")
+        sessionMessages: /* @__PURE__ */ __name((query) => readSessionHistory(deps, query), "sessionMessages"),
+        secretaryMessages: /* @__PURE__ */ __name((query) => readSecretaryHistory(deps, query), "secretaryMessages")
       },
       permissions: {
         check: /* @__PURE__ */ __name(async (request) => {
@@ -58320,8 +58610,8 @@ ${loaded.skills.join("\n\n")}`);
         return [`extension ${loaded.name}: off (${loaded.error})`];
       }
       const status = this.#statusOf(loaded);
-      const head5 = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
-      return [head5, ...(status.lines ?? []).map((line) => `  ${line}`)];
+      const head6 = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
+      return [head6, ...(status.lines ?? []).map((line) => `  ${line}`)];
     });
   }
   /** Each extension's health, for doctor. */
@@ -58390,7 +58680,8 @@ function readHistory(deps, query) {
       at: row.at,
       from: own ? { id: 0, name: "the bot", bot: true } : {
         id: row.senderId,
-        ...row.senderName !== void 0 && { name: row.senderName }
+        ...row.senderName !== void 0 && { name: row.senderName },
+        ...row.senderBot === true && { bot: true }
       },
       text: row.text,
       via: own ? "own" : row.action === "tagged" ? "watch" : row.action === "forward" || row.action === "collect" || row.action === "stale" ? "addressed" : "other",
@@ -58398,7 +58689,9 @@ function readHistory(deps, query) {
         switchboard: true
       },
       ...row.forwarded === true && { forwarded: true },
-      ...own && row.session !== void 0 && { session: row.session }
+      ...own && row.session !== void 0 && { session: row.session },
+      ...row.chatUsername !== void 0 && { chatUsername: row.chatUsername },
+      ...row.kind !== void 0 && { kind: row.kind }
     });
   }
   return messages;
@@ -58426,6 +58719,33 @@ function readSessionHistory(deps, query) {
   }));
 }
 __name(readSessionHistory, "readSessionHistory");
+function readSecretaryHistory(deps, query) {
+  if (deps.secretaryHistory === void 0) {
+    return [];
+  }
+  return deps.secretaryHistory({
+    since: query.since,
+    until: query.until,
+    after: query.after,
+    limit: query.limit
+  }).map((row) => ({
+    cursor: { chatId: row.chatId, at: row.at, seq: row.seq },
+    chatId: row.chatId,
+    ...row.chatName !== void 0 && { chatName: row.chatName },
+    ...row.chatUsername !== void 0 && { chatUsername: row.chatUsername },
+    ...row.chatBot === true && { chatBot: true },
+    messageId: row.messageId,
+    at: row.at,
+    outgoing: row.outgoing,
+    from: row.from,
+    kind: row.kind,
+    // As `observe` has it: media without a caption is named by its kind.
+    text: row.text ?? `(${row.kind})`,
+    ...row.edited === true && { edited: true },
+    ...row.deleted === true && { deleted: true }
+  }));
+}
+__name(readSecretaryHistory, "readSecretaryHistory");
 function extensionKeyboard(rows) {
   return {
     inline_keyboard: rows.map(
@@ -58516,13 +58836,13 @@ function parseFanOut(text9) {
     return void 0;
   }
   const rest = text9.slice(match[0].length).replace(/^\s+/, "");
-  const list2 = match[1];
-  if (list2 === void 0) {
+  const list3 = match[1];
+  if (list3 === void 0) {
     return { target: { kind: "all" }, label: "@all", text: rest };
   }
   const roles2 = [
     ...new Set(
-      list2.split(",").map((role) => role.trim().toLowerCase()).filter((role) => role !== "")
+      list3.split(",").map((role) => role.trim().toLowerCase()).filter((role) => role !== "")
     )
   ];
   if (roles2.length === 0) {
@@ -59321,7 +59641,7 @@ Capability: ${call.capability}`,
     clearTimeout(pending3.timer);
     const { call, subject, forText } = pending3;
     let verdict;
-    let head5;
+    let head6;
     if (given === void 0) {
       verdict = {
         outcome: "timed-out",
@@ -59329,7 +59649,7 @@ Capability: ${call.capability}`,
         text: "the owner did not answer in time; it was denied this time, and asking again prompts again",
         for: forText
       };
-      head5 = "\u231B Timed out: denied this time";
+      head6 = "\u231B Timed out: denied this time";
     } else if (given === "once" || given === "no") {
       const allowed = given === "once";
       verdict = {
@@ -59338,7 +59658,7 @@ Capability: ${call.capability}`,
         text: allowed ? "the owner allowed it this once" : "the owner denied it",
         for: forText
       };
-      head5 = allowed ? "\u2705 Allowed once" : "\u274C Denied";
+      head6 = allowed ? "\u2705 Allowed once" : "\u274C Denied";
     } else {
       const allowed = given === "always";
       const stored = allowed ? "allow" : "deny";
@@ -59360,7 +59680,7 @@ Capability: ${call.capability}`,
         text: allowed ? `the owner allowed ${forText} this always` : `the owner denied ${forText} this always`,
         for: forText
       };
-      head5 = allowed ? "\u267E Allowed always" : "\u26D4 Denied always";
+      head6 = allowed ? "\u267E Allowed always" : "\u26D4 Denied always";
     }
     this.#events.info("grants.resolved", "a prompt about a model tool's call was decided", {
       request_id: id,
@@ -59371,7 +59691,7 @@ Capability: ${call.capability}`,
     });
     pending3.settle(verdict);
     const shown = compose2({
-      head: head5,
+      head: head6,
       line: `${pending3.lines.head}
 ${pending3.lines.line}`,
       preview: pending3.lines.preview
@@ -59459,11 +59779,11 @@ function grantsForm(deps) {
 <code>${escapeHtml2(capability)}</code>`, noButton: true });
       }
       const who2 = deps.subjectText(grant.subject);
-      const mark3 = grant.verdict === "allow" ? "\u267E allow" : "\u26D4 deny";
+      const mark4 = grant.verdict === "allow" ? "\u267E allow" : "\u26D4 deny";
       const where = `${grant.source.kind} ${escapeHtml2(grant.source.name)}`;
       fields2.push({
         button: `\u{1F5D1} ${buttonName(who2)}`,
-        line: `${mark3} \xB7 ${escapeHtml2(who2)} \xB7 ${day(grant.givenAt)}, from ${where}`,
+        line: `${mark4} \xB7 ${escapeHtml2(who2)} \xB7 ${day(grant.givenAt)}, from ${where}`,
         open: /* @__PURE__ */ __name((ctx) => {
           delete ctx.state.done;
           revoke3(ctx, grant);
@@ -60340,9 +60660,9 @@ var InlineService = class {
       case "stickers": {
         const stickers = await this.#stickers(handler.pack);
         const matching = stickers.map((sticker, index) => ({ sticker, index })).filter(({ sticker }) => sticker.emoji !== void 0 && argument.includes(sticker.emoji));
-        const list2 = matching.length > 0 ? matching : stickers.map((sticker, index) => ({ sticker, index }));
+        const list3 = matching.length > 0 ? matching : stickers.map((sticker, index) => ({ sticker, index }));
         const start = /^\d{1,6}$/.test(offset) ? Number(offset) : 0;
-        const page2 = list2.slice(start, start + handler.limit);
+        const page2 = list3.slice(start, start + handler.limit);
         const next = start + handler.limit;
         return {
           results: page2.map(({ sticker, index }) => ({
@@ -60351,7 +60671,7 @@ var InlineService = class {
             sticker_file_id: sticker.fileId
           })),
           cacheTime,
-          nextOffset: next < list2.length ? String(next) : ""
+          nextOffset: next < list3.length ? String(next) : ""
         };
       }
     }
@@ -61934,6 +62254,660 @@ function peerGuardNotice(verdict, chat) {
 }
 __name(peerGuardNotice, "peerGuardNotice");
 
+// src/switchboard/plans-form.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+var head3 = /* @__PURE__ */ __name((title2) => `\u{1F3AB} <b>${title2}</b>`, "head");
+var PROVIDER_NAMES = {
+  claude: "Claude",
+  codex: "Codex (ChatGPT)"
+};
+var code2 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+function shortDuration(ms) {
+  const minutes3 = Math.max(0, Math.round(ms / 6e4));
+  if (minutes3 < 60) {
+    return `${minutes3}m`;
+  }
+  const hours = Math.floor(minutes3 / 60);
+  if (hours < 24) {
+    const rest2 = minutes3 % 60;
+    return rest2 === 0 ? `${hours}h` : `${hours}h ${rest2}m`;
+  }
+  const days = Math.floor(hours / 24);
+  const rest = hours % 24;
+  return rest === 0 ? `${days}d` : `${days}d ${rest}h`;
+}
+__name(shortDuration, "shortDuration");
+function windowName2(kind) {
+  switch (kind) {
+    case "five_hour":
+      return "5h";
+    case "seven_day":
+      return "week";
+    case "seven_day_opus":
+      return "week (Opus)";
+    case "seven_day_sonnet":
+      return "week (Sonnet)";
+    default:
+      return kind;
+  }
+}
+__name(windowName2, "windowName");
+function windowText(window2, now) {
+  const name = windowName2(window2.kind);
+  if (window2.resetsAt !== void 0 && window2.resetsAt <= now) {
+    return `${name} reset since`;
+  }
+  const used = `${Math.round(window2.percentUsed)}%`;
+  return window2.resetsAt === void 0 ? `${name} ${used}` : `${name} ${used} (resets in ${shortDuration(window2.resetsAt - now)})`;
+}
+__name(windowText, "windowText");
+function usageText(fact, now, all = false) {
+  if (fact === void 0) {
+    return "<i>no reading yet</i>";
+  }
+  const shown = all ? fact.windows : fact.windows.filter((window2) => window2.kind === "five_hour" || window2.kind === "seven_day");
+  const parts = shown.map((window2) => escapeHtml2(windowText(window2, now)));
+  if (fact.limited) {
+    parts.unshift(
+      fact.resetsAt !== void 0 && fact.resetsAt > now ? `\u26D4 out of usage for ${shortDuration(fact.resetsAt - now)}` : "\u26D4 out of usage at the reading"
+    );
+  }
+  if (parts.length === 0) {
+    parts.push("no windows in the reading");
+  }
+  return `${parts.join(" \xB7 ")} \xB7 <i>read ${shortDuration(now - fact.readAt)} ago</i>`;
+}
+__name(usageText, "usageText");
+function mark2(info2, fact, now) {
+  if (info2 === void 0) {
+    return "\u2754";
+  }
+  if (info2.problem !== void 0) {
+    return "\u26A0\uFE0F";
+  }
+  if (fact?.limited === true && (fact.resetsAt === void 0 || fact.resetsAt > now)) {
+    return "\u26D4";
+  }
+  return "\u{1F7E2}";
+}
+__name(mark2, "mark");
+function kindText(info2) {
+  return `${escapeHtml2(info2.provider)} ${escapeHtml2(info2.kind)}`;
+}
+__name(kindText, "kindText");
+function toolsText(info2) {
+  return info2.allow === void 0 || info2.allow.length === 0 ? "" : ` \xB7 \u{1F9F0} ${info2.allow.map(escapeHtml2).join(", ")}`;
+}
+__name(toolsText, "toolsText");
+function plansForm(deps) {
+  const custodianLinks = /* @__PURE__ */ __name(() => {
+    const old = /* @__PURE__ */ __name((link) => (link.spawnProtocol ?? 1) < SPAWN_CUSTODY_PROTOCOL, "old");
+    const seen = /* @__PURE__ */ new Map();
+    for (const link of deps.runners()) {
+      if (!link.owner) {
+        continue;
+      }
+      const key = `${link.user}@${link.host}`;
+      const known2 = seen.get(key);
+      if (known2 === void 0 || old(known2) && !old(link)) {
+        seen.set(key, link);
+      }
+    }
+    return [...seen].map(([key, link]) => ({ key, link }));
+  }, "custodianLinks");
+  const loadOne = /* @__PURE__ */ __name(async (key, link) => {
+    const base = { key, runner: linkKey(link) };
+    try {
+      const answer2 = await deps.queries.custodyPlans(link);
+      return { ...base, plans: answer2.plans, warnings: answer2.warnings };
+    } catch (error2) {
+      return { ...base, plans: [], warnings: [], error: error2.message };
+    }
+  }, "loadOne");
+  const load = /* @__PURE__ */ __name(async () => {
+    const [custodians, list3] = await Promise.all([
+      Promise.all(custodianLinks().map(({ key, link }) => loadOne(key, link))),
+      deps.botPlans()
+    ]);
+    return { custodians, list: list3 };
+  }, "load");
+  const reload = /* @__PURE__ */ __name(async (state) => {
+    const fresh = await load();
+    state.custodians = fresh.custodians;
+    state.list = fresh.list;
+  }, "reload");
+  const linkOf = /* @__PURE__ */ __name((custodian) => custodianLinks().find((entry) => entry.key === custodian)?.link, "linkOf");
+  const loginCustodians = /* @__PURE__ */ __name(() => custodianLinks().filter(({ link }) => (link.spawnProtocol ?? 1) >= SPAWN_LOGIN_PROTOCOL).map(({ key }) => key), "loginCustodians");
+  let active;
+  const cancelActive = /* @__PURE__ */ __name(async () => {
+    const left = active;
+    active = void 0;
+    if (left !== void 0) {
+      await deps.queries.custodyLoginCancel(left.link, left.id).catch(() => {
+      });
+    }
+  }, "cancelActive");
+  const attach = /* @__PURE__ */ __name(async (plan) => {
+    try {
+      const list3 = await deps.botPlans() ?? [];
+      if (!list3.includes(plan)) {
+        await deps.setBotPlans([...list3, plan]);
+      }
+      return ` It is on this bot's list now.`;
+    } catch (error2) {
+      return ` It couldn't be put on this bot's list: ${escapeHtml2(error2.message)}.`;
+    }
+  }, "attach");
+  const runLogin = /* @__PURE__ */ __name((ctx, login, link) => {
+    const current = /* @__PURE__ */ __name((c) => c.state.login?.id === login.id ? c.state.login : void 0, "current");
+    const failed2 = /* @__PURE__ */ __name((why) => (c) => {
+      const now = current(c);
+      if (now !== void 0) {
+        now.phase = "failed";
+        now.error = why;
+      }
+    }, "failed");
+    void (async () => {
+      try {
+        const prompt = await deps.queries.custodyLoginStart(link, {
+          login: login.id,
+          provider: login.provider,
+          plan: login.plan
+        });
+        ctx.later((c) => {
+          const now = current(c);
+          if (now !== void 0 && now.phase === "starting") {
+            now.phase = "signing-in";
+            now.url = prompt.url;
+            if (prompt.code !== void 0) {
+              now.code = prompt.code;
+            }
+          }
+        });
+      } catch (error2) {
+        if (active?.id === login.id) {
+          active = void 0;
+        }
+        ctx.later(failed2(error2.message));
+        return;
+      }
+      let made;
+      try {
+        made = await deps.queries.custodyLoginWait(link, login.id);
+      } catch (error2) {
+        if (active?.id === login.id) {
+          active = void 0;
+        }
+        ctx.later(failed2(error2.message));
+        return;
+      }
+      if (active?.id === login.id) {
+        active = void 0;
+      }
+      const attached = await attach(made.plan);
+      ctx.later(async (c) => {
+        if (current(c) === void 0) {
+          return;
+        }
+        delete c.state.login;
+        await reload(c.state);
+        c.state.done = `\u2705 ${code2(made.plan)} is made in ${escapeHtml2(login.custodian)}.${attached}`;
+        c.home();
+      });
+    })();
+  }, "runLogin");
+  const nameField = /* @__PURE__ */ __name((custodian, provider) => ({
+    ask: `The new ${PROVIDER_NAMES[provider]} plan's name in ${custodian}: letters, digits, _ and -.`,
+    placeholder: "work",
+    take: /* @__PURE__ */ __name((text9, ctx) => {
+      if (!PLAN_NAME.test(text9)) {
+        return "A plan's name is letters, digits, _ and - (up to 64), starting with a letter or digit.";
+      }
+      const there = ctx.state.custodians.find((entry) => entry.key === custodian);
+      if (there?.plans.some((plan) => plan.name === text9) === true) {
+        return `${custodian} has a plan ${text9} already: choose another name.`;
+      }
+      const link = linkOf(custodian);
+      if (link === void 0) {
+        return `${custodian} isn't reached now: no runner of its user is attached.`;
+      }
+      const login = {
+        id: (deps.loginId ?? (() => randomUUID2().replaceAll("-", "")))(),
+        custodian,
+        provider,
+        plan: text9,
+        phase: "starting"
+      };
+      ctx.state.login = login;
+      active = { id: login.id, link };
+      ctx.later((c) => c.open({ id: "login" }));
+      runLogin(ctx, login, link);
+      return void 0;
+    }, "take")
+  }), "nameField");
+  const codeField = /* @__PURE__ */ __name((login) => ({
+    ask: "The code Anthropic's page shows after you sign in. Your message is deleted from the chat at once and goes only to the custodian.",
+    placeholder: "code",
+    secret: true,
+    take: /* @__PURE__ */ __name(async (text9, ctx) => {
+      if (!LOGIN_CODE.test(text9)) {
+        return "The code is one word, without spaces: paste it as the page shows it.";
+      }
+      const link = linkOf(login.custodian);
+      if (link === void 0) {
+        return `${login.custodian} isn't reached now: no runner of its user is attached.`;
+      }
+      try {
+        await deps.queries.custodyLoginCode(link, login.id, text9);
+      } catch (error2) {
+        return `Not passed on: ${error2.message}`;
+      }
+      const now = ctx.state.login;
+      if (now?.id === login.id) {
+        now.coded = true;
+      }
+      ctx.later((c) => c.open({ id: "login" }));
+      return void 0;
+    }, "take")
+  }), "codeField");
+  const cancelLogin = /* @__PURE__ */ __name(async (ctx) => {
+    const login = ctx.state.login;
+    delete ctx.state.login;
+    if (login === void 0 || login.phase === "failed") {
+      ctx.home();
+      return;
+    }
+    if (active?.id === login.id) {
+      active = void 0;
+    }
+    const link = linkOf(login.custodian);
+    try {
+      if (link === void 0) {
+        throw new Error(`${login.custodian} isn't reached now`);
+      }
+      await deps.queries.custodyLoginCancel(link, login.id);
+      ctx.state.done = `\u2716 The login to ${code2(login.plan)} is cancelled: nothing was made.`;
+    } catch (error2) {
+      ctx.note(`The login couldn't be cancelled: ${escapeHtml2(error2.message)}`);
+    }
+    ctx.home();
+  }, "cancelLogin");
+  const loginButton = /* @__PURE__ */ __name(() => ({
+    text: "\u2795 Log in to a new plan",
+    run: pressed((c) => {
+      const custodians = loginCustodians();
+      if (custodians.length === 0) {
+        c.note(
+          custodianLinks().length === 0 ? "No runner is attached, so no custodian is reached to log in." : "The runners attached are too old to log in to plans: update them."
+        );
+        return;
+      }
+      const only = custodians[0];
+      if (custodians.length === 1 && only !== void 0) {
+        c.open({ id: "login-provider", data: only });
+      } else {
+        c.open({ id: "login-where" });
+      }
+    })
+  }), "loginButton");
+  const infoOf = /* @__PURE__ */ __name((state, ref) => ref.custodian === void 0 ? void 0 : state.custodians.find((entry) => entry.key === ref.custodian)?.plans.find((plan) => plan.name === ref.name), "infoOf");
+  const rows = /* @__PURE__ */ __name((state) => {
+    const out = [];
+    for (const name of state.list ?? []) {
+      const holders = state.custodians.filter(
+        (entry) => entry.plans.some((plan) => plan.name === name)
+      );
+      if (holders.length === 0) {
+        out.push({ name });
+      }
+      for (const holder of holders) {
+        out.push({ name, custodian: holder.key });
+      }
+    }
+    return out;
+  }, "rows");
+  const several = /* @__PURE__ */ __name((state) => state.custodians.length > 1, "several");
+  const pressed = /* @__PURE__ */ __name((run4) => (ctx) => {
+    delete ctx.state.done;
+    return run4(ctx);
+  }, "pressed");
+  const doneLine = /* @__PURE__ */ __name((state) => state.done === void 0 ? "" : `
+
+${state.done}`, "doneLine");
+  const toggle = /* @__PURE__ */ __name(async (ctx, ref, capability, on) => {
+    const link = ref.custodian === void 0 ? void 0 : linkOf(ref.custodian);
+    if (link === void 0 || ref.custodian === void 0) {
+      ctx.note("Its custodian isn't reached now: no runner of its user is attached.");
+      return;
+    }
+    try {
+      await deps.queries.custodyAllow(link, ref.name, capability, on);
+      ctx.state.done = on ? `\u{1F9F0} ${code2(ref.name)} may be spent on ${code2(capability)} now. Runners take it when they check again (at their start and each spawn; the one that carried it, now).` : `\u{1F9F0} ${code2(ref.name)} isn't spent on ${code2(capability)} any more. Runners take it when they check again (at their start and each spawn; the one that carried it, now).`;
+    } catch (error2) {
+      ctx.note(`Not done: ${escapeHtml2(error2.message)}`);
+    }
+    await reload(ctx.state);
+  }, "toggle");
+  const views = {
+    "login-where": /* @__PURE__ */ __name(() => ({
+      html: `${head3("Log in to a new plan")}
+
+Whose custodian keeps it? (a user and host with a runner attached)`,
+      rows: loginCustodians().map((custodian) => [
+        {
+          text: custodian,
+          run: /* @__PURE__ */ __name((c) => c.open({ id: "login-provider", data: custodian }), "run")
+        }
+      ])
+    }), "login-where"),
+    "login-provider": /* @__PURE__ */ __name((ctx) => {
+      const custodian = ctx.view.data;
+      const noList = ctx.state.list === void 0 ? "\n\nThis bot has no plan list yet: the new plan starts one, and the bot's runners then use it instead of their runner config's <code>custody.plans</code>." : "";
+      return {
+        html: `${head3("Log in to a new plan")} \xB7 ${escapeHtml2(custodian)}
+
+<b>Claude</b>: a <code>setup-token</code> (a year), for sessions. You sign in on Anthropic's page and send me the code it shows.
+<b>Codex (ChatGPT)</b>: a sign-in of its own, for model tools. You sign in and enter the code I show.
+
+The custodian runs the provider's own login; the credentials stay with it.${noList}`,
+        rows: [
+          ["claude", "codex"].map((provider) => ({
+            text: PROVIDER_NAMES[provider],
+            run: /* @__PURE__ */ __name((c) => c.ask(nameField(custodian, provider)), "run")
+          }))
+        ]
+      };
+    }, "login-provider"),
+    login: /* @__PURE__ */ __name((ctx) => {
+      const login = ctx.state.login;
+      if (login === void 0) {
+        return {
+          html: `${head3("Log in")}
+
+<i>No login under way.</i>`,
+          rows: [],
+          back: "\u2B05\uFE0F Plans"
+        };
+      }
+      const title2 = `${head3(`Log in: ${escapeHtml2(login.plan)}`)} \xB7 ${escapeHtml2(PROVIDER_NAMES[login.provider])} \xB7 ${escapeHtml2(login.custodian)}`;
+      const cancel = { text: "\u2716 Cancel", run: cancelLogin };
+      if (login.phase === "failed") {
+        return {
+          html: `${title2}
+
+\u274C The login ended without a plan: ${escapeHtml2(login.error ?? "no reason given")}`,
+          rows: [[{ text: "\u2B05\uFE0F Plans", run: cancelLogin }]],
+          back: false
+        };
+      }
+      if (login.phase === "starting" || login.url === void 0) {
+        return {
+          html: `${title2}
+
+<i>Starting the provider's login\u2026</i>`,
+          rows: [[cancel]],
+          back: false
+        };
+      }
+      const open10 = { text: "\u{1F310} Open the sign-in page", url: login.url };
+      if (login.provider === "codex") {
+        return {
+          html: `${title2}
+
+1. Open ${escapeHtml2(login.url)} and sign in.
+2. Enter this code there: <code>${escapeHtml2(login.code ?? "")}</code>
+
+The custodian waits for the sign-in (the code's expiry is the provider's).`,
+          rows: [
+            [open10],
+            ...login.code === void 0 ? [] : [[{ text: "\u{1F4CB} Copy the code", copy: login.code }]],
+            [cancel]
+          ],
+          back: false
+        };
+      }
+      if (login.coded === true) {
+        return {
+          html: `${title2}
+
+<i>Code passed on: the custodian is making the token\u2026</i>`,
+          rows: [[cancel]],
+          back: false
+        };
+      }
+      return {
+        html: `${title2}
+
+1. Open the sign-in page and sign in.
+2. Send me the code the page shows (\u270D\uFE0F below): your message is deleted at once.`,
+        rows: [
+          [open10],
+          [{ text: "\u270D\uFE0F Send the code", run: /* @__PURE__ */ __name((c) => c.ask(codeField(login)), "run") }],
+          [cancel]
+        ],
+        back: false
+      };
+    }, "login"),
+    plan: /* @__PURE__ */ __name((ctx) => {
+      const ref = ctx.view.data;
+      const info2 = infoOf(ctx.state, ref);
+      const fact = ref.custodian === void 0 ? void 0 : deps.facts(ref.custodian, ref.name);
+      const now = deps.now();
+      const where = ref.custodian === void 0 ? "" : ` \xB7 ${escapeHtml2(ref.custodian)}`;
+      const lines = [`${head3(escapeHtml2(ref.name))}${where}`, ""];
+      if (info2 === void 0) {
+        lines.push(
+          ref.custodian === void 0 ? "\u2754 No custodian reached has this plan: it may be on a user or host with no runner attached now, or gone." : "\u2754 Its custodian doesn't list it any more."
+        );
+      } else {
+        lines.push(
+          `${mark2(info2, fact, now)} <b>Plan</b>: ${kindText(info2)}${info2.created === void 0 ? "" : `, made ${escapeHtml2(info2.created)}`}`,
+          `<b>State</b>: ${info2.problem === void 0 ? "ready" : escapeHtml2(info2.problem)}`,
+          `<b>Usage</b>: ${usageText(fact, now, true)}`,
+          "",
+          "<b>Model tools</b> its account may be spent on (its <code>allow:</code>):"
+        );
+      }
+      const rows2 = [];
+      if (info2 !== void 0) {
+        for (const capability of CAPABILITIES) {
+          const on = info2.allow?.includes(capability) === true;
+          rows2.push([
+            {
+              text: `${on ? "\u2705" : "\u2B1C"} ${capability}`,
+              run: pressed((c) => toggle(c, ref, capability, !on))
+            }
+          ]);
+        }
+      }
+      const actions = [];
+      if (ctx.state.list?.includes(ref.name) === true) {
+        actions.push({
+          text: "\u{1F50C} Detach",
+          run: pressed((c) => c.open({ id: "detach", data: ref }))
+        });
+      }
+      if (info2 !== void 0) {
+        actions.push({
+          text: "\u{1F5D1} Delete",
+          run: pressed(async (c) => {
+            const bots = await deps.botsListing(ref.name);
+            c.open({ id: "delete", data: { ...ref, bots } });
+          })
+        });
+      }
+      if (actions.length > 0) {
+        rows2.push(actions);
+      }
+      return { html: `${lines.join("\n")}${doneLine(ctx.state)}`, rows: rows2, back: "\u2B05\uFE0F Plans" };
+    }, "plan"),
+    detach: /* @__PURE__ */ __name((ctx) => {
+      const ref = ctx.view.data;
+      return {
+        html: `${head3(`Detach ${escapeHtml2(ref.name)}?`)}
+
+It leaves this bot's list: the bot's runners don't start sessions on it any more (a session running on it now keeps it until its runner restarts). The plan stays in its custodian, and in other bots' lists.`,
+        rows: [
+          [
+            {
+              text: "\u{1F50C} Yes, detach it",
+              run: pressed(async (c) => {
+                const list3 = await deps.botPlans() ?? [];
+                try {
+                  await deps.setBotPlans(list3.filter((name) => name !== ref.name));
+                  c.state.done = `\u{1F50C} ${code2(ref.name)} is detached from this bot.`;
+                } catch (error2) {
+                  c.note(`Not done: ${escapeHtml2(error2.message)}`);
+                }
+                await reload(c.state);
+                c.home();
+              })
+            }
+          ]
+        ],
+        back: "\u2B05\uFE0F Back"
+      };
+    }, "detach"),
+    delete: /* @__PURE__ */ __name((ctx) => {
+      const ref = ctx.view.data;
+      const bots = ref.bots.length === 0 ? "No bot's config lists it." : `Bots whose config lists it, and that lose it: ${ref.bots.map(code2).join(", ")}.`;
+      return {
+        html: `${head3(`Delete ${escapeHtml2(ref.name)}?`)}${ref.custodian === void 0 ? "" : ` \xB7 ${escapeHtml2(ref.custodian)}`}
+
+Its custodian removes it from <code>custody.yaml</code> and deletes its folder, with its credentials: sessions anywhere that run on it can't start on it again. Revoking the token itself is yours, in the provider's settings.
+
+${bots}`,
+        rows: [
+          [
+            {
+              text: "\u{1F5D1} Yes, delete it",
+              run: pressed(async (c) => {
+                const link = ref.custodian === void 0 ? void 0 : linkOf(ref.custodian);
+                if (link === void 0 || ref.custodian === void 0) {
+                  c.note("Its custodian isn't reached now: no runner of its user is attached.");
+                  c.back();
+                  return;
+                }
+                try {
+                  await deps.queries.custodyDelete(link, ref.name);
+                } catch (error2) {
+                  c.note(`Not done: ${escapeHtml2(error2.message)}`);
+                  await reload(c.state);
+                  c.back();
+                  return;
+                }
+                deps.forgetFacts(ref.custodian, ref.name);
+                await reload(c.state);
+                const elsewhere = c.state.custodians.some(
+                  (entry) => entry.plans.some((plan) => plan.name === ref.name)
+                );
+                let detached = "";
+                if (!elsewhere) {
+                  const out = await deps.detachEverywhere(ref.name);
+                  detached = (out.detached.length === 0 ? "" : ` Detached from ${out.detached.map(code2).join(", ")}.`) + (out.failed.length === 0 ? "" : ` Not detached: ${out.failed.map(escapeHtml2).join("; ")}.`);
+                  await reload(c.state);
+                } else {
+                  detached = " Another custodian has a plan by that name: the bots' lists keep it.";
+                }
+                c.state.done = `\u{1F5D1} ${code2(ref.name)} is deleted from ${escapeHtml2(ref.custodian)}.${detached}`;
+                c.home();
+              })
+            }
+          ]
+        ],
+        back: "\u2B05\uFE0F Back"
+      };
+    }, "delete")
+  };
+  const fields = /* @__PURE__ */ __name((state) => {
+    const fields2 = [];
+    const now = deps.now();
+    if (state.list === void 0) {
+      fields2.push({
+        button: "",
+        line: "<i>This bot has no plan list (</i><code>custody.plans</code><i> in its config): its runners use their own runner config's </i><code>custody.plans</code><i>.</i>",
+        noButton: true
+      });
+    } else if (state.list.length === 0) {
+      fields2.push({
+        button: "",
+        line: "<i>No plans: the bot's runners start their sessions on their own login.</i>",
+        noButton: true
+      });
+    }
+    for (const ref of rows(state)) {
+      const info2 = infoOf(state, ref);
+      const fact = ref.custodian === void 0 ? void 0 : deps.facts(ref.custodian, ref.name);
+      const where = several(state) && ref.custodian !== void 0 ? ` \xB7 ${escapeHtml2(ref.custodian)}` : "";
+      const about = info2 === void 0 ? "<i>no custodian reached has it</i>" : `${kindText(info2)}${toolsText(info2)}`;
+      const usage = info2 === void 0 ? "" : info2.problem !== void 0 ? `
+      \u26A0\uFE0F ${escapeHtml2(info2.problem)}` : info2.provider === "claude" ? `
+      ${usageText(fact, now)}` : "";
+      fields2.push({
+        button: `${mark2(info2, fact, now)} ${ref.name}${several(state) && ref.custodian !== void 0 ? ` \xB7 ${ref.custodian}` : ""}`,
+        line: `${mark2(info2, fact, now)} <b>${escapeHtml2(ref.name)}</b>${where} \xB7 ${about}${usage}`,
+        open: /* @__PURE__ */ __name((ctx) => {
+          delete ctx.state.done;
+          ctx.open({ id: "plan", data: ref });
+        }, "open")
+      });
+    }
+    for (const custodian of state.custodians) {
+      if (custodian.error !== void 0) {
+        fields2.push({
+          button: "",
+          line: `
+<i>\u26A0\uFE0F ${escapeHtml2(custodian.key)}: ${escapeHtml2(custodian.error)}</i>`,
+          noButton: true
+        });
+      }
+      for (const warning of custodian.warnings) {
+        fields2.push({
+          button: "",
+          line: `<i>\u26A0\uFE0F ${escapeHtml2(custodian.key)}: ${escapeHtml2(warning)}</i>`,
+          noButton: true
+        });
+      }
+    }
+    if (state.custodians.length === 0) {
+      fields2.push({
+        button: "",
+        line: "\n<i>No runner is attached, so no custodian is reached: plans show as the bot's list names them.</i>",
+        noButton: true
+      });
+    }
+    return fields2;
+  }, "fields");
+  return {
+    name: "plans",
+    loading: `${head3("Plans")}
+
+<i>Asking the custodians\u2026</i>`,
+    cancelled: "\u{1F3AB} Plans closed: they stay as they are.",
+    title: /* @__PURE__ */ __name((state) => `${head3("Plans")}
+The plans this bot's runner sessions run on, with their usage.${doneLine(state)}`, "title"),
+    fields,
+    extraRows: /* @__PURE__ */ __name(() => [[loginButton()]], "extraRows"),
+    view: /* @__PURE__ */ __name((ref, ctx) => {
+      const draw = views[ref.id];
+      return draw === void 0 ? { html: "?", rows: [] } : draw(ctx);
+    }, "view"),
+    action: {
+      button: "\u21BB Refresh",
+      run: /* @__PURE__ */ __name(async (state) => {
+        delete state.done;
+        await reload(state);
+        return { view: { id: "form" } };
+      }, "run")
+    },
+    init: /* @__PURE__ */ __name(async () => {
+      await cancelActive();
+      return { state: await load() };
+    }, "init")
+  };
+}
+__name(plansForm, "plansForm");
+
 // src/switchboard/polls.ts
 var UNREACHABLE = /bot was kicked|bot is not a member|chat not found|upgraded to a supergroup|migrate_to_chat_id|bot was blocked by the user|user is deactivated|message to stop not found|poll can't be stopped/i;
 function isUnreachablePollError(error2) {
@@ -62346,9 +63320,9 @@ var QueueMarks = class {
     this.#done.delete(key);
     const entry = { ref, holder };
     this.#entries.set(key, entry);
-    const mark3 = await this.#markFor(ref.chatId);
-    if (mark3 !== void 0 && this.#entries.get(key) === entry) {
-      entry.mark = await this.#setMark(ref, mark3);
+    const mark4 = await this.#markFor(ref.chatId);
+    if (mark4 !== void 0 && this.#entries.get(key) === entry) {
+      entry.mark = await this.#setMark(ref, mark4);
     }
     if (this.#entries.get(key) !== entry) {
       return;
@@ -62513,26 +63487,26 @@ var QueueMarks = class {
     if (known2 !== void 0 && this.#deps.now() - known2.at < CHAT_LIMITS_TTL_MS) {
       return known2.mark;
     }
-    let mark3;
+    let mark4;
     try {
-      mark3 = await chooseMark(
+      mark4 = await chooseMark(
         await this.#deps.chatReactions(chatId3),
         (ids) => this.#deps.describeCustomEmoji(ids)
       );
     } catch (error2) {
       this.#deps.log(`reading chat ${chatId3}'s reactions failed: ${error2.message}`);
-      mark3 = FALLBACK_MARK;
+      mark4 = FALLBACK_MARK;
     }
-    this.#limits.set(chatId3, { mark: mark3, at: this.#deps.now() });
-    return mark3;
+    this.#limits.set(chatId3, { mark: mark4, at: this.#deps.now() });
+    return mark4;
   }
   /**
    * Sets the mark; when Telegram refuses it, the next one down (custom ⏳,
    * then ✍, then none), remembered for the chat so the refusal is not met on
    * every message. Returns the mark set.
    */
-  async #setMark(ref, mark3) {
-    let tried = mark3;
+  async #setMark(ref, mark4) {
+    let tried = mark4;
     while (tried !== void 0) {
       try {
         await this.#deps.react(ref.chatId, ref.messageId, tried);
@@ -62738,7 +63712,7 @@ var import_yaml6 = __toESM(require_dist(), 1);
 import { createHash as createHash8 } from "node:crypto";
 import { readFileSync as readFileSync6 } from "node:fs";
 import { readFile as readFile9 } from "node:fs/promises";
-var KEYS3 = {
+var KEYS4 = {
   "all-watch": "watch",
   "budget-alert": "budget-alert",
   "secretary-chat": "secretary"
@@ -62962,7 +63936,7 @@ var RuntimeSettings = class {
       return { edit, base: inSettings ? [] : [...section] };
     }, "target");
     for (const override of overrides) {
-      const { edit, base } = target(KEYS3[override.kind]);
+      const { edit, base } = target(KEYS4[override.kind]);
       if (override.kind === "budget-alert") {
         setScalar(edit.doc, [...base, "budget-alert"], override.on);
       } else if (override.kind === "secretary-chat") {
@@ -63052,12 +64026,12 @@ function setSecretaryChat(doc, keys, setting) {
     throw new ConfigEditError(`secretary.chats: ${setting.key} isn't a user id or an @username`);
   }
   ensureParents2(doc, keys);
-  let list2 = doc.getIn(keys, true);
-  if (list2 === void 0 || (0, import_yaml6.isScalar)(list2) && list2.value === null) {
-    list2 = new import_yaml6.YAMLSeq();
-    doc.setIn(keys, list2);
+  let list3 = doc.getIn(keys, true);
+  if (list3 === void 0 || (0, import_yaml6.isScalar)(list3) && list3.value === null) {
+    list3 = new import_yaml6.YAMLSeq();
+    doc.setIn(keys, list3);
   }
-  if (!(0, import_yaml6.isSeq)(list2)) {
+  if (!(0, import_yaml6.isSeq)(list3)) {
     throw new ConfigEditError(`${keys.join(".")} isn't a list; fix it first`);
   }
   const matches3 = /* @__PURE__ */ __name((value) => {
@@ -63066,7 +64040,7 @@ function setSecretaryChat(doc, keys, setting) {
     }
     return typeof value === "string" && value.toLowerCase() === `@${chat.username}`;
   }, "matches");
-  const index = list2.items.findIndex((item) => {
+  const index = list3.items.findIndex((item) => {
     if ((0, import_yaml6.isScalar)(item)) {
       return matches3(item.value);
     }
@@ -63079,16 +64053,16 @@ function setSecretaryChat(doc, keys, setting) {
   const named3 = "id" in chat ? chat.id : `@${chat.username}`;
   if (!setting.route && !setting.reply) {
     if (index >= 0) {
-      list2.items.splice(index, 1);
+      list3.items.splice(index, 1);
     }
     return;
   }
   const node = doc.createNode({ chat: named3, route: setting.route, reply: setting.reply });
   node.flow = true;
   if (index >= 0) {
-    list2.items[index] = node;
+    list3.items[index] = node;
   } else {
-    list2.items.push(node);
+    list3.items.push(node);
   }
 }
 __name(setSecretaryChat, "setSecretaryChat");
@@ -63412,6 +64386,15 @@ var Secretary = class {
     if (typeof messageId !== "number") {
       throw new SecretaryError("Telegram returned no message id");
     }
+    const excluded = excludedBy(config.exclude, {
+      chatId: chatId3,
+      // The chat as the record knows it, else as Telegram's answer names it.
+      chatUsername: chat?.username ?? (typeof sent?.chat?.username === "string" ? sent.chat.username : void 0),
+      kind: "text"
+    }) !== void 0;
+    if (excluded) {
+      return messageId;
+    }
     this.#deps.store.record(
       {
         connectionId: connection.id,
@@ -63623,6 +64606,19 @@ var Secretary = class {
     const outgoing = message.from?.id === connection.userId || message.senderBusinessBot !== void 0;
     const sentByThisBot = message.senderBusinessBot === this.#deps.botId;
     const fromBot = !outgoing && message.from?.bot === true;
+    const excluded = excludedBy(config.exclude, {
+      chatId: message.chat.id,
+      chatUsername: message.chat.username,
+      fromBot: message.from?.bot === true,
+      kind: message.kind
+    });
+    if (excluded !== void 0) {
+      this.#deps.log("secretary.excluded", "a business message excluded; not recorded", {
+        ...ids,
+        by: excluded
+      });
+      return;
+    }
     const before = this.#deps.store.record(
       {
         connectionId: connection.id,
@@ -63646,7 +64642,9 @@ var Secretary = class {
         type: "business-message",
         chatId: message.chat.id,
         ...message.chat.name !== void 0 && { chatName: message.chat.name },
+        ...message.chat.username !== void 0 && { chatUsername: message.chat.username },
         ...chatBot && { chatBot: true },
+        kind: message.kind,
         messageId: message.messageId,
         at: edited ? message.editDate ?? message.date : message.date,
         outgoing,
@@ -63812,7 +64810,7 @@ __name(secretaryCommand, "secretaryCommand");
 
 // src/switchboard/server.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 import { constants as fsConstants, readFileSync as readFileSync7 } from "node:fs";
 import {
   chmod as chmod6,
@@ -64051,7 +65049,7 @@ var Attachments = class {
     const entry = { connection, at: options.at ?? Date.now(), seq: this.#nextSeq++ };
     const replaced = options.replacing === void 0 ? void 0 : this.#bySession.get(options.replacing);
     const replacedIndex = replaced === void 0 ? -1 : this.#index(replaced);
-    const head5 = this.#attached[0]?.connection;
+    const head6 = this.#attached[0]?.connection;
     const front = this.#frontConnection();
     const eligible = this.#eligible(connection);
     let standIn;
@@ -64068,10 +65066,10 @@ var Attachments = class {
       }
     } else if (options.front === true && eligible) {
       this.#attached.unshift(entry);
-      if (head5 !== void 0) {
+      if (head6 !== void 0) {
         took = "taken over";
       }
-    } else if (head5 !== void 0 && front === void 0 && eligible && (this.#capable.has(connection) || this.#standIn.allowed())) {
+    } else if (head6 !== void 0 && front === void 0 && eligible && (this.#capable.has(connection) || this.#standIn.allowed())) {
       took = this.#attached.every((other) => this.#foreign.has(other.connection)) ? "only other OS users' sessions were attached" : "no session holding the front desk was available";
       this.#attached.unshift(entry);
     } else if (front !== void 0 && eligible && !this.#holdsRole(front) && this.#capable.has(connection)) {
@@ -64526,8 +65524,8 @@ var Attachments = class {
    * not allowed (the role had holders: its messages are kept instead).
    */
   #frontConnection() {
-    const head5 = this.#attached[0]?.connection;
-    return head5 !== void 0 && this.#eligible(head5) && (this.#holdsRole(head5) || this.#standIn.allowed()) ? head5 : void 0;
+    const head6 = this.#attached[0]?.connection;
+    return head6 !== void 0 && this.#eligible(head6) && (this.#holdsRole(head6) || this.#standIn.allowed()) ? head6 : void 0;
   }
   /** Whether a connection may hold the role: the owner's own, or another user's the owner chose. */
   #eligible(connection) {
@@ -65200,8 +66198,8 @@ function insideEntity(entities, at) {
 }
 __name(insideEntity, "insideEntity");
 function insidePair(text9, at) {
-  const code4 = text9.charCodeAt(at - 1);
-  return code4 >= 55296 && code4 <= 56319;
+  const code5 = text9.charCodeAt(at - 1);
+  return code5 >= 55296 && code5 <= 56319;
 }
 __name(insidePair, "insidePair");
 function splitKeepingEntities(formatted, max) {
@@ -66104,7 +67102,7 @@ function dispatchRole(dispatch, holders, state, lead, chosen) {
 __name(dispatchRole, "dispatchRole");
 
 // src/switchboard/runner-channel.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 function peerLinks(links) {
   const chosen = /* @__PURE__ */ new Map();
   for (const link of links) {
@@ -66159,8 +67157,8 @@ var RunnerChannel = class {
         code: "no-part"
       };
     }
-    const head5 = this.#deps.head();
-    if (head5 === void 0 || !head5.has(call.extension)) {
+    const head6 = this.#deps.head();
+    if (head6 === void 0 || !head6.has(call.extension)) {
       return { error: `the ${call.extension} extension is off on this bot`, code: "no-head" };
     }
     const key = `${connection}\0${call.extension}`;
@@ -66173,7 +67171,7 @@ var RunnerChannel = class {
     let timer;
     try {
       const result = await Promise.race([
-        head5.call(call.extension, call.method, call.input, peerOf(found.link, found.version)),
+        head6.call(call.extension, call.method, call.input, peerOf(found.link, found.version)),
         new Promise((_resolve, reject) => {
           timer = setTimeout(
             () => reject(new ChannelError("timeout", `no answer within ${timeoutMs} ms`)),
@@ -66201,12 +67199,12 @@ var RunnerChannel = class {
   /** A runner part's event for its switchboard part; dropped when there is none. */
   eventFromRunner(connection, hosted, event) {
     const found = this.#part(connection, hosted, event.extension);
-    const head5 = this.#deps.head();
-    if (found === void 0 || head5 === void 0 || !head5.has(event.extension)) {
+    const head6 = this.#deps.head();
+    if (found === void 0 || head6 === void 0 || !head6.has(event.extension)) {
       return;
     }
     try {
-      head5.event(event.extension, event.event, event.data, peerOf(found.link, found.version));
+      head6.event(event.extension, event.event, event.data, peerOf(found.link, found.version));
     } catch (error2) {
       this.#deps.log(
         `${event.extension}: its ${event.event} handler failed: ${error2.message}`
@@ -66252,7 +67250,7 @@ var RunnerChannel = class {
     }
     this.#out.set(key, busy + 1);
     const timeoutMs = channelTimeout(options.timeoutMs);
-    const call = `c${randomUUID2().replaceAll("-", "").slice(0, 24)}`;
+    const call = `c${randomUUID3().replaceAll("-", "").slice(0, 24)}`;
     const answer2 = await new Promise((resolve2) => {
       const timer = setTimeout(() => {
         if (this.#pending.delete(call)) {
@@ -66411,6 +67409,7 @@ var RULES = {
   access: refuse2(`access ${OWNER_ONLY}`),
   bots: refuse2(`bots ${OWNER_ONLY}`),
   logs: refuse2(`logs ${OWNER_ONLY}`),
+  "bot-plans": refuse2(`bot-plans ${OWNER_ONLY}`),
   // The owner's personal chats (secretary mode): the switchboard checks the role.
   secretary: allow2,
   "guard-decide": refuse2(`guard-decide ${OWNER_ONLY}`),
@@ -66753,11 +67752,11 @@ function candidates(attached, away) {
   }));
 }
 __name(candidates, "candidates");
-function describeCandidates(list2) {
-  if (list2.length === 0) {
+function describeCandidates(list3) {
+  if (list3.length === 0) {
     return "no other session is known";
   }
-  return list2.map(
+  return list3.map(
     (session) => session.identity === void 0 ? session.name : `${session.name} (${session.identity})`
   ).join(", ");
 }
@@ -67295,23 +68294,23 @@ var UnansweredPeers = class {
   }
   /** A message was delivered to the attached session `recipientSessionId`. */
   delivered(recipientSessionId, message) {
-    const list2 = this.#fresh(recipientSessionId, message.sentAt);
-    list2.push(message);
-    if (list2.length > this.#max) {
-      list2.splice(0, list2.length - this.#max);
+    const list3 = this.#fresh(recipientSessionId, message.sentAt);
+    list3.push(message);
+    if (list3.length > this.#max) {
+      list3.splice(0, list3.length - this.#max);
     }
-    this.#byRecipient.set(recipientSessionId, list2);
+    this.#byRecipient.set(recipientSessionId, list3);
   }
   /**
    * The session `fromSessionId` sent something that reached `to`: every
    * message `to` was waiting for it to answer is answered.
    */
   answered(fromSessionId, to) {
-    const list2 = this.#byRecipient.get(fromSessionId);
-    if (list2 === void 0) {
+    const list3 = this.#byRecipient.get(fromSessionId);
+    if (list3 === void 0) {
       return;
     }
-    const left = list2.filter((message) => !same2(message.sender, to));
+    const left = list3.filter((message) => !same2(message.sender, to));
     if (left.length === 0) {
       this.#byRecipient.delete(fromSessionId);
     } else {
@@ -67327,9 +68326,9 @@ var UnansweredPeers = class {
   }
   /** Takes the messages `recipientSessionId` has not answered (sent within the TTL). */
   take(recipientSessionId, now) {
-    const list2 = this.#fresh(recipientSessionId, now);
+    const list3 = this.#fresh(recipientSessionId, now);
     this.#byRecipient.delete(recipientSessionId);
-    return list2;
+    return list3;
   }
   /** The recipient's harness session ended: it answers nothing any more. */
   forget(recipientSessionId) {
@@ -67338,8 +68337,8 @@ var UnansweredPeers = class {
   /** How many messages wait for an answer, for tests and status. */
   get size() {
     let count3 = 0;
-    for (const list2 of this.#byRecipient.values()) {
-      count3 += list2.length;
+    for (const list3 of this.#byRecipient.values()) {
+      count3 += list3.length;
     }
     return count3;
   }
@@ -67813,10 +68812,10 @@ var GoneTopicError = class extends Error {
 };
 var TOPIC_NAME_LIMIT = 128;
 function statusTopicName(status, name) {
-  const mark3 = ` ${TOPIC_STATUS_MARKS[status]}`;
-  const room = TOPIC_NAME_LIMIT - Array.from(mark3).length;
+  const mark4 = ` ${TOPIC_STATUS_MARKS[status]}`;
+  const room = TOPIC_NAME_LIMIT - Array.from(mark4).length;
   const chars = Array.from(name);
-  return `${chars.length <= room ? name : chars.slice(0, room).join("")}${mark3}`;
+  return `${chars.length <= room ? name : chars.slice(0, room).join("")}${mark4}`;
 }
 __name(statusTopicName, "statusTopicName");
 function shortHostName(host) {
@@ -68590,9 +69589,13 @@ var SwitchboardServer = class {
     for (const attached of this.#attachments.attachedAll()) {
       this.#recordEnd(attached.sessionId, "dropped");
     }
+    const closed = [...this.#connections.values()].map(
+      (socket) => new Promise((resolve2) => socket.once("close", () => resolve2()))
+    );
     for (const socket of this.#connections.values()) {
       socket.destroy();
     }
+    await Promise.all(closed);
     clearTimeout(this.#shareWanted?.timer);
     this.#shareWanted = void 0;
     const shared = this.#shared;
@@ -69741,7 +70744,7 @@ var SwitchboardServer = class {
       return Promise.reject(new Error("no available session to run the triage"));
     }
     const waitMs = this.#options.pickTriageMs ?? PICK_TRIAGE_DEADLINE_MS;
-    const request = `p${randomUUID3().replaceAll("-", "").slice(0, 20)}`;
+    const request = `p${randomUUID4().replaceAll("-", "").slice(0, 20)}`;
     return new Promise((resolve2, reject) => {
       const timer = setTimeout(() => {
         if (this.#pickRequests.delete(request)) {
@@ -69794,7 +70797,7 @@ var SwitchboardServer = class {
     if (runner === void 0) {
       return Promise.reject(new Error("no available session to run the triage"));
     }
-    const request = `d${randomUUID3().replaceAll("-", "").slice(0, 20)}`;
+    const request = `d${randomUUID4().replaceAll("-", "").slice(0, 20)}`;
     return new Promise((resolve2, reject) => {
       const timer = setTimeout(() => {
         if (this.#discoverRequests.delete(request)) {
@@ -72190,12 +73193,12 @@ var SwitchboardServer = class {
     const holders = /* @__PURE__ */ new Map();
     for (const session of this.#attachments.attachedAll()) {
       for (const command of Object.keys(this.#commands.get(session.sessionId) ?? {})) {
-        const list2 = holders.get(command) ?? [];
-        list2.push({
+        const list3 = holders.get(command) ?? [];
+        list3.push({
           sessionId: session.sessionId,
           name: this.#sessionName(session.sessionId, session)
         });
-        holders.set(command, list2);
+        holders.set(command, list3);
       }
     }
     const clashes = [];
@@ -72259,7 +73262,7 @@ var SwitchboardServer = class {
    */
   get runnerSessionCommands() {
     const seen = /* @__PURE__ */ new Set();
-    const list2 = [];
+    const list3 = [];
     for (const runner of this.#runners.values()) {
       if (runner.harness !== true) {
         continue;
@@ -72267,11 +73270,11 @@ var SwitchboardServer = class {
       for (const entry of runner.commands ?? []) {
         if (!seen.has(entry.command)) {
           seen.add(entry.command);
-          list2.push(entry);
+          list3.push(entry);
         }
       }
     }
-    return list2;
+    return list3;
   }
   /** Reports a change of {@link runnerCommandsOffered} or {@link runnerSessionCommands}. */
   #checkRunnerCommands() {
@@ -72285,6 +73288,10 @@ var SwitchboardServer = class {
   }
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands() {
+    if (this.#closing) {
+      this.#checkFrontWhileClosing();
+      return;
+    }
     this.#markRolesHeld();
     const standIn = this.#attachments.reviewStandIn();
     if (standIn.length > 0) {
@@ -72324,6 +73331,21 @@ var SwitchboardServer = class {
     }
     if (!this.#closing) {
       this.#leftIdentities.clear();
+    }
+  }
+  /**
+   * {@link #checkCommands} while the switchboard stops: every attachment ends
+   * with it, which changes nothing for the owner or the app. The front desk's
+   * move is logged and the sessions still connected are told, as ever; no
+   * notices, roles, menus or hand-overs follow from the switchboard's own stop.
+   */
+  #checkFrontWhileClosing() {
+    const front = this.#attachments.attached;
+    const attached = front?.sessionId;
+    if (attached !== this.#reportedAttached) {
+      const previous = this.#reportedAttached;
+      this.#reportedAttached = attached;
+      this.#frontDeskMoved(previous, front);
     }
   }
   /** Number of registered sessions. */
@@ -72499,8 +73521,8 @@ var SwitchboardServer = class {
       }
       return request;
     }
-    const refuse3 = /* @__PURE__ */ __name((message, code4 = "not-shared") => {
-      this.#respond(connection, id, code4, message);
+    const refuse3 = /* @__PURE__ */ __name((message, code5 = "not-shared") => {
+      this.#respond(connection, id, code5, message);
       return void 0;
     }, "refuse");
     if (holder !== void 0 && holder !== owner) {
@@ -72563,9 +73585,9 @@ var SwitchboardServer = class {
    */
   #gateSandbox(connection, request, name) {
     const { id, sessionId } = request;
-    const refuse3 = /* @__PURE__ */ __name((message, code4 = "sandbox-refused") => {
+    const refuse3 = /* @__PURE__ */ __name((message, code5 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: ${request.type} of session ${sessionId} refused: ${message}`);
-      this.#respond(connection, id, code4, message);
+      this.#respond(connection, id, code5, message);
       return void 0;
     }, "refuse");
     const config = this.#options.sandboxes;
@@ -72760,9 +73782,9 @@ var SwitchboardServer = class {
     const name = principal.profile;
     const config = this.#options.sandboxes;
     const profile = config?.profiles.get(name);
-    const refuse3 = /* @__PURE__ */ __name((message, code4 = "sandbox-refused") => {
+    const refuse3 = /* @__PURE__ */ __name((message, code5 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: its runner's ${action.kind} refused: ${message}`);
-      this.#respond(connection, id, code4, message);
+      this.#respond(connection, id, code5, message);
     }, "refuse");
     if (config === void 0 || profile === void 0) {
       refuse3(`sandbox profile ${name} is no longer configured`);
@@ -74473,6 +75495,17 @@ var SwitchboardServer = class {
           readingOf(request.windows, request.limited, request.resetsAt)
         );
         this.#write(connection, { type: "response", id, ok: true });
+        if (request.plan !== void 0 && this.#runners.get(sessionId)?.connection === connection) {
+          const { user, host } = this.#peerFacts(connection);
+          this.#options.planFact?.({
+            custodian: `${user}@${host}`,
+            plan: request.plan,
+            windows: request.windows,
+            limited: request.limited,
+            ...request.resetsAt !== void 0 && { resetsAt: request.resetsAt },
+            readAt: Date.now()
+          });
+        }
         this.#takeBudget(
           sessionId,
           budgetFromLimits(request.windows, request.limited, request.resetsAt, Date.now())
@@ -75274,8 +76307,8 @@ var SwitchboardServer = class {
             this.#write(connection, { type: "response", id, ok: true, poll });
           } else {
             const sandbox = this.#sandboxChats(sessionId);
-            const list2 = polls.list(request.open === true).filter((poll) => sandbox === void 0 || sandbox.has(poll.chatId));
-            this.#write(connection, { type: "response", id, ok: true, polls: list2 });
+            const list3 = polls.list(request.open === true).filter((poll) => sandbox === void 0 || sandbox.has(poll.chatId));
+            this.#write(connection, { type: "response", id, ok: true, polls: list3 });
           }
         } catch (error2) {
           this.#respond(connection, id, "poll-failed", error2);
@@ -75958,6 +76991,22 @@ var SwitchboardServer = class {
           id,
           ok: true,
           jobs: jobs === void 0 ? { jobs: [] } : jobs()
+        });
+        return;
+      }
+      case "bot-plans": {
+        let plans;
+        try {
+          plans = await this.#options.botPlans?.();
+        } catch (error2) {
+          this.#respond(connection, id, "bad-request", error2.message);
+          return;
+        }
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          botPlans: plans === void 0 ? {} : { plans }
         });
         return;
       }
@@ -76946,8 +77995,8 @@ var SwitchboardServer = class {
       };
     }
     const waitMs = this.#options.spawnAnswerMs ?? (folder.kind === "extension" ? SPAWN_EXTENSION_ANSWER_MS : SPAWN_ANSWER_MS);
-    const spawnId = `s${randomUUID3().replaceAll("-", "").slice(0, 20)}`;
-    const workId = `w${randomUUID3().replaceAll("-", "")}`;
+    const spawnId = `s${randomUUID4().replaceAll("-", "").slice(0, 20)}`;
+    const workId = `w${randomUUID4().replaceAll("-", "")}`;
     this.#noteSpawnWork(workId, attribution);
     const answer2 = await new Promise((resolve2) => {
       const timer = setTimeout(() => {
@@ -77266,10 +78315,10 @@ var SwitchboardServer = class {
           fail("only the owner's sessions list every timer; this session lists its own");
           return;
         }
-        const list2 = timers.list(action.all === true ? void 0 : own).map(timerView);
+        const list3 = timers.list(action.all === true ? void 0 : own).map(timerView);
         answer2({
-          summary: list2.length === 0 ? action.all === true ? "No timers on this bot." : "This session has no timers." : list2.map((view) => describeTimer(view, { setter: action.all === true })).join("\n"),
-          timers: list2
+          summary: list3.length === 0 ? action.all === true ? "No timers on this bot." : "This session has no timers." : list3.map((view) => describeTimer(view, { setter: action.all === true })).join("\n"),
+          timers: list3
         });
         return;
       }
@@ -77398,10 +78447,10 @@ var SwitchboardServer = class {
         };
       }
       case "list": {
-        const list2 = timers.list(own).map(timerView);
+        const list3 = timers.list(own).map(timerView);
         return {
-          summary: list2.length === 0 ? `${label} has no timers.` : list2.map((view) => describeTimer(view)).join("\n"),
-          timers: list2
+          summary: list3.length === 0 ? `${label} has no timers.` : list3.map((view) => describeTimer(view)).join("\n"),
+          timers: list3
         };
       }
       case "cancel": {
@@ -78997,11 +80046,11 @@ var SwitchboardServer = class {
    * goes by (whatever its case) is refused.
    */
   renameSession(identity, raw, options = {}) {
-    const refused = /* @__PURE__ */ __name((code4, reason) => {
+    const refused = /* @__PURE__ */ __name((code5, reason) => {
       if (options.topicTitle !== void 0) {
         this.#retitle(identity, options.topicTitle);
       }
-      return { ok: false, code: code4, reason };
+      return { ok: false, code: code5, reason };
     }, "refused");
     let name;
     try {
@@ -79333,6 +80382,9 @@ var SwitchboardServer = class {
             ...effect.why !== void 0 && { why: effect.why }
           };
         }
+        if (this.#closing) {
+          continue;
+        }
         await this.#notice(effect.notice, this.#options.ownerChatId, effect.text);
       }
     }
@@ -79549,7 +80601,7 @@ var SwitchboardServer = class {
     return Object.keys(given).length === 0 ? event : { ...event, roleInstructions: given };
   }
   #armIdleTimer() {
-    if (this.#attachments.size > 0 || this.#idleTimer !== void 0 || !this.#server.listening) {
+    if (this.#closing || this.#attachments.size > 0 || this.#idleTimer !== void 0 || !this.#server.listening) {
       return;
     }
     this.#idleTimer = setTimeout(() => {
@@ -79785,14 +80837,14 @@ function roleOfflineReply(role) {
 __name(roleOfflineReply, "roleOfflineReply");
 
 // src/switchboard/sessions-form.ts
-var code2 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+var code3 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
 var short2 = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
-var head3 = /* @__PURE__ */ __name((title2) => `\u{1F5C2} <b>${title2}</b>`, "head");
+var head4 = /* @__PURE__ */ __name((title2) => `\u{1F5C2} <b>${title2}</b>`, "head");
 function providerLabel(provider) {
   return provider === "anthropic" ? "Anthropic" : provider === "codex" ? "Codex" : provider;
 }
 __name(providerLabel, "providerLabel");
-function mark2(entry) {
+function mark3(entry) {
   if (entry.stopped === true) {
     return "\u23F9";
   }
@@ -79801,7 +80853,7 @@ function mark2(entry) {
   }
   return entry.busy === true ? "\u23F3" : "\u{1F7E2}";
 }
-__name(mark2, "mark");
+__name(mark3, "mark");
 function stateText2(entry) {
   if (entry.stopped === true) {
     return "stopped";
@@ -79817,11 +80869,11 @@ function lifetimeText(entry) {
 }
 __name(lifetimeText, "lifetimeText");
 function modelText(entry) {
-  return `${entry.model === void 0 ? "the default model" : code2(entry.model)} (${escapeHtml2(providerLabel(entry.provider))})`;
+  return `${entry.model === void 0 ? "the default model" : code3(entry.model)} (${escapeHtml2(providerLabel(entry.provider))})`;
 }
 __name(modelText, "modelText");
 function folderText2(entry) {
-  return `${code2(short2(entry.folder))}${entry.label === void 0 ? "" : ` (${escapeHtml2(entry.label)})`}`;
+  return `${code3(short2(entry.folder))}${entry.label === void 0 ? "" : ` (${escapeHtml2(entry.label)})`}`;
 }
 __name(folderText2, "folderText");
 function when2(entry) {
@@ -79840,9 +80892,9 @@ function doneText(entry, action, model) {
     case "clear":
       return `\u{1F9F9} ${name} starts a new conversation${when2(entry)}.`;
     case "model":
-      return `\u{1F500} ${name} switches to ${code2(model ?? "")}${when2(entry)}.`;
+      return `\u{1F500} ${name} switches to ${code3(model ?? "")}${when2(entry)}.`;
     case "end":
-      return `\u{1F5D1} ${name} ended: its topic is closed, its folder ${code2(short2(entry.folder))} stays; /spawn clean removes it.`;
+      return `\u{1F5D1} ${name} ended: its topic is closed, its folder ${code3(short2(entry.folder))} stays; /spawn clean removes it.`;
     case "clean":
       return `\u{1F9F9} ${name}'s folder is removed.`;
   }
@@ -79918,7 +80970,7 @@ ${state.done}`, "doneLine");
       const entry = entryOf(ctx.state, ref);
       if (runner === void 0 || entry === void 0) {
         return {
-          html: `${head3(escapeHtml2(ref.name))}
+          html: `${head4(escapeHtml2(ref.name))}
 
 <i>It isn't there any more.</i>${doneLine(ctx.state)}`,
           rows: [],
@@ -79927,9 +80979,9 @@ ${state.done}`, "doneLine");
       }
       const where = runner.host === deps.host ? "" : ` on ${escapeHtml2(runner.host)}`;
       const html = [
-        `${head3(escapeHtml2(entry.name))} \xB7 ${escapeHtml2(runner.name)}'s runner${where}`,
+        `${head4(escapeHtml2(entry.name))} \xB7 ${escapeHtml2(runner.name)}'s runner${where}`,
         "",
-        `${mark2(entry)} <b>State</b>: ${stateText2(entry)}`,
+        `${mark3(entry)} <b>State</b>: ${stateText2(entry)}`,
         `\u23F3 <b>Lifetime</b>: ${escapeHtml2(lifetimeText(entry))}`,
         `\u{1F9E0} <b>Model</b>: ${modelText(entry)}`,
         `\u{1F4C2} <b>Folder</b>: ${folderText2(entry)}`
@@ -79982,7 +81034,7 @@ ${state.done}`, "doneLine");
         (provider) => provider.available ? provider.models.map((model) => ({ model, provider: provider.provider })) : []
       );
       const shown = pageOf(all, ctx.view.page ?? 0);
-      const lines = [head3(`${escapeHtml2(ref.name)}: which model?`), ""];
+      const lines = [head4(`${escapeHtml2(ref.name)}: which model?`), ""];
       if (entry !== void 0) {
         lines.push(`Now: ${modelText(entry)}. A switch waits for the end of a turn.`);
       }
@@ -80029,9 +81081,9 @@ ${state.done}`, "doneLine");
       const ref = ctx.view.data;
       const entry = entryOf(ctx.state, ref);
       const name = `<b>${escapeHtml2(ref.name)}</b>`;
-      const html = ref.action === "end" ? `${head3(`End ${escapeHtml2(ref.name)}?`)}
+      const html = ref.action === "end" ? `${head4(`End ${escapeHtml2(ref.name)}?`)}
 
-Its claude stops now, its record goes and its topic is closed. Its folder${entry === void 0 ? "" : ` ${folderText2(entry)}`} stays, and its conversation with it, to continue in a new spawn.` : `${head3(`Clear ${escapeHtml2(ref.name)}?`)}
+Its claude stops now, its record goes and its topic is closed. Its folder${entry === void 0 ? "" : ` ${folderText2(entry)}`} stays, and its conversation with it, to continue in a new spawn.` : `${head4(`Clear ${escapeHtml2(ref.name)}?`)}
 
 ${name} starts a new conversation${entry === void 0 ? "" : when2(entry)}; it keeps its name, topic, roles and folder. The current one stays in the folder's history, to continue in a new spawn.`;
       return {
@@ -80071,8 +81123,8 @@ ${name} starts a new conversation${entry === void 0 ? "" : when2(entry)}; it kee
         const ref = { runner: runner.runner, name: entry.name };
         const lifetime = entry.own === true ? "own" : entry.lifetime ?? "persistent";
         fields2.push({
-          button: `${mark2(entry)} ${entry.name}${ambiguous(state, entry.name) ? ` \xB7 ${runner.name}` : ""}`,
-          line: `${mark2(entry)} <b>${escapeHtml2(entry.name)}</b>: ${stateText2(entry)} \xB7 ${escapeHtml2(lifetime)} \xB7 ${modelText(entry)}
+          button: `${mark3(entry)} ${entry.name}${ambiguous(state, entry.name) ? ` \xB7 ${runner.name}` : ""}`,
+          line: `${mark3(entry)} <b>${escapeHtml2(entry.name)}</b>: ${stateText2(entry)} \xB7 ${escapeHtml2(lifetime)} \xB7 ${modelText(entry)}
       \u{1F4C2} ${folderText2(entry)}`,
           open: /* @__PURE__ */ __name((ctx) => {
             delete ctx.state.done;
@@ -80085,11 +81137,11 @@ ${name} starts a new conversation${entry === void 0 ? "" : when2(entry)}; it kee
   }, "fields");
   return {
     name: "sessions",
-    loading: `${head3("Sessions")}
+    loading: `${head4("Sessions")}
 
 <i>Asking the runners\u2026</i>`,
     cancelled: "\u{1F5C2} Sessions closed: they go on as they are.",
-    title: /* @__PURE__ */ __name((state) => `${head3("Sessions")}${state.done === void 0 ? "" : `
+    title: /* @__PURE__ */ __name((state) => `${head4("Sessions")}${state.done === void 0 ? "" : `
 
 ${state.done}`}`, "title"),
     fields,
@@ -80137,9 +81189,9 @@ function spawnVerbPointer(args) {
 __name(spawnVerbPointer, "spawnVerbPointer");
 
 // src/switchboard/spawn-form.ts
-var code3 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+var code4 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
 var short3 = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
-var head4 = /* @__PURE__ */ __name((title2) => `\u{1F9D9} <b>${title2}</b>`, "head");
+var head5 = /* @__PURE__ */ __name((title2) => `\u{1F9D9} <b>${title2}</b>`, "head");
 var capital = /* @__PURE__ */ __name((word) => `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`, "capital");
 function spawnForm(deps) {
   const runners = /* @__PURE__ */ __name(() => deps.runners(void 0).runners, "runners");
@@ -80303,11 +81355,11 @@ function spawnForm(deps) {
     const options = facts(state).options;
     switch (folder.kind) {
       case "root":
-        return options === void 0 ? "a new folder under the runner's spawn root" : `a new folder ${code3(short3(`${options.root}/${state.values.name ?? "<name>"}`))}`;
+        return options === void 0 ? "a new folder under the runner's spawn root" : `a new folder ${code4(short3(`${options.root}/${state.values.name ?? "<name>"}`))}`;
       case "same":
-        return options === void 0 ? "the runner's own folder" : `the runner's own, ${code3(short3(options.folder))}`;
+        return options === void 0 ? "the runner's own folder" : `the runner's own, ${code4(short3(options.folder))}`;
       case "path":
-        return code3(short3(folder.path));
+        return code4(short3(folder.path));
       case "extension":
         return escapeHtml2(folder.resolved.summary);
     }
@@ -80552,7 +81604,7 @@ function spawnForm(deps) {
     runner: /* @__PURE__ */ __name((ctx) => {
       const state = ctx.state;
       const shown = pageOf(runners(), ctx.view.page ?? 0);
-      const lines = [head4("Which runner starts it?"), ""];
+      const lines = [head5("Which runner starts it?"), ""];
       for (const runner of shown.items) {
         lines.push(
           `${runner.owner ? "" : "\u{1F512} "}\u{1F5A5} <b>${escapeHtml2(runner.name)}</b>: on ${escapeHtml2(machine(runner))}${runner.owner ? "" : ", a user the bot does not trust (share.trusted)"}`
@@ -80595,7 +81647,7 @@ function spawnForm(deps) {
       const link = linkOf(state.values.runner);
       const known2 = facts(state);
       const options = known2.options;
-      const lines = [head4("Where does it run?"), ""];
+      const lines = [head5("Where does it run?"), ""];
       const rows = [];
       (options?.kinds ?? []).forEach((kind, index) => {
         if (!link?.extensions.includes(kind.extension)) {
@@ -80605,8 +81657,8 @@ function spawnForm(deps) {
         rows.push([{ text: `\u{1F33F} ${kind.label}\u2026`, run: /* @__PURE__ */ __name((c) => c.open({ id: "kind", data: index }), "run") }]);
       });
       lines.push(
-        `\u{1F4C1} <b>New folder</b>: ${options === void 0 ? "under the runner's spawn root" : `under ${code3(short3(options.root))}`}, named after the session`,
-        `\u{1F517} <b>Runner's</b>: ${options === void 0 ? "its own folder" : code3(short3(options.folder))}, shared with ${escapeHtml2(link?.name ?? "the runner")}`,
+        `\u{1F4C1} <b>New folder</b>: ${options === void 0 ? "under the runner's spawn root" : `under ${code4(short3(options.root))}`}, named after the session`,
+        `\u{1F517} <b>Runner's</b>: ${options === void 0 ? "its own folder" : code4(short3(options.folder))}, shared with ${escapeHtml2(link?.name ?? "the runner")}`,
         "\u270D\uFE0F <b>A path</b>: type one"
       );
       if (known2.error !== void 0) {
@@ -80637,11 +81689,11 @@ function spawnForm(deps) {
       const index = ctx.view.data;
       const kind = facts(ctx.state).options?.kinds[index];
       if (kind === void 0) {
-        return { html: `${head4("That is gone")}
+        return { html: `${head5("That is gone")}
 
 The runner offers it no more.`, rows: [] };
       }
-      const lines = [head4(`${escapeHtml2(kind.label)}: for what?`), ""];
+      const lines = [head5(`${escapeHtml2(kind.label)}: for what?`), ""];
       for (const option of kind.options) {
         lines.push(`\u2022 <b>${escapeHtml2(option.label)}</b>: ${escapeHtml2(option.about)}`);
       }
@@ -80684,7 +81736,7 @@ The runner offers it no more.`, rows: [] };
       const data = ctx.view.data;
       const kind = facts(ctx.state).options?.kinds[data.kind];
       const option = kind?.options.find((candidate) => candidate.id === data.option);
-      const lines = [head4(`${escapeHtml2(option?.label ?? "Which one")}?`), ""];
+      const lines = [head5(`${escapeHtml2(option?.label ?? "Which one")}?`), ""];
       const several = data.links.length > 1;
       const items = data.merged.items;
       if (items.length === 0) {
@@ -80744,7 +81796,7 @@ The runner offers it no more.`, rows: [] };
       const data = ctx.view.data ?? { items: [] };
       const page2 = ctx.view.page ?? 0;
       const lines = [
-        head4("A fresh conversation, or an earlier one?"),
+        head5("A fresh conversation, or an earlier one?"),
         "",
         "\u{1F195} <b>Fresh</b>: a new conversation"
       ];
@@ -80796,7 +81848,7 @@ The runner offers it no more.`, rows: [] };
       const lifetime = lifetimeOf2(ctx.state);
       return {
         html: [
-          head4("How long does it live?"),
+          head5("How long does it live?"),
           "",
           "\u267E\uFE0F <b>Persistent</b>: back after every runner restart, until you end it",
           "\u23F3 <b>Transient</b>: not brought back when the runner restarts; its folder goes too, unless it has unpushed work",
@@ -80817,7 +81869,7 @@ The runner offers it no more.`, rows: [] };
     roles: /* @__PURE__ */ __name((ctx) => {
       const on = rolesOf(ctx.state);
       const shown = pageOf(deps.roles(), ctx.view.page ?? 0);
-      const lines = [head4("Which roles?"), "", "Tap a role to switch it on or off.", ""];
+      const lines = [head5("Which roles?"), "", "Tap a role to switch it on or off.", ""];
       for (const role of shown.items) {
         lines.push(
           `${on.includes(role.name) ? "\u2611" : "\u2610"} <b>${escapeHtml2(role.name)}</b> (now: ${role.holders.map(escapeHtml2).join(", ") || "nobody"})`
@@ -80864,7 +81916,7 @@ The runner offers it no more.`, rows: [] };
     }, "roles"),
     message: /* @__PURE__ */ __name(() => ({
       html: [
-        head4("Its first message?"),
+        head5("Its first message?"),
         "",
         "\u23ED <b>None</b>: it starts idle and waits in its topic",
         "\u270D\uFE0F <b>Write one</b>: it gets it as your words"
@@ -80887,7 +81939,7 @@ The runner offers it no more.`, rows: [] };
       const suggested = suggestions(ctx.state);
       return {
         html: [
-          head4("Its name?"),
+          head5("Its name?"),
           "",
           "Also its topic's name, and its folder's when it gets a new one: lowercase letters, digits and dashes.",
           "",
@@ -80916,9 +81968,9 @@ The runner offers it no more.`, rows: [] };
       const own = facts(ctx.state).options?.model.name;
       return {
         html: [
-          head4("Which model?"),
+          head5("Which model?"),
           "",
-          `\u{1F9E0} <b>The runner's</b>: ${own === void 0 ? "its default" : code3(own)}`,
+          `\u{1F9E0} <b>The runner's</b>: ${own === void 0 ? "its default" : code4(own)}`,
           "\u{1F4CB} <b>Other</b>: the models the runner offers for spawns (its spawn.models)"
         ].join("\n"),
         rows: [
@@ -80944,7 +81996,7 @@ The runner offers it no more.`, rows: [] };
         (provider) => provider.available ? provider.models.map((model) => ({ model, provider: provider.provider })) : []
       );
       const shown = pageOf(all, ctx.view.page ?? 0);
-      const lines = [head4("Which model?"), ""];
+      const lines = [head5("Which model?"), ""];
       for (const provider of providers) {
         if (!provider.available) {
           lines.push(
@@ -80955,7 +82007,7 @@ The runner offers it no more.`, rows: [] };
         }
       }
       for (const entry of shown.items) {
-        lines.push(`\u2022 ${code3(entry.model)}: ${escapeHtml2(entry.provider)}`);
+        lines.push(`\u2022 ${code4(entry.model)}: ${escapeHtml2(entry.provider)}`);
       }
       if (all.length === 0) {
         lines.push("<i>The runner offers no other models.</i>");
@@ -81026,7 +82078,7 @@ The runner offers it no more.`, rows: [] };
       },
       {
         button: "\u{1F3AD} Roles",
-        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles2.length === 0 ? "none" : roles2.map(code3).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
+        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles2.length === 0 ? "none" : roles2.map(code4).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
         open: { id: "roles", page: 0 }
       },
       {
@@ -81036,12 +82088,12 @@ The runner offers it no more.`, rows: [] };
       },
       {
         button: "\u{1F3F7} Name",
-        line: `\u{1F3F7} <b>Name</b>: ${values2.name === void 0 ? "\u2014 <i>required</i>" : code3(values2.name)}`,
+        line: `\u{1F3F7} <b>Name</b>: ${values2.name === void 0 ? "\u2014 <i>required</i>" : code4(values2.name)}`,
         open: { id: "name" }
       },
       {
         button: "\u{1F9E0} Model",
-        line: `\u{1F9E0} <b>Model</b>: ${values2.model !== void 0 ? code3(values2.model) : `${ownModel === void 0 ? "its default" : code3(ownModel)} (the runner's)`}`,
+        line: `\u{1F9E0} <b>Model</b>: ${values2.model !== void 0 ? code4(values2.model) : `${ownModel === void 0 ? "its default" : code4(ownModel)} (the runner's)`}`,
         ...protocol >= SPAWN_EXTENDED_PROTOCOL ? { open: { id: "model" } } : { locked: "This runner is older: it runs its own model only." }
       }
     ];
@@ -81079,11 +82131,11 @@ The runner offers it no more.`, rows: [] };
   }, "specOf");
   return {
     name: "spawn",
-    loading: `${head4("Spawn a session")}
+    loading: `${head5("Spawn a session")}
 
 <i>Asking the runner\u2026</i>`,
     cancelled: "\u{1F9D9} Spawn cancelled: nothing was created.",
-    title: /* @__PURE__ */ __name(() => head4("Spawn a session"), "title"),
+    title: /* @__PURE__ */ __name(() => head5("Spawn a session"), "title"),
     fields,
     extraRows: /* @__PURE__ */ __name((state) => {
       const folder = state.values.folder;
@@ -81123,7 +82175,7 @@ The runner offers it no more.`, rows: [] };
         if (result.ok) {
           const started = result.spawn;
           return {
-            done: `\u2705 Spawned <b>${escapeHtml2(started.name)}</b> (${started.lifetime}) in ${code3(short3(started.folder))}${started.label === void 0 ? "" : ` (${escapeHtml2(started.label)})`}, run by ${escapeHtml2(started.runner)}'s runner. It answers in its own topic.`
+            done: `\u2705 Spawned <b>${escapeHtml2(started.name)}</b> (${started.lifetime}) in ${code4(short3(started.folder))}${started.label === void 0 ? "" : ` (${escapeHtml2(started.label)})`}, run by ${escapeHtml2(started.runner)}'s runner. It answers in its own topic.`
           };
         }
         if (result.gone === true) {
@@ -83124,6 +84176,63 @@ var BusinessStore = class {
       return versions.length === 0 ? record4 : { ...record4, versions };
     });
   }
+  /**
+   * The record read back for an extension (`sdk.history.secretaryMessages`):
+   * chat by chat (across the owner's connections), each in time order, after
+   * a cursor. Never what the bot sent as the owner (it was never observed).
+   * Each message with its latest text; a sender the record doesn't name is the
+   * owner on their side, the other person on theirs.
+   */
+  stored(query) {
+    const where = ["m.by_bot = 0"];
+    const params = [];
+    if (query.since !== void 0) {
+      where.push("m.date >= ?");
+      params.push(query.since);
+    }
+    if (query.until !== void 0) {
+      where.push("m.date <= ?");
+      params.push(query.until);
+    }
+    if (query.after !== void 0) {
+      where.push("(m.chat_id, m.date, m.rowid) > (?, ?, ?)");
+      params.push(query.after.chatId, query.after.at, query.after.seq);
+    }
+    const rows = this.#db.prepare(
+      `SELECT m.rowid AS seq, m.chat_id, m.message_id, m.chat_name, m.outgoing, m.from_id,
+                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
+                  WHERE u.chat_id = m.chat_id)) AS chat_username,
+                m.from_name, m.from_bot, m.kind, m.text, m.date, m.edited_at, m.deleted_at,
+                c.user_id AS owner_id,
+                EXISTS (SELECT 1 FROM business_messages b WHERE b.chat_id = m.chat_id
+                          AND b.outgoing = 0 AND b.from_bot = 1) AS chat_bot
+         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
+         WHERE ${where.join(" AND ")}
+         ORDER BY m.chat_id, m.date, m.rowid LIMIT ?`
+    ).all(...params, Math.max(1, Math.min(query.limit, 1e3)));
+    return rows.map((row) => {
+      const outgoing = row.outgoing === 1;
+      return {
+        seq: row.seq,
+        chatId: row.chat_id,
+        ...row.chat_name !== null && { chatName: row.chat_name },
+        ...row.chat_username !== null && { chatUsername: row.chat_username },
+        ...row.chat_bot === 1 && { chatBot: true },
+        messageId: row.message_id,
+        at: row.date,
+        outgoing,
+        from: {
+          id: row.from_id ?? (outgoing ? row.owner_id ?? 0 : row.chat_id),
+          ...row.from_name !== null && { name: row.from_name },
+          ...row.from_bot === 1 && { bot: true }
+        },
+        kind: row.kind,
+        ...row.text !== null && { text: row.text },
+        ...row.edited_at !== null && { edited: true },
+        ...row.deleted_at !== null && { deleted: true }
+      };
+    });
+  }
   /** Deletes messages received before `before`; returns how many. */
   pruneBefore(before) {
     const pruned = Number(
@@ -83500,6 +84609,84 @@ var JobStore = class {
       ...row.skipped_at !== null && { skippedAt: row.skipped_at },
       ...row.skip_reason !== null && { skipReason: row.skip_reason }
     };
+  }
+};
+
+// src/switchboard/plan-facts.ts
+var PLAN_FACTS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS plan_facts (
+    custodian TEXT    NOT NULL,   -- user@host
+    plan      TEXT    NOT NULL,
+    windows   TEXT    NOT NULL,   -- JSON: [{kind, percentUsed, resetsAt?}]
+    limited   INTEGER NOT NULL,   -- 0 | 1
+    resets_at INTEGER,            -- ms since epoch, when limited
+    read_at   INTEGER NOT NULL,   -- ms since epoch
+    PRIMARY KEY (custodian, plan)
+  );
+`;
+function windowsOf(text9) {
+  try {
+    const parsed = JSON.parse(text9);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter(
+      (entry) => typeof entry === "object" && entry !== null && typeof entry.kind === "string" && typeof entry.percentUsed === "number"
+    );
+  } catch {
+    return [];
+  }
+}
+__name(windowsOf, "windowsOf");
+function factOf(row) {
+  return {
+    custodian: row.custodian,
+    plan: row.plan,
+    windows: windowsOf(row.windows),
+    limited: row.limited === 1,
+    ...row.resets_at !== null && { resetsAt: row.resets_at },
+    readAt: row.read_at
+  };
+}
+__name(factOf, "factOf");
+var PlanFactStore = class {
+  static {
+    __name(this, "PlanFactStore");
+  }
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  /** Keeps a reading as the plan's fact, unless a newer one is kept already. */
+  record(fact) {
+    this.#db.prepare(
+      `INSERT INTO plan_facts (custodian, plan, windows, limited, resets_at, read_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (custodian, plan) DO UPDATE SET
+           windows = excluded.windows, limited = excluded.limited,
+           resets_at = excluded.resets_at, read_at = excluded.read_at
+         WHERE excluded.read_at >= plan_facts.read_at`
+    ).run(
+      fact.custodian,
+      fact.plan,
+      JSON.stringify(fact.windows),
+      fact.limited ? 1 : 0,
+      fact.resetsAt ?? null,
+      fact.readAt
+    );
+  }
+  /** A plan's fact, if any session on it has reported a reading. */
+  get(custodian, plan) {
+    const row = this.#db.prepare("SELECT * FROM plan_facts WHERE custodian = ? AND plan = ?").get(custodian, plan);
+    return row === void 0 ? void 0 : factOf(row);
+  }
+  /** Every plan's fact. */
+  list() {
+    return this.#db.prepare("SELECT * FROM plan_facts ORDER BY custodian, plan").all().map(factOf);
+  }
+  /** A deleted plan's fact goes with it. */
+  forget(custodian, plan) {
+    this.#db.prepare("DELETE FROM plan_facts WHERE custodian = ? AND plan = ?").run(custodian, plan);
   }
 };
 
@@ -85648,7 +86835,7 @@ function storePath(bot, dir = dataDir()) {
   return path28.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 72;
+var SCHEMA_VERSION = 74;
 var SPAWN_WORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS spawn_work (
     spawn TEXT PRIMARY KEY,
@@ -85684,6 +86871,10 @@ var LEGACY_GITHUB_USERS_SCHEMA = `
     outcome    TEXT    NOT NULL
   );
 `;
+var MESSAGE_EXCLUDE_COLUMNS = [
+  ["sender_bot", "ALTER TABLE messages ADD COLUMN sender_bot INTEGER"],
+  ["chat_username", "ALTER TABLE messages ADD COLUMN chat_username TEXT"]
+];
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -86005,6 +87196,8 @@ var MessageStore = class _MessageStore {
   timers;
   /** Per-user grants and denials (docs/design/model-tools.md#grants-and-denials). */
   permissionGrants;
+  /** Custody plans' newest usage readings (plan-facts.ts). */
+  planFacts;
   /** Single-use links: uploads and secrets (one-shot-links.ts). */
   oneShotLinks;
   stickerStash;
@@ -86053,6 +87246,7 @@ var MessageStore = class _MessageStore {
     this.jobs = new JobStore(db);
     this.timers = new TimerStore(db);
     this.permissionGrants = new GrantStore(db);
+    this.planFacts = new PlanFactStore(db);
     this.oneShotLinks = new OneShotLinkStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
@@ -86068,8 +87262,8 @@ var MessageStore = class _MessageStore {
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
                             thread_id, forward_from, reply_to, reply_to_option,
-                            ephemeral_id, receiver_id, tags)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ephemeral_id, receiver_id, tags, sender_bot, chat_username)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#insertMedia = db.prepare(
       `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
@@ -86214,6 +87408,17 @@ var MessageStore = class _MessageStore {
     if (version < 72) {
       db.exec(`BEGIN; ${USAGE_SOURCE_STEP} ${IMAGE_USAGE_SOURCE_STEP} COMMIT;`);
     }
+    if (version < 73) {
+      db.exec(PLAN_FACTS_SCHEMA);
+    }
+    if (version < 74) {
+      const columns = db.prepare("PRAGMA table_info(messages)").all();
+      for (const [column, statement] of MESSAGE_EXCLUDE_COLUMNS) {
+        if (!columns.some((known2) => known2.name === column)) {
+          db.exec(statement);
+        }
+      }
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
   }
@@ -86244,7 +87449,10 @@ var MessageStore = class _MessageStore {
       message.reply_to_message !== void 0 ? message.reply_to_poll_option_id ?? null : null,
       isEphemeral(message) ? message.ephemeral_message_id ?? null : null,
       isEphemeral(message) ? message.receiver_user?.id ?? null : null,
-      tagsColumn(tags)
+      tagsColumn(tags),
+      // Schema 74: what the excludes look at (src/shared/exclude.ts).
+      from === void 0 ? null : from.is_bot === true ? 1 : 0,
+      chat.username ?? null
     );
     const row = Number(result.lastInsertRowid);
     this.#noteTopic(message, receivedAt);
@@ -86461,7 +87669,10 @@ var MessageStore = class _MessageStore {
         sent.replyTo ?? null,
         null,
         ephemeral ? messageId : null,
-        sent.ephemeralTo ?? null
+        sent.ephemeralTo ?? null,
+        null,
+        null,
+        null
       );
       this.#db.prepare(
         "UPDATE messages SET sent_by = ?, sent_by_identity = ?, sent_by_name = ? WHERE id = last_insert_rowid()"
@@ -87096,8 +88307,15 @@ var MessageStore = class _MessageStore {
     const rows = this.#db.prepare(
       `SELECT m.id, m.chat_id, m.chat_type, m.thread_id, m.message_id, m.sent_at, m.sender_id,
                 m.sender_name, m.text, m.action, m.forward_from, m.reply_to, m.sent_by,
-                m.sent_by_identity, m.sent_by_name
-         FROM messages m WHERE ${where.join(" AND ")}
+                m.sent_by_identity, m.sent_by_name, m.sender_bot,
+                coalesce(md.kind, 'text') AS kind,
+                coalesce(m.chat_username,
+                  (SELECT u.chat_username FROM messages u
+                     WHERE u.chat_id = m.chat_id AND u.chat_username IS NOT NULL LIMIT 1),
+                  (SELECT u.sender_username FROM messages u
+                     WHERE u.chat_id = m.chat_id AND u.sender_id = m.chat_id
+                       AND u.sender_username IS NOT NULL LIMIT 1)) AS chat_username
+         FROM messages m LEFT JOIN media md ON md.message_row = m.id WHERE ${where.join(" AND ")}
          ORDER BY m.chat_id, coalesce(m.thread_id, 0), m.sent_at, m.id LIMIT ?`
     ).all(...params, Math.max(1, Math.min(query.limit, 1e3)));
     return rows.map((row) => ({
@@ -87119,7 +88337,10 @@ var MessageStore = class _MessageStore {
           identity: row.sent_by_identity,
           ...row.sent_by_name !== null && { name: row.sent_by_name }
         }
-      }
+      },
+      ...row.sender_bot === 1 && { senderBot: true },
+      ...row.chat_username !== null && { chatUsername: row.chat_username },
+      kind: row.kind
     }));
   }
   /**
@@ -88444,6 +89665,13 @@ var TopicQueue = class {
   }
   #deps;
   #flushing;
+  /**
+   * Whether the store may hold some: unknown at start (an earlier switchboard
+   * may have left some), none once a hand-over took them all, until the next.
+   */
+  #mayHold = true;
+  /** Counts what was kept, so a hand-over sees what came while it ran. */
+  #kept = 0;
   constructor(deps) {
     this.#deps = deps;
   }
@@ -88456,6 +89684,8 @@ var TopicQueue = class {
     this.#enqueue(event.chatId, event.threadId, { kind: "event", event });
   }
   #enqueue(chatId3, threadId, item) {
+    this.#mayHold = true;
+    this.#kept += 1;
     const dropped = this.#deps.store.enqueue(
       TOPIC_SOURCE,
       topicKey(chatId3, threadId),
@@ -88478,11 +89708,14 @@ var TopicQueue = class {
    * Hands what was queued to the session that attached: each message to its
    * route as the watch is now, except those older than stale-after, which
    * the main session gets as one backlog per topic; a topic no longer watched
-   * drops its queue.
+   * drops its queue. With nothing queued it doesn't touch the store.
    */
   async flush() {
     if (this.#flushing !== void 0) {
       return this.#flushing;
+    }
+    if (!this.#mayHold) {
+      return;
     }
     this.#flushing = this.#flush().finally(() => {
       this.#flushing = void 0;
@@ -88490,10 +89723,17 @@ var TopicQueue = class {
     return this.#flushing;
   }
   async #flush() {
+    const kept = this.#kept;
+    if (await this.#handOver()) {
+      this.#mayHold = this.#kept !== kept;
+    }
+  }
+  /** True when it took all that was queued; false when the session went first. */
+  async #handOver() {
     const deps = this.#deps;
     const queued = deps.store.queued(TOPIC_SOURCE);
     if (queued.length === 0) {
-      return;
+      return true;
     }
     const watches = new Map(
       deps.watches().map((watch) => [topicKey(watch.chatId, watch.threadId), watch])
@@ -88541,7 +89781,7 @@ var TopicQueue = class {
         ids: group.messages.flatMap((m) => m.messageId !== void 0 ? [m.messageId] : [])
       });
       if (!told) {
-        return;
+        return false;
       }
       deps.store.unqueue(group.ids);
       deps.events.info(
@@ -88565,10 +89805,11 @@ var TopicQueue = class {
         delivered = deps.notify(item.event);
       }
       if (!delivered) {
-        return;
+        return false;
       }
       deps.store.unqueue([id]);
     }
+    return true;
   }
 };
 
@@ -88726,11 +89967,11 @@ var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve2
     [...args],
     { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
     (error2, stdout, stderr) => {
-      const code4 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
+      const code5 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
       resolve2({
-        code: code4,
+        code: code5,
         stdout: String(stdout),
-        stderr: String(stderr) || (error2 !== null && code4 === 127 ? error2.message : "")
+        stderr: String(stderr) || (error2 !== null && code5 === 127 ? error2.message : "")
       });
     }
   );
@@ -88746,11 +89987,11 @@ async function envState(dir) {
   try {
     entries = await readdir6(dir);
   } catch (error2) {
-    const code4 = error2.code;
-    if (code4 === "ENOENT") {
+    const code5 = error2.code;
+    if (code5 === "ENOENT") {
       return { state: "missing" };
     }
-    if (code4 === "ENOTDIR") {
+    if (code5 === "ENOTDIR") {
       return { state: "foreign" };
     }
     throw error2;
@@ -88916,11 +90157,11 @@ var runCommand = /* @__PURE__ */ __name((program, args, timeoutMs) => new Promis
     { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
     (error2, stdout, stderr) => {
       const timedOut = error2 !== null && error2.killed === true;
-      const code4 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
+      const code5 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
       resolve2({
-        code: code4,
+        code: code5,
         stdout: String(stdout),
-        stderr: String(stderr) || (error2 !== null && code4 === 127 ? error2.message : ""),
+        stderr: String(stderr) || (error2 !== null && code5 === 127 ? error2.message : ""),
         timedOut
       });
     }
@@ -90325,7 +91566,7 @@ async function publishMenus(telegram, bot, commands, log2, runner = { offered: f
     ...inGroups && ephemeral === true && { ephemeral: true }
   })), "configured");
   const entries = Object.entries(BOT_COMMANDS);
-  const toMenu = /* @__PURE__ */ __name((list2, inGroups) => list2.map(([command, { description }]) => ({
+  const toMenu = /* @__PURE__ */ __name((list3, inGroups) => list3.map(([command, { description }]) => ({
     command,
     description,
     ...inGroups && { ephemeral: true }
@@ -90571,6 +91812,7 @@ async function startSwitchboard(deps) {
       observe({
         type: "sent",
         chatId: sent.chatId,
+        kind: sent.media?.kind ?? "text",
         ...sent.threadId !== void 0 && { threadId: sent.threadId },
         messageIds: sent.messageIds,
         ...sent.replyTo !== void 0 && { replyTo: sent.replyTo },
@@ -91137,12 +92379,12 @@ async function startSwitchboard(deps) {
     const first = originals.find((message) => message.text !== void 0)?.text;
     const label = request.copy ? "copied" : "forwarded";
     const count3 = request.messageIds.length;
-    const head5 = `[${label} ${count3} message${count3 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
+    const head6 = `[${label} ${count3} message${count3 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
     recordSent({
       chatId: request.chatId,
       threadId: request.threadId,
       messageIds,
-      text: first === void 0 ? head5 : `${head5} ${first}`,
+      text: first === void 0 ? head6 : `${head6} ${first}`,
       by: sessionBy()
     });
     await answered(request.chatId);
@@ -91662,6 +92904,21 @@ ${reply}`;
 This session (${known2.name}):
 ${lines.map((line) => `  ${line}`).join("\n")}`;
   }, "withSessionFacts");
+  const plansCommand = /* @__PURE__ */ __name(async (message) => {
+    if (message.chat.type !== "private" || message.chat.id !== bot.ownerId || message.from?.id !== bot.ownerId) {
+      return false;
+    }
+    const command = /^\/plans(?:@([A-Za-z0-9_]+))?\s*$/.exec(message.text ?? "");
+    if (command === null || command[1] !== void 0 && command[1].toLowerCase() !== (identity.username ?? "").toLowerCase()) {
+      return false;
+    }
+    const threadId = threadOf(message);
+    if (threadId !== void 0 && sessionTopics.identityOf(threadId) !== void 0) {
+      return false;
+    }
+    void plansForms.open({ chatId: message.chat.id, threadId, input: {} }).catch((error2) => log2(`/plans failed: ${error2.message}`));
+    return true;
+  }, "plansCommand");
   const sandboxBriefCommand = /* @__PURE__ */ __name(async (message) => {
     const threadId = threadOf(message);
     if (message.chat.type !== "private" || message.chat.id !== bot.ownerId || message.from?.id !== bot.ownerId || threadId === void 0) {
@@ -92768,6 +94025,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (fresh && await sandboxBriefCommand(received)) {
       return;
     }
+    if (fresh && await plansCommand(received)) {
+      return;
+    }
     const message = await moveTagged(withMovedReply(received));
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
@@ -92870,6 +94130,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           type: "message",
           chatId: message.chat.id,
           chatType: message.chat.type,
+          ...message.chat.username !== void 0 && { chatUsername: message.chat.username },
+          kind: messageKind(message),
           ...threadId !== void 0 && { threadId },
           messageId: message.message_id,
           ...repliedTo !== void 0 && !isEphemeral(repliedTo) && { replyTo: repliedTo.message_id },
@@ -93705,21 +94967,27 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }, "restartSwitchboardCommand");
   let liveRoles = bot.roles ?? DEFAULT_ROLES;
   let liveGrants = bot.grants;
+  const loadOwnBot = deps.reloadBotConfig ?? (async () => {
+    const config = await loadConfig(deps.configFile ?? defaultConfigPath());
+    const invalid = invalidBotError(config, bot.name);
+    if (invalid !== void 0) {
+      throw invalid;
+    }
+    const found = config.bots.get(bot.name);
+    if (found === void 0) {
+      throw new ConfigError(`the config has no bot ${bot.name} any more`);
+    }
+    return found;
+  });
   const reloader = new ConfigReloader({
     current: bot,
-    load: deps.reloadBotConfig ?? (async () => {
-      const config = await loadConfig(deps.configFile ?? defaultConfigPath());
-      const invalid = invalidBotError(config, bot.name);
-      if (invalid !== void 0) {
-        throw invalid;
-      }
-      const found = config.bots.get(bot.name);
-      if (found === void 0) {
-        throw new ConfigError(`the config has no bot ${bot.name} any more`);
-      }
-      return found;
-    }),
+    load: loadOwnBot,
     parts: [
+      {
+        // The bot's plan list: read from the files whenever asked (readBotPlans), so live.
+        keys: ["custody"],
+        apply: /* @__PURE__ */ __name(async () => ({ applied: ["custody"], restart: [] }), "apply")
+      },
       {
         // Read per check: live.
         keys: ["grants"],
@@ -93807,6 +95075,32 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     bot: bot.name,
     log: /* @__PURE__ */ __name((line) => events.info("settings.edited", line, {}), "log")
   }) : void 0;
+  const readBotPlans = /* @__PURE__ */ __name(async () => {
+    try {
+      return (await loadOwnBot()).custody?.plans;
+    } catch (error2) {
+      log2(`reading the bot's plan list: ${error2.message}; the running config's`);
+      return reloader.current.custody?.plans;
+    }
+  }, "readBotPlans");
+  const editBotPlans = /* @__PURE__ */ __name(async (section, target, plans) => {
+    if (target.managedBy !== void 0 || section === void 0) {
+      throw new Error(`${target.name} has no section of its own in the config to write`);
+    }
+    const editor = target.name === bot.name && settingsEditor !== void 0 ? settingsEditor : new SettingsEditor({
+      configFile: deps.configFile ?? defaultConfigPath(),
+      section: [section, target.configName],
+      bot: target.name,
+      log: /* @__PURE__ */ __name((line) => events.info("settings.edited", line, {}), "log")
+    });
+    await editor.edit([{ path: ["custody", "plans"], value: plans, preferSettings: true }]);
+  }, "editBotPlans");
+  const botsListingPlan = /* @__PURE__ */ __name(async (plan) => {
+    const config = await loadConfig(deps.configFile ?? defaultConfigPath());
+    return [...config.bots.values()].filter(
+      (entry) => entry.custody?.plans.includes(plan) === true
+    );
+  }, "botsListingPlan");
   const extensions = new ExtensionHost({
     bot: {
       name: bot.name,
@@ -94043,8 +95337,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }, "edit")
     },
     history: /* @__PURE__ */ __name((query) => store.storedMessages(query), "history"),
-    sessionHistory: /* @__PURE__ */ __name((query) => store.sessionMessages.stored(query), "sessionHistory")
+    sessionHistory: /* @__PURE__ */ __name((query) => store.sessionMessages.stored(query), "sessionHistory"),
+    // Secretary mode's record: only what `secretary:` had recorded.
+    secretaryHistory: /* @__PURE__ */ __name((query) => store.business.stored(query), "secretaryHistory")
   });
+  const queueFlush = { stopping: false, timer: void 0, running: /* @__PURE__ */ new Set() };
   const topicQueue = new TopicQueue({
     store: store.watch,
     events: events.child("topic_watch"),
@@ -94503,6 +95800,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       );
     }, "edit"),
     removeButtons: /* @__PURE__ */ __name((chatId3, messageId) => telegram.removeButtons(chatId3, messageId), "removeButtons"),
+    sendsTo: /* @__PURE__ */ __name((chatId3, threadId) => dmThreads.resolve(chatId3, threadId), "sendsTo"),
     prompt: /* @__PURE__ */ __name((chatId3, threadId, text9, placeholder) => formSend(chatId3, threadId, { html: escapeHtml2(text9) }, { placeholder }), "prompt"),
     delete: /* @__PURE__ */ __name(async (chatId3, messageId) => {
       await telegram.callApi("deleteMessage", { chat_id: chatId3, message_id: messageId });
@@ -94586,6 +95884,43 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     formPort
   );
   forms.add(grantsForms);
+  const plansForms = new FormEngine(
+    plansForm({
+      // The server is made later on: read when the dialogue asks.
+      runners: /* @__PURE__ */ __name(() => server.spawnFormRunners(void 0).runners, "runners"),
+      get queries() {
+        return server.spawnQueries;
+      },
+      botPlans: readBotPlans,
+      setBotPlans: /* @__PURE__ */ __name(async (plans) => {
+        await editBotPlans(configSection, bot, plans);
+      }, "setBotPlans"),
+      botsListing: /* @__PURE__ */ __name(async (plan) => (await botsListingPlan(plan)).map((entry) => entry.name), "botsListing"),
+      detachEverywhere: /* @__PURE__ */ __name(async (plan) => {
+        const detached = [];
+        const failed2 = [];
+        for (const entry of await botsListingPlan(plan)) {
+          const section = ENVIRONMENT_SECTIONS.find(([, env]) => env === entry.environment)?.[0];
+          try {
+            await editBotPlans(
+              section,
+              entry,
+              (entry.custody?.plans ?? []).filter((name) => name !== plan)
+            );
+            detached.push(entry.name);
+          } catch (error2) {
+            failed2.push(`${entry.name}: ${error2.message}`);
+          }
+        }
+        return { detached, failed: failed2 };
+      }, "detachEverywhere"),
+      facts: /* @__PURE__ */ __name((custodian, plan) => store.planFacts.get(custodian, plan), "facts"),
+      forgetFacts: /* @__PURE__ */ __name((custodian, plan) => store.planFacts.forget(custodian, plan), "forgetFacts"),
+      now
+    }),
+    formPort
+  );
+  forms.add(plansForms);
   const withMention = /* @__PURE__ */ __name((styled, mention) => {
     if (mention === void 0) {
       return styled;
@@ -94969,6 +96304,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       if (from.id !== bot.ownerId) {
         dialogs.close(open10.id, "refused");
         return false;
+      }
+      if (command?.name !== "cancel" && form.awaitingSecret()) {
+        void telegram.callApi("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(
+          (error2) => log2(`deleting a secret answer failed: ${error2.message}`)
+        );
+        telemetry.routed("dialog");
+        dialogs.taken(open10.id, message.message_id);
+        void form.answer(message.text ?? "");
+        return true;
       }
       store.record(
         message,
@@ -95942,6 +97286,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: /* @__PURE__ */ __name((chatId3) => store.knownGroups().find((group) => group.id === chatId3)?.title, "groupTitle"),
     jobs: /* @__PURE__ */ __name(() => ({ jobs: jobClock.list() }), "jobs"),
+    // Credential custody: the bot's plan list for its runners, and the plans' usage readings.
+    botPlans: readBotPlans,
+    planFact: /* @__PURE__ */ __name((fact) => store.planFacts.record(fact), "planFact"),
     runtimeSettings: {
       report: /* @__PURE__ */ __name(() => runtimeSettings.report(), "report"),
       save: /* @__PURE__ */ __name((expect) => runtimeSettings.save(expect), "save")
@@ -96170,19 +97517,28 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     onAttachedChange: /* @__PURE__ */ __name((label, sessionId) => {
       widgets.setDriver(label === void 0 ? void 0 : `session ${label}`);
       void updateGeneralIntro();
-      if (sessionId !== void 0) {
-        setTimeout(() => {
-          router.flushQueue().catch((error2) => {
+      if (sessionId !== void 0 && !queueFlush.stopping) {
+        clearTimeout(queueFlush.timer);
+        queueFlush.timer = setTimeout(() => {
+          queueFlush.timer = void 0;
+          if (queueFlush.stopping) {
+            return;
+          }
+          const watched = router.flushQueue().catch((error2) => {
             events.warn("watch.flush_failed", "handing queued watch events over failed", {
               error: error2.message
             });
           });
-          topicQueue.flush().catch((error2) => {
+          const topics = topicQueue.flush().catch((error2) => {
             events.warn("topic_watch.flush_failed", "handing queued topic messages over failed", {
               error: error2.message
             });
           });
-        }, 0).unref();
+          const running = Promise.all([watched, topics]).then(() => void 0);
+          queueFlush.running.add(running);
+          void running.finally(() => queueFlush.running.delete(running));
+        }, 0);
+        queueFlush.timer.unref();
       }
     }, "onAttachedChange"),
     onCommandsChange: /* @__PURE__ */ __name((project2) => {
@@ -96354,6 +97710,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     server,
     transcription,
     async stop() {
+      queueFlush.stopping = true;
+      clearTimeout(queueFlush.timer);
+      queueFlush.timer = void 0;
       clearInterval(pruneTimer);
       jobClock.stop();
       clearInterval(alertTimer);
@@ -96391,6 +97750,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       await menus;
       await telegram.stopPolling();
       await server.close();
+      await Promise.all(queueFlush.running);
     }
   };
 }
@@ -96642,7 +98002,7 @@ async function main() {
 }
 __name(main, "main");
 main().then(
-  (code4) => process.exit(code4),
+  (code5) => process.exit(code5),
   (error2) => {
     logger.error("switchboard.fatal", `fatal: ${describeError(error2)}`);
     process.exit(1);
