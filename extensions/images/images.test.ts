@@ -4,12 +4,12 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionDefinition } from "../../src/extension-sdk/index.js";
 import { parseExtensionSections } from "../../src/shared/config.js";
+import type { ImageProvider, ProviderHealth } from "../../src/shared/images.js";
 import { Logger } from "../../src/shared/telemetry/logger.js";
 import { EventRouter } from "../../src/switchboard/event-router.js";
 import { ExtensionHost } from "../../src/switchboard/extensions.js";
 import { MessageStore } from "../../src/switchboard/store.js";
 import { type ImagesExtensionHandle, imagesExtension, type ProviderOptions } from "./index.js";
-import type { ImageProvider, ProviderHealth } from "./provider.js";
 
 function fakeProvider(health: () => Promise<ProviderHealth>): ImageProvider {
   return {

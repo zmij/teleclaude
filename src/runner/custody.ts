@@ -369,7 +369,47 @@ export async function claudeCredentials(
   if (reply.type !== "credentials" || reply.plan !== plan) {
     throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
   }
+  if (reply.provider !== "claude") {
+    throw new Error(`plan ${plan} is a ${reply.provider} plan, not a Claude one`);
+  }
   return { [OAUTH_TOKEN_ENV]: new Secret(reply.token) };
+}
+
+/** The environment variable Codex finds its sign-in (and its other files) under. */
+export const CODEX_HOME_ENV = "CODEX_HOME";
+
+/**
+ * A Codex plan's sign-in for a model call (docs/design/model-tools.md#the-opt-in-on-the-plan): the
+ * folder `codex app-server` runs with as its `CODEX_HOME`. No secret: the CLI reads the sign-in
+ * there itself. Rejects with the custodian's reason.
+ */
+export async function codexCredentials(
+  plan: string,
+  ask: CustodianAsk,
+): Promise<Record<string, string>> {
+  const reply = await ask({ id: nextId++, type: "credentials", plan });
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+  if (reply.type !== "credentials" || reply.plan !== plan) {
+    throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
+  }
+  if (reply.provider !== "codex") {
+    throw new Error(`plan ${plan} is a ${reply.provider} plan, not a Codex one`);
+  }
+  return { [CODEX_HOME_ENV]: reply.codexHome };
+}
+
+/** The user's plans as the custodian lists them (no secret): for the model tools they allow. */
+export async function custodyPlans(ask: CustodianAsk): Promise<PlanInfo[]> {
+  const reply = await ask({ id: nextId++, type: "plans" });
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+  if (reply.type !== "plans") {
+    throw new Error("the custodian answered with something else than its plans");
+  }
+  return reply.plans;
 }
 
 export const CUSTODIAN_ACTIONS = ["status", "stop", "run"] as const;
@@ -429,6 +469,7 @@ export async function custodian(action: CustodianAction, deps: CustodianDeps): P
 /** One plan in `teleclaude custodian status`: never its secret. */
 export function planLine(plan: PlanInfo): string {
   const created = plan.created === undefined ? "" : `, made ${plan.created}`;
+  const allow = plan.allow === undefined ? "" : `, allows ${plan.allow.join(", ")}`;
   const state = plan.problem === undefined ? "ready" : plan.problem;
-  return `  ${plan.name}: ${plan.provider} ${plan.kind}${created}: ${state}`;
+  return `  ${plan.name}: ${plan.provider} ${plan.kind}${created}${allow}: ${state}`;
 }

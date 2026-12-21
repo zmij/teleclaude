@@ -166,7 +166,7 @@ describe("Custodian", () => {
           name: "codexy",
           provider: "codex",
           kind: "proxy",
-          problem: "not served yet (Claude only)",
+          problem: "not served yet (Claude plans, and Codex plans of kind codex-home)",
         },
         {
           name: "spare",
@@ -178,6 +178,63 @@ describe("Custodian", () => {
       warnings: [],
     });
     expect(JSON.stringify(reply)).not.toContain(TOKEN);
+  });
+
+  it("gives a codex-home plan's sign-in folder, never the sign-in, once its files are closed", async () => {
+    const yaml = `plans:
+  images:
+    provider: codex
+    kind: codex-home
+    allow: [images.generate]
+`;
+    const home = `${PATHS.dir}/images`;
+    const closed = fakeFiles({
+      texts: { [PATHS.file]: yaml, [`${home}/auth.json`]: '{"tokens":{"access_token":"x"}}' },
+      facts: {
+        [home]: { kind: "dir", mode: 0o700, uid: UID },
+        [`${home}/auth.json`]: { kind: "file", mode: 0o600, uid: UID },
+      },
+    });
+    const logs: string[] = [];
+    expect(
+      await custodian(closed, logs).handle({ id: 5, type: "credentials", plan: "images" }),
+    ).toEqual({
+      id: 5,
+      ok: true,
+      type: "credentials",
+      plan: "images",
+      provider: "codex",
+      codexHome: home,
+    });
+    expect(logs).toEqual(["gave plan images's sign-in folder"]);
+    expect(await custodian(closed).handle({ id: 6, type: "plans" })).toEqual({
+      id: 6,
+      ok: true,
+      type: "plans",
+      plans: [
+        { name: "images", provider: "codex", kind: "codex-home", allow: ["images.generate"] },
+      ],
+      warnings: [],
+    });
+    const open = fakeFiles({
+      texts: { [PATHS.file]: yaml },
+      facts: {
+        [home]: { kind: "dir", mode: 0o755, uid: UID },
+        [`${home}/auth.json`]: { kind: "file", mode: 0o600, uid: UID },
+      },
+    });
+    expect(await custodian(open).handle({ id: 7, type: "credentials", plan: "images" })).toEqual({
+      id: 7,
+      ok: false,
+      error: `plan images: ${home} is open to other users (chmod 700 ${home})`,
+    });
+    const signedOut = fakeFiles({
+      texts: { [PATHS.file]: yaml },
+      facts: { [home]: { kind: "dir", mode: 0o700, uid: UID } },
+    });
+    expect(await custodian(signedOut).handle({ id: 8, type: "plans" })).toMatchObject({
+      plans: [{ name: "images", problem: `there is no ${home}/auth.json` }],
+    });
   });
 });
 

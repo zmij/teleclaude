@@ -7,7 +7,6 @@ import type {
   PermissionCheck,
   PermissionVerdict,
 } from "../../src/extension-sdk/index.js";
-import type { ImagesConfig } from "./config.js";
 import {
   type ImageCallFailure,
   ImageError,
@@ -15,7 +14,8 @@ import {
   type ImageProvider,
   type ImageRequest,
   type ImageResult,
-} from "./provider.js";
+} from "../../src/shared/images.js";
+import type { ImagesConfig } from "./config.js";
 
 /**
  * One image call, whoever makes it (a session's tool, an app's page): the per-user grant check,

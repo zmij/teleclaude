@@ -1,7 +1,8 @@
 /**
  * The provider abstraction of image generation (docs/design/model-tools.md#the-provider-abstraction):
- * one neutral request, turned by an adapter into one provider's API. The extension holds the
- * adapters by name; the config names the one provider and model the bot uses.
+ * one neutral request, turned by an adapter into one provider's API. The adapters are the
+ * runners' harness hosts' (src/runner/harness/codex-images.ts); the types and errors are shared
+ * with the switchboard, which names the one provider and model the bot uses.
  */
 
 /** One image job, as the caller asked it, after the config's checks. */

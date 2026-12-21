@@ -3,8 +3,8 @@
 Status: proposed, for [#500](https://github.com/zmij/teleclaude/issues/500). Image generation
 first; the grants, the extension, the app method and the metering are built, with the provider in
 the switchboard. [Where model calls run](#where-model-calls-run) moves the provider's calls into
-the runners; that change is proposed and not built. The decisions marked as the owner's are
-binding; everything else is a proposal. Builds on
+the runners; the owner has answered its questions ([Decisions](#decisions)), and it is being
+built. The decisions marked as the owner's are binding; everything else is a proposal. Builds on
 [extensions](extensions.md), [Mini Apps](apps-sdk.md), the
 [permission relay](../permission-relay.md), [trust between sessions](multi-session.md#trust-between-sessions)
 (whom a session's work is for), [metering](../metering.md) and the [Codex proxy](../codex.md).
@@ -80,7 +80,8 @@ The provider's call itself is not the extension's: it runs in a runner
 
 ## Where model calls run
 
-Proposed, not built. Today the provider runs in the switchboard: a job
+Decided ([Decisions](#decisions) has the owner's answers); being built. Before it, the provider
+runs in the switchboard: a job
 (`extensions/images/jobs.ts`) checks the grant, asks the cap hook, then calls the Codex adapter
 (`codex.ts`, `codex-sign-in.ts`), which starts a `codex app-server` as the switchboard's OS user,
 takes the sign-in's token from it and posts to the image endpoint; then the job meters the call
@@ -137,8 +138,8 @@ interface ModelCapability {
   /** The provider adapter (`codex`) and the harness whose installation and sign-in it uses. */
   provider: string;
   harness: string;
-  /** The custody plan it calls on; absent: the harness's own login (see Open questions). */
-  plan?: string;
+  /** The custody plan it calls on: a runner without custody makes no calls. */
+  plan: string;
   /** What the adapter's models offer (today's `ImageModelInfo`: model, edits, sizes, ...). */
   models: ImageModelInfo[];
   /** Whether it can be called now, and why not, with the fix: what `status` and `doctor` show. */
@@ -146,21 +147,29 @@ interface ModelCapability {
 }
 ```
 
-- **Reported** in the `runner` claim (`modelCapabilities`) and, when they change, in a new request
-  from the runner's link, `model-capabilities`, carrying the whole list. Only runners report them:
-  an interactive session's plugin doesn't.
+- **Reported** in the `runner` claim (`modelFacts`) and, when they change, in a new request from
+  the runner's link, `model-capabilities`, carrying the whole of them: the runner's random id (its
+  several links, one per session and bot, are one runner), the harnesses installed on its host
+  that serve model tools, and the capabilities. Only runners report them: an interactive session's
+  plugin doesn't.
+- **A fact of a harness and a plan** (owner's decision): a capability found through harness X on
+  plan P can run on any runner of the same OS user that can run X. A plan is an OS user's on a
+  host (each has its own custodian), so the switchboard keeps, per user and host, the newest report
+  of each harness, plan and capability from any of that user's runners, and offers it on each of
+  that user's runners that reports X among its harnesses.
 - **What makes one:** the harness is installed on the runner's host (for `codex`, the Codex CLI on
-  the runner's `PATH`), the plan allows the capability ([below](#the-opt-in-on-the-plan)), and
-  the adapter's own check passes. For Codex that check is today's `health()`: the gates Codex's
+  the runner's `PATH`), a plan of the runner's OS user allows the capability
+  ([below](#the-opt-in-on-the-plan)), and the adapter's own check passes. For Codex that check is today's `health()`: the gates Codex's
   own image tool decides on, asked of `codex app-server` without the token (the feature, the
   plan, the provider's capability, the provider and its base URL, the sign-in's method). A
   capability whose harness is installed and whose plan allows it, but whose check fails, is
   reported with `ready: false` and the reason, so the owner can see why a runner doesn't make
   pictures; one whose harness isn't installed or whose plan doesn't allow it isn't reported.
-- **When it is checked:** when the runner links, and again after one of its calls ends
-  `unavailable` (the sign-in went, the plan changed), reporting the change. Each call still asks
-  the gates afresh (the adapter does today), so a stale fact costs one `unavailable` call, never
-  a wrong picture. Whether to check on any other occasion is an [open question](#open-questions).
+- **When it is checked** (owner's decision): when the runner starts and when it spawns a session,
+  reporting a change; nothing else checks it (no timer, no check again after a call ends
+  `unavailable`). The check runs in the background, and nothing watches it: it has no stall check
+  and no Stop. Each call still asks the gates afresh, so a stale fact costs one `unavailable` call,
+  never a wrong picture.
 - **Not the declared capabilities.** A session's `capabilities` (`codex`, `xcode`;
   [session facts](session-metadata.md#capabilities-per-running-instance)) are declared in a config
   and never probed, and only routing compares them. Model capabilities are found by the harness
@@ -177,47 +186,64 @@ interface ModelCapability {
 
 ### The opt-in on the plan
 
-Proposed, for the owner to settle ([open questions](#open-questions)): the plan says which model
-tools it may serve, in `custody.yaml` ([credential custody](credential-custody.md)), by the
-grants' capability names:
+The owner's decision: the plan says which model tools it may serve, in `custody.yaml`
+([credential custody](credential-custody.md)), by the grants' capability names:
 
 ```yaml
 plans:
   chatgpt:
     provider: codex
+    kind: codex-home # a Codex CLI sign-in in custody/chatgpt/auth.json
     allow: [images.generate] # optional: the model tools this plan may serve; none without it
 ```
 
-A runner offers a capability on a plan only when the plan is one its config gives it
-(`custody.plans`, or a session's own list) and the plan allows the capability. Nothing else is
-asked of the owner: no key in the bot config or the runner config turns it on. The bot's
+- **Runners without custody make no calls** (owner's decision): a runner whose config has no
+  `custody:` never asks the custodian, so it reports no capability and is never given a call. Its
+  sessions can still ask for pictures: the switchboard gives the calls to a capable runner.
+- **Any plan of the runner's user** that allows the capability counts, not only the ones its config
+  gives its sessions (`custody.plans`): the capability is the harness's and the plan's, whichever
+  runner of the user serves it.
+- **The plan's credentials, as custody makes them usable today.** Custody gives a runner a Claude
+  plan's `setup-token`; Codex plans were read but not served, and their proxies (custody's step 6)
+  aren't built. So a Codex plan serves model calls as a new kind, `codex-home`: a Codex CLI sign-in
+  of its own in the plan's folder (`custody/<plan>/auth.json`, made with
+  `CODEX_HOME=<folder> codex login`). The custodian checks the folder and the file as it checks a
+  token (the user's own, mode 700 and 600, not a link) and gives the runner the folder's path,
+  never the sign-in; the runner starts `codex app-server` with it as `CODEX_HOME`, as it starts the
+  check, and the adapter asks it for the token as before. The CLI refreshes the sign-in, and
+  nothing else uses that folder, so it has one refresher, and the user's own `~/.codex` is left
+  alone. A Codex plan of another kind is still not served. Once custody runs a proxy per Codex
+  plan, its kind can serve the same calls through the proxy.
+
+Nothing else is asked of the owner: no key in the bot config or the runner config turns it on. The bot's
 `extensions.images` section still says whether the bot has image tools at all; the plan says
 whether its account may be spent on them.
 
 ### Picking runners
 
-For each job, after the grant and the cap hook:
+For each job, after the grant and the cap hook (the grant prompt always comes first: owner's
+decision):
 
-1. **The candidates** are the `ready` capabilities of the runners linked to the bot, for the
-   bot's provider (`provider`), and its `model` when the config names one, that can do what the
-   call asks (`edits` for a call with inputs). Proposed, for the owner to confirm: only runners
-   whose OS user the bot trusts (the owner's own, or one in `share.trusted`: the `owner` flag the
-   spawn form's runner picker uses), since the call carries a person's prompt and pictures to that
-   runner and spends that user's plan.
-2. **No candidate:** the job ends `unavailable` ("no runner can make images now"), with what the
-   linked runners report as the reason when one reports `ready: false`. It isn't queued.
-3. **The calls:** a job for `count` pictures is `count` calls of one picture each. All of them start
-   at once, each given to the candidate with the fewest of this bot's calls in flight, in turn when
-   several tie, so a job spreads across runners (and across one runner's plans), and a runner may
-   make several at once. No limit is put on how many a runner takes.
-4. **Each call ends on its own:** pictures, or a failure in the provider error's kinds. A call that
+1. **The candidates** (owner's decision: "allowed, suitable with available limits"): the
+   capabilities the linked runners serve ([Capabilities as facts](#capabilities-as-facts)) that
+   are `ready`, for the bot's provider (`provider`), whose models include the config's `model` when
+   it names one, and that can do what the call asks (`edits` for a call with inputs), on a plan
+   whose limits are available. Any linked runner whose plan allows the capability, whoever's
+   (owner's decision): no restriction by OS user or trust.
+2. **Limits:** custody knows no plan's usage yet (plan facts are its step 4), so what is known is
+   the provider's own answer: a call that ends `limited` with a reset time takes its user's plan
+   out of the candidates until then. A `limited` with no reset time takes nothing out.
+3. **No candidate:** the job ends `unavailable` ("no runner can make images now"), with what the
+   linked runners report as the reason when one reports `ready: false`. It isn't queued. This is
+   only after the grant has passed; a refusal comes from a denial or the prompt's timeout.
+4. **The calls:** a job for `count` pictures is `count` calls of one picture each. All of them start
+   at once, each given to the next candidate in turn (round robin, owner's decision), so a job
+   spreads across runners (and across one runner's plans), and a runner may make several at once.
+   No limit is put on how many a runner takes.
+5. **Each call ends on its own:** pictures, or a failure in the provider error's kinds. A call that
    fails fails alone: the job ends `done` when every call made its picture, `partial` when some
    did (with `failures`), and `failed` or `unavailable` (the first call's error) when none did, as
    today.
-
-Proposed: whether a capable runner is there is also checked before the owner is asked, so nobody
-is prompted for a job that couldn't run; a call made after the answer picks again, since runners
-may have come or gone meanwhile.
 
 ### The wire
 
@@ -227,8 +253,8 @@ extensions' `part-call` channel: a model call is the core's, its pictures are la
 channel's 64 KB payloads, and it takes longer than its 60 s ceiling.
 
 ```
-runner → switchboard  runner {..., modelCapabilities: ModelCapability[]}        (the claim)
-runner → switchboard  {type: "model-capabilities", sessionId, capabilities}     (when they change)
+runner → switchboard  runner {..., modelFacts: {runner, harnesses, capabilities}} (the claim)
+runner → switchboard  {type: "model-capabilities", sessionId, facts}            (when they change)
 switchboard → runner  event {type: "model-call", call, bot, capability, provider, plan?,
                              request: {model, prompt, size: "auto", quality?, background?,
                                        format?, inputs?: [{transfer, size, mime, name?}]}}
@@ -259,8 +285,8 @@ switchboard → runner  event {type: "model-call-cancel", call}
   nothing more.
 - **A runner that goes away mid-call** (its link closes, or the runner stops): the switchboard
   ends that call `failed` ("the runner making it went away"), and the job's other calls go on, so
-  the job can still end `partial`. It is not sent to another runner: the picture may already have
-  been made and spent (an [open question](#open-questions)). On its side the runner aborts every
+  the job can still end `partial`. It is not sent to another runner (owner's decision: it is the
+  caller's concern), even one the runner never started. On its side the runner aborts every
   call whose link to the bot closed, since there is nobody to give the picture to: jobs live in
   the switchboard's memory, and a restart ends them.
 - An older runner reports no model capabilities, so it is never given a call.
@@ -274,9 +300,10 @@ watches it (owner's decision), with its own stall checks (`runner: stall:`, `--s
 - **Aged as a tool call,** with the runner's `tool` threshold and no threshold of its own, from
   the moment the runner starts it, whether a turn runs or not. The owner's prompt is over by then
   (a call goes out only after the grant), so no wait has to be taken out.
-- **Reported** once, silently, to the owner of the bot the call came for, in the runner's
-  topic there (where its stall notices go), naming the call (the capability, the job, whom it is
-  for; never the prompt), with **✖ Cancel** and **⏳ Keep waiting**. Only the owner's press counts.
+- **Reported** once, silently, to the owner of the bot the call came for, in the topic of the
+  runner's session whose link carried the call (where its stall notices go), naming the call
+  (the capability and the call; never the prompt), with **✖ Cancel** and **⏳ Keep waiting**. Only
+  the owner's press counts.
 - **Cancel** aborts the call in the runner, which answers `model-call-result` with `failed`, "the
   bot's owner cancelled it"; the job goes on with its other calls.
 - When the call ends by itself after its notice, the notice says so and loses its buttons.
@@ -296,8 +323,7 @@ doctor or a call), and so has nothing to watch or stop
 moves into the runners as the capability check above, and `/teleclaude status` and `doctor` show
 the runners' facts: the extension's line lists the runners (and plans) that make pictures, or says
 none does, with each `ready: false` reason and fix. The check's `codex app-server`, in the runner,
-is watched by the runner's stall checks as a call is; its notice's Stop kills that process
-(proposed: it is not a model call, but it hangs the same way).
+runs in the background and is not watched (owner's decision): no stall check, no Stop.
 
 ### No session needed
 
@@ -912,38 +938,35 @@ outside the per-user grants and the metering. It stays for now (owner's decision
 3. The app method: the manifest's `images`, `<mount>_tc/images/*`, `app.images` in the client
    library and its types.
 4. Metering: the roll-up, the `/usage` view, metrics, the cap hook.
-5. Model calls in runners ([Where model calls run](#where-model-calls-run)), proposed: the plan's
+5. Model calls in runners ([Where model calls run](#where-model-calls-run)): the plan's
    `allow` and the custodian's answer; the runner's capability check and its facts; the wire, with
    the inputs and pictures as transfers; the dispatch in the switchboard and the jobs calling it;
    the stall check on calls; `status` and `doctor` from the facts; then the provider, its health
    check and any job watch removed from the switchboard.
 
-## Open questions
+## Decisions
 
-About [Where model calls run](#where-model-calls-run), for the owner:
+The owner's answers about [Where model calls run](#where-model-calls-run), binding:
 
-1. **Where the opt-in lives.** Proposed: `allow: [images.generate]` on the plan in `custody.yaml`.
-   The key's name, and whether it belongs there at all, are the owner's.
-2. **Runners without custody.** Custody is opt-in, and Codex plans are read but not served yet,
-   so a runner's Codex today runs on the harness's own login (`CODEX_HOME`), which has no plan to
-   carry the opt-in. Do such runners make no pictures until Codex plans are served, or does the
-   harness's own login get an opt-in somewhere (and where)?
-3. **A Codex plan's credentials for the call.** Custody holds a Codex plan in a proxy of its
-   own, and converting a sign-in signs the user's own `codex` out. The adapter needs `codex app-server` with
-   the plan's sign-in (as the custodian's usage read would, a throwaway `CODEX_HOME`), or the
-   plan's proxy, whose `/v1/images/*` route reaches the same endpoint. Which, is custody's step 6
-   to settle with this.
-4. **Other users' runners.** Proposed: only runners the bot trusts (the owner's, `share.trusted`)
-   are given calls. Or every linked runner that offers the capability, since its user opted the
-   plan in?
-5. **A runner gone mid-call.** Proposed: that call fails, and is not given to another runner,
-   since the picture may already have been made and spent. Should a call the runner never started
-   (no input fetched, nothing answered) be given to another?
-6. **When the facts are checked again.** Proposed: at link, and after a call ends `unavailable`.
-   Also when the owner asks `status` or `doctor`, or on a timer?
-7. **Asking before the prompt.** Proposed: a job with no capable runner ends `unavailable` before
-   the owner is asked. Today the grant comes first.
-8. **The metering's dimensions.** Whether the images roll-up names the runner and the plan that
-   made each picture, beside what it counts now.
-9. **The stall notice's place.** Proposed: the runner's topic on the bot the call came for, as
-   its other stall notices; and the check's `codex app-server` watched the same way, with Stop.
+1. **Where the opt-in lives:** on the custody plan, `allow: [images.generate]` in `custody.yaml`
+   ([The opt-in on the plan](#the-opt-in-on-the-plan)).
+2. **Runners without custody** make no calls. Their sessions can still ask for pictures through
+   the switchboard, which gives the calls to a capable runner.
+3. **Which runner and plan make a call:** "allowed, suitable with available limits, round robin if
+   multiple": the plans that allow the capability, suit the call (the model, edits when it has
+   inputs) and have limits available as custody knows them, taken in turn
+   ([Picking runners](#picking-runners)). A plan's credentials are used the way custody makes them
+   usable now: a `codex-home` plan's sign-in folder.
+4. **Whose runners:** any linked runner whose plan allows the capability, whatever its user and
+   trust.
+5. **A runner gone mid-call:** that call fails alone, and is not given to another runner: "it's
+   caller concern".
+6. **When capabilities are checked:** when the runner starts and when it spawns a session; nothing
+   else (no timer, no check again after an `unavailable` call). A capability is a fact of a
+   harness and a plan, and any runner of that OS user that can run the harness can serve it.
+7. **No capable runner:** the grant prompt always comes first; a job ends `unavailable` only after
+   the grant has passed and no capable runner is found. A refusal comes from a denial or the
+   prompt's timeout.
+8. **Metering:** each metering record names the runner and the plan (a change of its own, to the
+   metering of every kind); image calls fill them in once it is there.
+9. **The capability check** runs in the background and is not watched: no stall check, no Stop.

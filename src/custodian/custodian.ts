@@ -12,12 +12,14 @@
  */
 import { createServer, type Server, type Socket } from "node:net";
 import {
+  CODEX_HOME_KIND,
   type CustodianReply,
   type CustodianRequest,
   type Custody,
   CustodyError,
   type CustodyPaths,
   type CustodyPlan,
+  codexAuthFile,
   custodyLine,
   type PlanInfo,
   parseCustodianRequest,
@@ -92,12 +94,24 @@ export class Custodian {
         error: `there is no plan ${name} in ${this.#deps.paths.file}${known.length === 0 ? "" : ` (its plans: ${known.join(", ")})`}`,
       };
     }
-    if (plan.provider !== "claude") {
+    if (!served(plan)) {
       return { id, ok: false, error: `plan ${name} is a ${plan.provider} plan: not served yet` };
     }
     const problem = await this.#problem(plan);
     if (problem !== undefined) {
       return { id, ok: false, error: `plan ${name}: ${problem}` };
+    }
+    if (plan.provider === "codex") {
+      // Where its sign-in is, never the sign-in: the CLI started there reads and refreshes it.
+      this.#deps.log(`gave plan ${name}'s sign-in folder`);
+      return {
+        id,
+        ok: true,
+        type: "credentials",
+        plan: name,
+        provider: "codex",
+        codexHome: planDir(this.#deps.paths, name),
+      };
     }
     const file = setupTokenFile(this.#deps.paths, name);
     const token = (await this.#deps.files.read(file))?.trim();
@@ -112,14 +126,16 @@ export class Custodian {
     const custody = await this.#custody();
     const plans: PlanInfo[] = [];
     for (const plan of custody.plans.values()) {
-      const problem =
-        plan.provider === "claude" ? await this.#problem(plan) : "not served yet (Claude only)";
+      const problem = served(plan)
+        ? await this.#problem(plan)
+        : `not served yet (Claude plans, and Codex plans of kind ${CODEX_HOME_KIND})`;
       plans.push({
         name: plan.name,
         provider: plan.provider,
         kind: plan.kind,
         ...(plan.created !== undefined && { created: plan.created }),
         ...(problem !== undefined && { problem }),
+        ...(plan.allow.length > 0 && { allow: plan.allow }),
       });
     }
     return { id, ok: true, type: "plans", plans, warnings: custody.warnings };
@@ -143,7 +159,10 @@ export class Custodian {
     return parseCustody(text, file);
   }
 
-  /** Why a Claude plan's token can't be given (its folders and file checked), or undefined. */
+  /**
+   * Why a plan's credentials can't be given (its folders and file checked: a Claude plan's
+   * token, a Codex plan's sign-in), or undefined.
+   */
   async #problem(plan: CustodyPlan): Promise<string | undefined> {
     const { paths, files } = this.#deps;
     const base = await files.facts(paths.dir);
@@ -163,7 +182,10 @@ export class Custodian {
     if (dirLoose !== undefined) {
       return `${dir} ${dirLoose} (chmod 700 ${dir})`;
     }
-    const file = setupTokenFile(paths, plan.name);
+    const file =
+      plan.provider === "codex"
+        ? codexAuthFile(paths, plan.name)
+        : setupTokenFile(paths, plan.name);
     const fileFacts = await files.facts(file);
     if (fileFacts === undefined) {
       return `there is no ${file}`;
@@ -188,6 +210,11 @@ export class Custodian {
     }
     return undefined;
   }
+}
+
+/** Whether the custodian gives a plan's credentials: a Claude plan's token, a Codex sign-in's folder. */
+function served(plan: CustodyPlan): boolean {
+  return plan.provider === "claude" || plan.kind === CODEX_HOME_KIND;
 }
 
 /**

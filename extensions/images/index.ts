@@ -4,11 +4,15 @@ import {
   type ExtensionDefinition,
   type ExtensionStatus,
 } from "../../src/extension-sdk/index.js";
+import {
+  CODEX_PROVIDER,
+  type CodexImageDeps,
+  CodexImageProvider,
+} from "../../src/runner/harness/codex-images.js";
+import type { ImageProvider, ProviderHealth } from "../../src/shared/images.js";
 import { registerAppMethod } from "./app-method.js";
-import { CODEX_PROVIDER, type CodexImageDeps, CodexImageProvider } from "./codex.js";
 import { type ImagesConfig, parseImagesSection } from "./config.js";
 import { ImageJobs } from "./jobs.js";
-import type { ImageProvider, ProviderHealth } from "./provider.js";
 import { registerSessionTool } from "./session-tool.js";
 
 /**

@@ -55,6 +55,7 @@ import { type AttachIdentity, cleanSessionName, isUuid, MAX_IDENTITY_NAME } from
 import { IMAGE_USAGE_BYS, type ImageUsageReport } from "./image-usage.js";
 import type { InlineDiscoverEvent } from "./inline.js";
 import type { JobsReport } from "./jobs.js";
+import { type ModelFacts, parseModelFacts } from "./model-calls.js";
 import type { ImageResultEvent } from "./model-results.js";
 import {
   type OneShotLinkOutcome,
@@ -1211,6 +1212,11 @@ type RequestKind =
       /** The models it offers for spawns, by provider (discovered, filtered). */
       models?: ProviderModels[];
       /**
+       * The model tools its harness hosts can serve, on which plans
+       * (docs/design/model-tools.md#capabilities-as-facts); absent: none, or not checked yet.
+       */
+      modelFacts?: ModelFacts;
+      /**
        * The spawns it discarded since it started (their ids): the switchboard
        * drops its records of whom they were for.
        */
@@ -1218,6 +1224,11 @@ type RequestKind =
     }
   /** A runner's models for spawns changed: only from a runner's link. */
   | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
+  /**
+   * A runner's model tools changed (it checked them when it started, or spawned a session):
+   * the whole of them, only from a runner's link.
+   */
+  | { id: number; type: "model-capabilities"; sessionId: string; facts: ModelFacts }
   /**
    * A runner's busy folders changed (a spawn started or ended, a session
    * exited): only from a runner's link.
@@ -3865,6 +3876,11 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       let parts: RunnerExtensionInfo[] | undefined;
       let report: BusyReport | undefined;
       let offered: ProviderModels[] | undefined;
+      const modelFacts =
+        record.modelFacts === undefined ? undefined : parseModelFacts(record.modelFacts);
+      if (record.modelFacts !== undefined && modelFacts === undefined) {
+        throw new ProtocolError("modelFacts must be a runner's model facts");
+      }
       try {
         parts = extensions === undefined ? undefined : parseRunnerExtensions(extensions);
         report = busy === undefined ? undefined : parseBusyReport(busy);
@@ -3883,8 +3899,16 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(parts !== undefined && { extensions: parts }),
         ...(report !== undefined && { busy: report }),
         ...(offered !== undefined && { models: offered }),
+        ...(modelFacts !== undefined && { modelFacts }),
         ...(ended !== undefined && ended.length > 0 && { endedSpawns: ended }),
       };
+    }
+    case "model-capabilities": {
+      const facts = parseModelFacts(record.facts);
+      if (facts === undefined) {
+        throw new ProtocolError("facts must be a runner's model facts");
+      }
+      return { id, type, sessionId, facts };
     }
     case "spawn-models": {
       try {

@@ -9,6 +9,7 @@
  */
 
 import type { BudgetFact, BudgetSource } from "../../shared/budget.js";
+import type { ModelCapability } from "../../shared/model-calls.js";
 import type { LimitWindow } from "../../shared/protocol.js";
 import type { ApiErrorInfo } from "../api-errors.js";
 import type { KillOutcome, ToolMatch } from "../processes.js";
@@ -259,6 +260,26 @@ export interface HarnessAdapter {
     everyMs: number,
     log: (line: string) => void,
   ): HarnessLimits;
+  /**
+   * The model tools it can serve on a custody plan (docs/design/model-tools.md#capabilities-as-facts),
+   * with `env` the environment the plan's calls run in (its credentials in it): one entry per
+   * capability the plan allows and the harness serves, `ready` saying whether it can be called now.
+   * None when the harness isn't installed here, the plan isn't one it calls on, or the plan allows
+   * nothing it serves. Without it: the harness serves no model tools.
+   */
+  modelCapabilities?(
+    plan: ModelPlan,
+    env: Readonly<Record<string, string | undefined>>,
+  ): Promise<ModelCapability[]>;
+}
+
+/** A custody plan as the harness's model tools see it: no secret. */
+export interface ModelPlan {
+  name: string;
+  /** The plan's provider (`claude`, `codex`). */
+  provider: string;
+  /** The model tools it allows (`allow:` in `custody.yaml`). */
+  allow: readonly string[];
 }
 
 /**

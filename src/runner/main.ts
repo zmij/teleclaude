@@ -53,6 +53,7 @@ import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/ext
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
+import type { ModelFacts } from "../shared/model-calls.js";
 import { runtimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import { sandboxSocketPath } from "../shared/sandboxes.js";
@@ -90,9 +91,11 @@ import {
   askCustodian,
   CustodianClient,
   claudeCredentials,
+  codexCredentials,
   currentPlan,
   custodian as custodianCommand,
   custodianRunning,
+  custodyPlans,
   keyWarning,
   OVERRIDING_KEYS,
   planProblem,
@@ -115,6 +118,7 @@ import {
 } from "./leftovers.js";
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
 import { migrate, migrateDeps } from "./migrate.js";
+import { ModelCapabilities } from "./model-capabilities.js";
 import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
 import { SessionOutput } from "./output.js";
 import { RunnerPartChannel } from "./part-channel.js";
@@ -584,6 +588,34 @@ async function runRunner(run: RunArgs): Promise<number> {
       }
     },
   });
+  // The model tools its harness hosts serve on its user's plans (docs/design/model-tools.md):
+  // only with custody, checked when it starts and when it spawns a session.
+  const modelTools =
+    custodian === undefined
+      ? undefined
+      : new ModelCapabilities(
+          {
+            runner: randomBytes(12).toString("hex"),
+            adapters: HARNESS_ADAPTERS,
+            plans: () => custodyPlans((request) => custodian.ask(request)),
+            // Only Codex serves model tools, so far: a Codex plan's sign-in folder.
+            planEnv: async (plan) => {
+              if (plan.provider !== "codex") {
+                throw new Error(`no model tools are served on ${plan.provider} plans`);
+              }
+              return {
+                ...process.env,
+                ...(await codexCredentials(plan.name, (request) => custodian.ask(request))),
+              };
+            },
+            log,
+          },
+          () => {
+            for (const session of sessions.values()) {
+              session.link.reportModelFacts();
+            }
+          },
+        );
   /** A session on Anthropic listed Claude's models: the catalog asks again when they changed. */
   const onClaudeModels = (models: string[]): void => {
     if (anthropicModels.report(models)) {
@@ -870,6 +902,8 @@ async function runRunner(run: RunArgs): Promise<number> {
         records.push(record);
         await keepRecords();
         await startSpawn(record, prepared.message, spec.resume);
+        // A spawn checks the model tools again (owner's decision), in the background.
+        void modelTools?.check("spawn");
         log(
           `the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}${record.label === undefined ? "" : ` (${record.label})`}`,
         );
@@ -1047,6 +1081,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     busy: () => busy.report(),
     onBusy: (folders) => busy.setOthers(folders),
     models: () => catalog.list(),
+    ...(modelTools !== undefined && { modelFacts: () => modelTools.facts }),
     onClaudeModels,
   };
   let codex: CodexSignIn | undefined;
@@ -1102,6 +1137,8 @@ async function runRunner(run: RunArgs): Promise<number> {
   if (configFile !== undefined) {
     log(`runner config: ${configFile}`);
   }
+  // The model tools, checked once it starts (owner's decision), in the background.
+  void modelTools?.check("start");
   if (codexEnvironment !== undefined) {
     log(
       `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`,
@@ -1483,6 +1520,8 @@ interface SessionCommon {
   onBusy(folders: OtherBusyFolder[]): void;
   /** The models it offers for spawns, by provider. */
   models(): ProviderModels[];
+  /** The model tools it serves (docs/design/model-tools.md); none without custody. */
+  modelFacts?: () => ModelFacts | undefined;
   /** A session on Anthropic listed Claude's models (its `initialize` answer). */
   onClaudeModels(models: string[]): void;
 }
@@ -1632,6 +1671,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onBusy: common.onBusy,
       endedSpawns: common.endedSpawns,
       models: common.models,
+      ...(common.modelFacts !== undefined && { modelFacts: common.modelFacts }),
     },
   );
   // The custody plan it runs on: the owner's choice (kept in its state) while in its list.

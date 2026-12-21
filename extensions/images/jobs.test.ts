@@ -7,6 +7,12 @@ import type {
   PermissionVerdict,
   WatchedJob,
 } from "../../src/extension-sdk/index.js";
+import {
+  ImageError,
+  type ImageProvider,
+  type ImageRequest,
+  type ImageResult,
+} from "../../src/shared/images.js";
 import type { ImagesConfig } from "./config.js";
 import {
   CANCELLED_REASON,
@@ -15,7 +21,6 @@ import {
   ImageJobs,
   type JobContext,
 } from "./jobs.js";
-import { ImageError, type ImageProvider, type ImageRequest, type ImageResult } from "./provider.js";
 
 const allowed: PermissionVerdict = {
   outcome: "allowed",

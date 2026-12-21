@@ -255,9 +255,10 @@ export const runClaude: ClaudeRunner = (args, timeoutMs) =>
   });
 
 /** `codex app-server`, without a shell. */
-export function spawnCodex(): CodexProcess {
+export function spawnCodex(env?: NodeJS.ProcessEnv): CodexProcess {
   const child: ChildProcess = spawn("codex", ["app-server"], {
     stdio: ["pipe", "pipe", "ignore"],
+    ...(env !== undefined && { env }),
     windowsHide: true,
   });
   let exited = false;

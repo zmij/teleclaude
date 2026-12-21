@@ -41,6 +41,7 @@ import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { cleanSessionName, MAX_IDENTITY_NAME } from "../shared/identity.js";
 import type { ImageUsageBy, ImageUsageReport } from "../shared/image-usage.js";
 import type { JobsReport } from "../shared/jobs.js";
+import type { ModelFacts } from "../shared/model-calls.js";
 import { type ImageResultEvent, madeImages } from "../shared/model-results.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import type {
@@ -282,6 +283,7 @@ import {
 import { ago } from "./health.js";
 import type { TimerFire, TimerFireSkipped } from "./jobs.js";
 import { clockText, readingOf, untilText } from "./limits.js";
+import { type LinkedFacts, type Servable, servable } from "./model-facts.js";
 import {
   Multicasts,
   multicastLine,
@@ -1896,6 +1898,9 @@ export class SwitchboardServer {
       busy?: BusyReport;
       /** The models it offers for spawns, by provider: for the spawn form (step 2). */
       models?: readonly ProviderModels[];
+      /** The model tools its harness hosts serve (docs/design/model-tools.md), and since when. */
+      modelFacts?: ModelFacts;
+      modelFactsAt?: number;
     }
   >();
   /**
@@ -7730,6 +7735,37 @@ export class SwitchboardServer {
     };
   }
 
+  /**
+   * What the linked runners' harness hosts can serve now, by their facts
+   * (docs/design/model-tools.md#capabilities-as-facts): each runner once, with a link to send a
+   * call on, and each capability its user's runners found through a harness it can run.
+   */
+  servableModels(): Servable<{ connection: ConnectionId; sessionId: string }>[] {
+    const links: LinkedFacts<{ connection: ConnectionId; sessionId: string }>[] = [];
+    for (const [sessionId, runner] of this.#runners) {
+      if (runner.modelFacts === undefined) {
+        continue;
+      }
+      links.push({
+        link: { connection: runner.connection, sessionId },
+        name: runner.name,
+        user: this.#userKey(runner.connection),
+        facts: runner.modelFacts,
+        at: runner.modelFactsAt ?? 0,
+      });
+    }
+    return servable(links);
+  }
+
+  /** The OS user (and host) a connection proved to be, as one key: plans are per user and host. */
+  #userKey(connection: ConnectionId): string {
+    const principal = this.#principals.get(connection) ?? { kind: "local" };
+    if (principal.kind === "shared") {
+      return `${principal.user}@${principal.host ?? ""}`;
+    }
+    return principal.kind;
+  }
+
   /** The runner's connection of the session with this identity, when one is linked. */
   #runnerOf(identity: string): ConnectionId | undefined {
     for (const [sessionId, runner] of this.#runners) {
@@ -9122,6 +9158,10 @@ export class SwitchboardServer {
           ...(request.extensions !== undefined && { extensions: request.extensions }),
           ...(request.busy !== undefined && { busy: request.busy }),
           ...(request.models !== undefined && { models: request.models }),
+          ...(request.modelFacts !== undefined && {
+            modelFacts: request.modelFacts,
+            modelFactsAt: Date.now(),
+          }),
         });
         this.#checkRunnerCommands();
         if (request.endedSpawns !== undefined) {
@@ -9187,6 +9227,18 @@ export class SwitchboardServer {
           return;
         }
         runner.models = request.models;
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "model-capabilities": {
+        // Any linked runner's, whoever's: a plan's user opted it in (owner's decision).
+        const runner = this.#runners.get(sessionId);
+        if (runner === undefined || runner.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's runner reports these");
+          return;
+        }
+        runner.modelFacts = request.facts;
+        runner.modelFactsAt = Date.now();
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
