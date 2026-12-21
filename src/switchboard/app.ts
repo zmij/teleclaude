@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
+import QRCode from "qrcode";
 import type {
   AppInfo as ExtensionAppInfo,
   ExtensionButton,
@@ -143,6 +144,7 @@ import { type Dialog, type DialogKey, Dialogs, dialogView } from "./dialogs.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { Drops, type LinkSent } from "./drops.js";
 import { EditRelay } from "./edits.js";
+import { type EnvoyLoginWatch, envoyForm } from "./envoy-form.js";
 import { EventRouter } from "./event-router.js";
 import {
   type BundledManifest,
@@ -403,10 +405,12 @@ export const MAX_MENU_COMMANDS = 100;
 /**
  * The owner's commands that are in no {@link BOT_COMMANDS} entry, because they aren't
  * routed as the switchboard's own: `/plans` opens the plans dialogue in the owner's
- * private chat, and in a session's topic stays the runner's.
+ * private chat, and in a session's topic stays the runner's; `/envoy` opens the dialogue of the
+ * Telegram account the bot uses through the envoy (listed only for a bot whose config names one).
  */
 export const OWNER_MENU_COMMANDS: readonly MenuCommand[] = [
   { command: "plans", description: "The bot's plans: usage, log in, capabilities" },
+  { command: "envoy", description: "Your Telegram account the envoy logs in to" },
 ];
 
 export function runnerMenu(base: readonly MenuCommand[], runner: RunnerMenu): MenuCommand[] {
@@ -469,7 +473,9 @@ async function publishMenus(
   const ownerBase = [
     ...configured(false, true),
     ...toMenu(entries, false),
-    ...OWNER_MENU_COMMANDS.filter(({ command }) => !commands.has(command)),
+    ...OWNER_MENU_COMMANDS.filter(
+      ({ command }) => !commands.has(command) && (command !== "envoy" || bot.envoy !== undefined),
+    ),
   ];
   const harness = runnerMenu(ownerBase, {
     ...runner,
@@ -2465,6 +2471,38 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   };
 
   /**
+   * The owner's bare `/envoy` in their private chat: the dialogue of the Telegram account the bot
+   * uses through the envoy (docs/envoy.md#logging-in-from-the-bot). False when the message is no
+   * such command.
+   */
+  const envoyCommand = async (message: TgMessage): Promise<boolean> => {
+    if (
+      message.chat.type !== "private" ||
+      message.chat.id !== bot.ownerId ||
+      message.from?.id !== bot.ownerId
+    ) {
+      return false;
+    }
+    const command = /^\/envoy(?:@([A-Za-z0-9_]+))?\s*$/.exec(message.text ?? "");
+    if (
+      command === null ||
+      (command[1] !== undefined &&
+        command[1].toLowerCase() !== (identity.username ?? "").toLowerCase())
+    ) {
+      return false;
+    }
+    const threadId = threadOf(message);
+    void envoyForms
+      .open({
+        chatId: message.chat.id,
+        threadId,
+        input: threadId === undefined ? {} : { threadId },
+      })
+      .catch((error: unknown) => log(`/envoy failed: ${(error as Error).message}`));
+    return true;
+  };
+
+  /**
    * The owner's `/brief [on|off]` and `/digest` in a sandbox session's topic of their DM
    * (#409): whether the session's briefs come there, and its digest now. The switchboard's,
    * whoever the topic's messages go to (the session with owner-terminal, else the front desk);
@@ -3921,6 +3959,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
     // The owner's /plans outside a session's topic: the plans dialogue (in one, the runner's).
     if (fresh && (await plansCommand(received))) {
+      return;
+    }
+    // The owner's /envoy: the dialogue of the account the bot uses through the envoy.
+    if (fresh && (await envoyCommand(received))) {
       return;
     }
     const message = await moveTagged(withMovedReply(received));
@@ -5896,6 +5938,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const appsHttp = apps === undefined ? undefined : new AppsHttp(apps);
   // The listener's own routes (http-routes.ts): the one-shot links' pages, on the apps' public URL.
   const httpRoutes = new HttpRoutes();
+  /**
+   * The envoy logins the owner runs from `/envoy` (docs/envoy.md#logging-in-from-the-bot), by id:
+   * their account, and the dialogue's ears for their steps and their page's answer.
+   */
+  const envoyLogins = new Map<string, EnvoyLoginWatch & { account: string }>();
   const drops =
     apps === undefined || bot.apps === undefined
       ? undefined
@@ -5925,6 +5972,27 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           notify: (identity, event) => server.deliverToIdentity(event, identity),
           events: events.child("links"),
           now,
+          // The envoy's login pages: Mini App pages, the owner's only; the answer goes on the
+          // account's envoy link and nowhere else.
+          checkInitData: (() => {
+            const key = webAppKey(bot.token);
+            return (raw: string, at: number) => checkInitData(raw, key, at);
+          })(),
+          envoyAnswer: (login, answer) => {
+            const watch = envoyLogins.get(login);
+            if (watch === undefined) {
+              return false;
+            }
+            const sent = server.sendEnvoy(watch.account, {
+              type: "envoy-login-answer",
+              login,
+              answer,
+            });
+            if (sent) {
+              watch.answered();
+            }
+            return sent;
+          },
         });
   if (drops !== undefined) {
     httpRoutes.register("core", drops.route());
@@ -6297,6 +6365,90 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     formPort,
   );
   forms.add(plansForms);
+  /**
+   * The QR code of an envoy login, a photo of its own in the owner's private chat: sent once,
+   * replaced in place as the token expires, deleted once the login moves on. Protected (no
+   * forwarding or saving); its file is made in a private temporary folder and removed at once.
+   * One change at a time.
+   */
+  let envoyQrMessage: number | undefined;
+  let envoyQrQueue: Promise<unknown> = Promise.resolve();
+  const envoyQrInTurn = (work: () => Promise<void>): Promise<void> => {
+    const next = envoyQrQueue.then(work);
+    envoyQrQueue = next.catch(() => undefined);
+    return next;
+  };
+  const envoyQrCaption =
+    "Scan this in Telegram on another device logged in to your account: Settings → Devices → Link Desktop Device.";
+  const envoyQr = {
+    show: (url: string, threadId: number | undefined) =>
+      envoyQrInTurn(async () => {
+        const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-qr-"));
+        try {
+          const file = path.join(dir, "login.png");
+          await QRCode.toFile(file, url, { type: "png", width: 512, margin: 2 });
+          if (envoyQrMessage === undefined) {
+            const sent = (await telegram.callApiWithFiles("sendPhoto", {
+              chat_id: bot.ownerId,
+              ...(threadId !== undefined && { message_thread_id: threadId }),
+              photo: { localFile: file },
+              caption: envoyQrCaption,
+              protect_content: true,
+            })) as { message_id?: unknown };
+            if (typeof sent.message_id === "number") {
+              envoyQrMessage = sent.message_id;
+            }
+          } else {
+            await telegram.callApiWithFiles("editMessageMedia", {
+              chat_id: bot.ownerId,
+              message_id: envoyQrMessage,
+              media: { type: "photo", media: { localFile: file }, caption: envoyQrCaption },
+            });
+          }
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      }),
+    clear: () =>
+      envoyQrInTurn(async () => {
+        const messageId = envoyQrMessage;
+        envoyQrMessage = undefined;
+        if (messageId !== undefined) {
+          await telegram
+            .callApi("deleteMessage", { chat_id: bot.ownerId, message_id: messageId })
+            .catch((error: unknown) =>
+              log(`deleting the envoy's QR code failed: ${(error as Error).message}`),
+            );
+        }
+      }),
+  };
+  // /envoy: the Telegram account the bot uses through the envoy (docs/envoy.md).
+  const envoyForms = new FormEngine(
+    envoyForm({
+      account: readBotEnvoy,
+      // The server is made later on: read when the dialogue asks.
+      link: (account) => server.envoyLink(account),
+      send: (account, event) => server.sendEnvoy(account, event),
+      ...(drops !== undefined && {
+        pages: {
+          mint: (spec) => drops.mintEnvoy(spec),
+          end: (hash) => drops.endEnvoy(hash),
+        },
+      }),
+      qr: envoyQr,
+      watch: (login, account, watch) => {
+        envoyLogins.set(login, { ...watch, account });
+        return () => {
+          envoyLogins.delete(login);
+        };
+      },
+      ownerId: bot.ownerId,
+      tracer: telemetry.tracer,
+      now,
+    }),
+    formPort,
+  );
+  forms.add(envoyForms);
   /**
    * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,
@@ -7869,6 +8021,20 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     planFact: (fact) => store.planFacts.record(fact),
     // The envoy: the account the bot uses, if any (docs/design/user-login.md#a-bot-opts-in).
     envoyAccount: readBotEnvoy,
+    // The owner's logins from /envoy: their steps, and their link's end.
+    envoyLogin: (account, login, step) => {
+      const watch = envoyLogins.get(login);
+      if (watch?.account === account) {
+        watch.step(step);
+      }
+    },
+    envoyLinkClosed: (account, why) => {
+      for (const watch of [...envoyLogins.values()]) {
+        if (watch.account === account) {
+          watch.step({ kind: "failed", error: why ?? "the envoy's link to this bot closed" });
+        }
+      }
+    },
     runtimeSettings: {
       report: () => runtimeSettings.report(),
       save: (expect) => runtimeSettings.save(expect),

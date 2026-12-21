@@ -18,6 +18,15 @@ class FakeConnection implements LinkConnection {
   onClose(listener: () => void): void {
     this.#close.push(listener);
   }
+  readonly events: ((event: unknown) => void)[] = [];
+  onEvent(listener: (event: unknown) => void): void {
+    this.events.push(listener);
+  }
+  push(event: unknown): void {
+    for (const listener of this.events) {
+      listener(event);
+    }
+  }
   close(): void {
     this.closed = true;
     for (const listener of this.#close) {
@@ -102,7 +111,7 @@ describe("the envoy's links", () => {
     expect(logs[0]).toContain("refused the link");
   });
 
-  it("closes the links of a bot no longer listed, and all of a logged-out account", async () => {
+  it("closes the links of a bot no longer listed, and all of an account gone", async () => {
     const connections = new Map<string, FakeConnection>();
     const { links } = setUp(async (bot) => {
       const connection = new FakeConnection();
@@ -117,5 +126,73 @@ describe("the envoy's links", () => {
     links.set("personal", [], undefined, { state: "logged-out" });
     expect(connections.get("b")?.closed).toBe(true);
     expect(links.info("personal")).toEqual([]);
+  });
+
+  it("links an account not logged in without a user, and registers again when it logs in or out", async () => {
+    const connection = new FakeConnection();
+    const { links } = setUp(async () => connection);
+    links.set("personal", ["my_bot"], undefined, { state: "logged-out" });
+    await flush();
+    expect(connection.requests[0]).toEqual({
+      type: "envoy",
+      sessionId: "envoy:personal",
+      account: "personal",
+      version: "1.2.3",
+    });
+    links.set("personal", ["my_bot"], 42, { state: "logged-in" });
+    await flush();
+    expect(connection.requests.at(-1)).toMatchObject({ type: "envoy", userId: 42 });
+    expect(connection.closed).toBe(false);
+    links.set("personal", ["my_bot"], undefined, { state: "logged-out" });
+    await flush();
+    expect(connection.requests.at(-1)).toEqual({
+      type: "envoy",
+      sessionId: "envoy:personal",
+      account: "personal",
+      version: "1.2.3",
+    });
+  });
+
+  it("closes a link whose switchboard refuses the login's user, and tries again at the next", async () => {
+    const connection = new FakeConnection();
+    const { links } = setUp(async () => connection);
+    links.set("personal", ["my_bot"], undefined, { state: "logged-out" });
+    await flush();
+    connection.refuse = new SwitchboardError("envoy-refused", "not this bot's owner");
+    links.set("personal", ["my_bot"], 7, { state: "logged-in" });
+    await flush();
+    expect(connection.closed).toBe(true);
+    expect(links.info("personal")[0]?.state).toBe("refused");
+    connection.refuse = undefined;
+    connection.closed = false;
+    links.set("personal", ["my_bot"], 42, { state: "logged-in" });
+    await flush();
+    expect(links.info("personal")[0]?.state).toBe("linked");
+  });
+
+  it("passes the switchboard's events on, tells requests on a link, and its end", async () => {
+    const connection = new FakeConnection();
+    const events: unknown[] = [];
+    const closed: string[] = [];
+    const links = new Links({
+      connect: async () => connection,
+      version: "1.2.3",
+      log: () => {},
+      onEvent: (account, bot, event) => events.push({ account, bot, event }),
+      onClose: (account, bot) => closed.push(`${account}/${bot}`),
+    });
+    await expect(links.request("personal", "my_bot", { type: "ping" } as never)).rejects.toThrow(
+      "isn't linked",
+    );
+    links.set("personal", ["my_bot"], undefined, { state: "logged-out" });
+    await flush();
+    connection.push({ type: "envoy-logout", account: "personal" });
+    expect(events).toEqual([
+      { account: "personal", bot: "my_bot", event: { type: "envoy-logout", account: "personal" } },
+    ]);
+    await links.request("personal", "my_bot", { type: "ping" } as never);
+    expect(connection.requests.at(-1)).toEqual({ type: "ping" });
+    connection.close();
+    expect(closed).toEqual(["personal/my_bot"]);
   });
 });

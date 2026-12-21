@@ -37,8 +37,12 @@ import {
   ACCOUNT_STATES,
   type AccountStateName,
   ENVOY_LINK_KEY,
+  type EnvoyLinkEvent,
   envoyLinkKey,
   isAccountState,
+  isLoginStep,
+  LOGIN_ID,
+  type LoginStep,
 } from "./envoy.js";
 import {
   CALL_ID,
@@ -643,6 +647,11 @@ export type SessionEvent =
   | ModelCallEvent
   /** The switchboard ended a call it gave this runner: abort it, answer nothing. */
   | { type: "model-call-cancel"; call: string }
+  /**
+   * To an envoy's link only (docs/design/user-login.md#requests-and-events): the owner's login,
+   * an answer to its question (a secret in transit), its cancel, or a logout.
+   */
+  | EnvoyLinkEvent
   /**
    * Messages addressed to the bot that arrived too late to act on (Telegram
    * keeps updates while the bot is offline): stored, not delivered one by
@@ -1293,13 +1302,17 @@ type RequestKind =
    * config names the account (`envoy: { account }`) and the account is the bot's owner
    * (`userId`). `sessionId` is the link's key, `envoy:<account>` ({@link ENVOY_LINK_KEY}). Ends
    * when the connection closes. An older switchboard refuses it as unknown.
+   *
+   * Without `userId` the account isn't logged in: the link carries its state and the owner's
+   * login from the bot's dialogue, nothing read through it. Sent again on the same link once it
+   * logs in (with the user) or out (without), and checked again then.
    */
   | {
       id: number;
       type: "envoy";
       sessionId: string;
       account: string;
-      userId: number;
+      userId?: number;
       version: string;
     }
   /** The linked account's state, once linked and at each change: only from its envoy link. */
@@ -1310,6 +1323,18 @@ type RequestKind =
       account: string;
       state: AccountStateName;
       until?: number;
+    }
+  /**
+   * A step of a login the bot's owner started from the bot (an `envoy-login` event): a QR link
+   * to show, a question for the login page, done or failed. Only from the account's envoy link.
+   */
+  | {
+      id: number;
+      type: "account-login";
+      sessionId: string;
+      account: string;
+      login: string;
+      step: LoginStep;
     }
   /** A runner's models for spawns changed: only from a runner's link. */
   | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
@@ -4087,7 +4112,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       };
     }
     case "envoy":
-    case "account-state": {
+    case "account-state":
+    case "account-login": {
       const account = record.account;
       if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
         throw new ProtocolError("account must be an account's name");
@@ -4097,7 +4123,10 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       if (type === "envoy") {
         const { userId } = record;
-        if (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0) {
+        if (
+          userId !== undefined &&
+          (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0)
+        ) {
           throw new ProtocolError("userId must be a Telegram user id");
         }
         return {
@@ -4105,9 +4134,19 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
           type,
           sessionId,
           account,
-          userId,
+          ...(userId !== undefined && { userId: userId as number }),
           version: field(record, "version", LIMITS.label),
         };
+      }
+      if (type === "account-login") {
+        const { login, step } = record;
+        if (typeof login !== "string" || !LOGIN_ID.test(login)) {
+          throw new ProtocolError("login must be a login's id");
+        }
+        if (!isLoginStep(step)) {
+          throw new ProtocolError("step must be a login's step");
+        }
+        return { id, type, sessionId, account, login, step };
       }
       const { state, until } = record;
       if (!isAccountState(state)) {

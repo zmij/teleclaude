@@ -4,6 +4,7 @@ import { chmod, lstat, mkdir, open, readdir, realpath, rename, rm, stat } from "
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { EndpointAnswer } from "../extension-sdk/index.js";
+import { LOGIN_ANSWER, LOGIN_ASKS, type LoginAsk } from "../shared/envoy.js";
 import {
   DEFAULT_KEEP_UPLOADS_MS,
   DEFAULT_LINK_EXPIRY_MS,
@@ -23,8 +24,9 @@ import {
 } from "../shared/one-shot-links.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { LinkDelivery } from "./apps-service.js";
-import { messagePage, secretPage, uploadPage } from "./drop-pages.js";
+import { envoyPage, messagePage, secretPage, uploadPage } from "./drop-pages.js";
 import { BodyTooLarge, type StreamRequest, type StreamRouteDefinition } from "./http-routes.js";
+import type { InitDataCheck } from "./init-data.js";
 import { formatBytes } from "./media.js";
 import {
   hashLinkToken,
@@ -94,7 +96,32 @@ export interface DropsDeps {
   notify: (identity: string | undefined, event: OneShotLinkEvent) => void;
   events: Logger;
   now?: () => number;
+  /**
+   * Checks a Mini App's launch data (signed by Telegram with the bot's token): the envoy's login
+   * pages take an answer only from the person the link is for, opened in Telegram. None: those
+   * pages refuse every answer.
+   */
+  checkInitData?: (raw: string, now: number) => InitDataCheck;
+  /**
+   * Passes an answer to an envoy login's question on to the envoy (a secret: nowhere else); false
+   * when that login has ended.
+   */
+  envoyAnswer?: (login: string, answer: string) => boolean;
 }
+
+/** An envoy login's question, as its page asks it. */
+export interface EnvoyPageSpec {
+  /** The login it is of. */
+  login: string;
+  ask: LoginAsk;
+  /** The 2FA password's hint, or how the code was sent: shown, never a secret. */
+  hint?: string;
+  /** The answer before was wrong. */
+  retry?: boolean;
+}
+
+/** The longest answer an envoy page takes, in bytes (the envoy's own: `LOGIN_ANSWER`). */
+const ENVOY_ANSWER_MAX_BYTES = 256;
 
 /** Where a link's button went: said to the session, and the message, if it is known. */
 export interface LinkSent {
@@ -263,6 +290,52 @@ export class Drops {
   }
 
   /**
+   * Mints the page of an envoy login's question (docs/envoy.md#logging-in-from-the-bot) for the
+   * bot's owner: a Mini App page (`web_app`, opened from the owner's private chat), never the
+   * bot's main Mini App. It lasts as a secret link does, and works once; the answer goes to the
+   * envoy ({@link DropsDeps.envoyAnswer}), never to a file, the store, a log or a session. The URL
+   * goes into the dialogue's button only; `hash` ends it ({@link endEnvoy}).
+   */
+  mintEnvoy(spec: EnvoyPageSpec): { url: string; hash: string; expiresAt: number } {
+    const userId = this.#deps.ownerId;
+    const now = this.#now();
+    if (this.#deps.store.countSince(userId, now - 3_600_000) >= OWNER_LINKS_PER_HOUR) {
+      throw new Error(
+        `too many links for the owner in the last hour (${OWNER_LINKS_PER_HOUR}); try again later`,
+      );
+    }
+    const token = newLinkToken();
+    const hash = hashLinkToken(token);
+    const expiresAt = now + DEFAULT_SECRET_EXPIRY_MS;
+    this.#deps.store.add(hash, {
+      kind: "envoy",
+      userId,
+      label: ENVOY_LABELS[spec.ask],
+      spec: {
+        login: spec.login,
+        ask: spec.ask,
+        ...(spec.hint !== undefined && { hint: spec.hint }),
+        ...(spec.retry === true && { retry: true }),
+      },
+      createdAt: now,
+      expiresAt,
+    });
+    this.#deps.events.info("links.envoy_minted", "an envoy login's page was made", {
+      link: hash.slice(0, 8),
+      ask: spec.ask,
+    });
+    return { url: `${this.#deps.publicUrl}${DROP_PATH}/${token}`, hash, expiresAt };
+  }
+
+  /** Ends an envoy login's page (its login moved on or ended): it answers 409 from now on. */
+  endEnvoy(hash: string): void {
+    const link = this.#deps.store.get(hash);
+    if (link?.kind === "envoy" && link.state !== "used") {
+      this.#deps.store.finish(hash, this.#now());
+    }
+  }
+
+  /**
    * Takes the buttons off links that expired unused (their messages say they
    * expired), forgets links that ended a while ago, and uploads older than
    * `keep-uploads`.
@@ -374,20 +447,29 @@ export class Drops {
       const expiresText = `${new Date(link.expiresAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
       const max = Number(link.spec.maxBytes) || this.maxUploadBytes;
       const answer =
-        link.kind === "secret"
-          ? secretPage({
+        link.kind === "envoy"
+          ? envoyPage({
               label: link.label,
-              maxBytes: SECRET_MAX_BYTES,
+              ask: envoyAskOf(link),
+              ...(typeof link.spec.hint === "string" && { hint: link.spec.hint }),
+              retry: link.spec.retry === true,
               expiresText,
               expiresAt: link.expiresAt,
             })
-          : uploadPage({
-              label: link.label,
-              maxBytes: max,
-              maxText: formatBytes(max),
-              expiresText,
-              expiresAt: link.expiresAt,
-            });
+          : link.kind === "secret"
+            ? secretPage({
+                label: link.label,
+                maxBytes: SECRET_MAX_BYTES,
+                expiresText,
+                expiresAt: link.expiresAt,
+              })
+            : uploadPage({
+                label: link.label,
+                maxBytes: max,
+                maxText: formatBytes(max),
+                expiresText,
+                expiresAt: link.expiresAt,
+              });
       return request.method === "HEAD" ? { ...answer, body: "" } : answer;
     }
     const origin = request.headers.origin;
@@ -399,9 +481,84 @@ export class Drops {
       request.discard();
       return failure(403, "This must come from the link's own page.");
     }
-    return link.kind === "secret"
-      ? await this.#secret(request, hash, link)
-      : await this.#upload(request, token, hash, link);
+    return link.kind === "envoy"
+      ? await this.#envoy(request, hash, link)
+      : link.kind === "secret"
+        ? await this.#secret(request, hash, link)
+        : await this.#upload(request, token, hash, link);
+  }
+
+  /**
+   * An answer to an envoy login's question: only from the owner, in the Mini App Telegram opened
+   * (its launch data checked), one short line, passed to the envoy and nowhere else. Its buffer is
+   * zeroed once passed on; a log line names the link and the question, never the answer.
+   */
+  async #envoy(request: StreamRequest, hash: string, link: OneShotLink): Promise<EndpointAnswer> {
+    const check = this.#deps.checkInitData;
+    const raw = request.headers["x-init-data"];
+    const launch = check === undefined || raw === undefined ? undefined : check(raw, this.#now());
+    if (launch?.ok !== true || launch.data.userId !== link.userId) {
+      request.discard();
+      this.#deps.events.warn("links.envoy_refused", "an envoy login's page refused an answer", {
+        link: hash.slice(0, 8),
+        why: launch === undefined ? "no launch data" : launch.ok ? "another person" : launch.reason,
+      });
+      return failure(403, "Open this page from its button in your chat with the bot.");
+    }
+    if (request.length === undefined || request.length === 0) {
+      request.discard();
+      return failure(411, "Nothing was entered.");
+    }
+    if (request.length > ENVOY_ANSWER_MAX_BYTES) {
+      request.discard();
+      return failure(413, "That is too long.");
+    }
+    const login = typeof link.spec.login === "string" ? link.spec.login : undefined;
+    const pass = this.#deps.envoyAnswer;
+    if (login === undefined || pass === undefined) {
+      request.discard();
+      return failure(410, "This login has ended. Start a new one with /envoy.");
+    }
+    if (!this.#deps.store.claim(hash, this.#now())) {
+      request.discard();
+      return failure(409, "This page was used already, or is being used right now.");
+    }
+    const chunks: Buffer[] = [];
+    let value: Buffer | undefined;
+    try {
+      for await (const chunk of request.body(ENVOY_ANSWER_MAX_BYTES)) {
+        chunks.push(chunk as Buffer);
+      }
+      value = Buffer.concat(chunks);
+      const text = value.toString("utf8").trim();
+      if (!LOGIN_ANSWER.test(text)) {
+        this.#deps.store.release(hash);
+        return failure(
+          400,
+          "That can't be passed on: it takes one line of plain characters (letters, digits, spaces and punctuation, without accents).",
+        );
+      }
+      if (!pass(login, text)) {
+        this.#deps.store.finish(hash, this.#now());
+        return failure(410, "This login has ended. Start a new one with /envoy.");
+      }
+      this.#deps.store.finish(hash, this.#now());
+      this.#deps.events.info("links.envoy_answered", "an envoy login's question was answered", {
+        link: hash.slice(0, 8),
+        ask: envoyAskOf(link),
+      });
+      return answerJson(200, { ok: true });
+    } catch (error) {
+      this.#deps.store.release(hash);
+      return error instanceof BodyTooLarge
+        ? failure(413, "That is too long.")
+        : failure(400, "It was cut off. Try again.");
+    } finally {
+      value?.fill(0);
+      for (const chunk of chunks) {
+        chunk.fill(0);
+      }
+    }
   }
 
   /** Edits the messages of links that expired unused: their buttons go. */
@@ -679,4 +836,18 @@ export function describeSpan(ms: number): string {
     return `${hours} hours`;
   }
   return `${Math.round(hours / 24)} days`;
+}
+
+/** An envoy page's title, by its question. */
+export const ENVOY_LABELS: Readonly<Record<LoginAsk, string>> = {
+  "api-hash": "Your app's api_hash",
+  phone: "The account's phone number",
+  code: "The login code",
+  password: "Your two-step verification password",
+};
+
+/** The question an envoy page asks (its link's spec). */
+function envoyAskOf(link: OneShotLink): LoginAsk {
+  const ask = link.spec.ask;
+  return (LOGIN_ASKS as readonly unknown[]).includes(ask) ? (ask as LoginAsk) : "code";
 }

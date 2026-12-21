@@ -368,7 +368,8 @@ export function unknownEnvoyRequestOf(value: unknown): { id: number; type: strin
     : undefined;
 }
 
-function isLoginStep(value: unknown): value is LoginStep {
+/** Whether a value is a login's step, as the envoy tells it (to a client, or on a link). */
+export function isLoginStep(value: unknown): value is LoginStep {
   if (typeof value !== "object" || value === null) {
     return false;
   }
@@ -481,4 +482,48 @@ export function parseEnvoyReply(value: unknown): EnvoyReply | undefined {
 /** One line of the protocol. */
 export function envoyLine(message: EnvoyRequest | EnvoyReply): string {
   return encode(message);
+}
+
+/**
+ * What a switchboard asks of the envoy on an account's link
+ * (docs/design/user-login.md#requests-and-events), pushed as events: the owner's login and logout
+ * from the bot's dialogue. The envoy answers a login's steps with `account-login` requests on the
+ * same link. `answer` is a secret in transit (a code, the 2FA password, the api_hash, the phone
+ * number): never logged, echoed or put on a span.
+ */
+export type EnvoyLinkEvent =
+  | { type: "envoy-login"; account: string; login: string; method: LoginMethod }
+  | { type: "envoy-login-answer"; login: string; answer: string }
+  | { type: "envoy-login-cancel"; login: string }
+  | { type: "envoy-logout"; account: string };
+
+/** Checks an event a switchboard pushed on a link; undefined when it is not one of the envoy's. */
+export function parseEnvoyLinkEvent(value: unknown): EnvoyLinkEvent | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  switch (raw.type) {
+    case "envoy-login":
+      return isAccount(raw.account) &&
+        isLogin(raw.login) &&
+        (LOGIN_METHODS as readonly unknown[]).includes(raw.method)
+        ? {
+            type: "envoy-login",
+            account: raw.account,
+            login: raw.login,
+            method: raw.method as LoginMethod,
+          }
+        : undefined;
+    case "envoy-login-answer":
+      return isLogin(raw.login) && typeof raw.answer === "string" && LOGIN_ANSWER.test(raw.answer)
+        ? { type: "envoy-login-answer", login: raw.login, answer: raw.answer }
+        : undefined;
+    case "envoy-login-cancel":
+      return isLogin(raw.login) ? { type: "envoy-login-cancel", login: raw.login } : undefined;
+    case "envoy-logout":
+      return isAccount(raw.account) ? { type: "envoy-logout", account: raw.account } : undefined;
+    default:
+      return undefined;
+  }
 }

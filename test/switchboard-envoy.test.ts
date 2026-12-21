@@ -22,6 +22,8 @@ describe("an envoy's link", () => {
   let server: SwitchboardServer;
   let messenger: Recorder;
   let account: string | undefined;
+  let steps: { account: string; login: string; step: unknown }[];
+  let closed: { account: string; why?: string }[];
   const open: SwitchboardConnection[] = [];
 
   beforeEach(async () => {
@@ -29,6 +31,8 @@ describe("an envoy's link", () => {
     socketPath = path.join(dir, "bot.sock");
     messenger = new Recorder();
     account = "personal";
+    steps = [];
+    closed = [];
     server = new SwitchboardServer({
       messenger,
       ownerChatId: OWNER,
@@ -36,6 +40,9 @@ describe("an envoy's link", () => {
       idleTimeoutMs: 60_000,
       onIdle: () => {},
       envoyAccount: async () => account,
+      envoyLogin: (name, login, step) => steps.push({ account: name, login, step }),
+      envoyLinkClosed: (name, why) =>
+        closed.push({ account: name, ...(why !== undefined && { why }) }),
     });
     await server.listen(socketPath);
   });
@@ -131,6 +138,79 @@ describe("an envoy's link", () => {
       }),
     );
     expect(error.code).toBe("not-attached");
+  });
+
+  it("takes an account not logged in, and its login from the bot: events out, steps back", async () => {
+    const envoy = await connect();
+    const events: unknown[] = [];
+    envoy.onEvent((event) => events.push(event));
+    await envoy.request({
+      type: "envoy",
+      sessionId: "envoy:personal",
+      account: "personal",
+      version: "1.2.3",
+    });
+    expect(server.envoyLink("personal")).toEqual({ linked: true });
+    expect(
+      server.sendEnvoy("personal", {
+        type: "envoy-login",
+        account: "personal",
+        login: "L1",
+        method: "qr",
+      }),
+    ).toBe(true);
+    expect(server.sendEnvoy("work", { type: "envoy-logout", account: "work" })).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events).toEqual([
+      { type: "envoy-login", account: "personal", login: "L1", method: "qr" },
+    ]);
+    await envoy.request({
+      type: "account-login",
+      sessionId: "envoy:personal",
+      account: "personal",
+      login: "L1",
+      step: { kind: "qr", url: "tg://login?token=abc", expires: 1 },
+    });
+    expect(steps).toEqual([
+      {
+        account: "personal",
+        login: "L1",
+        step: { kind: "qr", url: "tg://login?token=abc", expires: 1 },
+      },
+    ]);
+    // Logged in as the owner: registered again on the same link.
+    await envoy.request(link());
+    expect(server.envoyLink("personal")).toEqual({ linked: true, userId: OWNER });
+  });
+
+  it("drops a link that logs in as someone else than the owner, and says why", async () => {
+    const envoy = await connect();
+    await envoy.request({
+      type: "envoy",
+      sessionId: "envoy:personal",
+      account: "personal",
+      version: "1.2.3",
+    });
+    const error = await refusal(envoy.request(link(2002)));
+    expect(error.code).toBe("envoy-refused");
+    expect(closed[0]).toMatchObject({ account: "personal" });
+    expect(closed[0]?.why).toContain("Telegram user 2002");
+    expect(server.envoyLink("personal")?.linked).toBe(false);
+  });
+
+  it("takes a login's step only from the account's own link", async () => {
+    const stranger = await connect();
+    const error = await refusal(
+      stranger.request({
+        type: "account-login",
+        sessionId: "envoy:personal",
+        account: "personal",
+        login: "L1",
+        step: { kind: "done", userId: OWNER },
+      }),
+    );
+    expect(error.code).toBe("not-attached");
+    expect(steps).toEqual([]);
   });
 
   it("refuses a connection that is another user's or host's, even the owner's own user through a relay", async () => {

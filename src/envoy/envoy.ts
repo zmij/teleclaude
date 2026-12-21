@@ -31,14 +31,22 @@ import {
   type EnvoyReply,
   type EnvoyRequest,
   envoyLine,
+  envoyLinkKey,
   type LoginMethod,
   type LoginStep,
   parseEnvoyFile,
+  parseEnvoyLinkEvent,
   parseEnvoyRequest,
   unknownEnvoyRequestOf,
 } from "../shared/envoy.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
-import { parseTraceContext, type Span, type Tracer } from "../shared/telemetry/traces.js";
+import {
+  parseTraceContext,
+  type Span,
+  type SpanContext,
+  type TraceContext,
+  type Tracer,
+} from "../shared/telemetry/traces.js";
 import { type AuditBy, type AuditEntry, auditLine } from "./audit.js";
 import { HistoryCache } from "./cache.js";
 import type { Links } from "./links.js";
@@ -75,7 +83,7 @@ export interface EnvoyFiles {
 }
 
 /** The account's links to switchboards, as the envoy drives them ({@link Links}). */
-export type EnvoyLinks = Pick<Links, "set" | "state" | "info" | "retry" | "close">;
+export type EnvoyLinks = Pick<Links, "set" | "state" | "info" | "retry" | "close" | "request">;
 
 export interface EnvoyDeps {
   paths: EnvoyPaths;
@@ -129,6 +137,8 @@ export class Envoy {
   readonly #deps: EnvoyDeps;
   readonly #accounts = new Map<string, Account>();
   readonly #logins = new Logins();
+  /** The logins started from a bot, by id: their account and bot (answers come only from there). */
+  readonly #botLogins = new Map<string, { account: string; bot: string }>();
   #warnings: string[] = [];
   #library: string | undefined;
   #sync: Promise<void> = Promise.resolve();
@@ -177,9 +187,7 @@ export class Envoy {
       const held = this.#accounts.get(config.name);
       if (held !== undefined && held.config.apiId === config.apiId) {
         held.config = config;
-        if (held.userId !== undefined) {
-          this.#deps.links?.set(config.name, config.bots, held.userId, held.state);
-        }
+        this.#deps.links?.set(config.name, config.bots, linkedUser(held), held.state);
         if (held.state.state === "unavailable" && held.problem !== undefined) {
           // A fixed folder counts at the next sync.
           await this.#run(held, () => this.#start(held));
@@ -363,11 +371,8 @@ export class Envoy {
     const before = account.state;
     account.state = state;
     const name = account.config.name;
-    if (state.state === "logged-in" && account.userId !== undefined) {
-      this.#deps.links?.set(name, account.config.bots, account.userId, state);
-    } else if (state.state === "logged-out") {
-      this.#deps.links?.set(name, [], undefined, state);
-    }
+    // Linked whatever its state: logged out, the owner logs in from the bot through the link.
+    this.#deps.links?.set(name, account.config.bots, linkedUser(account), state);
     if (before.state !== state.state || before.until !== state.until) {
       this.#deps.links?.state(name, state);
     }
@@ -476,19 +481,26 @@ export class Envoy {
    * A login's flow: the account's folder made (mode 700) and checked, its api_hash asked for when
    * it has none, then the library's flow. It ends in a `done` step (the account started, its
    * links made) or a `failed` one (the database it made removed). Each in a span, `login <method>`.
+   * `by`: who started it, on the host or from a bot's dialogue.
    */
   async #login(
     account: Account,
     method: LoginMethod,
     channel: LoginChannel,
-    parent: Span | undefined,
+    parent: Span | SpanContext | undefined,
+    by: AuditBy,
   ): Promise<LoginStep> {
     const name = account.config.name;
     const tracer = this.#deps.tracer;
     const span = tracer?.start(`login ${method}`, {
       kind: "internal",
       ...(parent !== undefined && { parent }),
-      attributes: { "teleclaude.envoy.account": name, "teleclaude.envoy.login.method": method },
+      attributes: {
+        "teleclaude.envoy.account": name,
+        "teleclaude.envoy.login.method": method,
+        "teleclaude.envoy.by": by.kind,
+        ...(by.kind === "bot" && { "teleclaude.bot": by.bot }),
+      },
     });
     const flow = async (): Promise<LoginStep> => {
       const files = accountFiles(this.#deps.paths, name);
@@ -557,7 +569,7 @@ export class Envoy {
     } finally {
       span?.setAttribute("teleclaude.outcome", outcome);
       span?.end();
-      await this.#audit(name, { action: "login", method, by: { kind: "host" }, outcome });
+      await this.#audit(name, { action: "login", method, by, outcome });
     }
   }
 
@@ -568,7 +580,7 @@ export class Envoy {
   }
 
   /** Logs an account out: `auth.logOut` (when it is logged in), its database removed. */
-  async #logout(account: Account): Promise<void> {
+  async #logout(account: Account, by: AuditBy): Promise<void> {
     const name = account.config.name;
     const files = accountFiles(this.#deps.paths, name);
     let outcome = "done";
@@ -594,13 +606,170 @@ export class Envoy {
       this.#setState(account, { state: "logged-out" });
       this.#deps.log(`account ${name}: logged out (${outcome})`);
     } finally {
-      await this.#audit(name, { action: "logout", by: { kind: "host" }, outcome });
+      await this.#audit(name, { action: "logout", by, outcome });
     }
   }
 
   /** A connection waiting for a login closed: nobody waits for it, so it ends. */
   abandon(login: string): void {
     this.#logins.cancel(login);
+  }
+
+  /**
+   * An event a bot's switchboard pushed on an account's link (docs/design/user-login.md#logging-in):
+   * the owner's login from the bot's dialogue, an answer to its question (a secret: it goes to the
+   * login, nowhere else), its cancel, or a logout. Anything else is logged and dropped; an event
+   * naming another account than its link's, or a login another link started, is refused.
+   */
+  linkEvent(account: string, bot: string, value: unknown, trace?: TraceContext): void {
+    const event = parseEnvoyLinkEvent(value);
+    if (event === undefined) {
+      const type = (value as { type?: unknown } | null)?.type;
+      this.#deps.log(
+        `account ${account}: ${bot}'s switchboard sent an event the envoy doesn't take (${typeof type === "string" ? type.slice(0, 40) : "?"})`,
+      );
+      return;
+    }
+    const parent =
+      trace === undefined ? undefined : parseTraceContext(trace.traceparent, trace.tracestate);
+    switch (event.type) {
+      case "envoy-login":
+        if (event.account === account) {
+          void this.#botLogin(account, bot, event.login, event.method, parent);
+        }
+        return;
+      case "envoy-login-answer": {
+        const held = this.#botLogins.get(event.login);
+        if (held?.account !== account || held.bot !== bot) {
+          return;
+        }
+        try {
+          this.#logins.answer(event.login, event.answer);
+        } catch (error) {
+          this.#deps.log(`account ${account}: an answer from ${bot}: ${(error as Error).message}`);
+        }
+        return;
+      }
+      case "envoy-login-cancel": {
+        const held = this.#botLogins.get(event.login);
+        if (held?.account === account && held.bot === bot) {
+          this.#logins.cancel(event.login);
+        }
+        return;
+      }
+      case "envoy-logout": {
+        const held = this.#accounts.get(account);
+        if (event.account !== account || held === undefined) {
+          return;
+        }
+        const tracer = this.#deps.tracer;
+        const logout = () => this.#run(held, () => this.#logout(held, { kind: "bot", bot }));
+        // In a server span, the child of the dialogue's (its event carries the context).
+        void (
+          tracer === undefined || !tracer.enabled
+            ? logout()
+            : tracer.withSpan(
+                "logout",
+                {
+                  kind: "server",
+                  parent: parent ?? null,
+                  attributes: {
+                    "teleclaude.envoy.request": "envoy-logout",
+                    "teleclaude.envoy.account": account,
+                    "teleclaude.envoy.by": "bot",
+                    "teleclaude.bot": bot,
+                  },
+                },
+                logout,
+              )
+        ).catch((error: unknown) => {
+          this.#deps.log(
+            `account ${account}: the logout from ${bot} failed: ${(error as Error).message}`,
+          );
+        });
+        return;
+      }
+    }
+  }
+
+  /** An account's link to a bot closed: the logins under way through it end. */
+  linkClosed(account: string, bot: string): void {
+    for (const [login, held] of this.#botLogins) {
+      if (held.account === account && held.bot === bot) {
+        this.#logins.cancel(login);
+      }
+    }
+  }
+
+  /**
+   * A login the owner started from a bot: its steps go back on the link as `account-login`
+   * requests, to its end; a step that can't be told (the link went) ends it.
+   */
+  async #botLogin(
+    name: string,
+    bot: string,
+    login: string,
+    method: LoginMethod,
+    parent: SpanContext | undefined,
+  ): Promise<void> {
+    const tell = (step: LoginStep): Promise<unknown> =>
+      this.#deps.links?.request(name, bot, {
+        type: "account-login",
+        sessionId: envoyLinkKey(name),
+        account: name,
+        login,
+        step,
+      }) ?? Promise.reject(new Error("the envoy links nowhere"));
+    const failed = (error: string): void => {
+      void tell({ kind: "failed", error }).catch(() => undefined);
+    };
+    if (this.#stopped) {
+      failed("the envoy is stopping");
+      return;
+    }
+    await this.sync();
+    const account = this.#accounts.get(name);
+    if (account === undefined || !account.config.bots.includes(bot)) {
+      failed(`there is no account ${name} for ${bot} in ${this.#deps.paths.file}`);
+      return;
+    }
+    if (account.state.state === "logged-in") {
+      failed(`account ${name} is logged in already`);
+      return;
+    }
+    try {
+      this.#logins.start(login, name, (channel) =>
+        this.#run(account, () =>
+          this.#login(account, method, channel, parent, { kind: "bot", bot }),
+        ),
+      );
+    } catch (error) {
+      failed((error as Error).message);
+      return;
+    }
+    this.#botLogins.set(login, { account: name, bot });
+    try {
+      for (;;) {
+        const step = await this.#logins.next(login);
+        try {
+          await tell(step);
+        } catch (error) {
+          this.#deps.log(
+            `account ${name}: a login step couldn't be told to ${bot} (${(error as Error).message}); the login ends`,
+          );
+          this.#logins.cancel(login);
+          return;
+        }
+        if (step.kind === "done" || step.kind === "failed") {
+          return;
+        }
+      }
+    } catch (error) {
+      // Cancelled between two steps: the login is gone.
+      failed((error as Error).message);
+    } finally {
+      this.#botLogins.delete(login);
+    }
   }
 
   /** The envoy stops: logins end, links close, clients close. */
@@ -679,7 +848,9 @@ export class Envoy {
             };
           }
           this.#logins.start(request.login, request.account, (channel) =>
-            this.#run(account, () => this.#login(account, request.method, channel, span)),
+            this.#run(account, () =>
+              this.#login(account, request.method, channel, span, { kind: "host" }),
+            ),
           );
           const step = await this.#logins.next(request.login);
           return { id, ok: true, type: "login-step", login: request.login, step };
@@ -704,7 +875,7 @@ export class Envoy {
               error: `there is no account ${request.account} in ${this.#deps.paths.file}`,
             };
           }
-          await this.#run(account, () => this.#logout(account));
+          await this.#run(account, () => this.#logout(account, { kind: "host" }));
           return { id, ok: true, type: "logged-out", account: request.account };
         }
       }
@@ -801,4 +972,14 @@ export function serveEnvoy(
 /** A fresh server, not listening yet. */
 export function envoyServer(): Server {
   return createServer();
+}
+
+/**
+ * The user an account registers on its links with: while it is logged in (a flood wait is a
+ * pause of a login); otherwise none, and the switchboard takes its state and the owner's login.
+ */
+function linkedUser(account: Account): number | undefined {
+  return account.state.state === "logged-in" || account.state.state === "flood-wait"
+    ? account.userId
+    : undefined;
 }

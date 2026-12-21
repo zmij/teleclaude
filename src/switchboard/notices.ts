@@ -118,7 +118,7 @@ export function envoyStateNotice(
         ? undefined
         : `🔑 The envoy logged out of your Telegram account (${account}).`;
     case "revoked":
-      return `⚠️ The envoy's login to your Telegram account (${account}) was ended (from another device, or it expired). Log in again on the host: teleclaude envoy login ${account}`;
+      return `⚠️ The envoy's login to your Telegram account (${account}) was ended (from another device, or it expired). Log in again with /envoy, or on the host: teleclaude envoy login ${account}`;
     case "deactivated":
       return `⚠️ Telegram says your account (${account}) is deleted: the envoy stopped using it.`;
     case "frozen":

@@ -36,7 +36,7 @@ import type {
   PickWork,
 } from "../shared/code-commands.js";
 import type { CommandConfig, HandoffUnavailable, Secret } from "../shared/config.js";
-import type { AccountState } from "../shared/envoy.js";
+import type { AccountState, EnvoyLinkEvent, LoginStep } from "../shared/envoy.js";
 import type { Formatted } from "../shared/format.js";
 import type { Capability } from "../shared/grants.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
@@ -795,6 +795,12 @@ export interface SwitchboardServerOptions {
    * the bot uses none, and envoy links are refused.
    */
   envoyAccount?: () => Promise<string | undefined>;
+  /**
+   * A step of a login the owner started from the bot (docs/envoy.md#logging-in-from-the-bot), as
+   * the account's envoy link tells it; and the link's end (a login under way through it ends).
+   */
+  envoyLogin?: (account: string, login: string, step: LoginStep) => void;
+  envoyLinkClosed?: (account: string, why?: string) => void;
   runtimeSettings?: {
     report(): Promise<SettingsReport>;
     save(expect: string): Promise<SettingsReport>;
@@ -6940,6 +6946,7 @@ export class SwitchboardServer {
           // Its last state stays, for the status and the next link's notices.
           delete link.connection;
           this.#log(`envoy link for account ${account} closed`);
+          this.#options.envoyLinkClosed?.(account);
         }
       }
       const sandboxClaim = this.#sandboxRunners.get(connection);
@@ -7061,7 +7068,9 @@ export class SwitchboardServer {
       return this.#gateSandbox(connection, request, principal.profile);
     }
     if (
-      (request.type === "envoy" || request.type === "account-state") &&
+      (request.type === "envoy" ||
+        request.type === "account-state" ||
+        request.type === "account-login") &&
       principal.kind !== "local"
     ) {
       // The account is the owner's, and the switchboard runs as the owner: trusted or not, no
@@ -9282,8 +9291,20 @@ export class SwitchboardServer {
           );
           return;
         }
-        if (request.userId !== this.#options.ownerChatId) {
+        const held = this.#envoys.get(request.account);
+        // Not logged in (no user): taken, for the account's state and the owner's login from the
+        // bot; logged in: only as the bot's owner, checked again at each login.
+        if (request.userId !== undefined && request.userId !== this.#options.ownerChatId) {
           this.#log(`envoy link for account ${request.account} refused: not the bot's owner`);
+          if (held?.connection === connection) {
+            // Linked before the login: nothing more goes through it.
+            delete held.connection;
+            delete held.userId;
+            this.#options.envoyLinkClosed?.(
+              request.account,
+              `it logged in as Telegram user ${request.userId}, not as this bot's owner: the bot doesn't use it (log it out on the host: teleclaude envoy logout ${request.account})`,
+            );
+          }
           this.#respond(
             connection,
             id,
@@ -9292,7 +9313,6 @@ export class SwitchboardServer {
           );
           return;
         }
-        const held = this.#envoys.get(request.account);
         if (
           held?.connection !== undefined &&
           held.connection !== connection &&
@@ -9301,9 +9321,28 @@ export class SwitchboardServer {
           this.#respond(connection, id, "bad-request", "another envoy links that account");
           return;
         }
-        this.#envoys.set(request.account, { ...held, connection, userId: request.userId });
-        this.#log(`envoy ${request.version} linked account ${request.account}`);
+        const { userId: _old, ...kept } = held ?? {};
+        this.#envoys.set(request.account, {
+          ...kept,
+          connection,
+          ...(request.userId !== undefined && { userId: request.userId }),
+        });
+        this.#log(
+          held?.connection === connection
+            ? `envoy account ${request.account}: ${request.userId === undefined ? "not logged in" : "logged in as the owner"}`
+            : `envoy ${request.version} linked account ${request.account}${request.userId === undefined ? " (not logged in)" : ""}`,
+        );
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "account-login": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        this.#options.envoyLogin?.(request.account, request.login, request.step);
         return;
       }
       case "account-state": {
@@ -11973,6 +12012,39 @@ export class SwitchboardServer {
    */
   get partChannel(): RunnerChannel {
     return this.#channel;
+  }
+
+  /**
+   * An envoy account's link as the switchboard knows it (docs/design/user-login.md): up or not,
+   * its last state, and the Telegram user it is logged in as (only ever the owner); none: no
+   * envoy ever linked it.
+   */
+  envoyLink(
+    account: string,
+  ): { linked: boolean; state?: AccountState; userId?: number } | undefined {
+    const link = this.#envoys.get(account);
+    if (link === undefined) {
+      return undefined;
+    }
+    const linked = link.connection !== undefined && this.#connections.has(link.connection);
+    return {
+      linked,
+      ...(link.state !== undefined && { state: link.state }),
+      ...(link.userId !== undefined && { userId: link.userId }),
+    };
+  }
+
+  /**
+   * Pushes an event to an account's envoy link (the owner's login and logout from the bot);
+   * false when it isn't linked. An answer in it is a secret: written to the link, nowhere else.
+   */
+  sendEnvoy(account: string, event: EnvoyLinkEvent): boolean {
+    const connection = this.#envoys.get(account)?.connection;
+    if (connection === undefined || !this.#connections.has(connection)) {
+      return false;
+    }
+    this.#write(connection, { type: "event", event });
+    return true;
   }
 
   /** The spawn form's queries to runners (docs/design/runner-extensions.md#the-choices-exchange). */

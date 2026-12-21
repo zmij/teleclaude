@@ -701,3 +701,126 @@ ${links}`);
     expect(() => config("      links: { secret-folders: [/] }")).toThrow(/root/);
   });
 });
+
+/** The envoy login's pages (docs/envoy.md#logging-in-from-the-bot): Mini App pages, the owner's. */
+describe("an envoy login's page", () => {
+  let dir: string;
+  let store: MessageStore;
+  let server: WebhookServer;
+  let base: string;
+  let drops: Drops;
+  let records: LogRecord[];
+  let answers: { login: string; answer: string }[];
+  let ended: boolean;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-envoy-page-"));
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    records = [];
+    answers = [];
+    ended = false;
+    drops = new Drops({
+      store: store.oneShotLinks,
+      publicUrl: PUBLIC,
+      uploadsDir: path.join(dir, "uploads"),
+      secretsDir: path.join(dir, "secrets"),
+      ownerId: OWNER,
+      mayUse: async (userId) => userId === OWNER,
+      sendLink: async () => ({ where: "nowhere" }),
+      sender: () => ({}),
+      notify: () => {},
+      events: new Logger({ level: "debug", sinks: [(record) => records.push(record)] }, "links"),
+      // The launch data, as Telegram would have signed it: "owner", "friend", or not at all.
+      checkInitData: (raw) =>
+        raw === "owner"
+          ? { ok: true, data: { userId: OWNER, authDate: 1 } }
+          : raw === "friend"
+            ? { ok: true, data: { userId: FRIEND, authDate: 1 } }
+            : { ok: false, reason: "bad signature" },
+      envoyAnswer: (login, answer) => {
+        if (ended) {
+          return false;
+        }
+        answers.push({ login, answer });
+        return true;
+      },
+    });
+    const routes = new HttpRoutes();
+    routes.register("core", drops.route());
+    server = new WebhookServer({
+      config: { host: "127.0.0.1", port: 0, basePath: "/tlc" },
+      events: new Logger({ level: "debug", sinks: [(record) => records.push(record)] }),
+      routes,
+    });
+    await server.start();
+    base = `http://127.0.0.1:${server.port}/tlc`;
+  });
+
+  afterEach(async () => {
+    await server.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const CODE = "24680";
+
+  function answer(url: string, value: string, launch: string | null = "owner") {
+    return fetch(url, {
+      method: "POST",
+      body: value,
+      headers: {
+        "x-teleclaude": "1",
+        origin: "https://bot.example",
+        ...(launch !== null && { "x-init-data": launch }),
+      },
+    });
+  }
+
+  it("serves a Mini App page and passes the owner's answer to the envoy, once, nowhere else", async () => {
+    const page = drops.mintEnvoy({ login: "L1", ask: "code", hint: "app" });
+    const url = page.url.replace(PUBLIC, base);
+    const html = await (await fetch(url)).text();
+    expect(html).toContain("The login code");
+    expect(html).toContain("tgWebAppData");
+    expect(html).toContain("never send it in a chat");
+    // Opened outside Telegram, or by someone else: refused.
+    expect((await answer(url, CODE, null)).status).toBe(403);
+    expect((await answer(url, CODE, "friend")).status).toBe(403);
+    expect(answers).toEqual([]);
+    const reply = await answer(url, ` ${CODE} `);
+    expect(reply.status).toBe(200);
+    expect(answers).toEqual([{ login: "L1", answer: CODE }]);
+    expect((await answer(url, CODE)).status).toBe(409);
+    // The code is in no log line and not in the store.
+    expect(JSON.stringify(records)).not.toContain(CODE);
+    store.close();
+    expect((await readFile(path.join(dir, "bot.sqlite"))).includes(Buffer.from(CODE))).toBe(false);
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+  });
+
+  it("says the password's hint, and that the last answer was wrong", async () => {
+    const page = drops.mintEnvoy({ login: "L1", ask: "password", hint: "<the cat>", retry: true });
+    const html = await (await fetch(page.url.replace(PUBLIC, base))).text();
+    expect(html).toContain("Its hint: &#60;the cat&#62;");
+    expect(html).toContain("That wasn't right");
+    expect(html).toContain('type="password"');
+  });
+
+  it("refuses what isn't one line of plain characters, leaving the page usable", async () => {
+    const url = drops.mintEnvoy({ login: "L1", ask: "password" }).url.replace(PUBLIC, base);
+    expect((await answer(url, "pässword")).status).toBe(400);
+    expect((await answer(url, "x".repeat(300))).status).toBe(413);
+    expect((await answer(url, "password")).status).toBe(200);
+  });
+
+  it("answers 410 once the login has ended, and 409 once the dialogue ended the page", async () => {
+    const first = drops.mintEnvoy({ login: "L1", ask: "phone" });
+    ended = true;
+    expect((await answer(first.url.replace(PUBLIC, base), "+15550001111")).status).toBe(410);
+    ended = false;
+    const second = drops.mintEnvoy({ login: "L2", ask: "phone" });
+    drops.endEnvoy(second.hash);
+    expect((await answer(second.url.replace(PUBLIC, base), "+15550001111")).status).toBe(409);
+    expect(answers).toEqual([]);
+  });
+});
