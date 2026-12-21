@@ -148,6 +148,16 @@ describe("listSpawns", () => {
     });
   });
 
+  it("lists only the spawns of a runner without a session of its own (session: false)", async () => {
+    const { deps } = setup({ running: [] });
+    delete deps.own;
+    expect(listSpawns(deps).sessions.map((entry) => entry.name)).toEqual(["fix-42"]);
+    expect(await controlSpawn(deps, { name: "main", action: "stop" })).toEqual({
+      ok: false,
+      reason: "this runner has no session main",
+    });
+  });
+
   it("falls back on the model claude reported when neither the config nor a switch names one", () => {
     const { deps, conversations } = setup();
     delete deps.defaultModel;

@@ -1231,6 +1231,27 @@ type RequestKind =
        */
       endedSpawns?: string[];
     }
+  /**
+   * The runner process itself links to the bot (docs/design/headless-runner.md#the-runners-own-link),
+   * whether or not it runs a session for it: spawns, the spawn form's queries (the `/plans`
+   * dialogue's custodian among them), the extension channel and model calls reach it on this
+   * connection. `sessionId` is the link's own key ({@link RUNNER_LINK_KEY}), never a session's:
+   * it takes no topic, no terminal and no harness commands. Ends when the connection closes.
+   * An older switchboard refuses it as unknown: the runner then goes on with its sessions' links.
+   */
+  | {
+      id: number;
+      type: "runner-link";
+      sessionId: string;
+      name: string;
+      spawnDefault?: SpawnLifetime;
+      spawnProtocol?: number;
+      extensions?: RunnerExtensionInfo[];
+      busy?: BusyReport;
+      models?: ProviderModels[];
+      modelFacts?: ModelFacts;
+      endedSpawns?: string[];
+    }
   /** A runner's models for spawns changed: only from a runner's link. */
   | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
   /**
@@ -2600,6 +2621,12 @@ export interface RunnerCommand {
 
 /** Telegram's most commands in one menu: a runner sends no more than this. */
 export const MAX_WRAP_COMMANDS = 100;
+
+/**
+ * A runner's own link's key (`runner-link`): `runner:` and a random id the runner picks when it
+ * starts. A harness session's id never looks like it.
+ */
+export const RUNNER_LINK_KEY = /^runner:[A-Za-z0-9_-]{8,64}$/;
 /** How a runner session's command looks in the menu: `h_`, then Telegram's characters, 32 at most. */
 export const WRAP_COMMAND_NAME = /^h_[a-z0-9_]{1,30}$/;
 /** Telegram's longest command description. */
@@ -3896,7 +3923,14 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "meter":
       return { id, type, sessionId };
-    case "runner": {
+    case "runner":
+    case "runner-link": {
+      if (type === "runner-link" && !RUNNER_LINK_KEY.test(sessionId)) {
+        throw new ProtocolError("a runner's own link names its key, runner:<id>");
+      }
+      if (type === "runner" && RUNNER_LINK_KEY.test(sessionId)) {
+        throw new ProtocolError("a runner session's id is not a runner link's key");
+      }
       const { spawnDefault } = record;
       if (
         spawnDefault !== undefined &&
@@ -3938,7 +3972,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         sessionId,
         name: field(record, "name", LIMITS.label),
         ...(spawnDefault !== undefined && { spawnDefault: spawnDefault as SpawnLifetime }),
-        ...(record.harness === true && { harness: true }),
+        // A runner's own link takes no harness commands: they are its sessions'.
+        ...(type === "runner" && record.harness === true && { harness: true }),
         ...(spawnProtocol !== undefined && { spawnProtocol: spawnProtocol as number }),
         ...(parts !== undefined && { extensions: parts }),
         ...(report !== undefined && { busy: report }),

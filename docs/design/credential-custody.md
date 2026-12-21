@@ -381,8 +381,12 @@ the plan's `allow:` through the custodian), 🔌 Detach and 🗑 Delete.
 - **Reaching custodians:** the design has each custodian connect to the switchboards as a client;
   that connection isn't built. The dialogue reaches custodians through the runners linked to the
   bot instead (spawn protocol 7, `custody-*` queries over the existing spawn-query exchange): one
-  runner per `user@host`, the owner's own or a trusted user's. A user whose runner isn't linked is
-  not reached; a custodian is started on demand by the runner, as for a launch.
+  runner per `user@host`, the owner's own or a trusted user's. A runner is linked through
+  [its own link](headless-runner.md#the-runners-own-link) whether or not a session of it runs, so
+  a runner with no session (`session: false`) reaches its user's custodian: the owner starts the
+  bot with such a runner, adds plans in `/plans`, and spawns sessions on them later. A user whose
+  runner isn't linked is not reached ("No runner is attached" when the bot has none); a custodian
+  is started on demand by the runner, as for a launch.
 - **Detach** takes the plan off this bot's list. **Delete** lists the bots whose configs name the
   plan, then the custodian removes the entry from `custody.yaml` (keeping comments) and the plan's
   folder, and the plan is taken off those bots' lists (unless another reached custodian still has
@@ -395,7 +399,8 @@ the plan's `allow:` through the custodian), 🔌 Detach and 🗑 Delete.
 The owner's decision ([model tools](model-tools.md#the-opt-in-on-the-plan)): a plan says which
 model tools its account may be spent on, `allow: [images.generate]` in `custody.yaml`, and runners
 make those calls only on plans that allow them; a runner whose config has no `custody:` makes
-none. A runner checks its user's plans (all of them, not only its sessions' lists) when it starts
+none (as built, unless its bot has a plan list: the list turns custody on, when the runner starts
+or, for a runner that started without one, once the bot gets one in `/plans`). A runner checks its user's plans (all of them, not only its sessions' lists) when it starts
 and when it spawns a session, and reports what its harnesses can serve on them.
 
 Codex plans weren't served, and their proxies (step 6) aren't built, so a Codex plan serves model

@@ -59,6 +59,13 @@ in Telegram, or asks a session, which helps them spawn.
 **Every runner takes spawns.** A runner with no `spawn:` key uses the defaults ([Config](#config));
 there is no gate. When no runner is attached, `/spawn` says so.
 
+**A runner needs no session to take them.** It is linked to each of its bots through
+[its own link](headless-runner.md#the-runners-own-link) as well as its sessions', so a runner none
+of whose sessions runs on the bot, or one with no session of its own (`session: false` in its
+runner config), is offered by the form and takes spawns; a spawn that came on its own link takes
+the runner's plans, not a session's. It is still one runner: counted once, its own session's link
+speaking for it while that is linked.
+
 ## The form
 
 `/spawn` is a pre-filled form: one message, every field with a default, a picker per field, as

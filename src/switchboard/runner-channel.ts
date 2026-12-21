@@ -5,9 +5,10 @@
  * name, without reading their payloads: a runner part reaches only its own
  * switchboard part, and a switchboard part only its own runner parts.
  *
- * A runner has one link per session it runs; the channel goes over one of
- * them per runner process (its own session's when that is linked), so a
- * switchboard part sees each runner once.
+ * A runner has one link per session it runs, and one of its own (`runner-link`,
+ * for no session); the channel goes over one of them per runner process (its
+ * own session's when that is linked, else its own link), so a switchboard part
+ * sees each runner once.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -39,6 +40,13 @@ export interface ChannelLink {
   instance?: string;
   /** Whether it is the runner's own session's link (not a spawn's). */
   own?: boolean;
+  /** The runner process's own link (`runner-link`), for no session: `hosted` is its key. */
+  bare?: boolean;
+}
+
+/** Which link speaks for a runner process: its own session's, else its own link, else a spawn's. */
+function rank(link: ChannelLink): number {
+  return link.own === true ? 2 : link.bare === true ? 1 : 0;
 }
 
 /** The switchboard parts, as the channel reaches them. */
@@ -67,13 +75,13 @@ interface Pending {
   settle(answer: ChannelAnswer): void;
 }
 
-/** The link that speaks for each runner process: its own session's, else the first. */
+/** The link that speaks for each runner process: its own session's, else its own link, else the first. */
 export function peerLinks(links: readonly ChannelLink[]): ChannelLink[] {
   const chosen = new Map<string, ChannelLink>();
   for (const link of links) {
     const key = link.instance ?? `link:${link.connection}:${link.hosted}`;
     const held = chosen.get(key);
-    if (held === undefined || (link.own === true && held.own !== true)) {
+    if (held === undefined || rank(link) > rank(held)) {
       chosen.set(key, link);
     }
   }
