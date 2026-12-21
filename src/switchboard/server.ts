@@ -15058,7 +15058,12 @@ export class SwitchboardServer {
   }
 
   #armIdleTimer(): void {
-    if (this.#attachments.size > 0 || this.#idleTimer !== undefined || !this.#server.listening) {
+    if (
+      this.#closing ||
+      this.#attachments.size > 0 ||
+      this.#idleTimer !== undefined ||
+      !this.#server.listening
+    ) {
       return;
     }
     this.#idleTimer = setTimeout(() => {
