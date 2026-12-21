@@ -8,6 +8,10 @@ export const entries = {
   ctl: "ctl",
   "command-sdk": "command-sdk",
   teleclaude: "runner",
+  // The envoy (docs/envoy.md): its own bundle, since it alone loads mtcute and better-sqlite3, a
+  // native addon esbuild can't bundle. It imports neither statically: src/envoy/library.ts loads
+  // them at run time from the folder `teleclaude envoy install` fills (or a checkout's node_modules).
+  envoy: "envoy",
 };
 
 // The bundled extensions: dist/extensions/<name>.mjs from extensions/<name>/index.ts, which the

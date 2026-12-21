@@ -5147,6 +5147,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         apply: async () => ({ applied: ["custody"], restart: [] }),
       },
       {
+        // The account an envoy link may name: read from the files at each link (readBotEnvoy).
+        keys: ["envoy"],
+        apply: async () => ({ applied: ["envoy"], restart: [] }),
+      },
+      {
         // Read per check: live.
         keys: ["grants"],
         apply: async (next) => {
@@ -5264,6 +5269,18 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     } catch (error) {
       log(`reading the bot's plan list: ${(error as Error).message}; the running config's`);
       return reloader.current.custody?.plans;
+    }
+  };
+  /**
+   * The account the bot uses through the envoy (`envoy.account`), as its files say now; the
+   * running config's when the files don't load.
+   */
+  const readBotEnvoy = async (): Promise<string | undefined> => {
+    try {
+      return (await loadOwnBot()).envoy?.account;
+    } catch (error) {
+      log(`reading the bot's envoy account: ${(error as Error).message}; the running config's`);
+      return reloader.current.envoy?.account;
     }
   };
   /** Writes a bot's plan list into its section, or its settings file when it has one. */
@@ -7846,6 +7863,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     // Credential custody: the bot's plan list for its runners, and the plans' usage readings.
     botPlans: readBotPlans,
     planFact: (fact) => store.planFacts.record(fact),
+    // The envoy: the account the bot uses, if any (docs/design/user-login.md#a-bot-opts-in).
+    envoyAccount: readBotEnvoy,
     runtimeSettings: {
       report: () => runtimeSettings.report(),
       save: (expect) => runtimeSettings.save(expect),

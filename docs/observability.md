@@ -16,6 +16,7 @@ example with an OpenTelemetry Collector.
 | A runner's traces             | `runner-<name>.traces.jsonl` in the same folder, when one of its bots has `traces: true` ([Traces](#traces))                        |
 | A sandbox runner's traces     | `runner-sandbox-<profile>[-<creator>].traces.jsonl` in the same folder, when its bot's (or the top-level) `traces` is `true`        |
 | The custodian's traces        | `custodian.traces.jsonl` in the same folder, when the config's or one of its bots' `traces` is `true`                               |
+| The envoy's traces            | `envoy.traces.jsonl` in the same folder ([the envoy](envoy.md)), when the config's or one of its bots' `traces` is `true`           |
 | A session's bridge's traces   | `bridge-<bot>-<session>.traces.jsonl` in the same folder, when its bot's `traces` is `true`                                         |
 | `ctl`'s traces                | `ctl-<bot>.traces.jsonl` in the same folder, shared by every run for the bot, when its `traces` is `true`                           |
 | The MCP server's traces       | `mcp-<session>.traces.jsonl` in the same folder (`teleclaude mcp`, `mcp call`), when the config's or a bot's `traces` is `true`     |
@@ -172,6 +173,11 @@ an older callee ignores the context.
 | `read-limits`, `plans`, ...     | client   | a runner, a command               | the span current when it asked: one per request to the custodian                          |
 | `read-limits`, `plans`, ...     | server   | the custodian (`custodian`)       | the runner's client span of the request                                                   |
 | `login <provider>`              | client   | the custodian                     | its `login-start` span: the login's process, to the login's end                           |
+| `status`, `login-start`, ...    | client   | a command (`cli`)                 | the span current when it asked: one per request to the envoy                              |
+| `status`, `login-start`, ...    | server   | the envoy (`envoy`)               | the command's client span of the request, else a trace                                    |
+| `account start`                 | internal | the envoy                         | starts a trace for each account's start (its database opened, `getMe`)                    |
+| `login <method>`                | internal | the envoy                         | its `login-start` span: the login, to its end                                             |
+| `mtproto <method>`              | client   | the envoy                         | the span current when it called: one per MTProto call to Telegram                         |
 | `spawn`                         | server   | a runner                          | the switchboard's span that asked for the spawn                                           |
 | `invoke_agent [<session>]`      | client   | a runner                          | the span the input that started the turn was written in, else a trace                     |
 | `execute_tool <tool>`           | internal | a runner                          | its turn's `invoke_agent` span                                                            |
@@ -285,6 +291,18 @@ input, a part's call, a `/sessions` answer) is its child. A request to the custo
 type on both sides, with `teleclaude.custodian.request`, the plan it names, and `teleclaude.outcome`
 (`ok`, `refused`: an error without the custodian's words); a login's process span carries the
 provider, the plan, `process.exit.code` and how the login ended (`done`, `failed`, `cancelled`).
+
+The envoy writes `envoy.traces.jsonl` by the custodian's switch (`service.name`
+`teleclaude-envoy`). A request to it is named by its type on both sides, with
+`teleclaude.envoy.request`, the account it names (`teleclaude.envoy.account`), a login's method and
+`teleclaude.outcome` (`ok`, `refused`; `no-answer` on the client when the connection closed first);
+its links to the bots' switchboards are `ipc envoy` and `ipc account-state` client spans. An MTProto
+call's span carries `rpc.system` `telegram`, `rpc.method` (the method's name, such as `users.getFullUser`),
+the account, `teleclaude.outcome` (`ok`, or Telegram's error, such as `FLOOD_WAIT`, also its
+`error.type`) and `teleclaude.telegram.flood_wait_s` when the library waited out a flood wait
+before retrying. `account start` carries the account's state found (`teleclaude.envoy.state`),
+and `login <method>` how the login ended. None of them carries a message's text, the phone number,
+a code, the 2FA password, the api_hash or the key.
 
 `codex app-server`, which a runner asks whether Codex makes pictures on a plan (its model tools'
 check, and each call's access check before the provider's request) and the custodian asks for a

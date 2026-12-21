@@ -201,6 +201,9 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "sandbox-runner": allow,
   runner: refuse("a sandbox's runner takes no terminal in the owner's chat"),
   "runner-link": refuse("a sandbox link hosts no spawns"),
+  // The envoy links the owner's own account, on the owner's private socket only.
+  envoy: refuse("a sandbox link is no envoy"),
+  "account-state": refuse("a sandbox link is no envoy"),
   "runner-status": refuse("a sandbox link takes no runner topic"),
   "runner-check": refuse("a sandbox link takes no runner topic"),
   "runner-redact": refuse("a sandbox link takes no runner topic"),

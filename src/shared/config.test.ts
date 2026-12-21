@@ -62,6 +62,28 @@ describe("parseConfig", () => {
     });
   });
 
+  describe("the bot's envoy account (envoy:)", () => {
+    const withEnvoy = (envoy: string) =>
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    envoy:\n${envoy}`;
+
+    it("names one account; none without the key", () => {
+      expect(parseConfig(withEnvoy("      account: personal\n")).bots.get("a")?.envoy).toEqual({
+        account: "personal",
+      });
+      expect(parseConfig(twoBots).bots.get("alpha_bot")?.envoy).toBeUndefined();
+    });
+
+    it("refuses what is not an account's name, and ignores keys of uses not built yet", () => {
+      expect(() => parseConfig(withEnvoy("      account: ../x\n"))).toThrow(
+        "must name an account of envoy.yaml",
+      );
+      expect(
+        parseConfig(withEnvoy("      account: personal\n      backfill: true\n")).bots.get("a")
+          ?.envoy,
+      ).toEqual({ account: "personal" });
+    });
+  });
+
   describe("commands answering inline", () => {
     let dir: string;
     beforeEach(async () => {

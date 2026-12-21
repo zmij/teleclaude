@@ -1,0 +1,484 @@
+/**
+ * The envoy (docs/design/user-login.md): the files that hold an OS user's Telegram accounts, the
+ * states an account is in, and the protocol between the envoy and its clients (`teleclaude
+ * envoy`, the runner). Parsed and checked here without side effects; the envoy (src/envoy/) reads
+ * the files and talks MTProto.
+ *
+ * - `~/.config/teleclaude/envoy.yaml` (or under `$XDG_CONFIG_HOME`): the accounts, by name, with
+ *   their api_id and the bots each serves. No secret is in it.
+ * - `~/.config/teleclaude/envoy/<account>/` (mode 700): the account's api_hash (`api-hash`), the
+ *   library's database with the auth key and the envoy's cache (`session.sqlite`), and the audit
+ *   log (`audit.jsonl`), each mode 600.
+ */
+import path from "node:path";
+import { parse } from "yaml";
+import { encode } from "./ndjson.js";
+import { type TraceContext, traceContextFields } from "./telemetry/traces.js";
+
+/** An account's name: a folder's name under `envoy/`, so no dots, slashes or spaces. */
+export const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/** A bot's name as the config gives it (`name`, or `test:name` on the test server). */
+const BOT_NAME = /^(test:)?[A-Za-z0-9_]{1,64}$/;
+
+export class EnvoyError extends Error {
+  override name = "EnvoyError";
+}
+
+export interface EnvoyPaths {
+  /** `envoy.yaml`. */
+  file: string;
+  /** `envoy/`: a folder per account. */
+  dir: string;
+}
+
+/** Where the envoy's files live: next to the central config. */
+export function envoyPaths(home: string, env: NodeJS.ProcessEnv = process.env): EnvoyPaths {
+  const base = path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "teleclaude");
+  return { file: path.join(base, "envoy.yaml"), dir: path.join(base, "envoy") };
+}
+
+/** An account's files. */
+export interface AccountFiles {
+  dir: string;
+  /** The api_hash, one line. */
+  apiHash: string;
+  /** The library's SQLite database: the auth key, the peers, and the envoy's cache. */
+  database: string;
+  /** The audit log: one JSON line per action on the account (ids only, never texts). */
+  audit: string;
+}
+
+export function accountFiles(paths: EnvoyPaths, account: string): AccountFiles {
+  const dir = path.join(paths.dir, account);
+  return {
+    dir,
+    apiHash: path.join(dir, "api-hash"),
+    database: path.join(dir, "session.sqlite"),
+    audit: path.join(dir, "audit.jsonl"),
+  };
+}
+
+/** The envoy's runtime files, in the user's runtime folder (see paths.ts). */
+export function envoyRuntimePaths(runtimeDir: string): {
+  socket: string;
+  lock: string;
+  log: string;
+} {
+  return {
+    socket: path.join(runtimeDir, "envoy.sock"),
+    lock: path.join(runtimeDir, "envoy.lock"),
+    log: path.join(runtimeDir, "envoy.log"),
+  };
+}
+
+/** An account as `envoy.yaml` names it. */
+export interface EnvoyAccount {
+  name: string;
+  /** The owner's own api_id, from my.telegram.org. */
+  apiId: number;
+  /** The bots it serves: each must also name it in its config (`envoy: { account }`). */
+  bots: string[];
+}
+
+export interface EnvoyFile {
+  accounts: Map<string, EnvoyAccount>;
+  warnings: string[];
+}
+
+/** Parses `envoy.yaml`; an empty file has no accounts. */
+export function parseEnvoyFile(text: string, file: string): EnvoyFile {
+  let raw: unknown;
+  try {
+    raw = parse(text);
+  } catch (error) {
+    throw new EnvoyError(`${file}: not valid YAML: ${(error as Error).message}`);
+  }
+  const fail = (message: string): never => {
+    throw new EnvoyError(`${file}: ${message}`);
+  };
+  const result: EnvoyFile = { accounts: new Map(), warnings: [] };
+  if (raw === null || raw === undefined) {
+    return result;
+  }
+  const top = mapping(raw, "the file", fail);
+  for (const key of Object.keys(top)) {
+    if (key !== "accounts") {
+      result.warnings.push(`${file}: unknown key ${key}, ignored`);
+    }
+  }
+  if (top.accounts === undefined || top.accounts === null) {
+    return result;
+  }
+  const servedBy = new Map<string, string>();
+  for (const [name, value] of Object.entries(mapping(top.accounts, "accounts", fail))) {
+    const where = `accounts.${name}`;
+    if (!ACCOUNT_NAME.test(name)) {
+      fail(`${where}: "${name}" is not an account name (letters, digits, _ and -, at most 64)`);
+    }
+    const entry = mapping(value, where, fail);
+    for (const key of Object.keys(entry)) {
+      if (!["api-id", "bots"].includes(key)) {
+        result.warnings.push(`${file}: unknown key ${where}.${key}, ignored`);
+      }
+    }
+    const apiId = entry["api-id"];
+    if (typeof apiId !== "number" || !Number.isSafeInteger(apiId) || apiId <= 0) {
+      fail(`${where}.api-id must be the api_id from my.telegram.org (a positive number)`);
+    }
+    const bots: string[] = [];
+    const list = entry.bots ?? [];
+    if (!Array.isArray(list)) {
+      fail(`${where}.bots must be a list of bot names`);
+    }
+    for (const bot of list as unknown[]) {
+      if (typeof bot !== "string" || !BOT_NAME.test(bot)) {
+        fail(`${where}.bots: ${JSON.stringify(bot)} is not a bot's name`);
+      }
+      const other = servedBy.get(bot as string);
+      if (other !== undefined) {
+        // A bot names one account (`envoy: { account }`): two serving it is a mistake.
+        fail(`${where}.bots: ${String(bot)} is served by account ${other} already`);
+      }
+      servedBy.set(bot as string, name);
+      if (!bots.includes(bot as string)) {
+        bots.push(bot as string);
+      }
+    }
+    result.accounts.set(name, { name, apiId: apiId as number, bots });
+  }
+  return result;
+}
+
+function mapping(
+  value: unknown,
+  where: string,
+  fail: (message: string) => never,
+): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return fail(`${where} must be a mapping`);
+  }
+  return value as Record<string, unknown>;
+}
+
+/**
+ * What an account is (docs/design/user-login.md#requests-and-events): `logged-out` (no login, or
+ * logged out), `logged-in`, `revoked` (the session was ended from another device, or expired),
+ * `deactivated` (the account is deleted), `frozen` (read-only, for a breach of Telegram's terms),
+ * `flood-wait` (Telegram asked to wait, `until`), and `unavailable` (the envoy can't run it: its
+ * files, the library, or a failed connection; the envoy's status says why).
+ */
+export const ACCOUNT_STATES = [
+  "logged-out",
+  "logged-in",
+  "revoked",
+  "deactivated",
+  "frozen",
+  "flood-wait",
+  "unavailable",
+] as const;
+export type AccountStateName = (typeof ACCOUNT_STATES)[number];
+
+export interface AccountState {
+  state: AccountStateName;
+  /** `flood-wait`: until when, ms since the epoch. */
+  until?: number;
+}
+
+export function isAccountState(value: unknown): value is AccountStateName {
+  return (ACCOUNT_STATES as readonly unknown[]).includes(value);
+}
+
+/** The key of an envoy's link to a switchboard: one per account. */
+export const ENVOY_LINK_KEY = /^envoy:[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+export function envoyLinkKey(account: string): string {
+  return `envoy:${account}`;
+}
+
+// The protocol: one JSON object per line each way, a reply per request, matched by `id`.
+
+/** How a login goes: a QR code scanned in a logged-in app, or the phone number and a code. */
+export const LOGIN_METHODS = ["qr", "phone"] as const;
+export type LoginMethod = (typeof LOGIN_METHODS)[number];
+
+/** What a login asks the person for: each a secret, read without echo. */
+export const LOGIN_ASKS = ["api-hash", "phone", "code", "password"] as const;
+export type LoginAsk = (typeof LOGIN_ASKS)[number];
+
+/** A login's id: the client's, one per login under way. */
+export const LOGIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** An answer to a login's question: printable, one line. */
+export const LOGIN_ANSWER = /^[\x20-\x7e]{1,256}$/;
+
+/** A login's next step, as the envoy tells it. */
+export type LoginStep =
+  /** Show this `tg://login` link as a QR code, until `expires` (ms since the epoch). */
+  | { kind: "qr"; url: string; expires: number }
+  /**
+   * Answer this question. `hint`: the password's hint the owner set, or how the code was sent
+   * (`app`, `sms`, ...); never a secret.
+   */
+  | { kind: "ask"; ask: LoginAsk; hint?: string; retry?: boolean }
+  /** Logged in, as this Telegram user. */
+  | { kind: "done"; userId: number }
+  /** The login ended without logging in. */
+  | { kind: "failed"; error: string };
+
+/**
+ * What a client asks the envoy, with the W3C trace context of the caller's span of the request
+ * (docs/observability.md#traces), whose child the envoy's span of it is.
+ */
+export type EnvoyRequest = EnvoyRequestKind & Partial<TraceContext>;
+
+type EnvoyRequestKind =
+  | { id: number; type: "version" }
+  /** The accounts and their states, the library, the links to switchboards; never a secret. */
+  | { id: number; type: "status" }
+  | { id: number; type: "stop" }
+  | { id: number; type: "login-start"; login: string; account: string; method: LoginMethod }
+  /** The login's next step, once there is one (no deadline: it waits for Telegram or the person). */
+  | { id: number; type: "login-next"; login: string }
+  /** The answer to the login's question (a secret in transit: never logged or echoed). */
+  | { id: number; type: "login-answer"; login: string; answer: string }
+  | { id: number; type: "login-cancel"; login: string }
+  /** Logs the account out of Telegram and deletes its database. */
+  | { id: number; type: "logout"; account: string };
+
+/** A switchboard link of an account, as the status tells it. */
+export interface LinkInfo {
+  bot: string;
+  /** `linked`; `waiting` (its switchboard isn't running); `refused` (`reason`: the switchboard's or the envoy's). */
+  state: "linked" | "waiting" | "refused";
+  reason?: string;
+}
+
+export interface AccountInfo {
+  name: string;
+  apiId: number;
+  bots: string[];
+  state: AccountStateName;
+  until?: number;
+  /** The Telegram user it is logged in as. */
+  userId?: number;
+  /** Why it is unavailable. */
+  problem?: string;
+  links: LinkInfo[];
+}
+
+export type EnvoyReply =
+  | { id: number; ok: true; type: "version"; version: string }
+  | {
+      id: number;
+      ok: true;
+      type: "status";
+      version: string;
+      /** Why the library (mtcute) can't be loaded; absent: it loads. */
+      library?: string;
+      accounts: AccountInfo[];
+      warnings: string[];
+    }
+  | { id: number; ok: true; type: "stop" }
+  | { id: number; ok: true; type: "login-step"; login: string; step: LoginStep }
+  | { id: number; ok: true; type: "login-answered"; login: string }
+  | { id: number; ok: true; type: "login-cancelled"; login: string }
+  | { id: number; ok: true; type: "logged-out"; account: string }
+  | { id: number; ok: false; error: string };
+
+const REQUEST_TYPES = [
+  "version",
+  "status",
+  "stop",
+  "login-start",
+  "login-next",
+  "login-answer",
+  "login-cancel",
+  "logout",
+] as const satisfies readonly EnvoyRequest["type"][];
+
+/** Checks a request read off the socket; undefined when it is not one. */
+export function parseEnvoyRequest(value: unknown): EnvoyRequest | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const request = parseRequestKind(raw);
+  return request === undefined ? undefined : { ...request, ...traceContextFields(raw) };
+}
+
+function isLogin(value: unknown): value is string {
+  return typeof value === "string" && LOGIN_ID.test(value);
+}
+
+function isAccount(value: unknown): value is string {
+  return typeof value === "string" && ACCOUNT_NAME.test(value);
+}
+
+function parseRequestKind(raw: Record<string, unknown>): EnvoyRequestKind | undefined {
+  const id = raw.id;
+  if (typeof id !== "number" || !Number.isSafeInteger(id)) {
+    return undefined;
+  }
+  switch (raw.type) {
+    case "version":
+    case "status":
+    case "stop":
+      return { id, type: raw.type };
+    case "login-start":
+      return isLogin(raw.login) &&
+        isAccount(raw.account) &&
+        (LOGIN_METHODS as readonly unknown[]).includes(raw.method)
+        ? {
+            id,
+            type: "login-start",
+            login: raw.login,
+            account: raw.account,
+            method: raw.method as LoginMethod,
+          }
+        : undefined;
+    case "login-next":
+    case "login-cancel":
+      return isLogin(raw.login) ? { id, type: raw.type, login: raw.login } : undefined;
+    case "login-answer":
+      return isLogin(raw.login) && typeof raw.answer === "string" && LOGIN_ANSWER.test(raw.answer)
+        ? { id, type: "login-answer", login: raw.login, answer: raw.answer }
+        : undefined;
+    case "logout":
+      return isAccount(raw.account) ? { id, type: "logout", account: raw.account } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * A request of a type this envoy doesn't know (a newer client's): its id and type, to answer it
+ * with an error. Undefined for anything else.
+ */
+export function unknownEnvoyRequestOf(value: unknown): { id: number; type: string } | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const { id, type } = value as Record<string, unknown>;
+  return typeof id === "number" &&
+    Number.isSafeInteger(id) &&
+    typeof type === "string" &&
+    !(REQUEST_TYPES as readonly string[]).includes(type)
+    ? { id, type: type.slice(0, 40) }
+    : undefined;
+}
+
+function isLoginStep(value: unknown): value is LoginStep {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const raw = value as Record<string, unknown>;
+  switch (raw.kind) {
+    case "qr":
+      return typeof raw.url === "string" && typeof raw.expires === "number";
+    case "ask":
+      return (
+        (LOGIN_ASKS as readonly unknown[]).includes(raw.ask) &&
+        (raw.hint === undefined || typeof raw.hint === "string") &&
+        (raw.retry === undefined || typeof raw.retry === "boolean")
+      );
+    case "done":
+      return typeof raw.userId === "number";
+    case "failed":
+      return typeof raw.error === "string";
+    default:
+      return false;
+  }
+}
+
+function isLinkInfo(value: unknown): value is LinkInfo {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const raw = value as Record<string, unknown>;
+  return (
+    typeof raw.bot === "string" &&
+    ["linked", "waiting", "refused"].includes(raw.state as string) &&
+    (raw.reason === undefined || typeof raw.reason === "string")
+  );
+}
+
+function isAccountInfo(value: unknown): value is AccountInfo {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const raw = value as Record<string, unknown>;
+  return (
+    typeof raw.name === "string" &&
+    typeof raw.apiId === "number" &&
+    Array.isArray(raw.bots) &&
+    raw.bots.every((bot) => typeof bot === "string") &&
+    isAccountState(raw.state) &&
+    (raw.until === undefined || typeof raw.until === "number") &&
+    (raw.userId === undefined || typeof raw.userId === "number") &&
+    (raw.problem === undefined || typeof raw.problem === "string") &&
+    Array.isArray(raw.links) &&
+    raw.links.every(isLinkInfo)
+  );
+}
+
+/** Checks a reply read off the socket; undefined when it is not one. */
+export function parseEnvoyReply(value: unknown): EnvoyReply | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const id = raw.id;
+  if (typeof id !== "number" || !Number.isSafeInteger(id)) {
+    return undefined;
+  }
+  if (raw.ok === false) {
+    return typeof raw.error === "string" ? { id, ok: false, error: raw.error } : undefined;
+  }
+  if (raw.ok !== true) {
+    return undefined;
+  }
+  switch (raw.type) {
+    case "version":
+      return typeof raw.version === "string"
+        ? { id, ok: true, type: "version", version: raw.version }
+        : undefined;
+    case "status":
+      return typeof raw.version === "string" &&
+        (raw.library === undefined || typeof raw.library === "string") &&
+        Array.isArray(raw.accounts) &&
+        raw.accounts.every(isAccountInfo) &&
+        Array.isArray(raw.warnings) &&
+        raw.warnings.every((each) => typeof each === "string")
+        ? {
+            id,
+            ok: true,
+            type: "status",
+            version: raw.version,
+            ...(raw.library !== undefined && { library: raw.library as string }),
+            accounts: raw.accounts,
+            warnings: raw.warnings,
+          }
+        : undefined;
+    case "stop":
+      return { id, ok: true, type: "stop" };
+    case "login-step":
+      return isLogin(raw.login) && isLoginStep(raw.step)
+        ? { id, ok: true, type: "login-step", login: raw.login, step: raw.step }
+        : undefined;
+    case "login-answered":
+    case "login-cancelled":
+      return isLogin(raw.login) ? { id, ok: true, type: raw.type, login: raw.login } : undefined;
+    case "logged-out":
+      return isAccount(raw.account)
+        ? { id, ok: true, type: "logged-out", account: raw.account }
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** One line of the protocol. */
+export function envoyLine(message: EnvoyRequest | EnvoyReply): string {
+  return encode(message);
+}

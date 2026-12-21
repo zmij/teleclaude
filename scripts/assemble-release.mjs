@@ -13,7 +13,16 @@ if (!outDir || !version) {
   process.exit(2);
 }
 
-const BUNDLES = ["switchboard.mjs", "bridge.mjs", "ctl.mjs", "command-sdk.mjs", "teleclaude.mjs"];
+// The envoy's bundle carries no library: `teleclaude envoy install` installs mtcute and its native
+// SQLite for the user's Node (src/envoy/library.ts), so the release stays without node_modules.
+const BUNDLES = [
+  "switchboard.mjs",
+  "bridge.mjs",
+  "ctl.mjs",
+  "command-sdk.mjs",
+  "teleclaude.mjs",
+  "envoy.mjs",
+];
 // Every module of the mod ships (tests don't): listing them by hand once left
 // one out, and the plugin then refused to load.
 const HOOK_MODULES = (await readdir("hooks"))

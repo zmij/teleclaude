@@ -1,0 +1,804 @@
+/**
+ * The envoy (docs/design/user-login.md): one process per OS user, beside the switchboards, that
+ * holds the user's Telegram accounts (a user login over MTProto each) and links each to the
+ * switchboards of the bots it serves. It listens on a socket in the user's runtime folder (mode
+ * 600, in a folder only the user can enter), for `teleclaude envoy` and the runner.
+ *
+ * It reads `envoy.yaml` when it starts and at each `status` and login (a hand edit counts then),
+ * and checks each account's folder and files before it uses them: owned by the user, no link, not
+ * open to others; an account that fails is `unavailable` and its problem said in the status.
+ *
+ * The auth key stays in the account's database, read by the library alone; the api_hash goes from
+ * its file to the library as a {@link Secret}; the phone, a login code and the 2FA password pass
+ * through a login as secrets, and none of them goes into a reply, a log line, a span or the
+ * audit log.
+ *
+ * The files and Telegram sit behind {@link EnvoyFiles} and {@link TelegramLibrary}, so the logic
+ * is tested with fakes.
+ */
+import { createServer, type Server, type Socket } from "node:net";
+import { Secret } from "../shared/config.js";
+import {
+  type AccountFiles,
+  type AccountInfo,
+  type AccountState,
+  type AccountStateName,
+  accountFiles,
+  type EnvoyAccount,
+  EnvoyError,
+  type EnvoyFile,
+  type EnvoyPaths,
+  type EnvoyReply,
+  type EnvoyRequest,
+  envoyLine,
+  type LoginMethod,
+  type LoginStep,
+  parseEnvoyFile,
+  parseEnvoyRequest,
+  unknownEnvoyRequestOf,
+} from "../shared/envoy.js";
+import { NdjsonDecoder } from "../shared/ndjson.js";
+import { parseTraceContext, type Span, type Tracer } from "../shared/telemetry/traces.js";
+import { type AuditBy, type AuditEntry, auditLine } from "./audit.js";
+import { HistoryCache } from "./cache.js";
+import type { Links } from "./links.js";
+import { type LoginChannel, Logins } from "./logins.js";
+import {
+  type CallTracer,
+  type LoginPrompts,
+  type TelegramClient,
+  type TelegramLibrary,
+  telegramCode,
+} from "./telegram.js";
+
+/** What the envoy needs to know of a path, without following a symbolic link. */
+export interface PathFacts {
+  kind: "file" | "dir" | "link" | "other";
+  /** The permission bits. */
+  mode: number;
+  uid: number;
+}
+
+export interface EnvoyFiles {
+  /** A file's text; undefined when there is no such file. */
+  read(file: string): Promise<string | undefined>;
+  /** A path's facts; undefined when nothing is there. */
+  facts(file: string): Promise<PathFacts | undefined>;
+  /** Replaces a file's text (mode 600). */
+  write(file: string, text: string): Promise<void>;
+  /** Appends to a file, made mode 600 when new. */
+  append(file: string, text: string): Promise<void>;
+  /** Removes a file; nothing when it isn't there. */
+  remove(file: string): Promise<void>;
+  /** Makes a folder and its parents, mode 700 (one already there is left as it is). */
+  mkdir(dir: string): Promise<void>;
+}
+
+/** The account's links to switchboards, as the envoy drives them ({@link Links}). */
+export type EnvoyLinks = Pick<Links, "set" | "state" | "info" | "retry" | "close">;
+
+export interface EnvoyDeps {
+  paths: EnvoyPaths;
+  files: EnvoyFiles;
+  /** The user it runs as: every file must be theirs. */
+  uid: number;
+  /** The plugin version it runs from. */
+  version: string;
+  log(line: string): void;
+  /** The MTProto library, loaded; rejects with what to do when it can't be. */
+  library(): Promise<TelegramLibrary>;
+  /** Its links to switchboards; none: it links nowhere (tests of the accounts alone). */
+  links?: EnvoyLinks;
+  /**
+   * Its tracer (docs/observability.md#traces): a server span per request, the child of the
+   * caller's span when the request carries one; a span per login, per account start, per MTProto
+   * call. None: no spans.
+   */
+  tracer?: Tracer;
+  /** Now, ms since the epoch. */
+  now?: () => number;
+}
+
+/** An api_hash, as my.telegram.org gives it: 32 hex digits. */
+const API_HASH = /^[0-9a-fA-F]{32}$/;
+
+/** Telegram's answers that end a login made elsewhere, or the account itself. */
+const STATE_OF_CODE: Readonly<Record<string, AccountStateName>> = {
+  AUTH_KEY_UNREGISTERED: "revoked",
+  SESSION_REVOKED: "revoked",
+  SESSION_EXPIRED: "revoked",
+  AUTH_KEY_INVALID: "revoked",
+  USER_DEACTIVATED: "deactivated",
+  USER_DEACTIVATED_BAN: "deactivated",
+  FROZEN_METHOD_INVALID: "frozen",
+  FROZEN_PARTICIPANT_MISSING: "frozen",
+};
+
+interface Account {
+  config: EnvoyAccount;
+  state: AccountState;
+  problem?: string;
+  userId?: number;
+  client?: TelegramClient;
+  cache?: HistoryCache;
+  /** An account start, login or logout under way: the next waits for it. */
+  busy: Promise<unknown>;
+}
+
+export class Envoy {
+  readonly #deps: EnvoyDeps;
+  readonly #accounts = new Map<string, Account>();
+  readonly #logins = new Logins();
+  #warnings: string[] = [];
+  #library: string | undefined;
+  #sync: Promise<void> = Promise.resolve();
+  #stopped = false;
+
+  constructor(deps: EnvoyDeps) {
+    this.#deps = deps;
+  }
+
+  get #now(): number {
+    return (this.#deps.now ?? Date.now)();
+  }
+
+  /**
+   * Reads `envoy.yaml` again and brings the accounts in line: new ones start, removed ones stop,
+   * changed ones start again; the links follow their `bots:`. One at a time.
+   */
+  sync(): Promise<void> {
+    const next = this.#sync.then(() => this.#syncNow());
+    this.#sync = next.catch(() => undefined);
+    return next;
+  }
+
+  async #syncNow(): Promise<void> {
+    if (this.#stopped) {
+      return;
+    }
+    let file: EnvoyFile;
+    try {
+      file = await this.#readFile();
+    } catch (error) {
+      this.#warnings = [(error as Error).message];
+      return;
+    }
+    this.#warnings = file.warnings;
+    for (const [name, account] of this.#accounts) {
+      if (!file.accounts.has(name)) {
+        this.#accounts.delete(name);
+        this.#deps.links?.set(name, [], undefined, { state: "logged-out" });
+        await account.busy;
+        await account.client?.close().catch(() => undefined);
+        this.#deps.log(`account ${name}: no longer in ${this.#deps.paths.file}; stopped`);
+      }
+    }
+    for (const config of file.accounts.values()) {
+      const held = this.#accounts.get(config.name);
+      if (held !== undefined && held.config.apiId === config.apiId) {
+        held.config = config;
+        if (held.userId !== undefined) {
+          this.#deps.links?.set(config.name, config.bots, held.userId, held.state);
+        }
+        if (held.state.state === "unavailable" && held.problem !== undefined) {
+          // A fixed folder counts at the next sync.
+          await this.#run(held, () => this.#start(held));
+        }
+        continue;
+      }
+      if (held !== undefined) {
+        await held.busy;
+        await held.client?.close().catch(() => undefined);
+      }
+      const account: Account = {
+        config,
+        state: { state: "logged-out" },
+        busy: Promise.resolve(),
+      };
+      this.#accounts.set(config.name, account);
+      await this.#run(account, () => this.#start(account));
+    }
+  }
+
+  /** Runs one account's work after the work before it. */
+  #run<T>(account: Account, work: () => Promise<T>): Promise<T> {
+    const next = account.busy.then(work);
+    account.busy = next.catch(() => undefined);
+    return next;
+  }
+
+  /** `envoy.yaml`, after checking that only its user can change it; none: no accounts. */
+  async #readFile(): Promise<EnvoyFile> {
+    const { file } = this.#deps.paths;
+    const facts = await this.#deps.files.facts(file);
+    if (facts === undefined) {
+      return { accounts: new Map(), warnings: [] };
+    }
+    const loose = this.#loose(facts, "file", 0o022);
+    if (loose !== undefined) {
+      throw new EnvoyError(`${file} ${loose} (chmod 600 ${file})`);
+    }
+    const text = (await this.#deps.files.read(file)) ?? "";
+    return parseEnvoyFile(text, file);
+  }
+
+  /**
+   * Starts an account: its folder checked, and, when it has a database (it was logged in), its
+   * client opened and asked who it is, in a span of its own.
+   */
+  async #start(account: Account): Promise<void> {
+    const name = account.config.name;
+    await account.client?.close().catch(() => undefined);
+    delete account.client;
+    delete account.cache;
+    delete account.userId;
+    delete account.problem;
+    const files = accountFiles(this.#deps.paths, name);
+    // Never logged in (no database): its folder may not be there yet; the login makes it.
+    const loggedIn = (await this.#deps.files.facts(files.database)) !== undefined;
+    const problem = await this.#problem(files, { apiHash: loggedIn });
+    if (problem !== undefined) {
+      account.problem = problem;
+      this.#setState(account, { state: "unavailable" });
+      this.#deps.log(`account ${name}: ${problem}`);
+      return;
+    }
+    if (!loggedIn) {
+      this.#setState(account, { state: "logged-out" });
+      return;
+    }
+    const tracer = this.#deps.tracer;
+    const span = tracer?.start("account start", {
+      kind: "internal",
+      parent: null,
+      attributes: { "teleclaude.envoy.account": name },
+    });
+    const work = async (): Promise<void> => {
+      let client: TelegramClient | undefined;
+      try {
+        client = await this.#open(account, files);
+        const me = await client.me();
+        account.client = client;
+        account.userId = me.id;
+        account.cache = new HistoryCache(await client.database());
+        this.#setState(account, { state: "logged-in" });
+      } catch (error) {
+        await client?.close().catch(() => undefined);
+        this.#failed(account, error);
+      }
+      span?.setAttribute("teleclaude.envoy.state", account.state.state);
+    };
+    try {
+      await (span === undefined || tracer === undefined ? work() : tracer.run(span, work));
+    } finally {
+      span?.end();
+    }
+  }
+
+  /** An account whose client failed: its state from Telegram's answer, or unavailable. */
+  #failed(account: Account, error: unknown): void {
+    const code = telegramCode(error);
+    const name = account.config.name;
+    if (code !== undefined) {
+      const state = STATE_OF_CODE[code];
+      if (state !== undefined) {
+        this.#setState(account, { state });
+        this.#deps.log(`account ${name}: Telegram answered ${code}: ${state}`);
+        if (state === "revoked") {
+          void this.#audit(name, { action: "revoked", by: { kind: "envoy" }, outcome: code });
+        }
+        return;
+      }
+      const wait = /^(?:FLOOD_WAIT|FLOOD_PREMIUM_WAIT)_(\d+)$/.exec(code);
+      if (wait !== null) {
+        this.#setState(account, {
+          state: "flood-wait",
+          until: this.#now + Number(wait[1]) * 1000,
+        });
+        this.#deps.log(`account ${name}: Telegram asks to wait ${wait[1]} s`);
+        return;
+      }
+      account.problem = `Telegram answered ${code}`;
+    } else {
+      // Errors here are about files, the library or the network, never a secret's text.
+      account.problem = (error as Error).message;
+    }
+    this.#setState(account, { state: "unavailable" });
+    this.#deps.log(`account ${name}: ${account.problem}`);
+  }
+
+  async #open(account: Account, files: AccountFiles): Promise<TelegramClient> {
+    let library: TelegramLibrary;
+    try {
+      library = await this.#deps.library();
+      this.#library = undefined;
+    } catch (error) {
+      this.#library = (error as Error).message;
+      throw error;
+    }
+    const hash = (await this.#deps.files.read(files.apiHash))?.trim() ?? "";
+    if (!API_HASH.test(hash)) {
+      throw new EnvoyError(`${files.apiHash} holds no api_hash (32 hex digits)`);
+    }
+    return library.open({
+      apiId: account.config.apiId,
+      apiHash: new Secret(hash),
+      database: files.database,
+      calls: this.#calls(account.config.name),
+      log: this.#deps.log,
+    });
+  }
+
+  /** The span of each MTProto call of an account (`mtproto <method>`). */
+  #calls(account: string): CallTracer {
+    return (method) => {
+      const tracer = this.#deps.tracer;
+      const span = tracer?.start(`mtproto ${method}`, {
+        kind: "client",
+        attributes: {
+          "rpc.system": "telegram",
+          "rpc.method": method,
+          "teleclaude.envoy.account": account,
+        },
+      });
+      let waited = 0;
+      return {
+        floodWait: (seconds) => {
+          waited += seconds;
+          span?.setAttribute("teleclaude.telegram.flood_wait_s", waited);
+        },
+        end: (outcome) => {
+          span?.setAttribute("teleclaude.outcome", outcome);
+          if (outcome !== "ok") {
+            span?.setAttribute("error.type", outcome);
+            span?.fail(outcome);
+          }
+          span?.end();
+        },
+      };
+    };
+  }
+
+  #setState(account: Account, state: AccountState): void {
+    const before = account.state;
+    account.state = state;
+    const name = account.config.name;
+    if (state.state === "logged-in" && account.userId !== undefined) {
+      this.#deps.links?.set(name, account.config.bots, account.userId, state);
+    } else if (state.state === "logged-out") {
+      this.#deps.links?.set(name, [], undefined, state);
+    }
+    if (before.state !== state.state || before.until !== state.until) {
+      this.#deps.links?.state(name, state);
+    }
+  }
+
+  /**
+   * Why an account's folder and files can't be used, or undefined: the envoy's folder not
+   * changeable by others, the account's folder and each of its files the user's own, no link,
+   * closed to others. `apiHash`: a missing api_hash counts (it doesn't before a login).
+   */
+  async #problem(files: AccountFiles, need: { apiHash: boolean }): Promise<string | undefined> {
+    const { paths } = this.#deps;
+    const base = await this.#deps.files.facts(paths.dir);
+    if (base === undefined) {
+      return need.apiHash ? `there is no ${paths.dir}` : undefined;
+    }
+    const baseLoose = this.#loose(base, "dir", 0o022);
+    if (baseLoose !== undefined) {
+      return `${paths.dir} ${baseLoose} (chmod 700 ${paths.dir})`;
+    }
+    const dir = await this.#deps.files.facts(files.dir);
+    if (dir === undefined) {
+      return need.apiHash ? `there is no ${files.dir}` : undefined;
+    }
+    const dirLoose = this.#loose(dir, "dir", 0o077);
+    if (dirLoose !== undefined) {
+      return `${files.dir} ${dirLoose} (chmod 700 ${files.dir})`;
+    }
+    for (const file of [
+      files.apiHash,
+      files.database,
+      `${files.database}-wal`,
+      `${files.database}-shm`,
+      files.audit,
+    ]) {
+      const facts = await this.#deps.files.facts(file);
+      if (facts === undefined) {
+        if (file === files.apiHash && need.apiHash) {
+          return `there is no ${file} (teleclaude envoy login asks for it)`;
+        }
+        continue;
+      }
+      const loose = this.#loose(facts, "file", 0o077);
+      if (loose !== undefined) {
+        return `${file} ${loose} (chmod 600 ${file})`;
+      }
+    }
+    return undefined;
+  }
+
+  /** What is wrong with a path's kind, owner or mode (`forbidden`: the bits others may not have). */
+  #loose(facts: PathFacts, kind: "file" | "dir", forbidden: number): string | undefined {
+    if (facts.kind !== kind) {
+      return kind === "file" ? "is not a plain file" : "is not a folder";
+    }
+    if (facts.uid !== this.#deps.uid) {
+      return "belongs to another user";
+    }
+    if ((facts.mode & forbidden) !== 0) {
+      return forbidden === 0o077 ? "is open to other users" : "can be changed by other users";
+    }
+    return undefined;
+  }
+
+  async #audit(
+    account: string,
+    entry: Omit<AuditEntry, "at" | "account"> & { by: AuditBy },
+  ): Promise<void> {
+    const file = accountFiles(this.#deps.paths, account).audit;
+    try {
+      await this.#deps.files.append(
+        file,
+        auditLine({ at: new Date(this.#now).toISOString(), account, ...entry }),
+      );
+    } catch (error) {
+      this.#deps.log(
+        `account ${account}: writing the audit log failed: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`,
+      );
+    }
+  }
+
+  /** The accounts, their states and links; never a secret. */
+  status(): Extract<EnvoyReply, { type: "status" }> {
+    const accounts: AccountInfo[] = [...this.#accounts.values()].map((account) => ({
+      name: account.config.name,
+      apiId: account.config.apiId,
+      bots: account.config.bots,
+      state: account.state.state,
+      ...(account.state.until !== undefined && { until: account.state.until }),
+      ...(account.userId !== undefined && { userId: account.userId }),
+      ...(account.problem !== undefined && { problem: account.problem }),
+      links: this.#deps.links?.info(account.config.name) ?? [],
+    }));
+    return {
+      id: 0,
+      ok: true,
+      type: "status",
+      version: this.#deps.version,
+      ...(this.#library !== undefined && { library: this.#library }),
+      accounts,
+      warnings: this.#warnings,
+    };
+  }
+
+  /**
+   * A login's flow: the account's folder made (mode 700) and checked, its api_hash asked for when
+   * it has none, then the library's flow. It ends in a `done` step (the account started, its
+   * links made) or a `failed` one (the database it made removed). Each in a span, `login <method>`.
+   */
+  async #login(
+    account: Account,
+    method: LoginMethod,
+    channel: LoginChannel,
+    parent: Span | undefined,
+  ): Promise<LoginStep> {
+    const name = account.config.name;
+    const tracer = this.#deps.tracer;
+    const span = tracer?.start(`login ${method}`, {
+      kind: "internal",
+      ...(parent !== undefined && { parent }),
+      attributes: { "teleclaude.envoy.account": name, "teleclaude.envoy.login.method": method },
+    });
+    const flow = async (): Promise<LoginStep> => {
+      const files = accountFiles(this.#deps.paths, name);
+      await this.#deps.files.mkdir(files.dir);
+      const problem = await this.#problem(files, { apiHash: false });
+      if (problem !== undefined) {
+        throw new EnvoyError(problem);
+      }
+      if ((await this.#deps.files.facts(files.apiHash)) === undefined) {
+        let retry = false;
+        for (;;) {
+          const hash = (await channel.ask("api-hash", undefined, retry)).reveal().trim();
+          if (API_HASH.test(hash)) {
+            await this.#deps.files.write(files.apiHash, `${hash}\n`);
+            break;
+          }
+          retry = true;
+        }
+      }
+      // A database left by an ended login holds a key Telegram no longer takes.
+      await this.#removeDatabase(files);
+      const client = await this.#open(account, files);
+      const prompts: LoginPrompts = {
+        qr: (url, expires) => channel.qr(url, expires),
+        ask: (ask, hint, retry) => channel.ask(ask, hint, retry),
+        signal: channel.signal,
+      };
+      try {
+        const user =
+          method === "qr" ? await client.loginQr(prompts) : await client.loginPhone(prompts);
+        account.client = client;
+        account.userId = user.id;
+        delete account.problem;
+        account.cache = new HistoryCache(await client.database());
+      } catch (error) {
+        await client.close().catch(() => undefined);
+        await this.#removeDatabase(files).catch(() => undefined);
+        throw error;
+      }
+      this.#setState(account, { state: "logged-in" });
+      return { kind: "done", userId: account.userId };
+    };
+    let outcome = "done";
+    try {
+      const step = await (span === undefined || tracer === undefined
+        ? flow()
+        : tracer.run(span, flow));
+      this.#deps.log(`account ${name}: logged in (${method})`);
+      return step;
+    } catch (error) {
+      outcome = channel.signal.aborted
+        ? "cancelled"
+        : (telegramCode(error) ?? (error as Error).name ?? "failed");
+      this.#deps.log(`account ${name}: the login (${method}) ended: ${outcome}`);
+      span?.setAttribute("error.type", outcome);
+      span?.fail(outcome);
+      const code = telegramCode(error);
+      return {
+        kind: "failed",
+        error: channel.signal.aborted
+          ? "the login was cancelled"
+          : code !== undefined
+            ? `Telegram answered ${code}`
+            : (error as Error).message,
+      };
+    } finally {
+      span?.setAttribute("teleclaude.outcome", outcome);
+      span?.end();
+      await this.#audit(name, { action: "login", method, by: { kind: "host" }, outcome });
+    }
+  }
+
+  async #removeDatabase(files: AccountFiles): Promise<void> {
+    for (const file of [files.database, `${files.database}-wal`, `${files.database}-shm`]) {
+      await this.#deps.files.remove(file);
+    }
+  }
+
+  /** Logs an account out: `auth.logOut` (when it is logged in), its database removed. */
+  async #logout(account: Account): Promise<void> {
+    const name = account.config.name;
+    const files = accountFiles(this.#deps.paths, name);
+    let outcome = "done";
+    let client = account.client;
+    try {
+      if (client === undefined && (await this.#deps.files.facts(files.database)) !== undefined) {
+        // Not running (revoked, unavailable): still told to Telegram, if it takes it.
+        client = await this.#open(account, files).catch(() => undefined);
+      }
+      if (client !== undefined) {
+        try {
+          await client.logOut();
+        } catch (error) {
+          // Ended elsewhere already: Telegram's answer is the outcome, the folder goes anyway.
+          outcome = telegramCode(error) ?? "failed";
+        }
+        await client.close().catch(() => undefined);
+      }
+      delete account.client;
+      delete account.cache;
+      delete account.userId;
+      await this.#removeDatabase(files);
+      this.#setState(account, { state: "logged-out" });
+      this.#deps.log(`account ${name}: logged out (${outcome})`);
+    } finally {
+      await this.#audit(name, { action: "logout", by: { kind: "host" }, outcome });
+    }
+  }
+
+  /** A connection waiting for a login closed: nobody waits for it, so it ends. */
+  abandon(login: string): void {
+    this.#logins.cancel(login);
+  }
+
+  /** The envoy stops: logins end, links close, clients close. */
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    this.#logins.cancelAll();
+    this.#deps.links?.close();
+    for (const account of this.#accounts.values()) {
+      await account.busy;
+      await account.client?.close().catch(() => undefined);
+    }
+  }
+
+  /**
+   * Answers one request; never throws: a failure is an `ok: false` reply. Each in a server span
+   * named by its type, the child of the caller's span when the request carries its trace context:
+   * the account it names, how it ended (a refusal as an error of kind `refused`, never its words).
+   */
+  async handle(request: EnvoyRequest): Promise<EnvoyReply> {
+    const tracer = this.#deps.tracer;
+    if (tracer === undefined || !tracer.enabled) {
+      return this.#handle(request, undefined);
+    }
+    return tracer.withSpan(
+      request.type,
+      {
+        kind: "server",
+        parent: parseTraceContext(request.traceparent, request.tracestate) ?? null,
+        attributes: {
+          "teleclaude.envoy.request": request.type,
+          "teleclaude.envoy.account": "account" in request ? request.account : undefined,
+          "teleclaude.envoy.login.method":
+            request.type === "login-start" ? request.method : undefined,
+        },
+      },
+      async (span) => {
+        const reply = await this.#handle(request, span);
+        if (!reply.ok) {
+          span.setAttributes({ "teleclaude.outcome": "refused", "error.type": "refused" });
+          span.fail("refused");
+        } else {
+          span.setAttribute("teleclaude.outcome", "ok");
+        }
+        return reply;
+      },
+    );
+  }
+
+  async #handle(request: EnvoyRequest, span: Span | undefined): Promise<EnvoyReply> {
+    const { id } = request;
+    try {
+      switch (request.type) {
+        case "version":
+          return { id, ok: true, type: "version", version: this.#deps.version };
+        case "status":
+          await this.sync();
+          this.#deps.links?.retry();
+          return { ...this.status(), id };
+        case "stop":
+          return { id, ok: true, type: "stop" };
+        case "login-start": {
+          await this.sync();
+          const account = this.#accounts.get(request.account);
+          if (account === undefined) {
+            return {
+              id,
+              ok: false,
+              error: `there is no account ${request.account} in ${this.#deps.paths.file}`,
+            };
+          }
+          if (account.state.state === "logged-in") {
+            return {
+              id,
+              ok: false,
+              error: `account ${request.account} is logged in already (teleclaude envoy logout ${request.account} first)`,
+            };
+          }
+          this.#logins.start(request.login, request.account, (channel) =>
+            this.#run(account, () => this.#login(account, request.method, channel, span)),
+          );
+          const step = await this.#logins.next(request.login);
+          return { id, ok: true, type: "login-step", login: request.login, step };
+        }
+        case "login-next": {
+          const step = await this.#logins.next(request.login);
+          return { id, ok: true, type: "login-step", login: request.login, step };
+        }
+        case "login-answer":
+          this.#logins.answer(request.login, request.answer);
+          return { id, ok: true, type: "login-answered", login: request.login };
+        case "login-cancel":
+          this.#logins.cancel(request.login);
+          return { id, ok: true, type: "login-cancelled", login: request.login };
+        case "logout": {
+          await this.sync();
+          const account = this.#accounts.get(request.account);
+          if (account === undefined) {
+            return {
+              id,
+              ok: false,
+              error: `there is no account ${request.account} in ${this.#deps.paths.file}`,
+            };
+          }
+          await this.#run(account, () => this.#logout(account));
+          return { id, ok: true, type: "logged-out", account: request.account };
+        }
+      }
+    } catch (error) {
+      // Errors here are about files, accounts and logins, never a secret's text.
+      return { id, ok: false, error: (error as Error).message };
+    }
+  }
+}
+
+/**
+ * Serves an envoy on a listening server: a reply per request line. Requests are answered as they
+ * finish (a login's steps wait for Telegram and the person); a login whose `login-start` or
+ * `login-next` loses its connection before the answer is cancelled, since nobody waits for it. A
+ * `stop` ends the logins and the accounts, is answered, then `onStop` runs; requests after it are
+ * refused. A request of a type it doesn't know (a newer client's) is answered with an error; a
+ * connection that sends anything else that is not a request is closed.
+ */
+export function serveEnvoy(
+  server: Server,
+  envoy: Envoy,
+  options: { log(line: string): void; onStop(): void },
+): void {
+  let stopping = false;
+  server.on("connection", (socket: Socket) => {
+    const decoder = new NdjsonDecoder(64 * 1024);
+    socket.setEncoding("utf8");
+    socket.on("error", () => socket.destroy());
+    const write = (reply: EnvoyReply): void => {
+      if (!socket.destroyed) {
+        socket.write(envoyLine(reply));
+      }
+    };
+    socket.on("data", (chunk: string) => {
+      let values: unknown[];
+      try {
+        values = decoder.push(chunk);
+      } catch {
+        options.log("a client sent what is not a request; closing its connection");
+        socket.destroy();
+        return;
+      }
+      for (const value of values) {
+        const request = parseEnvoyRequest(value);
+        if (request === undefined) {
+          const unknown = unknownEnvoyRequestOf(value);
+          if (unknown !== undefined) {
+            write({
+              id: unknown.id,
+              ok: false,
+              error: `this envoy doesn't know the request ${unknown.type}`,
+            });
+            continue;
+          }
+          options.log("a client sent what is not a request; closing its connection");
+          socket.destroy();
+          return;
+        }
+        if (stopping) {
+          write({ id: request.id, ok: false, error: "the envoy is stopping" });
+          continue;
+        }
+        if (request.type === "stop") {
+          stopping = true;
+          options.log("asked to stop");
+          void envoy.stop().then(() => {
+            write({ id: request.id, ok: true, type: "stop" });
+            socket.end(() => options.onStop());
+          });
+          continue;
+        }
+        let answered = false;
+        const gone = (): void => {
+          if (!answered) {
+            envoy.abandon((request as { login: string }).login);
+          }
+        };
+        const waits = request.type === "login-start" || request.type === "login-next";
+        if (waits) {
+          socket.once("close", gone);
+        }
+        void envoy.handle(request).then((reply) => {
+          answered = true;
+          if (waits) {
+            socket.off("close", gone);
+          }
+          write(reply);
+        });
+      }
+    });
+  });
+}
+
+/** A fresh server, not listening yet. */
+export function envoyServer(): Server {
+  return createServer();
+}

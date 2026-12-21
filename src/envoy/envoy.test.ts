@@ -1,0 +1,524 @@
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import type { Secret } from "../shared/config.js";
+import {
+  type AccountState,
+  accountFiles,
+  type EnvoyReply,
+  type EnvoyRequest,
+  envoyPaths,
+  type LinkInfo,
+  type LoginStep,
+} from "../shared/envoy.js";
+import { type SpanRecord, Tracer, traceContextOf } from "../shared/telemetry/traces.js";
+import { Envoy, type EnvoyFiles, type EnvoyLinks, type PathFacts } from "./envoy.js";
+import {
+  type LoginPrompts,
+  type SqlDatabase,
+  TelegramCallError,
+  type TelegramClient,
+  type TelegramClientOptions,
+  type TelegramLibrary,
+} from "./telegram.js";
+
+const UID = 1000;
+const HOME = "/home/me";
+const paths = envoyPaths(HOME, {});
+const files = accountFiles(paths, "personal");
+const HASH = "0123456789abcdef0123456789abcdef";
+const PHONE = "+15550001111";
+const CODE = "24680";
+const PASSWORD = "correct horse battery staple";
+
+/** The account's files in memory, each with its facts. */
+class FakeFiles implements EnvoyFiles {
+  readonly entries = new Map<string, { text?: string; facts: PathFacts }>();
+
+  dir(path: string, mode = 0o700, uid = UID): this {
+    this.entries.set(path, { facts: { kind: "dir", mode, uid } });
+    return this;
+  }
+
+  file(path: string, text: string, mode = 0o600, uid = UID): this {
+    this.entries.set(path, { text, facts: { kind: "file", mode, uid } });
+    return this;
+  }
+
+  async read(file: string): Promise<string | undefined> {
+    return this.entries.get(file)?.text;
+  }
+  async facts(file: string): Promise<PathFacts | undefined> {
+    return this.entries.get(file)?.facts;
+  }
+  async write(file: string, text: string): Promise<void> {
+    this.file(file, text);
+  }
+  async append(file: string, text: string): Promise<void> {
+    this.file(file, (this.entries.get(file)?.text ?? "") + text);
+  }
+  async remove(file: string): Promise<void> {
+    this.entries.delete(file);
+  }
+  async mkdir(dir: string): Promise<void> {
+    if (!this.entries.has(dir)) {
+      this.dir(dir);
+    }
+  }
+}
+
+const YAML = "accounts:\n  personal:\n    api-id: 1234567\n    bots: [my_bot]\n";
+
+function setUp(): FakeFiles {
+  return new FakeFiles()
+    .file(paths.file, YAML)
+    .dir(paths.dir)
+    .dir(files.dir)
+    .file(files.apiHash, `${HASH}\n`)
+    .file(files.database, "");
+}
+
+/** A fake MTProto client: its answers are the test's, and each call goes through `calls`. */
+class FakeClient implements TelegramClient {
+  readonly db = new DatabaseSync(":memory:");
+  closed = false;
+  loggedOut = false;
+  me_: () => Promise<{ id: number }> = async () => ({ id: 42 });
+  readonly options: TelegramClientOptions;
+  constructor(options: TelegramClientOptions) {
+    this.options = options;
+  }
+  async me(): Promise<{ id: number }> {
+    const call = this.options.calls("users.getFullUser");
+    try {
+      const user = await this.me_();
+      call.end("ok");
+      return user;
+    } catch (error) {
+      call.end((error as TelegramCallError).code ?? "Error");
+      throw error;
+    }
+  }
+  async loginQr(prompts: LoginPrompts): Promise<{ id: number }> {
+    prompts.qr("tg://login?token=one", 1000);
+    prompts.qr("tg://login?token=two", 2000);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const password = await prompts.ask("password", "the hint");
+    expect(password.reveal()).toBe(PASSWORD);
+    return { id: 42 };
+  }
+  async loginPhone(prompts: LoginPrompts): Promise<{ id: number }> {
+    const phone = await prompts.ask("phone");
+    expect(phone.reveal()).toBe(PHONE);
+    const call = this.options.calls("auth.sendCode");
+    call.floodWait(3);
+    call.end("ok");
+    let code = await prompts.ask("code", "app");
+    if (code.reveal() !== CODE) {
+      code = await prompts.ask("code", "app", true);
+    }
+    expect(code.reveal()).toBe(CODE);
+    const password = await prompts.ask("password", "the hint");
+    expect(password.reveal()).toBe(PASSWORD);
+    return { id: 42 };
+  }
+  async logOut(): Promise<void> {
+    this.loggedOut = true;
+  }
+  async database(): Promise<SqlDatabase> {
+    return this.db as unknown as SqlDatabase;
+  }
+  async close(): Promise<void> {
+    this.closed = true;
+  }
+}
+
+class FakeLibrary implements TelegramLibrary {
+  readonly clients: FakeClient[] = [];
+  me: (() => Promise<{ id: number }>) | undefined;
+  apiHashes: Secret[] = [];
+  open(options: TelegramClientOptions): TelegramClient {
+    const client = new FakeClient(options);
+    if (this.me !== undefined) {
+      client.me_ = this.me;
+    }
+    this.apiHashes.push(options.apiHash);
+    this.clients.push(client);
+    return client;
+  }
+}
+
+class FakeLinks implements EnvoyLinks {
+  readonly sets: { account: string; bots: readonly string[]; userId?: number }[] = [];
+  readonly states: { account: string; state: AccountState }[] = [];
+  set(account: string, bots: readonly string[], userId: number | undefined): void {
+    this.sets.push({ account, bots, ...(userId !== undefined && { userId }) });
+  }
+  state(account: string, state: AccountState): void {
+    this.states.push({ account, state });
+  }
+  info(): LinkInfo[] {
+    return [{ bot: "my_bot", state: "linked" }];
+  }
+  retry(): void {}
+  close(): void {}
+}
+
+function make(fs: FakeFiles, options: { library?: FakeLibrary; tracer?: Tracer } = {}) {
+  const library = options.library ?? new FakeLibrary();
+  const links = new FakeLinks();
+  const logs: string[] = [];
+  const envoy = new Envoy({
+    paths,
+    files: fs,
+    uid: UID,
+    version: "1.2.3",
+    log: (line) => logs.push(line),
+    library: async () => library,
+    links,
+    ...(options.tracer !== undefined && { tracer: options.tracer }),
+    now: () => 1_000_000,
+  });
+  return { envoy, library, links, logs };
+}
+
+let nextId = 1;
+type RequestBody = EnvoyRequest extends infer R
+  ? R extends EnvoyRequest
+    ? Omit<R, "id">
+    : never
+  : never;
+async function ask(envoy: Envoy, request: RequestBody): Promise<EnvoyReply> {
+  return envoy.handle({ ...request, id: nextId++ } as EnvoyRequest);
+}
+
+function stepOf(reply: EnvoyReply): LoginStep {
+  if (!reply.ok || reply.type !== "login-step") {
+    throw new Error(`not a step: ${JSON.stringify(reply)}`);
+  }
+  return reply.step;
+}
+
+describe("the envoy's accounts", () => {
+  it("starts a logged-in account: asks who it is, keeps its cache, links its bots", async () => {
+    const { envoy, links } = make(setUp());
+    await envoy.sync();
+    const status = envoy.status();
+    expect(status.accounts).toMatchObject([
+      { name: "personal", apiId: 1234567, bots: ["my_bot"], state: "logged-in", userId: 42 },
+    ]);
+    expect(links.sets).toContainEqual({ account: "personal", bots: ["my_bot"], userId: 42 });
+    expect(links.states.at(-1)).toEqual({ account: "personal", state: { state: "logged-in" } });
+  });
+
+  it("leaves an account never logged in as logged out, without touching Telegram", async () => {
+    const fs = new FakeFiles().file(paths.file, YAML);
+    const { envoy, library } = make(fs);
+    await envoy.sync();
+    expect(envoy.status().accounts[0]?.state).toBe("logged-out");
+    expect(library.clients).toHaveLength(0);
+  });
+
+  it("refuses an account whose folder others can read", async () => {
+    const fs = setUp().dir(files.dir, 0o755);
+    const { envoy, library } = make(fs);
+    await envoy.sync();
+    expect(envoy.status().accounts[0]).toMatchObject({
+      state: "unavailable",
+      problem: `${files.dir} is open to other users (chmod 700 ${files.dir})`,
+    });
+    expect(library.clients).toHaveLength(0);
+  });
+
+  it("refuses a database that is a link or another user's", async () => {
+    const fs = setUp();
+    fs.entries.set(files.database, { facts: { kind: "link", mode: 0o777, uid: UID } });
+    const { envoy } = make(fs);
+    await envoy.sync();
+    expect(envoy.status().accounts[0]?.problem).toContain("is not a plain file");
+    const other = setUp().file(files.apiHash, HASH, 0o600, 1001);
+    const second = make(other);
+    await second.envoy.sync();
+    expect(second.envoy.status().accounts[0]?.problem).toContain("belongs to another user");
+  });
+
+  it("reads no accounts from an envoy.yaml others can change, and says why", async () => {
+    const fs = setUp().file(paths.file, YAML, 0o664);
+    const { envoy } = make(fs);
+    await envoy.sync();
+    const status = envoy.status();
+    expect(status.accounts).toEqual([]);
+    expect(status.warnings[0]).toContain("can be changed by other users");
+  });
+
+  it("sees a login ended elsewhere as revoked, and records it", async () => {
+    const library = new FakeLibrary();
+    library.me = async () => {
+      throw new TelegramCallError("AUTH_KEY_UNREGISTERED");
+    };
+    const fs = setUp();
+    const { envoy, links } = make(fs, { library });
+    await envoy.sync();
+    expect(envoy.status().accounts[0]?.state).toBe("revoked");
+    expect(library.clients[0]?.closed).toBe(true);
+    expect(links.states.at(-1)?.state).toEqual({ state: "revoked" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(JSON.parse(fs.entries.get(files.audit)?.text ?? "{}")).toMatchObject({
+      account: "personal",
+      action: "revoked",
+      by: { kind: "envoy" },
+      outcome: "AUTH_KEY_UNREGISTERED",
+    });
+  });
+
+  it("tells a flood wait with when it ends", async () => {
+    const library = new FakeLibrary();
+    library.me = async () => {
+      throw new TelegramCallError("FLOOD_WAIT_30");
+    };
+    const { envoy } = make(setUp(), { library });
+    await envoy.sync();
+    expect(envoy.status().accounts[0]).toMatchObject({
+      state: "flood-wait",
+      until: 1_000_000 + 30_000,
+    });
+  });
+
+  it("says when the library can't be loaded", async () => {
+    const fs = setUp();
+    const envoy = new Envoy({
+      paths,
+      files: fs,
+      uid: UID,
+      version: "1.2.3",
+      log: () => {},
+      library: async () => {
+        throw new Error(
+          "the envoy's library (mtcute) can't be loaded: run teleclaude envoy install",
+        );
+      },
+    });
+    await envoy.sync();
+    const status = envoy.status();
+    expect(status.library).toContain("teleclaude envoy install");
+    expect(status.accounts[0]?.state).toBe("unavailable");
+  });
+});
+
+describe("a login", () => {
+  it("asks for the api_hash, the phone, the code (again when wrong) and the password; no secret leaks", async () => {
+    const fs = new FakeFiles().file(paths.file, YAML);
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy, library, links, logs } = make(fs, { tracer });
+    await envoy.sync();
+    const login = "l1";
+    let step = stepOf(
+      await ask(envoy, { type: "login-start", login, account: "personal", method: "phone" }),
+    );
+    expect(step).toEqual({ kind: "ask", ask: "api-hash" });
+    await ask(envoy, { type: "login-answer", login, answer: "not-a-hash" });
+    step = stepOf(await ask(envoy, { type: "login-next", login }));
+    expect(step).toEqual({ kind: "ask", ask: "api-hash", retry: true });
+    await ask(envoy, { type: "login-answer", login, answer: HASH });
+    step = stepOf(await ask(envoy, { type: "login-next", login }));
+    expect(step).toEqual({ kind: "ask", ask: "phone" });
+    await ask(envoy, { type: "login-answer", login, answer: PHONE });
+    step = stepOf(await ask(envoy, { type: "login-next", login }));
+    expect(step).toEqual({ kind: "ask", ask: "code", hint: "app" });
+    await ask(envoy, { type: "login-answer", login, answer: "11111" });
+    step = stepOf(await ask(envoy, { type: "login-next", login }));
+    expect(step).toEqual({ kind: "ask", ask: "code", hint: "app", retry: true });
+    await ask(envoy, { type: "login-answer", login, answer: CODE });
+    step = stepOf(await ask(envoy, { type: "login-next", login }));
+    expect(step).toEqual({ kind: "ask", ask: "password", hint: "the hint" });
+    await ask(envoy, { type: "login-answer", login, answer: PASSWORD });
+    step = stepOf(await ask(envoy, { type: "login-next", login }));
+    expect(step).toEqual({ kind: "done", userId: 42 });
+
+    // The api_hash went to its file (mode 600) and to the library as a secret.
+    expect(fs.entries.get(files.apiHash)).toEqual({
+      text: `${HASH}\n`,
+      facts: { kind: "file", mode: 0o600, uid: UID },
+    });
+    expect(fs.entries.get(files.dir)?.facts.mode).toBe(0o700);
+    expect(String(library.apiHashes[0])).toBe("[redacted]");
+    expect(library.apiHashes[0]?.reveal()).toBe(HASH);
+    expect(envoy.status().accounts[0]).toMatchObject({ state: "logged-in", userId: 42 });
+    expect(links.sets).toContainEqual({ account: "personal", bots: ["my_bot"], userId: 42 });
+
+    const audit = fs.entries.get(files.audit)?.text ?? "";
+    expect(JSON.parse(audit)).toMatchObject({
+      action: "login",
+      method: "phone",
+      by: { kind: "host" },
+      outcome: "done",
+    });
+    // No secret anywhere it could be seen.
+    const seen = [
+      audit,
+      JSON.stringify(envoy.status()),
+      logs.join("\n"),
+      JSON.stringify(spans),
+    ].join("\n");
+    for (const secret of [HASH, PHONE, CODE, PASSWORD, "11111"]) {
+      expect(seen).not.toContain(secret);
+    }
+    // The login's span, and the MTProto call's under it with its flood wait.
+    const loginSpan = spans.find((span) => span.name === "login phone");
+    expect(loginSpan?.attributes).toMatchObject({
+      "teleclaude.envoy.account": "personal",
+      "teleclaude.outcome": "done",
+    });
+    const call = spans.find((span) => span.name === "mtproto auth.sendCode");
+    expect(call).toMatchObject({
+      kind: "client",
+      parentSpanId: loginSpan?.spanId,
+      attributes: {
+        "rpc.system": "telegram",
+        "rpc.method": "auth.sendCode",
+        "teleclaude.telegram.flood_wait_s": 3,
+        "teleclaude.outcome": "ok",
+      },
+    });
+  });
+
+  it("shows the newest QR code only, then asks the password", async () => {
+    const fs = setUp();
+    fs.entries.delete(files.database);
+    const { envoy } = make(fs);
+    await envoy.sync();
+    const login = "l2";
+    const first = stepOf(
+      await ask(envoy, { type: "login-start", login, account: "personal", method: "qr" }),
+    );
+    expect(first).toEqual({ kind: "qr", url: "tg://login?token=one", expires: 1000 });
+    const second = stepOf(await ask(envoy, { type: "login-next", login }));
+    expect(second).toEqual({ kind: "qr", url: "tg://login?token=two", expires: 2000 });
+    expect(stepOf(await ask(envoy, { type: "login-next", login }))).toMatchObject({
+      kind: "ask",
+      ask: "password",
+    });
+    await ask(envoy, { type: "login-answer", login, answer: PASSWORD });
+    expect(stepOf(await ask(envoy, { type: "login-next", login }))).toEqual({
+      kind: "done",
+      userId: 42,
+    });
+  });
+
+  it("removes the database a failed login made, and says Telegram's code only", async () => {
+    const fs = setUp();
+    const library = new FakeLibrary();
+    // A stale database (a login ended elsewhere) is removed before the new login.
+    library.me = async () => {
+      throw new TelegramCallError("SESSION_REVOKED");
+    };
+    const { envoy } = make(fs, { library });
+    await envoy.sync();
+    const original = library.open.bind(library);
+    library.open = (options) => {
+      const client = original(options) as FakeClient;
+      client.loginPhone = async () => {
+        fs.file(files.database, "half made");
+        throw new TelegramCallError("PHONE_NUMBER_BANNED");
+      };
+      return client;
+    };
+    const login = "l3";
+    const step = stepOf(
+      await ask(envoy, { type: "login-start", login, account: "personal", method: "phone" }),
+    );
+    expect(step).toEqual({ kind: "failed", error: "Telegram answered PHONE_NUMBER_BANNED" });
+    expect(fs.entries.has(files.database)).toBe(false);
+    expect(fs.entries.get(files.audit)?.text).toContain('"outcome":"PHONE_NUMBER_BANNED"');
+  });
+
+  it("refuses a login of an account logged in already, and one not in envoy.yaml", async () => {
+    const { envoy } = make(setUp());
+    await envoy.sync();
+    const again = await ask(envoy, {
+      type: "login-start",
+      login: "l4",
+      account: "personal",
+      method: "qr",
+    });
+    expect(again).toMatchObject({ ok: false, error: expect.stringContaining("logged in already") });
+    const unknown = await ask(envoy, {
+      type: "login-start",
+      login: "l5",
+      account: "other",
+      method: "qr",
+    });
+    expect(unknown).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("no account other"),
+    });
+  });
+
+  it("ends a cancelled login", async () => {
+    const fs = setUp();
+    fs.entries.delete(files.database);
+    const { envoy } = make(fs);
+    await envoy.sync();
+    const login = "l6";
+    await ask(envoy, { type: "login-start", login, account: "personal", method: "phone" });
+    expect(await ask(envoy, { type: "login-cancel", login })).toMatchObject({ ok: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(envoy.status().accounts[0]?.state).toBe("logged-out");
+    expect(fs.entries.get(files.audit)?.text).toContain('"outcome":"cancelled"');
+  });
+});
+
+describe("a logout", () => {
+  it("logs out of Telegram, deletes the database and unlinks the bots", async () => {
+    const fs = setUp();
+    const { envoy, library, links } = make(fs);
+    await envoy.sync();
+    const reply = await ask(envoy, { type: "logout", account: "personal" });
+    expect(reply).toMatchObject({ ok: true, type: "logged-out" });
+    expect(library.clients[0]?.loggedOut).toBe(true);
+    expect(library.clients[0]?.closed).toBe(true);
+    expect(fs.entries.has(files.database)).toBe(false);
+    expect(fs.entries.has(files.apiHash)).toBe(true);
+    expect(envoy.status().accounts[0]?.state).toBe("logged-out");
+    expect(links.sets.at(-1)).toEqual({ account: "personal", bots: [] });
+    expect(fs.entries.get(files.audit)?.text).toContain('"action":"logout"');
+  });
+});
+
+describe("the envoy's spans", () => {
+  it("serves a request in a server span, the child of the caller's", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy } = make(setUp(), { tracer });
+    const caller = new Tracer({ enabled: true, sink: () => {} });
+    const parent = caller.start("status", { kind: "client" });
+    await envoy.handle({ id: 1, type: "status", ...traceContextOf(parent) });
+    const server = spans.find((span) => span.name === "status");
+    expect(server).toMatchObject({
+      kind: "server",
+      traceId: parent.traceId,
+      parentSpanId: parent.spanId,
+      attributes: { "teleclaude.envoy.request": "status", "teleclaude.outcome": "ok" },
+    });
+    // The account's start, a trace of its own, with its MTProto call under it.
+    const start = spans.find((span) => span.name === "account start");
+    expect(start?.attributes).toMatchObject({
+      "teleclaude.envoy.account": "personal",
+      "teleclaude.envoy.state": "logged-in",
+    });
+    expect(spans.find((span) => span.name === "mtproto users.getFullUser")?.parentSpanId).toBe(
+      start?.spanId,
+    );
+  });
+
+  it("fails a refused request's span without its words", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy } = make(setUp(), { tracer });
+    await envoy.handle({ id: 1, type: "logout", account: "nobody" });
+    expect(spans.find((span) => span.name === "logout")).toMatchObject({
+      error: "refused",
+      attributes: { "teleclaude.outcome": "refused", "teleclaude.envoy.account": "nobody" },
+    });
+  });
+});
