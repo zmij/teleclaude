@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlanInfo } from "../shared/custody.js";
 import type { ModelCapability } from "../shared/model-calls.js";
+import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
 import { ModelCapabilities, type ModelCapabilitiesDeps } from "./model-capabilities.js";
 
 const RUNNER = "0123456789abcdef0123";
@@ -16,8 +17,12 @@ function capability(plan: string, ok = true): ModelCapability {
   };
 }
 
-function setup(plans: () => Promise<PlanInfo[]>) {
-  const asked: { plan: string; env: Readonly<Record<string, string | undefined>> }[] = [];
+function setup(plans: () => Promise<PlanInfo[]>, tracer?: Tracer) {
+  const asked: {
+    plan: string;
+    env: Readonly<Record<string, string | undefined>>;
+    tracer?: Tracer | undefined;
+  }[] = [];
   const logs: string[] = [];
   let changes = 0;
   const deps: ModelCapabilitiesDeps = {
@@ -26,14 +31,15 @@ function setup(plans: () => Promise<PlanInfo[]>) {
       claude: {},
       codex: {
         provider: "codex",
-        modelCapabilities: async (plan, env) => {
-          asked.push({ plan: plan.name, env });
+        modelCapabilities: async (plan, env, lent) => {
+          asked.push({ plan: plan.name, env, tracer: lent });
           return plan.name === "nocli" ? [] : [capability(plan.name, plan.name !== "free")];
         },
       },
     },
     plans,
     planEnv: async (plan) => ({ CODEX_HOME: `/custody/${plan.name}` }),
+    ...(tracer !== undefined && { tracer: () => tracer }),
     log: (line) => logs.push(line),
   };
   const tools = new ModelCapabilities(deps, () => {
@@ -51,6 +57,25 @@ const plan = (name: string, extra: Partial<PlanInfo> = {}): PlanInfo => ({
 });
 
 describe("ModelCapabilities", () => {
+  it("checks in a span of its own, lending the harnesses its tracer for their checks", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { tools, asked } = setup(async () => [plan("chatgpt"), plan("free")], tracer);
+    await tools.check("spawn");
+    expect(spans).toEqual([
+      expect.objectContaining({
+        name: "model capabilities",
+        kind: "internal",
+        attributes: {
+          "teleclaude.reason": "spawn",
+          "teleclaude.capabilities": 2,
+          "teleclaude.ready": 1,
+        },
+      }),
+    ]);
+    expect(asked.map((entry) => entry.tracer)).toEqual([tracer, tracer]);
+  });
+
   it("asks each harness that serves model tools about each plan that allows some, in the plan's environment", async () => {
     const { tools, asked, changes } = setup(async () => [
       plan("chatgpt"),

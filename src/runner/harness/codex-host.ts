@@ -7,7 +7,9 @@
 
 import { BudgetPoller } from "../../bridge/budget.js";
 import { ensureRuntimeDir } from "../../shared/paths.js";
+import type { Tracer } from "../../shared/telemetry/traces.js";
 import { harnessProcesses } from "../processes.js";
+import { budgetTracing } from "../traces.js";
 import type { HarnessLimits, HarnessProcesses } from "./events.js";
 
 /** Codex's processes as the stall checks see them: finding and killing a command. */
@@ -26,6 +28,7 @@ export function codexLimits(
   env: () => Readonly<Record<string, string | undefined>>,
   everyMs: number,
   log: (line: string) => void,
+  tracer?: () => Tracer,
 ): HarnessLimits {
   let poller: Promise<BudgetPoller> | undefined;
   const read = async (maxAgeMs?: number) => {
@@ -34,7 +37,14 @@ export function codexLimits(
     }
     poller ??= ensureRuntimeDir().then(
       (dir) =>
-        new BudgetPoller({ source: "codex", dir, account: env().CODEX_HOME ?? "", everyMs, log }),
+        new BudgetPoller({
+          source: "codex",
+          dir,
+          account: env().CODEX_HOME ?? "",
+          everyMs,
+          log,
+          ...budgetTracing(tracer),
+        }),
       (error: unknown) => {
         poller = undefined;
         throw error;

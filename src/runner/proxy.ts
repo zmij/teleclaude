@@ -292,9 +292,10 @@ export interface ProxyDeps extends ServiceDeps {
 export async function probeProxy(
   port: number,
   key: string,
+  fetcher: typeof fetch = fetch,
 ): Promise<{ ok: true } | { ok: false; why: string }> {
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/v1/models`, {
+    const response = await fetcher(`http://127.0.0.1:${port}/v1/models`, {
       headers: { "x-api-key": key },
       signal: AbortSignal.timeout(5_000),
     });

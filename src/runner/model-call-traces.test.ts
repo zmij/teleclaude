@@ -184,6 +184,65 @@ describe("a runner's spans of its model calls", () => {
     expect(JSON.stringify(fake.spans)).not.toMatch(/a cat|sig=|secret|backend-api/);
   });
 
+  it("puts its transfers and its answer in client spans whose context goes with each request", async () => {
+    const fake = traced();
+    const requests: RequestBody[] = [];
+    const connection: LinkConnection = {
+      request: async (body) => {
+        requests.push(body);
+        if (body.type === "fetch") {
+          return {
+            chunk: { data: Buffer.from(PNG).toString("base64"), eof: true },
+          } as unknown as Reply;
+        }
+        if (body.type === "upload") {
+          return { transfer: { id: "up1", size: PNG.length } } as unknown as Reply;
+        }
+        return {} as Reply;
+      },
+      onEvent: () => {},
+      onClose: () => {},
+      close: () => {},
+    };
+    fake.running.start(
+      { connection, sessionId: "s1" },
+      event({
+        traceparent: `00-${TRACE_ID}-${CLIENT_SPAN}-01`,
+        request: {
+          model: "gpt-image-2",
+          prompt: "a cat",
+          inputs: [{ transfer: "0123456789abcdef", size: PNG.length, mime: "image/png" }],
+        },
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(requests.some((body) => body.type === "model-call-result")).toBe(true),
+    );
+    await vi.waitFor(() =>
+      expect(fake.spans.some((span) => span.name === "generate_content gpt-image-2")).toBe(true),
+    );
+    const server = fake.spans.find((span) => span.name === "generate_content gpt-image-2");
+    for (const type of ["fetch", "upload", "model-call-result"]) {
+      const span = fake.spans.find((each) => each.name === `ipc ${type}`);
+      expect(span).toMatchObject({
+        kind: "client",
+        traceId: TRACE_ID,
+        parentSpanId: server?.spanId,
+        attributes: {
+          "ipc.request.type": type,
+          "teleclaude.model_call": CALL,
+          "teleclaude.outcome": "ok",
+        },
+      });
+      // The switchboard's server span of the request is this span's child.
+      expect(requests.find((body) => body.type === type)?.traceparent).toBe(
+        `00-${TRACE_ID}-${span?.spanId}-01`,
+      );
+    }
+    // The harness is lent the tracer for its own work with other processes (app-server).
+    expect(fake.lent[0]?.tracer).toBeInstanceOf(Tracer);
+  });
+
   it("starts a trace of its own for an older switchboard's call (no trace context)", async () => {
     const fake = traced();
     const { link, result } = fakeLink();

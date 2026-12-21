@@ -148,6 +148,14 @@ export class Tracer {
   }
 
   /**
+   * Runs `fn` with no current span: work that outlives the span it was started in (a session's
+   * life after its start's span) is not its child.
+   */
+  outside<T>(fn: () => T): T {
+    return this.#options.enabled ? this.#current.exit(fn) : fn();
+  }
+
+  /**
    * Runs `fn` inside a new span that ends when it settles, failed when it
    * throws. Disabled, it is a plain call.
    */

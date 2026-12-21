@@ -9,7 +9,7 @@ import { isUuid } from "../src/shared/identity.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { RoleDefinition } from "../src/shared/roles.js";
 import type { BusinessMessageEvent } from "../src/shared/secretary.js";
-import { Tracer } from "../src/shared/telemetry/traces.js";
+import { type SpanRecord, type TraceContext, Tracer } from "../src/shared/telemetry/traces.js";
 import {
   type DraftRequest,
   frontDeskLimitWarning,
@@ -1242,6 +1242,67 @@ describe("switchboard IPC with several sessions", () => {
           request: event.request,
           error: "no",
         });
+        await asked;
+        telemetry.close();
+      });
+
+      it("makes a request's span the child of the caller's, and passes its own with events", async () => {
+        await server.close();
+        const spans: SpanRecord[] = [];
+        const telemetry = new SwitchboardTelemetry({
+          tracer: new Tracer({ enabled: true, sink: (span) => spans.push(span) }),
+        });
+        server = new SwitchboardServer({
+          messenger: owner,
+          ownerChatId: OWNER_CHAT,
+          canSendTo: (chatId) => chatId === OWNER_CHAT,
+          idleTimeoutMs: 60_000,
+          onIdle: () => {},
+          telemetry,
+        });
+        await server.listen(socketPath);
+        const connection = await SwitchboardConnection.connect(socketPath);
+        open.push(connection);
+        const traced: { event: SessionEvent; trace: TraceContext | undefined }[] = [];
+        connection.onEvent((event, trace) => traced.push({ event, trace }));
+        const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        await connection.request({
+          type: "runner",
+          sessionId: "w",
+          name: "w",
+          traceparent: `00-${traceId}-00f067aa0ba902b7-01`,
+        });
+        await vi.waitFor(() => expect(spans.some((span) => span.name === "ipc runner")).toBe(true));
+        expect(spans.find((span) => span.name === "ipc runner")).toMatchObject({
+          kind: "server",
+          traceId,
+          parentSpanId: "00f067aa0ba902b7",
+        });
+        // A bad one is dropped, never the request: a trace of its own.
+        await connection.request({ type: "status", sessionId: "w", traceparent: "garbage" });
+        await vi.waitFor(() => expect(spans.some((span) => span.name === "ipc status")).toBe(true));
+        expect(spans.find((span) => span.name === "ipc status")?.parentSpanId).toBeUndefined();
+        // An event written in a span carries that span's context in its envelope.
+        let asking: { traceId: string; spanId: string } | undefined;
+        const asked = telemetry.tracer.withSpan("ask", {}, async (span) => {
+          asking = span;
+          return server.spawnForOwner(undefined, { folder: { kind: "root" } });
+        });
+        await vi.waitFor(() =>
+          expect(traced.some(({ event }) => event.type === "spawn")).toBe(true),
+        );
+        const spawn = traced.find(({ event }) => event.type === "spawn");
+        expect(spawn?.trace).toEqual({
+          traceparent: `00-${asking?.traceId}-${asking?.spanId}-01`,
+        });
+        if (spawn?.event.type === "spawn") {
+          await connection.request({
+            type: "spawn-answer",
+            sessionId: "w",
+            request: spawn.event.request,
+            error: "no",
+          });
+        }
         await asked;
         telemetry.close();
       });

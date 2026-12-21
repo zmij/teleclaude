@@ -8,6 +8,7 @@ import type {
   SandboxRunnerProfile,
   SessionEvent,
 } from "../shared/protocol.js";
+import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
 import {
   modelProblem,
   repoFolders,
@@ -23,6 +24,7 @@ import {
   worktreeLayout,
 } from "./sandbox.js";
 import { type ClaudeProcess, type SpawnRequest, supervise } from "./supervisor.js";
+import { tracedLink } from "./traces.js";
 
 /**
  * The runner's sandbox mode (docs/design/sandboxes.md): one session per creator, named to
@@ -257,9 +259,9 @@ class FakeConnection implements SandboxConnection {
 function harness(
   board: FakeSwitchboard,
   files = new Map<string, unknown>(),
-  extra: Partial<SandboxOptions> & { gitCode?: (args: string[]) => number } = {},
+  extra: Partial<SandboxOptions> & { gitCode?: (args: string[]) => number; tracer?: Tracer } = {},
 ) {
-  const { gitCode, ...more } = extra;
+  const { gitCode, tracer, ...more } = extra;
   const children: FakeClaude[] = [];
   const git: { args: string[]; cwd: string; env?: Record<string, string> }[] = [];
   const dirs = new Set<string>();
@@ -274,7 +276,12 @@ function harness(
   const controller = new AbortController();
   let ids = 0;
   const deps: SandboxDeps = {
-    connect: board.connect,
+    // As the runner does: its requests and the switchboard's events traced.
+    connect:
+      tracer === undefined
+        ? board.connect
+        : async () => tracedLink(() => tracer, await board.connect()),
+    ...(tracer !== undefined && { tracer }),
     sleep: (_ms, signal) =>
       new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, 1);
@@ -888,6 +895,99 @@ describe("SandboxRunner", () => {
     ]);
     controller.abort();
     await done;
+  });
+
+  it("traces a session's start, its git and requests inside it, and its turns", async () => {
+    const board = new FakeSwitchboard(
+      playground({ creators: [{ id: ALICE, name: "Alice", repos: [] }] }),
+    );
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { runner, children, controller, started, settle } = harness(board, new Map(), {
+      tracer,
+    });
+    const done = runner.run();
+    await started(1);
+    const id = children[0]?.arg("--session-id") as string;
+    children[0]?.emit({
+      type: "system",
+      subtype: "init",
+      session_id: id,
+      model: "claude-sonnet-4-5",
+    });
+    children[0]?.emit({ type: "result", subtype: "success", session_id: id });
+    await settle();
+    controller.abort();
+    await done;
+    const start = spans.find((span) => span.name === "session start");
+    expect(start).toMatchObject({
+      kind: "internal",
+      attributes: {
+        "teleclaude.sandbox.profile": "playground",
+        "teleclaude.sandbox.per": "creator",
+        "teleclaude.outcome": "started",
+      },
+    });
+    expect(start?.parentSpanId).toBeUndefined();
+    // Its clone, its token and its naming are its start's.
+    const clone = spans.find((span) => span.name === "git clone");
+    expect(clone).toMatchObject({
+      kind: "client",
+      parentSpanId: start?.spanId,
+      attributes: { "teleclaude.git.command": "clone", "process.exit.code": 0 },
+    });
+    const contextOf = (span: SpanRecord) => `00-${span.traceId}-${span.spanId}-01`;
+    const named = board.requests.find(
+      (body) => body.type === "sandbox-runner" && body.action.kind === "session",
+    );
+    expect(spans.find((span) => contextOf(span) === named?.traceparent)).toMatchObject({
+      name: "ipc sandbox-runner",
+      kind: "client",
+      traceId: start?.traceId,
+      parentSpanId: start?.spanId,
+    });
+    // Its turns: spans of their own, the profile's name on them without include-user-ids.
+    expect(spans.find((span) => span.name.startsWith("invoke_agent"))).toMatchObject({
+      name: "invoke_agent sandbox playground",
+      kind: "client",
+      attributes: {
+        "gen_ai.operation.name": "invoke_agent",
+        "gen_ai.agent.name": "sandbox playground",
+        "gen_ai.request.model": "claude-sonnet-4-5",
+        "teleclaude.harness": "claude",
+        "teleclaude.outcome": "ok",
+      },
+    });
+    // Its turn's report isn't its start's.
+    const report = board.requests.find(
+      (body) => body.type === "sandbox-runner" && body.action.kind === "report",
+    );
+    const reporting = spans.find((span) => contextOf(span) === report?.traceparent);
+    expect(reporting).toBeDefined();
+    expect(reporting?.parentSpanId).not.toBe(start?.spanId);
+    expect(JSON.stringify(spans)).not.toMatch(/alice|2001|ghs_/i);
+  });
+
+  it("names the creator on its spans with include-user-ids", async () => {
+    const board = new FakeSwitchboard(
+      playground({ creators: [{ id: ALICE, name: "Alice", repos: [] }] }),
+    );
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { runner, controller, started } = harness(board, new Map(), {
+      tracer,
+      traceCreators: true,
+    });
+    const done = runner.run();
+    await started(1);
+    controller.abort();
+    await done;
+    expect(spans.find((span) => span.name === "session start")).toMatchObject({
+      attributes: {
+        "teleclaude.session": "playground-alice",
+        "teleclaude.sandbox.creator": ALICE,
+      },
+    });
   });
 
   it("posts a session's brief over the link after work, never as the session's answer", async () => {

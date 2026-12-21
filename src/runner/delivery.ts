@@ -15,8 +15,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { runBridge } from "../bridge/bridge.js";
-import type { SwitchboardConnection } from "../shared/client.js";
+import { type BridgeConnection, runBridge } from "../bridge/bridge.js";
 import type { LatestChat } from "../shared/latest-chat.js";
 import { runtimeDir } from "../shared/paths.js";
 import type {
@@ -213,7 +212,7 @@ export interface DeliveryBot {
   bot: string;
   roles: readonly string[];
   /** Connects to its switchboard, starting it if it may. */
-  connect(): Promise<SwitchboardConnection>;
+  connect(): Promise<BridgeConnection>;
   /** Waits between reconnection attempts (another user's switchboard: longer). */
   retryDelaysMs?: readonly number[];
 }

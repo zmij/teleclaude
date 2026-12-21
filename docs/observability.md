@@ -13,6 +13,7 @@ example with an OpenTelemetry Collector.
 | Metrics (OTLP/JSON)           | `<bot>.metrics.jsonl` in the same folder, a snapshot every `metrics-interval`                                                       |
 | Traces (OTLP/JSON)            | `<bot>.traces.jsonl` in the same folder, only with `traces: true`                                                                   |
 | A runner's traces             | `runner-<name>.traces.jsonl` in the same folder, when one of its bots has `traces: true` ([Traces](#traces))                        |
+| A sandbox runner's traces     | `runner-sandbox-<profile>[-<creator>].traces.jsonl` in the same folder, when its bot's (or the top-level) `traces` is `true`        |
 | The custodian's traces        | `custodian.traces.jsonl` in the same folder, when the config's or one of its bots' `traces` is `true`                               |
 | Rotated copies                | the same name with `.1`, `.2`, … (`.1` is the newest)                                                                               |
 | Crashes and warnings, as text | the runtime log, `$XDG_RUNTIME_DIR/teleclaude/<bot>.log` (as before)                                                                |
@@ -148,22 +149,37 @@ the same trace id with the caller's span as its parent, so a collector that read
 joins them into one trace. A callee given no context (an older caller) starts a trace of its own;
 an older callee ignores the context.
 
-| Span                         | Kind     | Written by                   | Parent                                                      |
-| ---------------------------- | -------- | ---------------------------- | ----------------------------------------------------------- |
-| `telegram update`            | consumer | the switchboard (`<bot>`)    | starts a trace for each update received                     |
-| `ipc <type>`                 | server   | the switchboard              | starts a trace for each request from a session or `ctl`     |
-| `telegram <method>`          | client   | the switchboard              | the update or request that made the call (not `getUpdates`) |
-| `transcribe`                 | internal | the switchboard              | the request or update that asked for it                     |
-| `admin <kind>`               | internal | the switchboard              | the request; it ends when the owner confirms or cancels     |
-| `generate_content [<model>]` | client   | the switchboard              | the request or update that asked for the model call, if any |
-| `generate_content <model>`   | server   | the runner (`runner-<name>`) | the switchboard's `generate_content` span of the call       |
-| `POST`, `GET`                | client   | the runner                   | its `generate_content` span: one per provider request       |
-| `read-limits`                | client   | the runner                   | its `generate_content` span: the custodian's read after it  |
-| `read-limits`                | server   | the custodian (`custodian`)  | the runner's `read-limits` span                             |
-| `spawn`                      | server   | the runner                   | the switchboard's span that asked for the spawn             |
+| Span                         | Kind     | Written by                  | Parent                                                                 |
+| ---------------------------- | -------- | --------------------------- | ---------------------------------------------------------------------- |
+| `telegram update`            | consumer | the switchboard (`<bot>`)   | starts a trace for each update received                                |
+| `ipc <type>`                 | server   | the switchboard             | the caller's `ipc <type>` client span when it passed one, else a trace |
+| `telegram <method>`          | client   | the switchboard             | the update or request that made the call (not `getUpdates`)            |
+| `transcribe`                 | internal | the switchboard             | the request or update that asked for it                                |
+| `admin <kind>`               | internal | the switchboard             | the request; it ends when the owner confirms or cancels                |
+| `generate_content [<model>]` | client   | the switchboard             | the request or update that asked for the model call, if any            |
+| `ipc <type>`                 | client   | a runner (`runner-<name>`)  | the span current when it asked: one per request to a switchboard       |
+| `event <type>`               | consumer | a runner                    | the switchboard's span the event was written in (none: a trace)        |
+| `generate_content <model>`   | server   | a runner                    | the switchboard's `generate_content` span of the call                  |
+| `POST`, `GET`                | client   | a runner                    | its `generate_content` span (a provider request), or what it checks    |
+| `codex app-server`           | client   | a runner, the custodian     | the span current when it started the process (a call, a check, a read) |
+| `<method>` (JSON-RPC)        | client   | a runner, the custodian     | its `codex app-server` span: one per request to the process            |
+| `read-limits`, `plans`, ...  | client   | a runner                    | the span current when it asked: one per request to the custodian       |
+| `read-limits`, `plans`, ...  | server   | the custodian (`custodian`) | the runner's client span of the request                                |
+| `login <provider>`           | client   | the custodian               | its `login-start` span: the login's process, to the login's end        |
+| `spawn`                      | server   | a runner                    | the switchboard's span that asked for the spawn                        |
+| `invoke_agent [<session>]`   | client   | a runner                    | the span the input that started the turn was written in, else a trace  |
+| `execute_tool <tool>`        | internal | a runner                    | its turn's `invoke_agent` span                                         |
+| `model capabilities`         | internal | a runner                    | starts a trace for each check of its model tools                       |
+| `sign-in codex`              | client   | a runner                    | starts a trace: the Codex proxy's device login                         |
+| `session start`              | internal | a sandbox runner            | starts a trace for each of its sessions' starts                        |
+| `git <subcommand>`           | client   | a sandbox runner            | its `session start` span (a clone, a fetch, a worktree, a config)      |
+| `claude /usage`              | client   | a runner                    | starts a trace: a poll of a Claude plan's limits (`claude -p /usage`)  |
 
-The switchboard passes its context with a model call (`model-call`) and a spawn (`spawn`) it gives
-a runner; the runner passes its own with the `read-limits` it asks the custodian.
+Every process passes its context on with what it asks of another one: the switchboard with every
+event it writes (`traceparent` and `tracestate` beside the event), and with the model calls
+(`model-call`) and spawns (`spawn`) it gives a runner; a runner with every request to a
+switchboard and every request to its custodian. The `ipc` client span of a model call's transfers
+(`fetch`, `upload`) and of its answer (`model-call-result`) carry `teleclaude.model_call`.
 
 A runner writes its traces when one of its bots has `traces: true` (its own bot first: that bot's
 `telemetry:` gives the folder and rotation); the custodian, which serves the OS user rather than a
@@ -171,6 +187,19 @@ bot, when the config's top-level `telemetry:` or one of its bots' has it. Their 
 `service.name` (`teleclaude-runner`, `teleclaude-custodian`), `service.version`,
 `service.instance.id`, `host.name`, `process.owner` and `process.pid`; a runner's also
 `teleclaude.runner` (its name), `teleclaude.runner.user` (`user@host`) and `teleclaude.bot`.
+
+A sandbox runner (`teleclaude run --sandbox`) is a runner: the same writer, rotation and switch, by
+the telemetry of the bot config on its host (the named bot's, else the top-level section). In a
+container that has no config of its own, mount one with a top-level `telemetry:` to have its traces.
+Its name is `sandbox-<profile>`, with `-<creator>` when it runs one creator's sessions alone
+(`--creator`), and its resource adds `teleclaude.sandbox.profile`; it writes the same spans as a
+runner for what it does (its requests and the switchboard's events, its sessions' turns), and a
+`session start` span for each of its sessions: `teleclaude.sandbox.profile`,
+`teleclaude.sandbox.per`, how it ended (`started`, `failed`), with its folders, its worktree, its
+tokens, its clones and its first naming and credentials inside it. Its creators' ids
+(`teleclaude.sandbox.creator`, in the resource too) and their sessions' names (which are made of
+their names) go on its spans only with `include-user-ids: true`; without, its turns are named
+`sandbox <profile>`.
 
 A metered request's span also carries its token counts and what started the work: the trigger's
 kind and id, and with `include-user-ids: true` the person, chat and topic
@@ -198,6 +227,50 @@ after the call is a `read-limits` client span (`teleclaude.plan`, `teleclaude.ou
 `none`, `teleclaude.limited`), whose server span is the custodian's. A spawn's span on the runner
 carries `teleclaude.spawn` (the request's id) and, once started, `teleclaude.session` and
 `teleclaude.spawn.lifetime`; a refused one is an error of kind `refused`, without its reason.
+
+A request's client span carries `ipc.request.type` and `teleclaude.outcome` (`ok`, or the
+switchboard's error code, which is also its `error.type`; `no-answer` when the connection closed
+first); an event's consumer span `teleclaude.event.type`, and what its handler starts (a turn's
+input, a part's call, a `/sessions` answer) is its child. A request to the custodian is named by its
+type on both sides, with `teleclaude.custodian.request`, the plan it names, and `teleclaude.outcome`
+(`ok`, `refused`: an error without the custodian's words); a login's process span carries the
+provider, the plan, `process.exit.code` and how the login ended (`done`, `failed`, `cancelled`).
+
+`codex app-server`, which a runner asks whether Codex makes pictures on a plan (its model tools'
+check, and each call's access check before the provider's request) and the custodian asks for a
+plan's limits (`account/rateLimits/read`), is a client span per process: `rpc.system` `jsonrpc`,
+`rpc.methods` (the methods asked), `teleclaude.requests` and `teleclaude.outcome` (`done`, `exited`,
+`failed` with the start's error code, `ENOENT` for a missing CLI); inside it each request is a
+client span named by its method with `rpc.method`, `rpc.jsonrpc.request_id` and its outcome, an
+error answer failing it with its JSON-RPC code (`rpc.jsonrpc.error_code`, `error.type`), one the
+process ended before answering with `ended`. Never the params or the results: no token, account or
+prompt.
+
+A harness session's turn, as the runner reads it off the harness's output, is an `invoke_agent`
+client span (the GenAI conventions' agent invocation): `gen_ai.agent.name` (the session's name),
+`gen_ai.provider.name`, `gen_ai.request.model` and `gen_ai.response.model` (from the harness's
+init), `teleclaude.harness`, `teleclaude.plan`, `teleclaude.outcome` (`ok`, `failed`, `exited` when
+the harness ended mid-turn), `teleclaude.answered`, `teleclaude.tool_calls`, and an API error's
+kind (`teleclaude.api_error`, `error.type`). Each tool call in it is an `execute_tool <tool>` span
+(`gen_ai.tool.name`, `gen_ai.tool.call.id`), ended by its result, or by the turn's end (`ended`).
+Never the input, the answer, a tool's arguments or its output.
+
+A runner's other HTTP requests (its update checks and downloads, its probes of the Codex proxy and
+the proxy's model list) are `GET`/`POST` client spans like a model call's provider requests. A
+check of its model tools is a `model capabilities` span (`teleclaude.reason`: `start`, `spawn`;
+`teleclaude.capabilities`, `teleclaude.ready`), its requests to the custodian and its harnesses'
+checks inside it. A sandbox runner's git commands are `git <subcommand>` client spans with
+`teleclaude.git.command` and `process.exit.code` (an error from a code other than 0), never their
+other arguments (a URL, a path) or output.
+
+A runner's polls of its harnesses' limits are traced too: a Codex plan's poll is a
+`codex app-server` span with its `account/rateLimits/read`, as above, and a Claude plan's is a
+`claude /usage` client span (`process.executable.name`, `teleclaude.command`, `teleclaude.outcome`,
+and a failure's code in `error.type`: `ETIMEDOUT`, an exit code), never the reading itself.
+
+A harness's own requests to its model provider (Claude Code's, Codex's, and the Codex proxy's,
+CLIProxyAPI) are made inside those programs, which write no spans and take no trace context: they
+are the time of the turn's `invoke_agent` span, not spans of their own.
 
 A failed span has status error and a short message (an error code or a redacted error).
 Spans follow the same rule as the logs: ids, method names, types and codes, never message

@@ -36,7 +36,7 @@ import {
 } from "../shared/custody.js";
 import type { Capability } from "../shared/grants.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
-import { parseTraceContext, type Tracer } from "../shared/telemetry/traces.js";
+import { parseTraceContext, type Span, type Tracer } from "../shared/telemetry/traces.js";
 import { LimitReads } from "./limit-reads.js";
 import { type LoginHost, Logins } from "./login.js";
 
@@ -126,6 +126,7 @@ export class Custodian {
               return new Set((await this.#custody()).plans.keys());
             },
             addPlan: (plan, provider, kind) => this.#addPlan(plan, provider, kind),
+            ...(deps.tracer !== undefined && { tracer: deps.tracer }),
             log: deps.log,
           });
   }
@@ -140,8 +141,42 @@ export class Custodian {
     await this.#logins?.cancelAll("the custodian stopped");
   }
 
-  /** Answers one request. Never throws: a failure is an `ok: false` reply. */
+  /**
+   * Answers one request. Never throws: a failure is an `ok: false` reply. Each in a server span
+   * named by its type (docs/observability.md#traces), the child of the caller's span when the
+   * request carries its trace context: the plan it names, how it ended (a refusal as an error of
+   * kind `refused`, never its words).
+   */
   async handle(request: CustodianRequest): Promise<CustodianReply> {
+    const tracer = this.#deps.tracer;
+    if (tracer === undefined || !tracer.enabled) {
+      return this.#handle(request, undefined);
+    }
+    return tracer.withSpan(
+      request.type,
+      {
+        kind: "server",
+        parent: parseTraceContext(request.traceparent, request.tracestate) ?? null,
+        attributes: {
+          "teleclaude.custodian.request": request.type,
+          "teleclaude.plan": "plan" in request ? request.plan : undefined,
+          "teleclaude.provider": request.type === "login-start" ? request.provider : undefined,
+        },
+      },
+      async (span) => {
+        const reply = await this.#handle(request, span);
+        if (!reply.ok) {
+          span.setAttributes({ "teleclaude.outcome": "refused", "error.type": "refused" });
+          span.fail("refused");
+        } else if (request.type !== "read-limits") {
+          span.setAttribute("teleclaude.outcome", "ok");
+        }
+        return reply;
+      },
+    );
+  }
+
+  async #handle(request: CustodianRequest, span: Span | undefined): Promise<CustodianReply> {
     try {
       switch (request.type) {
         case "credentials":
@@ -163,9 +198,13 @@ export class Custodian {
           this.#keepReading(request.plan, request.reading);
           return { id: request.id, ok: true, type: "reading" };
         case "read-limits": {
-          const limits = await this.#tracedRead(request, () =>
-            this.#limitReads.read(request.plan, () => this.#readLimits(request.plan)),
+          const limits = await this.#limitReads.read(request.plan, () =>
+            this.#readLimits(request.plan),
           );
+          span?.setAttribute("teleclaude.outcome", limits === undefined ? "none" : "read");
+          if (limits !== undefined) {
+            span?.setAttribute("teleclaude.limited", limits.limited);
+          }
           return {
             id: request.id,
             ok: true,
@@ -249,36 +288,6 @@ export class Custodian {
    * reading; none for a plan it can't read (no such plan, a kind not served or with a problem, a
    * provider whose adapter reads none) or a read that failed. Errors are about plans and files.
    */
-  /**
-   * A read of a plan's limits in a server span (`read-limits`): how it ended, the plan and whether
-   * it is limited; a failure as an error with its message (about files and plans, never a secret).
-   */
-  async #tracedRead(
-    request: Extract<CustodianRequest, { type: "read-limits" }>,
-    read: () => Promise<PlanLimits | undefined>,
-  ): Promise<PlanLimits | undefined> {
-    const tracer = this.#deps.tracer;
-    if (tracer === undefined || !tracer.enabled) {
-      return read();
-    }
-    return tracer.withSpan(
-      "read-limits",
-      {
-        kind: "server",
-        parent: parseTraceContext(request.traceparent, request.tracestate) ?? null,
-        attributes: { "teleclaude.plan": request.plan },
-      },
-      async (span) => {
-        const limits = await read();
-        span.setAttribute("teleclaude.outcome", limits === undefined ? "none" : "read");
-        if (limits !== undefined) {
-          span.setAttribute("teleclaude.limited", limits.limited);
-        }
-        return limits;
-      },
-    );
-  }
-
   async #readLimits(name: string): Promise<PlanLimits | undefined> {
     const plan = (await this.#custody()).plans.get(name);
     if (plan === undefined) {
@@ -296,6 +305,7 @@ export class Custodian {
     const reading = await reader.readLimits(
       { name, kind: plan.kind, folder: planDir(this.#deps.paths, name) },
       this.#deps.log,
+      ...(this.#deps.tracer?.enabled === true ? [this.#deps.tracer] : []),
     );
     if (reading === undefined) {
       return undefined;

@@ -13,6 +13,7 @@ import type { PlanProvider } from "../../shared/custody.js";
 import type { ImageInput, ImageRequest, ImageResult } from "../../shared/images.js";
 import type { ModelCapability } from "../../shared/model-calls.js";
 import type { LimitWindow } from "../../shared/protocol.js";
+import type { Tracer } from "../../shared/telemetry/traces.js";
 import type { ApiErrorInfo } from "../api-errors.js";
 import type { KillOutcome, ToolMatch } from "../processes.js";
 import type { SessionCommand } from "../session-commands.js";
@@ -263,6 +264,11 @@ export interface HarnessAdapter {
     env: () => Readonly<Record<string, string | undefined>>,
     everyMs: number,
     log: (line: string) => void,
+    /**
+     * The runner's tracer: the readings' work with other processes (`codex app-server`,
+     * `claude /usage`) in client spans (docs/observability.md#traces).
+     */
+    tracer?: () => Tracer,
   ): HarnessLimits;
   /**
    * The model tools it can serve on a custody plan (docs/design/model-tools.md#capabilities-as-facts),
@@ -274,6 +280,8 @@ export interface HarnessAdapter {
   modelCapabilities?(
     plan: ModelPlan,
     env: Readonly<Record<string, string | undefined>>,
+    /** The runner's tracer: the check's work with other processes in spans of its own. */
+    tracer?: Tracer,
   ): Promise<ModelCapability[]>;
   /**
    * Makes one model call the switchboard gave the runner (docs/design/model-tools.md#the-wire):
@@ -295,6 +303,12 @@ export interface HarnessAdapter {
 export interface ModelCallTools {
   /** The `fetch` its HTTP requests go through. */
   fetch?: typeof fetch;
+  /**
+   * The runner's tracer, while it writes traces: the harness's other work for the call (Codex's
+   * `codex app-server` access check) in spans of its own, children of the call's
+   * (docs/observability.md#traces).
+   */
+  tracer?: Tracer;
 }
 
 /** One call as a harness makes it: its inputs fetched already. */
@@ -340,6 +354,11 @@ export interface CustodyAdapter {
   readLimits?(
     plan: { name: string; kind: string; folder: string },
     log: (line: string) => void,
+    /**
+     * The custodian's tracer: the read's work with other processes (Codex's `codex app-server`)
+     * in client spans, children of the current span (docs/observability.md#traces).
+     */
+    tracer?: Tracer,
   ): Promise<LimitsReading | undefined>;
 }
 

@@ -3,21 +3,19 @@
  * detached (in a systemd scope of its own where it can), as a client starts the switchboard; one
  * runs per OS user, which a lock in the runtime folder makes sure of.
  */
-import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { homedir, hostname, userInfo } from "node:os";
 import { HARNESS_ADAPTERS } from "../runner/harness/adapters.js";
-import { type Config, defaultConfigPath, loadConfig } from "../shared/config.js";
 import { replaceFile } from "../shared/config-edit.js";
 import { custodianPaths, custodyPaths } from "../shared/custody.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
+import { configuredTracing } from "../shared/telemetry/configured.js";
 import {
   custodianTracesFilePath,
   fileTracer,
   resourceAttributes,
-  tracingSection,
 } from "../shared/telemetry/files.js";
-import { Tracer } from "../shared/telemetry/traces.js";
+import type { Tracer } from "../shared/telemetry/traces.js";
 import { readBuild } from "../shared/version.js";
 import { acquireLock, socketIsServing } from "../switchboard/lock.js";
 import { Custodian, type CustodyFiles, custodianServer, serveCustodian } from "./custodian.js";
@@ -70,25 +68,11 @@ export const diskCustodyFiles: CustodyFiles = {
  * (the first such section's folder and rotation). A config that can't be read: none.
  */
 async function custodianTracer(version: string, log: (line: string) => void): Promise<Tracer> {
-  let config: Config;
-  try {
-    const file = defaultConfigPath();
-    if (!existsSync(file)) {
-      // A user whose runners reach another user's switchboard may have no config of their own.
-      return new Tracer({ enabled: false });
-    }
-    config = await loadConfig(file);
-  } catch (error) {
-    log(`no traces: the config can't be read (${(error as Error).message})`);
-    return new Tracer({ enabled: false });
-  }
+  const telemetry = await configuredTracing(undefined, log);
   const host = hostname();
   const user = userInfo().username;
   return fileTracer({
-    telemetry: tracingSection([
-      config.telemetry,
-      ...[...config.bots.values()].map((bot) => bot.telemetry),
-    ]),
+    telemetry,
     file: custodianTracesFilePath,
     resource: resourceAttributes({
       "service.name": "teleclaude-custodian",

@@ -16,6 +16,8 @@ import {
 } from "../../bridge/budget.js";
 import { ACCESS_TOKEN, CODEX_HOME_KIND } from "../../shared/custody.js";
 import type { LimitWindow } from "../../shared/protocol.js";
+import { tracedLineProcess } from "../../shared/telemetry/jsonrpc.js";
+import type { Tracer } from "../../shared/telemetry/traces.js";
 import type { ApiErrorInfo } from "../api-errors.js";
 import { codexLimits, codexProcesses } from "./codex-host.js";
 import { codexModelCall, codexModelCapabilities } from "./codex-images.js";
@@ -794,12 +796,23 @@ export const codexAdapter: HarnessAdapter = {
     overridingKeys: [],
     // A sign-in plan's limits, read by the custodian from `codex app-server` (the image
     // endpoint gives none).
-    readLimits: (plan, log) => codexPlanLimits(plan, log),
+    readLimits: (plan, log, tracer) => codexPlanLimits(plan, log, tracedCodex(tracer)),
   },
   // Image generation, on a Codex custody plan that allows it (docs/design/model-tools.md).
-  modelCapabilities: (plan, env) => codexModelCapabilities(plan, env),
+  modelCapabilities: (plan, env, tracer) => codexModelCapabilities(plan, env, tracedCodex(tracer)),
   modelCall: (call, env, signal, tools) =>
     codexModelCall(call, env, signal, {
       ...(tools?.fetch !== undefined && { fetch: tools.fetch }),
+      start: tracedCodex(tools?.tracer),
     }),
 };
+
+/**
+ * `codex app-server` as the runner and the custodian start it for a check or a read, each in
+ * client spans while tracing: the process's, and one per request (docs/observability.md#traces).
+ */
+export function tracedCodex(tracer: Tracer | undefined): (env: NodeJS.ProcessEnv) => CodexProcess {
+  return tracer === undefined
+    ? spawnCodex
+    : tracedLineProcess(tracer, (env: NodeJS.ProcessEnv) => spawnCodex(env), "codex app-server");
+}

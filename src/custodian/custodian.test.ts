@@ -439,6 +439,7 @@ describe("Custodian reading plans' limits", () => {
         traceId,
         parentSpanId: "00f067aa0ba902b7",
         attributes: {
+          "teleclaude.custodian.request": "read-limits",
           "teleclaude.plan": "images",
           "teleclaude.outcome": "read",
           "teleclaude.limited": false,
@@ -455,6 +456,64 @@ describe("Custodian reading plans' limits", () => {
       attributes: { "teleclaude.outcome": "none" },
     });
     expect(spans[1]?.parentSpanId).toBeUndefined();
+  });
+
+  it("lends the reader its tracer, so the read's work with other processes is in its span", async () => {
+    const tracer = new Tracer({ enabled: true, sink: () => {} });
+    const lent: (Tracer | undefined)[] = [];
+    const keeper = reading(
+      files(),
+      [
+        {
+          provider: "codex",
+          readLimits: async (_plan, _log, given) => {
+            lent.push(given);
+            return undefined;
+          },
+        },
+      ],
+      tracer,
+    );
+    await keeper.handle({ id: 1, type: "read-limits", plan: "images" });
+    expect(lent).toEqual([tracer]);
+  });
+
+  it("writes a server span of every request, a refusal as an error without its words", async () => {
+    const spans: SpanRecord[] = [];
+    const keeper = reading(
+      files(),
+      [],
+      new Tracer({ enabled: true, sink: (span) => spans.push(span) }),
+    );
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    await keeper.handle({
+      id: 1,
+      type: "plans",
+      traceparent: `00-${traceId}-00f067aa0ba902b7-01`,
+    });
+    expect((await keeper.handle({ id: 2, type: "credentials", plan: "nosuch" })).ok).toBe(false);
+    expect(spans).toEqual([
+      expect.objectContaining({
+        name: "plans",
+        kind: "server",
+        traceId,
+        parentSpanId: "00f067aa0ba902b7",
+        attributes: { "teleclaude.custodian.request": "plans", "teleclaude.outcome": "ok" },
+      }),
+      expect.objectContaining({
+        name: "credentials",
+        kind: "server",
+        error: "refused",
+        attributes: {
+          "teleclaude.custodian.request": "credentials",
+          "teleclaude.plan": "nosuch",
+          "teleclaude.outcome": "refused",
+          "error.type": "refused",
+        },
+      }),
+    ]);
+    expect(spans[1]?.parentSpanId).toBeUndefined();
+    expect(JSON.stringify(spans)).not.toContain("there is no plan");
   });
 
   it("reads a plan's limits by its provider's adapter, keeps them, and answers with them", async () => {
@@ -817,6 +876,56 @@ describe("Custodian logins", () => {
     });
     return { c, ...fake };
   }
+
+  it("writes a login's process in a client span, the child of its login-start's", async () => {
+    const files = fakeFiles();
+    const spans: SpanRecord[] = [];
+    const fake = fakeLoginHost();
+    const c = new Custodian({
+      paths: PATHS,
+      files,
+      uid: UID,
+      version: "1.2.3",
+      log: () => {},
+      login: fake.host,
+      today: () => "2026-12-21",
+      tracer: new Tracer({ enabled: true, sink: (span) => spans.push(span) }),
+    });
+    const started = c.handle({
+      id: 1,
+      type: "login-start",
+      login: "l1",
+      provider: "codex",
+      plan: "chat",
+    });
+    await vi.waitFor(() => expect(fake.children).toHaveLength(1));
+    fake.children[0]?.say(CODEX_OUTPUT);
+    await started;
+    const waited = c.handle({ id: 2, type: "login-wait", login: "l1" });
+    await files.write(`${PATHS.dir}/chat/auth.json`, "{}");
+    fake.children[0]?.exit(0);
+    await waited;
+    await vi.waitFor(() => expect(spans.map((span) => span.name)).toContain("login codex"));
+    const start = spans.find((span) => span.name === "login-start");
+    const login = spans.find((span) => span.name === "login codex");
+    expect(start).toMatchObject({
+      kind: "server",
+      attributes: { "teleclaude.provider": "codex", "teleclaude.plan": "chat" },
+    });
+    expect(login).toMatchObject({
+      kind: "client",
+      traceId: start?.traceId,
+      parentSpanId: start?.spanId,
+      attributes: {
+        "teleclaude.provider": "codex",
+        "teleclaude.plan": "chat",
+        "teleclaude.outcome": "done",
+        "process.exit.code": 0,
+      },
+    });
+    // Never the device code or the URL.
+    expect(JSON.stringify(spans)).not.toContain("ABCD-12345");
+  });
 
   it("signs in a new Codex plan in its own folder and adds it to custody.yaml, keeping comments", async () => {
     const files = fakeFiles();

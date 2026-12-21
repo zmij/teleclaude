@@ -302,8 +302,8 @@ export class ReleaseWatch {
 }
 
 /** The latest release's version, from where GitHub's `releases/latest` redirects. */
-export async function fetchLatest(): Promise<string | undefined> {
-  const response = await fetch(`${RELEASES_URL}/latest`, { redirect: "manual" });
+export async function fetchLatest(fetcher: typeof fetch = fetch): Promise<string | undefined> {
+  const response = await fetcher(`${RELEASES_URL}/latest`, { redirect: "manual" });
   return latestOf(response.headers.get("location"));
 }
 
@@ -331,15 +331,20 @@ function alive(pid: number): boolean {
   }
 }
 
-/** Installing on this machine: fetch, the files, `tar`. */
-export const diskInstallDeps: InstallDeps = {
-  download: async (url) => {
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`${url} answered ${response.status}`);
-    }
-    return new Uint8Array(await response.arrayBuffer());
-  },
+/** Installing on this machine, downloading with `fetcher` (the runner's traces its requests). */
+export function installDepsWith(fetcher: typeof fetch): InstallDeps {
+  return { ...diskInstallParts, download: (url) => download(url, fetcher) };
+}
+
+async function download(url: string, fetcher: typeof fetch): Promise<Uint8Array> {
+  const response = await fetcher(url);
+  if (!response.ok) {
+    throw new Error(`${url} answered ${response.status}`);
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+const diskInstallParts: Omit<InstallDeps, "download"> = {
   workDir: (installation) => mkdtemp(path.join(installation, ".install-")),
   writeFile: (file, bytes) => writeFile(file, bytes),
   readFile: (file) => readFile(file, "utf8").catch(() => undefined),
@@ -397,6 +402,9 @@ export const diskInstallDeps: InstallDeps = {
     return undefined;
   },
 };
+
+/** Installing on this machine: fetch, the files, `tar`. */
+export const diskInstallDeps: InstallDeps = installDepsWith((input, init) => fetch(input, init));
 
 /**
  * Whether `version` was offered to the owner already, by this runner or another of the

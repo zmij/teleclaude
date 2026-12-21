@@ -79,6 +79,8 @@ import {
   proveUser,
   resolveTarget,
 } from "../shared/switchboard.js";
+import { configuredTracing } from "../shared/telemetry/configured.js";
+import { tracedFetch } from "../shared/telemetry/http.js";
 import { Tracer } from "../shared/telemetry/traces.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
@@ -154,9 +156,9 @@ import {
 import { relay } from "./relay.js";
 import {
   currentTarget,
-  diskInstallDeps,
   diskReleaseFiles,
   fetchLatest,
+  installDepsWith,
   installHome,
   installRelease,
   offeredOnce,
@@ -201,7 +203,13 @@ import {
   type SupervisorDeps,
   supervise,
 } from "./supervisor.js";
-import { runnerTracer, tracedSpawn } from "./traces.js";
+import {
+  runnerTracer,
+  sandboxTracer,
+  tracedCustodianAsk,
+  tracedLink,
+  tracedSpawn,
+} from "./traces.js";
 import {
   entryOf,
   followsUpdates,
@@ -523,23 +531,60 @@ async function runRunner(run: RunArgs): Promise<number> {
     );
     return 2;
   }
+  // The runner's spans: disabled until its bots' telemetry is known (below).
+  let tracer: Tracer = new Tracer({ enabled: false });
+  const traces = (): Tracer => tracer;
+  // Its HTTP requests (update checks, the Codex proxy's), each in a client span while tracing.
+  const runnerFetch: typeof fetch = (input, init) =>
+    tracedFetch(tracer, (each, options) => fetch(each, options))(input, init);
   // One way to the custodian for all the runner's sessions: its version checked first. It also
   // answers the /plans dialogue for this user, custody or not (it starts nothing until asked).
+  // Each request in a client span whose server span is the custodian's.
   const custodianClient = new CustodianClient({
-    ask: (request, start, wait) =>
+    ask: tracedCustodianAsk(traces, (request, start, wait) =>
       askCustodian(request, {
         script: fileURLToPath(import.meta.url),
         start,
         ...(wait === true && { wait }),
       }),
+    ),
     running: custodianRunning,
     version: readBuild().version,
     sleep: (ms) => delay(ms),
     log,
   });
+  const target = await resolveTarget(cwd, bot);
+  const name = run.name ?? (path.basename(cwd) || "session");
+  // The other bots' terminals (#287): each one's owner chat, with that bot's `runner:` drafts.
+  const terminals: OtherBot[] = [];
+  for (const other of others) {
+    try {
+      const otherTarget = await resolveTarget(undefined, other.bot);
+      terminals.push({
+        bot: other.bot,
+        target: otherTarget,
+        drafts: run.drafts ?? otherTarget.bot.runner?.drafts ?? true,
+      });
+    } catch (error) {
+      log(`no terminal in the owner's chat of ${other.bot}: ${(error as Error).message}`);
+    }
+  }
+
+  // Its spans, to its own file, when one of its bots writes traces (docs/observability.md#traces).
+  tracer = runnerTracer({
+    telemetry: [target.bot.telemetry, ...terminals.map((other) => other.target.bot.telemetry)],
+    name,
+    bot: target.bot.name,
+    host: hostname(),
+    user: userInfo().username,
+    version: readBuild().version,
+    pid: process.pid,
+    warn: log,
+  });
+
   // The bot's own plan list (custody.plans in its config) takes the place of the runner
   // config's: asked of the bot's switchboard now, and again at each spawn.
-  const asked = await askBotPlans(cwd, bot);
+  const asked = await askBotPlans(cwd, bot, traces);
   if (!asked.ok) {
     log(`the bot's plan list: ${asked.error}; going on with the runner config's custody`);
   }
@@ -652,7 +697,7 @@ async function runRunner(run: RunArgs): Promise<number> {
   // The models spawns may name (docs/design/runner-extensions.md): discovered per provider,
   // filtered by spawn.models; never stored.
   const anthropicModels = new ClaudeModelSource();
-  const modelsProxy = proxyDeps();
+  const modelsProxy = proxyDeps(runnerFetch);
   const catalog = new ModelCatalog({
     sources: [
       anthropicModels,
@@ -661,7 +706,10 @@ async function runRunner(run: RunArgs): Promise<number> {
           health: () => proxyHealth(modelsProxy, proxyPaths(modelsProxy.home)),
           settings: readSettings,
           get: async (url, headers) => {
-            const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
+            const response = await runnerFetch(url, {
+              headers,
+              signal: AbortSignal.timeout(10_000),
+            });
             return {
               status: response.status,
               body: response.ok ? await response.json() : undefined,
@@ -697,8 +745,6 @@ async function runRunner(run: RunArgs): Promise<number> {
       ...(await codexCredentials(plan.name, (request) => held.ask(request))),
     };
   };
-  // The runner's spans: disabled until its bots' telemetry is known (below).
-  let tracer: Tracer = new Tracer({ enabled: false });
   // The calls its switchboards give it: without custody it has no plan, so it makes none.
   const modelCalls = new ModelCalls({
     adapters: HARNESS_ADAPTERS,
@@ -728,6 +774,7 @@ async function runRunner(run: RunArgs): Promise<number> {
         adapters: HARNESS_ADAPTERS,
         plans: modelPlans,
         planEnv: modelPlanEnv,
+        tracer: traces,
         log,
       },
       () => {
@@ -762,7 +809,7 @@ async function runRunner(run: RunArgs): Promise<number> {
    * model tools. A session already running keeps what it started with.
    */
   const askAgainForPlans = async (): Promise<void> => {
-    const now = await askBotPlans(cwd, bot);
+    const now = await askBotPlans(cwd, bot, traces);
     if (!now.ok || (custodian === undefined && now.plans === undefined)) {
       return;
     }
@@ -822,39 +869,10 @@ async function runRunner(run: RunArgs): Promise<number> {
 
   const shell = resolveShell(run);
   const claude = resolveClaude(effective.claude);
-  const target = await resolveTarget(cwd, bot);
-  const name = run.name ?? (path.basename(cwd) || "session");
   const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
     delay(ms, undefined, { signal }).catch(() => undefined);
   const updates = run.updates ?? target.bot.runner?.updates ?? true;
   const debug = run.debug ? log : () => {};
-  // The other bots' terminals (#287): each one's owner chat, with that bot's `runner:` drafts.
-  const terminals: OtherBot[] = [];
-  for (const other of others) {
-    try {
-      const otherTarget = await resolveTarget(undefined, other.bot);
-      terminals.push({
-        bot: other.bot,
-        target: otherTarget,
-        drafts: run.drafts ?? otherTarget.bot.runner?.drafts ?? true,
-      });
-    } catch (error) {
-      log(`no terminal in the owner's chat of ${other.bot}: ${(error as Error).message}`);
-    }
-  }
-
-  // Its spans, to its own file, when one of its bots writes traces (docs/observability.md#traces).
-  tracer = runnerTracer({
-    telemetry: [target.bot.telemetry, ...terminals.map((other) => other.target.bot.telemetry)],
-    name,
-    bot: target.bot.name,
-    host: hostname(),
-    user: userInfo().username,
-    version: readBuild().version,
-    pid: process.pid,
-    warn: log,
-  });
-
   // The runner's sessions, by name: its own, and the ones it spawned (docs/design/spawning.md).
   const sessions = new Map<string, RunningSession>();
   // The runner's own link to each of its bots, sessions or none (runner-link.ts): made below.
@@ -1221,6 +1239,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     }),
     stall: stallSettings(run, target.bot.runner?.stall),
     sleep,
+    tracer: traces,
     signal: controller.signal,
     onSpawn: takeSpawn,
     endedSpawns,
@@ -1315,10 +1334,10 @@ async function runRunner(run: RunArgs): Promise<number> {
   runnerLinks = new RunnerLinks(
     {
       bots: [
-        { connect: () => connectOrStartSwitchboard(target) },
+        { connect: async () => tracedLink(traces, await connectOrStartSwitchboard(target)) },
         ...terminals.map((other) => ({
           bot: other.bot,
-          connect: () => connectOrStartSwitchboard(other.target),
+          connect: async () => tracedLink(traces, await connectOrStartSwitchboard(other.target)),
         })),
       ],
       sleep,
@@ -1412,8 +1431,8 @@ async function runRunner(run: RunArgs): Promise<number> {
       ? new ReleaseWatch({
           mode: releaseMode,
           version: readBuild().version,
-          latest: fetchLatest,
-          install: (release) => installRelease(release, installation, diskInstallDeps),
+          latest: () => fetchLatest(runnerFetch),
+          install: (release) => installRelease(release, installation, installDepsWith(runnerFetch)),
           offered: (release) => offeredOnce(installation, release),
           // The runner's own matters: in its own bot's chat only (#287).
           send: async (text, options) => own?.link.send(text, { ...options, own: true }),
@@ -1438,7 +1457,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     log(
       `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`,
     );
-    const deps = proxyDeps();
+    const deps = proxyDeps(runnerFetch);
     // The proxy's error logs hold whole conversations: none, for installs older than that too.
     const paths = proxyPaths(deps.home);
     void readProxySettings(deps, paths)
@@ -1455,7 +1474,13 @@ async function runRunner(run: RunArgs): Promise<number> {
       );
     codex = new CodexSignIn({
       health: () => proxyHealth(deps, proxyPaths(deps.home)),
-      signIn: (onCode) => signInCodex(deps, { onCode }, controller.signal),
+      // The device login's process in a client span of its own, while tracing.
+      signIn: (onCode) =>
+        tracer.withSpan(
+          "sign-in codex",
+          { kind: "client", parent: null, attributes: { "teleclaude.provider": "codex" } },
+          () => signInCodex(deps, { onCode }, controller.signal),
+        ),
       // The runner's own matters: in its own bot's chat only (#287).
       send: (text, options) => ownLink.send(text, { ...options, own: true }),
       log,
@@ -1659,16 +1684,36 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
         }
       : { TELECLAUDE_SOCKET: socket as string, TELECLAUDE_SANDBOX: profile };
   const shell = resolveShell(run);
+  // Its spans (docs/observability.md#traces), when the bot config here writes traces: the bot's
+  // section when it is named, else the top-level one (a container needs a config of its own).
+  const telemetry = await configuredTracing(bot, log);
+  const host = hostname();
+  const tracer = sandboxTracer({
+    telemetry,
+    profile,
+    ...(creator !== undefined && { creator }),
+    ...(bot !== undefined && { bot }),
+    host,
+    user: userInfo().username,
+    version: readBuild().version,
+    pid: process.pid,
+    warn: log,
+  });
   const runner = new SandboxRunner(
     {
+      // Its requests in client spans, the switchboard's events in consumer spans.
       connect: async () =>
-        ssh !== undefined
-          ? connectOverSsh(
-              { destination: ssh.destination, command: ssh.command ?? DEFAULT_RELAY_COMMAND },
-              bot as string,
-              { sandbox: profile },
-            )
-          : SwitchboardConnection.connect(socket as string),
+        tracedLink(
+          () => tracer,
+          ssh !== undefined
+            ? await connectOverSsh(
+                { destination: ssh.destination, command: ssh.command ?? DEFAULT_RELAY_COMMAND },
+                bot as string,
+                { sandbox: profile },
+              )
+            : await SwitchboardConnection.connect(socket as string),
+        ),
+      tracer,
       sleep: (ms, signal) => delay(ms, undefined, { signal }).catch(() => undefined),
       log,
       debug: run.debug ? log : () => {},
@@ -1740,6 +1785,7 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
       ...(shell !== undefined && { shell }),
       clientEnv,
       ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
+      traceCreators: telemetry?.includeUserIds === true,
       signal: controller.signal,
     },
   );
@@ -1787,6 +1833,8 @@ interface SessionCommon {
   draftBudget: DraftBudget;
   stall: RunnerStall | undefined;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
+  /** The runner's tracer (docs/observability.md#traces), once its bots are known. */
+  tracer(): Tracer;
   /** Aborting it stops every session. */
   signal: AbortSignal;
   /** The spawn handler of the session a spawn request came to (by its name). */
@@ -1918,7 +1966,7 @@ function attachByRunner(
   ): DeliveryBot => ({
     bot,
     roles,
-    connect: () => connectOrStartSwitchboard(target),
+    connect: async () => tracedLink(common.tracer, await connectOrStartSwitchboard(target)),
     ...(target.bot.remote !== undefined && { retryDelaysMs: REMOTE_RETRY_DELAYS_MS }),
   });
   return runnerAttachment({
@@ -1955,10 +2003,12 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   let conversation: Conversation | undefined;
   const link = new SwitchboardLink(
     {
-      connect: () => connectOrStartSwitchboard(common.target),
+      connect: async () =>
+        tracedLink(common.tracer, await connectOrStartSwitchboard(common.target)),
       others: common.terminals.map((other) => ({
         bot: other.bot,
-        connect: () => connectOrStartSwitchboard(other.target),
+        connect: async () =>
+          tracedLink(common.tracer, await connectOrStartSwitchboard(other.target)),
         drafts: other.drafts,
       })),
       sleep: common.sleep,
@@ -2028,6 +2078,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     }),
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log,
+    common.tracer,
   );
   const readBudget = limits?.budget;
   const readLimits = limits?.limits;
@@ -2201,6 +2252,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     sleep: common.sleep,
     log,
     debug,
+    tracer: common.tracer,
     hooks: {
       started: (write, info) => talk.attach(write, info),
       output: (event) => output.emit(event),
@@ -2671,7 +2723,8 @@ async function readIfMissing(file: string): Promise<string | undefined> {
 const LOGIN_TIMEOUT_MS = 20 * 60_000;
 
 /** The system as `teleclaude proxy` sees it: the service's, downloads, and CLIProxyAPI. */
-function proxyDeps(): ProxyDeps {
+/** The proxy's deps; `fetcher`: its HTTP requests' (the runner's traces them). */
+function proxyDeps(fetcher: typeof fetch = fetch): ProxyDeps {
   const base = serviceDeps();
   const home = base.home;
   // Homebrew's folders too: a service's or a GUI's PATH may not have them.
@@ -2699,7 +2752,7 @@ function proxyDeps(): ProxyDeps {
         child.on("exit", (code) => resolve({ code: code ?? 1, stdout: "", stderr: "" }));
       }),
     download: async (url, file) => {
-      const response = await fetch(url, { redirect: "follow" });
+      const response = await fetcher(url, { redirect: "follow" });
       if (!response.ok) {
         throw new Error(`${url}: HTTP ${response.status}`);
       }
@@ -2721,7 +2774,7 @@ function proxyDeps(): ProxyDeps {
     chmod: (file, mode) => chmod(file, mode),
     randomKey: () => `tc-${randomBytes(24).toString("hex")}`,
     terminal: process.stdin.isTTY === true && process.stdout.isTTY === true,
-    probe: probeProxy,
+    probe: (port, key) => probeProxy(port, key, fetcher),
     login: (binary, config, onLine, signal) =>
       new Promise((resolve, reject) => {
         const child = spawn(binary, ["-config", config, "-codex-device-login", "-no-browser"], {
@@ -2837,10 +2890,11 @@ async function callExtensionTool(
 async function askBotPlans(
   cwd: string,
   bot: string | undefined,
+  tracer: () => Tracer,
 ): Promise<{ ok: true; plans?: string[] } | { ok: false; error: string }> {
-  let connection: SwitchboardConnection | undefined;
+  let connection: { request: SwitchboardConnection["request"]; close(): void } | undefined;
   try {
-    connection = await connectOrStartSwitchboard(await resolveTarget(cwd, bot));
+    connection = tracedLink(tracer, await connectOrStartSwitchboard(await resolveTarget(cwd, bot)));
     const reply = await connection.request({ type: "bot-plans", sessionId: "runner" });
     if (reply.botPlans === undefined) {
       return { ok: false, error: "the switchboard gave no answer (an older version?)" };

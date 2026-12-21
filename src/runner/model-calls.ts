@@ -37,6 +37,7 @@ import {
   modelCallTokenAttributes,
 } from "../shared/telemetry/genai.js";
 import { tracedFetch } from "../shared/telemetry/http.js";
+import { tracedRequest } from "../shared/telemetry/ipc.js";
 import {
   parseTraceContext,
   type Span,
@@ -231,7 +232,7 @@ export class ModelCalls {
       answer = { ...answer, reading };
     }
     try {
-      await link.connection.request({ ...answer, sessionId: link.sessionId });
+      await this.#send(tracer, link, event.call)({ ...answer, sessionId: link.sessionId });
     } catch (error) {
       this.#deps.log(`model call ${event.call}: answering failed: ${(error as Error).message}`);
     }
@@ -272,9 +273,11 @@ export class ModelCalls {
       );
     }
     const env = await deps.planEnv(plan);
+    // Its transfers, each request in a client span whose server span is the switchboard's.
+    const send = this.#send(tracer, link, event.call);
     const inputs: ImageInput[] = [];
     for (const input of event.request.inputs ?? []) {
-      const bytes = await fetchBytes(link, input.transfer, signal);
+      const bytes = await fetchBytes({ send, sessionId: link.sessionId }, input.transfer, signal);
       const mime = sniffMime(bytes);
       if (bytes.length !== input.size || mime === undefined) {
         throw new ImageError("invalid", "an input picture came through damaged");
@@ -300,8 +303,11 @@ export class ModelCalls {
       },
       env,
       signal,
-      // Each of the provider's HTTP requests in a client span of its own, while tracing.
-      tracer.enabled ? { fetch: tracedFetch(tracer, (input, init) => fetch(input, init)) } : {},
+      // Each of the provider's HTTP requests in a client span of its own, and the harness's other
+      // work (Codex's app-server) in its own spans, while tracing.
+      tracer.enabled
+        ? { fetch: tracedFetch(tracer, (input, init) => fetch(input, init)), tracer }
+        : {},
     );
     // Once the call is over (made or failed, not ended), the custodian reads its plan's limits
     // while the pictures go up.
@@ -328,7 +334,7 @@ export class ModelCalls {
         throw signal.reason;
       }
       const upload = await uploadBytes(
-        link,
+        { send, sessionId: link.sessionId },
         image.bytes,
         `${event.call}-${n + 1}.${mimeExtension(image.mime)}`,
       );
@@ -340,6 +346,17 @@ export class ModelCalls {
       ...(result.revisedPrompt !== undefined && { revisedPrompt: result.revisedPrompt }),
       ...(result.usage !== undefined && { usage: result.usage }),
     };
+  }
+
+  /**
+   * A call's requests to the switchboard that gave it (its transfers, its answer), each in a
+   * client span (`ipc <type>`, with the call's id) passing its trace context on.
+   */
+  #send(tracer: Tracer, link: ModelCallLink, call: string): Requests["send"] {
+    return (body) =>
+      tracedRequest(tracer, (traced) => link.connection.request(traced), body, {
+        "teleclaude.model_call": call,
+      });
   }
 
   /** The plan's limits after a call, as the custodian read them; none when it can't say. */
@@ -399,7 +416,7 @@ export class ModelCalls {
 
 /** What the transfers need of a link. */
 interface Requests {
-  connection: { request(body: RequestBody): Promise<Reply> };
+  send(body: RequestBody): Promise<Reply>;
   sessionId: string;
 }
 
@@ -415,7 +432,7 @@ async function fetchBytes(
     if (signal.aborted) {
       throw signal.reason;
     }
-    const reply = await link.connection.request({
+    const reply = await link.send({
       type: "fetch",
       sessionId: link.sessionId,
       transfer,
@@ -442,7 +459,7 @@ async function uploadBytes(link: Requests, bytes: Uint8Array, name: string): Pro
   let offset = 0;
   do {
     const chunk = Buffer.from(bytes.subarray(offset, offset + TRANSFER_CHUNK_BYTES));
-    const reply = await link.connection.request({
+    const reply = await link.send({
       type: "upload",
       sessionId: link.sessionId,
       data: chunk.toString("base64"),

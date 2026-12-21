@@ -62,6 +62,7 @@ import type { StickersOutcome } from "./stickers.js";
 import type { TagsResult } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsResult } from "./telemetry/query.js";
+import { type TraceContext, traceContextFields } from "./telemetry/traces.js";
 import type { TimerOutcome } from "./timers.js";
 import type { TopicWatchesResult } from "./topic-watch.js";
 import type { WelcomeOutcome } from "./welcome.js";
@@ -180,7 +181,7 @@ export interface Reply {
 export class SwitchboardConnection {
   readonly #socket: Duplex;
   readonly #pending = new Map<number, { resolve(reply: Reply): void; reject(e: Error): void }>();
-  readonly #eventListeners: ((event: SessionEvent) => void)[] = [];
+  readonly #eventListeners: ((event: SessionEvent, trace?: TraceContext) => void)[] = [];
   readonly #closeListeners: (() => void)[] = [];
   readonly #decoder = new NdjsonDecoder();
   readonly #onData = (chunk: string): void => {
@@ -252,8 +253,11 @@ export class SwitchboardConnection {
     });
   }
 
-  /** Listens for events the switchboard pushes (to a registered bridge). */
-  onEvent(listener: (event: SessionEvent) => void): void {
+  /**
+   * Listens for events the switchboard pushes (to a registered bridge), each with the trace
+   * context it came with, if any (docs/observability.md#traces).
+   */
+  onEvent(listener: (event: SessionEvent, trace?: TraceContext) => void): void {
     this.#eventListeners.push(listener);
   }
 
@@ -273,8 +277,10 @@ export class SwitchboardConnection {
   #dispatch(value: unknown): void {
     const message = parseServerMessage(value);
     if (message.type === "event") {
+      const fields = traceContextFields(message);
+      const trace = fields.traceparent === undefined ? undefined : (fields as TraceContext);
       for (const listener of this.#eventListeners) {
-        listener(message.event);
+        listener(message.event, trace);
       }
       return;
     }
