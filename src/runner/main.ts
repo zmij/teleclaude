@@ -104,6 +104,7 @@ import {
   custodyPlans,
   keyWarning,
   type OnLimit,
+  PlanLimitsReader,
   PlanReadings,
   planCredentials,
   planProblem,
@@ -557,6 +558,9 @@ async function runRunner(run: RunArgs): Promise<number> {
       },
     );
   });
+  // A plan's limits read by the custodian, after a model call on it: without a deadline here
+  // (the custodian's read has its own) and outside the queue of other requests.
+  const planLimits = new PlanLimitsReader((request) => custodianClient.wait(request), log);
   // Credential custody (docs/design/credential-custody.md): the plans of the harness's provider,
   // through its custody adapter. claude on Codex models (the proxy) runs on none.
   const custodyAdapter = HARNESS_ADAPTERS[effective.harness].custody;
@@ -696,13 +700,19 @@ async function runRunner(run: RunArgs): Promise<number> {
     adapters: HARNESS_ADAPTERS,
     plans: modelPlans,
     planEnv: modelPlanEnv,
-    // A call's reading of its plan, as a session's: for the user's other runners.
-    report: (plan, reading) =>
-      planReadings.report(plan, {
-        limited: reading.limited,
-        ...(reading.resetsAt !== undefined && { resetsAt: reading.resetsAt }),
-        at: Date.now(),
-      }),
+    // After a call, the custodian reads its plan's limits (and keeps them for the user's other
+    // runners); this runner's sessions learn them too.
+    readLimits: async (plan) => {
+      const limits = await planLimits.read(plan);
+      if (limits !== undefined) {
+        planReadings.learn(plan, {
+          limited: limits.limited,
+          ...(limits.resetsAt !== undefined && { resetsAt: limits.resetsAt }),
+          at: limits.at,
+        });
+      }
+      return limits;
+    },
     log,
   });
   const makeModelTools = (): ModelCapabilities =>

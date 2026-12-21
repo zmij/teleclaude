@@ -16,12 +16,14 @@ import {
   nextPlan,
   nextPlans,
   OAUTH_TOKEN_ENV,
+  PlanLimitsReader,
   PlanReadings,
   planButtons,
   planCredentials,
   planProblem,
   plansFor,
   planText,
+  readPlanLimits,
   sendReading,
   withBotPlans,
 } from "./custody.js";
@@ -652,5 +654,65 @@ describe("plan readings", () => {
         error: "no",
       })),
     ).rejects.toThrow("no");
+  });
+
+  it("asks the custodian to read a plan's limits, and learns them without sending them back", async () => {
+    const LIMITS = {
+      windows: [{ kind: "five_hour", percentUsed: 42 }],
+      limited: false,
+      at: 5,
+    };
+    const asked: CustodianRequest[] = [];
+    expect(
+      await readPlanLimits("images", async (request) => {
+        asked.push(request);
+        return { id: request.id, ok: true, type: "limits", plan: "images", limits: LIMITS };
+      }),
+    ).toEqual(LIMITS);
+    expect(asked).toMatchObject([{ type: "read-limits", plan: "images" }]);
+    expect(
+      await readPlanLimits("images", async (request) => ({
+        id: request.id,
+        ok: true,
+        type: "limits",
+        plan: "images",
+      })),
+    ).toBeUndefined();
+    await expect(
+      readPlanLimits("images", async (request) => ({ id: request.id, ok: true, type: "reading" })),
+    ).rejects.toThrow("something else");
+    const sent: string[] = [];
+    const readings = new PlanReadings((plan) => sent.push(plan));
+    readings.learn("images", { limited: true, resetsAt: 10, at: 1 });
+    expect(readings.out("images", 5)).toBeDefined();
+    expect(sent).toEqual([]);
+  });
+
+  it("reads no limits from an older custodian, logged once until a read works", async () => {
+    const logs: string[] = [];
+    let answer: (request: CustodianRequest) => CustodianReply = (request) => ({
+      id: request.id,
+      ok: false,
+      error: "this custodian doesn't know the request read-limits",
+    });
+    const reader = new PlanLimitsReader(
+      async (request) => answer(request),
+      (line) => logs.push(line),
+    );
+    expect(await reader.read("images")).toBeUndefined();
+    answer = () => {
+      // As a custodian from before unknown requests were answered: the connection closes.
+      throw new Error("the custodian closed the connection");
+    };
+    expect(await reader.read("images")).toBeUndefined();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("doesn't know the request read-limits");
+    answer = (request) => ({ id: request.id, ok: true, type: "limits", plan: "images" });
+    expect(await reader.read("images")).toBeUndefined();
+    answer = () => {
+      throw new Error("the custodian closed the connection");
+    };
+    expect(await reader.read("images")).toBeUndefined();
+    expect(logs).toHaveLength(2);
   });
 });

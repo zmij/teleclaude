@@ -850,20 +850,25 @@ Every call is counted, with what started it, as tokens are ([Metering](../meteri
 - **The plan's limits:** <a id="plans-limits"></a>a model call brings no usage reading, as a
   session's turn does (`rate_limit_event`, `account/rateLimits/updated`): Codex's image endpoint
   answers with `usage` only. So after each call that was made (a picture or the provider's
-  failure; not one refused before it was made, nor one ended or cancelled), the harness reads the
-  plan's limits from its own source, if it has one, with no model request
-  (`modelCallReading` in the harness adapter). Codex's: a `codex app-server` started in the
-  call's environment (the plan's sign-in) is asked `account/rateLimits/read`, as the bridges'
-  budget poll asks it, and its `rateLimits` (Codex's default limit, the one a session's
+  failure; not one refused before it was made, nor one ended or cancelled), the runner asks the
+  custodian to read the plan's limits (`read-limits`,
+  [credential custody](credential-custody.md#reading-a-plans-limits)): the custodian holds the
+  plan, and reads them from the provider's own source, if the custody adapter of the plan's
+  provider has one, with no model request. Codex's: a `codex app-server` started on the plan's
+  sign-in (its folder as `CODEX_HOME`) is asked `account/rateLimits/read`, as the bridges' budget
+  poll asks it, and its `rateLimits` (Codex's default limit, the one a session's
   `account/rateLimits/updated` carries) become the reading's windows, limited when
-  `rateLimitReachedType` is set or a window is full. The read runs while the pictures go up. The
-  runner passes the reading to the custodian, as a session's, so every runner of the user knows
-  it ([credential custody](credential-custody.md#usage-and-limits)), and sends it with
-  `model-call-result`; the switchboard keeps it as the fact of the plan it gave the call on (not
-  one the runner names), by the runner's user and host, for `/plans`. A plan used only for model
-  tools has readings this way. A harness with no source (none but Codex makes calls yet), or a
-  read that fails (logged), reports nothing. Image-specific limits (`rateLimitsByLimitId`, such as
-  Codex's `image_gen`) are not read: a call over one fails `limited` with its reset, as before.
+  `rateLimitReachedType` is set or a window is full. The custodian debounces the reads per plan
+  (requests during a read share one more read after it), keeps the reading as the plan's newest,
+  so every runner of the user knows it ([usage and limits](credential-custody.md#usage-and-limits)),
+  and answers with it. The read runs while the pictures go up; the runner sends the reading with
+  `model-call-result`, and the switchboard keeps it as the fact of the plan it gave the call on
+  (not one the runner names), by the runner's user and host, for `/plans`. A plan used only for
+  model tools has readings this way. A plan the custodian can't read (none but Codex
+  `codex-home` plans yet), a read that fails (logged by the custodian), or a custodian from before
+  `read-limits` (logged once by the runner) reports nothing. Image-specific limits
+  (`rateLimitsByLimitId`, such as Codex's `image_gen`) are not read: a call over one fails
+  `limited` with its reset, as before.
 - **The cap hook:** before each call, after the permission check, the switchboard asks a cap check
   with the capability, whom the call is for, the caller and the request (owner's decision). It is
   only the place such a check goes: none is designed or registered, nothing is limited. A future

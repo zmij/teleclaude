@@ -16,6 +16,7 @@ import {
   custodianPaths,
   custodyLine,
   type PlanInfo,
+  type PlanLimits,
   type PlanReading,
   parseCustodianReply,
   readingOut,
@@ -179,6 +180,11 @@ export class PlanReadings {
     }
   }
 
+  /** A reading the custodian made itself (`read-limits`): kept here, not sent back to it. */
+  learn(plan: string, reading: PlanReading): void {
+    this.#keep(plan, reading);
+  }
+
   /** The custodian's readings, from its list of plans. */
   merge(plans: readonly PlanInfo[]): void {
     for (const info of plans) {
@@ -204,6 +210,56 @@ export async function sendReading(
   const reply = await ask({ id: nextId++, type: "reading", plan, reading });
   if (!reply.ok) {
     throw new Error(reply.error);
+  }
+}
+
+/**
+ * Asks the custodian to read a plan's limits now (`read-limits`, after a model call on it): the
+ * reading it made and kept, or none when it can't read that plan's. Rejects with the custodian's
+ * error (an older custodian doesn't know the request).
+ */
+export async function readPlanLimits(
+  plan: string,
+  ask: CustodianAsk,
+): Promise<PlanLimits | undefined> {
+  const reply = await ask({ id: nextId++, type: "read-limits", plan });
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+  if (reply.type !== "limits" || reply.plan !== plan) {
+    throw new Error(`the custodian answered with something else than plan ${plan}'s limits`);
+  }
+  return reply.limits;
+}
+
+/**
+ * The runner's reads of its plans' limits through the custodian: a failed one (an older
+ * custodian, one that didn't answer) is no reading, logged once until a read works again.
+ */
+export class PlanLimitsReader {
+  readonly #ask: CustodianAsk;
+  readonly #log: (line: string) => void;
+  #failing = false;
+
+  constructor(ask: CustodianAsk, log: (line: string) => void) {
+    this.#ask = ask;
+    this.#log = log;
+  }
+
+  async read(plan: string): Promise<PlanLimits | undefined> {
+    try {
+      const limits = await readPlanLimits(plan, this.#ask);
+      this.#failing = false;
+      return limits;
+    } catch (error) {
+      if (!this.#failing) {
+        this.#failing = true;
+        this.#log(
+          `the custodian read no limits of plan ${plan} (logged once until it does): ${(error as Error).message}`,
+        );
+      }
+      return undefined;
+    }
   }
 }
 

@@ -286,17 +286,6 @@ export interface HarnessAdapter {
     env: Readonly<Record<string, string | undefined>>,
     signal: AbortSignal,
   ): Promise<ImageResult>;
-  /**
-   * A reading of a plan's limits after a model call on it (docs/design/model-tools.md#plans-limits),
-   * in the call's `env`, from the harness's own source of the account's limits, with no model
-   * request: a model call reports no usage reading of its own. None when it can't read one; never
-   * rejects. Without it: model calls on its plans report no reading.
-   */
-  modelCallReading?(
-    plan: ModelPlan,
-    env: Readonly<Record<string, string | undefined>>,
-    log: (line: string) => void,
-  ): Promise<LimitsReading | undefined>;
 }
 
 /** One call as a harness makes it: its inputs fetched already. */
@@ -333,6 +322,16 @@ export interface CustodyAdapter {
   readonly tokenEnv: Readonly<Record<string, string>>;
   /** Variables the harness takes over the plan's token: set, the session isn't on the plan. */
   readonly overridingKeys: readonly string[];
+  /**
+   * Reads a plan's limits, in the custodian (docs/design/credential-custody.md#reading-a-plans-limits):
+   * from the provider's own source, with no model request, on the plan's sign-in in its `folder`
+   * (`custody/<plan>/`). None when it can't read that plan's kind's, or the read failed (logged);
+   * never rejects. Without it: the custodian reads none of its provider's plans.
+   */
+  readLimits?(
+    plan: { name: string; kind: string; folder: string },
+    log: (line: string) => void,
+  ): Promise<LimitsReading | undefined>;
 }
 
 /**
