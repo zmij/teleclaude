@@ -42,6 +42,8 @@ export interface TgChat {
   id: number;
   type: "private" | "group" | "supergroup" | "channel";
   title?: string | undefined;
+  /** A public chat's username, or a private chat's other side's (untrusted). */
+  username?: string | undefined;
   /** A supergroup with topics. */
   is_forum?: boolean | undefined;
 }

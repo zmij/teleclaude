@@ -157,7 +157,15 @@ describe("Secretary", () => {
         if (method === "getBusinessConnection") {
           return connectionRaw({ id: params.business_connection_id });
         }
-        return { message_id: sentId++, date: 1_700_000_200 };
+        return {
+          message_id: sentId++,
+          date: 1_700_000_200,
+          chat: {
+            id: params.chat_id,
+            type: "private",
+            ...(params.chat_id === FRIEND && { username: "friend" }),
+          },
+        };
       },
       tellOwner: async (text, kind) => {
         told.push({ text, kind });
@@ -314,6 +322,54 @@ describe("Secretary", () => {
         { limit: 10, until: 1 },
       ),
     ).toEqual([]);
+  });
+
+  it("never records, observes or routes what secretary.exclude names", async () => {
+    const OTHER = 78;
+    config = {
+      ...BASE,
+      chats: [
+        { id: FRIEND, route: true, reply: true },
+        { id: OTHER, route: true, reply: true },
+      ],
+      exclude: { chatIds: [], usernames: ["friend"], senders: ["bots"], kinds: ["sticker"] },
+    };
+    await connect();
+    // By the chat's username.
+    await secretary.onUpdate(message({ text: "excluded chat" }));
+    await secretary.onUpdate(message({ text: "excluded chat, edited" }, true));
+    // By the sender: a bot.
+    await secretary.onUpdate(
+      message({
+        chat: { id: HELPER_BOT, type: "private", first_name: "Helper" },
+        from: { id: HELPER_BOT, is_bot: true, first_name: "Helper" },
+        text: "beep",
+      }),
+    );
+    // By the kind.
+    const sticker = businessUpdateOf({
+      update_id: 1,
+      business_message: {
+        ...messageRaw({ chat: { id: OTHER, type: "private" }, from: { id: OTHER } }),
+        text: undefined,
+        sticker: { file_id: "s" },
+      },
+    });
+    if (sticker === undefined || sticker === "invalid") {
+      throw new Error("test sticker did not parse");
+    }
+    await secretary.onUpdate(sticker);
+    // The bot's own reply into an excluded chat is sent, and not recorded either.
+    await secretary.reply(FRIEND, "on my way");
+    expect(store.business.chats("conn-1")).toEqual([]);
+    expect(observed).toEqual([]);
+    expect(delivered).toEqual([]);
+    // Anything else is recorded as before.
+    await secretary.onUpdate(
+      message({ chat: { id: OTHER, type: "private" }, from: { id: OTHER }, text: "kept" }),
+    );
+    expect(store.business.messages("conn-1", OTHER, 10).map((m) => m.text)).toEqual(["kept"]);
+    expect(delivered).toHaveLength(1);
   });
 
   it("drops the chat with the bot itself and a connection not the owner's", async () => {
@@ -736,7 +792,7 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 72 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 73 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

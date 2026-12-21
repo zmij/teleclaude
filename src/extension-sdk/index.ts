@@ -684,6 +684,10 @@ export type ObservedEvent =
       type: "message";
       chatId: number;
       chatType: string;
+      /** The chat's username, if it has one (untrusted). */
+      chatUsername?: string;
+      /** Its kind (text, photo, voice, sticker, ...: src/shared/exclude.ts). */
+      kind?: string;
       threadId?: number;
       messageId: number;
       replyTo?: number;
@@ -699,6 +703,8 @@ export type ObservedEvent =
       /** The bot's own message: a session's (`session`) or the switchboard's. */
       type: "sent";
       chatId: number;
+      /** Its kind (text, photo, voice, sticker, ...: src/shared/exclude.ts). */
+      kind?: string;
       threadId?: number;
       messageIds: number[];
       replyTo?: number;
@@ -742,6 +748,10 @@ export type ObservedEvent =
       /** The other side of the owner's chat (their user id). */
       chatId: number;
       chatName?: string;
+      /** The other side's username, if any (untrusted). */
+      chatUsername?: string;
+      /** Its kind (text, photo, voice, sticker, ...: src/shared/exclude.ts). */
+      kind?: string;
       /**
        * The other side is a bot: known from its first message there on (the owner's
        * own first message to a bot, before the bot answers, can't tell yet).
@@ -797,7 +807,10 @@ export interface StoredMessage {
   messageId: number;
   replyTo?: number;
   at: number;
-  /** The sender: a person, or for the bot's own messages the bot (id 0). */
+  /**
+   * The sender: a person, or for the bot's own messages the bot (id 0). `bot`:
+   * the sender is a bot (recorded from schema 73 on).
+   */
   from: { id: number; name?: string; bot?: boolean };
   /** The text or caption (untrusted). */
   text: string;
@@ -810,6 +823,10 @@ export interface StoredMessage {
   switchboard?: boolean;
   /** One of the bot's own, sent for a session: that session (recorded from schema 64 on). */
   session?: ObservedSession;
+  /** The chat's username, where the store knows it. */
+  chatUsername?: string;
+  /** Its kind: its media's (photo, voice, sticker, ...), else text. */
+  kind?: string;
   /** It was forwarded: someone else's words. */
   forwarded?: boolean;
 }
@@ -879,6 +896,8 @@ export interface StoredSecretaryMessage {
   /** The other side of the owner's chat (their user id), as the `business-message` event has it. */
   chatId: number;
   chatName?: string;
+  /** The other side's username, if any. */
+  chatUsername?: string;
   /** The other side is a bot (a bot wrote there). */
   chatBot?: boolean;
   messageId: number;

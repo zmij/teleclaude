@@ -54,6 +54,44 @@ Each project's `collect` says what reaches the extractor, any of:
 The default is `[addressed, watch, agent]`. Messages from people without access are never
 collected. `explicit` (only what is handed to the bot on purpose) is not built yet.
 
+## Excludes
+
+Some things should never reach the extractor, whatever a project collects. `exclude` in the
+section names them, for every project, on the live path and in a [backfill](#backfill):
+
+- **`chats`:** chats by id or `@username` (a group's, or the other side's in a private chat,
+  secretary chats included);
+- **`senders: [bots]`:** messages sent by bots (other bots: the sessions' messages through
+  this bot aren't a bot's);
+- **`kinds`:** kinds of Telegram message: `text`, `photo`, `video`, `voice`, `video_note`,
+  `audio`, `document`, `animation`, `sticker`, `location`, `venue`, `contact`, `poll`, `dice`,
+  `story`, `checklist`, `gift`, or `other`.
+
+```yaml
+extensions:
+  knowledge:
+    exclude:
+      chats: [-1001234567890, "@some_group"]
+      senders: [bots]
+      kinds: [sticker, voice]
+```
+
+These are deterministic: no model decides them. An excluded message is dropped before it is
+batched, and the extractor never sees it.
+
+- **From when it is set:** an exclude applies from when it is set. It doesn't delete concerns
+  already drawn from such messages, nor anything the bot already stored.
+- **Messages between sessions** belong to no chat and have no Telegram kind: excludes don't
+  apply to them.
+- **What the store knows:** a backfill reads the bot's stored messages. Whether a sender is a
+  bot, and a group's username, are recorded since schema 73. In older messages a group
+  excluded by `@username` is matched only where a later message recorded its username, and a
+  bot's message isn't known as one. (A backfill reads a bot's messages only when the bot was
+  given access the way a person is.)
+- **The record itself:** to keep chats or senders out of secretary mode's record altogether,
+  use [`secretary.exclude`](secretary.md#excludes). What secretary mode never records never
+  reaches knowledge either.
+
 ## Secretary chats
 
 With [secretary mode](secretary.md) recording your own private chats, a project can classify
@@ -225,6 +263,10 @@ telegram:
         model: haiku # the extractor's small model
         debounce: 1m # a conversation is read once quiet this long (90s, 2m, 1h)
         idle-after: 7d # an until-closed concern ends when its conversation is idle this long
+        exclude: # never extracted, in any project (see Excludes)
+          chats: ["@some_group"]
+          senders: [bots]
+          kinds: [sticker]
         projects:
           default: # the whole bot, or every chat no other project names
             collect: [addressed, watch, agent]

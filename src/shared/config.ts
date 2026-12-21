@@ -41,6 +41,7 @@ import {
   MAX_CODE_STORAGE_BYTES,
   parseTimeout,
 } from "./code-commands.js";
+import { type ExcludeFilter, parseExclude } from "./exclude.js";
 import { type GrantsConfig, parseGrants } from "./grants.js";
 import {
   DEFAULT_GUARD_MAX_PER_MINUTE,
@@ -3287,11 +3288,12 @@ function parseAlerts(value: unknown, where: string): AlertsConfig {
  * two independent switches. `route` (the role gets its messages as they come)
  * defaults to true, as a listed chat always was; `reply` (the role may answer
  * there as the owner) to false. The owner changes them at runtime too
- * (`/secretary`, kept in the store over these).
+ * (`/secretary`, kept in the store over these). `exclude` (by chat, sender
+ * type and message kind, src/shared/exclude.ts): never recorded.
  */
 export function parseSecretary(value: unknown, where: string): SecretaryConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["role", "chats", "retention", "deletions", "refusal"], where);
+  rejectUnknownKeys(map, ["role", "chats", "retention", "deletions", "refusal", "exclude"], where);
   const deletions = map.deletions ?? "record";
   if (deletions !== "record" && deletions !== "notify") {
     throw new ConfigError(`${where}.deletions must be record or notify`);
@@ -3338,7 +3340,20 @@ export function parseSecretary(value: unknown, where: string): SecretaryConfig {
   });
   const retentionMs =
     map.retention === undefined ? undefined : parseDuration(map.retention, `${where}.retention`);
-  return { role, chats, deletions, refusal, ...(retentionMs !== undefined && { retentionMs }) };
+  let exclude: ExcludeFilter | undefined;
+  try {
+    exclude = parseExclude(map.exclude, `${where}.exclude`);
+  } catch (error) {
+    throw new ConfigError((error as Error).message);
+  }
+  return {
+    role,
+    chats,
+    deletions,
+    refusal,
+    ...(retentionMs !== undefined && { retentionMs }),
+    ...(exclude !== undefined && { exclude }),
+  };
 }
 
 /** A bot's `peers:`: `rate-per-minute` and `max-chain`, positive whole numbers. */

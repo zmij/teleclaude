@@ -831,6 +831,10 @@ telegram:
         model: haiku # optional: the extractor's small model; default haiku
         debounce: 1m # optional: a conversation is extracted once quiet this long (90s, 2m, 1h); default 1m
         idle-after: 7d # optional: an until-closed concern ends when its conversation is idle this long; default 7d
+        exclude: # optional: never extracted, in any project, live or by a backfill; applies from when it is set
+          chats: [-1001234567890, "@some_group"] # chat ids or @usernames
+          senders: [bots] # messages sent by bots
+          kinds: [sticker] # kinds of Telegram message: text, photo, video, voice, video_note, audio, document, animation, sticker, location, venue, contact, poll, dice, story, checklist, gift, other
         projects: # optional: default is one project, default, for the whole bot
           default: # every chat no other project names; takes no chats
             collect: [addressed, watch, agent] # optional: any of all, addressed, watch, agent, secretary (the owner's secretary-mode chats: never part of all, one project at most); default [addressed, watch, agent]
@@ -913,6 +917,9 @@ telegram:
         - 123456789 # routed, no answers
         - { chat: "@a_friend", reply: true } # route: messages go to the role as they come (the rest are only recorded); default true
         - { chat: 987654321, route: false, reply: true } # reply: the role may answer there as the owner; default false
+      exclude: # optional: never recorded, routed or observed; same keys as the knowledge extension's exclude (chats, senders, kinds); applies from when it is set
+        chats: ["@a_bot"]
+        senders: [bots]
     tags: # optional: hashtags the bot watches, also in group messages that don't address it; see docs/tags.md
       bug: # the tag, with or without #, any case
         route: agent # optional: agent (the main session), delegate or triage (cheaper helpers); without it, only kept
