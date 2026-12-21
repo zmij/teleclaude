@@ -780,6 +780,48 @@ describe("switchboard with Telegram, store and sessions", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  describe("stopping with sessions attached", () => {
+    it("is done with the store, and sends no notice, once stop returns", async () => {
+      await switchboard.stop();
+      const lines: string[] = [];
+      switchboard = await startSwitchboard({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: (line) => lines.push(line),
+      });
+      await attachedSession("a");
+      await attachedSession("b");
+      // Let the attach notices and the Status topic settle.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const sentBefore = telegram.sent.length;
+      const callsBefore = telegram.apiCalls.length;
+      const linesBefore = lines.length;
+      await switchboard.stop();
+      // The switchboard's main closes the store as soon as stop returns.
+      store.close();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      store = MessageStore.open(path.join(dir, "bot.sqlite"));
+      expect(
+        lines.slice(linesBefore).filter((line) => /failed|not open|finalized/.test(line)),
+      ).toEqual([]);
+      expect(telegram.sent.slice(sentBefore)).toEqual([]);
+      expect(telegram.apiCalls.slice(callsBefore)).toEqual([]);
+      switchboard = await startSwitchboard({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    });
+  });
+
   describe("a group's migration to a supergroup (#438)", () => {
     const OLD = -4242;
     const NEW = -1004242;
