@@ -6619,6 +6619,70 @@ lines.on("line", async (line) => {
       expect(messages(later)).toEqual([]);
     });
 
+    describe("stopping", () => {
+      let lines: string[];
+
+      /** Restarts with topic watches, keeping its log lines. */
+      async function startLogged(): Promise<void> {
+        lines = [];
+        switchboard = await startSwitchboard({
+          bot: { ...bot, watch: { topics: [watched] } },
+          telegram,
+          store,
+          socketPath,
+          idleTimeoutMs: 60_000,
+          onIdle: () => {},
+          log: (line) => lines.push(line),
+        });
+      }
+
+      /**
+       * Attaches a session and stops the switchboard before the hand-over
+       * the attach set off has run, then closes the store, as the
+       * switchboard's main does, and lets the hand-over's timer fire.
+       */
+      async function attachThenStop(): Promise<SessionEvent[]> {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          const events = await attachedSession("a");
+          await switchboard.stop();
+          store.close();
+          vi.runOnlyPendingTimers();
+          await Promise.resolve();
+          return events;
+        } finally {
+          vi.useRealTimers();
+          await settle();
+          store = MessageStore.open(path.join(dir, "bot.sqlite"));
+        }
+      }
+
+      const handOverFailures = () => lines.filter((line) => /handing queued/.test(line));
+
+      it("hands nothing over once it stops, with nothing queued", async () => {
+        await switchboard.stop();
+        await startLogged();
+        await attachThenStop();
+        expect(handOverFailures()).toEqual([]);
+        await startLogged();
+      });
+
+      it("keeps queued topic messages when it stops, and hands them over after", async () => {
+        await switchboard.stop();
+        await startLogged();
+        await telegram.receive(inTopic(FRIEND, "while you were away"));
+        await settle();
+        const before = await attachThenStop();
+        expect(handOverFailures()).toEqual([]);
+        expect(messages(before)).toEqual([]);
+        await startLogged();
+        const events = await attachedSession("b");
+        await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+        expect(messages(events)[0]).toMatchObject({ text: "while you were away" });
+        expect(handOverFailures()).toEqual([]);
+      });
+    });
+
     it("delivers an addressed message once, noting the topic, and lets a tag win", async () => {
       await restartWithTopics([watched], [{ tag: "bug", route: "delegate", from: "all" }]);
       const events = await attachedSession("a");
