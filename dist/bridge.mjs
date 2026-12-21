@@ -14110,6 +14110,23 @@ var SwitchboardConnection = class _SwitchboardConnection {
   }
 };
 
+// src/shared/exit.ts
+function flushed(streams) {
+  return Promise.all(
+    streams.map(
+      (stream) => new Promise((resolve) => {
+        stream.write("", () => resolve());
+      })
+    )
+  ).then(() => void 0);
+}
+__name(flushed, "flushed");
+async function exitFlushed(code) {
+  await flushed([process.stdout, process.stderr]);
+  process.exit(code);
+}
+__name(exitFlushed, "exitFlushed");
+
 // src/shared/measure-facts.ts
 import { lstat as lstat3, opendir, statfs } from "node:fs/promises";
 import { availableParallelism, loadavg } from "node:os";
@@ -15238,9 +15255,10 @@ var runClaude = /* @__PURE__ */ __name((args, timeoutMs) => new Promise((resolve
     }
   );
 }), "runClaude");
-function spawnCodex() {
+function spawnCodex(env) {
   const child = spawn2("codex", ["app-server"], {
     stdio: ["pipe", "pipe", "ignore"],
+    ...env !== void 0 && { env },
     windowsHide: true
   });
   let exited = false;
@@ -15645,10 +15663,10 @@ async function main() {
 }
 __name(main, "main");
 main().then(
-  (code) => process.exit(code),
+  (code) => exitFlushed(code),
   (error) => {
     emit({ type: "error", message: error.message });
-    process.exit(1);
+    return exitFlushed(1);
   }
 );
 //# sourceMappingURL=bridge.mjs.map

@@ -196,7 +196,7 @@ telegram:
         updates: true,
         brief: false,
         stall: { model: 2m, tool: 10m },
-      } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), whether each session's /recap comes to its topic when it goes idle after work (brief; default false; `/brief on|off` in a session's topic wins for that session), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); a runner attached to several bots takes each bot's drafts for that bot's chat, and the rest from its own bot; see docs/running-as-a-service.md#the-teleclaude-runner
+      } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), whether each session's /recap comes to its topic when it goes idle after work (brief; default false; `/brief on|off` in a session's topic wins for that session), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off; `tool` also watches the session's image calls, docs/images.md#when-a-call-hangs); a runner attached to several bots takes each bot's drafts for that bot's chat, and the rest from its own bot; see docs/running-as-a-service.md#the-teleclaude-runner
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     budget-alert: false # optional: tell you when a session's usage window reaches warning and critical; /budget_alert wins over it until /settings save writes it here; default false; see docs/routing.md#session-facts
@@ -851,21 +851,29 @@ telegram:
   my_bot:
     extensions:
       images: # optional: image generation for sessions and Mini Apps; no section, no tools
-        provider: codex # required: Codex's image endpoints, with the Codex CLI's sign-in, where Codex's own image tool works (images.md); the only provider so far
-        model: gpt-image-2 # optional: the provider's image model; default gpt-image-2
+        provider: codex # required: Codex's image endpoints, made by runners on Codex custody plans that allow them (images.md); the only provider so far
+        model: gpt-image-2 # optional: the provider's image model; default the first the runners offer (gpt-image-2)
         max-count: 4 # optional (4 is an example): the most pictures one call may ask for, a whole number from 1; default no limit
         permission-timeout: 5m # optional: how long a permission prompt waits for you (90s, 2m, 1h); default 5m
-        max-keep: 30d # optional: the longest a Mini App may keep a result, a duration (7d, 1m for months) or forever; default no ceiling
+        default-keep: 7d # optional (7d is an example): how long a Mini App's result is kept when its call gives no keep, a duration or forever; default forever
+        max-keep: 30d # optional: the longest a Mini App may ask to keep a result, a duration (7d, 1m for months) or forever; a longer keep is refused; default no ceiling
 ```
 
-A provider that is configured but can't be called now (for Codex: the CLI not installed or signed
-out, or a sign-in, plan or provider Codex's own image tool doesn't work with; see
-[Images](images.md#the-codex-provider)) is shown in `/teleclaude status` and `/teleclaude doctor` with the fix;
-the bot runs on. A call asking for more pictures than `max-count` is refused as invalid; the Codex
-provider makes one picture per request, so a call for several makes several requests. A mistake in
-the section turns only this extension off, shown there too. The section may sit in a
-[settings file](#settings-files): the Codex provider has no credentials of its own (it uses the
-Codex CLI's sign-in).
+The switchboard makes no model calls: each picture is made by a linked runner whose user's custody
+plan allows it ([Model tools on a plan](#model-tools-on-a-plan);
+[Images: where the calls run](images.md#where-the-calls-run)). That runner watches the call for
+hangs with its `stall:` thresholds ([Sessions](#sessions);
+[Images: when a call hangs](images.md#when-a-call-hangs)), and an app's request body is bound by
+`apps.links.upload-max-size`.
+
+`/teleclaude status` and `/teleclaude doctor` show the runners that make the pictures, or, when none
+can, why (for Codex: no runner linked whose plan allows it, the CLI not installed or the plan's
+sign-in signed out, or a sign-in, plan or provider Codex's own image tool doesn't work with; see
+[Images](images.md#the-codex-provider)) with the fix; the bot runs on. A call asking for more
+pictures than `max-count` is refused as invalid; each picture is one call, so a call for several
+makes several, in parallel. A mistake in the section turns only this extension off, shown there
+too. The section may sit in a [settings file](#settings-files): it holds no credentials (they are
+the custody plans').
 
 ## Inline mode
 
@@ -1085,8 +1093,9 @@ Opt-in: runner sessions run on **plans**, accounts of yours whose credentials a 
 holds, instead of the account-wide login in `~/.claude` ([design](design/credential-custody.md)).
 Without it, sessions start on their own login as always. So far a plan is a Claude
 `setup-token` (made with `claude setup-token`, valid a year); the owner switches a session among
-its plans from Telegram ([below](#switching-plans)). Plan usage in Telegram, adding plans from
-Telegram and Codex plans come later.
+its plans from Telegram ([below](#switching-plans)). A plan may also allow model tools, so its
+account makes the bot's pictures ([below](#model-tools-on-a-plan)); a Codex plan serves only that,
+so far. Plan usage in Telegram, adding plans from Telegram and Codex plans for sessions come later.
 
 The plans are in `~/.config/teleclaude/custody.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name;
 each plan's secret is in its own folder, `custody/<plan>/`:
@@ -1094,9 +1103,10 @@ each plan's secret is in its own folder, `custody/<plan>/`:
 ```yaml
 plans:
   sfp: # the plan's name: letters, digits, _ and -
-    provider: claude # claude (codex plans are read, not served yet)
+    provider: claude # claude or codex
     kind: setup-token # a claude plan's token is in custody/sfp/setup-token
     created: 2026-12-16 # optional: when the token was made
+    allow: [images.generate] # optional: the model tools this plan's account may be spent on; none without it
 ```
 
 ```sh
@@ -1163,6 +1173,38 @@ version before its first request; a custodian of another version (after a plugin
 stopped and the runner's own started in its place. The old one answers the stop once no
 request of any runner is in flight, and refuses new ones meanwhile. Each runner does this once,
 so two runners of different versions don't take turns restarting it.
+
+### Model tools on a plan
+
+A plan's `allow:` lists the [model tools](images.md) its account may be spent on, by their grants'
+names (`images.generate`); without it, none. The bot's `extensions.images` says whether it has
+image tools at all; the plan says whether this account pays for them. The pictures are made in
+runners, never in the switchboard: a runner whose config has a `custody:` key checks, when it starts
+and when it spawns a session, which of its user's plans allow a model tool and whether its harness
+can serve it there, and reports that to its bots. A runner without `custody:` makes no model calls
+(its sessions can still ask for pictures; another runner makes them).
+
+So far only Codex serves a model tool, image generation, and only on a Codex plan of kind
+`codex-home`: a Codex CLI sign-in of its own, in the plan's folder, which the runner gives
+`codex app-server` as its `CODEX_HOME` for the calls. The CLI refreshes it, and nothing else uses
+it, so your own `codex` login (`~/.codex`) stays apart:
+
+```yaml
+plans:
+  chatgpt:
+    provider: codex
+    kind: codex-home # a Codex CLI sign-in in custody/chatgpt/auth.json
+    allow: [images.generate]
+```
+
+```sh
+mkdir -p -m 700 ~/.config/teleclaude/custody/chatgpt
+CODEX_HOME=~/.config/teleclaude/custody/chatgpt codex login  # a ChatGPT account (not Free)
+```
+
+The custodian checks the folder (yours, mode 700) and `auth.json` in it (yours, mode 600, not a
+link) as it does a token, and gives a runner the folder's path, never the sign-in. The Codex CLI
+must be on the runner's `PATH`. `teleclaude custodian status` lists what each plan allows.
 
 ### Switching plans
 

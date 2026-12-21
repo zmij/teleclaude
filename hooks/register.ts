@@ -78,7 +78,7 @@ import {
 } from "./envelope";
 import { PendingFrontDeskNotices, staleFrontDeskNotice } from "./front-desk-notice";
 import { type LimitWindow, limitsReport, limitWindows, usageLimitReset } from "./limits";
-import { type Meter, MeterPool, type MeterWork, meterArgs } from "./meter";
+import { type Meter, MeterPool, type MeterWork, meterArgs, meterPlan } from "./meter";
 import {
   type Guidance,
   guidanceText,
@@ -1545,6 +1545,8 @@ function parseLaunchRoles(given: string): Map<string, string[]> {
 }
 /** Whether the runner runs this session (TELECLAUDE_RUNNER): it reports usage itself. */
 let wrappedSession = false;
+/** The custody plan the runner launched this session on (TELECLAUDE_PLAN); none: its own login. */
+let sessionPlan: string | undefined;
 /** The rate-limit windows the engine measured last (#225, step 6). */
 let limitWindowsSeen: LimitWindow[] = [];
 /** Until when a `rate_limit` stop failure put the session out of usage limits (ms since epoch). */
@@ -1987,6 +1989,12 @@ export const register: Register = (on, options) => {
       wrappedSession = (await $.env.get("TELECLAUDE_RUNNER")) === "1";
     } catch {
       wrappedSession = false;
+    }
+    try {
+      // The custody plan the runner launched this harness on: every meter names it.
+      sessionPlan = meterPlan(await $.env.get("TELECLAUDE_PLAN"));
+    } catch {
+      sessionPlan = undefined;
     }
     root = env.CLAUDE_PLUGIN_ROOT ?? "";
     report.rootFrom = root !== "" ? "CLAUDE_PLUGIN_ROOT" : undefined;
@@ -6641,7 +6649,11 @@ function sendMeter(
   if (meter === undefined) {
     return;
   }
-  void ctl($, ["meter", ...meterArgs(work === undefined ? meter : { ...meter, work })], bot);
+  void ctl(
+    $,
+    ["meter", ...meterArgs(work === undefined ? meter : { ...meter, work }, sessionPlan)],
+    bot,
+  );
 }
 
 /**
@@ -6678,7 +6690,7 @@ async function meteredCtl(
   stdin?: string,
 ): Promise<CtlResult> {
   const meter = pool.drain();
-  const result = await ctl($, [...args, ...meterArgs(meter)], bot, stdin);
+  const result = await ctl($, [...args, ...meterArgs(meter, sessionPlan)], bot, stdin);
   if (!result.ok && METER_LOST.has(result.error ?? "")) {
     pool.restore(meter);
   }
@@ -7934,7 +7946,7 @@ async function serverCall(
     ...(sessionName !== "" ? [`--name=${sessionName}`] : []),
     // The project file the plugin's options name (delegate reads it).
     ...(projectFileOption !== DEFAULT_PROJECT_FILE ? [`--project-file=${projectFileOption}`] : []),
-    ...meterArgs(meter),
+    ...meterArgs(meter, sessionPlan),
     ...(prepared?.by !== undefined ? [`--by=${prepared.by}`] : []),
     ...(prepared?.latest !== undefined ? [`--latest=${JSON.stringify(prepared.latest)}`] : []),
   );

@@ -13,9 +13,14 @@ What it gives:
 - every call put to the owner for the person it is for, unless a grant covers them
   ([Permission](#permission));
 - the counts in `/usage` and the `usage` tool, and in OpenTelemetry ([Metering](#metering));
-- one provider so far: Codex's image endpoints, with the Codex CLI's sign-in
+- one provider so far: Codex's image endpoints, with the sign-in of a Codex custody plan
   ([The Codex provider](#the-codex-provider));
-- the provider's health in `/teleclaude status` and `/teleclaude doctor`.
+- in `/teleclaude status` and `/teleclaude doctor`, the runners that make the pictures, or why none
+  can.
+
+The switchboard makes no model calls itself: each picture is made by a runner (`teleclaude run`)
+of a user whose [custody](design/credential-custody.md) plan allows it
+([Where the calls run](#where-the-calls-run)).
 
 ## Turning it on
 
@@ -28,9 +33,29 @@ telegram:
 ```
 
 The keys are in the [configuration reference](configuration.md#images). `provider` names the one
-provider the bot uses, `model` its image model (default `gpt-image-2`), and `max-count` the most
-pictures one call may ask for (no limit without it). There is no fallback: when the provider can't
-be called, the call is refused with the reason and the fix.
+provider the bot uses, `model` its image model (default: the first the runners offer,
+`gpt-image-2`), and `max-count` the most pictures one call may ask for (no limit without it).
+There is no fallback: when no runner can make a call, it is refused with the reason and the fix.
+
+The pictures are made on a custody plan that allows them: `allow: [images.generate]` on a Codex
+plan of kind `codex-home` in `custody.yaml`
+([Model tools on a plan](configuration.md#model-tools-on-a-plan)), on the machine of a runner
+linked to the bot.
+
+## Where the calls run
+
+Each picture is one call, given to a runner linked to the bot. The candidates are the runners whose
+user has a plan that allows `images.generate`, that suit the call (the configured model; edits when
+it has input pictures), and whose plan's limit isn't known to be reached; the switchboard takes
+them in turn, so a call for several pictures runs its calls in parallel across them. A runner
+checks what it can serve when it starts and when it spawns a session, and nothing else; a plan one
+runner found can be served by any runner of the same user that can run Codex. A runner without
+custody makes no calls.
+
+A plan is taken out after a call on it reports its limit reached with the time it lifts, until
+then. When no runner can make a call, the job ends `unavailable` (after the owner's prompt, which
+always comes first), naming each runner that can't and why. A runner that goes away mid-call
+fails that call alone: it isn't given to another.
 
 ## The Codex provider
 
@@ -40,12 +65,13 @@ model provider's `<base>/images/generations` for a new picture and `<base>/image
 given ones, `<base>` being `https://chatgpt.com/backend-api/codex` unless Codex's config moves it.
 The pictures count against the signed-in ChatGPT plan.
 
-For each request the switchboard starts `codex app-server` (as your OS user, with the `codex` on
-its `PATH`) and asks it what Codex's own tool decides on: whether the `image_generation` feature
-is on, the plan, whether the model provider offers image generation, the provider and its base
-URL, and the sign-in with its token. The CLI owns the sign-in and refreshes the token itself before
-it answers; teleclaude never reads Codex's `auth.json` or refreshes a token behind its back. The
-token stays in the switchboard and is never logged, shown or passed to a session or a page. The
+For each call the runner starts `codex app-server` (as its OS user, with the `codex` on its
+`PATH`, and `CODEX_HOME` the plan's sign-in folder, which the custodian names) and asks it what
+Codex's own tool decides on: whether the `image_generation` feature is on, the plan, whether the
+model provider offers image generation, the provider and its base URL, and the sign-in with its
+token. The CLI owns the sign-in and refreshes the token itself before it answers; teleclaude never
+reads Codex's `auth.json` or refreshes a token behind its back. The token stays in the runner and
+is never logged, shown or sent over its link, to a session or to a page. The
 headers are the ones Codex sends for that sign-in (the account, the CLI's user agent and version,
 `OPENAI_ORGANIZATION` and `OPENAI_PROJECT` from the environment, a residency the requirements
 set).
@@ -75,11 +101,11 @@ custom gateway's headers and the host-owned sign-ins (`headers`, `agentIdentity`
 What the endpoint does with a request, as checked (2026-12-20, `gpt-image-2`, codex-cli 0.179.0):
 
 - It makes **one picture a call**: asking for two gave one, for a new picture and for an edit
-  (Codex's own tool asks for none). A call for several pictures makes one request per picture, one
-  after another, and adds up what they spent. A request that fails fails alone: the others still
-  run, and the result carries the pictures made and, for each failed request, its failure (its
-  kind and our message). The call fails as a whole only when every request failed, with the first
-  one's error. `max-count` caps how many one call may ask for.
+  (Codex's own tool asks for none). A job for several pictures makes one call per picture, in
+  parallel across the runners that can make them, and adds up what they spent. A call that fails
+  fails alone: the others still run, and the result carries the pictures made and, for each failed
+  call, its failure (its kind and our message). The job fails as a whole only when every call
+  failed, with the first one's error. `max-count` caps how many one job may ask for.
 - It **picks the size itself**: `1024x1024` and `1024x1536` both came back `1536x1024`. Codex's own
   tool asks for `auto`, and so does the provider; a call asking for another size is refused as
   `invalid` rather than answered with a size it didn't ask for. The provider lists `auto` as its
@@ -104,7 +130,9 @@ job id and whom the call is for; the session goes on with its turn. The result c
 - `denied`: the owner, a stored denial or a cap said no;
 - `timed-out`: the owner didn't answer the prompt in `permission-timeout`: a soft deny, the session
   may ask again;
-- `failed` or `unavailable`: no picture was made; the reason says why and what fixes it.
+- `failed` or `unavailable`: no picture was made; the reason says why and what fixes it (`failed`
+  with "the bot's owner cancelled it" when the owner pressed Cancel under its stall notice:
+  [When a call hangs](#when-a-call-hangs)).
 
 A session of the switchboard's own OS user gets the files written into `dir` by the switchboard.
 Another OS user's session, a sandbox's or one on another host gets them as contents, the way
@@ -115,8 +143,16 @@ folders. Its input images are read the same way: a path its user may read, or up
 
 An app whose manifest says `"images": true` may call `app.images.generate(...)` in the client
 library, as the person who opened it; see [Mini Apps: images](apps.md#images). The result's files
-are kept for the app and served under its own access rules, for the `keep` the call gives (7 days
-by default), never past `max-keep` when the config sets one.
+are kept for the app and served under its own access rules, for the `keep` the call gives. A call
+that gives no `keep` gets the config's `default-keep`, and is kept indefinitely when that isn't set.
+A `keep` past the config's `max-keep` is refused (400, naming the ceiling), and so is `forever`
+when `max-keep` is a duration. (Session calls have no `keep`: their files are written into the
+session's `dir`, and are the session's to delete.)
+
+The request's body carries the input pictures (base64 in JSON), so it is bound by the bot's upload
+limit, `apps.links.upload-max-size` ([one-shot links](one-shot-links.md); 2 GiB by default): a
+larger body is refused (413) before anything else, the model never called. Base64 makes a picture
+about a third larger than its file.
 
 ## Permission
 
@@ -124,14 +160,36 @@ Every call goes through the owner's per-person grants (capability `images.genera
 someone the owner already allowed runs at once; otherwise the owner is asked in Telegram with the
 prompt shown as the person's data, and Allow once, Allow always, Deny and Deny always. A prompt
 unanswered in `permission-timeout` (default 5 minutes) is a soft deny. The grants are managed with
-`/grants` and `grants:` in the config. The model's call itself has no time limit.
+`/grants` and `grants:` in the config. The model's call itself has no time limit: only the owner's
+Cancel ends one early ([When a call hangs](#when-a-call-hangs)).
+
+## When a call hangs
+
+A call runs as long as the model takes. Stall detection is the runner's: the runner making a call
+watches it from its start until its answer is out, between turns too, aged as a tool call with the
+runner's own stall thresholds (`runner: stall:`, [configuration](configuration.md#sessions);
+`--stall-tool` and `--no-stall-checks` count), whoever asked: a session, runner or interactive, or
+a Mini App. A call goes out only after the owner's prompt is answered, so the prompt's wait never
+counts.
+
+Past the `tool` threshold the runner tells the owner in the topic of its session whose link carried
+the call, as its other stall notices do, with **✖ Cancel** and **⏳ Keep waiting**; nothing is
+ended unless the owner presses. Cancel ends that call, which fails with "the bot's owner cancelled
+it"; the job's other calls go on. When the call ends by itself after its notice, the notice says so
+and loses its buttons.
+
+The runners' checks of what they can serve run in the background and aren't watched.
 
 ## Metering
 
 Every call is counted per bot by day, provider, model, caller (a session by name, or an app by
-id), the person and trigger behind it, the chat and the size asked: the calls, the images made,
-edits, denials, refusals and failures, and what the provider reported spending. `/usage images`
-(with a range and a grouping: `user`, `session`, `model`, `day`; `/usage 7d images model`) and the
+id), the person and trigger behind it, the chat, the size asked, and the runner and custody plan
+it ran under ([Metering](metering.md#the-runner-and-the-plan)): the calls, the images made, edits,
+denials, refusals and failures, and what the provider reported spending. Each picture's call is
+one record, under the runner that made it (named as the token meters name it, so
+`/usage … runner` lines both up) and the plan it ran on; a denial, made before any call, has
+neither. `/usage images` (with a range and a
+grouping: `user`, `session`, `model`, `day`, `runner`, `plan`; `/usage 7d images model`) and the
 `usage` tool's `view: images` read it. OpenTelemetry has `teleclaude.images.calls` and
 `teleclaude.images.generated` ([Observability](observability.md)). No prompt and no picture is
 kept or logged.
@@ -140,12 +198,12 @@ kept or logged.
 
 The caller is told what happened in one of five ways, never with the provider's raw error:
 
-- **unavailable:** the provider can't be called now (not installed, not signed in, down), with the
-  fix;
+- **unavailable:** no runner can make it now (none linked whose plan allows it, the Codex CLI not
+  installed or not signed in), with the fix;
 - **limited:** the plan's limit is reached, with when it lifts, when the provider says;
 - **refused:** the provider's content policy refused the prompt; its reason is shown as data;
 - **invalid:** the request can't be made (an empty prompt, a size the provider can't keep, more
   pictures than `max-count`);
-- **failed:** anything else; the details go to the switchboard's log only.
+- **failed:** anything else; the details go to the log of the runner that made the call only.
 
 Prompts and pictures are never logged.

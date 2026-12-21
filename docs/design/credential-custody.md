@@ -338,10 +338,30 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
      account-wide login's), and a plan's pause never ends early on it; the session's own
      `rate_limit_event` readings still go to the switchboard and can end the pause.
 4. **Plan facts** in the switchboard, from the sessions' readings; sessions report their plan.
+   Begun: every meter names the plan its session's harness was started on (`TELECLAUDE_PLAN`), so
+   the token roll-up keeps it ([Metering](../metering.md#the-runner-and-the-plan)).
 5. **Adding Claude plans** through Telegram.
 6. **Codex proxies per plan** under the custodian, their settings in `custody.yaml` (today's
    `proxy.json` goes), the conversion of an existing sign-in, the device login.
 7. Then the [follow-ups](#follow-ups).
+
+## Model tools on a plan
+
+The owner's decision ([model tools](model-tools.md#the-opt-in-on-the-plan)): a plan says which
+model tools its account may be spent on, `allow: [images.generate]` in `custody.yaml`, and runners
+make those calls only on plans that allow them; a runner whose config has no `custody:` makes
+none. A runner checks its user's plans (all of them, not only its sessions' lists) when it starts
+and when it spawns a session, and reports what its harnesses can serve on them.
+
+Codex plans weren't served, and their proxies (step 6) aren't built, so a Codex plan serves model
+calls as a kind of its own, `codex-home`: a Codex CLI sign-in in the plan's folder
+(`custody/<plan>/auth.json`, made with `CODEX_HOME=<folder> codex login`). The custodian checks it
+as it checks a token (the folder mode 700, the file 600, both the user's, no link) and answers a
+`credentials` request for it with the folder's path (`codexHome`), never the sign-in. The runner
+starts `codex app-server` with that folder as `CODEX_HOME` for the check and each call; the CLI
+reads and refreshes the sign-in there, and nothing else uses the folder, so the plan has one
+refresher and the user's own `~/.codex` is untouched. Sessions on Codex don't run on such a plan:
+they keep the harness's own login.
 
 ## Decided
 
@@ -403,6 +423,9 @@ The owner's answers:
 - macOS: a real `setup-token` turn (the environment token wrote nothing to the Keychain with a
   fake token); pinning the proxy's version there.
 - Sessions without a runner.
+- Model tools on a plan's proxy: once a Codex plan has its proxy (step 6), its model calls can go
+  through it, as the `codex-home` plans' go through their own sign-in now
+  ([below](#model-tools-on-a-plan)).
 
 ## Assumptions for review
 

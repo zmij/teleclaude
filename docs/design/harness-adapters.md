@@ -145,7 +145,8 @@ steer, and refuse every approval, so they are not used.
 | stop                                 | `turn/interrupt`                                                                                                                                                                     |
 | output                               | `item/started`, `item/completed`, `item/agentMessage/delta`, `turn/completed`                                                                                                        |
 | permissions                          | its requests to us: `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval`; MCP approvals as `mcpServer/elicitation/request` |
-| teleclaude's tools, our instructions | the thread's `config` (`mcp_servers`), `developerInstructions`                                                                                                                       |
+| teleclaude's tools, our instructions | the thread's `config` (`mcp_servers`, with the runner's variables the server needs in its `env`), `developerInstructions`                                                            |
+| the sandbox                          | the thread's `sandbox`: `workspace-write` unless the config's arguments name a `sandbox_mode`                                                                                        |
 | usage, limits                        | `thread/tokenUsage/updated`, `account/rateLimits/updated`, `account/rateLimits/read`                                                                                                 |
 | sign-in                              | `account/read`, `account/login/start`                                                                                                                                                |
 
@@ -175,6 +176,12 @@ without an equivalent says so as a capability, and nothing is allowed silently i
   adapters of its own, one per harness that has plans to hold.
 - **Harness commands and skills** (`/h_`, the plugin menu, briefs through `/recap`) are naturally
   harness-specific; considered separately.
+- **Model calls** ([model tools](model-tools.md#where-model-calls-run), the owner's decision): the
+  switchboard makes none. A harness host advertises the model tools it can serve (image generation
+  through Codex's sign-in) as facts on the runner's link, found from the harness installed and a
+  custody plan allowing it, and makes the calls the switchboard gives it, with or without a running
+  session. The adapter's optional hook, `modelCapabilities?(plan, env)`, answers what it serves on
+  a plan in the plan's environment; an adapter without it serves none.
 
 ## The MCP server
 

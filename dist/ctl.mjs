@@ -32563,26 +32563,40 @@ function usageLine(totals) {
 }
 __name(usageLine, "usageLine");
 var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
-function rowName(report, row) {
+var EMPTY_KEY = {
+  user: "no person (timers, watches, \u2026)",
+  runner: "no runner (not run by one, or before runners were recorded)",
+  plan: "no plan (the harness's own login, or before plans were recorded)"
+};
+function usageRowName(by, row) {
   if (row.label !== void 0) {
     return row.label;
   }
-  return report.by === "user" && row.key === "" ? "no person (timers, watches, \u2026)" : row.key;
+  return row.key === "" ? EMPTY_KEY[by] ?? row.key : row.key;
 }
-__name(rowName, "rowName");
+__name(usageRowName, "usageRowName");
 function formatUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
   const head = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
   if (report.rows.length === 0) {
     return `${head}: nothing metered.`;
   }
-  const rows = report.rows.map((row) => `\u2022 ${rowName(report, row)}: ${usageLine(row)}`);
+  const rows = report.rows.map(
+    (row) => `\u2022 ${usageRowName(report.by, row)}: ${usageLine(row)}`
+  );
   return [head, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }
 __name(formatUsage, "formatUsage");
 
 // src/shared/image-usage.ts
-var IMAGE_USAGE_BYS = ["user", "session", "model", "day"];
+var IMAGE_USAGE_BYS = [
+  "user",
+  "session",
+  "model",
+  "day",
+  "runner",
+  "plan"
+];
 var RANGE_TEXT2 = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
 var plural = /* @__PURE__ */ __name((n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`, "plural");
 function imageUsageLine(totals) {
@@ -32612,10 +32626,9 @@ function formatImageUsage(report) {
   if (report.rows.length === 0) {
     return `${head}: no image calls.`;
   }
-  const rows = report.rows.map((row) => {
-    const name = row.label ?? (report.by === "user" && row.key === "" ? "no person (timers, watches, \u2026)" : row.key);
-    return `\u2022 ${name}: ${imageUsageLine(row)}`;
-  });
+  const rows = report.rows.map(
+    (row) => `\u2022 ${usageRowName(report.by, row)}: ${imageUsageLine(row)}`
+  );
   return [head, ...rows, `Total: ${imageUsageLine(report.total)}`].join("\n");
 }
 __name(formatImageUsage, "formatImageUsage");
@@ -34024,7 +34037,9 @@ var USAGE_BYS = [
   "route",
   "day",
   "trigger",
-  "user"
+  "user",
+  "runner",
+  "plan"
 ];
 var MAX_EXTENSION_INPUT = 256 * 1024;
 var TRANSFER_CHUNK_BYTES = 512 * 1024;
@@ -34046,14 +34061,18 @@ function parseMeter(value) {
   if (!Array.isArray(models) || models.length === 0 || models.length > MAX_METER_MODELS) {
     throw new ProtocolError(`meter.models must list 1 to ${MAX_METER_MODELS} models`);
   }
-  const { work } = value;
+  const { work, plan } = value;
   if (work !== void 0 && !METER_WORKS.includes(work)) {
     throw new ProtocolError(`meter.work must be one of ${METER_WORKS.join(", ")}`);
+  }
+  if (plan !== void 0 && (typeof plan !== "string" || !PLAN_NAME.test(plan))) {
+    throw new ProtocolError("meter.plan must be a plan's name");
   }
   return {
     route,
     models: models.map((entry, index) => parseMeterModel(entry, index)),
-    ...work !== void 0 && { work }
+    ...work !== void 0 && { work },
+    ...plan !== void 0 && { plan }
   };
 }
 __name(parseMeter, "parseMeter");
@@ -35591,6 +35610,23 @@ function shortAge(ms) {
   return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
 __name(shortAge, "shortAge");
+
+// src/shared/exit.ts
+function flushed(streams) {
+  return Promise.all(
+    streams.map(
+      (stream) => new Promise((resolve) => {
+        stream.write("", () => resolve());
+      })
+    )
+  ).then(() => void 0);
+}
+__name(flushed, "flushed");
+async function exitFlushed(code) {
+  await flushed([process.stdout, process.stderr]);
+  process.exit(code);
+}
+__name(exitFlushed, "exitFlushed");
 
 // src/shared/history.ts
 var UNITS2 = {
@@ -38762,10 +38798,10 @@ function configWarnings(target) {
 }
 __name(configWarnings, "configWarnings");
 main().then(
-  (code) => process.exit(code),
+  (code) => exitFlushed(code),
   (error) => {
     print({ ok: false, error: "failed", message: error.message });
-    process.exit(1);
+    return exitFlushed(1);
   }
 );
 //# sourceMappingURL=ctl.mjs.map

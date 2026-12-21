@@ -828,7 +828,7 @@ const result = await app.images.generate({
   inputs: [file], // optional: File or Blob objects, or { result, index } of an earlier result
   size: "1024x1024", // optional
   count: 1, // optional
-  keep: "7d", // optional: how long the files are kept; default 7d, or "forever"
+  keep: "7d", // optional: how long the files are kept, or "forever"; default the bot's default-keep, else forever
 });
 // { id, images: [{ url, mime, width, height }], revisedPrompt?, partial?, failures?, expires }
 ```
@@ -850,11 +850,17 @@ const result = await app.images.generate({
   in its published folder, and served at `<mount>_tc/files/<result id>/<n>.<ext>` to whoever may
   open the app, with its session. Who sees a picture is the app's business: store its URL, show it,
   share it.
-- `keep` is a duration (`12h`, `7d`) or `forever`; the config's `max-keep` is the ceiling, and a
-  longer `keep` is held to it. The switchboard sweeps results whose keep ran out. While the app is
+- `keep` is a duration (`12h`, `7d`) or `forever`; the config's `max-keep` is the ceiling: a
+  longer `keep`, or `forever` under a duration, is refused with `bad_request` naming it. A call
+  without `keep` gets the config's `default-keep`, or is kept indefinitely when that isn't set. The switchboard sweeps results whose keep ran out. While the app is
   discarded its mount answers 410 and the files aren't served; they go when their keep runs out,
   or when the app is forgotten.
 - An earlier result's image is an input by `{ result: id, index }`, without uploading it again.
+- The request's body (with its input pictures, base64) is bound by the bot's upload limit
+  (`apps.links.upload-max-size`, [one-shot links](one-shot-links.md)); a larger one is refused
+  with 413 before anything else.
+- A call that hangs isn't watched yet: app calls have no runner to watch them
+  ([Images: when a call hangs](images.md#when-a-call-hangs)).
 
 ## Live events
 
