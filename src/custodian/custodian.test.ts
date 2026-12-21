@@ -13,7 +13,7 @@ import {
   type PathFacts,
   serveCustodian,
 } from "./custodian.js";
-import type { LoginChild, LoginHost, LoginLaunch } from "./login.js";
+import { type LoginChild, type LoginHost, type LoginLaunch, maskedCode } from "./login.js";
 import { diskCustodyFiles } from "./run.js";
 
 const UID = 1000;
@@ -578,9 +578,9 @@ describe("Custodian logins", () => {
     expect(
       await c.handle({ id: 2, type: "login-code", login: "l2", code: "abc#def" }),
     ).toMatchObject({ ok: true, type: "login-code" });
-    // Enter waits until the prompt shows the code back.
+    // Enter waits until the prompt shows the code back, masked as Claude draws it.
     expect(child.written).toEqual(["abc#def"]);
-    child.say("\r\u001b[2KPaste code here if prompted > abc#d");
+    child.say("\r\u001b[2KPaste code here if prompted > ***#d");
     expect(child.written).toEqual(["abc#def"]);
     child.say("ef");
     expect(child.written).toEqual(["abc#def", "\r"]);
@@ -628,6 +628,44 @@ describe("Custodian logins", () => {
     expect(await files.read(PATHS.file)).toBe(YAML);
   });
 
+  it("ends a login whose code Claude refuses, without pressing Enter to retry", async () => {
+    const files = fakeFiles();
+    const removed: string[] = [];
+    const remove = files.remove;
+    files.remove = async (dir) => {
+      removed.push(dir);
+      await remove(dir);
+    };
+    const { c, children } = withLogins(files);
+    const started = c.handle({
+      id: 1,
+      type: "login-start",
+      login: "l6",
+      provider: "claude",
+      plan: "max",
+    });
+    await vi.waitFor(() => expect(children).toHaveLength(1));
+    const child = children[0] as FakeChild;
+    child.say("Use the url below to sign in:\r\n\r\nhttps://claude.ai/oauth/authorize?x=1\r\n");
+    await started;
+    await c.handle({ id: 2, type: "login-code", login: "l6", code: "FAKECODE1234#probe" });
+    const waited = c.handle({ id: 3, type: "login-wait", login: "l6" });
+    child.say("Paste code here if prompted > ************#probe");
+    expect(child.written).toEqual(["FAKECODE1234#probe", "\r"]);
+    // As the terminal wraps it: the spaces lost.
+    child.say(
+      "\r\n✘OAutherror:Thatcodewasn'taccepted.Itmaybeincomplete,expired,alreadyused,orfromanearliersign-inattempt.Signinagaintogetanewcode.\r\nPressEntertoretry",
+    );
+    expect(await waited).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Claude didn't accept the code"),
+    });
+    expect(child.written).toEqual(["FAKECODE1234#probe", "\r"]);
+    expect(child.killed).toBe(true);
+    expect(removed).toContain("/tmp/teleclaude-login-1");
+    expect(await files.read(PATHS.file)).toBe(YAML);
+  });
+
   it("refuses a name in use, and tells a login that ended before its address", async () => {
     const files = fakeFiles();
     const { c, children } = withLogins(files);
@@ -655,5 +693,12 @@ describe("Custodian logins", () => {
         login: "l5",
       }),
     ).toMatchObject({ ok: false, error: "this custodian runs no logins" });
+  });
+});
+
+describe("maskedCode", () => {
+  it("masks a code as Claude's prompt draws it", () => {
+    expect(maskedCode("FAKECODE1234#probe")).toBe("************#probe");
+    expect(maskedCode("abcd")).toBe("****");
   });
 });

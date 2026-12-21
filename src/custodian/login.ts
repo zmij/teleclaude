@@ -8,10 +8,10 @@
  * - **Claude:** `claude setup-token` under a pseudo-terminal, in a throwaway config folder; the
  *   owner gets its URL, signs in, and sends the code Anthropic's page shows; the code is typed
  *   into the prompt, then Enter on its own (typed together they arrive as a paste and nothing is
- *   submitted) once the prompt shows the code back: no timed pause. That Claude's prompt shows
- *   the code is to confirm in one real run; if it doesn't, the login waits until it is
- *   cancelled. The token is parsed from the output and stored in the plan's folder; the
- *   throwaway folder goes.
+ *   submitted) once the prompt shows the code back, as it draws it (masked: a `*` per character
+ *   before `#`, the rest plain), with no timed pause. A code Claude refuses ("OAuth error …
+ *   Press Enter to retry") ends the login as failed: the owner starts a new one. The token is
+ *   parsed from the output and stored in the plan's folder; the throwaway folder goes.
  *
  * Only the URL and a Codex device code leave the custodian; the process's output is never logged
  * or passed on, and is dropped once the login ends. No deadline is set here: a login waits as long
@@ -90,8 +90,13 @@ interface Login {
   code?: string;
   /** Claude's code was typed in and Enter after it. */
   coded: boolean;
-  /** Claude's code typed in, Enter waiting for the prompt to show it back (from this output offset). */
-  echo?: { code: string; from: number };
+  /**
+   * Claude's code typed in, Enter waiting for the prompt to show it back: the masked form it
+   * draws, looked for in the output from this offset.
+   */
+  echo?: { shown: string; from: number };
+  /** Where the output stood when Enter went after the code: a refusal is looked for after it. */
+  enteredAt?: number;
   ended: boolean;
   cancelled: boolean;
   outcome: Promise<Outcome>;
@@ -106,6 +111,21 @@ const CLAUDE_TOKEN = /(sk-ant-oat01-[A-Za-z0-9_-]+)\s/;
 const URL = /https:\/\/[^\s"'<>]+/;
 /** A device code: groups of capitals and digits joined by hyphens, alone on its line. */
 const DEVICE_CODE = /^[ \t]*([A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+)[ \t]*$/m;
+
+/**
+ * Claude's refusal of a code, in the output with its whitespace taken out (a wrapped line loses
+ * its spaces): "✘ OAuth error: That code wasn't accepted. …", then "Press Enter to retry".
+ */
+const CODE_REFUSED = /OAutherror|PressEntertoretry/;
+
+/**
+ * A code as Claude's prompt draws it back: a `*` per character before its `#`, the rest as typed;
+ * a code without `#` all masked.
+ */
+export function maskedCode(code: string): string {
+  const at = code.indexOf("#");
+  return at < 0 ? "*".repeat(code.length) : `${"*".repeat(at)}${code.slice(at)}`;
+}
 
 /** Terminal output without its escape sequences and carriage returns. */
 export function plainOutput(text: string): string {
@@ -228,7 +248,7 @@ export class Logins {
     if (login.provider !== "claude" || login.url === undefined) {
       throw new Error("that login takes no code");
     }
-    login.echo = { code, from: login.output.length };
+    login.echo = { shown: maskedCode(code), from: login.output.length };
     login.child.write(code);
   }
 
@@ -286,10 +306,25 @@ export class Logins {
       return;
     }
     const echo = login.echo;
-    if (echo !== undefined && login.output.slice(echo.from).includes(echo.code)) {
+    if (echo !== undefined && login.output.slice(echo.from).includes(echo.shown)) {
       delete login.echo;
+      login.enteredAt = login.output.length;
       login.child.write("\r");
       login.coded = true;
+      return;
+    }
+    if (
+      login.provider === "claude" &&
+      login.enteredAt !== undefined &&
+      CODE_REFUSED.test(login.output.slice(login.enteredAt).replace(/\s+/g, ""))
+    ) {
+      // Never Enter to retry: the code is spent, and a new login gets a new one.
+      login.output = "";
+      void this.#fail(
+        login,
+        "Claude didn't accept the code (incomplete, expired, already used, or from an earlier sign-in): start a new login",
+      );
+      login.child.kill();
       return;
     }
     if (login.provider === "claude" && login.coded) {

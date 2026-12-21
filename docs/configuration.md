@@ -1260,6 +1260,7 @@ when several are reached, then the provider, then the plan's name):
   throwaway config folder, and the dialogue gives you its sign-in address. Sign in, then press
   ✍️ Send the code and send the code Anthropic's page shows: the switchboard deletes your message
   from the chat at once, stores none of it, and passes it to the custodian, which types it in.
+  A code Claude doesn't accept ends the login: start a new one for a new code.
   The token goes into `custody/<plan>/setup-token` (mode 600) and the plan into `custody.yaml`;
   the throwaway folder is removed.
 - **Codex (ChatGPT):** the custodian runs `codex login --device-auth` with the new plan's folder as
