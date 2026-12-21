@@ -63,6 +63,8 @@ describe("plansFor", () => {
     expect(withBotPlans(CHOICE, undefined)).toBe(CHOICE);
     // A runner without custody: the bot's list alone.
     expect(plansFor(withBotPlans(undefined, ["max"]), "main")).toEqual(["max"]);
+    // The runner's custody.on-limit stays with the bot's list.
+    expect(withBotPlans({ ...CHOICE, onLimit: "switch" }, ["max"])?.onLimit).toBe("switch");
   });
 
   it("runs a session on the first of its plans", () => {

@@ -76,7 +76,12 @@ export function withBotPlans(
     return choice;
   }
   const usable = bot.filter((plan) => sessions === undefined || sessions.has(plan));
-  return { plans: usable, sessions: new Map(choice?.sessions ?? []), bot: usable };
+  return {
+    plans: usable,
+    sessions: new Map(choice?.sessions ?? []),
+    bot: usable,
+    ...(choice?.onLimit !== undefined && { onLimit: choice.onLimit }),
+  };
 }
 
 /** What a session does when its plan runs out (`custody.on-limit`). */

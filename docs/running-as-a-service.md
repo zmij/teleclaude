@@ -333,6 +333,7 @@ folder the runner starts in, read when it is there, or any file you name with `-
 
 ```yaml
 dir: ~/src/project # the session's working folder; default: the folder the runner starts in
+session: true # false: no session of its own; it serves /plans, /sessions and spawns only (below)
 add-dirs: [~/src/shared-lib] # more folders the session may access (claude's --add-dir)
 claude: ~/.local/bin/claude # the harness, when not the one on PATH (as --claude)
 harness:
@@ -424,6 +425,35 @@ request then shows the answer, without its buttons, in all of them. Each bot's `
 holds in its own chat ("typing…" there when it is off); the other `runner:` settings (`progress`,
 `stall`, `updates`, `brief`) act on the session itself and are the runner's own bot's. The
 runner's own notices (its self-update, the Codex sign-in) go to its own bot's chat only.
+
+#### A runner with no session of its own
+
+A runner can start with nothing to run: `session: false` in its runner config. It still links to
+every bot under `teleclaude.bots` (or `--bot`'s), and it runs, as a service too, until you stop it.
+On such a bot you add plans with `/plans` (its custodian logs in to new ones), spawn sessions with
+`/spawn` or `/sessions` when you want them, and the bot's pictures can be made on its plans
+([images](images.md)):
+
+```yaml
+# ~/.config/teleclaude/services/home.yaml
+session: false
+dir: ~/work # the folder /spawn offers as the runner's own, and spawns/ goes next to it
+custody: {} # optional: run the spawns on plans (credential custody, below)
+spawn:
+  root: ~/work/spawns
+teleclaude:
+  bots:
+    my_bot: {}
+```
+
+```ini
+ExecStart=%h/.local/bin/teleclaude run --config %h/.config/teleclaude/services/home.yaml
+```
+
+Every runner, with sessions or without, has this link of its own beside its sessions', so the bot
+reaches it while none of its sessions runs there (all stopped, or not started yet). It needs a
+switchboard of this version or later; with an older one the runner says so in its log and is
+reached through its running sessions only, as before.
 
 #### Spawned sessions
 

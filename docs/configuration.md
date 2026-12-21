@@ -1148,7 +1148,10 @@ bots:
 ```
 
 A runner asks its bot for the list when it starts and when it spawns a session; a session already
-running keeps the list it started with until its runner restarts. The `/plans` dialogue edits this
+running keeps the list it started with until its runner restarts. A runner that started with
+neither `custody:` nor a bot list takes the list once the bot has one (a plan made in `/plans`
+gives it one): the sessions it spawns from then on run on the bot's plans, and it checks their
+model tools. The `/plans` dialogue edits this
 list (it writes the key into the settings file when the bot has one and the key is not in the
 config yet). Choosing the bot's list rather than the runner's as the one that counts is a decision
 taken in building the dialogue, not a settled one, and may change.
@@ -1268,7 +1271,11 @@ each, with its provider and kind, the model tools it allows, and for a Claude pl
 5-hour and weekly windows, with their resets, from the newest reading a session on that plan
 reported, and how long ago. A plan no session has reported on yet says so ("no reading yet"). The
 plans come from every custodian the bot's linked runners reach (those of the owner and of trusted
-users); with more than one, each plan is labelled with its custodian (`user@host`). A plan on the
+users); a runner is linked while it runs, whether or not a session of it runs, so a runner with no
+session of its own (`session: false`,
+[running as a service](running-as-a-service.md#a-runner-with-no-session-of-its-own)) is enough to
+add plans before any session exists. With more than one custodian, each plan is labelled with its
+custodian (`user@host`). A plan on the
 list that no custodian reached has is shown as such. ↻ Refresh asks again.
 
 Tapping a plan opens its details: its state, every usage window, and its model tools, each an

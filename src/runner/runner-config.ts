@@ -48,6 +48,11 @@ export interface RunnerConfig {
   file: string;
   /** `dir`: the session's working folder. */
   dir?: string;
+  /**
+   * `session: false`: the runner runs no session of its own; it links to its bots, answers
+   * `/plans` and `/sessions`, and starts the sessions spawned on it. Absent: true.
+   */
+  session?: boolean;
   /** `add-dirs`: more folders the session may access (claude's --add-dir). */
   addDirs: string[];
   /** `claude`: the harness, when not the one on PATH. */
@@ -147,6 +152,7 @@ export class RunnerConfigError extends Error {}
 
 const TOP_KEYS = [
   "dir",
+  "session",
   "add-dirs",
   "claude",
   "harness",
@@ -203,6 +209,12 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
 
   if (top.dir !== undefined) {
     config.dir = place(top.dir, "dir");
+  }
+  if (top.session !== undefined) {
+    if (typeof top.session !== "boolean") {
+      fail("session must be true or false");
+    }
+    config.session = top.session as boolean;
   }
   const sandbox: RunnerSandboxConfig = {};
   if (top.sandbox !== undefined) {
@@ -583,6 +595,8 @@ export function findRunnerConfig(
 export interface EffectiveRun {
   /** The session's working folder. */
   cwd: string;
+  /** Whether the runner runs a session of its own (`session`, default true). */
+  session: boolean;
   /** The claude executable asked for, if any (else the one on PATH). */
   claude?: string;
   /**
@@ -680,6 +694,7 @@ export function effectiveRun(
   }
   return {
     cwd,
+    session: config?.session ?? true,
     ...(claude !== undefined && { claude }),
     ...(bot !== undefined && { bot }),
     roles,
