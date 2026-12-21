@@ -60,15 +60,35 @@ The latest event that starts work is what the session works on until the next on
 holds while it is in a turn ([queued messages](design/queued-messages.md)) starts nothing until the
 session takes it: the turn going on stays put down to what started it.
 
+## The runner and the plan
+
+Each meter is also put down to the runner and the custody plan it was spent under:
+
+- **The runner:** the runner that runs the session, as the switchboard knows it, never the
+  session's word. A runner session's runner is named by the identity of the runner's own session
+  (the one it was started for; its spawns' meters go to the same runner), the id runner
+  extensions also know it by. A sandbox session's runner is named by its profile runner's claim:
+  `sandbox:<profile>`, or `sandbox:<profile>:<creator>` for a runner that claimed one creator's
+  sessions ([Sandboxes](sandboxes.md)). A session no runner links or claims when the meter comes
+  (an interactive session, one whose runner is relinking) has none.
+- **The plan:** the [custody plan](design/credential-custody.md) the session's harness was
+  started on, by name: the plugin reads it from the `TELECLAUDE_PLAN` its runner launched it with,
+  and the switchboard takes only a plan's name. A session on the harness's own login has none.
+  Triage and helper agents run in the session's harness, so their tokens go to its plan too.
+
+Where there is none, nothing is recorded: no value is guessed. Image calls, which the
+switchboard still makes itself, have neither ([Images](images.md#metering)).
+
 ## Where it goes
 
 The switchboard checks each meter (a known route, at most 16 models, whole token counts) and:
 
-- adds it to a **daily roll-up** in the bot's store: one row per UTC day, session, model, route
-  and what started it (trigger kind and id, person, chat and topic), with the tokens and the number
-  of metered messages (each message counted once, under the model that wrote the most of it). No
-  message content. Usage recorded before attribution (schema 63) counts as `unknown`. Kept for `usage-retention` (default a
-  year; `forever` keeps them).
+- adds it to a **daily roll-up** in the bot's store: one row per UTC day, session, model, route,
+  what started it (trigger kind and id, person, chat and topic), runner and plan, with the tokens
+  and the number of metered messages (each message counted once, under the model that wrote the
+  most of it). No message content. Usage recorded before attribution (schema 63) counts as
+  `unknown`; usage recorded before runners and plans were (schema 72) has neither, and is not
+  filled in after the fact. Kept for `usage-retention` (default a year; `forever` keeps them).
 - counts it in **OpenTelemetry metrics** and on the request's span, when traces are on (see
   below).
 
@@ -76,13 +96,16 @@ The switchboard checks each meter (a known route, at most 16 models, whole token
 
 - In Telegram, the owner sends `/usage` to the bot in the private chat: today's tokens by model.
   Add a range (`today`, `7d`, `30d`) and a grouping (`model`, `session`, `route`, `day`,
-  `trigger`, `user`) in any order: `/usage 7d session`, `/usage 30d trigger`.
+  `trigger`, `user`, `runner`, `plan`) in any order: `/usage 7d session`, `/usage 30d trigger`.
   - `trigger` groups by the trigger's kind (`owner`, `timer`, `watch`, ...).
   - `user` groups by the person behind the work: the owner and people with access by name
     (`Ann (@ann, 123)`), others by id, and work with no person behind it (timers, watches, the
     runner, ...) on a line of its own.
+  - `runner` groups by the runner, named by its own session's name where the switchboard knows
+    it (`main (<id>)`); `plan` by the custody plan. Usage with none (no runner, the harness's own
+    login, or recorded before schema 72) is on a line of its own.
 - `/usage images` reads the [image generation](images.md#metering) counts instead of tokens, by
-  `user` (the default), `session`, `model` or `day`: `/usage 7d images model`.
+  `user` (the default), `session`, `model`, `day`, `runner` or `plan`: `/usage 7d images model`.
 - A session uses the read-only `usage` tool (the same ranges and groupings; `view: images` for
   the image counts). Grouping by `user` is
   for the owner's own sessions: other OS users' sessions (`share:`) are refused it, unless trusted.
@@ -152,3 +175,6 @@ switch).
   followed; one the plugin takes without telling the switchboard is not.
 - The runner's `/recap` is recognised by its turn's text: an engine that reports the turn's text
   otherwise leaves it unmetered, as before.
+- The plan comes with the meter, as the plugin read it from its harness's environment, like the
+  token counts themselves; the runner is the switchboard's own record. A meter that reaches the
+  switchboard while the session's runner is relinking has no runner.

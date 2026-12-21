@@ -25,7 +25,7 @@ import {
   type TgUser,
 } from "./routing.js";
 import type { AccessScope, Grantee, MessageStore } from "./store.js";
-import { labelUsers, userNamer } from "./usage-store.js";
+import { labelRunners, labelUsers, userNamer } from "./usage-store.js";
 
 /**
  * Answers switchboard commands. Pure apart from the store; the caller sends the
@@ -336,7 +336,7 @@ function describeInline(
   return lines.join("\n");
 }
 
-/** /usage [today|7d|30d] [model|session|route|day]: the token roll-up, any order. */
+/** /usage [today|7d|30d] [model|session|route|day|...]: the token roll-up, any order. */
 function usageCommand(args: string, store: MessageStore, ownerId: number): string {
   let range: UsageRange = "today";
   let by: string | undefined;
@@ -353,15 +353,21 @@ function usageCommand(args: string, store: MessageStore, ownerId: number): strin
     }
   }
   const namer = userNamer(store.grants(), ownerId);
+  const runnerName = (runner: string) => store.sessions.identity(runner)?.name;
   if (images) {
     // The image calls (docs/design/model-tools.md#metering): by user, session, model or day.
     if (by !== undefined && !(IMAGE_USAGE_BYS as readonly string[]).includes(by)) {
       return USAGE_HELP;
     }
     const report = store.imageUsage.report(range, (by ?? "user") as ImageUsageBy);
-    return formatImageUsage(labelImageUsers(report, namer));
+    return formatImageUsage(labelRunners(labelImageUsers(report, namer), runnerName));
   }
-  return formatUsage(labelUsers(store.usage.report(range, (by ?? "model") as UsageBy), namer));
+  return formatUsage(
+    labelRunners(
+      labelUsers(store.usage.report(range, (by ?? "model") as UsageBy), namer),
+      runnerName,
+    ),
+  );
 }
 
 const USAGE_HELP =

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MeterPool, meterArgs } from "../hooks/meter.js";
+import { MeterPool, meterArgs, meterPlan } from "../hooks/meter.js";
 import { parseMeter } from "../src/shared/protocol.js";
 
 const usage = (model: string, input: number, output: number, cacheRead = 0, cacheWrite = 0) => ({
@@ -74,5 +74,21 @@ describe("MeterPool", () => {
     const [arg] = meterArgs(meter);
     expect(arg?.startsWith("--meter=")).toBe(true);
     expect(parseMeter(JSON.parse(arg?.slice("--meter=".length) ?? ""))).toEqual(meter);
+  });
+
+  it("names the custody plan the session runs on, only a plan's name", () => {
+    expect(meterPlan("max1")).toBe("max1");
+    expect(meterPlan(undefined)).toBeUndefined();
+    expect(meterPlan("")).toBeUndefined();
+    expect(meterPlan("../x")).toBeUndefined();
+    const pool = new MeterPool("agent");
+    pool.add(usage("claude-opus-5-5", 1, 2));
+    const meter = pool.drain();
+    const [arg] = meterArgs(meter, "max1");
+    expect(parseMeter(JSON.parse(arg?.slice("--meter=".length) ?? ""))).toEqual({
+      ...meter,
+      plan: "max1",
+    });
+    expect(() => parseMeter({ ...meter, plan: "no such/plan" })).toThrow(/meter.plan/);
   });
 });

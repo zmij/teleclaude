@@ -679,9 +679,11 @@ const USAGE_DEFINITION: Definition = {
     "the last 7 or 30 days (UTC), grouped by model, session, route or day. Measured by " +
     "the plugin from the engine's usage reports; no message content. By trigger: what " +
     "started the work (owner, user, creator, role, timer, watch, app, command, runner, ...); " +
-    "by user: the person behind it. View images: the image calls instead (model tools), " +
-    "with the images made, edits, denials, refusals, failures and what the provider reported " +
-    "spending, by user (default), session, model or day.",
+    "by user: the person behind it; by runner and plan: the runner and the custody plan the " +
+    "tokens were spent under (empty for usage before they were recorded). View images: the " +
+    "image calls instead (model tools), with the images made, edits, denials, refusals, " +
+    "failures and what the provider reported spending, by user (default), session, model, " +
+    "day, runner or plan.",
   inputSchema: {
     type: "object",
     properties: {
@@ -689,8 +691,9 @@ const USAGE_DEFINITION: Definition = {
       range: { type: "string", enum: ["today", "7d", "30d"], description: "Default today." },
       by: {
         type: "string",
-        enum: ["model", "session", "route", "day", "trigger", "user"],
-        description: "Default model (images: user; images take user, session, model or day).",
+        enum: ["model", "session", "route", "day", "trigger", "user", "runner", "plan"],
+        description:
+          "Default model (images: user; images take user, session, model, day, runner or plan).",
       },
       view: {
         type: "string",

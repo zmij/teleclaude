@@ -51,7 +51,11 @@ import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GRANTS_SCHEMA, GrantStore } from "./grant-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { handoffPath, writeHandoff } from "./handoff.js";
-import { IMAGE_USAGE_SCHEMA, ImageUsageStore } from "./image-usage-store.js";
+import {
+  IMAGE_USAGE_SCHEMA,
+  IMAGE_USAGE_SOURCE_STEP,
+  ImageUsageStore,
+} from "./image-usage-store.js";
 import { JOB_RUN_OUTCOME_COLUMNS, JOB_RUNS_SCHEMA, JobStore } from "./job-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import {
@@ -108,7 +112,7 @@ function replyId(message: TgMessage): number | null {
 }
 
 import type { InlineKeyboard } from "./telegram.js";
-import { USAGE_SCHEMA, USAGE_TRIGGERS_STEP, UsageStore } from "./usage-store.js";
+import { USAGE_SCHEMA, USAGE_SOURCE_STEP, USAGE_TRIGGERS_STEP, UsageStore } from "./usage-store.js";
 import { WELCOME_SCHEMA, WelcomeStore } from "./welcome-store.js";
 import { upgradeWidgets, WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
 
@@ -131,7 +135,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 71;
+const SCHEMA_VERSION = 72;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1069,6 +1073,11 @@ export class MessageStore {
       // 70 → 71: the image roll-up and the results kept for apps (docs/design/model-tools.md).
       db.exec(IMAGE_USAGE_SCHEMA);
       db.exec(APP_FILES_SCHEMA);
+    }
+    if (version < 72) {
+      // 71 → 72: the runner and the custody plan behind each roll-up row (docs/metering.md);
+      // earlier rows keep both empty.
+      db.exec(`BEGIN; ${USAGE_SOURCE_STEP} ${IMAGE_USAGE_SOURCE_STEP} COMMIT;`);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

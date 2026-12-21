@@ -160,9 +160,11 @@ runners' harness hosts, where the runner's stall checks will cover them.
 ## Metering
 
 Every call is counted per bot by day, provider, model, caller (a session by name, or an app by
-id), the person and trigger behind it, the chat and the size asked: the calls, the images made,
-edits, denials, refusals and failures, and what the provider reported spending. `/usage images`
-(with a range and a grouping: `user`, `session`, `model`, `day`; `/usage 7d images model`) and the
+id), the person and trigger behind it, the chat, the size asked, and the runner and custody plan
+it ran under ([Metering](metering.md#the-runner-and-the-plan)): the calls, the images made, edits,
+denials, refusals and failures, and what the provider reported spending. The switchboard makes the
+calls itself today, so they have no runner and no plan. `/usage images` (with a range and a
+grouping: `user`, `session`, `model`, `day`, `runner`, `plan`; `/usage 7d images model`) and the
 `usage` tool's `view: images` read it. OpenTelemetry has `teleclaude.images.calls` and
 `teleclaude.images.generated` ([Observability](observability.md)). No prompt and no picture is
 kept or logged.
