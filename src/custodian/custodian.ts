@@ -20,6 +20,7 @@ import {
   type CustodyPlan,
   custodyLine,
   type PlanInfo,
+  type PlanReading,
   parseCustodianRequest,
   parseCustody,
   planDir,
@@ -82,6 +83,9 @@ export class Custodian {
           return await this.#plans(request.id);
         case "version":
           return { id: request.id, ok: true, type: "version", version: this.#deps.version };
+        case "reading":
+          this.#keepReading(request.plan, request.reading);
+          return { id: request.id, ok: true, type: "reading" };
         case "stop":
           return { id: request.id, ok: true, type: "stop" };
       }
@@ -127,18 +131,30 @@ export class Custodian {
     };
   }
 
+  /** A plan's readings of limits, from the runners' sessions: the newest of each. */
+  readonly #readings = new Map<string, PlanReading>();
+
+  #keepReading(plan: string, reading: PlanReading): void {
+    const kept = this.#readings.get(plan);
+    if (kept === undefined || reading.at >= kept.at) {
+      this.#readings.set(plan, reading);
+    }
+  }
+
   async #plans(id: number): Promise<CustodianReply> {
     const custody = await this.#custody();
     const plans: PlanInfo[] = [];
     for (const plan of custody.plans.values()) {
       const problem =
         servedKind(plan) === undefined ? unservedText(plan) : await this.#problem(plan);
+      const reading = this.#readings.get(plan.name);
       plans.push({
         name: plan.name,
         provider: plan.provider,
         kind: plan.kind,
         ...(plan.created !== undefined && { created: plan.created }),
         ...(problem !== undefined && { problem }),
+        ...(reading !== undefined && { reading }),
       });
     }
     return { id, ok: true, type: "plans", plans, warnings: custody.warnings };

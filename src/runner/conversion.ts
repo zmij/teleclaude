@@ -15,7 +15,7 @@ import type { RunnerProgress } from "../shared/config.js";
 import type { ModelJobEvent, QueueAction, SessionEvent } from "../shared/protocol.js";
 import { type ApiErrorInfo, apiErrorHint, apiName, saidLine, transientWhat } from "./api-errors.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
-import { nextPlan, planButtons, planText } from "./custody.js";
+import { nextPlan, nextPlans, type OnLimit, planButtons, planText } from "./custody.js";
 import type { DraftSlots } from "./draft-budget.js";
 import type {
   HarnessEvent,
@@ -221,6 +221,15 @@ export interface PlanControl {
    * it follow, those that have `to` in their list. Their names.
    */
   ranOut?(from: string, to: string): string[];
+  /**
+   * What the session does when its plan runs out (`custody.on-limit`): `offer` (the default)
+   * pauses and offers the owner a switch; `switch` goes on on the next plan by itself.
+   */
+  onLimit?: OnLimit;
+  /** Whether a plan is used up now, as the newest reading of any of the user's runners says. */
+  out?(plan: string): boolean;
+  /** A turn of the session read the limits of the plan it runs on. */
+  report?(plan: string, reading: LimitsReading): void;
 }
 
 /**
@@ -780,6 +789,10 @@ export class Conversation {
   readonly #leftOutLogged = new Set<string>();
   /** The custody plan the running claude was started on. */
   #onPlan: string | undefined;
+  /** A check of the plan before a turn (`custody.on-limit: switch`) is under way. */
+  #planChecking = false;
+  /** The used-up plan the check found no other plan for: the turn goes, and the limit pauses it. */
+  #planChecked: string | undefined;
   /** A switch to another plan the owner asked for: claude starts again on it between turns. */
   #switching: string | undefined;
   /** claude was asked to start again for the switch; nothing goes in meanwhile. */
@@ -1118,6 +1131,11 @@ export class Conversation {
           : undefined;
         this.#lastLimits = reading;
         this.#onLimits?.(reading);
+        const plans = this.#deps.plans;
+        const onPlan = this.#onPlan;
+        if (plans !== undefined && onPlan !== undefined) {
+          plans.report?.(onPlan, reading);
+        }
         // Nothing goes to the harness while paused: a reading now is newer than the pause.
         const pause = this.#pause;
         if (pause?.early === true && !reading.limited) {
@@ -1833,6 +1851,9 @@ export class Conversation {
     ) {
       return;
     }
+    if (!midTurn && this.#usedUpBeforeTurn()) {
+      return;
+    }
     const next = this.#input.next(() => this.#pump());
     if (next === undefined) {
       return;
@@ -2489,8 +2510,9 @@ export class Conversation {
     // On custody plans: the one that ran out, and the next of the session's to offer.
     const plans = this.#deps.plans;
     const ranOut = plans === undefined ? undefined : (this.#onPlan ?? plans.chosen());
+    const out = (plan: string) => plans?.out?.(plan) === true;
     const next =
-      plans === undefined || ranOut === undefined ? undefined : nextPlan(plans.list(), ranOut);
+      plans === undefined || ranOut === undefined ? undefined : nextPlan(plans.list(), ranOut, out);
     const pause: Pause = {
       n: this.#nextPause++,
       until,
@@ -2500,6 +2522,11 @@ export class Conversation {
       ...(refused !== undefined && { refused: true }),
     };
     this.#pause = pause;
+    if (plans?.onLimit === "switch" && ranOut !== undefined && next !== undefined) {
+      // custody.on-limit: switch: no waiting for the owner's press; the notice below is
+      // replaced as the switch ends the pause.
+      void this.#autoSwitch(ranOut, pause);
+    }
     const when = this.#untilText(until);
     // Not on a custody plan: the budget reading is the account-wide login's, not the plan's
     // (`/usage` can't read a setup-token's usage). The turns' own readings still count. On
@@ -2662,7 +2689,7 @@ export class Conversation {
     if (on !== from) {
       return false;
     }
-    void this.#requestSwitch(to, from, true);
+    void this.#requestSwitch(to, from, "follow");
     return true;
   }
 
@@ -2691,7 +2718,12 @@ export class Conversation {
    * plans, and only one the custodian can serve now. `follow`: the switch another session's
    * press made.
    */
-  async #requestSwitch(plan: string, ranOut?: string, follow = false): Promise<void> {
+  async #requestSwitch(
+    plan: string,
+    ranOut?: string,
+    how: "owner" | "follow" | "auto" = "owner",
+  ): Promise<void> {
+    const follow = how === "follow";
     const plans = this.#deps.plans;
     if (plans === undefined) {
       return;
@@ -2736,22 +2768,91 @@ export class Conversation {
     if (pause !== undefined) {
       // The way out of the limit: the notice says so, and claude goes on there.
       this.#endPause(pause, "switch");
-      if (follow || others.length > 0) {
+      if (how !== "owner" || others.length > 0) {
         this.#notify(
-          follow
-            ? `🔀 Plan ${ranOut} ran out: switching to ${plan}.`
-            : `🔀 Switching to ${plan}${also}.`,
+          how === "owner"
+            ? `🔀 Switching to ${plan}${also}.`
+            : `🔀 Plan ${ranOut} ran out: switching to ${plan}${also}.`,
         );
       }
     } else {
       const when = this.busy || this.#asks.waiting ? " at the end of the turn" : "";
       this.#notify(
-        follow
-          ? `🔀 Plan ${ranOut} ran out: switching to ${plan}${when}.`
-          : `🔀 Switching to plan ${plan}${when}${also}.`,
+        how === "owner"
+          ? `🔀 Switching to plan ${plan}${when}${also}.`
+          : how === "follow"
+            ? `🔀 Plan ${ranOut} ran out: switching to ${plan}${when}.`
+            : `🔀 Plan ${ranOut} is used up: switching to ${plan}${when}${also}.`,
       );
     }
     this.#relaunchForSwitch();
+  }
+
+  /**
+   * `custody.on-limit: switch`: a turn about to start on a plan a reading says is used up
+   * switches first, and waits for it. Whether it waits.
+   */
+  #usedUpBeforeTurn(): boolean {
+    const plans = this.#deps.plans;
+    const on = this.#onPlan;
+    if (
+      plans?.onLimit !== "switch" ||
+      on === undefined ||
+      this.#pause !== undefined ||
+      plans.out?.(on) !== true
+    ) {
+      this.#planChecked = undefined;
+      return false;
+    }
+    if (this.#planChecked === on) {
+      return false;
+    }
+    if (!this.#planChecking) {
+      this.#planChecking = true;
+      void this.#autoSwitch(on).then((switched) => {
+        this.#planChecking = false;
+        if (!switched) {
+          this.#planChecked = on;
+        }
+        this.#pump();
+      });
+    }
+    return true;
+  }
+
+  /**
+   * `custody.on-limit: switch`: the session's plan `ranOut` is used up, so it goes on on the
+   * next plan of its list the custodian can serve and no reading says is used up, by itself.
+   * `pause`: the usage-limit pause the switch ends (none: a turn was about to start on a plan
+   * known to be used up). Whether it switched; with no plan to go to, the session stays.
+   */
+  async #autoSwitch(ranOut: string, pause?: Pause): Promise<boolean> {
+    const plans = this.#deps.plans;
+    if (plans === undefined) {
+      return false;
+    }
+    for (const plan of nextPlans(plans.list(), ranOut, (each) => plans.out?.(each) === true)) {
+      if (pause !== undefined && this.#pause !== pause) {
+        // The owner (or the reset) ended it meanwhile.
+        return false;
+      }
+      let problem: string | undefined;
+      try {
+        problem = await plans.problem(plan);
+      } catch (error) {
+        problem = `the custodian can't be asked (${(error as Error).message})`;
+      }
+      if (problem === undefined) {
+        if (pause !== undefined && this.#pause !== pause) {
+          return false;
+        }
+        await this.#requestSwitch(plan, ranOut, "auto");
+        return this.#switching === plan;
+      }
+      this.#deps.log(`not switching to custody plan ${plan}: ${problem}`);
+    }
+    this.#deps.log(`plan ${ranOut} is used up and no other plan of the session's can be used`);
+    return false;
   }
 
   /**

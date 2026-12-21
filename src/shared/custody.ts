@@ -194,8 +194,27 @@ export type CustodianRequest =
   | { id: number; type: "plans" }
   /** The plugin version the custodian runs from (a runner of another version restarts it). */
   | { id: number; type: "version" }
+  /** A plan's limits as a session's turn read them: kept, the newest wins, and listed. */
+  | { id: number; type: "reading"; plan: string; reading: PlanReading }
   /** Stop the custodian, once no request is in flight. */
   | { id: number; type: "stop" };
+
+/** A plan's limits as a turn read them: used up or not, and when the limit lifts. */
+export interface PlanReading {
+  limited: boolean;
+  /** When a limit lifts, ms since the epoch. */
+  resetsAt?: number;
+  /** When it was read, ms since the epoch. */
+  at: number;
+}
+
+/** Whether a reading says its plan is used up at `now`: limited, and not reset since. */
+export function readingOut(reading: PlanReading | undefined, now: number): boolean {
+  if (reading?.limited !== true) {
+    return false;
+  }
+  return reading.resetsAt === undefined || reading.resetsAt > now;
+}
 
 /** A plan as the custodian lists it: never its secret. */
 export interface PlanInfo {
@@ -205,6 +224,8 @@ export interface PlanInfo {
   created?: string;
   /** Why its credentials can't be given now (no file, a loose mode, ...); undefined when they can. */
   problem?: string;
+  /** Its newest reading of limits, from any runner's session on it; none yet. */
+  reading?: PlanReading;
 }
 
 /** A plan's credentials, as the custodian gives them: its provider and kind say what `token` is. */
@@ -223,6 +244,7 @@ export type CustodianReply =
   | PlanCredentials
   | { id: number; ok: true; type: "plans"; plans: PlanInfo[]; warnings: string[] }
   | { id: number; ok: true; type: "version"; version: string }
+  | { id: number; ok: true; type: "reading" }
   | { id: number; ok: true; type: "stop" }
   | { id: number; ok: false; error: string };
 
@@ -241,6 +263,12 @@ export function parseCustodianRequest(value: unknown): CustodianRequest | undefi
       return typeof raw.plan === "string" && PLAN_NAME.test(raw.plan)
         ? { id, type: "credentials", plan: raw.plan }
         : undefined;
+    case "reading": {
+      const reading = planReadingOf(raw.reading);
+      return typeof raw.plan === "string" && PLAN_NAME.test(raw.plan) && reading !== undefined
+        ? { id, type: "reading", plan: raw.plan, reading }
+        : undefined;
+    }
     case "plans":
     case "version":
     case "stop":
@@ -300,9 +328,33 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
         : undefined;
     case "stop":
       return { id: raw.id, ok: true, type: "stop" };
+    case "reading":
+      return { id: raw.id, ok: true, type: "reading" };
     default:
       return undefined;
   }
+}
+
+/** A reading off the socket; undefined when it is not one. */
+export function planReadingOf(value: unknown): PlanReading | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  if (
+    typeof raw.limited !== "boolean" ||
+    typeof raw.at !== "number" ||
+    !Number.isFinite(raw.at) ||
+    (raw.resetsAt !== undefined &&
+      (typeof raw.resetsAt !== "number" || !Number.isFinite(raw.resetsAt)))
+  ) {
+    return undefined;
+  }
+  return {
+    limited: raw.limited,
+    ...(typeof raw.resetsAt === "number" && { resetsAt: raw.resetsAt }),
+    at: raw.at,
+  };
 }
 
 function isPlanInfo(value: unknown): value is PlanInfo {
@@ -315,7 +367,8 @@ function isPlanInfo(value: unknown): value is PlanInfo {
     (PLAN_PROVIDERS as readonly string[]).includes(raw.provider as string) &&
     typeof raw.kind === "string" &&
     (raw.created === undefined || typeof raw.created === "string") &&
-    (raw.problem === undefined || typeof raw.problem === "string")
+    (raw.problem === undefined || typeof raw.problem === "string") &&
+    (raw.reading === undefined || planReadingOf(raw.reading) !== undefined)
   );
 }
 

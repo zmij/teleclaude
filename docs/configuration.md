@@ -1129,6 +1129,7 @@ custody:
   sessions: # a session's own list, by its name (the runner's session, or a spawn's)
     research: [work]
     mail: [] # none: this one runs on the account-wide login (claude.ai connectors need it)
+  on-limit: offer # when a plan runs out: offer a switch (the default), or switch by itself
 ```
 
 A session takes its own list under `custody.sessions`, else the list of the session it was spawned
@@ -1210,3 +1211,16 @@ list.
   session of the same runner on that plan whose list has the new plan too; each goes on where it
   left off on the new plan. Only your press counts. Sessions in other runners aren't switched yet.
 - The session tells you "🔀 On plan _name_ now." once it runs there.
+- **`custody.on-limit: switch`** (in the runner config) does without your press: a session whose
+  plan runs out goes on on the next plan of its list that the custodian can serve and that no
+  reading says is used up, and tells you "🔀 Plan _sfp_ ran out: switching to _max2_."; the
+  runner's other sessions on that plan follow, as on a press. A turn about to start on a plan
+  already known to be used up switches first, so nothing is sent on it. With no such plan the
+  session pauses as with `offer`. `offer`, the default, is the pause and its button above.
+
+**Plans' limits:** each turn's reading of its plan's limits (claude's `rate_limit_event`) goes to
+the custodian, which keeps the newest per plan, so every runner of yours knows a plan is used up
+once one of its sessions ran into the limit, until the reset it names. A plan such a reading
+says is used up isn't offered, nor switched to by `/plans` or `on-limit: switch` (you're told
+until when). The custodian keeps readings in memory, from its sessions' turns only: it doesn't
+poll plans no session uses yet.
