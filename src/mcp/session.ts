@@ -8,6 +8,8 @@ import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { DEFAULT_PROJECT_FILE, MAX_PROJECT_FILE_BYTES } from "../shared/project.js";
+import { traceContextEnv } from "../shared/telemetry/process.js";
+import type { TraceContext } from "../shared/telemetry/traces.js";
 
 /** The session the server acts for. */
 export interface McpSession {
@@ -111,12 +113,21 @@ export function ctlReplyOf(stdout: string): CtlReply {
   return { ok: false, error: "failed", message: "ctl gave no answer" };
 }
 
-/** Runs `ctl` (the script at `ctl`, with this node) for `session`. */
-export function ctlRunner(ctl: string, session: McpSession): CtlRunner {
+/**
+ * Runs `ctl` (the script at `ctl`, with this node) for `session`; `trace`: the span current at
+ * each run, which ctl's span of it is the child of (`TRACEPARENT`, docs/observability.md#traces).
+ */
+export function ctlRunner(
+  ctl: string,
+  session: McpSession,
+  trace?: () => TraceContext | undefined,
+): CtlRunner {
   return (args, options = {}) =>
     new Promise((resolve) => {
+      const context = trace?.();
       const child = spawn(process.execPath, ctlArgv(ctl, session, args, options.bot), {
         stdio: ["pipe", "pipe", "ignore"],
+        ...(context !== undefined && { env: { ...process.env, ...traceContextEnv(context) } }),
       });
       let stdout = "";
       child.stdout.setEncoding("utf8");

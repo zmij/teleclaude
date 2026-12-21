@@ -10,6 +10,7 @@ import {
   latestChatPath,
   readLatestChat,
 } from "../shared/latest-chat.js";
+import type { Tracer } from "../shared/telemetry/traces.js";
 import { McpServer, type McpTool } from "./server.js";
 import {
   type CtlRunner,
@@ -47,6 +48,8 @@ export interface McpCommandDeps {
   input: NodeJS.ReadableStream;
   write(line: string): void;
   err(line: string): void;
+  /** Its spans: a server span per request (docs/observability.md#traces). */
+  tracer?: Tracer;
 }
 
 /** Serves until the client closes stdin; 2 when there is no session to act for. */
@@ -68,6 +71,7 @@ export async function mcpCommand(deps: McpCommandDeps): Promise<number> {
     write: deps.write,
     log: (line) => deps.err(`teleclaude mcp: ${line}`),
     info: { name: "teleclaude", version: deps.version },
+    ...(deps.tracer !== undefined && { tracer: deps.tracer }),
   });
   const pending = new Set<Promise<void>>();
   for await (const line of createInterface({
@@ -121,6 +125,8 @@ export interface McpCallDeps {
   /** The call's arguments: JSON on stdin. */
   readInput(): Promise<string>;
   write(line: string): void;
+  /** Its span: the call's, as the server's (docs/observability.md#traces). */
+  tracer?: Tracer;
 }
 
 /**
@@ -188,12 +194,13 @@ export async function mcpCall(
     deps.write(JSON.stringify({ ok: false, message: "the arguments must be an object" }));
     return 1;
   }
-  let result: { text: string; isError?: boolean };
-  try {
-    result = await tool.call(args as Record<string, unknown>);
-  } catch (error) {
-    result = { text: `${tool.name} failed: ${(error as Error).message}`, isError: true };
-  }
+  const result = await tracedCall(deps.tracer, tool.name, async () => {
+    try {
+      return await tool.call(args as Record<string, unknown>);
+    } catch (error) {
+      return { text: `${tool.name} failed: ${(error as Error).message}`, isError: true };
+    }
+  });
   deps.write(
     JSON.stringify({
       ok: true,
@@ -203,4 +210,37 @@ export async function mcpCall(
     }),
   );
   return 0;
+}
+
+/**
+ * A call in a server span as the MCP server's (`tools/call <tool>`), failed with `tool_error` when
+ * the tool failed; never its arguments or its text. Not tracing: a plain call.
+ */
+async function tracedCall(
+  tracer: Tracer | undefined,
+  tool: string,
+  call: () => Promise<{ text: string; isError?: boolean }>,
+): Promise<{ text: string; isError?: boolean }> {
+  if (tracer === undefined || !tracer.enabled) {
+    return call();
+  }
+  const span = tracer.start(`tools/call ${tool}`, {
+    kind: "server",
+    attributes: {
+      "mcp.method.name": "tools/call",
+      "network.transport": "pipe",
+      "gen_ai.tool.name": tool,
+      "gen_ai.operation.name": "execute_tool",
+    },
+  });
+  try {
+    const result = await tracer.run(span, call);
+    if (result.isError === true) {
+      span.setAttribute("error.type", "tool_error");
+      span.fail("tool_error");
+    }
+    return result;
+  } finally {
+    span.end();
+  }
 }

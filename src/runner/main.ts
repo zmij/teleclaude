@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { REMOTE_RETRY_DELAYS_MS } from "../bridge/bridge.js";
 import { runCustodian } from "../custodian/run.js";
 import { mcpCall, mcpCommand, mcpList } from "../mcp/main.js";
-import { ctlRunner, type McpSession } from "../mcp/session.js";
+import { ctlRunner, type McpSession, sessionOf } from "../mcp/session.js";
 import {
   installLauncher,
   LAUNCHER_MARKER,
@@ -80,10 +80,17 @@ import {
   resolveTarget,
 } from "../shared/switchboard.js";
 import { configuredTracing } from "../shared/telemetry/configured.js";
+import { processTracesFilePath } from "../shared/telemetry/files.js";
 import { tracedFetch } from "../shared/telemetry/http.js";
+import {
+  commandSpan,
+  processTracer,
+  traceContextFromEnv,
+  traceProcessRequests,
+} from "../shared/telemetry/process.js";
 import { Tracer } from "../shared/telemetry/traces.js";
 import { readBuild } from "../shared/version.js";
-import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
+import { findOnPath, type Parsed, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { BriefKeeper, briefCommand, briefStateOf, briefText } from "./briefs.js";
 import { BusyFolders } from "./busy.js";
 import { CodexSignIn } from "./codex-signin.js";
@@ -180,7 +187,7 @@ import { SandboxRunner, shellWord } from "./sandbox.js";
 import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
 import { menuFor } from "./session-commands.js";
 import { settings } from "./settings.js";
-import { type SetupDeps, setup } from "./setup.js";
+import { type SetupDeps, setup, tracedSetupTelegram } from "./setup.js";
 import { botApi, claudeTrusts, createPrivate, terminalIO } from "./setup-system.js";
 import { join, type ShareDeps, share } from "./share.js";
 import { controlSpawn, listSpawns, type SpawnControlDeps } from "./spawn-control.js";
@@ -2378,8 +2385,116 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
 /** On the way out, how long what the last turn left may take to reach Telegram. */
 const SETTLE_MS = 15_000;
 
+/**
+ * How a command of this bundle is traced (docs/observability.md#traces): `run` and the custodian
+ * write their own spans, and help, version and `mcp list` do nothing worth one; the MCP server
+ * (`mcp`, `mcp call`) writes a span per request to `mcp-<session>`, the relay one for its
+ * connection to `relay-<bot>`, every other command one for its run to `cli` (which they share).
+ */
+async function commandTracing(
+  parsed: Parsed,
+): Promise<{ tracer: Tracer; span?: string; kind?: "server" } | undefined> {
+  const version = readBuild().version;
+  switch (parsed.kind) {
+    case "help":
+    case "version":
+    case "error":
+    case "run":
+      return undefined;
+    case "custodian":
+      if (parsed.action === "run") {
+        return undefined;
+      }
+      break;
+    case "mcp": {
+      if (parsed.mcp.action === "list") {
+        return undefined;
+      }
+      const session =
+        parsed.mcp.action === "call"
+          ? parsed.mcp.session
+          : (sessionOf(process.env, process.cwd())?.id ??
+            process.env.TELECLAUDE_NAME ??
+            `${process.pid}`);
+      return {
+        tracer: processTracer({
+          telemetry: await configuredTracing(undefined, log),
+          file: (dir) => processTracesFilePath(dir, "mcp", session),
+          service: "mcp",
+          version,
+          attributes: { "teleclaude.session": session },
+          // `mcp call` runs once per call, each writing the session's file.
+          shared: true,
+          warn: log,
+        }),
+      };
+    }
+    case "relay":
+      return {
+        tracer: processTracer({
+          telemetry: await configuredTracing(parsed.bot, log),
+          file: (dir) => processTracesFilePath(dir, "relay", parsed.bot),
+          service: "relay",
+          version,
+          attributes: { "teleclaude.bot": parsed.bot },
+          shared: true,
+          warn: log,
+        }),
+        span: "teleclaude relay",
+        kind: "server",
+      };
+  }
+  const bot =
+    parsed.kind === "jobs"
+      ? parsed.bot
+      : parsed.kind === "settings"
+        ? parsed.settings.bot
+        : undefined;
+  return {
+    tracer: processTracer({
+      telemetry: await configuredTracing(bot, log),
+      file: (dir) => processTracesFilePath(dir, "cli"),
+      service: "cli",
+      version,
+      shared: true,
+      warn: log,
+    }),
+    span: `teleclaude ${parsed.kind}`,
+  };
+}
+
 async function main(): Promise<number> {
   const parsed = parseArgs(process.argv.slice(2));
+  const tracing = await commandTracing(parsed);
+  if (tracing === undefined) {
+    return command(parsed, new Tracer({ enabled: false }));
+  }
+  const { tracer } = tracing;
+  // Its requests to switchboards and its HTTP requests, in client spans.
+  traceProcessRequests(() => tracer);
+  if (tracing.span === undefined) {
+    return command(parsed, tracer);
+  }
+  return commandSpan(
+    tracer,
+    tracing.span,
+    {
+      parent: traceContextFromEnv(process.env),
+      attributes: {
+        "teleclaude.command": parsed.kind,
+        ...(parsed.kind === "relay" && {
+          "teleclaude.bot": parsed.bot,
+          "teleclaude.sandbox.profile": parsed.sandbox,
+        }),
+      },
+      ...(tracing.kind !== undefined && { kind: tracing.kind }),
+    },
+    () => command(parsed, tracer),
+  );
+}
+
+/** Runs the command; `tracer`: the process's (disabled when it writes no spans). */
+async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
   switch (parsed.kind) {
     case "help":
       process.stdout.write(`${parsed.usage ?? USAGE}\n`);
@@ -2452,13 +2567,15 @@ async function main(): Promise<number> {
       }
       // grammY's fetch loads node's deprecated punycode: no warning for the person at the terminal.
       process.noDeprecation = true;
-      return setup(parsed.setup, await setupDeps());
+      return setup(parsed.setup, await setupDeps(tracer));
     case "proxy":
       return proxy(parsed.action, parsed.dryRun, proxyDeps());
     case "mcp": {
       // ctl is bundled next to the runner (dist/ctl.mjs).
       const ctlScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "ctl.mjs");
-      const ctl = (session: McpSession) => ctlRunner(ctlScript, session);
+      // Each ctl run is the child of the span current when it is asked (a call's).
+      const ctl = (session: McpSession) =>
+        ctlRunner(ctlScript, session, () => tracer.currentContext());
       const write = (line: string) => process.stdout.write(`${line}\n`);
       if (parsed.mcp.action === "list") {
         return mcpList(write);
@@ -2478,7 +2595,7 @@ async function main(): Promise<number> {
               ...(projectFile !== undefined && { projectFile }),
             },
           },
-          { ctl, readInput: () => streamText(process.stdin), write },
+          { ctl, readInput: () => streamText(process.stdin), write, tracer },
         );
       }
       return mcpCommand({
@@ -2486,6 +2603,7 @@ async function main(): Promise<number> {
         cwd: process.cwd(),
         version: readBuild().version,
         ctl,
+        tracer,
         input: process.stdin,
         write,
         err: (line) => process.stderr.write(`${line}\n`),
@@ -2493,9 +2611,13 @@ async function main(): Promise<number> {
     }
     case "custodian":
       return custodianCommand(parsed.action, {
-        // Asks only a custodian that runs: status and stop never start one.
+        // Asks only a custodian that runs: status and stop never start one. Each request in a
+        // client span whose server span is the custodian's.
         ask: (request) =>
-          askCustodian(request, { script: fileURLToPath(import.meta.url), start: false }),
+          tracedCustodianAsk(
+            () => tracer,
+            (each, start) => askCustodian(each, { script: fileURLToPath(import.meta.url), start }),
+          )(request, false),
         run: runCustodian,
         out: (line) => process.stdout.write(`${line}\n`),
         err: (line) => process.stderr.write(`${line}\n`),
@@ -2630,7 +2752,7 @@ function serviceDeps(): ServiceDeps {
 }
 
 /** The system as `teleclaude setup` sees it: the service's, plus config.yaml, claude and Telegram. */
-async function setupDeps(): Promise<SetupDeps> {
+async function setupDeps(tracer: Tracer): Promise<SetupDeps> {
   const base = serviceDeps();
   const home = base.home;
   const claude = await base.claudePath();
@@ -2690,7 +2812,7 @@ async function setupDeps(): Promise<SetupDeps> {
     installLauncher: () => installLauncher({ home, nodePath, pathList: process.env.PATH }),
     // No Codex question here: setup installs without it (service install --codex adds it).
     service: (args) => service(args, serviceDeps()),
-    telegram: botApi,
+    telegram: tracedSetupTelegram(() => tracer, botApi),
     sleep: (ms) => delay(ms),
     io: terminalIO,
   };

@@ -8,12 +8,6 @@
  * On when one of the runner's bots writes traces (`telemetry.traces`), with that bot's folder and
  * rotation; off: no tracer and no file.
  */
-import {
-  type BudgetPollerOptions,
-  type ClaudeRunner,
-  runClaude,
-  spawnCodex,
-} from "../bridge/budget.js";
 import type { TelemetryConfig } from "../shared/config.js";
 import type { CustodianReply, CustodianRequest } from "../shared/custody.js";
 import {
@@ -27,9 +21,11 @@ import {
   type TracedConnection,
   tracedConnection,
 } from "../shared/telemetry/ipc.js";
-import { tracedLineProcess } from "../shared/telemetry/jsonrpc.js";
 import { parseTraceContext, type Tracer, traceContextOf } from "../shared/telemetry/traces.js";
 import type { SpawnHandler } from "./link.js";
+
+// A budget poll is traced alike in a runner and a bridge (src/bridge/traces.ts).
+export { budgetTracing, tracedClaudeRun } from "../bridge/traces.js";
 
 export interface RunnerTracerOptions {
   /** The telemetry sections of the runner's bots: its own first. */
@@ -270,57 +266,6 @@ export function tracedGit<O>(
     } catch (error) {
       const kind = (error as Error).name ?? "Error";
       span.setAttribute("error.type", kind);
-      span.fail(kind);
-      throw error;
-    } finally {
-      span.end();
-    }
-  };
-}
-
-/**
- * What a budget poller (src/bridge/budget.ts) runs, traced while the runner writes traces: a
- * `codex app-server` read in its JSON-RPC spans, and `claude -p /usage` in a client span of its
- * own (`claude /usage`). The tracer is asked at each poll.
- */
-export function budgetTracing(
-  tracer: (() => Tracer) | undefined,
-): Pick<BudgetPollerOptions, "spawnCodex" | "runClaude"> {
-  if (tracer === undefined) {
-    return {};
-  }
-  return {
-    spawnCodex: () => tracedLineProcess(tracer(), () => spawnCodex(), "codex app-server")(),
-    runClaude: (args, timeoutMs) => tracedClaudeRun(tracer(), runClaude)(args, timeoutMs),
-  };
-}
-
-/**
- * A run of `claude` for a reading in a client span: its command (`/usage`), and a failure's code
- * (`ETIMEDOUT`, an exit code); never its output.
- */
-export function tracedClaudeRun(tracer: Tracer, run: ClaudeRunner): ClaudeRunner {
-  if (!tracer.enabled) {
-    return run;
-  }
-  return async (args, timeoutMs) => {
-    const last = args.at(-1) ?? "";
-    const command = /^\/[a-z-]{1,30}$/.test(last) ? last : undefined;
-    const span = tracer.start(command === undefined ? "claude" : `claude ${command}`, {
-      kind: "client",
-      attributes: { "process.executable.name": "claude", "teleclaude.command": command },
-    });
-    try {
-      const output = await tracer.run(span, () => run(args, timeoutMs));
-      span.setAttribute("teleclaude.outcome", "ok");
-      return output;
-    } catch (error) {
-      const code = (error as { code?: unknown }).code;
-      const kind =
-        typeof code === "number" || (typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code))
-          ? String(code)
-          : "failed";
-      span.setAttributes({ "teleclaude.outcome": "failed", "error.type": kind });
       span.fail(kind);
       throw error;
     } finally {

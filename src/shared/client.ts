@@ -175,10 +175,29 @@ export interface Reply {
 }
 
 /**
+ * What a process's requests to switchboards go through: given the request and how to send it,
+ * sends it (in a client span: src/shared/telemetry/process.ts).
+ */
+export type RequestWrapper = (
+  send: (body: RequestBody) => Promise<Reply>,
+  body: RequestBody,
+) => Promise<Reply>;
+
+let requestWrapper: RequestWrapper | undefined;
+
+/**
  * A connection to a switchboard's IPC socket, or to a stream that reaches one
  * (an SSH relay's stdio, #225 step 13).
  */
 export class SwitchboardConnection {
+  /**
+   * Every request of this process's connections goes through `wrapper` from now on (its
+   * tracing: docs/observability.md#traces); undefined: sent as they are.
+   */
+  static wrapRequests(wrapper: RequestWrapper | undefined): void {
+    requestWrapper = wrapper;
+  }
+
   readonly #socket: Duplex;
   readonly #pending = new Map<number, { resolve(reply: Reply): void; reject(e: Error): void }>();
   readonly #eventListeners: ((event: SessionEvent, trace?: TraceContext) => void)[] = [];
@@ -243,6 +262,12 @@ export class SwitchboardConnection {
 
   /** Sends a request and resolves with the switchboard's reply, or rejects with a {@link SwitchboardError}. */
   request(body: RequestBody): Promise<Reply> {
+    return requestWrapper === undefined
+      ? this.#send(body)
+      : requestWrapper((each) => this.#send(each), body);
+  }
+
+  #send(body: RequestBody): Promise<Reply> {
     if (this.#closed) {
       return Promise.reject(new Error("connection to the switchboard is closed"));
     }

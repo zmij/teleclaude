@@ -16,11 +16,13 @@ import {
   resolveTarget,
   switchboardScript,
 } from "../shared/switchboard.js";
+import { traceProcessRequests } from "../shared/telemetry/process.js";
 import { SwitchboardUpgrader } from "../shared/upgrade.js";
 import { readBuild } from "../shared/version.js";
 import { type BridgeOutput, REMOTE_RETRY_DELAYS_MS, runBridge } from "./bridge.js";
 import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "./budget.js";
 import { FactsReporter } from "./facts.js";
+import { bridgeTracer, budgetTracing, tracedBridgeConnection } from "./traces.js";
 
 /** When this build was installed: the switchboard script's mtime, if it can be read. */
 function installedAt(script: string): { ownInstalledAt?: number } {
@@ -66,6 +68,20 @@ async function main(): Promise<number> {
     }
   }, 2000).unref();
 
+  const log = (line: string): void => {
+    process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}\n`);
+  };
+  // Its spans (docs/observability.md#traces), while its bot writes traces: every request to a
+  // switchboard (the upgrader's too) in a client span, the events in consumer spans, the polls.
+  const tracer = bridgeTracer({
+    telemetry: target.bot.telemetry,
+    bot: target.bot.fileKey,
+    session: sessionId,
+    version: readBuild().version,
+    warn: log,
+  });
+  traceProcessRequests(() => tracer);
+
   // A switchboard on an older build than this bridge is replaced by this build.
   const upgrader = new SwitchboardUpgrader({
     own: readBuild(),
@@ -91,9 +107,6 @@ async function main(): Promise<number> {
   // The periodic facts of the session's host and directory (docs/design/session-metadata.md).
   const factsConfig = target.bot.facts ?? DEFAULT_FACTS;
   const directory = values.project || process.cwd();
-  const log = (line: string): void => {
-    process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}\n`);
-  };
   // The account's budget, from the session's own CLI: one poll per account on this machine.
   const budgetSource = budgetSourceOf(process.env);
   const budgetDir =
@@ -112,6 +125,7 @@ async function main(): Promise<number> {
           account: budgetAccountOf(budgetSource, process.env),
           everyMs: factsConfig.budgetEveryMs,
           log,
+          ...budgetTracing(() => tracer),
         });
   const facts = new FactsReporter({
     everyMs: factsConfig.everyMs,
@@ -141,17 +155,17 @@ async function main(): Promise<number> {
       const connection = await connectOrStartSwitchboard(target);
       if (target.bot.remote !== undefined) {
         // Another user's switchboard: its owner upgrades it, never a session of this user.
-        return connection;
+        return tracedBridgeConnection(() => tracer, connection);
       }
       const outcome = await upgrader.check().catch((error: unknown) => {
         connection.close();
         throw error;
       });
       if (outcome !== "restarted") {
-        return connection;
+        return tracedBridgeConnection(() => tracer, connection);
       }
       connection.close();
-      return connectOrStartSwitchboard(target);
+      return tracedBridgeConnection(() => tracer, await connectOrStartSwitchboard(target));
     },
     emit: (output) => {
       emit(output);

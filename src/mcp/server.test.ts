@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
 import { McpServer, type McpTool, PROTOCOL_VERSION } from "./server.js";
 
 function setup(tools: McpTool[] = []) {
@@ -111,5 +112,103 @@ describe("McpServer", () => {
     await ask({ jsonrpc: "2.0", method: "notifications/initialized" });
     await ask("   ");
     expect(out).toHaveLength(1);
+  });
+});
+
+describe("McpServer's spans", () => {
+  const TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
+
+  it("put each request in a server span, a call the child of the client's, never its arguments", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const seen: (string | undefined)[] = [];
+    const failing: McpTool = {
+      ...echo,
+      name: "fail",
+      call: async () => ({ text: "it failed on the secret text", isError: true }),
+    };
+    const watching: McpTool = {
+      ...echo,
+      name: "watch",
+      call: async () => {
+        seen.push(tracer.currentContext()?.traceparent);
+        return { text: "ok" };
+      },
+    };
+    const server = new McpServer([echo, failing, watching], {
+      write: () => {},
+      log: () => {},
+      info: { name: "teleclaude", version: "1.2.3" },
+      tracer,
+    });
+    const send = (message: unknown) => server.handle(JSON.stringify(message));
+    await send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "echo",
+        arguments: { text: "the secret text" },
+        _meta: { traceparent: `00-${TRACE_ID}-00f067aa0ba902b7-01` },
+      },
+    });
+    await send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "fail" } });
+    await send({ jsonrpc: "2.0", id: 3, method: "nope" });
+    await send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "watch" } });
+    const common = { "mcp.method.name": "tools/call", "network.transport": "pipe" };
+    expect(spans.map((span) => [span.name, span.kind, span.error, span.attributes])).toEqual([
+      [
+        "tools/call echo",
+        "server",
+        undefined,
+        {
+          ...common,
+          "jsonrpc.request.id": "1",
+          "gen_ai.tool.name": "echo",
+          "gen_ai.operation.name": "execute_tool",
+        },
+      ],
+      [
+        "tools/call fail",
+        "server",
+        "tool_error",
+        {
+          ...common,
+          "jsonrpc.request.id": "2",
+          "gen_ai.tool.name": "fail",
+          "gen_ai.operation.name": "execute_tool",
+          "error.type": "tool_error",
+        },
+      ],
+      [
+        "nope",
+        "server",
+        "-32601",
+        {
+          "mcp.method.name": "nope",
+          "jsonrpc.request.id": "3",
+          "network.transport": "pipe",
+          "rpc.jsonrpc.error_code": -32601,
+          "error.type": "-32601",
+        },
+      ],
+      [
+        "tools/call watch",
+        "server",
+        undefined,
+        {
+          ...common,
+          "jsonrpc.request.id": "4",
+          "gen_ai.tool.name": "watch",
+          "gen_ai.operation.name": "execute_tool",
+        },
+      ],
+    ]);
+    expect(spans[0]?.traceId).toBe(TRACE_ID);
+    expect(spans[0]?.parentSpanId).toBe("00f067aa0ba902b7");
+    expect(spans[1]?.parentSpanId).toBeUndefined();
+    expect(JSON.stringify(spans)).not.toMatch(/secret/);
+    // What a call starts (its ctl runs) is the child of its span.
+    expect(seen).toEqual([`00-${spans[3]?.traceId}-${spans[3]?.spanId}-01`]);
   });
 });

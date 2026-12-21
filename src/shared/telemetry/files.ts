@@ -52,12 +52,25 @@ export function tracesFilePath(dir: string, bot: string): string {
  * runner is named after its folder, or `--name`).
  */
 export function runnerTracesFilePath(dir: string, name: string): string {
-  const safe =
-    name
+  return processTracesFilePath(dir, "runner", name);
+}
+
+/** A part of a file name made safe: other characters as `_`, no leading dot, at most 64. */
+function safePart(part: string): string {
+  return (
+    part
       .replace(/[^A-Za-z0-9_.-]/g, "_")
       .replace(/^\.+/, "_")
-      .slice(0, 64) || "runner";
-  return path.join(dir, `runner-${safe}.traces.jsonl`);
+      .slice(0, 64) || "_"
+  );
+}
+
+/**
+ * The traces file of a process that isn't a bot's switchboard: `<kind>[-<part>…].traces.jsonl`,
+ * each part made safe for a file name (`runner-<name>`, `bridge-<bot>-<session>`, `ctl-<bot>`).
+ */
+export function processTracesFilePath(dir: string, kind: string, ...parts: string[]): string {
+  return path.join(dir, `${[kind, ...parts.map(safePart)].join("-")}.traces.jsonl`);
 }
 
 /** The custodian's traces file (one custodian per OS user). */
@@ -86,6 +99,11 @@ export interface FileTracerOptions {
   redact?: (text: string) => string;
   /** Told when the file can't be made (the tracer is disabled then). */
   warn: (line: string) => void;
+  /**
+   * Other processes write the same file too (one-shot commands: each `ctl` run of a bot): its
+   * size is read again before each line, so it rotates at its size whoever wrote it.
+   */
+  shared?: boolean;
 }
 
 /**
@@ -105,6 +123,7 @@ export function fileTracer(options: FileTracerOptions): Tracer {
       file,
       maxBytes: telemetry.logMaxBytes,
       keep: telemetry.logFiles,
+      ...(options.shared === true && { shared: true }),
     });
   } catch (error) {
     options.warn(`no telemetry file ${file}: ${(error as Error).message}`);
@@ -135,6 +154,8 @@ export interface RotatingFileOptions {
   maxBytes: number;
   /** How many rotated files to keep besides the current one. */
   keep: number;
+  /** Other processes append to it too: its size is read again before each line. */
+  shared?: boolean;
 }
 
 /** Appends lines to a file (0600), rotating it by size. */
@@ -154,6 +175,13 @@ export class RotatingFile {
 
   append(line: string): void {
     const bytes = Buffer.byteLength(line) + 1;
+    if (this.#options.shared === true) {
+      try {
+        this.#size = statSync(this.#options.file).size;
+      } catch {
+        this.#size = 0;
+      }
+    }
     if (this.#size > 0 && this.#size + bytes > this.#options.maxBytes) {
       this.#rotate();
     }

@@ -18,6 +18,7 @@ import path from "node:path";
 import { Document, parseDocument, Scalar, stringify } from "yaml";
 import type { LauncherResult } from "../shared/cli-launcher.js";
 import { type BotConfig, type Config, Secret } from "../shared/config.js";
+import type { Tracer } from "../shared/telemetry/traces.js";
 import { listPlugins, type PluginCli } from "./harness-commands.js";
 import { DEFAULT_RUNNER_CONFIG, parseRunnerConfig } from "./runner-config.js";
 import {
@@ -78,6 +79,42 @@ export interface SetupTelegram {
   getMe(token: Secret): Promise<{ username: string }>;
   /** A long poll (`timeout` seconds) for messages after `offset`; throws a TelegramCallError. */
   getUpdates(token: Secret, offset: number | undefined, timeout: number): Promise<SetupUpdate[]>;
+}
+
+/**
+ * Setup's Bot API calls in client spans as the switchboard's (`telegram <method>`,
+ * `telegram.method`): a refusal fails one with Telegram's code (`telegram.error_code`), no answer
+ * with `network`; never the token, the description or what was received.
+ */
+export function tracedSetupTelegram(tracer: () => Tracer, api: SetupTelegram): SetupTelegram {
+  const traced = async <T>(method: string, call: () => Promise<T>): Promise<T> => {
+    const traces = tracer();
+    if (!traces.enabled) {
+      return call();
+    }
+    const span = traces.start(`telegram ${method}`, {
+      kind: "client",
+      attributes: { "telegram.method": method },
+    });
+    try {
+      return await traces.run(span, call);
+    } catch (error) {
+      const code = error instanceof TelegramCallError ? error.code : undefined;
+      span.setAttributes({
+        "telegram.error_code": code,
+        "error.type": code === undefined ? "network" : String(code),
+      });
+      span.fail(code === undefined ? "network" : String(code));
+      throw error;
+    } finally {
+      span.end();
+    }
+  };
+  return {
+    getMe: (token) => traced("getMe", () => api.getMe(token)),
+    getUpdates: (token, offset, timeout) =>
+      traced("getUpdates", () => api.getUpdates(token, offset, timeout)),
+  };
 }
 
 /** The terminal. */

@@ -8,6 +8,13 @@
  * Nothing here logs what anyone wrote.
  */
 
+import { parseTraceContext, type Tracer } from "../shared/telemetry/traces.js";
+
+/** A method's name as a span gives it: MCP's are words and slashes; anything else is `unknown`. */
+function spanMethod(method: string): string {
+  return /^[A-Za-z][A-Za-z/_]{0,59}$/.test(method) ? method : "unknown";
+}
+
 /** The MCP revision this server is written to; a client asking for another gets this one. */
 export const PROTOCOL_VERSION = "2025-06-18";
 
@@ -38,6 +45,11 @@ export interface McpServerDeps {
   log(line: string): void;
   /** The server's name and version, as `initialize` reports them. */
   info: { name: string; version: string };
+  /**
+   * Its spans (docs/observability.md#traces): each request in a server span, the child of the
+   * client's when its `_meta` carries `traceparent`. Never the arguments or the results.
+   */
+  tracer?: Tracer;
 }
 
 type Id = string | number;
@@ -106,7 +118,35 @@ export class McpServer {
       // A notification (notifications/initialized, a cancellation): nothing to answer.
       return;
     }
-    await this.#answer(request.id, request.method, request.params);
+    const tracer = this.#deps.tracer;
+    if (tracer === undefined || !tracer.enabled) {
+      await this.#answer(request.id, request.method, request.params);
+      return;
+    }
+    const { id, method, params } = request;
+    const fields = (params ?? {}) as { name?: unknown; _meta?: unknown };
+    const meta = (fields._meta ?? {}) as { traceparent?: unknown; tracestate?: unknown };
+    const tool =
+      method === "tools/call" && typeof fields.name === "string" && this.#tools.has(fields.name)
+        ? fields.name
+        : undefined;
+    // The MCP conventions' name: the method, and the tool for a call.
+    const span = tracer.start(tool === undefined ? spanMethod(method) : `${method} ${tool}`, {
+      kind: "server",
+      parent: parseTraceContext(meta.traceparent, meta.tracestate) ?? null,
+      attributes: {
+        "mcp.method.name": spanMethod(method),
+        "jsonrpc.request.id": String(id),
+        "network.transport": "pipe",
+        "gen_ai.tool.name": tool,
+        "gen_ai.operation.name": tool === undefined ? undefined : "execute_tool",
+      },
+    });
+    try {
+      await tracer.run(span, () => this.#answer(id, method, params));
+    } finally {
+      span.end();
+    }
   }
 
   async #answer(id: Id, method: string, params: unknown): Promise<void> {
@@ -152,6 +192,10 @@ export class McpServer {
           this.#deps.log(`the ${tool.name} tool failed: ${(error as Error).message}`);
           result = { text: `${tool.name} failed: ${(error as Error).message}`, isError: true };
         }
+        if (result.isError === true) {
+          // Its kind only: the text may quote what the tool was given.
+          this.#failed("tool_error");
+        }
         this.#result(id, {
           content: [{ type: "text", text: result.text }],
           ...(result.isError === true && { isError: true }),
@@ -167,7 +211,16 @@ export class McpServer {
     this.#deps.write(JSON.stringify({ jsonrpc: "2.0", id, result }));
   }
 
+  /** Fails the current request's span, if it has one, with a kind (never words of the input). */
+  #failed(kind: string): void {
+    const span = this.#deps.tracer?.current;
+    span?.setAttribute("error.type", kind);
+    span?.fail(kind);
+  }
+
   #error(id: Id | null, code: number, message: string): void {
+    this.#deps.tracer?.current?.setAttribute("rpc.jsonrpc.error_code", code);
+    this.#failed(String(code));
     this.#deps.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }));
   }
 }
