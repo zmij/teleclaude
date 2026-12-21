@@ -19,6 +19,7 @@ import type {
   TelegramCommandRun,
   ToolResult,
 } from "../../src/extension-sdk/index.js";
+import { type ExcludeSubject, excludedBy } from "../../src/shared/exclude.js";
 import { Backfill, type SecretarySource } from "./backfill.js";
 import {
   DEFAULT_PROJECT,
@@ -194,6 +195,8 @@ export class Knowledge {
    * status lines ("⚙️ ▶️ …", "✓ 1 tool · 6 s"), never extracted.
    */
   readonly #statusLines = new Map<string, true>();
+  /** Chats' usernames as messages showed them: the bot's own messages there carry none. */
+  readonly #chatUsernames = new Map<number, string>();
   /** The owner's `/concerns backfill`: the stored history read back. */
   readonly backfill: Backfill;
   readonly #stats = {
@@ -228,6 +231,7 @@ export class Knowledge {
         secretaryConversation,
         secretaryMessage: (message) =>
           this.#secretaryPending(message, false, message.deleted === true),
+        excluded: (subject) => this.excluded(subject),
       },
       history: deps.history,
       ...(deps.sessionHistory !== undefined && { sessionHistory: deps.sessionHistory }),
@@ -306,8 +310,21 @@ export class Knowledge {
     switch (event.type) {
       case "message": {
         this.backfill.noteLive(event.at);
+        if (event.chatUsername !== undefined) {
+          remember(this.#chatUsernames, event.chatId, event.chatUsername);
+        }
         const project = this.projectOfChat(event.chatId);
         if (project === undefined) {
+          return;
+        }
+        if (
+          this.excluded({
+            chatId: event.chatId,
+            chatUsername: event.chatUsername,
+            fromBot: event.from.bot === true,
+            kind: event.kind,
+          })
+        ) {
           return;
         }
         const wanted =
@@ -345,7 +362,14 @@ export class Knowledge {
         if (event.session !== undefined) {
           this.#onConversation(project.name, conversation, event.session);
         }
-        if (!project.collect.has("addressed") && !project.collect.has("all")) {
+        if (
+          (!project.collect.has("addressed") && !project.collect.has("all")) ||
+          this.excluded({
+            chatId: event.chatId,
+            chatUsername: this.#chatUsernames.get(event.chatId),
+            kind: event.kind,
+          })
+        ) {
           return;
         }
         const first = event.messageIds[0] ?? 0;
@@ -422,6 +446,19 @@ export class Knowledge {
     }
   }
 
+  /**
+   * Whether the owner's `exclude` keeps a message from the extractor (live or
+   * by a backfill). Logged by reason only, never with the message.
+   */
+  excluded(subject: ExcludeSubject): boolean {
+    const by = excludedBy(this.#config.exclude, subject);
+    if (by === undefined) {
+      return false;
+    }
+    this.#deps.log.debug("knowledge.excluded", "a message excluded from extraction", { by });
+    return true;
+  }
+
   /** The project that collects the owner's secretary chats: only one naming `secretary`. */
   #secretaryProject(): ProjectConfig | undefined {
     for (const project of this.#config.projects.values()) {
@@ -443,6 +480,16 @@ export class Knowledge {
     this.backfill.noteLive(event.at);
     const project = this.#secretaryProject();
     if (project === undefined) {
+      return;
+    }
+    if (
+      this.excluded({
+        chatId: event.chatId,
+        chatUsername: event.chatUsername,
+        fromBot: event.from.bot === true,
+        kind: event.kind,
+      })
+    ) {
       return;
     }
     const conversation = secretaryConversation(event.chatId);

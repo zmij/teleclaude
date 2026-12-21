@@ -1,5 +1,6 @@
 import type { ObservedEvent } from "../extension-sdk/index.js";
 import type { DeliverEditsConfig } from "../shared/config.js";
+import { excludedBy } from "../shared/exclude.js";
 import {
   type BusinessChatSummary,
   type BusinessConnectionInfo,
@@ -403,10 +404,23 @@ export class Secretary {
       business_connection_id: connection.id,
       chat_id: chatId,
       text,
-    })) as { message_id?: unknown; date?: unknown } | undefined;
+    })) as { message_id?: unknown; date?: unknown; chat?: { username?: unknown } } | undefined;
     const messageId = sent?.message_id;
     if (typeof messageId !== "number") {
       throw new SecretaryError("Telegram returned no message id");
+    }
+    const excluded =
+      excludedBy(config.exclude, {
+        chatId,
+        // The chat as the record knows it, else as Telegram's answer names it.
+        chatUsername:
+          chat?.username ??
+          (typeof sent?.chat?.username === "string" ? sent.chat.username : undefined),
+        kind: "text",
+      }) !== undefined;
+    if (excluded) {
+      // An excluded chat is never recorded, the bot's own words there either.
+      return messageId;
     }
     this.#deps.store.record(
       {
@@ -647,6 +661,20 @@ export class Secretary {
       message.from?.id === connection.userId || message.senderBusinessBot !== undefined;
     const sentByThisBot = message.senderBusinessBot === this.#deps.botId;
     const fromBot = !outgoing && message.from?.bot === true;
+    const excluded = excludedBy(config.exclude, {
+      chatId: message.chat.id,
+      chatUsername: message.chat.username,
+      fromBot: message.from?.bot === true,
+      kind: message.kind,
+    });
+    if (excluded !== undefined) {
+      // The owner's `secretary.exclude`: never recorded, observed or routed.
+      this.#deps.log("secretary.excluded", "a business message excluded; not recorded", {
+        ...ids,
+        by: excluded,
+      });
+      return;
+    }
     const before = this.#deps.store.record(
       {
         connectionId: connection.id,
@@ -672,7 +700,9 @@ export class Secretary {
         type: "business-message",
         chatId: message.chat.id,
         ...(message.chat.name !== undefined && { chatName: message.chat.name }),
+        ...(message.chat.username !== undefined && { chatUsername: message.chat.username }),
         ...(chatBot && { chatBot: true }),
+        kind: message.kind,
         messageId: message.messageId,
         at: edited ? (message.editDate ?? message.date) : message.date,
         outgoing,

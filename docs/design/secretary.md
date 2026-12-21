@@ -89,6 +89,10 @@ text, and when it was written and replaced), `business_messages.routed` (the mes
 role, so its edits may follow it) and `business_connections.refused_at` (when its user was last
 refused).
 
+`secretary.exclude` (by chat, sender type and message kind, `src/shared/exclude.ts`) keeps
+messages out of the record altogether: an excluded message is dropped before it is stored, so it
+is neither routed nor observed. It applies from when it is set and deletes nothing.
+
 Retention is `secretary.retention`, else the bot's. Deleted messages are marked, and their text
 stays until retention removes the row, with its earlier versions.
 

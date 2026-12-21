@@ -4,6 +4,8 @@
  * Everything in them is untrusted: names, usernames and texts are people's.
  */
 
+import { messageKind } from "../shared/exclude.js";
+
 export interface BusinessConnectionUpdate {
   id: string;
   user: { id: number; name?: string; username?: string };
@@ -44,27 +46,6 @@ export const BUSINESS_UPDATE_TYPES = [
   "business_message",
   "edited_business_message",
   "deleted_business_messages",
-] as const;
-
-/** Content fields of a message, in the order a message's kind is named by. */
-const KINDS = [
-  "text",
-  "photo",
-  "video",
-  "voice",
-  "video_note",
-  "audio",
-  "document",
-  "animation",
-  "sticker",
-  "location",
-  "venue",
-  "contact",
-  "poll",
-  "dice",
-  "story",
-  "checklist",
-  "gift",
 ] as const;
 
 function isId(value: unknown): value is number {
@@ -144,7 +125,7 @@ export function parseBusinessMessage(raw: unknown): BusinessMessageUpdate | unde
   const chatUsername = str(chat.username);
   const sender = record(r.sender_business_bot);
   const text = str(r.text) ?? str(r.caption);
-  const kind = KINDS.find((key) => r[key] !== undefined) ?? "other";
+  const kind = messageKind(r);
   return {
     connectionId,
     chat: {

@@ -148,6 +148,7 @@ export interface StoredBusinessRow {
   seq: number;
   chatId: number;
   chatName?: string;
+  chatUsername?: string;
   /** A bot wrote in the chat. */
   chatBot?: boolean;
   messageId: number;
@@ -459,6 +460,8 @@ export class BusinessStore {
     const rows = this.#db
       .prepare(
         `SELECT m.rowid AS seq, m.chat_id, m.message_id, m.chat_name, m.outgoing, m.from_id,
+                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
+                  WHERE u.chat_id = m.chat_id)) AS chat_username,
                 m.from_name, m.from_bot, m.kind, m.text, m.date, m.edited_at, m.deleted_at,
                 c.user_id AS owner_id,
                 EXISTS (SELECT 1 FROM business_messages b WHERE b.chat_id = m.chat_id
@@ -472,6 +475,7 @@ export class BusinessStore {
       chat_id: number;
       message_id: number;
       chat_name: string | null;
+      chat_username: string | null;
       outgoing: number;
       from_id: number | null;
       from_name: string | null;
@@ -490,6 +494,7 @@ export class BusinessStore {
         seq: row.seq,
         chatId: row.chat_id,
         ...(row.chat_name !== null && { chatName: row.chat_name }),
+        ...(row.chat_username !== null && { chatUsername: row.chat_username }),
         ...(row.chat_bot === 1 && { chatBot: true }),
         messageId: row.message_id,
         at: row.date,

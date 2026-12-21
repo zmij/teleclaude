@@ -18,6 +18,7 @@ import type {
   TelegramCommandRun,
 } from "../../src/extension-sdk/index.js";
 import { parseDuration } from "../../src/shared/config.js";
+import type { ExcludeSubject } from "../../src/shared/exclude.js";
 import { DEFAULT_PROJECT, type KnowledgeConfig, type ProjectConfig } from "./config.js";
 import type { Party } from "./core/model.js";
 import {
@@ -151,6 +152,8 @@ export interface BackfillHost {
   secretaryConversation: (chatId: number) => string;
   /** A secretary chat's message ready for the extractor, as the live path notes one. */
   secretaryMessage: (message: StoredSecretaryMessage) => HistoryMessage;
+  /** Whether the owner's `exclude` keeps a message from the extractor. */
+  excluded: (subject: ExcludeSubject) => boolean;
 }
 
 /**
@@ -406,7 +409,17 @@ export class Backfill {
       return false;
     }
     const conversation = this.#deps.host.conversationOf(message.chatId, message.threadId);
-    return !inSpans(readSpans(done[conversation]), message.at) && collects(project, message);
+    return (
+      !inSpans(readSpans(done[conversation]), message.at) &&
+      collects(project, message) &&
+      !this.#deps.host.excluded({
+        chatId: message.chatId,
+        chatUsername: message.chatUsername,
+        // The bot's own messages are the sessions' words, not another bot's.
+        fromBot: message.via !== "own" && message.from.bot === true,
+        kind: message.kind,
+      })
+    );
   }
 
   /** Whether a stored session message is the backfill's to read: its sender's project's, not seen yet. */
@@ -436,7 +449,15 @@ export class Backfill {
       return false;
     }
     const conversation = this.#deps.host.secretaryConversation(message.chatId);
-    return !inSpans(readSpans(done[conversation]), message.at);
+    return (
+      !inSpans(readSpans(done[conversation]), message.at) &&
+      !this.#deps.host.excluded({
+        chatId: message.chatId,
+        chatUsername: message.chatUsername,
+        fromBot: message.from.bot === true,
+        kind: message.kind,
+      })
+    );
   }
 
   /** What a backfill of a project would read: messages, conversations, model calls. */

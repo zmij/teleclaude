@@ -1,5 +1,6 @@
 import type { ConfigPlace } from "../../src/extension-sdk/index.js";
 import { formatDuration, parseDuration, parseShortDuration } from "../../src/shared/config.js";
+import { type ExcludeFilter, parseExclude } from "../../src/shared/exclude.js";
 import { KIND_NAME, MAX_TEXT } from "./core/model.js";
 
 /**
@@ -11,6 +12,10 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *     model: haiku
  *     debounce: 1m
  *     idle-after: 7d
+ *     exclude: # never extracted, live or by a backfill (src/shared/exclude.ts)
+ *       chats: [-1001234567890, "@someone"]
+ *       senders: [bots]
+ *       kinds: [sticker]
  *     projects:
  *       default:
  *         collect: [addressed, watch, agent] # secretary: the owner's secretary-mode chats
@@ -59,6 +64,8 @@ export interface KnowledgeConfig {
   /** A conversation idle this long is closed, for `until-closed` kinds. */
   idleMs: number;
   projects: ReadonlyMap<string, ProjectConfig>;
+  /** What is never extracted, in any project, live or by a backfill. */
+  exclude?: ExcludeFilter;
 }
 
 export const DEFAULT_PROJECT = "default";
@@ -73,7 +80,7 @@ export const DEFAULT_COLLECT: readonly CollectPolicy[] = ["addressed", "watch", 
 export const DEFAULT_DEBOUNCE_MS = 60_000;
 export const DEFAULT_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 
-const SECTION_KEYS = ["model", "debounce", "idle-after", "projects"];
+const SECTION_KEYS = ["model", "debounce", "idle-after", "exclude", "projects"];
 const PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds"];
 const KIND_KEYS = ["description", "lifetime"];
 const PROJECT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -246,5 +253,6 @@ export function parseKnowledgeSection(section: unknown, place: ConfigPlace): Kno
     }
     projects.set(name, project);
   }
-  return { model, debounceMs, idleMs, projects };
+  const exclude = parseExclude(value.exclude, `${where}.exclude`);
+  return { model, debounceMs, idleMs, projects, ...(exclude !== undefined && { exclude }) };
 }

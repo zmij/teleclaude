@@ -825,4 +825,88 @@ describe("/concerns backfill", () => {
       expect(await without.command("default")).toMatch(/Nothing to backfill/);
     });
   });
+
+  describe("excludes", () => {
+    const EXCLUDING = {
+      ...SECTION,
+      exclude: { chats: ["@quiet_chat", -3003], senders: ["bots"], kinds: ["sticker"] },
+      projects: {
+        ...SECTION.projects,
+        personal: {
+          collect: ["secretary"],
+          kinds: { commitment: { description: "Something promised", lifetime: "judged" } },
+        },
+      },
+    };
+    const live = (over: Record<string, unknown>) => ({
+      type: "message" as const,
+      chatId: CHAT,
+      messageId: 1,
+      at: NOW,
+      chatType: "supergroup",
+      from: { id: 7, name: "Ann" },
+      text: "hello",
+      via: "addressed" as const,
+      kind: "text",
+      ...over,
+    });
+
+    it("keeps excluded messages from the live path", () => {
+      const h = harness([], undefined, EXCLUDING);
+      h.knowledge.observe(live({ chatUsername: "Quiet_Chat" }));
+      h.knowledge.observe(live({ chatId: -3003 }));
+      h.knowledge.observe(live({ from: { id: 8, name: "Helper", bot: true } }));
+      h.knowledge.observe(live({ kind: "sticker" }));
+      h.knowledge.observe({
+        type: "business-message",
+        chatId: 501,
+        messageId: 1,
+        at: NOW,
+        outgoing: false,
+        from: { id: 501, name: "Helper", bot: true },
+        text: "beep",
+      });
+      expect(h.knowledge.waiting).toBe(0);
+      // The bot's own messages in a chat excluded by its username, known from the chat's messages.
+      h.knowledge.observe(live({ chatId: -4004, chatUsername: "quiet_chat" }));
+      h.knowledge.observe({ type: "sent", chatId: -4004, messageIds: [2], at: NOW, text: "hi" });
+      expect(h.knowledge.waiting).toBe(0);
+      h.knowledge.observe(live({}));
+      expect(h.knowledge.waiting).toBe(1);
+    });
+
+    it("keeps excluded messages from the backfill, the secretary chats' too", async () => {
+      const h = harness(
+        [
+          stored(CHAT, 5, NOW - 5 * DAY, "kept"),
+          stored(CHAT, 5, NOW - 5 * DAY + 1, "a bot's", { from: { id: 8, bot: true } }),
+          stored(CHAT, 5, NOW - 5 * DAY + 2, "(sticker)", { kind: "sticker" }),
+          stored(-4004, undefined, NOW - 5 * DAY, "quiet", { chatUsername: "quiet_chat" }),
+          stored(-3003, undefined, NOW - 5 * DAY, "quiet too"),
+          stored(CHAT, 5, NOW - 5 * DAY + 3, "a session's", {
+            via: "own",
+            from: { id: 0, name: "the bot", bot: true },
+          }),
+        ],
+        undefined,
+        EXCLUDING,
+        undefined,
+        [
+          secretaryMessage(501, NOW - 4 * DAY, "promised"),
+          secretaryMessage(502, NOW - 4 * DAY, "beep", {
+            chatBot: true,
+            from: { id: 502, bot: true },
+          }),
+          secretaryMessage(503, NOW - 4 * DAY, "(sticker)", { kind: "sticker" }),
+        ],
+      );
+      await h.command("default");
+      expect(h.sent.at(-1)?.text).toMatch(/2 message\(s\) in 1 conversation\(s\)/);
+      await h.press(startData(h));
+      expect(batchOf(h, 0).map((m) => m.text)).toEqual(["kept", "a session's"]);
+      await h.fire();
+      await h.command("personal");
+      expect(h.sent.at(-1)?.text).toMatch(/1 message\(s\) in 1 conversation\(s\)/);
+    });
+  });
 });
