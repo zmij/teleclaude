@@ -1,7 +1,7 @@
 # Observability
 
 The switchboard writes its logs, metrics and (when turned on) traces as **OpenTelemetry** data in
-local files. teleclaude never sends
+local files; the runners and the custodian write their traces next to them. teleclaude never sends
 telemetry anywhere: collecting it and shipping it to a log or metrics store is up to you, for
 example with an OpenTelemetry Collector.
 
@@ -12,6 +12,8 @@ example with an OpenTelemetry Collector.
 | Logs (OTLP/JSON)              | `~/.local/state/teleclaude/otel/<bot>.logs.jsonl` (or `$XDG_STATE_HOME/teleclaude/otel/`); macOS: `~/Library/Logs/teleclaude/otel/` |
 | Metrics (OTLP/JSON)           | `<bot>.metrics.jsonl` in the same folder, a snapshot every `metrics-interval`                                                       |
 | Traces (OTLP/JSON)            | `<bot>.traces.jsonl` in the same folder, only with `traces: true`                                                                   |
+| A runner's traces             | `runner-<name>.traces.jsonl` in the same folder, when one of its bots has `traces: true` ([Traces](#traces))                        |
+| The custodian's traces        | `custodian.traces.jsonl` in the same folder, when the config's or one of its bots' `traces` is `true`                               |
 | Rotated copies                | the same name with `.1`, `.2`, … (`.1` is the newest)                                                                               |
 | Crashes and warnings, as text | the runtime log, `$XDG_RUNTIME_DIR/teleclaude/<bot>.log` (as before)                                                                |
 
@@ -136,17 +138,39 @@ not listen on any port.
 ## Traces
 
 Traces are **off** by default; `traces: true` turns them on. Off, no span is created and no
-file is opened, so they cost nothing. On, each span is one line of `<bot>.traces.jsonl`, an
-OTLP/JSON `ExportTraceServiceRequest`, written when the span ends.
+file is opened, so they cost nothing. On, each span is one line of a traces file, an OTLP/JSON
+`ExportTraceServiceRequest`, written when the span ends.
 
-| Span                         | Kind     | Parent                                                      |
-| ---------------------------- | -------- | ----------------------------------------------------------- |
-| `telegram update`            | consumer | starts a trace for each update received                     |
-| `ipc <type>`                 | server   | starts a trace for each request from a session or `ctl`     |
-| `telegram <method>`          | client   | the update or request that made the call (not `getUpdates`) |
-| `transcribe`                 | internal | the request or update that asked for it                     |
-| `admin <kind>`               | internal | the request; it ends when the owner confirms or cancels     |
-| `generate_content [<model>]` | client   | the request or update that asked for the model call, if any |
+Each process writes the spans of its own work, to its own file: work another process does for it
+is that process's span, the child of the caller's. The caller passes its span with the work as
+W3C trace context (`traceparent`, and `tracestate` when it has one), and the callee's span takes
+the same trace id with the caller's span as its parent, so a collector that reads all the files
+joins them into one trace. A callee given no context (an older caller) starts a trace of its own;
+an older callee ignores the context.
+
+| Span                         | Kind     | Written by                   | Parent                                                      |
+| ---------------------------- | -------- | ---------------------------- | ----------------------------------------------------------- |
+| `telegram update`            | consumer | the switchboard (`<bot>`)    | starts a trace for each update received                     |
+| `ipc <type>`                 | server   | the switchboard              | starts a trace for each request from a session or `ctl`     |
+| `telegram <method>`          | client   | the switchboard              | the update or request that made the call (not `getUpdates`) |
+| `transcribe`                 | internal | the switchboard              | the request or update that asked for it                     |
+| `admin <kind>`               | internal | the switchboard              | the request; it ends when the owner confirms or cancels     |
+| `generate_content [<model>]` | client   | the switchboard              | the request or update that asked for the model call, if any |
+| `generate_content <model>`   | server   | the runner (`runner-<name>`) | the switchboard's `generate_content` span of the call       |
+| `POST`, `GET`                | client   | the runner                   | its `generate_content` span: one per provider request       |
+| `read-limits`                | client   | the runner                   | its `generate_content` span: the custodian's read after it  |
+| `read-limits`                | server   | the custodian (`custodian`)  | the runner's `read-limits` span                             |
+| `spawn`                      | server   | the runner                   | the switchboard's span that asked for the spawn             |
+
+The switchboard passes its context with a model call (`model-call`) and a spawn (`spawn`) it gives
+a runner; the runner passes its own with the `read-limits` it asks the custodian.
+
+A runner writes its traces when one of its bots has `traces: true` (its own bot first: that bot's
+`telemetry:` gives the folder and rotation); the custodian, which serves the OS user rather than a
+bot, when the config's top-level `telemetry:` or one of its bots' has it. Their resource carries
+`service.name` (`teleclaude-runner`, `teleclaude-custodian`), `service.version`,
+`service.instance.id`, `host.name`, `process.owner` and `process.pid`; a runner's also
+`teleclaude.runner` (its name), `teleclaude.runner.user` (`user@host`) and `teleclaude.bot`.
 
 A metered request's span also carries its token counts and what started the work: the trigger's
 kind and id, and with `include-user-ids: true` the person, chat and topic
@@ -161,7 +185,19 @@ kind), `teleclaude.images`, and the tokens the provider reported: `gen_ai.usage.
 `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens` and their parts by modality,
 `gen_ai.usage.{text,image}.{input,output}_tokens` (each only when not zero). A failed call is an
 error with its kind as the message and `error.type`; it carries no tokens. A call is the child of
-the span current when it was asked (a session's `ipc` request), else it starts a trace. The runner makes the call with no tracer of its own, so the span is the switchboard's view of it.
+the span current when it was asked (a session's `ipc` request), else it starts a trace.
+
+That span is the switchboard's view of the call, from dispatch to result; the runner that makes it
+writes its own, a server span with the same GenAI attributes and tokens, plus `teleclaude.harness`
+and `teleclaude.model_call` (the call's id), from the event to its answer (`teleclaude.outcome`
+`ended` when the switchboard ended it first). Inside it, each request to the provider (Codex's image
+endpoint: one per picture) is a client span with `http.request.method`, `server.address`,
+`server.port`, `url.scheme` and `http.response.status_code`, an error from status 400 on (never the
+URL's path or query, the headers or the bodies); and the custodian's read of the plan's limits
+after the call is a `read-limits` client span (`teleclaude.plan`, `teleclaude.outcome` `read` or
+`none`, `teleclaude.limited`), whose server span is the custodian's. A spawn's span on the runner
+carries `teleclaude.spawn` (the request's id) and, once started, `teleclaude.session` and
+`teleclaude.spawn.lifetime`; a refused one is an error of kind `refused`, without its reason.
 
 A failed span has status error and a short message (an error code or a redacted error).
 Spans follow the same rule as the logs: ids, method names, types and codes, never message
@@ -269,7 +305,7 @@ telemetry: # top level; a bot can override any key under its own telemetry:
   log-files: 3 # rotated files kept besides the current one (logs, metrics and traces)
   metrics: true # false: no metrics file (ctl metrics still answers)
   metrics-interval: 30s # how often a snapshot is written: 5s to 60min
-  traces: false # true: write spans to <bot>.traces.jsonl
+  traces: false # true: write spans to <bot>.traces.jsonl (and the runners' and custodian's files)
 ```
 
 ## Reading the logs from a session

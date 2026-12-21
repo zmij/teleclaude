@@ -2152,6 +2152,7 @@ export class SwitchboardServer {
           readAt: Date.now(),
         });
       },
+      traceContext: () => this.#options.telemetry?.tracer.currentContext(),
       now: Date.now,
       log: (line) => this.#log(line),
     });
@@ -12154,6 +12155,9 @@ export class SwitchboardServer {
           spec,
           deadline: Date.now() + waitMs,
           spawnId: workId,
+          // The span that asked for it (an IPC request's, an update's): the runner's span of
+          // the spawn is its child (docs/observability.md#traces).
+          ...this.#options.telemetry?.tracer.currentContext(),
         },
       });
     });

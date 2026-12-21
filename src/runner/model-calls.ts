@@ -18,6 +18,7 @@
 import type { Reply } from "../shared/client.js";
 import type { PlanInfo, PlanLimits } from "../shared/custody.js";
 import { ImageError, type ImageInput, mimeExtension, sniffMime } from "../shared/images.js";
+import { modelCallTokens } from "../shared/model-call-tokens.js";
 import {
   type ModelCallError,
   type ModelCallEvent,
@@ -29,6 +30,20 @@ import {
   type RequestBody,
   TRANSFER_CHUNK_BYTES,
 } from "../shared/protocol.js";
+import {
+  genAiProvider,
+  MODEL_CALL_OPERATION,
+  modelCallSpanName,
+  modelCallTokenAttributes,
+} from "../shared/telemetry/genai.js";
+import { tracedFetch } from "../shared/telemetry/http.js";
+import {
+  parseTraceContext,
+  type Span,
+  type TraceContext,
+  Tracer,
+  traceContextOf,
+} from "../shared/telemetry/traces.js";
 import type { ModelJobNews } from "./conversion.js";
 import type { HarnessAdapter } from "./harness/events.js";
 import type { LinkConnection, ModelCallLink } from "./link.js";
@@ -47,9 +62,16 @@ export interface ModelCallsDeps {
    * Has the custodian read a plan's limits after a call on it (`read-limits`): none when it
    * can't; never rejects. Without it: calls answer with no reading.
    */
-  readLimits?(plan: string): Promise<PlanLimits | undefined>;
+  readLimits?(plan: string, trace?: TraceContext): Promise<PlanLimits | undefined>;
+  /**
+   * The runner's tracer (docs/observability.md#traces): each call in a server span, its provider
+   * requests and the custodian's read in client spans. None, or disabled: no spans.
+   */
+  tracer?(): Tracer;
   log(line: string): void;
 }
+
+const NO_TRACER = new Tracer({ enabled: false });
 
 /** Who watches a call for hangs: the stall checks of the session whose link carried it. */
 export interface CallWatch {
@@ -135,28 +157,74 @@ export class ModelCalls {
     }
   }
 
+  /**
+   * A call in a server span of its own (docs/observability.md#traces), from the event to the
+   * answer: the child of the switchboard's span of it when the event carries its trace context,
+   * else a trace of its own (an older switchboard).
+   */
   async #run(event: ModelCallEvent, running: Running): Promise<void> {
+    const tracer = this.#deps.tracer?.() ?? NO_TRACER;
+    const span = tracer.start(modelCallSpanName(event.request.model), {
+      kind: "server",
+      parent: parseTraceContext(event.traceparent, event.tracestate) ?? null,
+      attributes: {
+        "gen_ai.operation.name": MODEL_CALL_OPERATION,
+        "gen_ai.provider.name": genAiProvider(event.provider),
+        "gen_ai.output.type": event.capability === "images.generate" ? "image" : undefined,
+        "gen_ai.request.model": event.request.model,
+        "teleclaude.capability": event.capability,
+        "teleclaude.provider": event.provider,
+        "teleclaude.harness": event.harness,
+        "teleclaude.plan": event.plan,
+        "teleclaude.model_call": event.call,
+      },
+    });
+    try {
+      await tracer.run(span, () => this.#answer(event, running, tracer, span));
+    } finally {
+      span.end();
+    }
+  }
+
+  async #answer(
+    event: ModelCallEvent,
+    running: Running,
+    tracer: Tracer,
+    span: Span,
+  ): Promise<void> {
     const { link, abort } = running;
     const signal = abort.signal;
     const read: { reading?: Promise<ModelCallReading | undefined> } = {};
     let answer: Omit<Extract<RequestBody, { type: "model-call-result" }>, "sessionId">;
     try {
-      const made = await this.#make(event, link, signal, read);
+      const made = await this.#make(event, link, signal, read, tracer);
       if (signal.aborted) {
         throw signal.reason;
       }
       answer = { type: "model-call-result", call: event.call, ...made };
+      span.setAttributes({
+        "gen_ai.response.model": event.request.model,
+        "teleclaude.outcome": "done",
+        "teleclaude.images": made.images.length,
+      });
+      const tokens = made.usage === undefined ? undefined : modelCallTokens(made.usage);
+      if (tokens !== undefined) {
+        span.setAttributes(modelCallTokenAttributes(tokens));
+      }
     } catch (error) {
       if (signal.aborted && !running.cancelled) {
+        // The switchboard ended it (its caller did) or the link closed: no answer goes.
+        span.setAttributes({ "teleclaude.outcome": "ended", "error.type": "ended" });
+        span.fail("ended");
         return;
       }
-      answer = {
-        type: "model-call-result",
-        call: event.call,
-        error: running.cancelled
-          ? { kind: "failed", message: CANCELLED_REASON }
-          : this.#errorOf(event.call, error),
-      };
+      const failure: ModelCallError = running.cancelled
+        ? { kind: "failed", message: CANCELLED_REASON }
+        : this.#errorOf(event.call, error);
+      answer = { type: "model-call-result", call: event.call, error: failure };
+      // Its kind only: never the prompt, a picture or the provider's words.
+      span.setAttributes({ "teleclaude.outcome": failure.kind, "error.type": failure.kind });
+      span.fail(failure.kind);
     }
     const reading = running.cancelled ? undefined : await read.reading;
     if (reading !== undefined) {
@@ -175,6 +243,7 @@ export class ModelCalls {
     link: ModelCallLink,
     signal: AbortSignal,
     read: { reading?: Promise<ModelCallReading | undefined> },
+    tracer: Tracer,
   ): Promise<{
     images: ModelCallPicture[];
     revisedPrompt?: string;
@@ -231,6 +300,8 @@ export class ModelCalls {
       },
       env,
       signal,
+      // Each of the provider's HTTP requests in a client span of its own, while tracing.
+      tracer.enabled ? { fetch: tracedFetch(tracer, (input, init) => fetch(input, init)) } : {},
     );
     // Once the call is over (made or failed, not ended), the custodian reads its plan's limits
     // while the pictures go up.
@@ -241,7 +312,7 @@ export class ModelCalls {
           () => undefined,
           () => undefined,
         )
-        .then(() => (signal.aborted ? undefined : this.#read(readLimits, plan.name)));
+        .then(() => (signal.aborted ? undefined : this.#read(readLimits, plan.name, tracer)));
     }
     const result = await made;
     if (result.images.length === 0) {
@@ -275,13 +346,27 @@ export class ModelCalls {
   async #read(
     read: NonNullable<ModelCallsDeps["readLimits"]>,
     plan: string,
+    tracer: Tracer,
   ): Promise<ModelCallReading | undefined> {
     let limits: PlanLimits | undefined;
+    // A client span of the custodian's read, its trace context passed on with the request.
+    const span = tracer.start("read-limits", {
+      kind: "client",
+      attributes: { "teleclaude.plan": plan },
+    });
     try {
-      limits = await read(plan);
+      limits = await tracer.run(span, () => read(plan, traceContextOf(span)));
+      span.setAttribute("teleclaude.outcome", limits === undefined ? "none" : "read");
+      if (limits !== undefined) {
+        span.setAttribute("teleclaude.limited", limits.limited);
+      }
     } catch (error) {
+      span.setAttribute("error.type", "exception");
+      span.fail((error as Error).message ?? String(error));
       this.#deps.log(`reading plan ${plan}'s limits failed: ${(error as Error).message}`);
       return undefined;
+    } finally {
+      span.end();
     }
     return limits === undefined
       ? undefined

@@ -2571,6 +2571,9 @@ describe("telemetry", () => {
       metricsIntervalMs: 120_000,
       traces: true,
     });
+    // The top-level section as it is, for the custodian (it serves no one bot).
+    expect(config.telemetry).toMatchObject({ dir: path.join(homedir(), "otel"), traces: false });
+    expect(parseConfig(bot()).telemetry).toBeUndefined();
     expect(
       parseConfig(bot("", "telemetry:\n  metrics: false\n  metrics-interval: 45\n")).bots.get("a")
         ?.telemetry,

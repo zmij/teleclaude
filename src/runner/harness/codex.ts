@@ -798,5 +798,8 @@ export const codexAdapter: HarnessAdapter = {
   },
   // Image generation, on a Codex custody plan that allows it (docs/design/model-tools.md).
   modelCapabilities: (plan, env) => codexModelCapabilities(plan, env),
-  modelCall: (call, env, signal) => codexModelCall(call, env, signal),
+  modelCall: (call, env, signal, tools) =>
+    codexModelCall(call, env, signal, {
+      ...(tools?.fetch !== undefined && { fetch: tools.fetch }),
+    }),
 };

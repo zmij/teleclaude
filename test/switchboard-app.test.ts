@@ -23,6 +23,7 @@ import {
 } from "../src/shared/config.js";
 import type { GuardConfig, GuardRules } from "../src/shared/guard.js";
 import { parseInlineConfig } from "../src/shared/inline.js";
+import type { ModelCallEvent } from "../src/shared/model-calls.js";
 import type { MySettings, SessionEvent, UsageReport } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
 import { parseSchedule } from "../src/shared/schedule.js";
@@ -9489,6 +9490,7 @@ lines.on("line", async (line) => {
           ],
         },
       });
+      const givenEvents: ModelCallEvent[] = [];
       const given = async () => {
         await vi.waitFor(() =>
           expect(events.some((each) => each.type === "model-call")).toBe(true),
@@ -9498,6 +9500,7 @@ lines.on("line", async (line) => {
         if (event?.type !== "model-call") {
           throw new Error("no call");
         }
+        givenEvents.push(event);
         return event.call;
       };
       const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -9649,6 +9652,10 @@ lines.on("line", async (line) => {
       expect(calls[2]?.attributes["gen_ai.usage.output_tokens"]).toBeUndefined();
       expect(calls[2]?.attributes["teleclaude.outcome"]).toBe("done");
       expect(JSON.stringify(calls)).not.toMatch(/a cat/);
+      // Each call's event carries its span's trace context: the runner's span is its child.
+      expect(givenEvents.map((each) => each.traceparent)).toEqual(
+        calls.map((span) => `00-${span.traceId}-${span.spanId}-01`),
+      );
     });
   });
 

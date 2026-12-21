@@ -301,6 +301,11 @@ clock is involved. A read takes as long as the provider's answer (`codex app-ser
 deadline): it holds neither a `stop` nor the connection's next request, and the runner asks without
 the client's deadline, outside its one-at-a-time queue.
 
+While traces are on, the runner's `read-limits` carries its span's W3C trace context
+(`traceparent`, `tracestate`), and the custodian writes a server span of the read, that span's
+child, to `custodian.traces.jsonl` ([Observability](../observability.md#traces)); a request
+without one starts a trace of its own, and an older custodian ignores it.
+
 A custodian from before `read-limits` doesn't know the request: it closes the connection (and
 since then, a custodian answers a request of a type it doesn't know with an error). The runner
 takes either as no reading, logged once until a read works again; the runner's version check

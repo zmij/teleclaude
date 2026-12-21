@@ -11,6 +11,11 @@
  * chain (an admin action waiting for the owner's confirmation) passes its
  * span explicitly.
  *
+ * Across processes (the switchboard giving a runner a model call, a runner asking its custodian)
+ * the parent goes as W3C trace context (`traceparent`, `tracestate`): the callee's span is a child
+ * of the caller's, in the same trace, written to the callee's own file
+ * (docs/observability.md#traces).
+ *
  * Per the OTLP JSON mapping: trace and span ids are lowercase hex (not
  * base64), times are decimal strings, `kind` and `status.code` are integers.
  * Attributes follow the logs' content rule: no message content; string values
@@ -24,16 +29,34 @@ import { type Attributes, keyValues, type Scope } from "./otlp.js";
 export const SPAN_KIND = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 } as const;
 export type SpanKind = keyof typeof SPAN_KIND;
 
+/** A span as another process knows it: from a `traceparent` (and `tracestate`). */
+export interface SpanContext {
+  traceId: string;
+  spanId: string;
+  traceState?: string | undefined;
+}
+
+/** W3C trace context as it goes on the wire: the fields' names are the HTTP headers'. */
+export interface TraceContext {
+  traceparent: string;
+  tracestate?: string;
+}
+
 export interface SpanOptions {
   kind?: SpanKind;
   attributes?: Attributes;
-  /** An explicit parent; `null` starts a new trace; omitted: the current span, if any. */
-  parent?: Span | null;
+  /**
+   * An explicit parent: a span of this process, or another process's (from its trace context);
+   * `null` starts a new trace; omitted: the current span, if any.
+   */
+  parent?: Span | SpanContext | null;
 }
 
 export interface Span {
   readonly traceId: string;
   readonly spanId: string;
+  /** The `tracestate` it carries on (its remote parent's). */
+  readonly traceState?: string | undefined;
   readonly recording: boolean;
   setAttribute(key: string, value: Attributes[string]): void;
   setAttributes(attributes: Attributes): void;
@@ -47,6 +70,7 @@ export interface SpanRecord {
   traceId: string;
   spanId: string;
   parentSpanId?: string;
+  traceState?: string;
   name: string;
   kind: SpanKind;
   start: number;
@@ -91,17 +115,28 @@ export class Tracer {
     return this.#options.enabled ? this.#current.getStore() : undefined;
   }
 
+  /** The current span's trace context, to pass on to another process; none when not tracing. */
+  currentContext(): TraceContext | undefined {
+    const span = this.current;
+    return span === undefined ? undefined : traceContextOf(span);
+  }
+
   start(name: string, options: SpanOptions = {}): Span {
     if (!this.#options.enabled) {
       return NOOP;
     }
     const parent = options.parent === undefined ? this.#current.getStore() : options.parent;
-    const recordingParent = parent !== null && parent?.recording === true ? parent : undefined;
+    // A span of this process counts while it records; another process's always does.
+    const linked =
+      parent === null || parent === undefined || ("recording" in parent && !parent.recording)
+        ? undefined
+        : parent;
     return new RecordingSpan(
       name,
       options.kind ?? "internal",
-      recordingParent?.traceId ?? randomBytes(16).toString("hex"),
-      recordingParent?.spanId,
+      linked?.traceId ?? randomBytes(16).toString("hex"),
+      linked?.spanId,
+      linked?.traceState,
       options.attributes ?? {},
       this.#options,
     );
@@ -149,6 +184,7 @@ class RecordingSpan implements Span {
     readonly kind: SpanKind,
     readonly traceId: string,
     readonly parentSpanId: string | undefined,
+    readonly traceState: string | undefined,
     attributes: Attributes,
     readonly options: TracerOptions,
   ) {
@@ -185,6 +221,7 @@ class RecordingSpan implements Span {
         traceId: this.traceId,
         spanId: this.spanId,
         ...(this.parentSpanId !== undefined && { parentSpanId: this.parentSpanId }),
+        ...(this.traceState !== undefined && { traceState: this.traceState }),
         name: this.name,
         kind: this.kind,
         start: this.#start,
@@ -219,6 +256,7 @@ export function encodeSpanLine(span: SpanRecord, resource: Attributes, scope: Sc
                 traceId: span.traceId,
                 spanId: span.spanId,
                 ...(span.parentSpanId !== undefined && { parentSpanId: span.parentSpanId }),
+                ...(span.traceState !== undefined && { traceState: span.traceState }),
                 name: span.name,
                 kind: SPAN_KIND[span.kind],
                 startTimeUnixNano: nanos(span.start),
@@ -233,4 +271,68 @@ export function encodeSpanLine(span: SpanRecord, resource: Attributes, scope: Sc
       },
     ],
   });
+}
+
+/** `traceparent`: version 00, a trace id, the parent's span id, flags (W3C Trace Context). */
+const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+/** `tracestate`: list members of printable ASCII, within the specification's 512 characters. */
+const TRACESTATE = /^[\x20-\x7e]{1,512}$/;
+
+/** A recording span's trace context (sampled: it is written); none for a span that isn't. */
+export function traceContextOf(span: Span): TraceContext | undefined {
+  if (!span.recording) {
+    return undefined;
+  }
+  return {
+    traceparent: `00-${span.traceId}-${span.spanId}-01`,
+    ...(span.traceState !== undefined && { tracestate: span.traceState }),
+  };
+}
+
+/**
+ * Another process's span from its trace context off the wire; undefined when there is none or it
+ * is not one (all-zero ids, version ff, a later version's that doesn't parse as 00's). A bad
+ * `tracestate` is left out, as the specification has it.
+ */
+export function parseTraceContext(
+  traceparent: unknown,
+  tracestate?: unknown,
+): SpanContext | undefined {
+  if (typeof traceparent !== "string") {
+    return undefined;
+  }
+  // A later version may add fields after these: its first four parse as 00's.
+  const head =
+    traceparent.length > 55 && traceparent[55] === "-" ? traceparent.slice(0, 55) : traceparent;
+  const match = TRACEPARENT.exec(head);
+  if (match === null) {
+    return undefined;
+  }
+  const [, version, traceId, spanId] = match as unknown as [string, string, string, string];
+  if (
+    version === "ff" ||
+    (version === "00" && head !== traceparent) ||
+    /^0+$/.test(traceId) ||
+    /^0+$/.test(spanId)
+  ) {
+    return undefined;
+  }
+  const state =
+    typeof tracestate === "string" && TRACESTATE.test(tracestate) ? tracestate : undefined;
+  return { traceId, spanId, ...(state !== undefined && { traceState: state }) };
+}
+
+/**
+ * The trace context fields of a request or event off the wire, as they are kept: valid ones only
+ * (a bad one is dropped, never the request: tracing is no reason to refuse work).
+ */
+export function traceContextFields(record: Record<string, unknown>): Partial<TraceContext> {
+  const parsed = parseTraceContext(record.traceparent, record.tracestate);
+  if (parsed === undefined) {
+    return {};
+  }
+  return {
+    traceparent: record.traceparent as string,
+    ...(parsed.traceState !== undefined && { tracestate: parsed.traceState }),
+  };
 }

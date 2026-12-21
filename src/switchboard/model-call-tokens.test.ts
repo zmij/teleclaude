@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { modelCallTokens } from "../shared/model-call-tokens.js";
 import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
-import { modelCallTokens } from "./model-call-tokens.js";
 import { SwitchboardTelemetry } from "./telemetry.js";
 
 describe("a model call's tokens", () => {

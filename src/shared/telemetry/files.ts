@@ -14,8 +14,10 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { TelemetryConfig } from "../config.js";
 import type { LogSink } from "./logger.js";
 import { type Attributes, encodeLogLine, type Scope } from "./otlp.js";
+import { encodeSpanLine, Tracer } from "./traces.js";
 
 /** The default telemetry folder: `$XDG_STATE_HOME/teleclaude/otel` (macOS `~/Library/Logs/teleclaude/otel`). */
 export function defaultTelemetryDir(
@@ -43,6 +45,76 @@ export function metricsFilePath(dir: string, bot: string): string {
 /** A bot's traces file (OTLP/JSON spans). */
 export function tracesFilePath(dir: string, bot: string): string {
   return path.join(dir, `${bot}.traces.jsonl`);
+}
+
+/**
+ * A runner's traces file: `runner-<name>.traces.jsonl`, its name made safe for a file name (a
+ * runner is named after its folder, or `--name`).
+ */
+export function runnerTracesFilePath(dir: string, name: string): string {
+  const safe =
+    name
+      .replace(/[^A-Za-z0-9_.-]/g, "_")
+      .replace(/^\.+/, "_")
+      .slice(0, 64) || "runner";
+  return path.join(dir, `runner-${safe}.traces.jsonl`);
+}
+
+/** The custodian's traces file (one custodian per OS user). */
+export function custodianTracesFilePath(dir: string): string {
+  return path.join(dir, "custodian.traces.jsonl");
+}
+
+/**
+ * The telemetry section whose traces a process that serves several bots writes by (a runner,
+ * the custodian): the first of theirs that writes traces; none: it writes none.
+ */
+export function tracingSection(
+  sections: readonly (TelemetryConfig | undefined)[],
+): TelemetryConfig | undefined {
+  return sections.find((section) => section?.traces === true);
+}
+
+export interface FileTracerOptions {
+  /** The telemetry section it writes by; none, or traces off: a disabled tracer, no file. */
+  telemetry: TelemetryConfig | undefined;
+  /** The file in the telemetry folder. */
+  file: (dir: string) => string;
+  resource: Attributes;
+  scope: Scope;
+  /** Applied to string attribute values (the logger's token redaction). */
+  redact?: (text: string) => string;
+  /** Told when the file can't be made (the tracer is disabled then). */
+  warn: (line: string) => void;
+}
+
+/**
+ * A tracer writing each finished span as an OTLP/JSON line to a rotating file in the telemetry
+ * folder (`telemetry.dir`, the log files' size and count): the switchboard's, a runner's, the
+ * custodian's. Off, or the file can't be made: a disabled tracer, and no file.
+ */
+export function fileTracer(options: FileTracerOptions): Tracer {
+  const { telemetry } = options;
+  if (telemetry?.traces !== true) {
+    return new Tracer({ enabled: false });
+  }
+  const file = options.file(telemetry.dir ?? defaultTelemetryDir());
+  let rotating: RotatingFile;
+  try {
+    rotating = new RotatingFile({
+      file,
+      maxBytes: telemetry.logMaxBytes,
+      keep: telemetry.logFiles,
+    });
+  } catch (error) {
+    options.warn(`no telemetry file ${file}: ${(error as Error).message}`);
+    return new Tracer({ enabled: false });
+  }
+  return new Tracer({
+    enabled: true,
+    ...(options.redact !== undefined && { redact: options.redact }),
+    sink: (span) => rotating.append(encodeSpanLine(span, options.resource, options.scope)),
+  });
 }
 
 /** Creates the folder (0700) if needed and refuses one that isn't a directory. */

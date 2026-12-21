@@ -5,8 +5,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { askOver, claudeCredentials } from "../runner/custody.js";
 import type { CustodyAdapter, LimitsReading } from "../runner/harness/events.js";
-import type { CustodianReply } from "../shared/custody.js";
-import { custodyPaths } from "../shared/custody.js";
+import type { CustodianReply, CustodianRequest } from "../shared/custody.js";
+import { custodyPaths, parseCustodianRequest } from "../shared/custody.js";
+import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
 import {
   Custodian,
   type CustodyFiles,
@@ -396,6 +397,7 @@ describe("Custodian reading plans' limits", () => {
   function reading(
     files: CustodyFiles,
     readers: Pick<CustodyAdapter, "provider" | "readLimits">[],
+    tracer?: Tracer,
   ) {
     let now = 1_700_000_000_000;
     return new Custodian({
@@ -406,8 +408,54 @@ describe("Custodian reading plans' limits", () => {
       log: () => {},
       limitReaders: readers,
       now: () => now++,
+      ...(tracer !== undefined && { tracer }),
     });
   }
+
+  it("writes a server span of a read, the child of the runner's span of it", async () => {
+    const spans: SpanRecord[] = [];
+    const codex = reader();
+    const keeper = reading(
+      files(),
+      [codex.adapter],
+      new Tracer({ enabled: true, sink: (span) => spans.push(span) }),
+    );
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const request = parseCustodianRequest({
+      id: 1,
+      type: "read-limits",
+      plan: "images",
+      traceparent: `00-${traceId}-00f067aa0ba902b7-01`,
+    });
+    expect(request).toMatchObject({ traceparent: `00-${traceId}-00f067aa0ba902b7-01` });
+    const reply = keeper.handle(request as CustodianRequest);
+    await vi.waitFor(() => expect(codex.started).toHaveLength(1));
+    codex.started[0]?.resolve({ windows: WINDOWS, limited: false });
+    expect(await reply).toMatchObject({ ok: true, type: "limits" });
+    expect(spans).toEqual([
+      expect.objectContaining({
+        name: "read-limits",
+        kind: "server",
+        traceId,
+        parentSpanId: "00f067aa0ba902b7",
+        attributes: {
+          "teleclaude.plan": "images",
+          "teleclaude.outcome": "read",
+          "teleclaude.limited": false,
+        },
+      }),
+    ]);
+    // An older runner's request (no context): a trace of its own.
+    const again = keeper.handle({ id: 2, type: "read-limits", plan: "images" });
+    await vi.waitFor(() => expect(codex.started).toHaveLength(2));
+    codex.started[1]?.resolve(undefined);
+    await again;
+    expect(spans[1]).toMatchObject({
+      name: "read-limits",
+      attributes: { "teleclaude.outcome": "none" },
+    });
+    expect(spans[1]?.parentSpanId).toBeUndefined();
+  });
 
   it("reads a plan's limits by its provider's adapter, keeps them, and answers with them", async () => {
     const codex = reader();

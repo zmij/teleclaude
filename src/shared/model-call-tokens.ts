@@ -7,7 +7,7 @@
  * apart from text, so the split is kept. Whatever a total holds beyond its split is of no known
  * modality.
  */
-import { MAX_METER_TOKENS } from "../shared/protocol.js";
+import { MAX_METER_TOKENS } from "./protocol.js";
 
 export interface ModelCallTokens {
   /** Every input token, cached ones included (as the GenAI conventions count them). */

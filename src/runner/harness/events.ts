@@ -279,13 +279,22 @@ export interface HarnessAdapter {
    * Makes one model call the switchboard gave the runner (docs/design/model-tools.md#the-wire):
    * one picture, on a plan that allows it, in `env` (this process's with the plan's
    * credentials), with no session. Rejects with an `ImageError` for the provider's failures; ends
-   * when `signal` aborts. Without it: the harness makes no model calls.
+   * when `signal` aborts. Its HTTP requests go through `tools.fetch` when given (the runner's,
+   * which writes a client span of each: docs/observability.md#traces). Without it: the harness
+   * makes no model calls.
    */
   modelCall?(
     call: ModelCallJob,
     env: Readonly<Record<string, string | undefined>>,
     signal: AbortSignal,
+    tools?: ModelCallTools,
   ): Promise<ImageResult>;
+}
+
+/** What the runner lends a harness's model call. */
+export interface ModelCallTools {
+  /** The `fetch` its HTTP requests go through. */
+  fetch?: typeof fetch;
 }
 
 /** One call as a harness makes it: its inputs fetched already. */

@@ -403,7 +403,7 @@ telemetry: # optional: the switchboard's OpenTelemetry files (never sent anywher
   log-files: 3 # rotated files kept besides the current one (logs, metrics, traces)
   metrics: true # write <bot>.metrics.jsonl; false turns the file off
   metrics-interval: 30s # how often a metrics snapshot is written (5s to 60min)
-  traces: false # write spans to <bot>.traces.jsonl
+  traces: false # write spans to <bot>.traces.jsonl (and its runners' and the custodian's files)
 ```
 
 ### Reloading the config

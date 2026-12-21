@@ -19,6 +19,7 @@ import { parse } from "yaml";
 import { CAPABILITIES, type Capability, isCapability } from "./grants.js";
 import { encode } from "./ndjson.js";
 import type { LimitWindow } from "./protocol.js";
+import { traceContextFields } from "./telemetry/traces.js";
 
 /** A plan's name: a folder's name under `custody/`, so no dots, slashes or spaces. */
 export const PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -275,7 +276,17 @@ export type CustodianRequest =
    * model call on it: kept as its newest reading, and answered. Requests for a plan while one is
    * read share reads (the custodian's `LimitReads`).
    */
-  | { id: number; type: "read-limits"; plan: string }
+  | {
+      id: number;
+      type: "read-limits";
+      plan: string;
+      /**
+       * The W3C trace context of the runner's span of the read (docs/observability.md#traces):
+       * the custodian's span of it is its child. Older custodians ignore it.
+       */
+      traceparent?: string;
+      tracestate?: string;
+    }
   /** Stop the custodian, once no request is in flight. */
   | { id: number; type: "stop" };
 
@@ -403,7 +414,7 @@ export function parseCustodianRequest(value: unknown): CustodianRequest | undefi
     }
     case "read-limits":
       return typeof raw.plan === "string" && PLAN_NAME.test(raw.plan)
-        ? { id, type: "read-limits", plan: raw.plan }
+        ? { id, type: "read-limits", plan: raw.plan, ...traceContextFields(raw) }
         : undefined;
     case "plans":
     case "version":

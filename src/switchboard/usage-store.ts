@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { ModelCallTokens } from "../shared/model-call-tokens.js";
 import type {
   Meter,
   UsageBy,
@@ -9,7 +10,6 @@ import type {
   UsageTotals,
 } from "../shared/protocol.js";
 import { UNKNOWN_TRIGGER, type UsageTrigger } from "../shared/usage-trigger.js";
-import type { ModelCallTokens } from "./model-call-tokens.js";
 
 /**
  * Daily token roll-ups as schema 25 made them: what each session spent through

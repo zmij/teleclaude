@@ -19,6 +19,7 @@ import {
   type ImageFormat,
   type ImageModelInfo,
 } from "./images.js";
+import { traceContextFields } from "./telemetry/traces.js";
 
 /** Whether a capability can be called now, and why not, with the fix: `status` and `doctor` show it. */
 export type ModelReady = { ok: true } | { ok: false; why: string; fix?: string };
@@ -214,6 +215,13 @@ export interface ModelCallEvent {
   harness: string;
   plan: string;
   request: ModelCallSpec;
+  /**
+   * The W3C trace context of the switchboard's span of the call (docs/observability.md#traces),
+   * when it writes traces: the runner's span of it is that span's child. Absent from older
+   * switchboards; older runners ignore it.
+   */
+  traceparent?: string;
+  tracestate?: string;
 }
 
 /** Why a call failed, as the runner answers it: the provider error's kinds, no log-only detail. */
@@ -296,6 +304,7 @@ export function parseModelCallEvent(value: unknown): ModelCallEvent | undefined 
     provider,
     harness,
     plan,
+    ...traceContextFields(value),
     request: {
       model,
       prompt,

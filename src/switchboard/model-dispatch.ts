@@ -28,6 +28,7 @@ import type {
   ModelCallSpec,
 } from "../shared/model-calls.js";
 import type { ModelCallReading } from "../shared/protocol.js";
+import type { TraceContext } from "../shared/telemetry/traces.js";
 import type { Servable } from "./model-facts.js";
 
 /** A runner's link: its connection and the session it registered. */
@@ -113,6 +114,12 @@ export interface ModelDispatchDeps {
    * fact, by the link's user and host.
    */
   planReading?(link: RunnerLink, plan: string, reading: ModelCallReading): void;
+  /**
+   * The trace context of the span current when a call is given (the call's own, `modelCall` in
+   * telemetry.ts): it goes with the `model-call` event, so the runner's span of the call is its
+   * child (docs/observability.md#traces). None: not tracing.
+   */
+  traceContext?(): TraceContext | undefined;
   now(): number;
   log(line: string): void;
 }
@@ -263,6 +270,7 @@ export class ModelDispatch {
         provider: request.provider,
         harness: chosen.capability.harness,
         plan: chosen.capability.plan,
+        ...this.#deps.traceContext?.(),
         request: {
           model,
           prompt: request.prompt,

@@ -9,6 +9,7 @@ import { isUuid } from "../src/shared/identity.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { RoleDefinition } from "../src/shared/roles.js";
 import type { BusinessMessageEvent } from "../src/shared/secretary.js";
+import { Tracer } from "../src/shared/telemetry/traces.js";
 import {
   type DraftRequest,
   frontDeskLimitWarning,
@@ -34,6 +35,7 @@ describe("statusTopicName", () => {
 });
 
 import { MessageStore } from "../src/switchboard/store.js";
+import { SwitchboardTelemetry } from "../src/switchboard/telemetry.js";
 
 const OWNER_CHAT = 1001;
 const GROUP_CHAT = -100500;
@@ -1210,6 +1212,38 @@ describe("switchboard IPC with several sessions", () => {
           error: "the name x is taken here",
         });
         expect(await asked).toEqual({ ok: false, reason: "the name x is taken here" });
+      });
+
+      it("passes the asking span's trace context with the spawn, while tracing", async () => {
+        await server.close();
+        const telemetry = new SwitchboardTelemetry({
+          tracer: new Tracer({ enabled: true, sink: () => {} }),
+        });
+        server = new SwitchboardServer({
+          messenger: owner,
+          ownerChatId: OWNER_CHAT,
+          canSendTo: (chatId) => chatId === OWNER_CHAT,
+          idleTimeoutMs: 60_000,
+          onIdle: () => {},
+          telemetry,
+        });
+        await server.listen(socketPath);
+        const hosted = await runner("w");
+        let asking: { traceId: string; spanId: string } | undefined;
+        const asked = telemetry.tracer.withSpan("ask", {}, async (span) => {
+          asking = span;
+          return server.spawnForOwner(undefined, { folder: { kind: "root" } });
+        });
+        const event = await spawnEvent(hosted.events);
+        expect(event.traceparent).toBe(`00-${asking?.traceId}-${asking?.spanId}-01`);
+        await hosted.connection.request({
+          type: "spawn-answer",
+          sessionId: "w",
+          request: event.request,
+          error: "no",
+        });
+        await asked;
+        telemetry.close();
       });
 
       it("refuses without a runner", async () => {

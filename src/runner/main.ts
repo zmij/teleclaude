@@ -79,6 +79,7 @@ import {
   proveUser,
   resolveTarget,
 } from "../shared/switchboard.js";
+import { Tracer } from "../shared/telemetry/traces.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { BriefKeeper, briefCommand, briefStateOf, briefText } from "./briefs.js";
@@ -200,6 +201,7 @@ import {
   type SupervisorDeps,
   supervise,
 } from "./supervisor.js";
+import { runnerTracer, tracedSpawn } from "./traces.js";
 import {
   entryOf,
   followsUpdates,
@@ -695,6 +697,8 @@ async function runRunner(run: RunArgs): Promise<number> {
       ...(await codexCredentials(plan.name, (request) => held.ask(request))),
     };
   };
+  // The runner's spans: disabled until its bots' telemetry is known (below).
+  let tracer: Tracer = new Tracer({ enabled: false });
   // The calls its switchboards give it: without custody it has no plan, so it makes none.
   const modelCalls = new ModelCalls({
     adapters: HARNESS_ADAPTERS,
@@ -702,8 +706,8 @@ async function runRunner(run: RunArgs): Promise<number> {
     planEnv: modelPlanEnv,
     // After a call, the custodian reads its plan's limits (and keeps them for the user's other
     // runners); this runner's sessions learn them too.
-    readLimits: async (plan) => {
-      const limits = await planLimits.read(plan);
+    readLimits: async (plan, trace) => {
+      const limits = await planLimits.read(plan, trace);
       if (limits !== undefined) {
         planReadings.learn(plan, {
           limited: limits.limited,
@@ -713,6 +717,8 @@ async function runRunner(run: RunArgs): Promise<number> {
       }
       return limits;
     },
+    // Its spans (docs/observability.md#traces): the tracer is made once the runner's bots are known.
+    tracer: () => tracer,
     log,
   });
   const makeModelTools = (): ModelCapabilities =>
@@ -836,6 +842,18 @@ async function runRunner(run: RunArgs): Promise<number> {
       log(`no terminal in the owner's chat of ${other.bot}: ${(error as Error).message}`);
     }
   }
+
+  // Its spans, to its own file, when one of its bots writes traces (docs/observability.md#traces).
+  tracer = runnerTracer({
+    telemetry: [target.bot.telemetry, ...terminals.map((other) => other.target.bot.telemetry)],
+    name,
+    bot: target.bot.name,
+    host: hostname(),
+    user: userInfo().username,
+    version: readBuild().version,
+    pid: process.pid,
+    warn: log,
+  });
 
   // The runner's sessions, by name: its own, and the ones it spawned (docs/design/spawning.md).
   const sessions = new Map<string, RunningSession>();
@@ -1018,8 +1036,8 @@ async function runRunner(run: RunArgs): Promise<number> {
   };
   // One spawn at a time: each one's name is checked against the ones before it.
   let spawning: Promise<unknown> = Promise.resolve();
-  /** Takes a spawn that came on a session's link (`from`), or on the runner's own (none). */
-  const takeSpawn =
+  /** Makes a spawn that came on a session's link (`from`), or on the runner's own (none). */
+  const takeSpawnUntraced =
     (from: string | undefined): SpawnHandler =>
     (event) => {
       const next = spawning.then(async () => {
@@ -1093,6 +1111,9 @@ async function runRunner(run: RunArgs): Promise<number> {
       spawning = next.catch(() => undefined);
       return next;
     };
+  /** Takes a spawn, in a span of its own (docs/observability.md#traces). */
+  const takeSpawn = (from: string | undefined): SpawnHandler =>
+    tracedSpawn(() => tracer, takeSpawnUntraced(from));
 
   // The model the config or the command line gives claude: the own session's, until switched.
   const defaultModel = modelOf([...effective.configArgs, ...run.extraArgs]);

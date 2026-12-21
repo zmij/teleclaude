@@ -54,6 +54,7 @@ import {
 } from "../shared/format.js";
 import { formatJobsReport } from "../shared/jobs.js";
 import { describeJoinSource } from "../shared/join-source.js";
+import { modelCallTokens } from "../shared/model-call-tokens.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, type OneShotLinkSpec } from "../shared/one-shot-links.js";
 import { botPaths } from "../shared/paths.js";
 import type {
@@ -184,7 +185,6 @@ import {
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
-import { modelCallTokens } from "./model-call-tokens.js";
 import { noticeSilent } from "./notices.js";
 import type { LinkPlace } from "./one-shot-links.js";
 import { OwnerRequests } from "./owner-requests.js";
