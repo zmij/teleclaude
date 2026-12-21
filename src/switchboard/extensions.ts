@@ -31,7 +31,6 @@ import {
   type FormHandle,
   type HelperAnswer,
   type HelperAsk,
-  type JobWatch,
   type ObservedEvent,
   type PermissionCheck,
   type PermissionVerdict,
@@ -63,6 +62,7 @@ import {
   MAX_CHANNEL_TIMEOUT_MS,
   type RunnerPeer,
 } from "../shared/extension-channel.js";
+import type { Capability } from "../shared/grants.js";
 import { cleanFailure, type ImageResultEvent, madeImages } from "../shared/model-results.js";
 import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
 import type { Logger } from "../shared/telemetry/logger.js";
@@ -73,6 +73,7 @@ import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
 import { routeProblem } from "./http-routes.js";
 import type { ImageCall } from "./image-usage-store.js";
+import type { ModelCallOutcome, ModelCallRequest, ModelServer } from "./model-dispatch.js";
 import type { HeadSide } from "./runner-channel.js";
 import type { SessionMessageCursor, StoredSessionMessage } from "./session-message-store.js";
 import {
@@ -342,15 +343,10 @@ export interface ExtensionHostDeps {
     event: ImageResultEvent,
     images: readonly { bytes: Uint8Array; name: string }[],
   ) => Promise<void>;
-  /**
-   * Watches a session's model job through that session's runner (`sdk.jobs.watch`): its runner,
-   * when it has one, is told the job runs until `end`, and may cancel it (`cancel`). None:
-   * sessions' jobs are not watched.
-   */
-  watchSessionJob?: (
-    identity: string,
-    job: { key: string; line: string; cancel?: () => void },
-  ) => JobWatch;
+  /** Gives a model call to a capable runner (`sdk.models.call`; none: no runner makes any). */
+  callModel?: (request: ModelCallRequest, signal: AbortSignal) => Promise<ModelCallOutcome>;
+  /** The runners that serve a capability now (`sdk.models.servers`). */
+  modelServers?: (capability: Capability) => ModelServer[];
   /** The bot's upload limit (`sdk.apps.uploadMaxBytes`; default: the one-shot links' default). */
   uploadMaxBytes?: () => number;
   /** Counts an image call in the bot's roll-up (`sdk.metering.images`; none: not counted). */
@@ -845,38 +841,14 @@ export class ExtensionHost {
           );
         },
       },
-      jobs: {
-        watch: (job) => {
-          if (job.session !== undefined) {
-            const watch = deps.watchSessionJob?.(job.session.identity, {
-              key: `${name}:${job.id}`,
-              line: job.line,
-              ...(job.cancel !== undefined && { cancel: job.cancel.run }),
-            });
-            let ended = false;
-            return {
-              end: () => {
-                if (!ended) {
-                  ended = true;
-                  watch?.end();
-                }
-              },
-              pause: () => {
-                if (!ended) {
-                  watch?.pause();
-                }
-              },
-              resume: () => {
-                if (!ended) {
-                  watch?.resume();
-                }
-              },
-            };
-          }
-          // No runner to watch it (an app's job): nothing watches it yet; model calls are
-          // moving into the runners' harness hosts (docs/design/model-tools.md#hangs).
-          return { end: () => {}, pause: () => {}, resume: () => {} };
-        },
+      models: {
+        call: (request, signal) =>
+          deps.callModel?.(request, signal) ??
+          Promise.resolve({
+            ok: false,
+            failure: { kind: "unavailable", message: "no runner makes model calls here" },
+          }),
+        servers: (capability) => deps.modelServers?.(capability) ?? [],
       },
       metering: {
         images: (call) => {

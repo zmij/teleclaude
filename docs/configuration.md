@@ -851,26 +851,29 @@ telegram:
   my_bot:
     extensions:
       images: # optional: image generation for sessions and Mini Apps; no section, no tools
-        provider: codex # required: Codex's image endpoints, with the Codex CLI's sign-in, where Codex's own image tool works (images.md); the only provider so far
-        model: gpt-image-2 # optional: the provider's image model; default gpt-image-2
+        provider: codex # required: Codex's image endpoints, made by runners on Codex custody plans that allow them (images.md); the only provider so far
+        model: gpt-image-2 # optional: the provider's image model; default the first the runners offer (gpt-image-2)
         max-count: 4 # optional (4 is an example): the most pictures one call may ask for, a whole number from 1; default no limit
         permission-timeout: 5m # optional: how long a permission prompt waits for you (90s, 2m, 1h); default 5m
         default-keep: 7d # optional (7d is an example): how long a Mini App's result is kept when its call gives no keep, a duration or forever; default forever
         max-keep: 30d # optional: the longest a Mini App may ask to keep a result, a duration (7d, 1m for months) or forever; a longer keep is refused; default no ceiling
 ```
 
-A session's image calls are watched for hangs by its runner, with the runner's `stall:` thresholds
-([Sessions](#sessions); [Images: when a call hangs](images.md#when-a-call-hangs)), and an app's
-request body is bound by `apps.links.upload-max-size`.
+The switchboard makes no model calls: each picture is made by a linked runner whose user's custody
+plan allows it ([Model tools on a plan](#model-tools-on-a-plan);
+[Images: where the calls run](images.md#where-the-calls-run)). That runner watches the call for
+hangs with its `stall:` thresholds ([Sessions](#sessions);
+[Images: when a call hangs](images.md#when-a-call-hangs)), and an app's request body is bound by
+`apps.links.upload-max-size`.
 
-A provider that is configured but can't be called now (for Codex: the CLI not installed or signed
-out, or a sign-in, plan or provider Codex's own image tool doesn't work with; see
-[Images](images.md#the-codex-provider)) is shown in `/teleclaude status` and `/teleclaude doctor` with the fix;
-the bot runs on. A call asking for more pictures than `max-count` is refused as invalid; the Codex
-provider makes one picture per request, so a call for several makes several requests. A mistake in
-the section turns only this extension off, shown there too. The section may sit in a
-[settings file](#settings-files): the Codex provider has no credentials of its own (it uses the
-Codex CLI's sign-in).
+`/teleclaude status` and `/teleclaude doctor` show the runners that make the pictures, or, when none
+can, why (for Codex: no runner linked whose plan allows it, the CLI not installed or the plan's
+sign-in signed out, or a sign-in, plan or provider Codex's own image tool doesn't work with; see
+[Images](images.md#the-codex-provider)) with the fix; the bot runs on. A call asking for more
+pictures than `max-count` is refused as invalid; each picture is one call, so a call for several
+makes several, in parallel. A mistake in the section turns only this extension off, shown there
+too. The section may sit in a [settings file](#settings-files): it holds no credentials (they are
+the custody plans').
 
 ## Inline mode
 

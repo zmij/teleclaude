@@ -37,6 +37,7 @@ import type {
 } from "../shared/code-commands.js";
 import type { CommandConfig, HandoffUnavailable, Secret } from "../shared/config.js";
 import type { Formatted } from "../shared/format.js";
+import type { Capability } from "../shared/grants.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { cleanSessionName, MAX_IDENTITY_NAME } from "../shared/identity.js";
 import type { ImageUsageBy, ImageUsageReport } from "../shared/image-usage.js";
@@ -283,6 +284,12 @@ import {
 import { ago } from "./health.js";
 import type { TimerFire, TimerFireSkipped } from "./jobs.js";
 import { clockText, readingOf, untilText } from "./limits.js";
+import {
+  type ModelCallOutcome,
+  type ModelCallRequest,
+  ModelDispatch,
+  type ModelServer,
+} from "./model-dispatch.js";
 import { type LinkedFacts, type Servable, servable } from "./model-facts.js";
 import {
   Multicasts,
@@ -1654,17 +1661,6 @@ interface MulticastCollection {
   at: number;
 }
 
-/** A session's model job in flight (docs/design/model-tools.md#hangs). */
-interface ModelJobRecord {
-  identity: string;
-  line: string;
-  /** When it started, moved on by the time it waited on the owner: its age is `now - since`. */
-  since: number;
-  /** It waits on the owner (a grant prompt) since then: its age stands still. */
-  pausedAt?: number;
-  cancel?: () => void;
-}
-
 export class SwitchboardServer {
   readonly #attachments: Attachments;
   readonly #connections = new Map<ConnectionId, Socket>();
@@ -1904,10 +1900,10 @@ export class SwitchboardServer {
     }
   >();
   /**
-   * Sessions' model jobs in flight, by key (docs/design/model-tools.md#hangs): whose, what the
-   * runner's notice calls it, since when, and how a Cancel ends it.
+   * Model calls given to the linked runners (docs/design/model-tools.md#picking-runners): the
+   * switchboard makes none of its own.
    */
-  readonly #modelJobs = new Map<string, ModelJobRecord>();
+  readonly #modelCalls: ModelDispatch;
   /**
    * Sessions whose runner is linking: their topic is being found or made. A topic sync
    * makes none for them meanwhile, so a session that attaches while its runner links
@@ -2118,6 +2114,19 @@ export class SwitchboardServer {
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
+    this.#modelCalls = new ModelDispatch({
+      servable: () => this.servableModels(),
+      send: (link, event) => {
+        const runner = this.#runners.get(link.sessionId);
+        if (runner?.connection === link.connection) {
+          this.#write(link.connection, { type: "event", event });
+        }
+      },
+      offer: (link, bytes, name) => this.#transfers.offer(link.connection, bytes, name),
+      take: (link, upload) => this.#transfers.take(link.connection, upload),
+      now: Date.now,
+      log: (line) => this.#log(line),
+    });
     this.#handOffs = new HandOffs(() => this.#handOffFolder());
     this.#handOffSweep = setInterval(() => this.#sweepHandOffs(), HAND_OFF_SWEEP_MS);
     this.#handOffSweep.unref();
@@ -6818,6 +6827,8 @@ export class SwitchboardServer {
       this.#connections.delete(connection);
       this.#principals.delete(connection);
       this.#transfers.closed(connection);
+      // The calls given to a runner on it fail alone: none is given to another (owner's decision).
+      this.#modelCalls.linkClosed(connection);
       const sessionId = this.#attachments.registration(connection)?.sessionId;
       if (
         sessionId !== undefined &&
@@ -7680,59 +7691,16 @@ export class SwitchboardServer {
   }
 
   /**
-   * A session's model job runs (docs/design/model-tools.md#hangs): the session's runner, if it
-   * has one linked (now or later, while the job runs), watches it with its own stall thresholds
-   * and may cancel it. The returned function says it is over.
+   * Makes one model call on a capable runner (docs/design/model-tools.md#picking-runners): the
+   * switchboard makes none of its own. Never rejects.
    */
-  watchModelJob(
-    identity: string,
-    job: { key: string; line: string; cancel?: () => void },
-  ): { end: () => void; pause: () => void; resume: () => void } {
-    const record: ModelJobRecord = {
-      identity,
-      line: job.line,
-      since: Date.now(),
-      ...(job.cancel !== undefined && { cancel: job.cancel }),
-    };
-    this.#modelJobs.set(job.key, record);
-    const tell = (): void => {
-      const runner = this.#runnerOf(identity);
-      if (runner !== undefined) {
-        this.#tellModelJob(runner, job.key, record);
-      }
-    };
-    tell();
-    const live = (): boolean => this.#modelJobs.get(job.key) === record;
-    return {
-      end: () => {
-        if (!live()) {
-          return;
-        }
-        this.#modelJobs.delete(job.key);
-        const linked = this.#runnerOf(identity);
-        if (linked !== undefined) {
-          this.#write(linked, {
-            type: "event",
-            event: { type: "model-job", job: job.key, state: "ended" },
-          });
-        }
-      },
-      // While it waits on the owner (the grant prompt), its age stands still.
-      pause: () => {
-        if (live() && record.pausedAt === undefined) {
-          record.pausedAt = Date.now();
-          tell();
-        }
-      },
-      resume: () => {
-        const pausedAt = record.pausedAt;
-        if (live() && pausedAt !== undefined) {
-          delete record.pausedAt;
-          record.since += Math.max(0, Date.now() - pausedAt);
-          tell();
-        }
-      },
-    };
+  callModel(request: ModelCallRequest, signal: AbortSignal): Promise<ModelCallOutcome> {
+    return this.#modelCalls.call(request, signal);
+  }
+
+  /** The runners that serve a capability now, ready or not, for status lines. */
+  modelServers(capability: Capability): ModelServer[] {
+    return this.#modelCalls.servers(capability);
   }
 
   /**
@@ -7764,31 +7732,6 @@ export class SwitchboardServer {
       return `${principal.user}@${principal.host ?? ""}`;
     }
     return principal.kind;
-  }
-
-  /** The runner's connection of the session with this identity, when one is linked. */
-  #runnerOf(identity: string): ConnectionId | undefined {
-    for (const [sessionId, runner] of this.#runners) {
-      if (this.#knownIdentity(sessionId)?.id === identity) {
-        return runner.connection;
-      }
-    }
-    return undefined;
-  }
-
-  #tellModelJob(connection: ConnectionId, key: string, job: ModelJobRecord): void {
-    this.#write(connection, {
-      type: "event",
-      event: {
-        type: "model-job",
-        job: key,
-        state: "running",
-        line: job.line,
-        runningMs: Math.max(0, (job.pausedAt ?? Date.now()) - job.since),
-        cancellable: job.cancel !== undefined,
-        ...(job.pausedAt !== undefined && { waiting: true }),
-      },
-    });
   }
 
   /** The images of a result for another user's session, in a hand-off: its id. */
@@ -9189,35 +9132,20 @@ export class SwitchboardServer {
           },
         });
         this.#shareBusy();
-        // Its session's model jobs still running: it watches them from here.
-        for (const [key, job] of this.#modelJobs) {
-          if (identity?.id === job.identity) {
-            this.#tellModelJob(connection, key, job);
-          }
-        }
         return;
       }
-      case "model-job-cancel": {
+      case "model-call-result": {
         const runner = this.#runners.get(sessionId);
         if (runner === undefined || runner.connection !== connection) {
-          this.#respond(
-            connection,
-            id,
-            "not-attached",
-            "only the session's runner cancels its jobs",
-          );
+          this.#respond(connection, id, "not-attached", "only a runner answers model calls");
           return;
         }
-        const job = this.#modelJobs.get(request.job);
-        const identity = this.#knownIdentity(sessionId);
-        if (job === undefined || identity?.id !== job.identity || job.cancel === undefined) {
-          // Over already (or not this session's): nothing to end.
-          this.#write(connection, { type: "response", id, ok: true, cancelled: false });
+        const refused = await this.#modelCalls.result({ connection, sessionId }, request);
+        if (refused !== undefined) {
+          this.#respond(connection, id, "bad-request", refused);
           return;
         }
-        this.#log(`session ${sessionId}: the owner cancelled its model job ${request.job}`);
-        job.cancel();
-        this.#write(connection, { type: "response", id, ok: true, cancelled: true });
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "spawn-models": {

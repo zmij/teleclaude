@@ -22,6 +22,7 @@ import {
   type CodexImageAccess,
   readCodexImageAccess,
 } from "./codex-image-access.js";
+import type { ModelCallJob } from "./events.js";
 
 /**
  * The Codex adapter (docs/design/model-tools.md#the-codex-adapter): Codex's own image endpoints,
@@ -461,6 +462,48 @@ export async function codexModelCapabilities(
       ready,
     },
   ];
+}
+
+/**
+ * One image call the switchboard gave the runner (docs/design/model-tools.md#the-wire): one
+ * picture, made by the adapter in the plan's environment (`env`, its `CODEX_HOME` the plan's
+ * sign-in), an edit when it has inputs. Rejects with an {@link ImageError}.
+ */
+export async function codexModelCall(
+  call: ModelCallJob,
+  env: Readonly<Record<string, string | undefined>>,
+  signal: AbortSignal,
+  deps: { start?: (env: NodeJS.ProcessEnv) => CodexProcess; fetch?: typeof fetch } = {},
+): Promise<ImageResult> {
+  if (call.capability !== IMAGES_CAPABILITY) {
+    throw new ImageError("unavailable", `Codex serves no ${call.capability}`);
+  }
+  if (call.plan.provider !== CODEX_PROVIDER || !call.plan.allow.includes(IMAGES_CAPABILITY)) {
+    throw new ImageError("unavailable", `plan ${call.plan.name} doesn't allow images.generate`);
+  }
+  const start = deps.start ?? spawnCodex;
+  const provider = new CodexImageProvider(
+    {
+      startCodex: () => start({ ...env }),
+      env,
+      fetch: deps.fetch ?? ((input, init) => fetch(input, init)),
+      now: Date.now,
+    },
+    { model: call.model },
+  );
+  const request: ImageRequest = {
+    model: call.model,
+    prompt: call.prompt,
+    ...(call.inputs.length > 0 && { inputs: call.inputs }),
+    ...(call.size !== undefined && { size: call.size }),
+    count: 1,
+    ...(call.quality !== undefined && { quality: call.quality }),
+    ...(call.background !== undefined && { background: call.background }),
+    ...(call.format !== undefined && { format: call.format }),
+  };
+  return call.inputs.length > 0
+    ? await provider.edit(request, signal)
+    : await provider.generate(request, signal);
 }
 
 /** The typed error for an answer that isn't 2xx. */

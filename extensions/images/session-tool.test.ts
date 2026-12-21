@@ -6,9 +6,9 @@ import type {
   Caller,
   ExtensionSdk,
   ImageResultDelivery,
+  ModelCallRequest,
   ToolDefinition,
 } from "../../src/extension-sdk/index.js";
-import type { ImageProvider, ImageRequest } from "../../src/shared/images.js";
 import type { ImagesConfig } from "./config.js";
 import { ImageJobs } from "./jobs.js";
 import { registerSessionTool } from "./session-tool.js";
@@ -28,25 +28,7 @@ describe("the images session tool", () => {
     let tool: ToolDefinition | undefined;
     const skills: string[] = [];
     const delivered: { to: Caller; result: ImageResultDelivery }[] = [];
-    const requests: { kind: string; request: ImageRequest }[] = [];
-    const provider: ImageProvider = {
-      name: "codex",
-      health: async () => ({ ok: true }),
-      models: async () => [{ model: "gpt-image-2", edits: true }],
-      generate: async (request) => {
-        requests.push({ kind: "generate", request });
-        return {
-          images: [
-            { bytes: PNG, mime: "image/png" },
-            { bytes: PNG, mime: "image/png" },
-          ],
-        };
-      },
-      edit: async (request) => {
-        requests.push({ kind: "edit", request });
-        return { images: [{ bytes: PNG, mime: "image/png" }] };
-      },
-    };
+    const requests: ModelCallRequest[] = [];
     const sdk = {
       config: { provider: "codex", permissionTimeoutMs: 300_000 } as ImagesConfig,
       permissions: {
@@ -56,7 +38,19 @@ describe("the images session tool", () => {
       caps: { check: async () => ({ allowed: true }) },
       metering: { images: () => {} },
       log: { info: () => {}, warn: () => {}, error: () => {} },
-      jobs: { watch: () => ({ end: () => {}, pause: () => {}, resume: () => {} }) },
+      models: {
+        call: async (request: ModelCallRequest) => {
+          requests.push(request);
+          return {
+            ok: true,
+            images: [{ bytes: PNG, mime: "image/png" }],
+            model: "gpt-image-2",
+            runner: "r1",
+            plan: "work",
+          };
+        },
+        servers: () => [],
+      },
       skills: { add: (text: string) => skills.push(text) },
       tools: {
         register: (definition: ToolDefinition) => {
@@ -69,7 +63,7 @@ describe("the images session tool", () => {
         },
       },
     } as unknown as ExtensionSdk<ImagesConfig>;
-    registerSessionTool(sdk, new ImageJobs({ sdk, provider: () => provider }));
+    registerSessionTool(sdk, new ImageJobs({ sdk }));
     const caller: Caller = {
       identity: "id-1",
       name: "artist",
@@ -105,8 +99,10 @@ describe("the images session tool", () => {
     expect(started.text).toMatch(/^Image job img-[0-9a-f]{12} started, for Ann \(@ann, 5\)\./);
     const job = (started.data as { job: string }).job;
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
+    // One call per picture, each given to a runner.
     expect(requests).toEqual([
-      { kind: "generate", request: { model: "gpt-image-2", prompt: "a cat", count: 2 } },
+      { capability: "images.generate", provider: "codex", prompt: "a cat" },
+      { capability: "images.generate", provider: "codex", prompt: "a cat" },
     ]);
     expect(delivered[0]?.to).toBe(caller);
     expect(delivered[0]?.result).toMatchObject({
@@ -121,7 +117,7 @@ describe("the images session tool", () => {
     const { call, delivered, requests } = setup();
     await call({ prompt: "colour it", inputs: ["/in/sketch.png"], dir });
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
-    expect(requests[0]?.kind).toBe("edit");
+    expect(requests[0]?.inputs).toHaveLength(1);
     expect(await call({ prompt: "x", inputs: ["/in/other.png"], dir })).toMatchObject({
       error: true,
     });

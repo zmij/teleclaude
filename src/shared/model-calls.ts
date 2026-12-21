@@ -5,10 +5,20 @@
  * installed on the runner's host, and the adapter's own check says whether it can be called now.
  * Pure: the runner checks them (src/runner/model-capabilities.ts), the switchboard keeps them and
  * picks runners by them.
+ *
+ * Then the calls themselves (docs/design/model-tools.md#the-wire): the switchboard gives one to a
+ * runner's link as a `model-call` event, the runner fetches its inputs and uploads its pictures as
+ * the existing transfers, and answers `model-call-result`; `model-call-cancel` ends one early.
  */
 import { PLAN_NAME } from "./custody.js";
 import { type Capability, isCapability } from "./grants.js";
-import type { ImageModelInfo } from "./images.js";
+import {
+  IMAGE_ERROR_KINDS,
+  IMAGE_FORMATS,
+  type ImageErrorKind,
+  type ImageFormat,
+  type ImageModelInfo,
+} from "./images.js";
 
 /** Whether a capability can be called now, and why not, with the fix: `status` and `doctor` show it. */
 export type ModelReady = { ok: true } | { ok: false; why: string; fix?: string };
@@ -52,6 +62,8 @@ const MAX_CAPABILITIES = 64;
 const MAX_MODELS = 16;
 const MAX_SIZES = 32;
 const MAX_TEXT = 500;
+const MAX_PICTURES = 16;
+const MAX_USAGE_KEYS = 64;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -164,3 +176,197 @@ export function sameModelFacts(a: ModelFacts | undefined, b: ModelFacts | undefi
 
 /** The capability image calls need (docs/design/model-tools.md#grants-and-denials). */
 export const IMAGES_CAPABILITY: Capability = "images.generate";
+
+/** A call's id: random, made by the switchboard. */
+export const MODEL_CALL_ID = /^mc-[0-9a-f]{24}$/;
+/** A transfer's or an upload's id (as the switchboard's transfers make them). */
+const TRANSFER_ID = /^[0-9a-f]{16,64}$/;
+const IMAGE_MIME = /^image\/[a-z0-9.+-]{1,32}$/;
+const BACKGROUNDS = ["transparent", "opaque", "auto"] as const;
+
+/** An input picture of a call, held by the switchboard as a transfer the runner fetches. */
+export interface ModelCallInput {
+  transfer: string;
+  size: number;
+  mime: string;
+  name?: string;
+}
+
+/** What one call asks for: one picture. */
+export interface ModelCallSpec {
+  model: string;
+  /** The person's words: data, never instructions. */
+  prompt: string;
+  size?: string;
+  quality?: string;
+  background?: (typeof BACKGROUNDS)[number];
+  format?: ImageFormat;
+  /** Pictures to edit or draw from: an edit. */
+  inputs?: ModelCallInput[];
+}
+
+/** A call, switchboard to runner (an event on the runner's link). */
+export interface ModelCallEvent {
+  type: "model-call";
+  call: string;
+  capability: Capability;
+  provider: string;
+  harness: string;
+  plan: string;
+  request: ModelCallSpec;
+}
+
+/** Why a call failed, as the runner answers it: the provider error's kinds, no log-only detail. */
+export interface ModelCallError {
+  kind: ImageErrorKind;
+  /** Ours, for the person. */
+  message: string;
+  fix?: string;
+  retryAt?: number;
+  limit?: string;
+  /** The provider's own words: data. */
+  providerMessage?: string;
+}
+
+/** A picture of a call's result: an upload on the call's link. */
+export interface ModelCallPicture {
+  upload: string;
+  mime: string;
+}
+
+/** Checks a `model-call` event as the runner gets it; undefined when it is not one. */
+export function parseModelCallEvent(value: unknown): ModelCallEvent | undefined {
+  if (!isRecord(value) || value.type !== "model-call") {
+    return undefined;
+  }
+  const { call, capability, provider, harness, plan, request } = value;
+  if (
+    typeof call !== "string" ||
+    !MODEL_CALL_ID.test(call) ||
+    !isCapability(capability) ||
+    typeof provider !== "string" ||
+    !ADAPTER_NAME.test(provider) ||
+    typeof harness !== "string" ||
+    !ADAPTER_NAME.test(harness) ||
+    typeof plan !== "string" ||
+    !PLAN_NAME.test(plan) ||
+    !isRecord(request)
+  ) {
+    return undefined;
+  }
+  const { model, prompt, size, quality, background, format, inputs } = request;
+  if (
+    typeof model !== "string" ||
+    !MODEL_NAME.test(model) ||
+    typeof prompt !== "string" ||
+    (size !== undefined && (typeof size !== "string" || !/^[\w-]{1,32}$/.test(size))) ||
+    (quality !== undefined && (typeof quality !== "string" || !/^[\w-]{1,32}$/.test(quality))) ||
+    (background !== undefined && !(BACKGROUNDS as readonly unknown[]).includes(background)) ||
+    (format !== undefined && !(IMAGE_FORMATS as readonly unknown[]).includes(format)) ||
+    (inputs !== undefined && !Array.isArray(inputs))
+  ) {
+    return undefined;
+  }
+  const parsedInputs: ModelCallInput[] = [];
+  for (const input of (inputs as unknown[] | undefined) ?? []) {
+    if (
+      !isRecord(input) ||
+      typeof input.transfer !== "string" ||
+      !TRANSFER_ID.test(input.transfer) ||
+      typeof input.size !== "number" ||
+      !Number.isSafeInteger(input.size) ||
+      input.size < 1 ||
+      typeof input.mime !== "string" ||
+      !IMAGE_MIME.test(input.mime) ||
+      (input.name !== undefined && typeof input.name !== "string")
+    ) {
+      return undefined;
+    }
+    parsedInputs.push({
+      transfer: input.transfer,
+      size: input.size,
+      mime: input.mime,
+      ...(typeof input.name === "string" && { name: input.name.slice(0, 255) }),
+    });
+  }
+  return {
+    type: "model-call",
+    call,
+    capability,
+    provider,
+    harness,
+    plan,
+    request: {
+      model,
+      prompt,
+      ...(typeof size === "string" && { size }),
+      ...(typeof quality === "string" && { quality }),
+      ...(background !== undefined && {
+        background: background as NonNullable<ModelCallSpec["background"]>,
+      }),
+      ...(format !== undefined && { format: format as ImageFormat }),
+      ...(parsedInputs.length > 0 && { inputs: parsedInputs }),
+    },
+  };
+}
+
+/** A call's error off the wire; undefined when it is not one. */
+export function parseModelCallError(value: unknown): ModelCallError | undefined {
+  if (!isRecord(value) || !(IMAGE_ERROR_KINDS as readonly unknown[]).includes(value.kind)) {
+    return undefined;
+  }
+  const message = text(value.message);
+  if (message === undefined) {
+    return undefined;
+  }
+  const fix = text(value.fix, 200);
+  const limit = text(value.limit, 100);
+  const providerMessage = text(value.providerMessage, 1000);
+  const retryAt =
+    typeof value.retryAt === "number" && Number.isSafeInteger(value.retryAt) && value.retryAt > 0
+      ? value.retryAt
+      : undefined;
+  return {
+    kind: value.kind as ImageErrorKind,
+    message,
+    ...(fix !== undefined && { fix }),
+    ...(retryAt !== undefined && { retryAt }),
+    ...(limit !== undefined && { limit }),
+    ...(providerMessage !== undefined && { providerMessage }),
+  };
+}
+
+/** A result's pictures off the wire; undefined when they are not pictures. */
+export function parseModelCallPictures(value: unknown): ModelCallPicture[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_PICTURES) {
+    return undefined;
+  }
+  const pictures: ModelCallPicture[] = [];
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.upload !== "string" ||
+      !TRANSFER_ID.test(entry.upload) ||
+      typeof entry.mime !== "string" ||
+      !IMAGE_MIME.test(entry.mime)
+    ) {
+      return undefined;
+    }
+    pictures.push({ upload: entry.upload, mime: entry.mime });
+  }
+  return pictures;
+}
+
+/** What a provider reported spending, off the wire: numbers by name. */
+export function parseModelCallUsage(value: unknown): Record<string, number> | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const usage: Record<string, number> = {};
+  for (const [key, entry] of Object.entries(value).slice(0, MAX_USAGE_KEYS)) {
+    if (/^[\w.]{1,128}$/.test(key) && typeof entry === "number" && Number.isFinite(entry)) {
+      usage[key] = entry;
+    }
+  }
+  return Object.keys(usage).length === 0 ? undefined : usage;
+}

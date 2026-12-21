@@ -1,10 +1,9 @@
 # Model tools: design
 
 Status: proposed, for [#500](https://github.com/zmij/teleclaude/issues/500). Image generation
-first; the grants, the extension, the app method and the metering are built, with the provider in
-the switchboard. [Where model calls run](#where-model-calls-run) moves the provider's calls into
-the runners; the owner has answered its questions ([Decisions](#decisions)), and it is being
-built. The decisions marked as the owner's are binding; everything else is a proposal. Builds on
+first; the grants, the extension, the app method and the metering are built, and the calls run in
+the runners ([Where model calls run](#where-model-calls-run), built on the owner's
+[Decisions](#decisions)): the switchboard makes none of its own. The decisions marked as the owner's are binding; everything else is a proposal. Builds on
 [extensions](extensions.md), [Mini Apps](apps-sdk.md), the
 [permission relay](../permission-relay.md), [trust between sessions](multi-session.md#trust-between-sessions)
 (whom a session's work is for), [metering](../metering.md) and the [Codex proxy](../codex.md).
@@ -255,8 +254,8 @@ channel's 64 KB payloads, and it takes longer than its 60 s ceiling.
 ```
 runner → switchboard  runner {..., modelFacts: {runner, harnesses, capabilities}} (the claim)
 runner → switchboard  {type: "model-capabilities", sessionId, facts}            (when they change)
-switchboard → runner  event {type: "model-call", call, bot, capability, provider, plan?,
-                             request: {model, prompt, size: "auto", quality?, background?,
+switchboard → runner  event {type: "model-call", call, capability, provider, harness, plan,
+                             request: {model, prompt, size?, quality?, background?,
                                        format?, inputs?: [{transfer, size, mime, name?}]}}
 runner → switchboard  fetch {transfer, offset}                                  (each input, in chunks)
 runner → switchboard  upload {...}                                              (each picture, in chunks)
@@ -308,8 +307,8 @@ watches it (owner's decision), with its own stall checks (`runner: stall:`, `--s
   bot's owner cancelled it"; the job goes on with its other calls.
 - When the call ends by itself after its notice, the notice says so and loses its buttons.
 
-This replaces the watch in the switchboard (`src/switchboard/job-watch.ts`, `sdk.jobs.watch`, the
-`model-job` and `model-job-cancel` messages, the asking session's runner aging the job:
+This replaced the watch in the switchboard (`sdk.jobs.watch`, the `model-job` and
+`model-job-cancel` messages, the asking session's runner aging the job:
 [#523](https://github.com/zmij/teleclaude/pull/523)): the switchboard watches no model call, and
 the asking session, runner or interactive, watches nothing; the call's own runner does. A runner
 session's turns are watched by its runner as before; an interactive session's aren't, its user
@@ -710,29 +709,11 @@ so later model tools write their results there too.
 ## Hangs
 
 A model call has no timeout (owner's decision): only a person's Cancel ends one early. Stall
-detection is the runner's (owner's decision): a call that hangs is caught by the stall checks that
-already watch runner sessions (`runner: stall:`), with no threshold of its own, and reported the
-way they report: a notice offering to cancel, which never ends anything by itself. While the grant
-prompt waits for the owner, the job's stall clock stands still (owner's decision):
-`sdk.jobs.watch`'s handle has `pause` and `resume`, and the runner is told the job waits
-(`waiting`, its age then) and again when the wait ends. The SDK's `sdk.jobs.watch` takes a job's
-id, a line for the notice, the calling session and its Cancel; with no runner to watch the job, it
-does nothing.
-
-- **A session's job** (`images_generate`): the switchboard tells that session's runner (`model-job`,
-  `running` from the tool's return, `ended` when its result is out, again when the runner links
-  while it runs, with its age). The runner ages it as a tool call with its own `tool` threshold,
-  between turns too, and reports it in the session's topic with ✖ Cancel and ⏳ Keep waiting. Cancel
-  sends `model-job-cancel`; the switchboard aborts the job's signal and the job ends `failed`
-  ("the bot's owner cancelled it"): no outcome of its own, since `failed` already means no picture
-  was made and its reason says why. Codex-harness runners have the same, as their stall checks are
-  the runner's. A session without a runner is not watched.
-- **Not watched yet:** an app's job, a session's without a runner, and the provider's health check.
-  The switchboard makes no model calls of its own in the end (owner's decision): every model call
-  is to run in a harness host inside a runner, where the runner's stall checks cover it. Moving
-  image calls there is [Where model calls run](#where-model-calls-run): once built, the runner
-  making a call watches it ([Stall checks on calls](#stall-checks-on-calls)), and this watch of a
-  session's job goes.
+detection is the runner's (owner's decision): the runner making a call watches it
+([Stall checks on calls](#stall-checks-on-calls)), with its stall checks' `tool` threshold and no
+threshold of its own, and reports it the way they report: a notice offering to cancel, which never
+ends anything by itself. The grant prompt is over before a call goes out, so its wait never counts.
+Whoever asked (a runner session, an interactive one, an app's page) watches nothing.
 
 ## Permission: per-user grants
 

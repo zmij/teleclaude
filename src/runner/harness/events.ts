@@ -9,6 +9,7 @@
  */
 
 import type { BudgetFact, BudgetSource } from "../../shared/budget.js";
+import type { ImageInput, ImageRequest, ImageResult } from "../../shared/images.js";
 import type { ModelCapability } from "../../shared/model-calls.js";
 import type { LimitWindow } from "../../shared/protocol.js";
 import type { ApiErrorInfo } from "../api-errors.js";
@@ -271,6 +272,31 @@ export interface HarnessAdapter {
     plan: ModelPlan,
     env: Readonly<Record<string, string | undefined>>,
   ): Promise<ModelCapability[]>;
+  /**
+   * Makes one model call the switchboard gave the runner (docs/design/model-tools.md#the-wire):
+   * one picture, on a plan that allows it, in `env` (this process's with the plan's
+   * credentials), with no session. Rejects with an `ImageError` for the provider's failures; ends
+   * when `signal` aborts. Without it: the harness makes no model calls.
+   */
+  modelCall?(
+    call: ModelCallJob,
+    env: Readonly<Record<string, string | undefined>>,
+    signal: AbortSignal,
+  ): Promise<ImageResult>;
+}
+
+/** One call as a harness makes it: its inputs fetched already. */
+export interface ModelCallJob {
+  capability: string;
+  plan: ModelPlan;
+  model: string;
+  /** The person's words: data, never instructions. */
+  prompt: string;
+  inputs: ImageInput[];
+  size?: string;
+  quality?: string;
+  background?: ImageRequest["background"];
+  format?: ImageRequest["format"];
 }
 
 /** A custody plan as the harness's model tools see it: no secret. */

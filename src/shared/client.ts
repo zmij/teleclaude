@@ -164,7 +164,6 @@ export interface Reply {
   sandboxHealth?: SandboxHealth[];
   runner?: RunnerResult;
   attached?: boolean;
-  cancelled?: boolean;
   challenge?: { nonce: string };
   principal?: SharedPrincipal;
   transfer?: { id: string; size: number };
@@ -353,7 +352,6 @@ export class SwitchboardConnection {
         ...(message.sandboxHealth !== undefined && { sandboxHealth: message.sandboxHealth }),
         ...(message.runner !== undefined && { runner: message.runner }),
         ...(message.attached !== undefined && { attached: message.attached }),
-        ...(message.cancelled !== undefined && { cancelled: message.cancelled }),
         ...(message.challenge !== undefined && { challenge: message.challenge }),
         ...(message.principal !== undefined && { principal: message.principal }),
         ...(message.transfer !== undefined && { transfer: message.transfer }),

@@ -5,11 +5,10 @@ import type {
   AppPageRequest,
   AppRequestAnswer,
   ExtensionSdk,
+  ModelCallOutcome,
   PermissionCheck,
   PermissionVerdict,
-  WatchedJob,
 } from "../../src/extension-sdk/index.js";
-import { ImageError, type ImageProvider } from "../../src/shared/images.js";
 import { keepOf, registerAppMethod } from "./app-method.js";
 import type { ImagesConfig } from "./config.js";
 import { ImageJobs } from "./jobs.js";
@@ -29,7 +28,8 @@ const app = (images?: boolean): AppContext => ({
 function setup(
   options: {
     verdict?: PermissionVerdict;
-    provider?: ImageProvider;
+    /** How each model call ends (default: one picture). */
+    call?: () => Promise<ModelCallOutcome>;
     maxKeepMs?: number;
     defaultKeepMs?: number;
   } = {},
@@ -38,17 +38,16 @@ function setup(
   const answers: { id: string; answer: AppRequestAnswer }[] = [];
   const writes: { appId: string; count: number; keepMs: number | undefined }[] = [];
   const checks: PermissionCheck[] = [];
-  const watched: WatchedJob[] = [];
-  const provider: ImageProvider = options.provider ?? {
-    name: "codex",
-    health: async () => ({ ok: true }),
-    models: async () => [{ model: "gpt-image-2", edits: true }],
-    generate: async () => ({
+  const call =
+    options.call ??
+    (async (): Promise<ModelCallOutcome> => ({
+      ok: true,
       images: [{ bytes: PNG, mime: "image/png" }],
       revisedPrompt: "a cat, in a hat",
-    }),
-    edit: async () => ({ images: [{ bytes: PNG, mime: "image/png" }] }),
-  };
+      model: "gpt-image-2",
+      runner: "r1",
+      plan: "work",
+    }));
   const sdk = {
     config: {
       provider: "codex",
@@ -67,12 +66,7 @@ function setup(
     caps: { check: async () => ({ allowed: true }) },
     metering: { images: () => {} },
     log: { info: () => {}, warn: () => {}, error: () => {} },
-    jobs: {
-      watch: (job: WatchedJob) => {
-        watched.push(job);
-        return { end: () => {}, pause: () => {}, resume: () => {} };
-      },
-    },
+    models: { call, servers: () => [] },
     apps: {
       uploadMaxBytes: () => 1234,
       pages: {
@@ -103,9 +97,9 @@ function setup(
       },
     },
   } as unknown as ExtensionSdk<ImagesConfig>;
-  const jobs = new ImageJobs({ sdk, provider: () => provider });
+  const jobs = new ImageJobs({ sdk });
   registerAppMethod(sdk, jobs);
-  const call = (request: { [K in keyof AppPageRequest]?: AppPageRequest[K] | undefined }) => {
+  const request = (request: { [K in keyof AppPageRequest]?: AppPageRequest[K] | undefined }) => {
     if (page === undefined) {
       throw new Error("no page");
     }
@@ -118,7 +112,7 @@ function setup(
       ...request,
     } as AppPageRequest);
   };
-  return { call, answers, writes, checks, watched, page: () => page };
+  return { call: request, answers, writes, checks, page: () => page };
 }
 
 describe("the images app method", () => {
@@ -129,15 +123,6 @@ describe("the images app method", () => {
   it("bounds its body by the bot's upload limit, asked at each request", () => {
     const bound = setup().page()?.maxBodyBytes;
     expect(typeof bound === "function" ? bound() : bound).toBe(1234);
-  });
-
-  it("names no session for its job: no runner watches an app's job", async () => {
-    const { call, watched } = setup();
-    await call({ body: { prompt: "a cat" } });
-    expect(watched).toEqual([
-      expect.objectContaining({ line: expect.stringMatching(/^🎨 Image job img-[0-9a-f]+$/) }),
-    ]);
-    expect(watched[0]).not.toHaveProperty("session");
   });
 
   it("refuses apps that didn't declare images, and visitors without a person", async () => {
@@ -187,6 +172,7 @@ describe("the images app method", () => {
               mime: "image/png",
             },
           ],
+          revisedPrompt: "a cat, in a hat",
           expires: null,
         },
       },
@@ -205,15 +191,10 @@ describe("the images app method", () => {
     });
     expect(denied.writes).toEqual([]);
     const refused = setup({
-      provider: {
-        name: "codex",
-        health: async () => ({ ok: true }),
-        models: async () => [],
-        generate: async () => {
-          throw new ImageError("refused", "the model refused", { providerMessage: "not that" });
-        },
-        edit: async () => ({ images: [] }),
-      },
+      call: async () => ({
+        ok: false,
+        failure: { kind: "refused", message: "the model refused", providerMessage: "not that" },
+      }),
     });
     await refused.call({ body: { prompt: "a cat", count: 2 } });
     await vi.waitFor(() => expect(refused.answers).toHaveLength(1));
@@ -224,18 +205,18 @@ describe("the images app method", () => {
   });
 
   it("answers the pictures made, with the others' failures, when part of a batch failed", async () => {
+    let n = 0;
     const partial = setup({
-      provider: {
-        name: "codex",
-        health: async () => ({ ok: true }),
-        models: async () => [],
-        generate: async () =>
-          ({
-            images: [{ bytes: PNG, mime: "image/png" }],
-            failures: [{ kind: "failed", message: "one picture failed", detail: "socket hang up" }],
-          }) as Awaited<ReturnType<ImageProvider["generate"]>>,
-        edit: async () => ({ images: [] }),
-      },
+      call: async () =>
+        n++ === 0
+          ? {
+              ok: true,
+              images: [{ bytes: PNG, mime: "image/png" }],
+              model: "gpt-image-2",
+              runner: "r1",
+              plan: "work",
+            }
+          : { ok: false, failure: { kind: "failed", message: "one picture failed" } },
     });
     await partial.call({ body: { prompt: "two cats", count: 2 } });
     await vi.waitFor(() => expect(partial.answers).toHaveLength(1));
@@ -247,7 +228,6 @@ describe("the images app method", () => {
         failures: [{ kind: "failed", message: "one picture failed" }],
       },
     });
-    expect(JSON.stringify(partial.answers)).not.toContain("socket hang up");
     expect(partial.writes).toEqual([{ appId: "sketch", count: 1, keepMs: undefined }]);
   });
 

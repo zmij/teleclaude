@@ -2307,96 +2307,172 @@ describe("switchboard IPC: session identities (#225)", () => {
     expect(back.settings).toEqual({ offline: "hold" });
   });
 
-  it("tells a session's runner of its model jobs, again on a relink, and cancels them for it", async () => {
-    await session("a");
-    const attached = await ctl({ type: "attach", sessionId: "a", identity: { name: "proj" } });
-    const identity = attached.identity?.id ?? "";
-    await session("b");
-    await ctl({ type: "attach", sessionId: "b", identity: { name: "other" } });
-    const link = async (sessionId: string) => {
+  it("gives model calls to capable runners in turn, and takes their pictures back", async () => {
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const capability = (plan: string, ready = true) => ({
+      capability: "images.generate" as const,
+      provider: "codex",
+      harness: "codex",
+      plan,
+      models: [{ model: "gpt-image-2", edits: true, sizes: ["auto"] }],
+      ready: ready ? { ok: true as const } : { ok: false as const, why: "not signed in" },
+    });
+    const link = async (
+      sessionId: string,
+      runner: string,
+      harnesses: string[],
+      capabilities: ReturnType<typeof capability>[],
+    ) => {
       const connection = await SwitchboardConnection.connect(socketPath);
       open.push(connection);
       const events: SessionEvent[] = [];
       connection.onEvent((event) => events.push(event));
-      await connection.request({ type: "runner", sessionId, name: sessionId });
-      return { connection, events };
+      await connection.request({
+        type: "runner",
+        sessionId,
+        name: sessionId,
+        modelFacts: { runner, harnesses, capabilities },
+      });
+      return { connection, events, sessionId };
     };
-    const hosted = await link("a");
-    const other = await link("b");
-    const cancelled: string[] = [];
-    const watch = server.watchModelJob(identity, {
-      key: "images:img-1",
-      line: "🎨 Image job img-1",
-      cancel: () => cancelled.push("img-1"),
+    type Linked = Awaited<ReturnType<typeof link>>;
+    const given = async (linked: Linked) => {
+      await vi.waitFor(() =>
+        expect(linked.events.some((event) => event.type === "model-call")).toBe(true),
+      );
+      const event = linked.events.find((each) => each.type === "model-call");
+      linked.events.length = 0;
+      if (event?.type !== "model-call") {
+        throw new Error("no call");
+      }
+      return event;
+    };
+    const answer = async (linked: Linked, call: string) => {
+      const upload = await linked.connection.request({
+        type: "upload",
+        sessionId: linked.sessionId,
+        name: "picture.png",
+        data: Buffer.from(PNG).toString("base64"),
+      });
+      return linked.connection.request({
+        type: "model-call-result",
+        sessionId: linked.sessionId,
+        call,
+        images: [{ upload: upload.transfer?.id ?? "", mime: "image/png" }],
+        usage: { output_tokens: 7 },
+      });
+    };
+    const request = { capability: "images.generate" as const, provider: "codex", prompt: "a cat" };
+    // None linked: unavailable at once.
+    expect(await server.callModel(request, new AbortController().signal)).toMatchObject({
+      ok: false,
+      failure: { kind: "unavailable" },
     });
-    await vi.waitFor(() =>
-      expect(hosted.events).toEqual([
-        {
-          type: "model-job",
-          job: "images:img-1",
-          state: "running",
-          line: "🎨 Image job img-1",
-          runningMs: expect.any(Number),
-          cancellable: true,
-        },
-      ]),
+    // One runner serves two plans of its user (a plan that isn't ready is no candidate); another
+    // runs no harness that makes images.
+    const first = await link(
+      "one",
+      "0123456789abcdef",
+      ["codex"],
+      [capability("work"), capability("home"), capability("spare", false)],
     );
-    // Another session's runner neither hears of it nor cancels it.
-    expect(
-      (
-        await other.connection.request({
-          type: "model-job-cancel",
-          sessionId: "b",
-          job: "images:img-1",
-        })
-      ).cancelled,
-    ).toBe(false);
-    await expect(
-      ctl({ type: "model-job-cancel", sessionId: "a", job: "images:img-1" }),
-    ).rejects.toMatchObject({ code: "not-attached" });
-    expect(cancelled).toEqual([]);
-    expect(other.events).toEqual([]);
-    // While the grant prompt waits, its age stands still: the runner is told it waits, then not.
-    watch.pause();
-    await vi.waitFor(() =>
-      expect(hosted.events.at(-1)).toMatchObject({ state: "running", waiting: true }),
+    const second = await link("two", "fedcba9876543210", ["claude"], []);
+    expect(server.modelServers("images.generate").map((each) => each.ready.ok)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    // An edit: its input is a transfer the runner fetches.
+    const pending = server.callModel(
+      { ...request, inputs: [{ bytes: PNG, mime: "image/png", name: "in.png" }] },
+      new AbortController().signal,
     );
-    watch.resume();
-    await vi.waitFor(() => expect(hosted.events).toHaveLength(3));
-    expect(hosted.events.at(-1)).not.toHaveProperty("waiting");
-    // Its runner links again: told again of what still runs.
-    hosted.connection.close();
-    const again = await link("a");
+    const event = await given(first);
+    expect(event).toMatchObject({
+      harness: "codex",
+      plan: "home",
+      request: { model: "gpt-image-2", prompt: "a cat", inputs: [{ size: PNG.length }] },
+    });
+    const transfer = event.request.inputs?.[0]?.transfer ?? "";
+    const chunk = await first.connection.request({
+      type: "fetch",
+      sessionId: "one",
+      transfer,
+      offset: 0,
+    });
+    expect(Buffer.from(chunk.chunk?.data ?? "", "base64")).toEqual(Buffer.from(PNG));
+    // Only the runner it was given answers it.
+    await expect(answer(second, event.call)).rejects.toMatchObject({ code: "bad-request" });
+    await answer(first, event.call);
+    expect(await pending).toMatchObject({
+      ok: true,
+      images: [{ mime: "image/png" }],
+      usage: { output_tokens: 7 },
+      model: "gpt-image-2",
+      runner: "0123456789abcdef",
+      plan: "home",
+    });
+    // The next goes to the other plan, in turn.
+    const next = server.callModel(request, new AbortController().signal);
+    const nextEvent = await given(first);
+    expect(nextEvent.plan).toBe("work");
+    // A picture that isn't one is not taken.
+    const junk = await first.connection.request({
+      type: "upload",
+      sessionId: "one",
+      name: "x.png",
+      data: Buffer.from("not a picture").toString("base64"),
+    });
+    await first.connection.request({
+      type: "model-call-result",
+      sessionId: "one",
+      call: nextEvent.call,
+      images: [{ upload: junk.transfer?.id ?? "", mime: "image/png" }],
+    });
+    expect(await next).toMatchObject({
+      ok: false,
+      failure: { message: "the runner sent no picture" },
+    });
+    // A limit with a time it lifts takes that plan out until then.
+    const limited = server.callModel(request, new AbortController().signal);
+    const limitedEvent = await given(first);
+    await first.connection.request({
+      type: "model-call-result",
+      sessionId: "one",
+      call: limitedEvent.call,
+      error: {
+        kind: "limited",
+        message: "the plan's limit is reached",
+        retryAt: Date.now() + 3_600_000,
+      },
+    });
+    expect(await limited).toMatchObject({ ok: false, failure: { kind: "limited" } });
+    expect(limitedEvent.plan).toBe("home");
+    for (let n = 0; n < 2; n++) {
+      const call = server.callModel(request, new AbortController().signal);
+      const each = await given(first);
+      await answer(first, each.call);
+      expect(await call).toMatchObject({ ok: true, plan: "work" });
+    }
+    // The caller ends a call: the runner is told.
+    const abort = new AbortController();
+    const ended = server.callModel(request, abort.signal);
+    const endedEvent = await given(first);
+    abort.abort();
+    expect(await ended).toMatchObject({ ok: false, failure: { kind: "failed" } });
     await vi.waitFor(() =>
-      expect(again.events).toEqual([expect.objectContaining({ job: "images:img-1" })]),
+      expect(first.events).toContainEqual({ type: "model-call-cancel", call: endedEvent.call }),
     );
-    expect(
-      (
-        await again.connection.request({
-          type: "model-job-cancel",
-          sessionId: "a",
-          job: "images:img-1",
-        })
-      ).cancelled,
-    ).toBe(true);
-    expect(cancelled).toEqual(["img-1"]);
-    watch.end();
-    await vi.waitFor(() =>
-      expect(again.events.at(-1)).toEqual({
-        type: "model-job",
-        job: "images:img-1",
-        state: "ended",
-      }),
-    );
-    expect(
-      (
-        await again.connection.request({
-          type: "model-job-cancel",
-          sessionId: "a",
-          job: "images:img-1",
-        })
-      ).cancelled,
-    ).toBe(false);
+    first.events.length = 0;
+    // Its runner goes away: the call fails alone, given to no other.
+    const gone = server.callModel(request, new AbortController().signal);
+    await given(first);
+    first.connection.close();
+    expect(await gone).toMatchObject({
+      ok: false,
+      failure: { message: "the runner making it went away" },
+    });
+    expect(second.events).toEqual([]);
   });
 
   it("gives an old plugin (no identity) the one its session attached under", async () => {
